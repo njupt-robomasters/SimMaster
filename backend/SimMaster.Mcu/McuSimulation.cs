@@ -11,6 +11,8 @@ namespace SimMaster.Mcu;
 public sealed record McuInputs(RefereeState Referee, PowerControlProfile Power, BallisticDispersion Dispersion,
     double Voltage, double Friction, bool WorldFrozen, string DebugBoard, double ResistanceMilliOhm);
 
+public readonly record struct McuBoardOverride(string? FirmwarePath = null, int? Mips = null);
+
 /// <summary>The solver and board clocks have one owner. UI readers only consume published snapshots.</summary>
 public sealed class McuSimulation : IDisposable
 {
@@ -40,16 +42,23 @@ public sealed class McuSimulation : IDisposable
 
     public McuSnapshot? Snapshot => snapshot;
     public Exception? Failure => failure;
+    public bool IsRunning => !worker.IsCompleted && activeHardware is not null;
+    public bool IsCompleted => worker.IsCompleted;
     public double Rate => Volatile.Read(ref rate);
     public double CpuLoadPct => Volatile.Read(ref cpuLoadPct);
     public double MemoryMb => Volatile.Read(ref memoryMb);
     public int DebugPort => debugPort;
 
     public McuSimulation(UserDataPaths paths, string packageDir, RobotPackageDescriptor package,
-        MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log, Task? previousShutdown = null)
+        MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log,
+        Task? previousShutdown = null, string? renodeDir = null,
+        IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null)
     {
         inputs = initial;
         activeWorld = world;
+        var effectiveRenodeDir = string.IsNullOrWhiteSpace(renodeDir)
+            ? Path.Combine(paths.AppRootDir, "runtime", "renode")
+            : renodeDir;
         worker = Task.Run(async () =>
         {
             try
@@ -59,8 +68,19 @@ public sealed class McuSimulation : IDisposable
                 if (previousShutdown != null) await previousShutdown.ConfigureAwait(false);
                 stop.Token.ThrowIfCancellationRequested();
                 var ecu = new EcuPackage(packageDir);
-                using var session = await RenodeSession.StartAsync(Path.Combine(paths.AppRootDir, "runtime", "renode"),
-                    paths.ConfigDir, package.ProfileId, ecu.Boards, ecu.Manifest.CanLinks, log, stop.Token).ConfigureAwait(false);
+                var boards = ecu.Boards;
+                if (boardOverrides is { Count: > 0 })
+                {
+                    boards = boards.Select(b =>
+                    {
+                        if (!boardOverrides.TryGetValue(b.BoardId, out var ov)) return b;
+                        var elf = string.IsNullOrWhiteSpace(ov.FirmwarePath) ? b.FactoryElf : ov.FirmwarePath;
+                        var mips = ov.Mips is > 0 ? ov.Mips : b.MipsOverride;
+                        return new RenodeBoard(b.BoardId, b.Profile, elf, mips) { CdcEndpoints = b.CdcEndpoints };
+                    }).ToArray();
+                }
+                using var session = await RenodeSession.StartAsync(effectiveRenodeDir,
+                    paths.ConfigDir, package.ProfileId, boards, ecu.Manifest.CanLinks, log, stop.Token).ConfigureAwait(false);
                 stop.Token.ThrowIfCancellationRequested();
                 lock (bindingGate)
                     activeHardware = new RobotHardware(session, ecu, package, activeWorld, slot, stop.Token) { WorldGate = bindingGate };

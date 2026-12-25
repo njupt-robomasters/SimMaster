@@ -23,9 +23,11 @@ import {
   type LanWebServerStatus,
   type LocalEngineEnvelope,
   type McuBoardTelemetry,
+  type QuatTuple,
   type RoomDirectoryEntry,
   type SensorsBridgeStatus,
   type SimRenderStatus,
+  type Vec3Tuple,
 } from '@/contracts';
 import {
   base64ToBytes,
@@ -114,6 +116,65 @@ export type LocalEngineConnectionStatus =
   | 'handshaking'
   | 'connected';
 
+export interface McuMotorTelemetry {
+  name: string;
+  boardId: string;
+  canBus: string;
+  online: boolean;
+  powered: boolean;
+  angleRad: number;
+  speedRadS: number;
+  torqueNm: number;
+  targetTorqueNm: number;
+  commandHz: number;
+  feedbackHz: number;
+}
+
+export interface HilShotEvent {
+  origin: Vec3Tuple;
+  velocity: Vec3Tuple;
+}
+
+export interface McuHilPosePayload {
+  running: boolean;
+  robotId: number;
+  profileId: string;
+  arenaId: string;
+  simTimeSec: number;
+  mcuTimeUs: number;
+  localRobotTimeScale: number;
+  position: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  gimbalYawRad: number;
+  gimbalPitchRad: number;
+  joints: Record<string, number>;
+  isGrounded: boolean;
+  physicsStepMs: number;
+  cpuLoadPct: number;
+  memoryMb: number;
+  circuitBreakerTrips: number;
+  boards: McuBoardTelemetry[];
+  motors?: McuMotorTelemetry[] | null;
+  shots?: HilShotEvent[] | null;
+  error?: string | null;
+}
+
+export interface McuHilStatusPayload {
+  running: boolean;
+  arenaId: string;
+  profileId: string;
+  robotId: number;
+  localRobotTimeScale: number;
+  publishHz: number;
+  renodeAvailable: boolean;
+  propJointCount: number;
+  activeRemoteCount: number;
+  boards: McuBoardTelemetry[];
+  error?: string | null;
+}
+
 export interface LocalEngineSnapshot {
   status: LocalEngineConnectionStatus;
   connectedPort: number | null;
@@ -127,6 +188,7 @@ export interface LocalEngineSnapshot {
   simRender: SimRenderStatus | null;
   sensors: SensorsBridgeStatus | null;
   mcuBoards: McuBoardTelemetry[];
+  mcuHilStatus: McuHilStatusPayload | null;
   lanRooms: RoomDirectoryEntry[];
   lastError: string | null;
 }
@@ -142,6 +204,23 @@ export interface LocalEngineClientOptions {
   probeTimeoutMs?: number;
   requestTimeoutMs?: number;
   WebSocketImpl?: EngineWebSocketConstructor;
+}
+
+export interface ProbeLocalEngineOptions {
+  /**
+   * - `'auto-silent'`: startup background detection. Skips probing entirely on non-Electron remote hosts,
+   *   probes ONLY the default port (`18740`) once on browser `localhost`/`127.0.0.1`, and scans full range in Electron.
+   * - `'manual-full'` (default): explicit user-triggered connection/wakeup scanning all ports (`18740..18744`).
+   */
+  mode?: 'auto-silent' | 'manual-full';
+  /** Optional page hostname override (defaults to `window.location.hostname`). */
+  pageHostname?: string;
+}
+
+export function isLoopbackHostname(hostname: string | null | undefined): boolean {
+  if (!hostname) return false;
+  const h = hostname.trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
 }
 
 export interface InboundNetRelayEvent {
@@ -247,12 +326,17 @@ export class LocalEngineClient {
   private ws: EngineWebSocketLike | null = null;
   private seqCounter = 0;
   private pending = new Map<string, PendingRequest>();
+  private activeProbePromise: Promise<EngineWelcomePayload | null> | null = null;
+  private silentProbeAttempted = false;
 
   private snapshot: LocalEngineSnapshot;
+  private latestMcuHilPose: McuHilPosePayload | null = null;
   private readonly stateListeners = new Set<(snap: LocalEngineSnapshot) => void>();
   private readonly relayListeners = new Set<(ev: InboundNetRelayEvent) => void>();
   private readonly lanRoomsListeners = new Set<(rooms: RoomDirectoryEntry[]) => void>();
   private readonly statePushListeners = new Set<(push: EngineStatePushPayload) => void>();
+  private readonly mcuHilStatusListeners = new Set<(status: McuHilStatusPayload) => void>();
+  private readonly mcuHilPoseListeners = new Set<(pose: McuHilPosePayload) => void>();
 
   constructor(options: LocalEngineClientOptions = {}) {
     this.clientKind = options.clientKind ?? detectDefaultClientKind();
@@ -279,6 +363,7 @@ export class LocalEngineClient {
       simRender: null,
       sensors: null,
       mcuBoards: [],
+      mcuHilStatus: null,
       lanRooms: [],
       lastError: null,
     };
@@ -291,8 +376,15 @@ export class LocalEngineClient {
       lease: { ...this.snapshot.lease },
       gpus: [...this.snapshot.gpus],
       mcuBoards: [...this.snapshot.mcuBoards],
+      mcuHilStatus: this.snapshot.mcuHilStatus
+        ? { ...this.snapshot.mcuHilStatus, boards: [...this.snapshot.mcuHilStatus.boards] }
+        : null,
       lanRooms: [...this.snapshot.lanRooms],
     };
+  }
+
+  getLatestMcuHilPose(): McuHilPosePayload | null {
+    return this.latestMcuHilPose;
   }
 
   getCapabilities(): EngineCapabilities {
@@ -339,36 +431,85 @@ export class LocalEngineClient {
     };
   }
 
+  onMcuHilStatus(listener: (status: McuHilStatusPayload) => void): () => void {
+    this.mcuHilStatusListeners.add(listener);
+    return () => {
+      this.mcuHilStatusListeners.delete(listener);
+    };
+  }
+
+  onMcuHilPose(listener: (pose: McuHilPosePayload) => void): () => void {
+    this.mcuHilPoseListeners.add(listener);
+    return () => {
+      this.mcuHilPoseListeners.delete(listener);
+    };
+  }
+
   /**
-   * Auto-probes `127.0.0.1:18740..18744` in order and connects to the first
-   * responsive local `SimMaster.Engine` instance, completing `engine.hello` -> `engine.welcome`.
+   * Probes local `SimMaster.Engine` instance(s) and completes `engine.hello` -> `engine.welcome`.
+   * - `mode: 'auto-silent'`: silent startup check; avoids console red-error floods on pure web origins
+   *   (skips on remote domains, tries only default port `18740` once on `localhost/127.0.0.1`, full scan in Electron).
+   * - `mode: 'manual-full'` (default): scans full port range `18740..18744` on explicit user request.
    */
-  async probeAndConnect(): Promise<EngineWelcomePayload | null> {
+  async probeAndConnect(options: ProbeLocalEngineOptions = {}): Promise<EngineWelcomePayload | null> {
     if (this.isConnected()) {
       return null;
     }
+    if (this.activeProbePromise) {
+      return this.activeProbePromise;
+    }
 
-    this.updateSnapshot({ status: 'probing', lastError: null });
+    const mode = options.mode ?? 'manual-full';
+    let portsToProbe: readonly number[] = this.ports;
 
-    for (const port of this.ports) {
-      try {
-        const welcome = await this.connectToPort(port, this.probeTimeoutMs);
-        return welcome;
-      } catch {
-        // Continue probing next port in LOCAL_ENGINE_PORT_RANGE.
+    if (mode === 'auto-silent') {
+      if (this.silentProbeAttempted) {
+        return null;
+      }
+      this.silentProbeAttempted = true;
+
+      if (this.clientKind !== 'electron') {
+        const hostname =
+          options.pageHostname ??
+          (typeof window !== 'undefined' && window.location ? window.location.hostname : '');
+        if (!isLoopbackHostname(hostname)) {
+          return null;
+        }
+        const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
+        portsToProbe = [defaultPort];
       }
     }
 
-    this.updateSnapshot({
-      status: 'disconnected',
-      connectedPort: null,
-      capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
-      lease: { ...DEFAULT_CONTROL_LEASE },
-      lastError: `No local SimMaster.Engine detected on ${this.host}:${this.ports[0]}..${
-        this.ports[this.ports.length - 1]
-      }`,
+    const runProbe = async (): Promise<EngineWelcomePayload | null> => {
+      this.updateSnapshot({ status: 'probing', lastError: null });
+
+      for (const port of portsToProbe) {
+        try {
+          const welcome = await this.connectToPort(port, this.probeTimeoutMs);
+          return welcome;
+        } catch {
+          // Continue probing next candidate port.
+        }
+      }
+
+      const rangeDesc =
+        portsToProbe.length === 1
+          ? `${this.host}:${portsToProbe[0]}`
+          : `${this.host}:${portsToProbe[0]}..${portsToProbe[portsToProbe.length - 1]}`;
+      this.updateSnapshot({
+        status: 'disconnected',
+        connectedPort: null,
+        capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
+        lease: { ...DEFAULT_CONTROL_LEASE },
+        lastError: `No local SimMaster.Engine detected on ${rangeDesc}`,
+      });
+      return null;
+    };
+
+    this.activeProbePromise = runProbe().finally(() => {
+      this.activeProbePromise = null;
     });
-    return null;
+    return this.activeProbePromise;
   }
 
   async connectToPort(
@@ -483,6 +624,7 @@ export class LocalEngineClient {
     }
     this.pending.clear();
 
+    this.latestMcuHilPose = null;
     this.updateSnapshot({
       status: 'disconnected',
       connectedPort: null,
@@ -491,6 +633,7 @@ export class LocalEngineClient {
       osPlatform: null,
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
+      mcuHilStatus: null,
       lanRooms: [],
     });
   }
@@ -503,12 +646,15 @@ export class LocalEngineClient {
       clientId: this.clientId,
       ...(reason ? { reason } : {}),
     };
-    const lease = await this.sendRequest<EngineControlTakeoverReq, ControlLeaseState>(
-      'control.takeover',
-      req
-    );
-    this.updateSnapshot({ lease });
-    return lease;
+    const resp = await this.sendRequest<
+      EngineControlTakeoverReq,
+      ControlLeaseState | EngineStatePushPayload
+    >('control.takeover', req);
+    if (resp && typeof resp === 'object' && 'leaseEpoch' in resp) {
+      this.updateSnapshot({ lease: resp });
+      return resp;
+    }
+    return this.getControlLease();
   }
 
   sendSimInput(input: DirectControlInput, seq: number): boolean {
@@ -578,7 +724,7 @@ export class LocalEngineClient {
       channel,
       dataBase64: bytesToBase64(data),
     };
-    return this.sendEnvelope({ type: 'net.relay', payload });
+    return this.sendEnvelope({ type: 'net.relayFrame', payload });
   }
 
   /**
@@ -669,6 +815,16 @@ export class LocalEngineClient {
       }
       if (env.type === 'engine.welcome') {
         this.applyWelcome(env.payload as EngineWelcomePayload, port);
+      } else if (env.type === 'engine.statePush' || env.type === 'engine.state') {
+        this.applyStatePush(env.payload as EngineStatePushPayload);
+      } else if (env.type === 'mcu.hilStatus') {
+        this.applyMcuHilStatus(env.payload as McuHilStatusPayload);
+      } else if (
+        (env.type === 'control.lease' || env.type === 'control.leaseChanged') &&
+        env.payload &&
+        typeof env.payload === 'object'
+      ) {
+        this.updateSnapshot({ lease: env.payload as ControlLeaseState });
       }
       return;
     }
@@ -678,20 +834,43 @@ export class LocalEngineClient {
         this.applyWelcome(env.payload as EngineWelcomePayload, port);
         break;
       case 'control.lease':
+      case 'control.leaseChanged':
         if (env.payload && typeof env.payload === 'object') {
           this.updateSnapshot({ lease: env.payload as ControlLeaseState });
         }
         break;
-      case 'engine.state': {
-        const push = env.payload as EngineStatePushPayload;
-        this.updateSnapshot({
-          ...(push.mcuBoards ? { mcuBoards: push.mcuBoards } : {}),
-          ...(push.sensors ? { sensors: push.sensors } : {}),
-          ...(push.lanWebServer ? { lanWebServer: push.lanWebServer } : {}),
-          ...(push.simRender ? { simRender: push.simRender } : {}),
-        });
-        for (const listener of this.statePushListeners) {
-          listener(push);
+      case 'engine.statePush':
+      case 'engine.state':
+        this.applyStatePush(env.payload as EngineStatePushPayload);
+        break;
+      case 'mcu.hilStatus':
+        this.applyMcuHilStatus(env.payload as McuHilStatusPayload);
+        break;
+      case 'mcu.hilPose':
+        this.applyMcuHilPose(env.payload as McuHilPosePayload);
+        break;
+      case 'mcu.telemetry': {
+        const telemetry = env.payload as { boards?: McuBoardTelemetry[] } | null;
+        if (telemetry && Array.isArray(telemetry.boards)) {
+          this.applyStatePush({ mcuBoards: telemetry.boards });
+        }
+        break;
+      }
+      case 'sensors.status': {
+        if (env.payload && typeof env.payload === 'object') {
+          this.applyStatePush({ sensors: env.payload as SensorsBridgeStatus });
+        }
+        break;
+      }
+      case 'lan.webServerStatus': {
+        if (env.payload && typeof env.payload === 'object') {
+          this.applyStatePush({ lanWebServer: env.payload as LanWebServerStatus });
+        }
+        break;
+      }
+      case 'render.simRenderStatus': {
+        if (env.payload && typeof env.payload === 'object') {
+          this.applyStatePush({ simRender: env.payload as SimRenderStatus });
         }
         break;
       }
@@ -705,6 +884,7 @@ export class LocalEngineClient {
         }
         break;
       }
+      case 'net.relayFrame':
       case 'net.relay': {
         const relay = env.payload as EngineNetRelayPayload;
         if (
@@ -726,6 +906,54 @@ export class LocalEngineClient {
       }
       default:
         break;
+    }
+  }
+
+  private applyStatePush(push: EngineStatePushPayload | null | undefined): void {
+    if (!push || typeof push !== 'object') return;
+    this.updateSnapshot({
+      ...(push.mcuBoards ? { mcuBoards: push.mcuBoards } : {}),
+      ...(push.sensors ? { sensors: push.sensors } : {}),
+      ...(push.lanWebServer ? { lanWebServer: push.lanWebServer } : {}),
+      ...(push.simRender ? { simRender: push.simRender } : {}),
+    });
+    for (const listener of this.statePushListeners) {
+      try {
+        listener(push);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  }
+
+  private applyMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
+    if (!status || typeof status !== 'object') return;
+    const boards = Array.isArray(status.boards) ? status.boards : undefined;
+    this.updateSnapshot({
+      mcuHilStatus: status,
+      ...(boards ? { mcuBoards: boards } : {}),
+    });
+    for (const listener of this.mcuHilStatusListeners) {
+      try {
+        listener(status);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  }
+
+  private applyMcuHilPose(pose: McuHilPosePayload | null | undefined): void {
+    if (!pose || typeof pose !== 'object') return;
+    this.latestMcuHilPose = pose;
+    if (Array.isArray(pose.boards)) {
+      this.snapshot = { ...this.snapshot, mcuBoards: pose.boards };
+    }
+    for (const listener of this.mcuHilPoseListeners) {
+      try {
+        listener(pose);
+      } catch {
+        // Isolate subscriber errors.
+      }
     }
   }
 

@@ -41,21 +41,21 @@ export function ControlLeaseBanner({ className = '' }: ControlLeaseBannerProps) 
   return (
     <div
       role="status"
-      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-amber-950/90 border-b border-amber-400/50 text-amber-100 backdrop-blur-md shadow-lg ${className}`}
+      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-[#1D150B]/92 border-b border-[#F4A261]/55 text-[#FDE4C8] backdrop-blur-md shadow-lg ${className}`}
     >
       <div className="flex items-center gap-3 min-w-0">
-        <MonitorSmartphone className="w-5 h-5 text-amber-300 shrink-0" />
+        <MonitorSmartphone className="w-5 h-5 text-[#F4A261] shrink-0" />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide">
             <span>{t('web.lease.title')}</span>
-            <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 font-mono text-[10px]">
+            <span className="px-1.5 py-0.5 rounded-[2px] bg-[#F4A261]/20 text-[#FFD0A3] sm-mono text-[10px]">
               {t('web.lease.owner', ownerLabel, ownerKind)}
             </span>
-            <span className="text-amber-300/80 font-mono text-[10px]">
+            <span className="text-[#F4A261]/80 sm-mono text-[10px]">
               {t('web.lease.clientsCount', lease.connectedClientsCount)}
             </span>
           </div>
-          <p className="text-[11px] text-amber-200/80 truncate">{t('web.lease.subtitle')}</p>
+          <p className="text-[11px] text-[#E6C7A3]/85 truncate">{t('web.lease.subtitle')}</p>
         </div>
       </div>
 

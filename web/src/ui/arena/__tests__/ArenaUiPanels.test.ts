@@ -1,0 +1,957 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import { I18nProvider } from '@/i18n';
+import { useAppStore } from '@/store';
+import {
+  ArenaChamferFrame,
+  ConnectionPathBadge,
+  DualSegmentUsageBar,
+  GlobalTopChromeView,
+  HudConsole,
+  HudRoomPanel,
+  OfficialMouseInputStrip,
+  PROP_TABS,
+  PlayerSettingsPanelView,
+  QuickGraphicsPopover,
+  QuickSimPopover,
+  REFEREE_GRID_ACTIONS,
+  SM_THEME,
+  buildPropStatePatch,
+  computeDualSegmentPercents,
+  computeHudScale,
+  createInitialPropsConsoleState,
+  cycleRuneBladeState,
+  deriveHostMigrationStatus,
+  formatBackendShortLabel,
+  formatConnectionPath,
+  trBlChamferClipPath,
+} from '../index';
+import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
+import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
+import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
+import { IdentityModal } from '@/ui/panels/IdentityModal';
+import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
+import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
+import { SplashView, shouldDisplaySplash } from '@/ui/panels/SplashView';
+import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
+import { SettlementOverlay } from '@/ui/hud/SettlementOverlay';
+import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
+import {
+  deriveCanManageRoom,
+  derivePenaltyScreenState,
+  resolveRobotInputCapabilities,
+} from '@/ui/ArenaViewport';
+import { APP_BUILD_VERSION } from '@/version';
+import { InputAdapter } from '@/input';
+import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+
+function renderWithI18n(node: React.ReactElement): string {
+  return renderToStaticMarkup(
+    React.createElement(I18nProvider, { language: 'zh-CN', children: node })
+  );
+}
+
+describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
+  it('generates exact TR+BL 45° chamfer clip-path matching native ChamferFrame.cs', () => {
+    expect(trBlChamferClipPath(10)).toBe(
+      'polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))'
+    );
+    expect(SM_THEME.obsidian).toBe('#070B12');
+    expect(SM_THEME.blue).toBe('#00B4D8');
+    expect(SM_THEME.red).toBe('#E63946');
+    expect(SM_THEME.surface).toBe('rgba(15, 22, 34, 0.80)');
+    expect(SM_THEME.surfacePopover).toBe('rgba(11, 18, 31, 0.95)');
+  });
+
+  it('computes 1920x1080 responsive HUD scale clamped to [0.5, 2.0]', () => {
+    expect(computeHudScale(1920, 1080)).toBeCloseTo(1.0, 5);
+    expect(computeHudScale(1280, 720)).toBeCloseTo(1280 / 1920, 5);
+    expect(computeHudScale(640, 360)).toBe(0.5);
+    expect(computeHudScale(5120, 2880)).toBe(2.0);
+    expect(computeHudScale(0, 0)).toBe(1);
+  });
+
+  it('clamps DualSegmentUsageBar ratios and shows divider only when total > app', () => {
+    const normal = computeDualSegmentPercents(0.35, 0.72);
+    expect(normal.appPct).toBeCloseTo(35, 4);
+    expect(normal.totalPct).toBeCloseTo(72, 4);
+    expect(normal.showDivider).toBe(true);
+
+    // When app > total, total automatically elevates to app
+    const inverted = computeDualSegmentPercents(0.65, 0.4);
+    expect(inverted.appPct).toBeCloseTo(65, 4);
+    expect(inverted.totalPct).toBeCloseTo(65, 4);
+    expect(inverted.showDivider).toBe(false);
+
+    // Out-of-range clamping
+    const clamped = computeDualSegmentPercents(1.5, -0.2);
+    expect(clamped.appPct).toBe(100);
+    expect(clamped.totalPct).toBe(100);
+    expect(clamped.showDivider).toBe(false);
+  });
+
+  it('formats render backend pills and WebRTC connection path badges accurately', () => {
+    expect(formatBackendShortLabel('three-webgpu')).toBe('WebGPU');
+    expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
+    expect(formatBackendShortLabel('simrender-shm')).toBe('SimRender');
+
+    expect(formatConnectionPath('lan-direct').shortLabel).toBe('局域网直连');
+    expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
+    expect(formatConnectionPath('ipv4-stun').shortLabel).toBe('IPv4打洞');
+    expect(formatConnectionPath('turn-relay').shortLabel).toBe('TURN');
+    expect(formatConnectionPath('offline-lan').shortLabel).toBe('离线LAN');
+  });
+});
+
+describe('HudConsole 5-Prop Debugger & Referee Grid State Mapping', () => {
+  it('defines exact 3x3 native referee actions and 5 official prop tabs', () => {
+    expect(REFEREE_GRID_ACTIONS).toHaveLength(9);
+    expect(REFEREE_GRID_ACTIONS.map((a) => a.label)).toEqual([
+      '进入准备阶段',
+      '15s 自检',
+      '5s 倒计时',
+      '官方暂停',
+      '重置比赛',
+      '判定胜负',
+      '双方黄牌',
+      '罚下所有',
+      '复活所有',
+    ]);
+    expect(PROP_TABS.map((t) => t.value)).toEqual([
+      'outpost',
+      'base',
+      'energy',
+      'core',
+      'station',
+    ]);
+  });
+
+  it('maps all 5 props including 5-blade bitmasks and 6-DOF tech core joints into RenderPropState', () => {
+    const state = createInitialPropsConsoleState();
+    state.outpost.red.hp = 420;
+    state.outpost.red.owner = 'blue';
+    state.base.red.openingPct = 65;
+    state.base.red.crownOffsetMm = 140;
+    state.energy.team = 'blue';
+    state.energy.isLarge = true;
+    state.energy.blades = ['locked', 'lit', 'off', 'locked', 'off'];
+    state.station.redDoorPct = 80;
+    state.core.red.turnDeg = 35;
+    state.core.red.shoulderDeg = -20;
+    state.core.red.elbowDeg = 45;
+    state.core.red.wristDeg = 12;
+    state.core.red.yawDeg = -15;
+    state.core.red.spinDeg = 90;
+    state.core.red.rollDeg = 18;
+    state.core.red.liftMm = 180;
+    state.core.red.pitchDeg = 60;
+
+    const patch = buildPropStatePatch(state);
+    expect(patch.redOutpostHp).toBe(420);
+    expect(patch.redOutpostOwner).toBe('blue');
+    expect(patch.redBaseOpening).toBeCloseTo(0.65, 5);
+    expect(patch.redBaseCrownOffsetMm).toBe(140);
+    expect(patch.powerRuneTeam).toBe('blue');
+    expect(patch.powerRuneLargeMode).toBe(true);
+    // Blade 0 locked (bit 0), blade 1 lit (bit 1), blade 3 locked (bit 3) -> litMask = 0b01011 = 11, lockedMask = 0b01001 = 9
+    expect(patch.powerRuneLitMask).toBe(0b01011);
+    expect(patch.powerRuneLockedMask).toBe(0b01001);
+    expect(patch.powerRuneProgress).toBe(2);
+    expect(patch.stationDoorOpenRed).toBeCloseTo(0.8, 5);
+    expect(patch.redCoreTurnDeg).toBe(35);
+    expect(patch.redCoreJoints).toEqual({
+      shoulder: -20,
+      elbow: 45,
+      wrist: 12,
+      yaw: -15,
+      spin: 90,
+      roll: 18,
+      lift: 180,
+      pitch: 60,
+    });
+  });
+
+  it('cycles power rune blades off -> lit -> locked -> off', () => {
+    const b0 = createInitialPropsConsoleState().energy.blades;
+    const b1 = cycleRuneBladeState(b0, 2); // off -> lit
+    expect(b1[2]).toBe('lit');
+    const b2 = cycleRuneBladeState(b1, 2); // lit -> locked
+    expect(b2[2]).toBe('locked');
+    const b3 = cycleRuneBladeState(b2, 2); // locked -> off
+    expect(b3[2]).toBe('off');
+  });
+});
+
+describe('HudRoomPanel Host Migration Derivation', () => {
+  const sampleRoom: RoomDirectoryEntry = {
+    roomId: 'room-1',
+    roomCode: '654321',
+    roomName: '华南测试房',
+    hostName: 'OriginalHost',
+    arenaId: 'rmuc2027_7v7',
+    venueId: 'default_studio',
+    format: '7V7',
+    memberCount: 2,
+    maxMembers: 14,
+    hasPassword: false,
+    allowDirectControl: true,
+    source: 'webrtc-public',
+    lastSeenMs: Date.now(),
+  };
+
+  it('reports healthy original host when owner is online', () => {
+    const members: RoomMemberView[] = [
+      {
+        peerId: 'p1',
+        publicPlayerId: '1000-2000-3001',
+        displayName: 'OriginalHost',
+        role: 0,
+        robotId: 3,
+        profileId: 'wheel_leg',
+        isReady: true,
+        isOwner: true,
+        isAdmin: true,
+        isOnline: true,
+        isVerifiedIdentity: true,
+        connectionPath: 'local-host',
+        rttMs: 0,
+        hasLocalEngine: true,
+      },
+    ];
+    const status = deriveHostMigrationStatus(members, sampleRoom);
+    expect(status.isMigrated).toBe(false);
+    expect(status.originalHostOnline).toBe(true);
+  });
+
+  it('detects acting-host migration when original host goes offline', () => {
+    const members: RoomMemberView[] = [
+      {
+        peerId: 'p1',
+        publicPlayerId: '1000-2000-3001',
+        displayName: 'OriginalHost',
+        role: 0,
+        robotId: 3,
+        profileId: 'wheel_leg',
+        isReady: true,
+        isOwner: true,
+        isAdmin: true,
+        isOnline: false,
+        isVerifiedIdentity: true,
+        connectionPath: 'turn-relay',
+        rttMs: 120,
+        hasLocalEngine: true,
+      },
+      {
+        peerId: 'p2',
+        publicPlayerId: '1000-2000-3002',
+        displayName: 'DeputyAdmin',
+        role: 0,
+        robotId: 103,
+        profileId: 'tunnel_sentry',
+        isReady: true,
+        isOwner: false,
+        isAdmin: true,
+        isOnline: true,
+        isVerifiedIdentity: true,
+        connectionPath: 'lan-direct',
+        rttMs: 8,
+        hasLocalEngine: false,
+      },
+    ];
+    const status = deriveHostMigrationStatus(members, sampleRoom);
+    expect(status.isMigrated).toBe(true);
+    expect(status.originalHostOnline).toBe(false);
+    expect(status.actingHostName).toBe('DeputyAdmin');
+  });
+});
+
+describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', () => {
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+  });
+
+  it('renders GlobalTopChromeView, QuickGraphicsPopover and QuickSimPopover cleanly', () => {
+    const chromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, { activePopover: 'graphics', inline: true })
+    );
+    expect(chromeHtml).toContain('战车与操控');
+    expect(chromeHtml).toContain('WebGPU');
+    expect(chromeHtml).toContain('预览自瞄画面（海康视角）');
+
+    const simHtml = renderWithI18n(
+      React.createElement(QuickSimPopover, { onClose: () => {} })
+    );
+    expect(simHtml).toContain('算法外设与视觉链路');
+    expect(simHtml).toContain('一键扶正');
+    expect(simHtml).toContain('唤醒本地引擎');
+    expect(simHtml).not.toContain('simmaster://');
+
+    const gfxHtml = renderWithI18n(
+      React.createElement(QuickGraphicsPopover, { onClose: () => {} })
+    );
+    expect(gfxHtml).toContain('主视角曝光 EV');
+    expect(gfxHtml).toContain('自瞄低曝光 EV');
+    expect(gfxHtml).not.toContain('simmaster://');
+  });
+
+  it('renders HudRoomPanel, HudConsole, OfficialMouseInputStrip & PlayerSettingsPanelView', () => {
+    const roomHtml = renderWithI18n(React.createElement(HudRoomPanel, { inline: true }));
+    expect(roomHtml).toContain('单机 ·');
+    expect(roomHtml).toContain('参战 1 / 观战 0');
+
+    const refConsoleHtml = renderWithI18n(
+      React.createElement(HudConsole, { defaultTab: 'referee' })
+    );
+    expect(refConsoleHtml).toContain('裁判操作');
+    expect(refConsoleHtml).toContain('进入准备阶段');
+    expect(refConsoleHtml).toContain('15s 自检');
+    expect(refConsoleHtml).toContain('5s 倒计时');
+    expect(refConsoleHtml).toContain('官方暂停');
+    expect(refConsoleHtml).toContain('重置比赛');
+    expect(refConsoleHtml).toContain('判定胜负');
+    expect(refConsoleHtml).toContain('双方黄牌');
+    expect(refConsoleHtml).toContain('罚下所有');
+    expect(refConsoleHtml).toContain('复活所有');
+    expect(refConsoleHtml).not.toContain('data-verdict-menu');
+
+    const verdictOpenHtml = renderWithI18n(
+      React.createElement(HudConsole, { defaultTab: 'referee', defaultVerdictOpen: true })
+    );
+    expect(verdictOpenHtml).toContain('data-verdict-menu');
+    expect(verdictOpenHtml).toContain('判红胜');
+    expect(verdictOpenHtml).toContain('判蓝胜');
+    expect(verdictOpenHtml).toContain('判平局');
+
+    const propsConsoleHtml = renderWithI18n(
+      React.createElement(HudConsole, { defaultTab: 'props' })
+    );
+    expect(propsConsoleHtml).toContain('前哨站');
+    expect(propsConsoleHtml).toContain('科技核心');
+    expect(propsConsoleHtml).toContain('飞镖站');
+
+    const collapsedHtml = renderWithI18n(
+      React.createElement(HudConsole, { defaultCollapsed: true })
+    );
+    expect(collapsedHtml).toContain('«');
+
+    const mouseHtml = renderWithI18n(
+      React.createElement(OfficialMouseInputStrip, {
+        leftHeld: true,
+        rightHeld: true,
+        pointerCaptured: true,
+        autoAimLocked: true,
+        autoAimTargetLabel: 'R3',
+      })
+    );
+    expect(mouseHtml).toContain('视角已捕获');
+    expect(mouseHtml).toContain('锁定 R3');
+
+    const pPanelHtml = renderWithI18n(
+      React.createElement(PlayerSettingsPanelView, { isOpen: true, onClose: () => {} })
+    );
+    expect(pPanelHtml).toContain('阵营与席位');
+    expect(pPanelHtml).toContain('战车机型');
+    expect(pPanelHtml).toContain('操控与自瞄');
+    expect(pPanelHtml).toContain('战车参数');
+    expect(pPanelHtml).toContain('登录战车 / 应用设置');
+    expect(pPanelHtml).toContain('唤醒本地引擎');
+    expect(pPanelHtml).not.toContain('simmaster://');
+  });
+
+  it('renders 2-stage SettingsOverlay, 3-tab OscilloscopeOverlay, Vt13Overlay & IdentityModal', () => {
+    const stage1Html = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: false })
+    );
+    expect(stage1Html).toContain('按 ESC 返回');
+    expect(stage1Html).toContain('系统设置 ▸');
+    expect(stage1Html).not.toContain('继续仿真');
+    expect(stage1Html).not.toContain('实时示波器');
+    expect(stage1Html).not.toContain('VT13 遥控器');
+    expect(stage1Html).not.toContain('data-settings-detail-pane');
+
+    const stage2Html = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: true })
+    );
+    expect(stage2Html).toContain('战车板材');
+    expect(stage2Html).toContain('黑 3K 碳纤维');
+    expect(stage2Html).toContain('战车 CNC 件');
+    expect(stage2Html).toContain('FPS 帧率达成');
+
+    const systemTabHtml = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: true, defaultTab: 'system' })
+    );
+    expect(systemTabHtml).toContain('界面语言');
+    expect(systemTabHtml).toContain('跟随系统');
+    expect(systemTabHtml).toContain('简体中文');
+    expect(systemTabHtml).toContain('English');
+    expect(systemTabHtml).toContain('清空全部网页缓存并刷新');
+    expect(systemTabHtml).toContain('自动保留您的本机身份私钥');
+    expect(systemTabHtml).not.toContain('simmaster://');
+
+    const scopeHtml = renderWithI18n(
+      React.createElement(OscilloscopeOverlay, { isOpen: true })
+    );
+    expect(scopeHtml).toContain('实时波形');
+    expect(scopeHtml).toContain('外设与链路');
+    expect(scopeHtml).toContain('3D 位置指示');
+
+    const vt13Html = renderWithI18n(React.createElement(Vt13Overlay, { isOpen: true }));
+    expect(vt13Html).toContain('VT13 遥控器');
+    expect(vt13Html).toContain('data-vt13-svg');
+    expect(vt13Html).toContain('viewBox="0 0 432 288"');
+    expect(vt13Html).toContain('data-vt13-control="stick_left"');
+    expect(vt13Html).toContain('data-vt13-control="stick_right"');
+    expect(vt13Html).toContain('data-vt13-control="wheel_track"');
+    expect(vt13Html).toContain('data-vt13-control="btn_Trigger"');
+    expect(vt13Html).toContain('data-vt13-control="btn_Fn1"');
+    expect(vt13Html).toContain('data-vt13-control="btn_Fn2"');
+    expect(vt13Html).toContain('data-vt13-control="btn_Pause"');
+    expect(vt13Html).toContain('data-vt13-control="btn_power"');
+    expect(vt13Html).toContain('data-vt13-control="mode_C"');
+    expect(vt13Html).toContain('data-vt13-control="mode_N"');
+    expect(vt13Html).toContain('data-vt13-control="mode_S"');
+    // Pure hardware remote body: zero virtual WASD keycap grid and zero numeric channel/scale footer
+    expect(vt13Html).not.toContain('key_W');
+    expect(vt13Html).not.toContain('>Shift<');
+    expect(vt13Html).not.toContain('>Ctrl<');
+    expect(vt13Html).not.toContain('L: 0.00');
+    expect(vt13Html).not.toContain('R: 0.00');
+    expect(vt13Html).not.toContain('拨轮:');
+    expect(vt13Html).not.toContain('挡位:');
+
+    const idHtml = renderWithI18n(React.createElement(IdentityModal, { isOpen: true }));
+    expect(idHtml).toContain('data-identity-modal');
+
+    const idImportHtml = renderWithI18n(
+      React.createElement(IdentityModal, { isOpen: true, defaultTab: 'import' })
+    );
+    expect(idImportHtml).toContain('选择 .pem 文件');
+    expect(idImportHtml).toContain('data-pem-dropzone');
+    expect(idImportHtml).not.toContain('旧版');
+    expect(idImportHtml).not.toContain('SMID-1');
+
+    const idProfileHtml = renderWithI18n(
+      React.createElement(IdentityModal, {
+        isOpen: true,
+        defaultTab: 'profile',
+        identityOverride: {
+          version: 1,
+          algorithm: 'Ed25519',
+          publicPlayerId: '4829-1034-7261',
+          displayName: 'PemPilot',
+          publicKeyB64: 'pub',
+          privateKeyB64: 'priv',
+          identityCode:
+            '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----',
+          createdAtIso: '2026-12-25T00:00:00.000Z',
+        },
+      })
+    );
+    expect(idProfileHtml).toContain('4829-1034-7261');
+    expect(idProfileHtml).toContain('复制 PEM 私钥');
+    expect(idProfileHtml).toContain('下载 .pem 备份');
+    expect(idProfileHtml).toContain('该文件/文本为您的');
+    expect(idProfileHtml).toContain('私钥');
+    expect(idProfileHtml).toContain('删除本机身份');
+
+    const barHtml = renderWithI18n(
+      React.createElement(
+        ArenaChamferFrame,
+        { showBrackets: true },
+        React.createElement(DualSegmentUsageBar, { appRatio: 0.4, totalRatio: 0.8, label: 'CPU' }),
+        React.createElement(ConnectionPathBadge, { path: 'ipv6-direct' })
+      )
+    );
+    expect(barHtml).toContain('CPU');
+    expect(barHtml).toContain('IPv6 直连');
+  });
+
+  it('renders MainMenuPanel, SoloSetupPanel & UnifiedMultiplayerLobby with GlobalTopChromeView and clean native copy', () => {
+    const mainMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
+    expect(mainMenuHtml).toContain('data-global-top-chrome');
+    expect(mainMenuHtml).toContain('ROBOMASTER');
+    expect(mainMenuHtml).toContain('创建房间');
+    expect(mainMenuHtml).toContain('加入比赛');
+    expect(mainMenuHtml).toContain('系统设置');
+    expect(mainMenuHtml).not.toContain('战车与操控');
+    expect(mainMenuHtml).not.toContain('导入战车');
+    expect(mainMenuHtml).not.toContain('语言切换');
+    expect(mainMenuHtml).not.toContain('simmaster://');
+    const escapedVer = APP_BUILD_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(mainMenuHtml.match(new RegExp(escapedVer, 'g'))).toHaveLength(1);
+    // Left scrim must never apply backdrop-blur onto the live 3D arena canvas
+    const scrimMatch = mainMenuHtml.match(/<div[^>]*data-main-menu-scrim[^>]*>/);
+    expect(scrimMatch?.[0]).toBeTruthy();
+    expect(scrimMatch?.[0]).not.toContain('backdrop-blur');
+
+    // Even when local engine is connected, version string appears strictly once (bottom-left)
+    useAppStore.getState().patchCapabilities({ localEngineConnected: true });
+    const connectedMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
+    expect(connectedMenuHtml.match(new RegExp(escapedVer, 'g'))).toHaveLength(1);
+    useAppStore.getState().resetStore();
+
+    const soloHtml = renderWithI18n(React.createElement(SoloSetupPanel));
+    expect(soloHtml).toContain('data-global-top-chrome');
+    expect(soloHtml).toContain('创建房间');
+
+    const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
+    expect(lobbyHtml).toContain('data-global-top-chrome');
+    expect(lobbyHtml).toContain('加入比赛');
+    expect(lobbyHtml).toContain('主菜单');
+    expect(lobbyHtml).not.toContain('返回主菜单');
+    expect(lobbyHtml).not.toContain('6 位房间号快速加入');
+    expect(lobbyHtml.match(/创建房间/g)).toHaveLength(1);
+    expect(lobbyHtml.match(/刷新列表/g)).toHaveLength(1);
+  });
+
+  it('renders SplashView telemetry on cold boot, suppresses on skipSplash, and renders SettlementOverlay at z-[95]', () => {
+    const coldSplashHtml = renderWithI18n(
+      React.createElement(SplashView, {
+        bootDecision: {
+          mode: 'cold-boot',
+          skipSplash: false,
+          reason: 'no-prior-state',
+          fallbackScreen: 'menu',
+          manifestHash: 'mf2-abc',
+        },
+        progress: {
+          phaseLabel: '正在装配 3D 赛场...',
+          bundleId: 'arena_rmuc2027_7v7',
+          currentFile: 'arenas/rmuc2027_7v7/field.glb',
+          downloadedBytes: 28 * 1024 * 1024,
+          totalBytes: 28 * 1024 * 1024,
+          percent: 96,
+          speedBytesPerSec: 0,
+          cachedFileCount: 63,
+          totalFileCount: 63,
+          updatedFileCount: 0,
+          isBlocking: true,
+          canCancel: false,
+          error: null,
+        },
+      }),
+    );
+    expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
+    expect(coldSplashHtml).toContain('96%');
+    expect(coldSplashHtml).toContain('3D 装配中');
+    expect(coldSplashHtml).toContain('缓存命中 63/63');
+
+    // Zero-splash instant-restore MUST never render SplashView
+    expect(
+      shouldDisplaySplash(
+        {
+          mode: 'instant-restore',
+          skipSplash: true,
+          targetState: {
+            schemaVersion: 2,
+            appVersion: '0.13.0',
+            manifestHash: 'mf2-abc',
+            savedAtMs: Date.now(),
+            screen: 'menu',
+            arenaId: 'rmuc2027_7v7',
+            venueId: 'default_studio',
+            selectedProfileId: 'wheel_leg',
+            selectedTeam: 'red',
+            selectedRobotId: 3,
+            controlSource: 'direct',
+            cameraMode: 3,
+            hadCompletedInitialLoad: true,
+          },
+          manifestHash: 'mf2-abc',
+        },
+        {
+          phaseLabel: '加载核心资源',
+          bundleId: 'core',
+          currentFile: '',
+          downloadedBytes: 0,
+          totalBytes: 0,
+          percent: 50,
+          speedBytesPerSec: 0,
+          cachedFileCount: 0,
+          totalFileCount: 1,
+          updatedFileCount: 0,
+          isBlocking: true,
+          canCancel: false,
+          error: null,
+        },
+      ),
+    ).toBe(false);
+
+    // SettlementOverlay sits at z-[95] (strictly above TopChrome z-35 & ToastStack z-[90])
+    const settlementSnap: MatchSnapshot = {
+      sequence: 1,
+      resetSequence: 0,
+      arenaId: 'rmuc2027_7v7',
+      stage: MatchStage.Settlement,
+      phaseRemainingSeconds: 0,
+      elapsedSeconds: 120,
+      redGold: 500,
+      blueGold: 400,
+      redBaseHp: 5000,
+      blueBaseHp: 0,
+      redOutpostHp: 1500,
+      blueOutpostHp: 0,
+      redScore: 1,
+      blueScore: 0,
+      redControl: 60,
+      blueControl: 40,
+      winnerTeam: 1,
+      winReasonCode: 1,
+      currentRound: 1,
+      totalRounds: 1,
+      robots: [],
+      territories: [],
+      rune: {
+        angleRad: 0,
+        direction: 1,
+        redStage: 0,
+        blueStage: 0,
+        redLitMask: 0,
+        blueLitMask: 0,
+        redRemainingSec: 0,
+        blueRemainingSec: 0,
+        isLarge: false,
+        isStopped: false,
+      },
+      customUiGraphics: [],
+      muzzleSpeedMps: 25,
+    };
+    const settlementHtml = renderWithI18n(
+      React.createElement(SettlementOverlay, {
+        snapshot: settlementSnap,
+        viewerTeam: 'red',
+        stageOverride: 2,
+      }),
+    );
+    expect(settlementHtml).toContain('z-[95]');
+    expect(settlementHtml).toContain('data-settlement-overlay');
+  });
+
+  it('wires robot capabilities to InputAdapter (no fold leak on wheel_leg, clean fold/unfold on tunnel_sentry) and derives Yellow/Red penalty states', () => {
+    const catalog = useAppStore.getState().robotCatalog;
+    const wheelCaps = resolveRobotInputCapabilities(catalog, 'wheel_leg');
+    const tunnelCaps = resolveRobotInputCapabilities(catalog, 'tunnel_sentry');
+    expect(wheelCaps).toEqual({ canJump: true, hasFold: false, hasLegs: true });
+    expect(tunnelCaps).toEqual({ canJump: false, hasFold: true, hasLegs: false });
+
+    const foldEvents: boolean[] = [];
+    const adapter = new InputAdapter({
+      initialCameraMode: 1,
+      isLoggedInPlayer: true,
+      robotActiveOnline: true,
+      allowDirectDrive: true,
+      robotCapabilities: wheelCaps,
+      callbacks: { onFoldChange: (v) => foldEvents.push(v) },
+    });
+
+    // On wheel_leg, KeyE triggers jump and MUST NOT latch wantFold or fire onFoldChange
+    adapter.injectKeyDown('KeyE');
+    const wheelPoll = adapter.poll(1 / 60);
+    expect(wheelPoll.jump).toBe(true);
+    expect(wheelPoll.wantFold).toBe(false);
+    expect(adapter.getWantFold()).toBe(false);
+    expect(foldEvents).toEqual([]);
+    adapter.injectKeyUp('KeyE');
+
+    // Switch to tunnel_sentry + reset latched state -> KeyE folds, KeyQ unfolds cleanly
+    adapter.setRobotCapabilities(tunnelCaps);
+    adapter.setWantFold(false);
+    adapter.injectKeyDown('KeyE');
+    expect(adapter.getWantFold()).toBe(true);
+    expect(foldEvents).toEqual([true]);
+    adapter.injectKeyUp('KeyE');
+    adapter.injectKeyDown('KeyQ');
+    expect(adapter.getWantFold()).toBe(false);
+    expect(foldEvents).toEqual([true, false]);
+
+    // Yellow Card 5s block and Red Card ejection derivation
+    const baseRobot: MatchRobotSnapshot = {
+      robotId: 3,
+      team: 'red',
+      profileId: 'wheel_leg',
+      hp: 170,
+      maxHp: 200,
+      level: 1,
+      experience: 0,
+      ammoRemaining: 20,
+      ammoReserve: 100,
+      currentHeat: 0,
+      heatLimit: 100,
+      coolingRate: 20,
+      chassisPowerWatts: 0,
+      chassisPowerLimitWatts: 50,
+      superCapEnergyRatio: 1,
+      chassisCutSeconds: 0,
+      overpowerRemainingSeconds: 0,
+      respawnRemainingSeconds: 0,
+      respawnTotalSeconds: 0,
+      invulnerableSeconds: 0,
+      weaknessRemainingSeconds: 0,
+      fireLockRemainingSeconds: 0,
+      isAlive: true,
+      isOnline: true,
+      isDisabled: false,
+      isHeatLocked: false,
+      isRedCardEjected: false,
+      yellowCards: 1,
+      inSupplyZone: false,
+      damageDealt: 0,
+      kills: 0,
+      rfidMask1: 0,
+      rfidMask2: 0,
+      buffs: [],
+    };
+    expect(derivePenaltyScreenState(baseRobot)).toBeNull();
+    expect(
+      derivePenaltyScreenState({ ...baseRobot, screenBlockSeconds: 5.0 }),
+    ).toMatchObject({ kind: 'yellow', penaltyPercent: 15, remainingSeconds: 5.0, offenderLabel: 'R3' });
+    expect(
+      derivePenaltyScreenState({ ...baseRobot, isRedCardEjected: true }),
+    ).toMatchObject({ kind: 'red', penaltyPercent: 100, offenderLabel: 'R3' });
+  });
+
+  it('renders persistent arena oscilloscope chip and MCU-only VT13 chip in ControlHintStrip while forwarding VT13 state', () => {
+    // Pre-arena menu must not show oscilloscope or VT13 chips
+    const menuStripHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, { context: 'menu' }),
+    );
+    expect(menuStripHtml).not.toContain('data-hint-chip="oscilloscope"');
+    expect(menuStripHtml).not.toContain('data-hint-chip="vt13"');
+
+    // Direct-control arena player: shows [F9] 示波器, hides [F10] VT13 遥控器
+    const directPlayerHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 1,
+        isSpectator: false,
+        isMcuMode: false,
+        oscilloscopeOpen: false,
+        vt13Open: false,
+      }),
+    );
+    expect(directPlayerHtml).toContain('h-[36px]');
+    expect(directPlayerHtml).toContain('data-hint-chip="oscilloscope"');
+    expect(directPlayerHtml).toContain('F9');
+    expect(directPlayerHtml).toContain('示波器');
+    expect(directPlayerHtml).not.toContain('data-hint-chip="vt13"');
+    expect(directPlayerHtml).not.toContain('VT13 遥控器');
+
+    // Direct-control arena spectator: still shows [F9] 示波器, hides VT13
+    const directSpectatorHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 3,
+        isSpectator: true,
+        isMcuMode: false,
+      }),
+    );
+    expect(directSpectatorHtml).toContain('data-hint-chip="oscilloscope"');
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="vt13"');
+
+    // MCU simulation arena mode: reveals [F10] VT13 遥控器 alongside [F9] 示波器
+    const mcuArenaHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 1,
+        isSpectator: false,
+        isMcuMode: true,
+        oscilloscopeOpen: true,
+        vt13Open: true,
+      }),
+    );
+    expect(mcuArenaHtml).toContain('data-hint-chip="oscilloscope"');
+    expect(mcuArenaHtml).toContain('data-hint-chip="vt13"');
+    expect(mcuArenaHtml).toContain('F10');
+    expect(mcuArenaHtml).toContain('VT13 遥控器');
+
+    // Verify Vt13 state updates forward cleanly into commands.onVt13Input
+    let forwardedMode: string | null = null;
+    let forwardedLeftX = 0;
+    useAppStore.getState().registerCommands({
+      onVt13Input: (st) => {
+        forwardedMode = st.modeSwitch;
+        forwardedLeftX = st.leftX;
+      },
+    });
+    useAppStore.getState().patchVt13State({ modeSwitch: 'S', leftX: 0.75 });
+    expect(forwardedMode).toBe('S');
+    expect(forwardedLeftX).toBe(0.75);
+  });
+
+  it('fixes P0-2/P0-3/P0-4/P0-6: data-driven fold capability, room management gating, real camera rate fallback, and adaptive hints', () => {
+    // 1. P0-2: QuickSimPopover & PlayerSettingsPanelView detect hasFold for tunnel_sentry
+    const tunnelPopoverHtml = renderWithI18n(
+      React.createElement(QuickSimPopover, {
+        onClose: () => {},
+        profileIdOverride: 'tunnel_sentry',
+      }),
+    );
+    expect(tunnelPopoverHtml).toContain('折叠/展开');
+    expect(tunnelPopoverHtml).not.toContain('>跳跃<');
+
+    const wheelPopoverHtml = renderWithI18n(
+      React.createElement(QuickSimPopover, {
+        onClose: () => {},
+        profileIdOverride: 'wheel_leg',
+      }),
+    );
+    expect(wheelPopoverHtml).toContain('>跳跃<');
+    expect(wheelPopoverHtml).not.toContain('折叠/展开');
+
+    // PlayerSettingsPanelView shows 可折叠 tag for tunnel_sentry and NO fake 24.0 Mbps when idle
+    const pPanelIdleHtml = renderWithI18n(
+      React.createElement(PlayerSettingsPanelView, { isOpen: true, onClose: () => {} }),
+    );
+    expect(pPanelIdleHtml).toContain('可折叠');
+    expect(pPanelIdleHtml).not.toContain('24.0 Mbps');
+    expect(pPanelIdleHtml).toContain('>--<');
+
+    const liveSensors = {
+      ...useAppStore.getState().sensorsStatus,
+      enabled: true,
+      cameraBandwidthMbps: 18.4,
+    };
+    const pPanelLiveHtml = renderWithI18n(
+      React.createElement(PlayerSettingsPanelView, {
+        isOpen: true,
+        onClose: () => {},
+        sensorsStatusOverride: liveSensors,
+      }),
+    );
+    expect(pPanelLiveHtml).toContain('18.4 Mbps');
+
+    // 2. P0-3: deriveCanManageRoom enforces solo=true, host/actingHost=true, guest=false
+    const room: RoomDirectoryEntry = {
+      roomId: 'r-1',
+      roomCode: '123456',
+      roomName: 'Test Room',
+      hostName: 'Host',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      format: '7V7',
+      memberCount: 2,
+      maxMembers: 14,
+      hasPassword: false,
+      allowDirectControl: true,
+      source: 'webrtc-public',
+      lastSeenMs: Date.now(),
+    };
+    const members: RoomMemberView[] = [
+      {
+        peerId: 'p-host',
+        publicPlayerId: '1111-2222-3333',
+        displayName: 'Host',
+        role: 0,
+        robotId: 3,
+        profileId: 'wheel_leg',
+        isReady: true,
+        isOwner: true,
+        isAdmin: true,
+        isOnline: true,
+        isVerifiedIdentity: true,
+        connectionPath: 'local-host',
+        rttMs: 0,
+        hasLocalEngine: false,
+        isActingHost: true,
+      },
+      {
+        peerId: 'p-guest',
+        publicPlayerId: '4444-5555-6666',
+        displayName: 'Guest',
+        role: 0,
+        robotId: 103,
+        profileId: 'tunnel_sentry',
+        isReady: true,
+        isOwner: false,
+        isAdmin: false,
+        isOnline: true,
+        isVerifiedIdentity: true,
+        connectionPath: 'ipv4-stun',
+        rttMs: 22,
+        hasLocalEngine: false,
+        isActingHost: false,
+      },
+    ];
+
+    expect(
+      deriveCanManageRoom({
+        currentRoom: null,
+        roomMembers: [],
+        hostMigration: null,
+        localPublicPlayerId: null,
+      }),
+    ).toBe(true);
+    expect(
+      deriveCanManageRoom({
+        currentRoom: room,
+        roomMembers: members,
+        hostMigration: null,
+        localPublicPlayerId: '1111-2222-3333',
+      }),
+    ).toBe(true);
+    expect(
+      deriveCanManageRoom({
+        currentRoom: room,
+        roomMembers: members,
+        hostMigration: null,
+        localPublicPlayerId: '4444-5555-6666',
+      }),
+    ).toBe(false);
+    expect(
+      deriveCanManageRoom({
+        currentRoom: room,
+        roomMembers: members,
+        hostMigration: {
+          originalHostPublicId: '1111-2222-3333',
+          originalHostPeerId: 'p-host',
+          actingHostPeerId: 'p-guest',
+          actingHostPublicId: '4444-5555-6666',
+          authorityEpoch: 2,
+          status: 'migrated',
+          unreachablePeerIds: [],
+          lastEventMessage: null,
+          lastTransitionAtMs: Date.now(),
+        },
+        localPublicPlayerId: '4444-5555-6666',
+      }),
+    ).toBe(true);
+
+    // 3. P0-6: Splash ControlHintStrip removes dead [R], Arena strip adapts to robot capabilities
+    const splashStripHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, { context: 'splash' }),
+    );
+    expect(splashStripHtml).not.toContain('就绪后接入赛场');
+
+    const wheelStripHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 1,
+        isSpectator: false,
+        canJump: true,
+        hasFold: false,
+        hasLegs: true,
+      }),
+    );
+    expect(wheelStripHtml).toContain('跳跃');
+    expect(wheelStripHtml).toContain('腿高');
+    expect(wheelStripHtml).not.toContain('折叠');
+    expect(wheelStripHtml).not.toContain('展开');
+
+    const tunnelStripHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 1,
+        isSpectator: false,
+        canJump: false,
+        hasFold: true,
+        hasLegs: false,
+      }),
+    );
+    expect(tunnelStripHtml).toContain('折叠');
+    expect(tunnelStripHtml).toContain('展开');
+    expect(tunnelStripHtml).not.toContain('跳跃');
+    expect(tunnelStripHtml).not.toContain('腿高');
+  });
+});

@@ -1,10 +1,63 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
+import { formatGitBuildVersion } from './src/version';
+
+function runGit(cwd: string, args: string[]): string | null {
+  const res = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  if (res.error || res.status !== 0) return null;
+  return res.stdout ?? '';
+}
+
+function readFallbackPackageVersion(): string {
+  for (const pkgPath of [
+    path.resolve(__dirname, 'package.json'),
+    path.resolve(__dirname, '..', 'package.json'),
+  ]) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+      if (typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // Try next package.json candidate
+    }
+  }
+  return '0.13.0';
+}
+
+function resolveGitBuildVersion(): string {
+  const repoRoot = path.resolve(__dirname, '..');
+  const exactTag = runGit(repoRoot, ['describe', '--tags', '--exact-match'])?.trim() || null;
+  const shortCommit = exactTag ? null : runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])?.trim() || null;
+  const hasGitCommit = Boolean(exactTag || shortCommit);
+  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain']) : null;
+  const dirty = Boolean(porcelain && porcelain.trim().length > 0);
+  const fallbackPackageVersion = readFallbackPackageVersion();
+
+  return formatGitBuildVersion({
+    exactTag,
+    shortCommit,
+    dirty,
+    fallbackPackageVersion,
+  });
+}
+
+const APP_BUILD_VERSION = resolveGitBuildVersion();
 
 export default defineConfig({
   base: './',
+  define: {
+    __SIMMASTER_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
+  },
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

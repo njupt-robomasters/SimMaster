@@ -1,22 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair, Flag, HeartPulse, Home, RotateCcw, Shield, Trophy, Zap } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Crown, Home, RotateCcw, Undo2 } from 'lucide-react';
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 import {
   formatMatchClock,
+  getRobotIconUrl,
   getRobotNumber,
   getRobotRoleLabel,
   getRobotShortCode,
   getWinReasonInfo,
   hasOfficial7v7Props,
+  resolveSettlementMvpRobotId,
 } from './hudUtils';
 
 export interface SettlementOverlayProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
-  /** Optional stage override (1 = dramatic banner, 2 = stats panel) */
+  /** Optional stage override (1 = dramatic burst, 2 = stats panel) */
   stageOverride?: 1 | 2;
   onRematch?: () => void;
+  onClose?: () => void;
   onReturnToLobby?: () => void;
 }
 
@@ -48,42 +52,71 @@ const BURST_STEEL: BurstPalette = {
   mist: '#687686',
 };
 
-function getOutcomeHeadline(
+// Exact SVG comparison icons from SettlementControl.cs
+const COMPARISON_ICONS = {
+  baseHp: 'M2,21 V3 H6 V7 H10 V3 H14 V7 H18 V3 H22 V21 H15 V15 H9 V21 Z',
+  outpostHp:
+    'M4,21 H20 M8,21 L11,9 H13 L16,21 M7,15 H17 M8,4 Q4,7 8,10 M16,4 Q20,7 16,10 M4,1 Q-2,7 4,13 M20,1 Q26,7 20,13 M11,7 H13',
+  controlPoints: 'M4,23 V2 H13 L15,5 H22 L19,10 22,15 H14 L12,12 H4',
+  victoryPoints:
+    'M6,3 H18 V9 Q18,15 12,15 Q6,15 6,9 Z M6,5 H2 Q2,11 7,11 M18,5 H22 Q22,11 17,11 M12,15 V21 M6,21 H18',
+  shotsFired: 'M4,16 V8 L7,3 10,8 V16 Z M14,16 V8 L17,3 20,8 V16 Z M3,20 H11 M13,20 H21',
+  damage: 'M14,1 L4,14 H11 L9,23 20,9 H13 Z',
+  kills: 'M3,12 A9,9 0 1 1 21,12 A9,9 0 1 1 3,12 M0,12 H8 M16,12 H24 M12,0 V8 M12,16 V24',
+  robotHp:
+    'M12,21 L3,12 C-3,4 7,-1 12,6 C17,-1 27,4 21,12 Z M4,12 H9 L11,9 13,15 15,12 H20',
+  economy: 'M12,2 A10,10 0 1 1 11.99,2 Z M9,8 H15 M9,12 H14 M10,8 V17',
+} as const;
+
+function getOutcomeMeta(
   winnerTeam: 0 | 1 | 2,
   viewerTeam: TeamSide,
   isAborted: boolean,
-): { titleZh: string; titleEn: string; palette: BurstPalette } {
+): { titleZh: string; palette: BurstPalette } {
   if (isAborted) {
-    return { titleZh: '比赛中止', titleEn: 'ABORTED', palette: BURST_STEEL };
+    return { titleZh: '主裁判终止比赛', palette: BURST_STEEL };
   }
   if (winnerTeam === 0) {
-    return { titleZh: '平局', titleEn: 'DRAW', palette: BURST_STEEL };
+    return { titleZh: '平局', palette: BURST_STEEL };
   }
   const winnerSide = winnerTeam === 1 ? 'red' : 'blue';
-  const palette = winnerSide === 'red' ? BURST_RED : BURST_BLUE;
-  if (viewerTeam === 'spectator') {
-    return winnerSide === 'red'
-      ? { titleZh: '红方胜利', titleEn: 'RED VICTORY', palette }
-      : { titleZh: '蓝方胜利', titleEn: 'BLUE VICTORY', palette };
-  }
-  return viewerTeam === winnerSide
-    ? { titleZh: '胜利', titleEn: 'VICTORY', palette }
-    : { titleZh: '失败', titleEn: 'DEFEAT', palette: BURST_STEEL };
+  const viewerWon = viewerTeam === 'spectator' || viewerTeam === winnerSide;
+  const palette = !viewerWon
+    ? BURST_STEEL
+    : winnerSide === 'red'
+      ? BURST_RED
+      : BURST_BLUE;
+  return {
+    titleZh: winnerSide === 'red' ? '红方胜利' : '蓝方胜利',
+    palette,
+  };
 }
 
+function drawPolygonPath(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<[number, number]>,
+) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
+/**
+ * 1:1 port of `SimMaster.Shell.Controls.SettlementBurst` (`09-native-settlement.png`):
+ * - WhiteSmoke radiant mist explosion with 210 drifting cloud billows & 260 golden-spiral rays/sparks.
+ * - Multi-faceted 3D metallic Shield + Wings + Blade + Feather + Chevron + iconic R Insignia.
+ * - Italicized bold white headline with multi-pass dark shadow + bottom dark plaque for win reason.
+ */
 function SettlementBurstCanvas({
   titleZh,
-  titleEn,
   reasonZh,
-  reasonEn,
   palette,
   showWings,
   elapsedSec,
 }: {
   titleZh: string;
-  titleEn: string;
   reasonZh: string;
-  reasonEn: string;
   palette: BurstPalette;
   showWings: boolean;
   elapsedSec: number;
@@ -104,199 +137,452 @@ function SettlementBurstCanvas({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    // Subtle dark vignette backdrop
-    ctx.fillStyle = 'rgba(4, 9, 16, 0.80)';
+    // Exact WhiteSmoke base matching 09-native-settlement.png!
+    ctx.fillStyle = '#F5F5F5';
     ctx.fillRect(0, 0, cssW, cssH);
 
     const scale = Math.min(cssW / 1920, cssH / 1080);
+    if (scale <= 0) return;
+
     ctx.save();
-    ctx.translate(cssW * 0.5, cssH * 0.5 - 24 * scale);
+    ctx.translate(cssW * 0.5, cssH * 0.5 - 28 * scale);
     ctx.scale(scale, scale);
 
-    // Expanding radial mist & sparks
+    // Expanding radial mist billows + streaks + horizontal lens flare
     const expansion = 1 - Math.exp(-elapsedSec * 5);
-    const cloud = ctx.createRadialGradient(0, 0, 40, 0, 0, 960 * (0.35 + 0.65 * expansion));
+    ctx.save();
+    ctx.scale(0.2 + 0.8 * expansion, 0.4 + 0.6 * expansion);
+
+    const cloud = ctx.createRadialGradient(0, 0, 20, 0, 0, 1440);
     cloud.addColorStop(0, palette.mist);
-    cloud.addColorStop(0.5, `${palette.mist}70`);
-    cloud.addColorStop(1, 'rgba(0,0,0,0)');
+    cloud.addColorStop(0.48, `${palette.mist}96`);
+    cloud.addColorStop(1, `${palette.mist}00`);
     ctx.fillStyle = cloud;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 1280, 620, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 1440, 710, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rays & sparks (deterministic golden-angle spiral)
-    for (let i = 0; i < 96; i++) {
+    // 210 golden-angle cloud billows
+    for (let i = 0; i < 210; i++) {
+      const a = i * 2.3999632;
+      const radius = 200 + ((i * 57) % 590) + elapsedSec * (19 + (i % 32));
+      const px = radius * Math.cos(a);
+      const py = radius * Math.sin(a) * 0.56;
+      const sz = 60 + ((i * 43) % 170);
+      const op = 0.48 * Math.max(0, Math.min(1, (1000 - radius) / 510));
+      if (op <= 0.01) continue;
+      ctx.globalAlpha = op;
+      const g = ctx.createRadialGradient(px, py, 0, px, py, sz);
+      if (i % 4 === 0) {
+        g.addColorStop(0, '#FFFFFF');
+        g.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+      } else {
+        g.addColorStop(0, palette.mist);
+        g.addColorStop(0.48, `${palette.mist}96`);
+        g.addColorStop(1, `${palette.mist}00`);
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(px, py, sz, sz * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 260 radial white streaks & sparks
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 260; i++) {
       const angle = i * 2.3999632;
       const dx = Math.cos(angle);
       const dy = Math.sin(angle) * 0.58;
-      const r = 220 + ((i * 53 + elapsedSec * 240) % 660);
-      const alpha = Math.max(0, Math.min(0.85, (920 - r) / 680));
+      const radius = 240 + ((i * 41 + elapsedSec * 240) % 720);
+      const sx = radius * dx;
+      const sy = radius * dy;
+      const alpha = Math.max(0, Math.min(0.9, (960 - radius) / 710));
       ctx.globalAlpha = alpha;
       if (i % 3 === 0) {
+        const len = 16 + (i % 8) * 23;
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(dx * r, dy * r);
-        ctx.lineTo(dx * (r + 36 + (i % 5) * 18), dy * (r + 36 + (i % 5) * 18));
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + dx * len, sy + dy * len);
         ctx.stroke();
       } else {
         ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : palette.highlight;
         ctx.beginPath();
-        ctx.arc(dx * r, dy * r, 2.5 + (i % 3), 0, Math.PI * 2);
+        ctx.ellipse(sx, sy, 2 + (i % 4), 2 + (i % 3), 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    ctx.globalAlpha = 1;
 
-    // Crest Shield + Wings
-    const zoom = 1 - Math.cos(elapsedSec * 10) * Math.exp(-elapsedSec * 5.8) * 0.42;
+    // Horizontal blinding white flare band
+    ctx.globalAlpha = 0.85;
+    const flare = ctx.createRadialGradient(0, 0, 0, 0, 0, 1220);
+    flare.addColorStop(0, '#FFFFFF');
+    flare.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+    flare.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = flare;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 1220, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // Multi-faceted 3D Crest + Wings + Chevron + R Insignia (exact SettlementBurst.cs paths)
+    const zoom = 1 - Math.cos(elapsedSec * 11) * Math.exp(-elapsedSec * 6) * 0.48;
     ctx.save();
     ctx.scale(zoom, zoom);
 
-    const enamel = ctx.createLinearGradient(0, -260, 0, 260);
+    const enamel = ctx.createLinearGradient(0, -266, 0, 260);
     enamel.addColorStop(0, palette.body);
     enamel.addColorStop(1, palette.shadow);
 
+    const metal = ctx.createLinearGradient(0, -266, 0, 260);
+    metal.addColorStop(0, '#FFFFFF');
+    metal.addColorStop(1, palette.highlight);
+
+    const edgeGrad = ctx.createLinearGradient(0, -266, 0, 260);
+    edgeGrad.addColorStop(0, palette.shadow);
+    edgeGrad.addColorStop(1, palette.highlight);
+
+    const darkPlaque = 'rgba(9, 16, 27, 0.86)';
+
+    const shieldPts: [number, number][] = [
+      [0, -266],
+      [234, -158],
+      [198, 107],
+      [0, 260],
+      [-198, 107],
+      [-234, -158],
+    ];
+    const wingPts: [number, number][] = [
+      [148, -92],
+      [284, -137],
+      [469, -137],
+      [388, -36],
+      [178, 54],
+    ];
+    const bladePts: [number, number][] = [
+      [196, -70],
+      [300, -111],
+      [406, -111],
+      [385, -89],
+      [193, -24],
+    ];
+    const featherPts: [number, number][] = [
+      [176, 63],
+      [391, -23],
+      [344, 34],
+      [162, 108],
+    ];
+    const chevronPts: [number, number][] = [
+      [-105, 85],
+      [0, 140],
+      [105, 85],
+      [93, 122],
+      [0, 190],
+      [-93, 122],
+    ];
+    const insigniaPart1: [number, number][] = [
+      [-59, -181],
+      [41, -181],
+      [61, -161],
+      [54, -124],
+      [30, -109],
+      [53, -79],
+      [15, -79],
+      [-16, -128],
+      [21, -128],
+      [27, -150],
+      [-64, -150],
+    ];
+    const insigniaPart2: [number, number][] = [
+      [-44, -138],
+      [-14, -138],
+      [-28, -79],
+      [-60, -79],
+    ];
+
     if (showWings) {
-      const wp = Math.max(0.1, Math.min(1, 1 - Math.exp(-elapsedSec * 8)));
+      const wp = Math.max(0.05, Math.min(1, 1 - Math.exp(-elapsedSec * 8.5)));
       for (const sign of [-1, 1]) {
         ctx.save();
         ctx.scale(sign * wp, 1);
-        ctx.beginPath();
-        ctx.moveTo(148, -92);
-        ctx.lineTo(284, -137);
-        ctx.lineTo(469, -137);
-        ctx.lineTo(388, -36);
-        ctx.lineTo(178, 54);
-        ctx.closePath();
+        drawPolygonPath(ctx, wingPts);
+        ctx.fillStyle = edgeGrad;
+        ctx.fill();
+        ctx.strokeStyle = metal;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        drawPolygonPath(ctx, bladePts);
         ctx.fillStyle = enamel;
         ctx.fill();
-        ctx.strokeStyle = palette.highlight;
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = darkPlaque;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        drawPolygonPath(ctx, featherPts);
+        ctx.fillStyle = enamel;
+        ctx.fill();
+        ctx.strokeStyle = metal;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(268, -114);
+        ctx.lineTo(433, -123);
+        ctx.strokeStyle = metal;
+        ctx.lineWidth = 5;
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // Center shield
-    ctx.beginPath();
-    ctx.moveTo(0, -240);
-    ctx.lineTo(212, -142);
-    ctx.lineTo(178, 98);
-    ctx.lineTo(0, 232);
-    ctx.lineTo(-178, 98);
-    ctx.lineTo(-212, -142);
-    ctx.closePath();
-    ctx.fillStyle = enamel;
+    // Outer shield + beveled facets
+    drawPolygonPath(ctx, shieldPts);
+    ctx.fillStyle = edgeGrad;
     ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = metal;
     ctx.lineWidth = 5;
     ctx.stroke();
 
-    // Inner beveled shield
-    ctx.beginPath();
-    ctx.moveTo(0, -206);
-    ctx.lineTo(178, -120);
-    ctx.lineTo(148, 80);
-    ctx.lineTo(0, 194);
-    ctx.lineTo(-148, 80);
-    ctx.lineTo(-178, -120);
-    ctx.closePath();
-    ctx.strokeStyle = palette.highlight;
-    ctx.lineWidth = 2.5;
+    for (const sign of [-1, 1]) {
+      ctx.save();
+      ctx.scale(sign, 1);
+      drawPolygonPath(ctx, [
+        [0, -266],
+        [234, -158],
+        [164, -115],
+        [0, -202],
+      ]);
+      ctx.fillStyle = sign > 0 ? metal : enamel;
+      ctx.fill();
+      drawPolygonPath(ctx, [
+        [198, 107],
+        [0, 260],
+        [0, 185],
+        [146, 78],
+      ]);
+      ctx.fill();
+      drawPolygonPath(ctx, [
+        [234, -158],
+        [198, 107],
+        [146, 78],
+        [164, -115],
+      ]);
+      ctx.fillStyle = sign > 0 ? enamel : metal;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Nested inner shields
+    ctx.save();
+    ctx.scale(0.9, 0.9);
+    drawPolygonPath(ctx, shieldPts);
+    ctx.fillStyle = edgeGrad;
+    ctx.fill();
+    ctx.strokeStyle = darkPlaque;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.scale(0.83, 0.83);
+    drawPolygonPath(ctx, shieldPts);
+    ctx.fillStyle = enamel;
+    ctx.fill();
+    ctx.strokeStyle = metal;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.scale(0.74, 0.74);
+    drawPolygonPath(ctx, shieldPts);
+    ctx.strokeStyle = edgeGrad;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
+
+    // Bottom Shield Chevron
+    drawPolygonPath(ctx, chevronPts);
+    ctx.fillStyle = edgeGrad;
+    ctx.fill();
+    ctx.strokeStyle = darkPlaque;
+    ctx.lineWidth = 3;
     ctx.stroke();
 
-    // Dramatic Headline Text
-    ctx.fillStyle = 'rgba(7,11,18,0.85)';
-    ctx.font = '900 128px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.save();
+    ctx.scale(0.69, 0.69);
+    drawPolygonPath(ctx, chevronPts);
+    ctx.fillStyle = metal;
+    ctx.fill();
+    ctx.restore();
+
+    // Iconic RoboMaster R Insignia (3-pass shadow/bevel/metal)
+    const drawInsignia = (fill: string | CanvasGradient, stroke?: string, lw = 2) => {
+      for (const pts of [insigniaPart1, insigniaPart2]) {
+        drawPolygonPath(ctx, pts);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lw;
+          ctx.stroke();
+        }
+      }
+    };
+    ctx.save();
+    ctx.translate(4, 9);
+    drawInsignia(darkPlaque, darkPlaque, 3);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(2, 5);
+    drawInsignia(edgeGrad);
+    ctx.restore();
+    drawInsignia(metal, '#FFFFFF', 2);
+
+    // Dramatic Italicized Headline (skewX -0.15)
+    const titleSize = titleZh.length >= 6 ? 106 : 137;
+    ctx.save();
+    ctx.transform(1, 0, -0.15, 1, 0, 2);
+    ctx.font = `900 ${titleSize}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(titleZh, 5, 10);
-
+    ctx.fillStyle = darkPlaque;
+    for (let yOff = 2; yOff <= 9; yOff += 2) {
+      ctx.fillText(titleZh, 3, yOff);
+    }
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(titleZh, 0, 0);
-
-    ctx.font = '800 32px "Consolas", "Cascadia Mono", monospace';
-    ctx.fillStyle = palette.highlight;
-    ctx.fillText(titleEn, 0, 88);
-
     ctx.restore();
 
-    // Win reason plaque
-    const plaqueAlpha = Math.max(0, Math.min(1, (elapsedSec - 0.16) * 4.5));
-    ctx.globalAlpha = plaqueAlpha;
-    ctx.fillStyle = 'rgba(9, 16, 27, 0.90)';
-    ctx.strokeStyle = 'rgba(142, 168, 196, 0.55)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-380, 268, 760, 74, 6);
-    ctx.fill();
-    ctx.stroke();
+    ctx.restore(); // end zoom
 
-    ctx.fillStyle = '#F6DC96';
-    ctx.font = '700 28px "Microsoft YaHei", "PingFang SC", sans-serif';
-    ctx.fillText(reasonZh, 0, 294);
-    ctx.fillStyle = '#B4C6DA';
-    ctx.font = '600 18px "Consolas", "Cascadia Mono", sans-serif';
-    ctx.fillText(reasonEn, 0, 323);
+    // Bottom Win Reason Plaque (650x54)
+    if (reasonZh) {
+      const plaqueAlpha = Math.max(0, Math.min(1, (elapsedSec - 0.18) * 5));
+      ctx.globalAlpha = plaqueAlpha;
+      ctx.fillStyle = darkPlaque;
+      ctx.strokeStyle = 'rgba(142, 168, 196, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-325, 282, 650, 54, 4);
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.globalAlpha = 1;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '600 27px "Microsoft YaHei UI", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(reasonZh, 0, 309);
+      ctx.globalAlpha = 1;
+    }
+
     ctx.restore();
-  }, [elapsedSec, palette, reasonEn, reasonZh, showWings, titleEn, titleZh]);
+  }, [elapsedSec, palette, reasonZh, showWings, titleZh]);
 
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />;
 }
 
-interface StatComparisonRow {
-  label: string;
-  red: number;
-  blue: number;
-  icon: React.ReactNode;
-}
-
-function RobotStatRow({
+function RobotSettlementRow({
   robot,
   maxDamage,
+  isMvp,
   alignRight,
 }: {
   robot: MatchRobotSnapshot;
   maxDamage: number;
+  isMvp: boolean;
   alignRight: boolean;
 }) {
+  const [iconErr, setIconErr] = useState(false);
   const isRed = robot.team === 'red';
-  const color = isRed ? '#E63946' : '#00B4D8';
-  const barPct = maxDamage > 0 ? Math.max(2, Math.min(100, (robot.damageDealt / maxDamage) * 100)) : 0;
+  const teamCol = isRed ? '#FF625B' : '#56C3FF';
+  const barPct =
+    maxDamage > 0 && robot.damageDealt > 0
+      ? Math.max(3, Math.min(100, (robot.damageDealt / maxDamage) * 100))
+      : 0;
+  const estHits = Math.max(robot.kills, Math.round(robot.damageDealt / 20));
+
   return (
     <div
-      className={`flex items-center gap-2 rounded bg-slate-900/60 px-2 py-1.5 ${alignRight ? 'flex-row-reverse text-right' : ''}`}
+      className={`flex items-center gap-3 rounded-[4px] px-2 py-1.5 ${alignRight ? 'flex-row-reverse text-right' : ''}`}
+      style={{
+        background: isMvp ? 'rgba(244, 196, 97, 0.10)' : 'rgba(15, 22, 34, 0.55)',
+        border: isMvp ? '1px solid rgba(244, 196, 97, 0.55)' : '1px solid rgba(71, 85, 105, 0.25)',
+      }}
     >
-      <div
-        className="flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded-full border-2 text-[10px] font-black text-white"
-        style={{ borderColor: color, background: '#1A2433' }}
-      >
-        <span>{getRobotShortCode(robot.robotId)}</span>
-        <span className="text-[8px] font-normal text-amber-200">L{robot.level}</span>
+      {/* Official Shield-Crown Circular Badge matching SettlementControl.axaml Badge */}
+      <div className="relative flex h-[62px] w-[54px] shrink-0 items-center justify-center">
+        <div
+          className="flex h-[48px] w-[48px] items-center justify-center overflow-hidden rounded-full border-2 bg-[#243142]"
+          style={{ borderColor: teamCol }}
+        >
+          {!iconErr ? (
+            <img
+              src={getRobotIconUrl(robot.robotId)}
+              alt={getRobotShortCode(robot.robotId)}
+              onError={() => setIconErr(true)}
+              className="h-9 w-9 object-contain"
+            />
+          ) : (
+            <span className="text-xs font-bold text-slate-200">
+              {getRobotRoleLabel(robot.robotId)}
+            </span>
+          )}
+        </div>
+        {/* Top Level Shield */}
+        <div
+          className="absolute -top-0.5 left-1/2 flex h-[18px] w-[26px] -translate-x-1/2 items-center justify-center font-mono text-[10.5px] font-black text-[#121821]"
+          style={{
+            background: teamCol,
+            clipPath: 'polygon(0 0, 100% 0, 88% 68%, 50% 100%, 12% 68%)',
+          }}
+        >
+          {robot.level}
+        </div>
+        {/* Bottom Short Code Pill */}
+        <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 rounded-full bg-[#08101B]/95 px-2 py-0.2 font-mono text-[10.5px] font-bold text-white">
+          {getRobotShortCode(robot.robotId)}
+        </span>
       </div>
+
+      {/* Damage + Hits/Kills/HP + Glowing Meter */}
       <div className="min-w-0 flex-1">
         <div
-          className={`flex items-baseline justify-between gap-2 text-xs ${alignRight ? 'flex-row-reverse' : ''}`}
+          className={`flex items-center justify-between gap-1.5 ${alignRight ? 'flex-row-reverse' : ''}`}
         >
-          <span className="font-semibold text-slate-200">
-            {getRobotRoleLabel(robot.robotId)} #{getRobotNumber(robot.robotId)}
-          </span>
-          <span className="font-mono text-[11px] font-bold text-white">
-            {robot.damageDealt} <span className="text-[10px] text-slate-400">({robot.kills}K)</span>
+          <div className={`flex items-center gap-1.5 ${alignRight ? 'flex-row-reverse' : ''}`}>
+            <span className="font-mono text-[18px] font-bold leading-none text-white">
+              {robot.damageDealt}
+            </span>
+            {isMvp && (
+              <span className="inline-flex items-center gap-0.5 rounded-[2px] bg-amber-400 px-1 py-[1px] font-mono text-[9.5px] font-black text-slate-950">
+                <Crown className="h-2.5 w-2.5" />
+                MVP
+              </span>
+            )}
+          </div>
+          <span className="font-mono text-[10.5px] text-slate-400">
+            {robot.kills}杀 · {estHits}中 · {Math.max(0, robot.hp)}/{robot.maxHp}
           </span>
         </div>
-        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+
+        <div className="mt-1.5 h-[6px] w-full overflow-hidden bg-[#30474E]">
           <div
             className={`h-full ${alignRight ? 'ml-auto' : ''}`}
             style={{
               width: `${barPct.toFixed(1)}%`,
               background: '#7DF9EE',
-              boxShadow: '0 0 6px rgba(92,255,236,0.55)',
+              boxShadow: '0 0 8px rgba(92, 255, 236, 0.55)',
             }}
           />
+        </div>
+        <div
+          className={`mt-0.5 text-[10px] text-slate-400 ${alignRight ? 'text-right' : 'text-left'}`}
+        >
+          {getRobotRoleLabel(robot.robotId)} #{getRobotNumber(robot.robotId)}
         </div>
       </div>
     </div>
@@ -308,12 +594,21 @@ export function SettlementOverlay({
   viewerTeam,
   stageOverride,
   onRematch,
+  onClose,
   onReturnToLobby,
 }: SettlementOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [skippedToStage2, setSkippedToStage2] = useState(false);
+  const [emblemErr, setEmblemErr] = useState(false);
   const startMsRef = useRef<number | null>(null);
 
   const isSettled = snapshot.stage === MatchStage.Settlement;
+
+  useEffect(() => {
+    setDismissed(false);
+    setSkippedToStage2(false);
+  }, [isSettled, snapshot.resetSequence, stageOverride]);
 
   useEffect(() => {
     if (!isSettled || stageOverride !== undefined) {
@@ -335,12 +630,32 @@ export function SettlementOverlay({
     return () => window.cancelAnimationFrame(rafId);
   }, [isSettled, snapshot.resetSequence, stageOverride]);
 
-  if (!isSettled && stageOverride === undefined) return null;
+  useEffect(() => {
+    if ((!isSettled && stageOverride === undefined) || dismissed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        setDismissed(true);
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isSettled, stageOverride, dismissed, onClose]);
+
+  if ((!isSettled && stageOverride === undefined) || dismissed) return null;
 
   const reason = getWinReasonInfo(snapshot.winReasonCode);
-  const outcome = getOutcomeHeadline(snapshot.winnerTeam, viewerTeam, reason.isAborted);
+  const outcome = getOutcomeMeta(snapshot.winnerTeam, viewerTeam, reason.isAborted);
 
-  const effectiveTime = stageOverride === 1 ? 1.05 : stageOverride === 2 ? 3.0 : elapsedSec;
+  const effectiveTime =
+    stageOverride === 1
+      ? 1.05
+      : stageOverride === 2 || skippedToStage2
+        ? 3.0
+        : elapsedSec;
   const panelFade = Math.max(0, Math.min(1, (effectiveTime - 2.32) / 0.32));
   const showBurst = panelFade < 1;
   const showPanel = panelFade > 0;
@@ -348,6 +663,7 @@ export function SettlementOverlay({
   const redRobots = snapshot.robots.filter((r) => r.team === 'red');
   const blueRobots = snapshot.robots.filter((r) => r.team === 'blue');
   const maxDamage = Math.max(1, ...snapshot.robots.map((r) => r.damageDealt));
+  const mvpRobotId = resolveSettlementMvpRobotId(snapshot.robots, snapshot.winnerTeam);
 
   const redDamage = redRobots.reduce((s, r) => s + r.damageDealt, 0);
   const blueDamage = blueRobots.reduce((s, r) => s + r.damageDealt, 0);
@@ -358,44 +674,47 @@ export function SettlementOverlay({
   const redShots = redRobots.reduce((s, r) => s + Math.max(0, r.ammoReserve), 0);
   const blueShots = blueRobots.reduce((s, r) => s + Math.max(0, r.ammoReserve), 0);
 
-  const rows: StatComparisonRow[] = [];
+  const rows: Array<{ label: string; iconPath: string; red: number; blue: number }> = [];
   if (hasOfficial7v7Props(snapshot.arenaId)) {
     rows.push(
-      { label: '基地血量', red: snapshot.redBaseHp, blue: snapshot.blueBaseHp, icon: <Shield className="h-3.5 w-3.5" /> },
-      { label: '前哨站血量', red: snapshot.redOutpostHp, blue: snapshot.blueOutpostHp, icon: <Flag className="h-3.5 w-3.5" /> },
-      { label: '控制区得分', red: snapshot.redControl, blue: snapshot.blueControl, icon: <Trophy className="h-3.5 w-3.5" /> },
+      { label: '基地血量', iconPath: COMPARISON_ICONS.baseHp, red: snapshot.redBaseHp, blue: snapshot.blueBaseHp },
+      { label: '前哨站血量', iconPath: COMPARISON_ICONS.outpostHp, red: snapshot.redOutpostHp, blue: snapshot.blueOutpostHp },
     );
-  } else if (snapshot.arenaId === 'rmul2027_3v3') {
-    rows.push({
-      label: '胜利点 / 控制分',
-      red: snapshot.redControl,
-      blue: snapshot.blueControl,
-      icon: <Trophy className="h-3.5 w-3.5" />,
-    });
-  } else if (snapshot.arenaId === 'rmul2027_1v1') {
-    rows.push({
-      label: '备弹 / 发射统计',
-      red: redShots,
-      blue: blueShots,
-      icon: <Zap className="h-3.5 w-3.5" />,
-    });
+  }
+  if (snapshot.arenaId === 'rmul2027_3v3') {
+    rows.push({ label: '胜利点', iconPath: COMPARISON_ICONS.victoryPoints, red: snapshot.redControl, blue: snapshot.blueControl });
+  }
+  if (snapshot.arenaId === 'rmul2027_1v1') {
+    rows.push({ label: '发弹量', iconPath: COMPARISON_ICONS.shotsFired, red: redShots, blue: blueShots });
   }
   rows.push(
-    { label: '总伤害', red: redDamage, blue: blueDamage, icon: <Zap className="h-3.5 w-3.5" /> },
-    { label: '击杀数', red: redKills, blue: blueKills, icon: <Crosshair className="h-3.5 w-3.5" /> },
-    { label: '存活总血量', red: redLivingHp, blue: blueLivingHp, icon: <HeartPulse className="h-3.5 w-3.5" /> },
+    { label: '伤害血量', iconPath: COMPARISON_ICONS.damage, red: redDamage, blue: blueDamage },
+    { label: '击杀数', iconPath: COMPARISON_ICONS.kills, red: redKills, blue: blueKills },
+    { label: '机器人血量', iconPath: COMPARISON_ICONS.robotHp, red: redLivingHp, blue: blueLivingHp },
   );
+  if (hasOfficial7v7Props(snapshot.arenaId)) {
+    rows.push(
+      { label: '控制度', iconPath: COMPARISON_ICONS.controlPoints, red: snapshot.redControl, blue: snapshot.blueControl },
+      { label: '剩余金币', iconPath: COMPARISON_ICONS.economy, red: snapshot.redGold, blue: snapshot.blueGold },
+    );
+  }
 
-  return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#02070E]/65">
-      {/* Stage 1: Dramatic Crest Burst */}
+  const overlayContent = (
+    <div
+      className="pointer-events-auto fixed inset-0 z-[95] flex flex-col items-center justify-center overflow-hidden bg-[#02070E]/75"
+      data-settlement-overlay
+    >
+      {/* Stage 1: Dramatic Radiant Crest Burst (click to skip to Stage 2) */}
       {showBurst && (
-        <div className="absolute inset-0" style={{ opacity: 1 - panelFade }}>
+        <div
+          className="absolute inset-0 cursor-pointer"
+          style={{ opacity: 1 - panelFade }}
+          onClick={() => setSkippedToStage2(true)}
+          title="点击查看详细战绩"
+        >
           <SettlementBurstCanvas
             titleZh={outcome.titleZh}
-            titleEn={outcome.titleEn}
             reasonZh={reason.labelZh}
-            reasonEn={reason.labelEn}
             palette={outcome.palette}
             showWings={!reason.isAborted && snapshot.winnerTeam !== 0}
             elapsedSec={effectiveTime}
@@ -403,50 +722,89 @@ export function SettlementOverlay({
         </div>
       )}
 
-      {/* Stage 2: Full Stats Breakdown Card */}
+      {/* Stage 2: 1:1 Chamfered Official Settlement Breakdown Card */}
       {showPanel && (
         <div
-          className="relative mx-4 flex max-h-[92vh] w-full max-w-[1040px] flex-col overflow-y-auto rounded-[6px] border-x-[3px] border-y border-y-slate-500/40 p-5 text-slate-100 shadow-2xl"
+          className="relative mx-4 flex max-h-[90vh] w-full max-w-[1160px] flex-col overflow-y-auto px-6 py-5 text-[#F7FBFF] shadow-2xl"
           style={{
             opacity: panelFade,
-            transform: `translateY(${((1 - panelFade) * 20).toFixed(1)}px)`,
+            transform: `translateY(${((1 - panelFade) * 24).toFixed(1)}px)`,
             background:
-              'linear-gradient(180deg, rgba(30,40,52,0.95) 0%, rgba(13,19,28,0.96) 40%, rgba(3,7,10,0.96) 100%)',
-            borderLeftColor: '#EF524C',
-            borderRightColor: '#54BFFF',
+              'linear-gradient(180deg, rgba(30,40,52,0.94) 0%, rgba(13,19,28,0.94) 38%, rgba(3,7,10,0.94) 100%)',
+            clipPath:
+              'polygon(20px 0, calc(100% - 20px) 0, 100% 20px, 100% calc(100% - 20px), calc(100% - 20px) 100%, 20px 100%, 0 calc(100% - 20px), 0 20px)',
+            borderLeft: '3px solid #EF524C',
+            borderRight: '3px solid #54BFFF',
+            borderTop: '1px solid rgba(148, 163, 184, 0.25)',
+            borderBottom: '1px solid rgba(148, 163, 184, 0.25)',
           }}
           role="dialog"
           aria-label="比赛结算统计"
+          data-settlement-stage="2"
         >
-          {/* Header Row */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-            <div className="flex items-center justify-end gap-4">
+          {/* Header Row: WINNER | Red Emblem | Red Score | Round & Duration | Blue Score | Blue Emblem | WINNER */}
+          <div className="grid grid-cols-[1fr_auto_auto_auto_auto_auto_1fr] items-center gap-3 sm:gap-5">
+            <div className="flex justify-end">
               {!reason.isAborted && snapshot.winnerTeam === 1 && (
-                <span className="font-mono text-2xl font-black italic tracking-wider text-amber-200 drop-shadow-[0_0_12px_rgba(255,191,80,0.65)] sm:text-3xl">
+                <span
+                  className="bg-gradient-to-b from-[#FFFCE4] via-[#FFDF92] to-[#B27B3D] bg-clip-text font-mono text-2xl font-black italic tracking-wider text-transparent sm:text-4xl"
+                  style={{ filter: 'drop-shadow(0 0 12px rgba(255,191,80,0.70))' }}
+                >
                   WINNER
                 </span>
               )}
-              <span className="font-mono text-5xl font-black text-[#FF625B] sm:text-6xl">
-                {snapshot.redScore}
-              </span>
             </div>
 
-            <div className="flex flex-col items-center">
-              <span className="rounded-full bg-white px-4 py-0.5 text-xs font-black text-slate-900">
+            <div className="flex h-[56px] w-[56px] items-center justify-center rounded-full bg-[#EB403A] sm:h-[66px] sm:w-[66px]">
+              {!emblemErr ? (
+                <img
+                  src="./assets/images/brand/emblem.png"
+                  alt="Red"
+                  onError={() => setEmblemErr(true)}
+                  className="h-10 w-10 object-contain"
+                />
+              ) : (
+                <span className="font-mono text-2xl font-black text-white">R</span>
+              )}
+            </div>
+
+            <span className="font-mono text-5xl font-black text-[#FF625B] sm:text-7xl">
+              {snapshot.redScore}
+            </span>
+
+            <div className="flex flex-col items-center px-2">
+              <span className="rounded-full bg-white px-4 py-0.5 text-sm font-black text-[#10151E]">
                 Round {Math.max(1, snapshot.currentRound)}/{Math.max(1, snapshot.totalRounds)}
               </span>
-              <span className="mt-1 text-[11px] text-slate-400">比赛时长</span>
-              <span className="font-mono text-2xl font-black text-white">
+              <span className="mt-1 text-[12px] text-[#B9C6CF]">Round Duration</span>
+              <span className="font-mono text-3xl font-black leading-tight text-white">
                 {formatMatchClock(snapshot.elapsedSeconds)}
               </span>
             </div>
 
-            <div className="flex items-center justify-start gap-4">
-              <span className="font-mono text-5xl font-black text-[#56C3FF] sm:text-6xl">
-                {snapshot.blueScore}
-              </span>
+            <span className="font-mono text-5xl font-black text-[#56C3FF] sm:text-7xl">
+              {snapshot.blueScore}
+            </span>
+
+            <div className="flex h-[56px] w-[56px] items-center justify-center rounded-full bg-[#148CDA] sm:h-[66px] sm:w-[66px]">
+              {!emblemErr ? (
+                <img
+                  src="./assets/images/brand/emblem.png"
+                  alt="Blue"
+                  onError={() => setEmblemErr(true)}
+                  className="h-10 w-10 object-contain"
+                />
+              ) : (
+                <span className="font-mono text-2xl font-black text-white">R</span>
+              )}
+            </div>
+
+            <div className="flex justify-start">
               {!reason.isAborted && snapshot.winnerTeam === 2 && (
-                <span className="font-mono text-2xl font-black italic tracking-wider text-amber-200 drop-shadow-[0_0_12px_rgba(255,191,80,0.65)] sm:text-3xl">
+                <span
+                  className="bg-gradient-to-b from-[#FFFCE4] via-[#FFDF92] to-[#B27B3D] bg-clip-text font-mono text-2xl font-black italic tracking-wider text-transparent sm:text-4xl"
+                  style={{ filter: 'drop-shadow(0 0 12px rgba(255,191,80,0.70))' }}
+                >
                   WINNER
                 </span>
               )}
@@ -454,68 +812,87 @@ export function SettlementOverlay({
           </div>
 
           {/* Win Reason Divider */}
-          <div className="my-3 flex items-center gap-3">
-            <div className="h-px flex-1 bg-slate-600/60" />
-            <div className="text-center">
-              <div className="text-sm font-bold text-[#F6DC96]">{reason.labelZh}</div>
-              <div className="font-mono text-[11px] text-slate-400">{reason.labelEn}</div>
-            </div>
-            <div className="h-px flex-1 bg-slate-600/60" />
+          <div className="my-3 flex items-center gap-4">
+            <div className="h-px flex-1 bg-[#42505D]" />
+            <span className="text-[16px] font-semibold text-[#F6DC96]">{reason.labelZh}</span>
+            <div className="h-px flex-1 bg-[#42505D]" />
           </div>
 
-          {/* Stats Breakdown Grid */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[240px_1fr_240px]">
+          {/* 3-Column Stats Breakdown: Red Single-Robot Damage | Center Team Comparison | Blue Single-Robot Damage */}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-[276px_1fr_276px]">
             {/* Red Roster */}
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                红方机器人战绩
-              </div>
+            <div className="space-y-2">
+              <div className="text-[13px] font-semibold text-[#B0C2CE]">单兵伤害量 · 红方</div>
               {redRobots.map((r) => (
-                <RobotStatRow key={r.robotId} robot={r} maxDamage={maxDamage} alignRight={false} />
+                <RobotSettlementRow
+                  key={r.robotId}
+                  robot={r}
+                  maxDamage={maxDamage}
+                  isMvp={mvpRobotId === r.robotId}
+                  alignRight={false}
+                />
               ))}
             </div>
 
             {/* Center Team Comparison Bars */}
-            <div className="space-y-3">
+            <div className="space-y-3 pt-1">
               {rows.map((row) => {
                 const maxVal = Math.max(1, row.red, row.blue);
-                const rPct = row.red > 0 ? Math.max(3, (row.red / maxVal) * 100) : 0;
-                const bPct = row.blue > 0 ? Math.max(3, (row.blue / maxVal) * 100) : 0;
+                const rPct = row.red > 0 ? Math.max(2, (row.red / maxVal) * 100) : 0;
+                const bPct = row.blue > 0 ? Math.max(2, (row.blue / maxVal) * 100) : 0;
                 return (
                   <div key={row.label} className="space-y-1">
-                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                    <div className="grid grid-cols-[1fr_132px_1fr] items-center gap-3">
                       <span
-                        className="text-right font-mono text-lg font-bold"
+                        className="text-right font-mono text-[20px] font-bold leading-none"
                         style={{
-                          color: row.red > row.blue ? '#FFFFFF' : row.red < row.blue ? '#7E8E9E' : '#E4EEF8',
+                          color:
+                            row.red > row.blue
+                              ? '#FFFFFF'
+                              : row.red < row.blue
+                                ? '#7E8E9E'
+                                : '#E4EEF8',
                         }}
                       >
                         {row.red}
                       </span>
-                      <div className="flex items-center gap-1 text-xs font-semibold text-slate-300">
-                        {row.icon}
-                        <span>{row.label}</span>
+                      <div className="flex flex-col items-center gap-0.5">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                          <path d={row.iconPath} stroke="#DBE9F2" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        <span className="text-[12.5px] font-semibold text-[#DCE7F3]">{row.label}</span>
                       </div>
                       <span
-                        className="text-left font-mono text-lg font-bold"
+                        className="text-left font-mono text-[20px] font-bold leading-none"
                         style={{
-                          color: row.blue > row.red ? '#FFFFFF' : row.blue < row.red ? '#7E8E9E' : '#E4EEF8',
+                          color:
+                            row.blue > row.red
+                              ? '#FFFFFF'
+                              : row.blue < row.red
+                                ? '#7E8E9E'
+                                : '#E4EEF8',
                         }}
                       >
                         {row.blue}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="h-1.5 overflow-hidden bg-[#30474E]">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="h-[6px] overflow-hidden bg-[#30474E]">
                         <div
                           className="ml-auto h-full bg-[#7DF9EE]"
-                          style={{ width: `${rPct.toFixed(1)}%` }}
+                          style={{
+                            width: `${rPct.toFixed(1)}%`,
+                            boxShadow: '0 0 8px rgba(92,255,236,0.55)',
+                          }}
                         />
                       </div>
-                      <div className="h-1.5 overflow-hidden bg-[#30474E]">
+                      <div className="h-[6px] overflow-hidden bg-[#30474E]">
                         <div
                           className="h-full bg-[#7DF9EE]"
-                          style={{ width: `${bPct.toFixed(1)}%` }}
+                          style={{
+                            width: `${bPct.toFixed(1)}%`,
+                            boxShadow: '0 0 8px rgba(92,255,236,0.55)',
+                          }}
                         />
                       </div>
                     </div>
@@ -525,17 +902,21 @@ export function SettlementOverlay({
             </div>
 
             {/* Blue Roster */}
-            <div className="space-y-1.5">
-              <div className="text-right text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                蓝方机器人战绩
-              </div>
+            <div className="space-y-2">
+              <div className="text-right text-[13px] font-semibold text-[#B0C2CE]">单兵伤害量 · 蓝方</div>
               {blueRobots.map((r) => (
-                <RobotStatRow key={r.robotId} robot={r} maxDamage={maxDamage} alignRight />
+                <RobotSettlementRow
+                  key={r.robotId}
+                  robot={r}
+                  maxDamage={maxDamage}
+                  isMvp={mvpRobotId === r.robotId}
+                  alignRight
+                />
               ))}
             </div>
           </div>
 
-          {/* Action Buttons */}
+          {/* Action Footer */}
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 border-t border-slate-600/40 pt-4">
             <button
               type="button"
@@ -547,6 +928,17 @@ export function SettlementOverlay({
             </button>
             <button
               type="button"
+              onClick={() => {
+                setDismissed(true);
+                onClose?.();
+              }}
+              className="inline-flex items-center gap-2 rounded-[4px] border border-emerald-400/60 bg-emerald-950/75 px-5 py-2 text-sm font-bold text-emerald-100 transition hover:bg-emerald-900/80"
+            >
+              <Undo2 className="h-4 w-4" />
+              返回赛场
+            </button>
+            <button
+              type="button"
               onClick={onReturnToLobby}
               className="inline-flex items-center gap-2 rounded-[4px] border border-slate-500/70 bg-slate-800/90 px-5 py-2 text-sm font-bold text-slate-100 transition hover:bg-slate-700"
             >
@@ -554,8 +946,16 @@ export function SettlementOverlay({
               返回大厅
             </button>
           </div>
+          <div className="mt-2 text-center text-[12px] font-semibold text-slate-400">
+            按下 ESC 关闭该面板
+          </div>
         </div>
       )}
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(overlayContent, document.body);
+  }
+  return overlayContent;
 }

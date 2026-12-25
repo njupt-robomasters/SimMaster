@@ -1,0 +1,103 @@
+# SimMaster-Web 架构与工程化启发式建议单（Review Suggestions · Batch 1）
+
+> **定位声明（重要）**：本清单由项目负责人与独立审查侧共同梳理，**全部条目均为启发式建议，而非死板硬指令**。执行侧拥有一线代码全貌，请结合当前实现上下文自主研判：觉得合理就直接采纳；如果某项建议受限于我们视角片面、或你有更优工程方案，**请按你认为更合理的方式实现**，只需在汇报中顺带说明取舍理由即可。  
+> **总原则**：本次 Web 迁移同时是一次**架构减重与开源标准化重构**——优先完成 1:1 原版对齐等紧急主线，同步精简无用旧代码、对齐开源通用规范，后端只保留前端原理上绝对做不了的能力。
+
+---
+
+## 一、建议纳入的工程化与架构减重方向（中/高优先级，按主线节奏穿插或合拢后落地）
+
+### 1. 构建目录与产物分层对齐成熟开源规范
+- **废除自造目录 `dist-preview/`**：建议不再把预览静态站、后端中间发布件、桌面成品混放进非标目录。
+- **两层产物分离**：
+  - **各子包保留各自生态标准中间产物（均 gitignore）**：
+    - `web/dist/`：Vite 标准跨平台网页构建输出（同时作为静态部署、Electron 桌面与未来手机 PWA/Capacitor 的唯一前端输入）；
+    - 原生后端中间产物按目标 RID 隔离（如 `backend/.artifacts/<rid>/`，含 `win-x64` / `linux-x64` / `osx-arm64`），修正目前复制旧仓 `Directory.Build.props` 误在 `backend/build/` 落盘的错位，同时保证 Windows + WSL2 共享文件系统编译零碰撞；
+    - 常驻 `18080` 体验服若为防文件锁需原子替换镜像，建议放到 `tmp/preview/`，不占仓库根目录。
+  - **根目录统一最终对外交付目录 `release/`**：
+    - 对齐 GitHub Releases 习惯命名，方便直接上传分发：
+      - 正式 Tag：`SimMaster-v<semver>-web.zip`、`SimMaster-v<semver>-win-x64.zip`、`SimMaster-v<semver>-linux-x64.tar.gz`（及后续 `.AppImage` / `macos-arm64.dmg`）+ `SHA256SUMS.txt`；
+      - 无 Tag 开发构建：带 Git 短哈希，例如 `SimMaster-<semver>-dev.<short-sha>-win-x64.zip`（同时可保留解压目录 `release/win-x64/` 供日常双击体验）。
+
+### 2. 跨平台桌面打包升级为标准 `electron-builder`
+- 目前 `scripts/package-desktop.mjs` 为手写 Win-x64 专用脚本，后续扩展 Linux / macOS 维护成本高。
+- 建议迁移到开源标准 **`electron-builder`**（一套配置覆盖 Windows + Linux，预留 macOS，标准管理 `extraResources` 与 `simmaster://` 协议注册）。
+- 跨平台构建以 **Windows 编译为核心交付，同时支持 Linux 编译**（前端、`dotnet publish -r <rid>` 与基于 `koffi` 的 Electron 壳均支持按 RID 隔离产出；若涉及 Linux 原生 C++ `SimRender` 可通过本机 WSL2 调度）；后续可补 `.github/workflows/release.yml` 矩阵构建自动发 GitHub Release。
+
+### 3. `scripts/` 目录瘦身与根目录人类操作入口
+- **严控 `scripts/` 膨胀**：
+  - 临时测试、验证、抓图脚本（如 `capture-native-ref*.py` 等）建议迁入 `tmp/`（或独立测试目录），不长期留在 `scripts/`；
+  - 有明确归属资产目录的生成/转换脚本，优先归位到对应资产目录；`scripts/` 仅保留仓库级、长期维护的构建编排脚本并定期清理。
+- **根目录补齐人类友好入口（保持简洁可读，人机皆可直接调用，切忌过长）**：
+  - 根目录提供 `SimMaster.ps1`（Windows）与 `SimMaster.sh`（Linux/macOS），封装常用动作（直启体验、安装依赖、构建、测试、打包、清理）；
+  - 从原仓迁移 Linux 外设挂载检测脚本 `SimSensors.py` 至根目录，并顺手清理过时内容。
+
+### 4. 后端大减重（“前端能做的不放后端，无用旧代码能删就删”）
+- **清理死代码与重复逻辑**：
+  - 删除 `backend/SimMaster.GameSim`（当前零引用死代码，纯前端逻辑）；
+  - 建议移除后端重复维护的 `backend/SimMaster.Referee`：由前端作为全端唯一 2027 裁判真源，真单片机需要裁判串口帧时，由前端将轻量裁判状态发给后端封装进 Renode UART，避免前后端双裁判脑裂；
+  - 精简 `backend/SimMaster.Core` 中原 Avalonia 桌面遗留类（相机控制、键位、音频输出、旧 UI 设置等），以及 `desktop/native/` 中被 `koffi` 替代后的废弃原生源码。
+- **解耦雷达与物理、补齐真实接线**：
+  - `SimMaster.Sensors` 只保留前端原理无法实现的外设桥（USB/IP 虚拟相机/串口、MID-360 **UDP 发包**、WSL 探测）；
+  - MID-360 点云射线建议由前端（WASM 或 WebGPU）计算后经 10 Hz 二进制 WS 推给后端封包发 UDP，切断 `SimMaster.Sensors` 对 `SimMaster.Physics` 的依赖，并替换当前写死的假 `200_000` 点/秒占位。
+
+---
+
+### 5. 用户身份密钥规范、精简 UID 与“一键清缓存保护密钥”
+- **首页末位“一键清空全部缓存”按钮（红字悬停警告 + 强制保护用户密钥/UID）**：
+  - 按钮放在**首页（主菜单）最后一个位置**，鼠标悬停呈明显红色警示（点击二次确认）；
+  - 清空范围覆盖全部网页缓存（`CacheStorage`、资产/日志 `IndexedDB`、临时 UI/房间 `localStorage` 与 Service Worker 缓存）并干净刷新，防新版不兼容；**必须硬性豁免保护用户身份私钥与 UID**（单独库/白名单跳过，避免忘备份直接丢号；仅在身份页带二次确认的“删除本机身份”才允许清除）。
+- **改用开源标准 PEM 私钥备份（支持文件下载/拖入 + 文本复制粘贴）**：
+  - 建议用标准 **PKCS#8 PEM** 格式（`-----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----`，Ed25519 仅 3 行极简洁，全生态通用）替代目前冗长的私有 JSON 包装 `SMID-1-...`，支持下载 `.pem` 文件备份和一键复制/粘贴恢复（同时注意提示用户备份的是**私钥**而非仅公钥）。
+- **精简公开用户 ID（去无用前缀 `sm1_`）**：
+  - 底层鉴权与排行榜主键始终认完整 Ed25519 公钥（零碰撞）；
+  - 对外展示 ID 去掉无用前缀 `sm1_`，建议改为由公钥 SHA-256 确定性派生的 **12 位纯数字 UID**（UI 分组显示如 `4829-1034-7261`，在 $10^4$ 用户规模下碰撞率仅 `0.005%`，且底层完整公钥兜底保证绝不串号）。
+
+### 6. Electron 桌面端防后台节流与物理对拍护栏
+- **Electron 显式禁用后台节流与 Win11 EcoQoS**：在 `desktop/src/main.cjs` 启动参数中补充 `--disable-features=UseEcoQoSForBackgroundProcess`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-backgrounding-occluded-windows`，避免桌面端切窗口后渲染/WebRTC 卡顿。
+- **严禁前端物理静默退化掩盖问题**：`PhysicsBridge.ts` 中的 `KinematicFallbackWorld` 不应在正常模式下悄悄兜底掩盖 `mujoco-js` 加载失败，应显式提示/报错，并在前后端间建立自动化“同资产落地稳态 + 固定扭矩测试”对拍单测（核对前端 `mujoco-js` 与后端原生 `mujoco 3.17.0` 行为误差 `< 2 mm`）。
+
+### 7. 资产管线、极简统一存储与 ESC 树状资产清单（Batch 2）
+- **ESC 离线资产缓存列表升级为“多级可折叠树状目录图”**：
+  - 顶部直显当前资产根 URL（Origin）、清单路径与存储引擎；
+  - 树状结构按真实目录层级逐级折叠/展开（如 `arenas/` → `rmuc2027_7v7/` → `props/` → `base.glb`），每个目录节点汇总显示已缓存大小 / 总大小与文件数，叶子文件显示压缩格式、精确大小、短 SHA-256、缓存状态及复制完整 URL，方便开源社区直接定位来源与 Debug。
+- **修复 Cloudflare Pages `/assets/*` 永久强缓存撞车隐患 + 统一清单命名**：
+  - 当前 Vite 代码（`web/dist/assets/*.js`）与游戏业务资产（`/assets/...`）混在同一前缀，且 `functions/_headers` 对 `/assets/*` 设为 `max-age=31536000, immutable`，而不带哈希的游戏文件（如 `field.glb`）更新后极易被 CDN 边缘缓存死一年；
+  - 建议：拉取游戏资产 URL 自动附带清单短哈希查询参数（如 `?v=<sha8>`），并调整 `functions/_headers`（不对无哈希游戏路径盲目 `immutable`）；清单命名建议简化对齐为 `/assets/manifest.json`（与 `arenas/manifest.json` 风格一致，避免 `assets/asset-manifest.json` 重复用词，未来 PWA 根目录清单使用标准 `/manifest.webmanifest` 绝不冲突）。
+- **修复 `AssetModelLoader.ts` 残留正则小 Bug**：`KNOWN_WEBP_CONVERTED_TEXTURE_RE` 仍匹配 `floor-print.png`，但管线已保留无损 `floor-print.png`，需移除该正则分支避免多余的 `.webp` 404 回退请求。
+- **本地存储极简化与单路径统一（消灭开发/线上环境差异）**：
+  - **资产缓存取消 `CacheStorage` 双轨分支，全端统一只用 `IndexedDB`**：无论是 HTTPS 线上、localhost、无 HTTPS 局域网还是 Electron，全走唯一 `IndexedDB` 路径，元数据与二进制 Blob 在同一事务内原子读写，彻底杜绝“本地能跑、线上走另一套代码出坑”的排查困难；
+  - **去掉多余的 `-v1` / `.v1` / `_V2` 命名后缀**：统一为简洁无版本号名（如 `simmaster-assets`、`simmaster-logs`、`simmaster-identity`），轻量首屏同步配置收口到 `localStorage`（如统一 `simmaster.settings`，合并重复的两套触控布局键 `simmaster.touchLayouts.v1` 与 `simmaster.mobileTouchLayout.v2`）；改用内部 `schemaVersion` 字段，一旦检测到版本或校验不一致**程序自动静默清空重建**（严禁触碰身份私钥/UID，尽量不麻烦用户手动清理），也不必额外申请 `navigator.storage.persist()`；
+  - **缓存损坏自动自愈**：若从本地缓存读取某 `.glb`/贴图/XML 解码报错，自动删掉该损坏条目并回源重下一次（并可按需开启下载后 SHA-256 校验）。
+- **资产 Git 策略确认**：小团队不用 Git LFS（避开流量与下载限制），继续保留 `assets/` 由 Git 追踪；未来大改资产时由人工直接清理重写 Git 历史即可，执行侧无需迁往 LFS。
+
+### 8. 渲染抽象与双引擎对比原则（Three.js vs 本地 `SimRender`）
+- 保持渲染层严格抽象（`IRenderBackend`），同时接入 Three.js 与本地 `SimRender` 供负责人实机对比体验，再决定长期主维护路线；
+- Three.js 渲染侧在尽量对齐原版观感的基础上，**首要杜绝原版存在的表面闪烁（高光/次像素闪烁）和条纹（阴影痤疮/z-fighting）问题**；
+- 原版 `SimRender` 暂不改内部源码与历史小 Bug，保持原样可用接入即可（并明确 `SimRender` 当前未接入 `meshopt + webp` 解码，切 `SimRender` 时需注意其资产源兼容）。
+
+- **自动化测试静默无弹窗纪律**：所有自动化测试、E2E、截图与基准脚本均须使用无头模式（如 `--headless=new`）或后台静默模式，严禁在前台弹出/激活可见窗口抢焦点。
+
+## 二、明确保留与待基准拍板项（请先知悉边界，勿盲目大改）
+
+### 1. C++17 `SimRender`：继续保留，但低优先级维护
+- 现阶段**保留 `backend/SimRender`**（对齐原版标准可用即可），**暂不投入精力修其历史小 Bug**；待未来 Three.js 光线追踪与画面表现全面超越后再考虑移除。
+
+### 2. 真单片机（Renode）1 kHz 物理归属：实测基准已定案（建议采用“极薄后端单车 HIL 内核”）
+- **实测结论**（完整数据与复现细节见同目录 [BENCHMARK-WS-1KHZ.md](BENCHMARK-WS-1KHZ.md)）：
+  - 虽然本地 `.NET 8 Kestrel ↔ Chrome Worker` 二进制 WS 平均速度很快（稳态 p50 = `0.130 ms`、1 步流水线 `3.41×`），但**长尾尖峰与系统后台节流不满足 1 kHz 轮腿 HIL 稳定性要求**：
+    1. 30 秒常规负载持续运行即产生 **62 次 `>5 ms`、24 次 `>10 ms`、最高 `38.285 ms`** 冻结；
+    2. 重度竞争下尖峰达 **`49.895 ms`**（961 次 stall）；
+    3. **最致命的真实场景**：用户在最小化浏览器/切去 VS Code·CLion 调试单片机并伴随外部负载时，Windows 11 EcoQoS 节流会让浏览器端直接掉速至 **`0.70×`、最大冻结 `394.9 ms`**（而同期 `.NET 8` 后端处理耗时 `< 0.34 ms`、GC `0/0/0`）；
+    4. 浏览器 JS 侧缺少廉价 1 kHz 定时器（`setTimeout` 钳制 200 Hz，自旋烧满单核或触发 GC 风暴）。
+- **落地建议（兼顾“极致瘦后端”与“真单片机不炸不卡”）**：
+  - **普通直控 / 纯网页 / 裁判 / 弹道 / 雷达射线**：**100% 跑在前端 `web/`**；
+  - **真单片机（Renode）1 kHz 闭环**：在后端**保留一个极薄的单车 MCU HIL 原生 MuJoCo 步进内核**（直接进程内与 Renode 1 kHz 锁步，不受浏览器后台节流与纯浏览器无法关 EcoQoS 影响），前后端 WS 只传 **60–120 Hz** 位姿/关节/遥测快照；同时**彻底删掉 `backend/SimMaster.Physics` 里的直控、弹道、靶几何、生命周期、雷达射线等一切非 HIL 冗余代码**，并补齐 `EngineSessionHost` 对 `McuSimulation` 的真实接线；
+  - **防前后端物理不一致的三条护栏**：前后端本质共用同一份 MuJoCo 求解器源码（WASM vs Native）与同一份共享 `arena.xml / props.xml / robot.xml + stl` 资产，真正需对齐的只有三点：① 对齐前端 `mujoco-js` 与后端原生 `mujoco` 的主版本；② 对同一套 XML 建一条极简“落地静止稳态对拍单测”（确认高度/关节角偏差 `< 1 mm`）；③ MCU HIL 模式下由前端低频（10–30 Hz）同步场地动态道具关节与远端车位姿到后端单车 MuJoCo 世界，防撞空气墙；
+  - 若宿主机算力不足导致 Renode 本身 `< 1.00×`，依然只降慢本机这台 MCU 机器人的推进速度，前端世界时钟（其他车辆、裁判、弹丸）严格保持 `1.00×`。
+
+---
+
+## 三、远期规划归档（不紧急：当前主线绝对不做）
+
+- 弹丸交互增强（碾压踢弹、踩弹动态降摩擦打滑、全量按需同步、平滑滚动收敛）、默认信任极简房主模型、原版理想自瞄表扬记录与自动化测试静默无弹窗规范，已独立归档至 [FUTURE-ROADMAP.md](FUTURE-ROADMAP.md)。**当前阶段仅专注 1:1 原版对齐，切勿提前实施远期规划项。**

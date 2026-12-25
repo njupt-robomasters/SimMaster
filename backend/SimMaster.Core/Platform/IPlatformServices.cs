@@ -44,9 +44,4 @@ public interface IPlatformServices
     (int Width, int Height, int RefreshHz) ProbePrimaryDisplayMode();
     IReadOnlyList<DisplayDeviceInfo> ProbeAllDisplays(int fallbackW, int fallbackH, int fallbackHz);
     IReadOnlyList<StorageDriveInfo> ProbeStorageDrives(string? appRootPath);
-
-    void ApplyNoActivateBottomMost(IntPtr nativeWindowHandle);
-    bool TryCenterCursorInWindow(IntPtr nativeWindowHandle, out int screenX, out int screenY);
-    void ReleaseCursorLock();
-    bool TryGetCursorScreenPosition(out int screenX, out int screenY);
 }

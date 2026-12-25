@@ -1,14 +1,17 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
 using SimMaster.Mcu;
-using SimMaster.Net;
+using SimMaster.Physics;
 using SimMaster.Referee;
 using SimMaster.Sensors;
 
@@ -56,27 +59,42 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private IClientMessenger? _messenger;
     private LanWebServerHost? _lanWebServer;
 
-    // Referee / arena session state
+    // Frontend-authoritative arena session state (cached for followers/takeover & MCU UART bridge)
     private ArenaMapId _arenaMapId = ArenaMapId.Arena7v7;
     private string _venueId = "default_studio";
     private string _activeProfileId = RobotVehicleCatalog.DefaultPackageId;
     private int _activeRobotId = (int)RobotSlotId.Red3Infantry;
-    private RefereeEngine _referee;
+    private MatchSnapshotDto _matchSnapshot;
     private long _matchSequence;
     private long _resetSequence;
     private DirectControlInputDto? _lastDirectInput;
     private long _lastInputSeq;
     private readonly LobbyRules _lobbyRules = new();
 
-    // MCU / Renode / OpenOCD state
+    // MCU / Renode / OpenOCD + single-robot native HIL state
     private readonly Dictionary<string, McuBoardTelemetryDto> _mcuBoards = new(StringComparer.OrdinalIgnoreCase);
-    private RenodeSession? _activeRenodeSession;
+    private readonly Dictionary<string, McuBoardOverride> _boardOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private MujocoArenaPhysicsWorld? _hilWorld;
+    private McuSimulation? _mcuSimulation;
+    private CancellationTokenSource? _hilPublishCts;
+    private Task? _hilPublishTask;
+    private double _hilPublishHz = 60.0;
+    private double _hilWheelFriction = AppSettings.DefaultWheelFriction;
+    private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
+    private string _debugBoard = string.Empty;
+    private string? _hilLastError;
+    private HilPropSyncState _lastPropSync = new();
+    private RemoteRobotObstacle[] _lastRemoteObstacles = [];
     private Process? _openOcdProcess;
     private Vt13State _lastVt13;
 
     // Sensors / USB-IP / WSL / MID-360 state
     private readonly SensorSettings _sensorSettings = new();
     private UsbIpServer? _usbIpServer;
+    private Mid360Feed? _mid360Feed;
+    private Mid360Bridge? _mid360Bridge;
+    private string _mid360ActiveTargetHost = string.Empty;
+    private int _mid360ActiveTargetPort;
     private bool _sensorsEnabled;
     private string _cameraMode = "uvc-mjpeg";
     private string _cameraSource = "threejs-stream";
@@ -84,7 +102,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private bool _mid360UdpEnabled;
     private string _mid360TargetHost = "127.0.0.1";
     private int _mid360TargetPort = 56301;
-    private long _mid360PointsPerSec = 0;
     private string _selectedWslDistro = string.Empty;
     private IReadOnlyList<string> _availableWslDistros = [];
     private string? _sensorsLastError;
@@ -96,6 +113,15 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public ControlLeaseManager LeaseManager => _lease;
     public IndustrialCameraBridge CameraBridge => _cameraBridge;
     public CameraStream CameraStream => _cameraStream;
+    public Mid360Feed? Mid360Feed { get { lock (_stateGate) return _mid360Feed; } }
+    public Mid360Bridge? Mid360Bridge { get { lock (_stateGate) return _mid360Bridge; } }
+    public DirectControlInputDto? LastDirectInput { get { lock (_stateGate) return _lastDirectInput; } }
+    public long LastInputSequence { get { lock (_stateGate) return _lastInputSeq; } }
+    public Vt13State LastVt13 { get { lock (_stateGate) return _lastVt13; } }
+    public MujocoArenaPhysicsWorld? ActiveHilWorld { get { lock (_stateGate) return _hilWorld; } }
+    public McuSimulation? ActiveMcuSimulation { get { lock (_stateGate) return _mcuSimulation; } }
+    public bool IsMcuHilRunning { get { lock (_stateGate) return _mcuSimulation is { IsCompleted: false }; } }
+    public double LocalRobotTimeScale { get { lock (_stateGate) return _mcuSimulation is { } sim ? Math.Max(0.0, sim.Rate) : 0.0; } }
     public LanWebServerHost LanWebServer => _lanWebServer ?? throw new InvalidOperationException("LanWebServer not initialized.");
     public SimRenderProcessManager SimRender => _simRender;
     public UserDataPaths Paths => _paths;
@@ -140,7 +166,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         _lanDiscovery = new LanDiscoveryService(
             _logger,
-            discoveryPort: options.LoopbackOnly ? 0 : LanDiscoveryService.DefaultDiscoveryPort);
+            discoveryPort: options.LoopbackOnly ? 0 : LanDiscoveryService.DefaultDiscoveryPort,
+            loopbackOnly: options.LoopbackOnly);
 
         _lanDiscovery.RoomsUpdated += rooms =>
         {
@@ -152,8 +179,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _cameraStream = new CameraStream { Settings = _sensorSettings.ToCameraSettings() };
         _cameraBridge = new IndustrialCameraBridge(_cameraStream);
 
-        _referee = new RefereeEngine(ArenaMapMetadata.GetLockedFormat(_arenaMapId));
-        _referee.SetRobotOnline((uint)_activeRobotId, true);
+        _matchSnapshot = CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
 
         InitializeMcuBoardsFromCatalog(_activeProfileId);
     }
@@ -235,6 +261,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
     {
         var camStats = _cameraBridge.GetStats();
         var streamSettings = _cameraStream.Settings;
+        Mid360Bridge? mid360Bridge;
+        lock (_stateGate) mid360Bridge = _mid360Bridge;
+        long measuredMid360PtsPerSec = mid360Bridge is not null
+            ? (long)Math.Round(mid360Bridge.MeasuredPointsPerSec)
+            : 0;
+
         lock (_stateGate)
         {
             var effectiveFps = camStats.MeasuredFps > 0
@@ -254,10 +286,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
                 CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
                 CdcSerialAttached: _usbIpServer?.SerialAttached == true || _cdcSerialEnabled,
-                Mid360UdpEnabled: _mid360UdpEnabled,
+                Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null,
                 Mid360TargetHost: _mid360TargetHost,
                 Mid360TargetPort: _mid360TargetPort,
-                Mid360PointsPerSec: _mid360PointsPerSec,
+                Mid360PointsPerSec: measuredMid360PtsPerSec,
                 SelectedWslDistro: _selectedWslDistro,
                 AvailableWslDistros: _availableWslDistros,
                 LastError: _sensorsLastError);
@@ -279,6 +311,23 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
     public async Task HandleBinaryFrameAsync(string clientId, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
     {
+        if (TryHandleMid360BinaryFrame(payload.Span, out var handledSmld, out var smldErr))
+        {
+            if (handledSmld) return;
+        }
+        else if (handledSmld)
+        {
+            if (_messenger is not null && !string.IsNullOrWhiteSpace(smldErr))
+            {
+                await _messenger.SendToClientAsync(
+                    clientId,
+                    "engine.error",
+                    new EngineErrorPayload("SMLD_FRAME_ERROR", smldErr, "binary.smld"),
+                    ct: ct).ConfigureAwait(false);
+            }
+            return;
+        }
+
         if (!_cameraBridge.IngestFrame(payload.Span, out _, out var err))
         {
             if (_messenger is not null && !string.IsNullOrWhiteSpace(err))
@@ -290,6 +339,19 @@ public sealed class EngineSessionHost : IAsyncDisposable
                     ct: ct).ConfigureAwait(false);
             }
         }
+    }
+
+    private bool TryHandleMid360BinaryFrame(ReadOnlySpan<byte> span, out bool isSmldMagic, out string? error)
+    {
+        error = null;
+        isSmldMagic = span.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(0, 4)) == EngineProtocolConstants.SmldMagic;
+        if (!isSmldMagic) return false;
+
+        Mid360Feed? feed;
+        lock (_stateGate) feed = _mid360Feed;
+        if (feed is null) return true;
+
+        return feed.TryPublishBinaryFrame(span, out _, out error);
     }
 
     public async Task HandleTextEnvelopeAsync(
@@ -358,6 +420,34 @@ public sealed class EngineSessionHost : IAsyncDisposable
                 case "sim.refereeCommand":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await HandleRefereeCommandAsync(envelope.Payload, ct).ConfigureAwait(false);
+                    break;
+
+                case "sim.refereeSync":
+                case "sim.matchSnapshot":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    await HandleRefereeSyncAsync(connectionClientId, envelope.Payload, ct).ConfigureAwait(false);
+                    break;
+
+                case "sim.propSync":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    HandleSimPropSync(envelope.Payload);
+                    break;
+
+                case "sim.remotePoses":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    HandleSimRemotePoses(envelope.Payload);
+                    break;
+
+                case "mcu.startHil":
+                case "mcu.startSession":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    await HandleMcuStartHilAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
+                    break;
+
+                case "mcu.stopHil":
+                case "mcu.stopSession":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    await HandleMcuStopHilAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.loadFirmware":
@@ -561,10 +651,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
             if (req.RobotId > 0)
                 _activeRobotId = req.RobotId;
 
-            _referee = new RefereeEngine(ArenaMapMetadata.GetLockedFormat(_arenaMapId));
-            _referee.SetRobotOnline((uint)_activeRobotId, true);
             _resetSequence++;
             _matchSequence++;
+            _matchSnapshot = CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
         }
 
         InitializeMcuBoardsFromCatalog(_activeProfileId);
@@ -581,42 +670,29 @@ public sealed class EngineSessionHost : IAsyncDisposable
         var req = DeserializeOrDefault<SimPlayerActionPayload>(payload);
         if (req is null || string.IsNullOrWhiteSpace(req.Action)) return;
 
+        // Frontend is the single source of truth for 2027 referee rules; backend only bumps sequence and relays state.
+        MujocoArenaPhysicsWorld? hilWorld;
+        ArenaMapId arenaMap;
+        RobotSlotId slot;
         lock (_stateGate)
         {
-            uint robotId = (uint)(req.RobotId is > 0 ? req.RobotId.Value : _activeRobotId);
-            switch (req.Action.Trim().ToLowerInvariant())
-            {
-                case "buy-ammo":
-                    _referee.BuyAmmo(robotId, atSupplyOrBuffPoint: true, remote: false, amount: req.Amount ?? 0);
-                    break;
-                case "remote-ammo":
-                    _referee.BuyAmmo(robotId, atSupplyOrBuffPoint: false, remote: true, isOutOfCombat: true, amount: req.Amount ?? 0);
-                    break;
-                case "buy-hp":
-                    _referee.BuyRemoteHealth(robotId);
-                    break;
-                case "confirm-respawn":
-                    _referee.BeginRespawn(robotId);
-                    break;
-                case "buy-respawn":
-                    _referee.BuyRespawn(robotId);
-                    break;
-                case "toggle-chassis-priority":
-                    {
-                        var unit = _referee.Snapshot.Robots.FirstOrDefault(r => r.RobotId == robotId);
-                        var nextChassis = unit?.ChassisPriority == ChassisPriority.Power ? ChassisPriority.Health : ChassisPriority.Power;
-                        _referee.SetPerformance(robotId, nextChassis, unit?.WeaponPriority ?? WeaponPriority.Cooling);
-                        break;
-                    }
-                case "toggle-weapon-priority":
-                    {
-                        var unit = _referee.Snapshot.Robots.FirstOrDefault(r => r.RobotId == robotId);
-                        var nextWeapon = unit?.WeaponPriority == WeaponPriority.Burst ? WeaponPriority.Cooling : WeaponPriority.Burst;
-                        _referee.SetPerformance(robotId, unit?.ChassisPriority ?? ChassisPriority.Health, nextWeapon);
-                        break;
-                    }
-            }
             _matchSequence++;
+            _matchSnapshot = _matchSnapshot with { Sequence = _matchSequence };
+            hilWorld = _hilWorld;
+            arenaMap = _arenaMapId;
+            slot = (RobotSlotId)_activeRobotId;
+        }
+
+        if (hilWorld is not null)
+        {
+            var action = req.Action.Trim().ToLowerInvariant();
+            if (action == "upright-robot")
+                hilWorld.UprightInPlace();
+            else if (action == "return-to-spawn")
+            {
+                var (pos, yaw) = MujocoArenaPhysicsWorld.GetOfficialSpawnMj(arenaMap, slot);
+                hilWorld.ResetRobotPose(pos, yaw, 0f, snapToGround: true);
+            }
         }
 
         if (_messenger is not null)
@@ -630,36 +706,163 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         lock (_stateGate)
         {
-            switch (req.Action.Trim().ToLowerInvariant())
-            {
-                case "start":
-                case "startmatch":
-                    _referee.StartMatch();
-                    break;
-                case "pause":
-                    _referee.Pause();
-                    break;
-                case "resume":
-                    _referee.Resume();
-                    break;
-                case "reset":
-                    _referee = new RefereeEngine(ArenaMapMetadata.GetLockedFormat(_arenaMapId));
-                    _referee.SetRobotOnline((uint)_activeRobotId, true);
-                    _resetSequence++;
-                    break;
-                case "advance":
-                    _referee.Advance(req.Value is > 0 ? req.Value.Value : 1.0);
-                    break;
-                case "damage":
-                    if (req.TargetId is > 0 && req.Value is > 0)
-                        _referee.ApplyRobotDamage((uint)_activeRobotId, (uint)req.TargetId.Value, req.Value.Value);
-                    break;
-            }
             _matchSequence++;
+            if (string.Equals(req.Action.Trim(), "reset", StringComparison.OrdinalIgnoreCase))
+            {
+                _resetSequence++;
+                _matchSnapshot = CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
+            }
+            else
+            {
+                _matchSnapshot = _matchSnapshot with { Sequence = _matchSequence };
+            }
         }
+
+        PushMcuInputsSnapshot();
 
         if (_messenger is not null)
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: BuildMatchSnapshot()), ct: ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleRefereeSyncAsync(string senderClientId, JsonElement payload, CancellationToken ct)
+    {
+        var synced = DeserializeOrDefault<MatchSnapshotDto>(payload);
+        if (synced is null) return;
+
+        lock (_stateGate)
+        {
+            _matchSequence = Math.Max(_matchSequence + 1, synced.Sequence);
+            _resetSequence = Math.Max(_resetSequence, synced.ResetSequence);
+            _matchSnapshot = synced;
+        }
+
+        PushMcuInputsSnapshot();
+
+        if (_messenger is not null)
+            await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: synced), excludeClientId: senderClientId, ct: ct).ConfigureAwait(false);
+    }
+
+    private void HandleSimPropSync(JsonElement payload)
+    {
+        var req = DeserializeOrDefault<SimPropSyncPayload>(payload);
+        if (req is null) return;
+
+        var sync = new HilPropSyncState(
+            RedBaseOpening: req.RedBaseOpening,
+            BlueBaseOpening: req.BlueBaseOpening,
+            RedBaseCrownOffsetMm: req.RedBaseCrownOffsetMm,
+            BlueBaseCrownOffsetMm: req.BlueBaseCrownOffsetMm,
+            RedOutpostAngleRad: req.RedOutpostAngleRad,
+            BlueOutpostAngleRad: req.BlueOutpostAngleRad,
+            PowerRuneAngleRad: req.PowerRuneAngleRad,
+            StationDoorOpenRed: req.StationDoorOpenRed,
+            StationDoorOpenBlue: req.StationDoorOpenBlue,
+            RedCoreJointDegrees: req.RedCoreJointDegrees,
+            BlueCoreJointDegrees: req.BlueCoreJointDegrees,
+            RedCoreTracks: req.RedCoreTracks,
+            BlueCoreTracks: req.BlueCoreTracks);
+
+        MujocoArenaPhysicsWorld? world;
+        lock (_stateGate)
+        {
+            _lastPropSync = sync;
+            world = _hilWorld;
+        }
+        world?.SyncProps(in sync);
+    }
+
+    private void HandleSimRemotePoses(JsonElement payload)
+    {
+        var req = DeserializeOrDefault<SimRemotePosesPayload>(payload);
+        if (req?.Robots is null) return;
+
+        var obstacles = new RemoteRobotObstacle[req.Robots.Count];
+        for (int i = 0; i < req.Robots.Count; i++)
+        {
+            var r = req.Robots[i];
+            var q = r.Orientation is { } o
+                ? new Quaternion((float)o.X, (float)o.Y, (float)o.Z, (float)o.W)
+                : Quaternion.Identity;
+            obstacles[i] = new RemoteRobotObstacle(
+                RobotId: r.RobotId,
+                PositionMj: new Vector3((float)r.Position.X, (float)r.Position.Y, (float)r.Position.Z),
+                OrientationMj: q,
+                RadiusM: r.RadiusM is > 0 ? (float)r.RadiusM.Value : 0.28f,
+                HalfHeightM: r.HalfHeightM is > 0 ? (float)r.HalfHeightM.Value : 0.25f);
+        }
+
+        MujocoArenaPhysicsWorld? world;
+        lock (_stateGate)
+        {
+            _lastRemoteObstacles = obstacles;
+            world = _hilWorld;
+        }
+        world?.SyncRemotePoses(obstacles);
+    }
+
+    private async Task HandleMcuStartHilAsync(string clientId, JsonElement payload, string? reqId, CancellationToken ct)
+    {
+        var req = DeserializeOrDefault<McuStartHilPayload>(payload) ?? new McuStartHilPayload();
+
+        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_stateGate)
+            {
+                if (!string.IsNullOrWhiteSpace(req.ArenaId) && ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var parsedMap))
+                    _arenaMapId = parsedMap;
+                if (!string.IsNullOrWhiteSpace(req.ProfileId))
+                    _activeProfileId = req.ProfileId.Trim();
+                if (req.RobotId is > 0)
+                    _activeRobotId = req.RobotId.Value;
+                if (req.WheelFriction is > 0)
+                    _hilWheelFriction = AppSettings.NormalizeWheelFriction(req.WheelFriction.Value);
+                if (req.SupplyVoltage is > 0)
+                    _hilSupplyVoltage = req.SupplyVoltage.Value;
+                if (req.PublishHz is > 0)
+                    _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
+                if (!string.IsNullOrWhiteSpace(req.BoardId) && (!string.IsNullOrWhiteSpace(req.FirmwarePath) || req.Mips is > 0))
+                {
+                    _boardOverrides[req.BoardId.Trim()] = new McuBoardOverride(
+                        FirmwarePath: string.IsNullOrWhiteSpace(req.FirmwarePath) ? null : req.FirmwarePath.Trim(),
+                        Mips: req.Mips);
+                }
+            }
+
+            var status = await StartOrRestartMcuHilUnlockedAsync(req.BoardId, ct).ConfigureAwait(false);
+            await SendReplyAsync(clientId, "mcu.hilStatus", status, reqId, ct).ConfigureAwait(false);
+            if (_messenger is not null)
+            {
+                await _messenger.BroadcastAsync("mcu.hilStatus", status, excludeClientId: clientId, ct).ConfigureAwait(false);
+                await _messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _mcuGate.Release();
+        }
+    }
+
+    private async Task HandleMcuStopHilAsync(string clientId, JsonElement payload, string? reqId, CancellationToken ct)
+    {
+        var req = DeserializeOrDefault<McuStopHilPayload>(payload);
+        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await StopMcuHilUnlockedAsync().ConfigureAwait(false);
+            LogInfo("MCU", $"MCU HIL session stopped ({req?.Reason ?? "requested"}).");
+            var status = BuildMcuHilStatus();
+            await SendReplyAsync(clientId, "mcu.hilStatus", status, reqId, ct).ConfigureAwait(false);
+            if (_messenger is not null)
+            {
+                await _messenger.BroadcastAsync("mcu.hilStatus", status, excludeClientId: clientId, ct).ConfigureAwait(false);
+                await _messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _mcuGate.Release();
+        }
     }
 
     private async Task HandleMcuLoadFirmwareAsync(string clientId, JsonElement payload, string? reqId, CancellationToken ct)
@@ -676,87 +879,47 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var profileId = string.IsNullOrWhiteSpace(req.ProfileId) ? _activeProfileId : req.ProfileId.Trim();
+            var boardId = req.BoardId.Trim();
             var firmwarePath = (req.FirmwarePath ?? string.Empty).Trim();
             string? fault = null;
-            bool running = false;
-
-            if (string.IsNullOrWhiteSpace(firmwarePath))
-            {
-                fault = "Firmware path is empty.";
-            }
-            else if (!SimFirmwareFormats.IsSupportedPath(firmwarePath))
-            {
-                fault = $"Unsupported firmware format. Expected {SimFirmwareFormats.DisplayFilter}.";
-            }
-            else if (!File.Exists(firmwarePath))
-            {
-                fault = $"Firmware file not found: {firmwarePath}";
-            }
-            else if (string.IsNullOrWhiteSpace(_renodeDir))
-            {
-                fault = "Portable Renode runtime directory was not found.";
-            }
-            else
-            {
-                try
-                {
-                    var pkg = RobotVehicleCatalog.For(_assets).Get(profileId);
-                    var packageDir = pkg.Descriptor.DirectoryPath;
-                    if (!string.IsNullOrWhiteSpace(packageDir) && Directory.Exists(packageDir))
-                    {
-                        var ecu = new EcuPackage(packageDir);
-                        var boards = ecu.Boards.Select(b =>
-                            string.Equals(b.BoardId, req.BoardId, StringComparison.OrdinalIgnoreCase)
-                                ? new RenodeBoard(b.BoardId, b.Profile, firmwarePath, req.Mips ?? b.Mips) { CdcEndpoints = b.CdcEndpoints }
-                                : b).ToArray();
-
-                        _activeRenodeSession?.Dispose();
-                        _activeRenodeSession = null;
-
-                        _activeRenodeSession = await RenodeSession.StartAsync(
-                            _renodeDir,
-                            _paths.ConfigDir,
-                            profileId,
-                            boards,
-                            ecu.Manifest.CanLinks,
-                            line =>
-                            {
-                                _renodeLogs.Append(line);
-                                _logger.Debug("RENODE", line);
-                            },
-                            ct).ConfigureAwait(false);
-                        running = true;
-                        LogInfo("MCU", $"Renode session started for {profileId}/{req.BoardId} ({firmwarePath}, pid={_activeRenodeSession.ProcessId})");
-                    }
-                    else
-                    {
-                        fault = $"Robot package directory missing for '{profileId}'.";
-                    }
-                }
-                catch (Exception ex)
-                {
-                    fault = ex.Message;
-                    _renodeLogs.AppendFormatted("ERROR", "Renode", ex.Message);
-                    LogWarn("MCU", $"Renode launch failed for {req.BoardId}: {ex.Message}");
-                }
-            }
 
             lock (_stateGate)
             {
-                var existing = _mcuBoards.TryGetValue(req.BoardId, out var cur)
-                    ? cur
-                    : new McuBoardTelemetryDto(req.BoardId, req.BoardId, "mcu", "", false, 0, req.Mips ?? 45, 0, false, 0, 0, 0, 0, null);
+                if (!string.IsNullOrWhiteSpace(req.ProfileId))
+                    _activeProfileId = req.ProfileId.Trim();
+            }
 
-                _mcuBoards[req.BoardId] = existing with
+            if (string.IsNullOrWhiteSpace(firmwarePath))
+                fault = "Firmware path is empty.";
+            else if (!SimFirmwareFormats.IsSupportedPath(firmwarePath))
+                fault = $"Unsupported firmware format. Expected {SimFirmwareFormats.DisplayFilter}.";
+            else if (!File.Exists(firmwarePath))
+                fault = $"Firmware file not found: {firmwarePath}";
+
+            if (fault is not null)
+            {
+                await StopMcuHilUnlockedAsync().ConfigureAwait(false);
+                lock (_stateGate)
                 {
-                    FirmwarePath = firmwarePath,
-                    Running = running,
-                    SimSpeedRatio = running ? 1.0 : 0.0,
-                    Mips = req.Mips ?? existing.Mips,
-                    GdbPort = _activeRenodeSession?.DebugPort ?? existing.GdbPort,
-                    FaultText = fault
-                };
+                    _hilLastError = fault;
+                    var existing = _mcuBoards.TryGetValue(boardId, out var cur)
+                        ? cur
+                        : new McuBoardTelemetryDto(boardId, boardId, "mcu", "", false, 0, req.Mips ?? 45, 0, false, 0, 0, 0, 0, null);
+                    _mcuBoards[boardId] = existing with
+                    {
+                        FirmwarePath = firmwarePath,
+                        Running = false,
+                        SimSpeedRatio = 0.0,
+                        Mips = req.Mips ?? existing.Mips,
+                        FaultText = fault
+                    };
+                }
+            }
+            else
+            {
+                lock (_stateGate)
+                    _boardOverrides[boardId] = new McuBoardOverride(firmwarePath, req.Mips);
+                _ = await StartOrRestartMcuHilUnlockedAsync(boardId, ct).ConfigureAwait(false);
             }
 
             var boardsSnapshot = GetMcuBoardsSnapshot();
@@ -770,6 +933,516 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
     }
 
+    private async Task<McuHilStatusDto> StartOrRestartMcuHilUnlockedAsync(string? targetBoardId, CancellationToken ct)
+    {
+        await StopMcuHilUnlockedAsync().ConfigureAwait(false);
+
+        ArenaMapId mapId;
+        string profileId;
+        int robotId;
+        double publishHz;
+        Dictionary<string, McuBoardOverride> overridesCopy;
+        HilPropSyncState propSync;
+        RemoteRobotObstacle[] remoteObstacles;
+        Vt13State lastVt13;
+
+        lock (_stateGate)
+        {
+            mapId = _arenaMapId;
+            profileId = _activeProfileId;
+            robotId = _activeRobotId;
+            publishHz = _hilPublishHz;
+            overridesCopy = new Dictionary<string, McuBoardOverride>(_boardOverrides, StringComparer.OrdinalIgnoreCase);
+            propSync = _lastPropSync;
+            remoteObstacles = _lastRemoteObstacles;
+            lastVt13 = _lastVt13;
+            _hilLastError = null;
+        }
+
+        InitializeMcuBoardsFromCatalog(profileId);
+
+        string? fault = null;
+        if (string.IsNullOrWhiteSpace(_renodeDir))
+        {
+            fault = "Portable Renode runtime directory was not found.";
+        }
+        else
+        {
+            try
+            {
+                var descriptor = ResolveRobotDescriptor(profileId);
+                var packageDir = descriptor.DirectoryPath;
+                if (string.IsNullOrWhiteSpace(packageDir) || !Directory.Exists(packageDir))
+                {
+                    fault = $"Robot package directory missing for '{profileId}'.";
+                }
+                else if (!File.Exists(Path.Combine(packageDir, "ecu.json")))
+                {
+                    fault = $"ECU manifest (ecu.json) missing for '{profileId}'.";
+                }
+                else
+                {
+                    var ecu = new EcuPackage(packageDir);
+                    foreach (var board in ecu.Boards)
+                    {
+                        var elf = overridesCopy.TryGetValue(board.BoardId, out var ov) && !string.IsNullOrWhiteSpace(ov.FirmwarePath)
+                            ? ov.FirmwarePath!
+                            : board.FactoryElf;
+                        if (string.IsNullOrWhiteSpace(elf) || !File.Exists(elf))
+                        {
+                            fault = $"Firmware file not found for board '{board.BoardId}': {elf}";
+                            break;
+                        }
+                        if (!SimFirmwareFormats.IsSupportedPath(elf))
+                        {
+                            fault = $"Unsupported firmware format for board '{board.BoardId}': {elf}";
+                            break;
+                        }
+                        var replPath = Path.Combine(_renodeDir, board.Profile.Platform + ".repl");
+                        if (!File.Exists(replPath))
+                        {
+                            fault = $"Renode platform description missing ({board.Profile.Platform}.repl) in '{_renodeDir}'.";
+                            break;
+                        }
+                    }
+
+                    if (fault is null)
+                    {
+                        var slot = Enum.IsDefined(typeof(RobotSlotId), robotId) && robotId > 0
+                            ? (RobotSlotId)robotId
+                            : RobotSlotId.Red3Infantry;
+                        var cacheDir = Path.Combine(_paths.ConfigDir, "cache");
+                        var world = MujocoArenaPhysicsWorld.LoadForHil(mapId, slot, descriptor, _assets, cacheDir);
+                        try
+                        {
+                            world.SyncProps(in propSync);
+                            if (remoteObstacles.Length > 0)
+                                world.SyncRemotePoses(remoteObstacles);
+
+                            var initialInputs = BuildMcuInputs(world);
+                            var sim = new McuSimulation(
+                                _paths,
+                                packageDir,
+                                descriptor,
+                                world,
+                                slot,
+                                initialInputs,
+                                line =>
+                                {
+                                    _renodeLogs.Append(line);
+                                    _logger.Debug("RENODE", line);
+                                },
+                                previousShutdown: null,
+                                renodeDir: _renodeDir,
+                                boardOverrides: overridesCopy);
+
+                            if (!lastVt13.Equals(default))
+                                sim.SetRemote(lastVt13);
+
+                            // Wait briefly for either fast boot success or early startup failure (bad ELF / Renode error).
+                            var bootDeadline = Stopwatch.StartNew();
+                            while (!sim.IsRunning && !sim.IsCompleted && bootDeadline.ElapsedMilliseconds < 4000 && !ct.IsCancellationRequested)
+                                await Task.Delay(25, ct).ConfigureAwait(false);
+
+                            if (sim.Failure is { } startupError)
+                            {
+                                fault = startupError.Message;
+                                await sim.StopAsync().ConfigureAwait(false);
+                                world.Dispose();
+                            }
+                            else
+                            {
+                                var pubCts = new CancellationTokenSource();
+                                lock (_stateGate)
+                                {
+                                    _hilWorld = world;
+                                    _mcuSimulation = sim;
+                                    _hilPublishCts = pubCts;
+                                    foreach (var b in ecu.Boards)
+                                    {
+                                        var elf = overridesCopy.TryGetValue(b.BoardId, out var ov) && !string.IsNullOrWhiteSpace(ov.FirmwarePath)
+                                            ? ov.FirmwarePath!
+                                            : b.FactoryElf;
+                                        var mips = overridesCopy.TryGetValue(b.BoardId, out var ovM) && ovM.Mips is > 0
+                                            ? ovM.Mips.Value
+                                            : b.Mips;
+                                        var cur = _mcuBoards.TryGetValue(b.BoardId, out var existing)
+                                            ? existing
+                                            : new McuBoardTelemetryDto(b.BoardId, b.BoardId, b.Profile.Model, elf, false, 0, mips, 0, false, 0, 0, 0, 0, null);
+                                        _mcuBoards[b.BoardId] = cur with
+                                        {
+                                            FirmwarePath = elf,
+                                            Mips = mips,
+                                            Running = true,
+                                            SimSpeedRatio = Math.Max(0.0, sim.Rate),
+                                            GdbPort = string.Equals(_debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase) ? sim.DebugPort : 0,
+                                            FaultText = null
+                                        };
+                                    }
+                                    _hilPublishTask = Task.Run(() => RunHilPublishLoopAsync(world, sim, publishHz, pubCts.Token));
+                                }
+                                LogInfo("MCU", $"Single-robot MCU HIL started: arena={world.ArenaId}, profile={profileId}, slot={slot}, publishHz={publishHz:F0}, props={world.PropJointCount}");
+                            }
+                        }
+                        catch
+                        {
+                            world.Dispose();
+                            throw;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                fault = ex.Message;
+                _renodeLogs.AppendFormatted("ERROR", "MCU-HIL", ex.Message);
+                LogWarn("MCU", $"MCU HIL startup failed for {profileId}: {ex.Message}");
+            }
+        }
+
+        if (fault is not null)
+        {
+            lock (_stateGate)
+            {
+                _hilLastError = fault;
+                if (!string.IsNullOrWhiteSpace(targetBoardId) && _mcuBoards.TryGetValue(targetBoardId, out var target))
+                {
+                    _mcuBoards[targetBoardId] = target with { Running = false, SimSpeedRatio = 0.0, FaultText = fault };
+                }
+                else if (_mcuBoards.Count > 0)
+                {
+                    foreach (var key in _mcuBoards.Keys.ToArray())
+                        _mcuBoards[key] = _mcuBoards[key] with { Running = false, SimSpeedRatio = 0.0, FaultText = fault };
+                }
+                else
+                {
+                    var key = string.IsNullOrWhiteSpace(targetBoardId) ? "board0" : targetBoardId;
+                    _mcuBoards[key] = new McuBoardTelemetryDto(key, key, "mcu", "", false, 0, 45, 0, false, 0, 0, 0, 0, fault);
+                }
+            }
+        }
+
+        return BuildMcuHilStatus();
+    }
+
+    private async Task StopMcuHilUnlockedAsync()
+    {
+        CancellationTokenSource? pubCts;
+        Task? pubTask;
+        McuSimulation? sim;
+        MujocoArenaPhysicsWorld? world;
+
+        lock (_stateGate)
+        {
+            pubCts = _hilPublishCts;
+            pubTask = _hilPublishTask;
+            sim = _mcuSimulation;
+            world = _hilWorld;
+            _hilPublishCts = null;
+            _hilPublishTask = null;
+            _mcuSimulation = null;
+            _hilWorld = null;
+            foreach (var key in _mcuBoards.Keys.ToArray())
+                _mcuBoards[key] = _mcuBoards[key] with { Running = false, SimSpeedRatio = 0.0, GdbConnected = false };
+        }
+
+        if (pubCts is not null)
+        {
+            try { pubCts.Cancel(); } catch { }
+        }
+        if (pubTask is not null)
+        {
+            try { await pubTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
+        pubCts?.Dispose();
+
+        if (sim is not null)
+        {
+            try { await sim.StopAsync().ConfigureAwait(false); }
+            catch (Exception ex) { LogWarn("MCU", $"Error stopping McuSimulation: {ex.Message}"); }
+        }
+        world?.Dispose();
+    }
+
+    private async Task RunHilPublishLoopAsync(MujocoArenaPhysicsWorld world, McuSimulation sim, double publishHz, CancellationToken ct)
+    {
+        var interval = TimeSpan.FromSeconds(1.0 / Math.Clamp(publishHz, 60.0, 120.0));
+        using var timer = new PeriodicTimer(interval);
+        int tick = 0;
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                if (sim.Failure is { } failure)
+                {
+                    LogWarn("MCU", $"MCU HIL terminated with fault: {failure.Message}");
+                    _renodeLogs.AppendFormatted("ERROR", "MCU-HIL", failure.Message);
+                    lock (_stateGate)
+                    {
+                        _hilLastError = failure.Message;
+                        foreach (var key in _mcuBoards.Keys.ToArray())
+                            _mcuBoards[key] = _mcuBoards[key] with { Running = false, SimSpeedRatio = 0.0, FaultText = failure.Message };
+                    }
+                    if (_messenger is not null)
+                    {
+                        var status = BuildMcuHilStatus();
+                        await _messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
+                        await _messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
+                    }
+                    break;
+                }
+
+                if (sim.IsCompleted)
+                    break;
+
+                HilRobotPoseSnapshot pose;
+                try { pose = world.CapturePoseSnapshot(); }
+                catch (ObjectDisposedException) { break; }
+
+                var snap = sim.Snapshot;
+                var localScale = Math.Max(0.0, sim.Rate);
+                var debugPort = sim.DebugPort;
+                List<HilShotEventDto>? shots = null;
+                while (sim.TryReadShot(out var shot))
+                {
+                    shots ??= [];
+                    shots.Add(new HilShotEventDto(
+                        new Vec3Dto(shot.Origin.X, shot.Origin.Y, shot.Origin.Z),
+                        new Vec3Dto(shot.Velocity.X, shot.Velocity.Y, shot.Velocity.Z)));
+                }
+
+                IReadOnlyList<McuBoardTelemetryDto> boardsSnapshot;
+                IReadOnlyList<McuMotorTelemetryDto>? motorsDto = null;
+                lock (_stateGate)
+                {
+                    if (snap is not null)
+                    {
+                        var cmdHzByBoard = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        var fbHzByBoard = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        motorsDto = snap.Motors.Select(m =>
+                        {
+                            cmdHzByBoard[m.Binding.BoardId] = cmdHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.CommandHz;
+                            fbHzByBoard[m.Binding.BoardId] = fbHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.FeedbackHz;
+                            return new McuMotorTelemetryDto(
+                                Name: m.Binding.Name,
+                                BoardId: m.Binding.BoardId,
+                                CanBus: m.Binding.CanBus,
+                                Online: m.Online,
+                                Powered: m.Powered,
+                                AngleRad: m.Actual.AngleRad,
+                                SpeedRadS: m.Actual.SpeedRadS,
+                                TorqueNm: m.Actual.TorqueNm,
+                                TargetTorqueNm: m.TargetTorqueNm,
+                                CommandHz: m.CommandHz,
+                                FeedbackHz: m.FeedbackHz);
+                        }).ToArray();
+
+                        foreach (var b in snap.Boards)
+                        {
+                            if (!_mcuBoards.TryGetValue(b.BoardId, out var existing)) continue;
+                            _mcuBoards[b.BoardId] = existing with
+                            {
+                                Running = !b.Offline && sim.IsRunning,
+                                SimSpeedRatio = localScale,
+                                GdbPort = string.Equals(_debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase) ? debugPort : existing.GdbPort,
+                                CanTxRateHz = Math.Round(cmdHzByBoard.GetValueOrDefault(b.BoardId), 1),
+                                CanRxRateHz = Math.Round(fbHzByBoard.GetValueOrDefault(b.BoardId), 1),
+                                FaultText = b.Offline ? "Board offline" : null
+                            };
+                        }
+                    }
+                    boardsSnapshot = _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+                }
+
+                if (_messenger is not null)
+                {
+                    var posePayload = new McuHilPosePayload(
+                        Running: sim.IsRunning,
+                        RobotId: pose.RobotId,
+                        ProfileId: pose.ProfileId,
+                        ArenaId: pose.ArenaId,
+                        SimTimeSec: pose.SimTimeSec,
+                        McuTimeUs: snap?.TimeUs ?? 0,
+                        LocalRobotTimeScale: localScale,
+                        Position: new Vec3Dto(pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z),
+                        Orientation: new QuatDto(pose.OrientationMj.X, pose.OrientationMj.Y, pose.OrientationMj.Z, pose.OrientationMj.W),
+                        LinearVelocity: new Vec3Dto(pose.LinearVelocityMj.X, pose.LinearVelocityMj.Y, pose.LinearVelocityMj.Z),
+                        AngularVelocity: new Vec3Dto(pose.AngularVelocityMj.X, pose.AngularVelocityMj.Y, pose.AngularVelocityMj.Z),
+                        GimbalYawRad: pose.GimbalWorldYawRad,
+                        GimbalPitchRad: pose.GimbalPitchRad,
+                        Joints: pose.Joints,
+                        IsGrounded: pose.IsGrounded,
+                        PhysicsStepMs: pose.LastStepMs,
+                        CpuLoadPct: sim.CpuLoadPct,
+                        MemoryMb: sim.MemoryMb,
+                        CircuitBreakerTrips: pose.CircuitBreakerTrips,
+                        Boards: boardsSnapshot,
+                        Motors: motorsDto,
+                        Shots: shots);
+
+                    await _messenger.BroadcastAsync("mcu.hilPose", posePayload, ct: ct).ConfigureAwait(false);
+                    if (++tick % 6 == 0)
+                        await _messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(boardsSnapshot), ct: ct).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private McuHilStatusDto BuildMcuHilStatus()
+    {
+        lock (_stateGate)
+        {
+            var boards = _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+            return new McuHilStatusDto(
+                Running: _mcuSimulation is { IsCompleted: false },
+                ArenaId: ArenaMapMetadata.GetArenaIdString(_arenaMapId),
+                ProfileId: _activeProfileId,
+                RobotId: _activeRobotId,
+                LocalRobotTimeScale: _mcuSimulation is { } sim ? Math.Max(0.0, sim.Rate) : 0.0,
+                PublishHz: _hilPublishHz,
+                RenodeAvailable: !string.IsNullOrEmpty(_renodeDir),
+                PropJointCount: _hilWorld?.PropJointCount ?? 0,
+                ActiveRemoteCount: _hilWorld?.ActiveRemoteCount ?? 0,
+                Boards: boards,
+                Error: _hilLastError);
+        }
+    }
+
+    private McuInputs BuildMcuInputs(MujocoArenaPhysicsWorld? worldOverride = null)
+    {
+        MatchSnapshotDto matchDto;
+        ArenaMapId mapId;
+        int robotId;
+        double voltage;
+        double friction;
+        string debugBoard;
+        MujocoArenaPhysicsWorld? world;
+
+        lock (_stateGate)
+        {
+            matchDto = _matchSnapshot;
+            mapId = _arenaMapId;
+            robotId = _activeRobotId;
+            voltage = _hilSupplyVoltage;
+            friction = _hilWheelFriction;
+            debugBoard = _debugBoard;
+            world = worldOverride ?? _hilWorld;
+        }
+
+        var slot = Enum.IsDefined(typeof(RobotSlotId), robotId) && robotId > 0
+            ? (RobotSlotId)robotId
+            : RobotSlotId.Red3Infantry;
+        Vector3 posGltf = Vector3.Zero;
+        float yawRad = 0f;
+        if (world is not null)
+        {
+            try
+            {
+                var p = world.CapturePoseSnapshot();
+                posGltf = new Vector3(p.PositionMj.X, p.PositionMj.Z, -p.PositionMj.Y);
+                yawRad = p.ChassisYawRad;
+            }
+            catch (ObjectDisposedException) { }
+        }
+
+        var refereeState = MapMatchSnapshotToRefereeState(matchDto, mapId, slot, posGltf, yawRad);
+        var powerLimitW = refereeState.PowerLimitW > 0 ? refereeState.PowerLimitW : 60;
+        var powerProfile = new PowerControlProfile(
+            Enabled: true,
+            MaxPowerW: powerLimitW,
+            SuperCapEnabled: true,
+            WheelFriction: friction,
+            TripEnabled: true,
+            DrivePowered: refereeState.Ports.Chassis);
+
+        return new McuInputs(
+            Referee: refereeState,
+            Power: powerProfile,
+            Dispersion: new BallisticDispersion(0f, 0),
+            Voltage: voltage,
+            Friction: friction,
+            WorldFrozen: false,
+            DebugBoard: debugBoard,
+            ResistanceMilliOhm: AppSettings.DefaultBatteryResistanceMilliOhm);
+    }
+
+    private void PushMcuInputsSnapshot()
+    {
+        McuSimulation? sim;
+        lock (_stateGate) sim = _mcuSimulation;
+        if (sim is not null && !sim.IsCompleted)
+            sim.Update(BuildMcuInputs());
+    }
+
+    private static RefereeState MapMatchSnapshotToRefereeState(
+        MatchSnapshotDto dto,
+        ArenaMapId mapId,
+        RobotSlotId slot,
+        Vector3 posGltf,
+        float yawRad)
+    {
+        var phase = dto.Stage switch
+        {
+            1 => MatchPhase.Preparation,
+            2 => MatchPhase.SelfCheck,
+            3 => MatchPhase.Countdown,
+            4 => MatchPhase.Running,
+            5 => MatchPhase.Finished,
+            6 => MatchPhase.Paused,
+            _ => MatchPhase.Waiting
+        };
+        var format = ArenaMapMetadata.GetLockedFormat(mapId);
+        var units = new List<RobotMatchUnitState>(dto.Robots.Count);
+        foreach (var r in dto.Robots)
+        {
+            var rSlot = Enum.IsDefined(typeof(RobotSlotId), r.RobotId) ? (RobotSlotId)r.RobotId : slot;
+            units.Add(new RobotMatchUnitState(
+                Slot: rSlot,
+                Hp: r.Hp,
+                MaxHp: Math.Max(1, r.MaxHp),
+                YellowCards: r.YellowCards,
+                IsRedCardEjected: r.IsRedCardEjected,
+                IsOnline: r.IsOnline,
+                Level: Math.Max(1, r.Level),
+                HasEverJoined: true,
+                ChassisCutSeconds: r.ChassisCutSeconds)
+            {
+                Heat = r.CurrentHeat,
+                HeatLimit = r.HeatLimit,
+                CoolingPerSecond = r.CoolingRate,
+                AllowedAmmo = r.AmmoRemaining,
+                ReserveAmmo = r.AmmoReserve,
+                ChassisPowerWatts = r.ChassisPowerLimitWatts > 0 ? r.ChassisPowerLimitWatts : r.ChassisPowerWatts,
+                IsFireLocked = r.FireLockRemainingSeconds > 0,
+                IsHeatLocked = r.IsHeatLocked,
+                IsLoggedOut = !r.IsOnline || r.IsDisabled,
+                RfidMask = r.RfidMask1 | ((ulong)r.RfidMask2 << 32)
+            });
+        }
+
+        var match = new MatchStateSnapshot(
+            Phase: phase,
+            RemainingSeconds: dto.PhaseRemainingSeconds,
+            TotalSeconds: ArenaMapMetadata.GetDefaultDurationSeconds(format),
+            RedScore: dto.RedScore,
+            BlueScore: dto.BlueScore,
+            Sequence: dto.Sequence,
+            CurrentRound: Math.Max(1, dto.CurrentRound),
+            TotalRounds: Math.Max(1, dto.TotalRounds),
+            ResetSequence: dto.ResetSequence)
+        {
+            Format = format,
+            MatchElapsedSeconds = dto.ElapsedSeconds,
+            Robots = units,
+            Red = new RefereeTeamSnapshot(RefereeTeam.Red, dto.RedGold, dto.RedControl, dto.RedBaseHp, dto.RedOutpostHp, 0, 0, 0, null, null),
+            Blue = new RefereeTeamSnapshot(RefereeTeam.Blue, dto.BlueGold, dto.BlueControl, dto.BlueBaseHp, dto.BlueOutpostHp, 0, 0, 0, null, null)
+        };
+
+        return RefereeState.From(match, slot, posGltf, yawRad);
+    }
+
     private async Task HandleMcuResetBoardAsync(string clientId, JsonElement payload, string? reqId, CancellationToken ct)
     {
         var req = DeserializeOrDefault<McuResetBoardPayload>(payload);
@@ -778,13 +1451,22 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_activeRenodeSession is not null)
+            McuSimulation? sim;
+            lock (_stateGate) sim = _mcuSimulation;
+            if (sim is not null && !sim.IsCompleted)
             {
                 var action = Enum.TryParse<BoardAction>(req.Action, ignoreCase: true, out var parsed)
                     ? parsed
                     : BoardAction.Restart;
-                _activeRenodeSession.ResetBoard(req.BoardId, action);
-                LogInfo("MCU", $"Board '{req.BoardId}' reset ({action}).");
+                try
+                {
+                    await sim.ResetBoardAsync(req.BoardId, action).ConfigureAwait(false);
+                    LogInfo("MCU", $"Board '{req.BoardId}' reset ({action}).");
+                }
+                catch (Exception ex)
+                {
+                    LogWarn("MCU", $"Board '{req.BoardId}' reset failed: {ex.Message}");
+                }
             }
         }
         finally
@@ -813,17 +1495,26 @@ public sealed class EngineSessionHost : IAsyncDisposable
             int gdbPort = 0;
             bool gdbConnected = false;
             string? fault = null;
+            McuSimulation? sim;
+            lock (_stateGate)
+            {
+                _debugBoard = req.Enabled ? targetBoard : string.Empty;
+                sim = _mcuSimulation;
+            }
 
             if (req.Enabled)
             {
                 gdbPort = req.GdbPort is > 0 and <= 65535 ? req.GdbPort.Value : 3333;
-                if (_activeRenodeSession is not null)
+                if (sim is not null && !sim.IsCompleted)
                 {
                     try
                     {
-                        _activeRenodeSession.SetDebugBoard(targetBoard);
-                        if (_activeRenodeSession.DebugPort > 0)
-                            gdbPort = _activeRenodeSession.DebugPort;
+                        sim.Update(BuildMcuInputs());
+                        var sw = Stopwatch.StartNew();
+                        while (sim.DebugPort <= 0 && sw.ElapsedMilliseconds < 1500 && !sim.IsCompleted && !ct.IsCancellationRequested)
+                            await Task.Delay(25, ct).ConfigureAwait(false);
+                        if (sim.DebugPort > 0)
+                            gdbPort = sim.DebugPort;
                         TryStartOpenOcdBridgeUnlocked(gdbPort, req.TclPort ?? 6666);
                         gdbConnected = true;
                     }
@@ -840,10 +1531,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
             }
             else
             {
-                if (_activeRenodeSession is not null)
-                {
-                    try { _activeRenodeSession.SetDebugBoard(string.Empty); } catch { }
-                }
+                if (sim is not null && !sim.IsCompleted)
+                    sim.Update(BuildMcuInputs());
                 LogInfo("OPENOCD", $"OpenOCD disabled for board '{targetBoard}'.");
             }
 
@@ -897,8 +1586,13 @@ public sealed class EngineSessionHost : IAsyncDisposable
             Disconnected: req.Disconnected);
 
         _ = vt13.Encode();
+        McuSimulation? sim;
         lock (_stateGate)
+        {
             _lastVt13 = vt13;
+            sim = _mcuSimulation;
+        }
+        sim?.SetRemote(vt13);
     }
 
     private async Task HandleSensorsConfigureAsync(string clientId, JsonElement payload, string? reqId, CancellationToken ct)
@@ -915,6 +1609,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
             int height;
             int fps;
             int requestedUsbipPort;
+            bool mid360Enabled;
+            string mid360TargetHost;
+            int mid360TargetPort;
+            string activeProfileId;
 
             lock (_stateGate)
             {
@@ -940,10 +1638,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
                     _sensorSettings.WslDistro = _selectedWslDistro;
                 }
                 if (req.Mid360UdpEnabled.HasValue)
-                {
                     _mid360UdpEnabled = req.Mid360UdpEnabled.Value;
-                    _mid360PointsPerSec = _mid360UdpEnabled ? 200_000 : 0;
-                }
                 if (!string.IsNullOrWhiteSpace(req.Mid360TargetHost) && SensorSettings.TryNormalizeIpv4(req.Mid360TargetHost, out var normIp))
                 {
                     _mid360TargetHost = normIp;
@@ -961,6 +1656,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
                 height = _sensorSettings.CameraHeight;
                 fps = _sensorSettings.CameraFps;
                 requestedUsbipPort = req.UsbipPort ?? (_options.LoopbackOnly ? 0 : UsbIpServer.PreferredPort);
+                mid360Enabled = _mid360UdpEnabled;
+                mid360TargetHost = _mid360TargetHost;
+                mid360TargetPort = _mid360TargetPort;
+                activeProfileId = _activeProfileId;
                 _sensorsLastError = null;
             }
 
@@ -1000,6 +1699,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
                 _usbIpServer = null;
                 LogInfo("SENSORS", "Sensor bridge disabled.");
             }
+
+            ConfigureMid360BridgeUnlocked(mid360Enabled, mid360TargetHost, mid360TargetPort, activeProfileId);
         }
         finally
         {
@@ -1141,118 +1842,206 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
+    private void ConfigureMid360BridgeUnlocked(bool enabled, string targetHost, int targetPort, string profileId)
+    {
+        if (!enabled)
+        {
+            Mid360Bridge? toDispose;
+            lock (_stateGate)
+            {
+                toDispose = _mid360Bridge;
+                _mid360Bridge = null;
+                _mid360Feed = null;
+                _mid360ActiveTargetHost = string.Empty;
+                _mid360ActiveTargetPort = 0;
+            }
+            if (toDispose is not null)
+            {
+                toDispose.Dispose();
+                LogInfo("MID360", "MID-360 UDP bridge stopped.");
+            }
+            return;
+        }
+
+        lock (_stateGate)
+        {
+            if (_mid360Bridge is not null
+                && string.Equals(_mid360ActiveTargetHost, targetHost, StringComparison.Ordinal)
+                && _mid360ActiveTargetPort == targetPort)
+            {
+                return;
+            }
+        }
+
+        Mid360Bridge? previous;
+        lock (_stateGate)
+        {
+            previous = _mid360Bridge;
+            _mid360Bridge = null;
+            _mid360Feed = null;
+        }
+        previous?.Dispose();
+
+        try
+        {
+            var targetIp = IPAddress.TryParse(targetHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetwork
+                ? parsed
+                : IPAddress.Loopback;
+            if (_options.LoopbackOnly && !IPAddress.IsLoopback(targetIp))
+                targetIp = IPAddress.Loopback;
+
+            var localIp = ResolveLocalIpv4ForTarget(targetIp, _options.LoopbackOnly);
+            IReadOnlyList<RobotMount>? mounts = null;
+            try
+            {
+                var desc = ResolveRobotDescriptor(profileId);
+                if (desc.Lidars.Count > 0) mounts = desc.Lidars;
+            }
+            catch { }
+
+            var feed = new Mid360Feed(mounts);
+            var bridge = new Mid360Bridge(
+                feed,
+                feed.Sensors.Count,
+                targetIp,
+                localIp,
+                ephemeral: _options.LoopbackOnly,
+                log: msg => LogWarn("MID360", msg),
+                basePortOffset: _sensorSettings.LidarPortOffset,
+                targetPointPort: targetPort,
+                ownsSource: true);
+
+            lock (_stateGate)
+            {
+                _mid360Feed = feed;
+                _mid360Bridge = bridge;
+                _mid360ActiveTargetHost = targetHost;
+                _mid360ActiveTargetPort = targetPort;
+            }
+
+            LogInfo("MID360", $"MID-360 UDP bridge started: local={bridge.PrimarySourceAddress}:{bridge.PointPort} -> {targetIp}:{targetPort} (mounts={feed.Sensors.Count})");
+        }
+        catch (Exception ex)
+        {
+            lock (_stateGate) _sensorsLastError = ex.Message;
+            LogWarn("MID360", $"MID-360 UDP bridge start failed: {ex.Message}");
+        }
+    }
+
+    private static IPAddress ResolveLocalIpv4ForTarget(IPAddress target, bool loopbackOnly)
+    {
+        if (loopbackOnly || IPAddress.IsLoopback(target))
+            return IPAddress.Loopback;
+        try
+        {
+            using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            probe.Connect(target, 56301);
+            if (probe.LocalEndPoint is IPEndPoint ep && ep.Address.AddressFamily == AddressFamily.InterNetwork && !ep.Address.Equals(IPAddress.Any))
+                return ep.Address;
+        }
+        catch { }
+        return IPAddress.Loopback;
+    }
+
     private MatchSnapshotDto BuildMatchSnapshot()
     {
         lock (_stateGate)
+            return _matchSnapshot;
+    }
+
+    private static MatchSnapshotDto CreateDefaultMatchSnapshot(
+        ArenaMapId arenaMapId,
+        string activeProfileId,
+        int activeRobotId,
+        long sequence,
+        long resetSequence)
+    {
+        var arenaId = ArenaMapMetadata.GetArenaIdString(arenaMapId);
+        var isRed = activeRobotId < 100;
+        var activeSlot = (RobotSlotId)activeRobotId;
+        var maxHp = RobotRoster2027.GetDefaultMaxHpForMap(arenaMapId, activeSlot);
+        if (maxHp <= 0) maxHp = 200;
+
+        var robot = new MatchRobotSnapshotDto(
+            RobotId: activeRobotId,
+            Team: isRed ? "red" : "blue",
+            ProfileId: activeProfileId,
+            Hp: maxHp,
+            MaxHp: maxHp,
+            Level: 1,
+            Experience: 0,
+            AmmoRemaining: 0,
+            AmmoReserve: 0,
+            CurrentHeat: 0,
+            HeatLimit: 100,
+            CoolingRate: 20,
+            ChassisPowerWatts: 60,
+            ChassisPowerLimitWatts: 60,
+            SuperCapEnergyRatio: 1.0,
+            ChassisCutSeconds: 0,
+            OverpowerRemainingSeconds: 0,
+            RespawnRemainingSeconds: 0,
+            RespawnTotalSeconds: 0,
+            InvulnerableSeconds: 0,
+            WeaknessRemainingSeconds: 0,
+            FireLockRemainingSeconds: 0,
+            IsAlive: true,
+            IsOnline: true,
+            IsDisabled: false,
+            IsHeatLocked: false,
+            IsRedCardEjected: false,
+            YellowCards: 0,
+            InSupplyZone: false,
+            DamageDealt: 0,
+            Kills: 0,
+            RfidMask1: 0,
+            RfidMask2: 0,
+            Buffs: []);
+
+        var (baseHp, outpostHp) = arenaMapId switch
         {
-            var snap = _referee.Snapshot;
-            var arenaId = ArenaMapMetadata.GetArenaIdString(_arenaMapId);
-            var stage = snap.Phase switch
-            {
-                MatchPhase.Waiting => 0,
-                MatchPhase.Preparation => 1,
-                MatchPhase.SelfCheck => 2,
-                MatchPhase.Countdown => 3,
-                MatchPhase.Running => 4,
-                MatchPhase.Finished => 5,
-                MatchPhase.Paused => 6,
-                _ => 0
-            };
+            ArenaMapId.Arena7v7 => (10000, 1000),
+            ArenaMapId.Arena3v3 => (0, 0),
+            _ => (0, 0)
+        };
 
-            var robots = snap.Robots.Select(r => new MatchRobotSnapshotDto(
-                RobotId: (int)r.RobotId,
-                Team: r.Team == RefereeTeam.Red ? "red" : "blue",
-                ProfileId: _activeProfileId,
-                Hp: r.Hp,
-                MaxHp: r.MaxHp,
-                Level: r.Level,
-                Experience: r.Experience,
-                AmmoRemaining: r.AllowedAmmo,
-                AmmoReserve: r.ReserveAmmo,
-                CurrentHeat: r.Heat,
-                HeatLimit: r.HeatLimit,
-                CoolingRate: r.EffectiveCoolingPerSecond,
-                ChassisPowerWatts: r.ChassisPowerWatts,
-                ChassisPowerLimitWatts: r.ChassisPowerWatts,
-                SuperCapEnergyRatio: 1.0,
-                ChassisCutSeconds: r.ChassisCutSeconds,
-                OverpowerRemainingSeconds: r.OverpowerRemainingSeconds,
-                RespawnRemainingSeconds: r.RespawnRemainingSeconds,
-                RespawnTotalSeconds: r.RespawnTotalSeconds,
-                InvulnerableSeconds: r.InvulnerableRemainingSeconds,
-                WeaknessRemainingSeconds: r.WeaknessRemainingSeconds,
-                FireLockRemainingSeconds: r.FireLockRemainingSeconds,
-                IsAlive: r.IsAlive,
-                IsOnline: r.IsOnline,
-                IsDisabled: r.IsRedCardEjected || !r.IsOnline,
-                IsHeatLocked: r.IsHeatLocked,
-                IsRedCardEjected: r.IsRedCardEjected,
-                YellowCards: r.YellowCards,
-                InSupplyZone: (r.RfidMask & 1UL) != 0 || r.CanBuyHere,
-                DamageDealt: r.DamageDealt,
-                Kills: r.Kills,
-                RfidMask1: (uint)(r.RfidMask & 0xFFFFFFFFUL),
-                RfidMask2: (uint)(r.RfidMask >> 32),
-                Buffs: r.Buffs.Select(b => new MatchBuffDto((int)b.Kind, b.Value, b.RemainingSeconds, b.TotalDurationSeconds)).ToArray()
-            )).ToArray();
+        return new MatchSnapshotDto(
+            Sequence: sequence,
+            ResetSequence: resetSequence,
+            ArenaId: arenaId,
+            Stage: 0,
+            PhaseRemainingSeconds: 0,
+            ElapsedSeconds: 0,
+            RedGold: 200,
+            BlueGold: 200,
+            RedBaseHp: baseHp,
+            BlueBaseHp: baseHp,
+            RedOutpostHp: outpostHp,
+            BlueOutpostHp: outpostHp,
+            RedScore: 0,
+            BlueScore: 0,
+            RedControl: 0,
+            BlueControl: 0,
+            WinnerTeam: 0,
+            WinReasonCode: 0,
+            CurrentRound: 1,
+            TotalRounds: 1,
+            Robots: [robot],
+            Territories: [],
+            Rune: new MatchRuneSnapshotDto(0, 1, 0, 0, 0, 0, 0, 0, false, true),
+            CustomUiGraphics: [],
+            MuzzleSpeedMps: 25.0);
+    }
 
-            var territories = snap.Territories.Select(t => new MatchTerritorySnapshotDto(
-                Team: t.Team == RefereeTeam.Red ? "red" : "blue",
-                Kind: (int)t.Kind,
-                FullOwner: t.FullOwner == RefereeTeam.Red ? "red" : "blue",
-                TemporaryOwner: t.TemporaryOwner is null ? "none" : (t.TemporaryOwner == RefereeTeam.Red ? "red" : "blue"),
-                CaptureProgressSeconds: t.CaptureProgressSeconds,
-                FullControlProgressSeconds: t.FullControlProgressSeconds,
-                HighGroundHolder: t.HighGroundHolder is null ? "none" : (t.HighGroundHolder == RefereeTeam.Red ? "red" : "blue")
-            )).ToArray();
-
-            var rune = snap.Rune is { } rn
-                ? new MatchRuneSnapshotDto(
-                    AngleRad: rn.Motion.Angle,
-                    Direction: rn.Motion.Direction,
-                    RedStage: (int)rn.Red.Stage,
-                    BlueStage: (int)rn.Blue.Stage,
-                    RedLitMask: rn.Red.Lit,
-                    BlueLitMask: rn.Blue.Lit,
-                    RedRemainingSec: rn.Red.Remaining,
-                    BlueRemainingSec: rn.Blue.Remaining,
-                    IsLarge: rn.Red.Large || rn.Blue.Large || rn.PracticeLarge,
-                    IsStopped: rn.Stopped)
-                : new MatchRuneSnapshotDto(0, 1, 0, 0, 0, 0, 0, 0, false, true);
-
-            int winnerTeam = snap.Winner switch
-            {
-                RefereeTeam.Red => 1,
-                RefereeTeam.Blue => 2,
-                _ => 0
-            };
-
-            return new MatchSnapshotDto(
-                Sequence: _matchSequence,
-                ResetSequence: _resetSequence,
-                ArenaId: arenaId,
-                Stage: stage,
-                PhaseRemainingSeconds: snap.RemainingSeconds,
-                ElapsedSeconds: snap.MatchElapsedSeconds,
-                RedGold: snap.Red.Gold,
-                BlueGold: snap.Blue.Gold,
-                RedBaseHp: snap.Red.BaseHp,
-                BlueBaseHp: snap.Blue.BaseHp,
-                RedOutpostHp: snap.Red.OutpostHp,
-                BlueOutpostHp: snap.Blue.OutpostHp,
-                RedScore: snap.RedScore,
-                BlueScore: snap.BlueScore,
-                RedControl: snap.Red.Control,
-                BlueControl: snap.Blue.Control,
-                WinnerTeam: winnerTeam,
-                WinReasonCode: (int)snap.WinReason,
-                CurrentRound: snap.CurrentRound,
-                TotalRounds: snap.TotalRounds,
-                Robots: robots,
-                Territories: territories,
-                Rune: rune,
-                CustomUiGraphics: [],
-                MuzzleSpeedMps: 25.0);
+    private RobotPackageDescriptor ResolveRobotDescriptor(string profileId)
+    {
+        try
+        {
+            return RobotVehicleCatalog.For(_assets).Get(profileId).Descriptor;
+        }
+        catch
+        {
+            return HilRobotManifestLoader.LoadFromAssets(_assets, profileId);
         }
     }
 
@@ -1263,15 +2052,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
             _mcuBoards.Clear();
             try
             {
-                var catalog = RobotVehicleCatalog.For(_assets);
-                var pkg = catalog.Get(profileId);
-                var packageDir = pkg.Descriptor.DirectoryPath;
+                var desc = ResolveRobotDescriptor(profileId);
+                var packageDir = desc.DirectoryPath;
                 if (!string.IsNullOrWhiteSpace(packageDir) && File.Exists(Path.Combine(packageDir, "ecu.json")))
                 {
                     var ecu = new EcuPackage(packageDir);
                     foreach (var board in ecu.Boards)
                     {
-                        var spec = pkg.Boards.FirstOrDefault(s => string.Equals(s.Id, board.BoardId, StringComparison.OrdinalIgnoreCase));
+                        var spec = desc.Boards.FirstOrDefault(s => string.Equals(s.Id, board.BoardId, StringComparison.OrdinalIgnoreCase));
                         _mcuBoards[board.BoardId] = new McuBoardTelemetryDto(
                             BoardId: board.BoardId,
                             BoardName: spec?.DisplayName ?? board.BoardId,
@@ -1439,24 +2227,34 @@ public sealed class EngineSessionHost : IAsyncDisposable
     {
         var exe = PlatformServices.Executable("renode");
         var platform = PlatformServices.Name;
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(explicitRenodeDir)) candidates.Add(explicitRenodeDir);
-        candidates.Add(Path.Combine(appRoot, "runtime", "renode"));
+        if (!string.IsNullOrWhiteSpace(explicitRenodeDir))
+            return File.Exists(Path.Combine(explicitRenodeDir, exe)) ? Path.GetFullPath(explicitRenodeDir) : null;
+
+        var candidates = new List<string>
+        {
+            Path.Combine(appRoot, "runtime", "renode")
+        };
         if (!string.IsNullOrWhiteSpace(repoRoot))
         {
-            candidates.Add(Path.Combine(repoRoot, "tools", platform, "renode"));
             candidates.Add(Path.Combine(repoRoot, "build", platform, "out", "runtime", "renode"));
             var parent = Directory.GetParent(repoRoot)?.FullName;
+            if (!string.IsNullOrWhiteSpace(parent))
+                candidates.Add(Path.Combine(parent, "SimMaster", "build", platform, "out", "runtime", "renode"));
+            candidates.Add(Path.Combine(repoRoot, "tools", platform, "renode"));
             if (!string.IsNullOrWhiteSpace(parent))
                 candidates.Add(Path.Combine(parent, "SimMaster", "tools", platform, "renode"));
         }
 
+        string? fallbackBare = null;
         foreach (var dir in candidates)
         {
-            if (!string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, exe)))
-                return Path.GetFullPath(dir);
+            if (string.IsNullOrWhiteSpace(dir) || !File.Exists(Path.Combine(dir, exe))) continue;
+            var full = Path.GetFullPath(dir);
+            if (File.Exists(Path.Combine(full, "f407.repl")))
+                return full;
+            fallbackBare ??= full;
         }
-        return null;
+        return fallbackBare;
     }
 
     private static string? DiscoverWebDistDir(string? explicitWebDistDir, string appRoot, string? repoRoot)
@@ -1522,10 +2320,18 @@ public sealed class EngineSessionHost : IAsyncDisposable
             _usbIpServer = null;
         }
 
+        Mid360Bridge? mid360;
+        lock (_stateGate)
+        {
+            mid360 = _mid360Bridge;
+            _mid360Bridge = null;
+            _mid360Feed = null;
+        }
+        mid360?.Dispose();
+
         _lanDiscovery.Dispose();
         StopOpenOcdUnlocked();
-        _activeRenodeSession?.Dispose();
-        _activeRenodeSession = null;
+        await StopMcuHilUnlockedAsync().ConfigureAwait(false);
         _logger.Dispose();
         _sensorGate.Dispose();
         _mcuGate.Dispose();

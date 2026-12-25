@@ -1,11 +1,20 @@
 import {
   DEFAULT_KEY_BINDINGS,
+  NATIVE_KEY_BINDINGS,
   type CameraMode,
-  type DirectControlInput,
+  type ExtendedDirectControlInput,
   type InputDeviceKind,
   type KeyBindingsConfig,
+  type LegStance,
+  type NativeKeyBindingsConfig,
   type PlayerActionKind,
+  type SpinDirection,
 } from '@/contracts';
+import {
+  OfficialMouseSensitivity,
+  ViewportMouseCapturePolicy,
+  ViewportPointerButtonState,
+} from './NativeInputModels';
 
 export interface MouseButtonState {
   left: boolean;
@@ -24,14 +33,29 @@ export interface TouchControlState {
   boostCap: boolean;
 }
 
+export interface RobotInputCapabilities {
+  canJump?: boolean;
+  hasFold?: boolean;
+  hasLegs?: boolean;
+}
+
 export interface InputAdapterCallbacks {
   onAction?: (action: PlayerActionKind) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
   onCycleSpectatorTarget?: () => void;
   onOpenSettings?: () => void;
+  onOpenPlayerSettings?: () => void;
+  onOpenSupply?: () => void;
+  onOpenRemoteExchange?: () => void;
+  onOpenBuyRespawn?: () => void;
+  onConfirm?: () => void;
+  onCancel?: () => void;
   onOpenOscilloscope?: () => void;
   onOpenVt13?: () => void;
   onToggleFullscreen?: () => void;
+  onWheelZoom?: (deltaY: number) => void;
+  onLegStanceChange?: (stance: LegStance) => void;
+  onFoldChange?: (wantFold: boolean) => void;
   onMouseButtonsChange?: (buttons: MouseButtonState) => void;
   onPointerLockChange?: (locked: boolean) => void;
   onActiveDeviceChange?: (device: InputDeviceKind) => void;
@@ -39,9 +63,13 @@ export interface InputAdapterCallbacks {
 }
 
 export interface InputAdapterOptions {
-  keyBindings?: Partial<KeyBindingsConfig>;
-  /** Radians per mouse pixel delta (default ~0.0028 rad/px ≈ 0.16 deg/px) */
+  keyBindings?: Partial<NativeKeyBindingsConfig>;
+  /** Direct radians per mouse pixel override; if omitted uses OfficialMouseSensitivity curve */
   mouseSensitivity?: number;
+  /** Official 0..100 sensitivity slider (default 36 matching SimMaster desktop) */
+  officialSensitivitySlider?: number;
+  targetFps?: number;
+  actualFps?: number;
   /** Radians per touch aim pad pixel delta */
   touchSensitivity?: number;
   /** Radians per second at full right-stick deflection */
@@ -51,12 +79,20 @@ export interface InputAdapterOptions {
   invertYaw?: boolean;
   invertPitch?: boolean;
   initialCameraMode?: CameraMode;
+  isLoggedInPlayer?: boolean;
+  robotActiveOnline?: boolean;
+  allowDirectDrive?: boolean;
+  robotCapabilities?: RobotInputCapabilities;
   runeHoldDurationMs?: number;
   callbacks?: InputAdapterCallbacks;
 }
 
 export const RUNE_HOLD_DURATION_MS = 1000;
-export const DEFAULT_MOUSE_SENSITIVITY = 0.0028;
+export const DEFAULT_MOUSE_SENSITIVITY = OfficialMouseSensitivity.evaluate(
+  OfficialMouseSensitivity.DEFAULT_SLIDER_VALUE,
+  60,
+  60,
+).effectiveRadPerPixel;
 export const DEFAULT_TOUCH_SENSITIVITY = 0.0042;
 export const DEFAULT_GAMEPAD_LOOK_SPEED = 2.6;
 export const DEFAULT_GAMEPAD_DEADZONE = 0.15;
@@ -80,7 +116,7 @@ const PREVENT_DEFAULT_CODES = new Set<string>([
   'AltRight',
 ]);
 
-export function createIdleDirectControlInput(cameraMode: CameraMode = 1): DirectControlInput {
+export function createIdleDirectControlInput(cameraMode: CameraMode = 1): ExtendedDirectControlInput {
   return {
     moveForward: 0,
     moveRight: 0,
@@ -89,12 +125,18 @@ export function createIdleDirectControlInput(cameraMode: CameraMode = 1): Direct
     firePrimary: false,
     fireSecondary: false,
     spinTop: false,
+    spinDirection: 0,
     jump: false,
+    jumpJustPressed: false,
     crouchOrFold: false,
+    wantFold: false,
+    legStance: 'middle',
     boostCap: false,
     cameraMode,
     freeFlyUp: 0,
     freeFlyFast: false,
+    wheelDelta: 0,
+    isDragLook: false,
   };
 }
 
@@ -108,12 +150,14 @@ export function isEditableElement(target: EventTarget | null): boolean {
 
 export function isTouchEnvironment(): boolean {
   if (typeof window === 'undefined') return false;
-  const coarse = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(pointer: coarse)').matches
-    : false;
-  const fineHover = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(hover: hover) and (pointer: fine)').matches
-    : false;
+  const coarse =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+  const fineHover =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(hover: hover) and (pointer: fine)').matches
+      : false;
   if (fineHover && window.innerWidth >= 1024) return false;
   const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
   return coarse && (maxTouchPoints > 0 || window.innerWidth <= 1024);
@@ -132,9 +176,9 @@ function applyRadialDeadzone(x: number, y: number, deadzone: number): [number, n
   return [x * factor, y * factor];
 }
 
-function isMatchingCode(eventCode: string, bindingCode: string): boolean {
+function isMatchingCode(eventCode: string, bindingCode: string | undefined): boolean {
+  if (!bindingCode) return false;
   if (eventCode === bindingCode) return true;
-  // Treat Left/Right modifiers symmetrically when binding specifies Left variant
   if (bindingCode === 'ControlLeft' && eventCode === 'ControlRight') return true;
   if (bindingCode === 'ShiftLeft' && eventCode === 'ShiftRight') return true;
   if (bindingCode === 'AltLeft' && eventCode === 'AltRight') return true;
@@ -154,8 +198,11 @@ function readGamepadArray(): Array<Gamepad | null> {
 }
 
 export class InputAdapter {
-  private keyBindings: KeyBindingsConfig;
-  private mouseSensitivity: number;
+  private keyBindings: NativeKeyBindingsConfig;
+  private explicitMouseSensitivityOverride: number | null;
+  private officialSensitivitySlider: number;
+  private targetFps: number;
+  private actualFps: number;
   private touchSensitivity: number;
   private gamepadLookSpeedRadPerSec: number;
   private gamepadDeadzone: number;
@@ -165,10 +212,16 @@ export class InputAdapter {
   private callbacks: InputAdapterCallbacks;
 
   private cameraMode: CameraMode;
+  private isLoggedInPlayer: boolean;
+  private robotActiveOnline: boolean;
+  private allowDirectDrive: boolean;
+  private robotCapabilities: RobotInputCapabilities;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
   private suspended = false;
 
   private readonly pressedCodes = new Set<string>();
+  private readonly pointerButtons = new ViewportPointerButtonState();
+  private readonly capturePolicy = new ViewportMouseCapturePolicy();
   private readonly mouseButtons: MouseButtonState = { left: false, middle: false, right: false };
   private touchState: TouchControlState = {
     moveForward: 0,
@@ -181,10 +234,17 @@ export class InputAdapter {
     boostCap: false,
   };
 
+  private legStance: LegStance = 'middle';
+  private wantFold = false;
+  private pendingJumpEdge = false;
   private pendingYawDeltaRad = 0;
   private pendingPitchDeltaRad = 0;
+  private pendingWheelDelta = 0;
+  private pendingTopDownPanX = 0;
+  private pendingTopDownPanY = 0;
   private pointerLocked = false;
   private dragPointerId: number | null = null;
+  private dragMode: 'none' | 'look' | 'pan' = 'none';
   private lastDragX = 0;
   private lastDragY = 0;
 
@@ -206,6 +266,7 @@ export class InputAdapter {
   private readonly handlePointerDownBound: (e: PointerEvent) => void;
   private readonly handlePointerMoveBound: (e: PointerEvent) => void;
   private readonly handlePointerUpBound: (e: PointerEvent) => void;
+  private readonly handleWheelBound: (e: WheelEvent) => void;
   private readonly handleContextMenuBound: (e: MouseEvent) => void;
   private readonly handlePointerLockChangeBound: () => void;
   private readonly handlePointerLockErrorBound: () => void;
@@ -214,7 +275,12 @@ export class InputAdapter {
 
   constructor(options: InputAdapterOptions = {}) {
     this.keyBindings = { ...DEFAULT_KEY_BINDINGS, ...options.keyBindings };
-    this.mouseSensitivity = options.mouseSensitivity ?? DEFAULT_MOUSE_SENSITIVITY;
+    this.explicitMouseSensitivityOverride =
+      options.mouseSensitivity !== undefined ? options.mouseSensitivity : null;
+    this.officialSensitivitySlider =
+      options.officialSensitivitySlider ?? OfficialMouseSensitivity.DEFAULT_SLIDER_VALUE;
+    this.targetFps = options.targetFps ?? 60;
+    this.actualFps = options.actualFps ?? 60;
     this.touchSensitivity = options.touchSensitivity ?? DEFAULT_TOUCH_SENSITIVITY;
     this.gamepadLookSpeedRadPerSec =
       options.gamepadLookSpeedRadPerSec ?? DEFAULT_GAMEPAD_LOOK_SPEED;
@@ -226,6 +292,10 @@ export class InputAdapter {
     this.invertPitch = Boolean(options.invertPitch);
     this.runeHoldDurationMs = Math.max(100, options.runeHoldDurationMs ?? RUNE_HOLD_DURATION_MS);
     this.cameraMode = options.initialCameraMode ?? 1;
+    this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
+    this.robotActiveOnline = options.robotActiveOnline ?? true;
+    this.allowDirectDrive = options.allowDirectDrive ?? true;
+    this.robotCapabilities = { ...options.robotCapabilities };
     this.callbacks = options.callbacks ?? {};
 
     this.handleKeyDownBound = (e) => this.handleKeyDown(e);
@@ -234,17 +304,23 @@ export class InputAdapter {
     this.handlePointerDownBound = (e) => this.handlePointerDown(e);
     this.handlePointerMoveBound = (e) => this.handlePointerMove(e);
     this.handlePointerUpBound = (e) => this.handlePointerUp(e);
+    this.handleWheelBound = (e) => this.handleWheel(e);
     this.handleContextMenuBound = (e) => {
       if (!this.suspended) e.preventDefault();
     };
     this.handlePointerLockChangeBound = () => this.syncPointerLockState();
     this.handlePointerLockErrorBound = () => {
       this.pointerLocked = false;
+      this.capturePolicy.setCapturedFromBrowser(false);
       this.callbacks.onPointerLockChange?.(false);
     };
-    this.handleBlurBound = () => this.clearTransientInputs();
+    this.handleBlurBound = () => {
+      this.capturePolicy.onWindowDeactivated();
+      this.clearTransientInputs();
+    };
     this.handleVisibilityChangeBound = () => {
       if (this.hostDocument?.hidden) {
+        this.capturePolicy.onWindowDeactivated();
         this.clearTransientInputs();
       }
     };
@@ -271,6 +347,7 @@ export class InputAdapter {
     if (target) {
       target.addEventListener('pointerdown', this.handlePointerDownBound as EventListener);
       target.addEventListener('pointermove', this.handlePointerMoveBound as EventListener);
+      target.addEventListener('wheel', this.handleWheelBound as EventListener, { passive: false });
       target.addEventListener('contextmenu', this.handleContextMenuBound as EventListener);
     }
 
@@ -297,6 +374,7 @@ export class InputAdapter {
     if (target) {
       target.removeEventListener('pointerdown', this.handlePointerDownBound as EventListener);
       target.removeEventListener('pointermove', this.handlePointerMoveBound as EventListener);
+      target.removeEventListener('wheel', this.handleWheelBound as EventListener);
       target.removeEventListener('contextmenu', this.handleContextMenuBound as EventListener);
     }
     this.clearTransientInputs();
@@ -316,22 +394,132 @@ export class InputAdapter {
     this.callbacks = callbacks;
   }
 
-  public setKeyBindings(next: Partial<KeyBindingsConfig>): void {
+  public setKeyBindings(next: Partial<NativeKeyBindingsConfig>): void {
     this.keyBindings = { ...this.keyBindings, ...next };
   }
 
-  public getKeyBindings(): KeyBindingsConfig {
+  public getKeyBindings(): NativeKeyBindingsConfig {
     return { ...this.keyBindings };
+  }
+
+  public setDriverContext(ctx: {
+    isLoggedInPlayer?: boolean;
+    robotActiveOnline?: boolean;
+    allowDirectDrive?: boolean;
+    robotCapabilities?: RobotInputCapabilities;
+  }): void {
+    if (ctx.isLoggedInPlayer !== undefined) this.isLoggedInPlayer = ctx.isLoggedInPlayer;
+    if (ctx.robotActiveOnline !== undefined) this.robotActiveOnline = ctx.robotActiveOnline;
+    if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
+    if (ctx.robotCapabilities !== undefined) {
+      this.setRobotCapabilities(ctx.robotCapabilities);
+    }
+    if (!this.canDriveRobot()) {
+      this.capturePolicy.onLoggedOutOrEjected();
+      this.exitPointerLock();
+    }
+  }
+
+  public setRobotCapabilities(caps: RobotInputCapabilities): void {
+    const prevHasFold = this.robotCapabilities.hasFold;
+    this.robotCapabilities = { ...caps };
+    if (caps.hasFold === false) {
+      this.wantFold = false;
+    } else if (caps.hasFold === true) {
+      this.pendingJumpEdge = false;
+      if (prevHasFold !== true) {
+        this.wantFold = false;
+      }
+    }
+  }
+
+  public resetRobotMotionState(): void {
+    this.wantFold = false;
+    this.legStance = 'middle';
+    this.pendingJumpEdge = false;
+  }
+
+  public getLegStance(): LegStance {
+    return this.legStance;
+  }
+
+  public setLegStance(stance: LegStance): void {
+    this.legStance = stance;
+  }
+
+  public getWantFold(): boolean {
+    return this.wantFold;
+  }
+
+  public setWantFold(wantFold: boolean): void {
+    this.wantFold = wantFold;
+  }
+
+  public getPointerButtonState(): ViewportPointerButtonState {
+    return this.pointerButtons;
+  }
+
+  public getCapturePolicy(): ViewportMouseCapturePolicy {
+    return this.capturePolicy;
+  }
+
+  public canDriveRobot(): boolean {
+    return ViewportMouseCapturePolicy.canDriveRobot(
+      this.isLoggedInPlayer,
+      this.robotActiveOnline,
+      this.allowDirectDrive,
+      this.cameraMode,
+    );
+  }
+
+  public setOfficialMouseSensitivity(
+    slider0To100: number,
+    targetFps?: number,
+    actualFps?: number,
+  ): void {
+    this.explicitMouseSensitivityOverride = null;
+    this.officialSensitivitySlider = Math.max(0, Math.min(100, slider0To100));
+    if (targetFps !== undefined) this.targetFps = targetFps;
+    if (actualFps !== undefined) this.actualFps = actualFps;
+  }
+
+  public updateFrameTiming(actualFps: number, targetFps?: number): void {
+    if (Number.isFinite(actualFps) && actualFps > 0) this.actualFps = actualFps;
+    if (targetFps !== undefined && Number.isFinite(targetFps) && targetFps > 0) {
+      this.targetFps = targetFps;
+    }
+  }
+
+  public getEffectiveMouseSensitivityRadPerPx(): number {
+    if (this.explicitMouseSensitivityOverride !== null) {
+      return this.explicitMouseSensitivityOverride;
+    }
+    return OfficialMouseSensitivity.evaluate(
+      this.officialSensitivitySlider,
+      this.targetFps,
+      this.actualFps,
+    ).effectiveRadPerPixel;
   }
 
   public setSensitivity(opts: {
     mouseSensitivity?: number;
+    officialSensitivitySlider?: number;
+    targetFps?: number;
+    actualFps?: number;
     touchSensitivity?: number;
     gamepadLookSpeedRadPerSec?: number;
     invertYaw?: boolean;
     invertPitch?: boolean;
   }): void {
-    if (opts.mouseSensitivity !== undefined) this.mouseSensitivity = opts.mouseSensitivity;
+    if (opts.mouseSensitivity !== undefined) {
+      this.explicitMouseSensitivityOverride = opts.mouseSensitivity;
+    }
+    if (opts.officialSensitivitySlider !== undefined) {
+      this.explicitMouseSensitivityOverride = null;
+      this.officialSensitivitySlider = opts.officialSensitivitySlider;
+    }
+    if (opts.targetFps !== undefined) this.targetFps = opts.targetFps;
+    if (opts.actualFps !== undefined) this.actualFps = opts.actualFps;
     if (opts.touchSensitivity !== undefined) this.touchSensitivity = opts.touchSensitivity;
     if (opts.gamepadLookSpeedRadPerSec !== undefined) {
       this.gamepadLookSpeedRadPerSec = opts.gamepadLookSpeedRadPerSec;
@@ -342,6 +530,10 @@ export class InputAdapter {
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode;
+    this.capturePolicy.onCameraModeChanged(mode);
+    if (!ViewportMouseCapturePolicy.isDrivingCameraMode(mode)) {
+      this.exitPointerLock();
+    }
   }
 
   public getCameraMode(): CameraMode {
@@ -350,7 +542,7 @@ export class InputAdapter {
 
   public cycleCameraMode(): CameraMode {
     const next = (((this.cameraMode % 5) + 1) as CameraMode);
-    this.cameraMode = next;
+    this.setCameraMode(next);
     this.callbacks.onCameraModeChange?.(next);
     return next;
   }
@@ -358,6 +550,7 @@ export class InputAdapter {
   public setSuspended(suspended: boolean): void {
     this.suspended = suspended;
     if (suspended) {
+      this.capturePolicy.onEscapeOrPanelOpened();
       this.clearTransientInputs();
       this.exitPointerLock();
     }
@@ -376,10 +569,11 @@ export class InputAdapter {
   }
 
   public isPointerLocked(): boolean {
-    return this.pointerLocked;
+    return this.pointerLocked || this.capturePolicy.isMouseCaptured;
   }
 
   public canUsePointerLock(): boolean {
+    if (!this.canDriveRobot()) return false;
     const target = this.pointerTarget ?? this.hostDocument?.documentElement;
     if (!target || typeof target.requestPointerLock !== 'function') return false;
     const win = this.hostWindow;
@@ -388,15 +582,26 @@ export class InputAdapter {
   }
 
   public requestPointerLock(): boolean {
-    if (this.suspended || !this.canUsePointerLock()) return false;
+    if (this.suspended || !this.canDriveRobot()) return false;
+    const allowed = this.capturePolicy.onViewportLeftClick(
+      this.isLoggedInPlayer,
+      this.robotActiveOnline,
+      this.allowDirectDrive,
+      this.cameraMode,
+    );
+    if (!allowed) return false;
+    if (!this.canUsePointerLock()) {
+      this.callbacks.onPointerLockChange?.(true);
+      return true;
+    }
     const target = this.pointerTarget ?? this.hostDocument?.documentElement;
     if (!target) return false;
     try {
       const result = target.requestPointerLock() as unknown as Promise<void> | undefined;
       if (result && typeof result.catch === 'function') {
         result.catch(() => {
-          // Pointer lock rejected (insecure context, touch, or iframe policy); drag-look remains active.
           this.pointerLocked = false;
+          this.capturePolicy.setCapturedFromBrowser(false);
           this.callbacks.onPointerLockChange?.(false);
         });
       }
@@ -407,8 +612,10 @@ export class InputAdapter {
   }
 
   public exitPointerLock(): void {
+    const wasCaptured = this.pointerLocked || this.capturePolicy.isMouseCaptured;
+    this.capturePolicy.onEscapeOrPanelOpened();
     if (!this.hostDocument || !this.hostDocument.pointerLockElement) {
-      if (this.pointerLocked) {
+      if (wasCaptured) {
         this.pointerLocked = false;
         this.callbacks.onPointerLockChange?.(false);
       }
@@ -422,19 +629,36 @@ export class InputAdapter {
   }
 
   public togglePointerLock(): boolean {
-    if (this.pointerLocked) {
+    if (this.isPointerLocked()) {
       this.exitPointerLock();
       return false;
     }
     return this.requestPointerLock();
   }
 
+  /**
+   * Two-Stage ESC:
+   * - 1st ESC while captured/locked: releases pointer capture & returns true (does NOT open Pause Rail).
+   * - 2nd ESC when not captured: returns false so caller toggles Pause Rail / Settings.
+   */
+  public tryConsumeEscapeToReleaseCapture(): boolean {
+    if (this.pointerLocked || this.capturePolicy.isMouseCaptured) {
+      this.exitPointerLock();
+      this.clearTransientInputs();
+      return true;
+    }
+    return false;
+  }
+
   /** Direct state injection for mobile virtual controls (headless-testable without DOM). */
   public setTouchState(patch: Partial<TouchControlState>): void {
     this.touchState = { ...this.touchState, ...patch };
+    if (patch.crouchOrFold !== undefined) {
+      this.wantFold = patch.crouchOrFold;
+    }
     if (
-      patch.moveForward !== undefined && Math.abs(patch.moveForward) > 0.01 ||
-      patch.moveRight !== undefined && Math.abs(patch.moveRight) > 0.01 ||
+      (patch.moveForward !== undefined && Math.abs(patch.moveForward) > 0.01) ||
+      (patch.moveRight !== undefined && Math.abs(patch.moveRight) > 0.01) ||
       patch.firePrimary ||
       patch.fireSecondary ||
       patch.spinTop ||
@@ -486,6 +710,15 @@ export class InputAdapter {
 
   /** Programmatic key injection for automated/headless tests. */
   public injectKeyDown(code: string, nowMs: number = performance.now(), repeat = false): void {
+    if (code === 'F11') {
+      this.callbacks.onToggleFullscreen?.();
+      return;
+    }
+    if (isMatchingCode(code, this.keyBindings.openSettings)) {
+      if (!repeat) this.handleEscapeKey();
+      return;
+    }
+    if (this.suspended) return;
     this.processKeyDown(code, nowMs, repeat);
   }
 
@@ -493,19 +726,70 @@ export class InputAdapter {
     this.processKeyUp(code);
   }
 
+  /** Programmatic mouse wheel injection for automated/headless tests. */
+  public injectWheel(deltaNotches: number): void {
+    if (this.suspended || !Number.isFinite(deltaNotches) || deltaNotches === 0) return;
+    this.pendingWheelDelta += deltaNotches;
+    this.callbacks.onWheelZoom?.(deltaNotches);
+  }
+
   /** Programmatic mouse button & look injection for automated/headless tests. */
-  public injectMouseButton(button: 0 | 1 | 2, pressed: boolean): void {
-    let changed = false;
-    if (button === 0 && this.mouseButtons.left !== pressed) {
-      this.mouseButtons.left = pressed;
-      changed = true;
-    } else if (button === 1 && this.mouseButtons.middle !== pressed) {
-      this.mouseButtons.middle = pressed;
-      changed = true;
-    } else if (button === 2 && this.mouseButtons.right !== pressed) {
-      this.mouseButtons.right = pressed;
-      changed = true;
+  public injectMouseButton(button: 0 | 1 | 2, pressed: boolean, acquireCapture = false): void {
+    const wasCaptured = this.isPointerLocked();
+    if (pressed && acquireCapture && !wasCaptured && this.canDriveRobot()) {
+      const entered =
+        button === 0
+          ? this.capturePolicy.onViewportLeftClick(
+              this.isLoggedInPlayer,
+              this.robotActiveOnline,
+              this.allowDirectDrive,
+              this.cameraMode,
+            )
+          : button === 2
+            ? this.capturePolicy.onViewportRightClick(
+                this.isLoggedInPlayer,
+                this.robotActiveOnline,
+                this.allowDirectDrive,
+                this.cameraMode,
+              )
+            : false;
+      if (entered) {
+        if (button === 0) this.pointerButtons.markCaptureEnteredByLeftButton();
+        else if (button === 2) this.pointerButtons.markCaptureEnteredByRightButton();
+        this.callbacks.onPointerLockChange?.(true);
+      }
     }
+
+    let changed = false;
+    if (button === 0) {
+      if (this.mouseButtons.left !== pressed) {
+        this.mouseButtons.left = pressed;
+        changed = true;
+      }
+      this.pointerButtons.sync(
+        pressed,
+        this.mouseButtons.right,
+        pressed ? 'left-pressed' : 'left-released',
+        this.isPointerLocked(),
+      );
+    } else if (button === 1) {
+      if (this.mouseButtons.middle !== pressed) {
+        this.mouseButtons.middle = pressed;
+        changed = true;
+      }
+    } else if (button === 2) {
+      if (this.mouseButtons.right !== pressed) {
+        this.mouseButtons.right = pressed;
+        changed = true;
+      }
+      this.pointerButtons.sync(
+        this.mouseButtons.left,
+        pressed,
+        pressed ? 'right-pressed' : 'right-released',
+        this.isPointerLocked(),
+      );
+    }
+
     if (pressed) this.setActiveDevice('keyboard-mouse');
     if (changed) {
       this.callbacks.onMouseButtonsChange?.({ ...this.mouseButtons });
@@ -514,30 +798,38 @@ export class InputAdapter {
 
   public injectMouseDelta(dxPx: number, dyPx: number): void {
     if (this.suspended) return;
-    this.accumulateLookDelta(dxPx, dyPx, this.mouseSensitivity);
+    this.accumulateLookDelta(dxPx, dyPx, this.getEffectiveMouseSensitivityRadPerPx());
     if (dxPx !== 0 || dyPx !== 0) {
       this.setActiveDevice('keyboard-mouse');
     }
   }
 
   /**
-   * Produces the unified `DirectControlInput` frame and consumes accumulated gimbal deltas.
+   * Produces the unified `ExtendedDirectControlInput` frame and consumes accumulated deltas.
+   * CRITICAL: In Camera Modes 3 (Broadcast), 4 (TopDown), 5 (FreeFly), or Spectator,
+   * robot combat/drive actions (fire/auto-aim/spin/jump/fold/boost) are STRICTLY BLOCKED;
+   * WASD / Shift / Ctrl / Mouse / Wheel control ONLY the camera.
    */
-  public poll(dtSec?: number, nowMs: number = performance.now()): DirectControlInput {
-    const resolvedDt = dtSec !== undefined
-      ? Math.max(0, Math.min(0.1, dtSec))
-      : this.lastPollTimeMs !== null
-        ? Math.max(0, Math.min(0.1, (nowMs - this.lastPollTimeMs) / 1000))
-        : 1 / 60;
+  public poll(dtSec?: number, nowMs: number = performance.now()): ExtendedDirectControlInput {
+    const resolvedDt =
+      dtSec !== undefined
+        ? Math.max(0, Math.min(0.1, dtSec))
+        : this.lastPollTimeMs !== null
+          ? Math.max(0, Math.min(0.1, (nowMs - this.lastPollTimeMs) / 1000))
+          : 1 / 60;
     this.lastPollTimeMs = nowMs;
 
     if (this.suspended) {
       this.pendingYawDeltaRad = 0;
       this.pendingPitchDeltaRad = 0;
+      this.pendingWheelDelta = 0;
+      this.pendingTopDownPanX = 0;
+      this.pendingTopDownPanY = 0;
+      this.pendingJumpEdge = false;
       return createIdleDirectControlInput(this.cameraMode);
     }
 
-    // Check hold-1s power rune progress
+    // Hold-1s power rune progress
     if (this.runeKeyDownAtMs !== null) {
       const progress = this.getRuneHoldProgress(nowMs);
       if (Math.abs(progress - this.lastReportedRuneProgress) > 0.005 || progress >= 1) {
@@ -550,7 +842,6 @@ export class InputAdapter {
       }
     }
 
-    // Keyboard axes
     const kb = this.keyBindings;
     let kbForward = 0;
     let kbRight = 0;
@@ -559,35 +850,92 @@ export class InputAdapter {
     if (this.isCodePressed(kb.moveRight)) kbRight += 1;
     if (this.isCodePressed(kb.moveLeft)) kbRight -= 1;
 
-    const kbSpin = this.isCodePressed(kb.spinTop);
-    const kbJump = this.isCodePressed(kb.jump);
-    const kbFold = this.isCodePressed(kb.crouchFold);
-    const kbCap = this.isCodePressed(kb.superCap);
+    // Native Shift = Spin CCW (Modes 1-2) / Up (Modes 3-5)
+    // Native Ctrl = Spin CW (Modes 1-2) / Down (Modes 3-5)
+    const spinCcwCode = this.resolveSpinCcwCode();
+    const spinCwCode = this.resolveSpinCwCode();
+    const kbSpinCcw = this.isCodePressed(spinCcwCode);
+    const kbSpinCw = this.isCodePressed(spinCwCode);
 
-    // Gamepad axes & buttons
+    // Native E = Jump (non-folding) / Fold (folding); Q = Unfold (folding)
+    const jumpCode = this.resolveJumpCode();
+    const kbJump = this.robotCapabilities.hasFold === true ? false : this.isCodePressed(jumpCode);
+
     const gp = this.sampleGamepad(resolvedDt);
-
-    // Touch state
     const ts = this.touchState;
 
-    // Unified fusion
     const moveForward = clampAxis(kbForward + gp.moveForward + ts.moveForward);
     const moveRight = clampAxis(kbRight + gp.moveRight + ts.moveRight);
-    const spinTop = kbSpin || gp.spinTop || ts.spinTop;
-    const jump = kbJump || gp.jump || ts.jump;
-    const crouchOrFold = kbFold || gp.crouchOrFold || ts.crouchOrFold;
-    const boostCap = kbCap || gp.boostCap || ts.boostCap;
-    const firePrimary = this.mouseButtons.left || gp.firePrimary || ts.firePrimary;
-    const fireSecondary = this.mouseButtons.right || gp.fireSecondary || ts.fireSecondary;
 
     const gimbalYawDeltaRad = this.pendingYawDeltaRad + gp.yawDeltaRad;
     const gimbalPitchDeltaRad = this.pendingPitchDeltaRad + gp.pitchDeltaRad;
+    const wheelDelta = this.pendingWheelDelta;
+    const topDownPanDeltaPx =
+      this.pendingTopDownPanX !== 0 || this.pendingTopDownPanY !== 0
+        ? { x: this.pendingTopDownPanX, y: this.pendingTopDownPanY }
+        : undefined;
+    const jumpJustPressed = this.pendingJumpEdge;
+
     this.pendingYawDeltaRad = 0;
     this.pendingPitchDeltaRad = 0;
+    this.pendingWheelDelta = 0;
+    this.pendingTopDownPanX = 0;
+    this.pendingTopDownPanY = 0;
+    this.pendingJumpEdge = false;
 
-    const isFreeFly = this.cameraMode === 5;
-    const freeFlyUp = isFreeFly ? (jump ? 1 : 0) + (crouchOrFold ? -1 : 0) : 0;
-    const freeFlyFast = isFreeFly && boostCap;
+    const canDrive = this.canDriveRobot();
+    const isCameraFlightMode = this.cameraMode === 3 || this.cameraMode === 4 || this.cameraMode === 5;
+
+    // Modes 3 (Broadcast), 4 (TopDown), 5 (FreeFly): Shift = Up/ZoomOut, Ctrl = Down/ZoomIn
+    const freeFlyUp = isCameraFlightMode
+      ? (this.isCodePressed('ShiftLeft') ? 1 : 0) + (this.isCodePressed('ControlLeft') ? -1 : 0)
+      : 0;
+    const freeFlyFast = this.cameraMode === 5 && this.isCodePressed('Space');
+
+    if (!canDrive) {
+      // Strictly block ALL robot combat / chassis drive toggles in Modes 3/4/5 or Spectator!
+      this.pointerButtons.clearPendingClick();
+      return {
+        moveForward,
+        moveRight,
+        gimbalYawDeltaRad,
+        gimbalPitchDeltaRad,
+        firePrimary: false,
+        fireSecondary: false,
+        spinTop: false,
+        spinDirection: 0,
+        jump: false,
+        jumpJustPressed: false,
+        crouchOrFold: false,
+        wantFold: this.wantFold,
+        legStance: this.legStance,
+        boostCap: false,
+        cameraMode: this.cameraMode,
+        freeFlyUp,
+        freeFlyFast,
+        wheelDelta,
+        topDownPanDeltaPx,
+        isDragLook: this.dragMode === 'look',
+      };
+    }
+
+    // Signed Spin-Top: Shift -> +1 (CCW), Ctrl -> -1 (CW); both held cancels to 0
+    let spinDirection: SpinDirection = 0;
+    if (kbSpinCcw !== kbSpinCw) {
+      spinDirection = kbSpinCcw ? 1 : -1;
+    } else if (gp.spinTop || ts.spinTop) {
+      spinDirection = 1;
+    }
+    const spinTop = spinDirection !== 0;
+
+    // LMB respects ViewportPointerButtonState (suppresses accidental shot on capture click!)
+    const mouseFire = this.pointerButtons.consumeLeftFireInput();
+    const firePrimary = mouseFire || gp.firePrimary || ts.firePrimary;
+    const fireSecondary = this.pointerButtons.isRightPressed || gp.fireSecondary || ts.fireSecondary;
+
+    const jump = kbJump || gp.jump || ts.jump;
+    const crouchOrFold = this.wantFold || gp.crouchOrFold || ts.crouchOrFold;
+    const boostCap = gp.boostCap || ts.boostCap;
 
     return {
       moveForward,
@@ -597,20 +945,32 @@ export class InputAdapter {
       firePrimary,
       fireSecondary,
       spinTop,
-      jump: isFreeFly ? false : jump,
-      crouchOrFold: isFreeFly ? false : crouchOrFold,
-      boostCap: isFreeFly ? false : boostCap,
+      spinDirection,
+      jump,
+      jumpJustPressed: jumpJustPressed || (jump && !this.robotCapabilities.hasFold),
+      crouchOrFold,
+      wantFold: crouchOrFold,
+      legStance: this.legStance,
+      boostCap,
       cameraMode: this.cameraMode,
-      freeFlyUp,
-      freeFlyFast,
+      freeFlyUp: 0,
+      freeFlyFast: false,
+      wheelDelta,
+      topDownPanDeltaPx,
+      isDragLook: this.dragMode === 'look',
     };
   }
 
   public clearTransientInputs(): void {
     this.pressedCodes.clear();
     this.dragPointerId = null;
+    this.dragMode = 'none';
     this.pendingYawDeltaRad = 0;
     this.pendingPitchDeltaRad = 0;
+    this.pendingWheelDelta = 0;
+    this.pendingTopDownPanX = 0;
+    this.pendingTopDownPanY = 0;
+    this.pendingJumpEdge = false;
     if (this.runeKeyDownAtMs !== null) {
       this.runeKeyDownAtMs = null;
       this.runeTriggeredForHold = false;
@@ -621,9 +981,61 @@ export class InputAdapter {
     this.mouseButtons.left = false;
     this.mouseButtons.middle = false;
     this.mouseButtons.right = false;
+    this.pointerButtons.reset();
     if (hadMouse) {
       this.callbacks.onMouseButtonsChange?.({ ...this.mouseButtons });
     }
+  }
+
+  private resolveSpinCcwCode(): string {
+    if (this.keyBindings.spinTopCcw) return this.keyBindings.spinTopCcw;
+    if (this.keyBindings.spinTop && this.keyBindings.spinTop !== DEFAULT_KEY_BINDINGS.spinTop) {
+      return this.keyBindings.spinTop;
+    }
+    return NATIVE_KEY_BINDINGS.spinTopCcw;
+  }
+
+  private resolveSpinCwCode(): string {
+    return this.keyBindings.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw;
+  }
+
+  private resolveJumpCode(): string {
+    if (this.keyBindings.jump && this.keyBindings.jump !== DEFAULT_KEY_BINDINGS.jump) {
+      return this.keyBindings.jump;
+    }
+    return NATIVE_KEY_BINDINGS.jump;
+  }
+
+  private resolveFoldCode(): string {
+    return this.keyBindings.fold ?? NATIVE_KEY_BINDINGS.fold;
+  }
+
+  private resolveUnfoldCode(): string {
+    return this.keyBindings.unfold ?? NATIVE_KEY_BINDINGS.unfold;
+  }
+
+  private resolveLegLowCode(): string {
+    return this.keyBindings.legLow ?? NATIVE_KEY_BINDINGS.legLow;
+  }
+
+  private resolveLegMiddleCode(): string {
+    return this.keyBindings.legMiddle ?? NATIVE_KEY_BINDINGS.legMiddle;
+  }
+
+  private resolveLegHighCode(): string {
+    return this.keyBindings.legHigh ?? NATIVE_KEY_BINDINGS.legHigh;
+  }
+
+  private resolvePlayerSettingsCode(): string {
+    return this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings;
+  }
+
+  private resolveConfirmCode(): string {
+    return this.keyBindings.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction;
+  }
+
+  private resolveCancelCode(): string {
+    return this.keyBindings.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction;
   }
 
   private setActiveDevice(device: InputDeviceKind): void {
@@ -639,12 +1051,23 @@ export class InputAdapter {
     this.pendingPitchDeltaRad += dyPx * sensitivity * pitchSign;
   }
 
-  private isCodePressed(bindingCode: string): boolean {
+  private isCodePressed(bindingCode: string | undefined): boolean {
+    if (!bindingCode) return false;
     if (this.pressedCodes.has(bindingCode)) return true;
     if (bindingCode === 'ControlLeft') return this.pressedCodes.has('ControlRight');
     if (bindingCode === 'ShiftLeft') return this.pressedCodes.has('ShiftRight');
     if (bindingCode === 'AltLeft') return this.pressedCodes.has('AltRight');
     return false;
+  }
+
+  private handleEscapeKey(): void {
+    // Two-Stage ESC:
+    // Stage 1: If pointer-locked / captured -> release capture only, NEVER toggle Pause Rail!
+    if (this.tryConsumeEscapeToReleaseCapture()) {
+      return;
+    }
+    // Stage 2: Not captured -> toggle Pause Rail / Settings
+    this.callbacks.onOpenSettings?.();
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -656,7 +1079,16 @@ export class InputAdapter {
     }
     if (isMatchingCode(e.code, this.keyBindings.openSettings)) {
       if (!e.repeat) {
-        this.callbacks.onOpenSettings?.();
+        e.preventDefault();
+        this.handleEscapeKey();
+      }
+      return;
+    }
+    if (isMatchingCode(e.code, this.resolvePlayerSettingsCode())) {
+      if (!e.repeat) {
+        e.preventDefault();
+        this.exitPointerLock();
+        this.callbacks.onOpenPlayerSettings?.();
       }
       return;
     }
@@ -685,10 +1117,17 @@ export class InputAdapter {
 
     if (repeat) return;
 
-    // Camera modes 1-5
+    // P: Player Settings (releases pointer capture)
+    if (isMatchingCode(code, this.resolvePlayerSettingsCode())) {
+      this.exitPointerLock();
+      this.callbacks.onOpenPlayerSettings?.();
+      return;
+    }
+
+    // Camera modes 1-5 (1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly)
     const camMode = CAMERA_MODE_CODES[code];
     if (camMode !== undefined) {
-      this.cameraMode = camMode;
+      this.setCameraMode(camMode);
       this.callbacks.onCameraModeChange?.(camMode);
       return;
     }
@@ -697,16 +1136,65 @@ export class InputAdapter {
       this.callbacks.onCycleSpectatorTarget?.();
       return;
     }
+
+    // Driving-only latched robot stance / fold / jump edge actions (blocked in Modes 3/4/5 & Spectator!)
+    if (this.canDriveRobot()) {
+      if (this.robotCapabilities.hasFold !== true && isMatchingCode(code, this.resolveJumpCode())) {
+        this.pendingJumpEdge = true;
+      }
+      if (this.robotCapabilities.hasFold !== false && isMatchingCode(code, this.resolveFoldCode())) {
+        if (!this.wantFold) {
+          this.wantFold = true;
+          this.callbacks.onFoldChange?.(true);
+        }
+      }
+      if (this.robotCapabilities.hasFold !== false && isMatchingCode(code, this.resolveUnfoldCode())) {
+        if (this.wantFold) {
+          this.wantFold = false;
+          this.callbacks.onFoldChange?.(false);
+        }
+      }
+      if (this.robotCapabilities.hasFold !== true) {
+        if (isMatchingCode(code, this.resolveLegLowCode())) {
+          this.legStance = 'low';
+          this.callbacks.onLegStanceChange?.('low');
+          return;
+        }
+        if (isMatchingCode(code, this.resolveLegMiddleCode())) {
+          this.legStance = 'middle';
+          this.callbacks.onLegStanceChange?.('middle');
+          return;
+        }
+        if (isMatchingCode(code, this.resolveLegHighCode())) {
+          this.legStance = 'high';
+          this.callbacks.onLegStanceChange?.('high');
+          return;
+        }
+      }
+    }
+
+    // Single-source dispatch for Supply (O), Remote Exchange (H), Buy Respawn (F1), Confirm/Cancel (Y/N)
     if (isMatchingCode(code, kb.quickBuyAmmo)) {
-      this.callbacks.onAction?.('buy-ammo');
+      if (this.callbacks.onOpenSupply) this.callbacks.onOpenSupply();
+      else this.callbacks.onAction?.('buy-ammo');
       return;
     }
     if (isMatchingCode(code, kb.quickBuyHp)) {
-      this.callbacks.onAction?.('buy-hp');
+      if (this.callbacks.onOpenRemoteExchange) this.callbacks.onOpenRemoteExchange();
+      else this.callbacks.onAction?.('buy-hp');
       return;
     }
     if (isMatchingCode(code, kb.quickRespawn)) {
-      this.callbacks.onAction?.('confirm-respawn');
+      if (this.callbacks.onOpenBuyRespawn) this.callbacks.onOpenBuyRespawn();
+      else this.callbacks.onAction?.('confirm-respawn');
+      return;
+    }
+    if (isMatchingCode(code, this.resolveConfirmCode())) {
+      this.callbacks.onConfirm?.();
+      return;
+    }
+    if (isMatchingCode(code, this.resolveCancelCode())) {
+      this.callbacks.onCancel?.();
       return;
     }
     if (isMatchingCode(code, kb.uprightRobot)) {
@@ -743,39 +1231,92 @@ export class InputAdapter {
   }
 
   private isBoundCode(code: string): boolean {
-    return Object.values(this.keyBindings).some((binding) => isMatchingCode(code, binding));
+    if (Object.values(this.keyBindings).some((binding) => isMatchingCode(code, binding))) {
+      return true;
+    }
+    return (
+      isMatchingCode(code, this.resolveSpinCcwCode()) ||
+      isMatchingCode(code, this.resolveSpinCwCode()) ||
+      isMatchingCode(code, this.resolveJumpCode()) ||
+      isMatchingCode(code, this.resolveFoldCode()) ||
+      isMatchingCode(code, this.resolveUnfoldCode()) ||
+      isMatchingCode(code, this.resolveLegLowCode()) ||
+      isMatchingCode(code, this.resolveLegMiddleCode()) ||
+      isMatchingCode(code, this.resolveLegHighCode()) ||
+      isMatchingCode(code, this.resolvePlayerSettingsCode()) ||
+      isMatchingCode(code, this.resolveConfirmCode()) ||
+      isMatchingCode(code, this.resolveCancelCode())
+    );
+  }
+
+  private handleWheel(e: WheelEvent): void {
+    if (this.suspended) return;
+    e.preventDefault();
+    const raw = -e.deltaY / 100;
+    const notches = Math.max(-3, Math.min(3, Math.abs(raw) < 0.05 ? -Math.sign(e.deltaY) : raw));
+    if (notches === 0 || !Number.isFinite(notches)) return;
+    this.pendingWheelDelta += notches;
+    this.callbacks.onWheelZoom?.(notches);
   }
 
   private handleMouseMove(e: MouseEvent): void {
     if (this.suspended || !this.pointerLocked) return;
     if (e.movementX === 0 && e.movementY === 0) return;
-    this.accumulateLookDelta(e.movementX, e.movementY, this.mouseSensitivity);
+    this.accumulateLookDelta(e.movementX, e.movementY, this.getEffectiveMouseSensitivityRadPerPx());
     this.setActiveDevice('keyboard-mouse');
   }
 
   private handlePointerDown(e: PointerEvent): void {
     if (this.suspended) return;
-
-    // Ignore clicks on UI buttons/inputs when attached to a broad container
     if (isEditableElement(e.target)) return;
 
     if (e.pointerType === 'mouse') {
+      const canDrive = this.canDriveRobot();
+      const wasLocked = this.isPointerLocked();
+
+      if (canDrive && !wasLocked && (e.button === 0 || e.button === 2)) {
+        const entered =
+          e.button === 0
+            ? this.capturePolicy.onViewportLeftClick(
+                this.isLoggedInPlayer,
+                this.robotActiveOnline,
+                this.allowDirectDrive,
+                this.cameraMode,
+              )
+            : this.capturePolicy.onViewportRightClick(
+                this.isLoggedInPlayer,
+                this.robotActiveOnline,
+                this.allowDirectDrive,
+                this.cameraMode,
+              );
+        if (entered) {
+          if (e.button === 0) {
+            this.pointerButtons.markCaptureEnteredByLeftButton();
+          } else {
+            this.pointerButtons.markCaptureEnteredByRightButton();
+          }
+          if (this.canUsePointerLock() && e.target === this.pointerTarget) {
+            this.requestPointerLock();
+          } else {
+            this.callbacks.onPointerLockChange?.(true);
+          }
+        }
+      }
+
       if (e.button === 0 || e.button === 1 || e.button === 2) {
         this.injectMouseButton(e.button, true);
       }
+
       if (!this.pointerLocked) {
-        // Attempt pointer lock on primary viewport click in secure contexts; otherwise fall back to drag-look
-        if (this.canUsePointerLock() && e.target === this.pointerTarget && e.button === 0) {
-          this.requestPointerLock();
-        }
         this.dragPointerId = e.pointerId;
+        this.dragMode = this.cameraMode === 4 && e.button === 0 ? 'pan' : 'look';
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
       }
     } else if (e.pointerType === 'touch' || e.pointerType === 'pen') {
-      // Touch drag-look fallback outside virtual controls
       if (this.dragPointerId === null) {
         this.dragPointerId = e.pointerId;
+        this.dragMode = 'look';
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
         this.setActiveDevice('touch');
@@ -784,14 +1325,43 @@ export class InputAdapter {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    if (this.suspended || this.pointerLocked) return;
+    if (this.suspended) return;
+    if (e.pointerType === 'mouse') {
+      // Sync simultaneous LMB/RMB state from browser bitmask
+      const leftBit = (e.buttons & 1) !== 0;
+      const rightBit = (e.buttons & 2) !== 0;
+      const midBit = (e.buttons & 4) !== 0;
+      if (
+        leftBit !== this.mouseButtons.left ||
+        rightBit !== this.mouseButtons.right ||
+        midBit !== this.mouseButtons.middle
+      ) {
+        this.mouseButtons.left = leftBit;
+        this.mouseButtons.right = rightBit;
+        this.mouseButtons.middle = midBit;
+        this.pointerButtons.sync(leftBit, rightBit, 'none', this.isPointerLocked());
+        this.callbacks.onMouseButtonsChange?.({ ...this.mouseButtons });
+      }
+    }
+
+    if (this.pointerLocked) return;
     if (this.dragPointerId !== e.pointerId) return;
     const dx = e.clientX - this.lastDragX;
     const dy = e.clientY - this.lastDragY;
     this.lastDragX = e.clientX;
     this.lastDragY = e.clientY;
     if (dx === 0 && dy === 0) return;
-    const sens = e.pointerType === 'touch' ? this.touchSensitivity : this.mouseSensitivity;
+
+    if (this.dragMode === 'pan' && this.cameraMode === 4) {
+      this.pendingTopDownPanX += dx;
+      this.pendingTopDownPanY += dy;
+      return;
+    }
+
+    const sens =
+      e.pointerType === 'touch'
+        ? this.touchSensitivity
+        : this.getEffectiveMouseSensitivityRadPerPx();
     this.accumulateLookDelta(dx, dy, sens);
   }
 
@@ -801,6 +1371,7 @@ export class InputAdapter {
     }
     if (this.dragPointerId === e.pointerId) {
       this.dragPointerId = null;
+      this.dragMode = 'none';
     }
   }
 
@@ -808,8 +1379,10 @@ export class InputAdapter {
     const locked = Boolean(this.hostDocument?.pointerLockElement);
     if (this.pointerLocked !== locked) {
       this.pointerLocked = locked;
+      this.capturePolicy.setCapturedFromBrowser(locked);
       if (locked) {
         this.dragPointerId = null;
+        this.dragMode = 'none';
       }
       this.callbacks.onPointerLockChange?.(locked);
     }

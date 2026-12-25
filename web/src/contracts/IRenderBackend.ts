@@ -14,7 +14,11 @@ export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
-export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=TPV, 2=FPV, 3=Orbit, 4=TacticalTop, 5=FreeFly
+export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly
+
+export type RobotPlateFinish = 'carbon' | 'matte' | 'green' | 'amber';
+
+export type RobotCncFinish = 'anodized' | 'raw';
 
 export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp';
 
@@ -54,6 +58,10 @@ export interface RenderQualityConfig {
   /** 1-click toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
   previewAimbotCamera: boolean;
   showOverheadHealthBars: boolean;
+  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
+  plateFinish?: RobotPlateFinish;
+  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
+  cncFinish?: RobotCncFinish;
 }
 
 export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
@@ -76,11 +84,11 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
     ispProfile: 'clean',
   },
   aimbotImaging: {
-    exposureEv: -3.2,
-    contrast: 1.25,
-    saturation: 1.15,
-    gamma: 0.95,
-    bloomStrength: 0.15,
+    exposureEv: -4.0,
+    contrast: 1.18,
+    saturation: 1.12,
+    gamma: 1.0,
+    bloomStrength: 0.06,
     ispProfile: 'hikvision-low-exp',
   },
   previewAimbotCamera: false,
@@ -161,6 +169,21 @@ export interface RenderPropState {
   powerRuneTeam: 'none' | 'red' | 'blue';
   stationDoorOpenRed: number;
   stationDoorOpenBlue: number;
+  /** Optional vertical base crown offset in millimeters (matching native RenderPropState) */
+  redBaseCrownOffsetMm?: number;
+  blueBaseCrownOffsetMm?: number;
+  /** Optional 6-DOF tech core joints (degrees for revolute, mm for lift) */
+  redCoreTurnDeg?: number;
+  blueCoreTurnDeg?: number;
+  redCoreJoints?: Partial<
+    Record<'shoulder' | 'elbow' | 'wrist' | 'yaw' | 'spin' | 'roll' | 'lift' | 'pitch', number>
+  >;
+  blueCoreJoints?: Partial<
+    Record<'shoulder' | 'elbow' | 'wrist' | 'yaw' | 'spin' | 'roll' | 'lift' | 'pitch', number>
+  >;
+  /** Optional power rune large mode & hit progress (0..5) */
+  powerRuneLargeMode?: boolean;
+  powerRuneProgress?: number;
 }
 
 export interface RenderCameraPose {

@@ -1,0 +1,579 @@
+import { describe, expect, it } from 'vitest';
+import type { ExtendedDirectControlInput } from '@/contracts';
+import {
+  BallisticsEngine,
+  buildPowerRuneTarget,
+  CameraStateMachine,
+  computeAutoAimSolution,
+  computeMenuOrbitPose,
+  computeRobotMountPosesWorld,
+  crossVec3,
+  DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG,
+  DEG_TO_RAD,
+  directionFromYawPitch,
+  distanceVec3,
+  normalizeVec3,
+  quatFromAxisAngle,
+  RobotManifestRegistry,
+  SpectatorCameraStateMachine,
+  subVec3,
+  vec3,
+  WEB_AUTO_AIM_17MM_SPEED_MPS,
+  WEB_AUTO_AIM_42MM_SPEED_MPS,
+  WEB_AUTO_AIM_DEFAULT_FOV_DEG,
+  WebLocalSession,
+  WebSimpleAutoAim,
+  willBallisticShotHit,
+  type CombatTarget,
+  type PhysicsRobotState,
+} from '../index';
+
+function idleInput(
+  cameraMode: 1 | 2 | 3 | 4 | 5 = 1,
+  patch: Partial<ExtendedDirectControlInput> = {},
+): ExtendedDirectControlInput {
+  return {
+    moveForward: 0,
+    moveRight: 0,
+    gimbalYawDeltaRad: 0,
+    gimbalPitchDeltaRad: 0,
+    firePrimary: false,
+    fireSecondary: false,
+    spinTop: false,
+    spinDirection: 0,
+    jump: false,
+    jumpJustPressed: false,
+    crouchOrFold: false,
+    wantFold: false,
+    legStance: 'middle',
+    boostCap: false,
+    cameraMode,
+    freeFlyUp: 0,
+    freeFlyFast: false,
+    wheelDelta: 0,
+    ...patch,
+  };
+}
+
+function makeDummyRobot(profileId: 'wheel_leg' | 'tunnel_sentry', yawRad = 0): PhysicsRobotState {
+  return {
+    robotId: 3,
+    team: 'red',
+    profileId,
+    position: vec3(2.0, 0.5, 0.28),
+    orientation: quatFromAxisAngle(vec3(0, 0, 1), yawRad),
+    linearVelocity: vec3(0, 0, 0),
+    angularVelocity: vec3(0, 0, 0),
+    gimbalWorldYawRad: yawRad,
+    gimbalPitchRad: 0,
+    joints:
+      profileId === 'tunnel_sentry'
+        ? { yaw1_joint: 0, pitch1_joint: 1.145, yaw2_joint: Math.PI * 0.5, pitch2_joint: -1.145 }
+        : { left_hip_joint: 0, left_knee_joint: 0, right_hip_joint: 0, right_knee_joint: 0 },
+    isGrounded: true,
+    isFolded: false,
+    legHeightM: 0.22,
+    chassisPowerWatts: 0,
+    superCapEnergyRatio: 1,
+    bufferEnergyJ: 60,
+    chassisCutSeconds: 0,
+  };
+}
+
+describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCameraStateMachine', () => {
+  const registry = new RobotManifestRegistry();
+
+  it('implements exact native 1=FPV, 2=TPV (+wheel zoom), 3=Broadcast (Red left), 4=TopDown (Red left / -Y top), 5=FreeFly', () => {
+    const cam = new CameraStateMachine();
+    cam.configureArena('rmuc2027_7v7', 1);
+    const robot = makeDummyRobot('wheel_leg', 0);
+    const manifest = registry.getSync('wheel_leg');
+
+    // Mode 1 = FPV (eye mounted on robot turret, near robot position)
+    const m1 = cam.update(0.016, idleInput(1), robot, manifest);
+    expect(cam.currentMode).toBe(1);
+    expect(distanceVec3(m1.mainCamera.position, robot.position)).toBeLessThan(0.5);
+    expect(m1.mainCamera.fovDeg).toBeCloseTo(manifest.mounts.fpv.fovDeg, 4);
+    // Industrial aimbot camera defaults to 56 deg (native SimRender/core/quality.hpp:64)
+    expect(m1.industrialCamera).toBeDefined();
+    expect(m1.industrialCamera!.fovDeg).toBeCloseTo(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG, 4);
+    expect(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG).toBe(56.0);
+
+    // Mode 2 = TPV (behind gimbal, wheel zoom adjusts distance)
+    const m2a = cam.update(0.016, idleInput(2), robot, manifest);
+    expect(cam.currentMode).toBe(2);
+    expect(m2a.mainCamera.position.x).toBeLessThan(robot.position.x - 1.0);
+    const distBefore = cam.currentTpvDistanceM!;
+    cam.update(0.016, idleInput(2, { wheelDelta: -2 }), robot, manifest);
+    expect(cam.currentTpvDistanceM!).toBeGreaterThan(distBefore);
+
+    // Mode 3 = Broadcast (elevated view from +Y looking -Y => Red +X LEFT, Blue -X RIGHT)
+    const m3 = cam.update(0.016, idleInput(3), robot, manifest);
+    expect(cam.currentMode).toBe(3);
+    expect(m3.mainCamera.position.y).toBeGreaterThan(5.0);
+    expect(m3.mainCamera.position.z).toBeGreaterThan(5.0);
+    const m3Fwd = normalizeVec3(subVec3(m3.mainCamera.target, m3.mainCamera.position));
+    const m3Right = normalizeVec3(crossVec3(m3Fwd, m3.mainCamera.up));
+    // Screen RIGHT points along -X (Blue side) => Red (+X) is on screen LEFT!
+    expect(m3Right.x).toBeLessThan(-0.95);
+
+    // Mode 4 = TopDown (overhead tactical => Red +X LEFT, Blue -X RIGHT, -Y TOP)
+    const m4 = cam.update(0.016, idleInput(4), robot, manifest);
+    expect(cam.currentMode).toBe(4);
+    expect(m4.mainCamera.position.z).toBeGreaterThan(15.0);
+    const m4Fwd = normalizeVec3(subVec3(m4.mainCamera.target, m4.mainCamera.position));
+    const m4Right = normalizeVec3(crossVec3(m4Fwd, m4.mainCamera.up));
+    const m4ScreenUp = normalizeVec3(crossVec3(m4Right, m4Fwd));
+    expect(m4Right.x).toBeLessThan(-0.95); // Blue (-X) right, Red (+X) left!
+    expect(m4ScreenUp.y).toBeLessThan(-0.95); // -Y_mj at screen top!
+
+    // TopDown WASD pan & wheel zoom
+    const hBefore = cam.currentTopDownHeightM;
+    const m4Pan = cam.update(
+      0.2,
+      idleInput(4, { moveForward: 1, moveRight: 1, wheelDelta: 2 }),
+      robot,
+      manifest,
+    );
+    expect(cam.currentTopDownHeightM).toBeLessThan(hBefore);
+    expect(m4Pan.mainCamera.target.y).toBeLessThan(0); // W pans toward screen top (-Y)
+    expect(m4Pan.mainCamera.target.x).toBeLessThan(0); // D pans toward screen right (-X)
+
+    // Mode 5 = FreeFly (inherits previous camera position, Shift Up / Ctrl Down, wheel speed)
+    const m5Start = cam.update(0.016, idleInput(5), robot, manifest);
+    expect(m5Start.mainCamera.position.z).toBeCloseTo(m4Pan.mainCamera.position.z, 2);
+    const speedBefore = cam.freeFlySpeedMps;
+    const m5Moved = cam.update(
+      0.2,
+      idleInput(5, { moveForward: 1, freeFlyUp: 1, wheelDelta: 2 }),
+      robot,
+      manifest,
+    );
+    expect(cam.freeFlySpeedMps).toBeGreaterThan(speedBefore);
+    expect(m5Moved.mainCamera.position.z).toBeGreaterThan(m5Start.mainCamera.position.z);
+  });
+
+  it('computes live elliptical OrbitMenu background pose and manifest fold camera drop', () => {
+    const p0 = computeMenuOrbitPose('rmuc2027_7v7', 0);
+    const p1 = computeMenuOrbitPose('rmuc2027_7v7', 10);
+    expect(p0.position.z).toBeGreaterThan(4.0);
+    expect(p0.target.x).toBeCloseTo(0.5, 4);
+    expect(distanceVec3(p0.position, p1.position)).toBeGreaterThan(3.0);
+
+    const manifest = registry.getSync('tunnel_sentry');
+    const standing = makeDummyRobot('tunnel_sentry', 0);
+    const folded = makeDummyRobot('tunnel_sentry', 0);
+    folded.isFolded = true;
+    folded.joints['pitch1_joint'] = 0.1;
+
+    const standMounts = computeRobotMountPosesWorld(standing, manifest);
+    const foldMounts = computeRobotMountPosesWorld(folded, manifest);
+    expect(foldMounts.fpvCamera.position.z).toBeLessThan(standMounts.fpvCamera.position.z - 0.1);
+    expect(standMounts.industrialCamera?.fovDeg).toBe(56.0);
+  });
+
+  it('cycles alive online robots Red->Blue ascending in SpectatorCameraStateMachine (Tab)', () => {
+    const spec = new SpectatorCameraStateMachine();
+    const alive = [1, 3, 101, 103];
+
+    // Logged-in player never Tab-cycles
+    expect(spec.handleTabPressed(true, 1, 3, alive).handled).toBe(false);
+
+    // Spectator in Mode 3 Broadcast pressing Tab attaches to first alive (Red 1) in Mode 1 FPV
+    const r1 = spec.handleTabPressed(false, 3, 0, alive);
+    expect(r1).toEqual({ handled: true, targetMode: 1, targetRobotId: 1, preserveTpvOrbit: false });
+
+    // Next Tab cycles Red 1 -> Red 3 in Mode 1
+    const r2 = spec.handleTabPressed(false, 1, 1, alive);
+    expect(r2.targetRobotId).toBe(3);
+    expect(r2.targetMode).toBe(1);
+
+    // Record TPV attachment on Blue 101, switch to Broadcast, press Tab -> restores Blue 101 in TPV
+    spec.recordAttachment(false, 101, 2);
+    const r3 = spec.handleTabPressed(false, 3, 0, alive);
+    expect(r3).toEqual({ handled: true, targetMode: 2, targetRobotId: 101, preserveTpvOrbit: true });
+  });
+});
+
+describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
+  function makeEnemyRobot(
+    id: number,
+    pos: { x: number; y: number; z: number },
+    vel = vec3(0, 0, 0),
+  ): CombatTarget {
+    return {
+      targetId: id,
+      kind: 'robot-armor',
+      team: 'blue',
+      position: pos,
+      orientation: quatFromAxisAngle(vec3(0, 0, 1), Math.PI),
+      linearVelocity: vel,
+      angularVelocity: vec3(0, 0, 0),
+      hullRadiusM: 0.28,
+      hullHeightM: 0.56,
+      isAlive: true,
+      isEnemy: true,
+      armorPlates: [
+        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 1, localCenterM: vec3(0, 0.26, 0), localNormal: vec3(0, 1, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 2, localCenterM: vec3(-0.26, 0, 0), localNormal: vec3(-1, 0, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 3, localCenterM: vec3(0, -0.26, 0), localNormal: vec3(0, -1, 0), widthM: 0.14, heightM: 0.125 },
+      ],
+    };
+  }
+
+  it('locks onto enemy inside 56 deg frustum & <=12m, leads moving target, and computes 17mm vs 42mm gravity drop', () => {
+    const aim17 = new WebSimpleAutoAim();
+    const aim42 = new WebSimpleAutoAim();
+
+    const nearEnemy = makeEnemyRobot(103, vec3(6.0, 0.2, 0.35), vec3(0, 2.5, 0));
+    const farEnemy = makeEnemyRobot(104, vec3(16.0, 0.0, 0.35)); // > 12m, must be ignored!
+
+    const res17 = aim17.update({
+      dtSec: 0.05,
+      active: true,
+      shooterId: 3,
+      isHeavy42mm: false,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      fovDeg: WEB_AUTO_AIM_DEFAULT_FOV_DEG,
+      targets: [farEnemy, nearEnemy],
+    });
+
+    expect(res17.solution).not.toBeNull();
+    expect(res17.telemetry.locked).toBe(true);
+    expect(res17.telemetry.lockedTargetId).toBe(103);
+    expect(res17.telemetry.distanceM).toBeLessThanOrEqual(12.0);
+    // Moving +Y => solved yaw leads positive (> 0) and pitch compensates gravity drop (> 0)
+    expect(res17.solution!.yawRad).toBeGreaterThan(0.08);
+    expect(res17.solution!.pitchRad).toBeGreaterThan(0.03);
+    expect(res17.nextYawRad).toBeGreaterThan(0);
+
+    // 42mm Hero (15 m/s) needs MORE gravity drop elevation & longer flight time than 17mm (25 m/s)
+    const res42 = aim42.update({
+      dtSec: 0.05,
+      active: true,
+      shooterId: 1,
+      isHeavy42mm: true,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      fovDeg: WEB_AUTO_AIM_DEFAULT_FOV_DEG,
+      targets: [nearEnemy],
+    });
+    expect(WEB_AUTO_AIM_17MM_SPEED_MPS).toBe(25.0);
+    expect(WEB_AUTO_AIM_42MM_SPEED_MPS).toBe(15.0);
+    expect(res42.solution).not.toBeNull();
+    expect(res42.solution!.flightTimeSeconds).toBeGreaterThan(res17.solution!.flightTimeSeconds);
+    expect(res42.solution!.pitchRad).toBeGreaterThan(res17.solution!.pitchRad);
+
+    // Target strictly beyond 12m alone -> no lock
+    const aimFar = new WebSimpleAutoAim();
+    const farRes = aimFar.update({
+      dtSec: 0.05,
+      active: true,
+      shooterId: 3,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      targets: [farEnemy],
+    });
+    expect(farRes.telemetry.locked).toBe(false);
+    expect(farRes.telemetry.lockedTargetId).toBeNull();
+  });
+
+  it('COMPLETELY blocks robot driving/firing/gimbal in Camera Modes 3/4/5 and publishes autoAimTelemetry in Modes 1-2', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+
+    const fb = session.getPhysicsBridge().getFallbackWorld();
+    const startRobot = { ...fb.getRobotState(3)!.position };
+    const startYaw = fb.getRobotState(3)!.gimbalWorldYawRad;
+
+    // Modes 3 (Broadcast), 4 (TopDown), 5 (FreeFly): WASD + mouse + fire MUST NOT move/turn/fire robot!
+    for (const camMode of [3, 4, 5] as const) {
+      for (let i = 0; i < 10; i++) {
+        session.pushInput(
+          idleInput(camMode, {
+            moveForward: 1,
+            moveRight: 1,
+            gimbalYawDeltaRad: 0.15,
+            firePrimary: true,
+            fireSecondary: true,
+            spinTop: true,
+            spinDirection: 1,
+            legStance: 'low',
+          }),
+        );
+        session.stepFrame(0.02);
+      }
+      const after = fb.getRobotState(3)!;
+      expect(distanceVec3(after.position, startRobot)).toBeLessThan(1e-4);
+      expect(after.gimbalWorldYawRad).toBeCloseTo(startYaw, 5);
+      expect(session.getBallisticsEngine().activeProjectiles.length).toBe(0);
+      expect(session.getLatestMatchSnapshot().autoAimTelemetry?.active).toBe(false);
+    }
+
+    // Place Blue 103 straight in front of Red 3 (facing -X -> Red at (+2,0), Blue at (-2,0))
+    fb.setRobotPoseDirect(3, vec3(2, 0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    fb.setGimbalAngles(3, Math.PI, 0);
+    fb.setRobotPoseDirect(103, vec3(-2, 0.15, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+
+    // Mode 1 (FPV) + RMB held -> locks onto Blue 103 & exposes autoAimTelemetry on MatchSnapshot!
+    for (let i = 0; i < 8; i++) {
+      session.pushInput(idleInput(1, { fireSecondary: true }));
+      session.stepFrame(0.02);
+    }
+    const snap = session.getLatestMatchSnapshot();
+    expect(snap.autoAimTelemetry?.active).toBe(true);
+    expect(snap.autoAimTelemetry?.locked).toBe(true);
+    expect(snap.autoAimTelemetry?.lockedTargetId).toBe(103);
+    expect(snap.autoAimTelemetry?.targetArmorWorldPos).not.toBeNull();
+    expect(snap.autoAimTelemetry?.distanceM).toBeCloseTo(4.0, 0);
+
+    session.dispose();
+  });
+
+  it('enforces native IdealAutoAimer.WillBallisticShotHit forward 1 ms fire-control gating, real BallisticsEngine parity, and occlusion checks', () => {
+    const movingEnemy = makeEnemyRobot(103, vec3(7.5, -0.4, 0.35), vec3(0, 2.2, 0));
+    const muzzle = vec3(0.3, 0, 0.35);
+
+    const sol = computeAutoAimSolution({
+      shooterId: 3,
+      muzzlePosition: muzzle,
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      projectileSpeedMps: 24.0,
+      halfFovRad: 28 * DEG_TO_RAD,
+      targets: [movingEnemy],
+      mode: 'enemy',
+    });
+    expect(sol).not.toBeNull();
+
+    // 1. Exact solved forward direction passes 1 ms forward ballistic check AND hits in real BallisticsEngine
+    const solvedDir = directionFromYawPitch(sol!.yawRad, sol!.pitchRad);
+    const verified = willBallisticShotHit({
+      shooterId: 3,
+      muzzlePosition: muzzle,
+      muzzleForward: solvedDir,
+      projectileSpeedMps: 24.0,
+      targets: [movingEnemy],
+      preferredTargetId: 103,
+      mode: 'enemy',
+    });
+    expect(verified).not.toBeNull();
+    expect(verified!.targetId).toBe(103);
+    expect(verified!.armorId).toBe(sol!.armorId);
+    expect(Math.abs(verified!.localXM)).toBeLessThan(0.025);
+    expect(Math.abs(verified!.localYM)).toBeLessThan(0.025);
+
+    // Cross-check with real BallisticsEngine (zero fake-hit shortcuts!)
+    const ballistics = new BallisticsEngine();
+    ballistics.spawnProjectile(3, muzzle, solvedDir, 24.0, '17mm');
+    let elapsed = 0;
+    const realHits = [];
+    for (let i = 0; i < 60; i++) {
+      const dt = 0.01;
+      elapsed += dt;
+      const movedTarget: CombatTarget = {
+        ...movingEnemy,
+        position: vec3(
+          movingEnemy.position.x + movingEnemy.linearVelocity.x * elapsed,
+          movingEnemy.position.y + movingEnemy.linearVelocity.y * elapsed,
+          movingEnemy.position.z + movingEnemy.linearVelocity.z * elapsed,
+        ),
+      };
+      realHits.push(...ballistics.step(dt, [movedTarget], { halfWidthX: 20, halfDepthY: 20 }));
+    }
+    expect(realHits.length).toBe(1);
+    expect(realHits[0].targetId).toBe(103);
+    expect(realHits[0].armorId).toBe(verified!.armorId);
+
+    // 2. A 1.8-degree yaw error at 7.5m misses the 14cm-wide armor plate (~23.5cm lateral error > 7cm half-width):
+    //    must be REJECTED by willBallisticShotHit (even though it would have passed a naive 2.5 deg cone!)
+    const offDir = directionFromYawPitch(sol!.yawRad + 1.8 * DEG_TO_RAD, sol!.pitchRad);
+    const offHit = willBallisticShotHit({
+      shooterId: 3,
+      muzzlePosition: muzzle,
+      muzzleForward: offDir,
+      projectileSpeedMps: 24.0,
+      targets: [movingEnemy],
+      preferredTargetId: 103,
+      mode: 'enemy',
+    });
+    expect(offHit).toBeNull();
+
+    // 3. Another robot hull blocking the line of fire or LOS obstacle callback must deny fire
+    const blocker = makeEnemyRobot(104, vec3(3.5, 0.1, 0.35));
+    const blockedByLos = willBallisticShotHit({
+      shooterId: 3,
+      muzzlePosition: muzzle,
+      muzzleForward: solvedDir,
+      projectileSpeedMps: 24.0,
+      targets: [movingEnemy],
+      hasClearLineOfSight: () => false,
+    });
+    expect(blockedByLos).toBeNull();
+    const blockedByHull = willBallisticShotHit({
+      shooterId: 3,
+      muzzlePosition: muzzle,
+      muzzleForward: solvedDir,
+      projectileSpeedMps: 24.0,
+      targets: [movingEnemy, { ...blocker, isEnemy: false, team: 'red', targetId: 4 }],
+    });
+    expect(blockedByHull).toBeNull();
+
+    // 4. WebSimpleAutoAim holds fire while slewing from large offset, then permits fire once converged
+    const aim = new WebSimpleAutoAim();
+    let yaw = -0.35;
+    let pitch = -0.1;
+    let firstPermitted: boolean | null = null;
+    let finalPermitted = false;
+    for (let step = 0; step < 30; step++) {
+      const res = aim.update({
+        dtSec: 0.02,
+        active: true,
+        shooterId: 3,
+        projectileSpeedMps: 24.0,
+        currentYawRad: yaw,
+        currentPitchRad: pitch,
+        muzzlePosition: vec3(0.3 * Math.cos(yaw), 0.3 * Math.sin(yaw), 0.35),
+        cameraPosition: vec3(0.16, 0, 0.42),
+        cameraForward: vec3(1, 0, 0),
+        gimbalPivot: vec3(0, 0, 0.35),
+        barrelLengthM: 0.3,
+        minPitchRad: -34 * DEG_TO_RAD,
+        maxPitchRad: 34 * DEG_TO_RAD,
+        targets: [movingEnemy],
+      });
+      if (firstPermitted === null) firstPermitted = res.telemetry.firePermitted;
+      finalPermitted = res.telemetry.firePermitted;
+      yaw = res.nextYawRad;
+      pitch = res.nextPitchRad;
+    }
+    expect(firstPermitted).toBe(false);
+    expect(finalPermitted).toBe(true);
+  });
+
+  it('enforces Power Rune 10-ring (15mm) fire-control gate and preserves rune lock across 150ms blanking windows', () => {
+    const runeMotion = { angle: 0.2, direction: 1 as const, time: 0, amplitude: 0, frequency: 0 };
+    const litRune = buildPowerRuneTarget('red', runeMotion, 1 << 0, 2.5);
+    const shooterOrigin = vec3(3.5, -3.5, 2.25);
+    const camFwd = normalizeVec3(subVec3(litRune.position, shooterOrigin));
+
+    const runeSol = computeAutoAimSolution({
+      shooterId: 3,
+      muzzlePosition: shooterOrigin,
+      cameraPosition: shooterOrigin,
+      cameraForward: camFwd,
+      projectileSpeedMps: 24.0,
+      halfFovRad: 35 * DEG_TO_RAD,
+      targets: [litRune],
+      mode: 'enemy',
+    });
+    expect(runeSol).not.toBeNull();
+    expect(runeSol!.targetId).toBe(12);
+
+    // Exact aim hits inside 10-ring (<= 15mm) -> fire permitted
+    const exactDir = directionFromYawPitch(runeSol!.yawRad, runeSol!.pitchRad);
+    const exactHit = willBallisticShotHit({
+      shooterId: 3,
+      muzzlePosition: shooterOrigin,
+      muzzleForward: exactDir,
+      projectileSpeedMps: 24.0,
+      targets: [litRune],
+      mode: 'enemy',
+    });
+    expect(exactHit).not.toBeNull();
+    expect(Math.hypot(exactHit!.localXM, exactHit!.localYM)).toBeLessThanOrEqual(0.015);
+
+    // Slight yaw error placing shot ~40mm off bullseye (still on 310mm blade, outside 15mm 10-ring) -> DENIED!
+    const offTenRingDir = directionFromYawPitch(runeSol!.yawRad + 0.6 * DEG_TO_RAD, runeSol!.pitchRad);
+    expect(
+      willBallisticShotHit({
+        shooterId: 3,
+        muzzlePosition: shooterOrigin,
+        muzzleForward: offTenRingDir,
+        projectileSpeedMps: 24.0,
+        targets: [litRune],
+        mode: 'enemy',
+      }),
+    ).toBeNull();
+
+    // Deadline already expired before flight time -> DENIED!
+    const expiredRune = buildPowerRuneTarget('red', runeMotion, 1 << 0, 0.05);
+    expect(
+      willBallisticShotHit({
+        shooterId: 3,
+        muzzlePosition: shooterOrigin,
+        muzzleForward: exactDir,
+        projectileSpeedMps: 24.0,
+        targets: [expiredRune],
+        mode: 'enemy',
+      }),
+    ).toBeNull();
+
+    // WebSimpleAutoAim preserves lock on rune 12 during 150ms blanking (litMask = 0) instead of switching to enemy robot
+    const aim = new WebSimpleAutoAim();
+    const nearbyEnemy = makeEnemyRobot(103, vec3(0.2, -0.2, 2.2));
+    const lockRes = aim.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      projectileSpeedMps: 24.0,
+      currentYawRad: runeSol!.yawRad,
+      currentPitchRad: runeSol!.pitchRad,
+      muzzlePosition: shooterOrigin,
+      cameraPosition: shooterOrigin,
+      cameraForward: camFwd,
+      gimbalPivot: shooterOrigin,
+      barrelLengthM: 0,
+      minPitchRad: -0.6,
+      maxPitchRad: 1.2,
+      fovDeg: 70,
+      targets: [litRune],
+    });
+    expect(lockRes.telemetry.lockedTargetId).toBe(12);
+
+    const blankingRune = buildPowerRuneTarget('red', runeMotion, 0, 2.5);
+    const blankRes = aim.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      projectileSpeedMps: 24.0,
+      currentYawRad: runeSol!.yawRad,
+      currentPitchRad: runeSol!.pitchRad,
+      muzzlePosition: shooterOrigin,
+      cameraPosition: shooterOrigin,
+      cameraForward: camFwd,
+      gimbalPivot: shooterOrigin,
+      barrelLengthM: 0,
+      minPitchRad: -0.6,
+      maxPitchRad: 1.2,
+      fovDeg: 70,
+      targets: [blankingRune, nearbyEnemy],
+    });
+    expect(aim.currentLockedTargetId).toBe(12);
+    expect(blankRes.solution).toBeNull();
+    expect(blankRes.telemetry.firePermitted).toBe(false);
+  });
+});

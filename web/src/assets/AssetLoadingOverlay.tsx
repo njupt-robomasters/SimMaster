@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { formatBytes, formatSpeed } from './format';
 
@@ -175,20 +175,30 @@ export function AssetLoadingOverlay({
     );
   }
 
-  // Non-blocking Stage 2 mid-match resource switch progress card.
+  // Non-blocking Stage 2 mid-session arena/robot switch progress card.
+  const isAssembling3d =
+    !hasError && percent >= 95 && progress.speedBytesPerSec <= 0 && /装配|3D/i.test(progress.phaseLabel);
+  const showCachedOnlySummary =
+    progress.totalBytes <= 0 && progress.cachedFileCount > 0 && progress.cachedFileCount === progress.totalFileCount;
+
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`fixed bottom-5 right-5 z-40 w-80 sm-glass rounded-xl p-3.5 text-slate-100 shadow-[0_12px_36px_rgba(0,0,0,0.45)] border border-sky-400/25 ${className}`}
+      data-asset-switch-overlay
+      className={`fixed bottom-14 left-1/2 -translate-x-1/2 z-[60] w-[360px] max-w-[92vw] sm-glass rounded-xl p-3.5 text-slate-100 shadow-[0_14px_40px_rgba(0,0,0,0.58)] border border-sky-400/35 ${className}`}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-            <Download className={`w-3.5 h-3.5 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
+            {isAssembling3d ? (
+              <Loader2 className="w-3.5 h-3.5 shrink-0 text-sky-300 animate-spin" />
+            ) : (
+              <Download className={`w-3.5 h-3.5 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
+            )}
             <span className="truncate">{progress.phaseLabel}</span>
           </div>
-          <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+          <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5" title={progress.currentFile}>
             {progress.bundleId}
             {progress.currentFile ? ` · ${progress.currentFile}` : ''}
           </div>
@@ -209,7 +219,9 @@ export function AssetLoadingOverlay({
       <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-700/50">
         <div
           className={`h-full rounded-full transition-all duration-150 ${
-            hasError ? 'bg-red-500' : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+            hasError
+              ? 'bg-red-500'
+              : 'bg-gradient-to-r from-sky-500 via-cyan-300 to-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.5)]'
           }`}
           style={{ width: `${percent}%` }}
         />
@@ -217,9 +229,11 @@ export function AssetLoadingOverlay({
 
       <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-300">
         <span>
-          {transferredText} · {percent.toFixed(0)}%
+          {showCachedOnlySummary
+            ? `本地缓存就绪 · ${percent.toFixed(0)}%`
+            : `${transferredText} · ${percent.toFixed(0)}%`}
         </span>
-        <span className="text-sky-300">{speedText}</span>
+        <span className="text-sky-300">{isAssembling3d ? '3D 装配中' : speedText}</span>
       </div>
 
       <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-slate-400">

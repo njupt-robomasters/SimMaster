@@ -1,4 +1,5 @@
 export type SupportedLanguage = 'zh-CN' | 'en-US';
+export type LanguagePreference = 'auto' | SupportedLanguage;
 
 export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   // Core Arena / Venue / Robot fallbacks
@@ -43,6 +44,7 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.common.unavailable': '不可用',
   'web.common.reserved': '预留',
   'web.common.language': '语言',
+  'web.common.followSystem': '跟随系统',
   'web.common.restartRequired': '重启后生效',
   'web.common.loading': '加载中…',
 
@@ -407,6 +409,7 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.common.unavailable': 'Unavailable',
   'web.common.reserved': 'Reserved',
   'web.common.language': 'Language',
+  'web.common.followSystem': 'Follow System',
   'web.common.restartRequired': 'Restart required',
   'web.common.loading': 'Loading…',
 

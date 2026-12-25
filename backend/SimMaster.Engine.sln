@@ -6,13 +6,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Core", "SimMaster
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Physics", "SimMaster.Physics\SimMaster.Physics.csproj", "{11A2B3C4-0002-4000-8000-000000000002}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.GameSim", "SimMaster.GameSim\SimMaster.GameSim.csproj", "{11A2B3C4-0003-4000-8000-000000000003}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Referee", "SimMaster.Referee\SimMaster.Referee.csproj", "{11A2B3C4-0004-4000-8000-000000000004}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Mcu", "SimMaster.Mcu\SimMaster.Mcu.csproj", "{11A2B3C4-0005-4000-8000-000000000005}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Net", "SimMaster.Net\SimMaster.Net.csproj", "{11A2B3C4-0006-4000-8000-000000000006}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Sensors", "SimMaster.Sensors\SimMaster.Sensors.csproj", "{11A2B3C4-0007-4000-8000-000000000007}"
 EndProject
@@ -36,22 +30,10 @@ Global
 		{11A2B3C4-0002-4000-8000-000000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{11A2B3C4-0002-4000-8000-000000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{11A2B3C4-0002-4000-8000-000000000002}.Release|Any CPU.Build.0 = Release|Any CPU
-		{11A2B3C4-0003-4000-8000-000000000003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{11A2B3C4-0003-4000-8000-000000000003}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{11A2B3C4-0003-4000-8000-000000000003}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{11A2B3C4-0003-4000-8000-000000000003}.Release|Any CPU.Build.0 = Release|Any CPU
-		{11A2B3C4-0004-4000-8000-000000000004}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{11A2B3C4-0004-4000-8000-000000000004}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{11A2B3C4-0004-4000-8000-000000000004}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{11A2B3C4-0004-4000-8000-000000000004}.Release|Any CPU.Build.0 = Release|Any CPU
 		{11A2B3C4-0005-4000-8000-000000000005}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{11A2B3C4-0005-4000-8000-000000000005}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{11A2B3C4-0005-4000-8000-000000000005}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{11A2B3C4-0005-4000-8000-000000000005}.Release|Any CPU.Build.0 = Release|Any CPU
-		{11A2B3C4-0006-4000-8000-000000000006}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{11A2B3C4-0006-4000-8000-000000000006}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{11A2B3C4-0006-4000-8000-000000000006}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{11A2B3C4-0006-4000-8000-000000000006}.Release|Any CPU.Build.0 = Release|Any CPU
 		{11A2B3C4-0007-4000-8000-000000000007}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{11A2B3C4-0007-4000-8000-000000000007}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{11A2B3C4-0007-4000-8000-000000000007}.Release|Any CPU.ActiveCfg = Release|Any CPU

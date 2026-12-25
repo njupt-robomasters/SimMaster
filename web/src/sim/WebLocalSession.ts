@@ -6,6 +6,7 @@ import {
   type ControlLeaseState,
   type DirectControlInput,
   type EngineCapabilities,
+  type ExtendedDirectControlInput,
   type ISimulationSession,
   type MatchRobotSnapshot,
   type MatchSnapshot,
@@ -21,7 +22,7 @@ import {
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
 import { DEFAULT_ROBOT_PARAMETERS } from './types';
-import { clamp, DEG_TO_RAD, normalizeVec3, TWO_PI, vec3, wrapAngleRad } from './math3d';
+import { clamp, DEG_TO_RAD, normalizeVec3, TWO_PI, vec3 } from './math3d';
 import { RobotManifestRegistry } from './RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
@@ -38,19 +39,33 @@ import {
   buildBaseTarget,
   buildOutpostTarget,
   buildPowerRuneTarget,
-  computeAutoAimSolution,
   type ArmorHitEvent0x0206,
   type ArmorPlateDef,
   type AutoAimSolution,
   type CombatTarget,
 } from './combat/BallisticsEngine';
 import { LocalClockIsolator } from './physics/LocalClockIsolator';
+import { offlineLogger } from '@/logging';
+import { useAppStore } from '@/store';
 import {
   sampleArenaFloorZ,
   type RemoteRobotMotionTarget,
 } from './physics/KinematicFallbackWorld';
-import { PhysicsBridge } from './physics/PhysicsBridge';
-import { CameraStateMachine } from './CameraStateMachine';
+import { PhysicsBridge, type PhysicsErrorInfo } from './physics/PhysicsBridge';
+import {
+  CameraStateMachine,
+  DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG,
+  sortRobotIdsOfficial,
+  SpectatorCameraStateMachine,
+} from './CameraStateMachine';
+import {
+  createIdleAutoAimTelemetry,
+  WEB_AUTO_AIM_17MM_SPEED_MPS,
+  WEB_AUTO_AIM_42MM_SPEED_MPS,
+  WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M,
+  WebSimpleAutoAim,
+  type WebAutoAimTelemetry,
+} from './autoaim/WebSimpleAutoAim';
 
 /** Runtime-safe RobotLedState values matching `@/contracts/IRenderBackend` */
 const LED_STATE = {
@@ -65,9 +80,24 @@ const LED_STATE = {
   Penalty: 8 as RobotLedState,
 } as const;
 
+/** MatchSnapshot enriched with live Web Simple Auto-Aim lock telemetry (backward-compatible). */
+export type WebMatchSnapshot = MatchSnapshot & {
+  autoAimTelemetry?: WebAutoAimTelemetry;
+};
+
 export interface WebLocalSessionOptions {
   assetBaseUrl?: string;
   enableWasmWorker?: boolean;
+  /** Explicitly allow `KinematicFallbackWorld` stepping (headless unit tests only). */
+  allowKinematicFallback?: boolean;
+  /** Optional Worker factory override for deterministic unit testing. */
+  workerFactory?: () => Worker;
+  /** Optional fetch implementation override for deterministic unit testing. */
+  fetchImpl?: typeof fetch;
+  /** Optional callback invoked when MuJoCo WASM initialization or execution fails. */
+  onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  /** Report MuJoCo WASM errors to `useAppStore` (physicsError + error Toast) & `offlineLogger` (default: true when WASM enabled). */
+  reportPhysicsErrorsToStore?: boolean;
   autoRunLoop?: boolean;
   robotParameters?: Partial<RobotParameters>;
   renderQuality?: Partial<RenderQualityConfig>;
@@ -81,7 +111,7 @@ export interface StepFrameOptions {
   remoteMotion?: readonly RemoteRobotMotionTarget[];
 }
 
-const EMPTY_INPUT: DirectControlInput = {
+const EMPTY_INPUT: ExtendedDirectControlInput = {
   moveForward: 0,
   moveRight: 0,
   gimbalYawDeltaRad: 0,
@@ -89,21 +119,29 @@ const EMPTY_INPUT: DirectControlInput = {
   firePrimary: false,
   fireSecondary: false,
   spinTop: false,
+  spinDirection: 0,
   jump: false,
+  jumpJustPressed: false,
   crouchOrFold: false,
+  wantFold: false,
+  legStance: 'low',
   boostCap: false,
   cameraMode: 1,
   freeFlyUp: 0,
   freeFlyFast: false,
+  wheelDelta: 0,
 };
 
 const OUTPOST_ANGULAR_SPEED_RAD_S = 0.8 * Math.PI;
 
 /**
  * Browser-local complete simulation engine implementing `ISimulationSession`:
- * combines Web Worker `mujoco-js` + KinematicFallbackWorld (`PhysicsBridge`),
- * 1:1 2027 Official Referee (`RefereeEngine2027`), 1 ms Ballistics & AutoAim (`BallisticsEngine`),
- * Slow-Host Local-Only Clock Isolator (`LocalClockIsolator`), and 5-mode + Industrial Camera (`CameraStateMachine`).
+ * - Authoritative MuJoCo WASM (`PhysicsBridge`) with zero dual-stepping fighting
+ * - 1:1 2027 Official Referee (`RefereeEngine2027`)
+ * - 1 ms Ballistics (`BallisticsEngine`) & Web Simple Auto-Aim (`WebSimpleAutoAim`)
+ * - Slow-Host Local-Only Clock Isolator (`LocalClockIsolator`)
+ * - 1:1 Native Camera Modes 1–5 + `OrbitMenu` + `SpectatorCameraStateMachine`
+ * - Strict Driving Mode Gate (Modes 3/4/5 & Spectator NEVER drive/fire/rotate robot)
  */
 export class WebLocalSession implements ISimulationSession {
   readonly mode: SessionMode = 'web-local';
@@ -113,6 +151,8 @@ export class WebLocalSession implements ISimulationSession {
   private readonly ballistics: BallisticsEngine;
   private readonly clockIsolator: LocalClockIsolator;
   private readonly camera: CameraStateMachine;
+  private readonly spectatorCamera: SpectatorCameraStateMachine;
+  private readonly autoAimer: WebSimpleAutoAim;
   private readonly customPackages = new Map<string, LoadedRobotZipPackage>();
   private readonly rng: () => number;
 
@@ -120,22 +160,30 @@ export class WebLocalSession implements ISimulationSession {
   private arenaId: ArenaId = 'lab_flat';
   private venueId: VenueId = 'default_studio';
   private localRobotId = 3;
+  private observedRobotId = 3;
+  private isSpectator = false;
   private localProfileId = 'wheel_leg';
   private parameters: RobotParameters;
   private renderQuality: RenderQualityConfig;
 
-  private pendingInput: DirectControlInput = { ...EMPTY_INPUT };
+  private pendingInput: ExtendedDirectControlInput = { ...EMPTY_INPUT };
   private powerRuneKeyHeld = false;
+  private autoAimToggled = false;
   private fireCooldownSec = 0;
   private redOutpostAngleRad = 0;
   private blueOutpostAngleRad = 0;
   private redBaseOpening = 0;
   private blueBaseOpening = 0;
+  private propOverride: Partial<RenderPropState> = {};
   private lastAutoAim: AutoAimSolution | null = null;
+  private lastAutoAimTelemetry: WebAutoAimTelemetry = createIdleAutoAimTelemetry();
   private lastArmorHits: ArmorHitEvent0x0206[] = [];
+  private lastPhysicsError: PhysicsErrorInfo | null = null;
+  private readonly onPhysicsErrorCallback?: (error: PhysicsErrorInfo) => void;
+  private readonly reportPhysicsErrorsToStore: boolean;
 
   private latestRenderFrame: RenderFrameState;
-  private latestMatchSnapshot: MatchSnapshot;
+  private latestMatchSnapshot: WebMatchSnapshot;
   private rafHandle: number | null = null;
   private lastRafTimeMs = 0;
   private disposed = false;
@@ -145,19 +193,31 @@ export class WebLocalSession implements ISimulationSession {
   constructor(options: WebLocalSessionOptions = {}) {
     this.rng = options.rng ?? Math.random;
     this.registry = new RobotManifestRegistry(options.assetBaseUrl);
+    const enableWasmWorker = options.enableWasmWorker ?? true;
+    this.onPhysicsErrorCallback = options.onPhysicsError;
+    this.reportPhysicsErrorsToStore = options.reportPhysicsErrorsToStore ?? enableWasmWorker;
     this.physics = new PhysicsBridge({
       assetBaseUrl: options.assetBaseUrl,
-      enableWasmWorker: options.enableWasmWorker ?? true,
+      enableWasmWorker,
+      allowKinematicFallback: options.allowKinematicFallback,
+      workerFactory: options.workerFactory,
+      fetchImpl: options.fetchImpl,
+      onPhysicsError: (err) => this.handlePhysicsError(err),
     });
     this.ballistics = new BallisticsEngine();
     this.clockIsolator = new LocalClockIsolator();
     this.camera = new CameraStateMachine();
+    this.spectatorCamera = new SpectatorCameraStateMachine();
+    this.autoAimer = new WebSimpleAutoAim();
     this.referee = new RefereeEngine2027(this.arenaId, this.rng);
     this.parameters = { ...DEFAULT_ROBOT_PARAMETERS, ...options.robotParameters };
     this.renderQuality = { ...DEFAULT_RENDER_QUALITY, ...options.renderQuality };
     this.physics.setRobotParameters(this.parameters);
 
-    this.latestMatchSnapshot = this.referee.getSnapshot();
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
     this.latestRenderFrame = this.buildRenderFrame(0);
 
     if (options.autoRunLoop && typeof requestAnimationFrame === 'function') {
@@ -200,8 +260,164 @@ export class WebLocalSession implements ISimulationSession {
     return this.physics;
   }
 
+  getPhysicsError(): PhysicsErrorInfo | null {
+    return this.lastPhysicsError ?? this.physics.getPhysicsError();
+  }
+
+  private handlePhysicsError(error: PhysicsErrorInfo): void {
+    this.lastPhysicsError = error;
+    offlineLogger.error('PHYSICS', error.userMessage, {
+      code: error.code,
+      reason: error.reason,
+      arenaId: error.arenaId ?? this.arenaId,
+    });
+    if (this.reportPhysicsErrorsToStore) {
+      try {
+        const store = useAppStore.getState();
+        store.setPhysicsError(error.userMessage);
+        store.pushToast('error', error.userMessage, 10000);
+      } catch {
+        // Isolate store errors in non-UI headless tests
+      }
+    }
+    this.onPhysicsErrorCallback?.(error);
+  }
+
+  getCameraStateMachine(): CameraStateMachine {
+    return this.camera;
+  }
+
+  getSpectatorCameraStateMachine(): SpectatorCameraStateMachine {
+    return this.spectatorCamera;
+  }
+
   getLastAutoAimSolution(): AutoAimSolution | null {
     return this.lastAutoAim;
+  }
+
+  getAutoAimTelemetry(): WebAutoAimTelemetry {
+    return this.lastAutoAimTelemetry;
+  }
+
+  setAutoAimToggle(enabled: boolean): void {
+    this.autoAimToggled = enabled;
+    if (!enabled) {
+      this.autoAimer.release();
+      this.lastAutoAim = null;
+      this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    }
+  }
+
+  isAutoAimToggled(): boolean {
+    return this.autoAimToggled;
+  }
+
+  isSpectatorMode(): boolean {
+    return this.isSpectator;
+  }
+
+  getObservedRobotId(): number {
+    return this.observedRobotId;
+  }
+
+  setSpectatorMode(spectator: boolean): void {
+    this.isSpectator = spectator;
+    if (spectator) {
+      this.autoAimer.release();
+      this.camera.setMode(3); // Default to Broadcast for Spectator
+      this.pendingInput.cameraMode = 3;
+      this.observedRobotId = 0;
+    } else if (this.localRobotId > 0) {
+      this.observedRobotId = this.localRobotId;
+      this.camera.setMode(1); // Default to FPV when controlling a robot
+      this.pendingInput.cameraMode = 1;
+    }
+  }
+
+  setCameraMode(mode: CameraMode): void {
+    this.camera.setMode(mode);
+    this.pendingInput.cameraMode = mode;
+    if (!this.isSpectator && mode !== 1 && mode !== 2) {
+      this.autoAimer.release();
+    } else if (this.isSpectator && (mode === 1 || mode === 2) && this.observedRobotId > 0) {
+      this.spectatorCamera.recordAttachment(false, this.observedRobotId, mode);
+    }
+  }
+
+  setObservedRobotId(robotId: number): void {
+    this.observedRobotId = robotId;
+    if (this.isSpectator && robotId > 0 && (this.camera.currentMode === 1 || this.camera.currentMode === 2)) {
+      this.spectatorCamera.recordAttachment(false, robotId, this.camera.currentMode);
+    }
+  }
+
+  applyPropOverride(patch: Partial<RenderPropState>): void {
+    this.propOverride = { ...this.propOverride, ...patch };
+    if (typeof patch.redBaseOpening === 'number') this.redBaseOpening = patch.redBaseOpening;
+    if (typeof patch.blueBaseOpening === 'number') this.blueBaseOpening = patch.blueBaseOpening;
+    if (typeof patch.redOutpostAngleRad === 'number') this.redOutpostAngleRad = patch.redOutpostAngleRad;
+    if (typeof patch.blueOutpostAngleRad === 'number') this.blueOutpostAngleRad = patch.blueOutpostAngleRad;
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
+  clearPropOverrides(): void {
+    this.propOverride = {};
+  }
+
+  applyRefereeCommand(action: string, targetId?: number, value?: number): void {
+    const resolvedTarget = targetId ?? (this.localRobotId > 0 ? this.localRobotId : 3);
+    if (action === 'pause-toggle') {
+      if (this.latestMatchSnapshot.stage === MATCH_STAGE.Paused) {
+        this.referee.resume();
+      } else {
+        this.referee.pause();
+      }
+    } else if (action === 'trigger-rune-small') {
+      this.referee.selectPracticeRune(resolvedTarget, false);
+      this.referee.triggerPowerRune(resolvedTarget);
+    } else if (action === 'trigger-rune-large') {
+      this.referee.selectPracticeRune(resolvedTarget, true);
+      this.referee.triggerPowerRune(resolvedTarget);
+    } else {
+      this.referee.executeRefereeCommand(action, resolvedTarget, value);
+    }
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
+  }
+
+  selectPracticeRune(large: boolean): void {
+    const id = this.localRobotId > 0 ? this.localRobotId : 3;
+    this.referee.selectPracticeRune(id, large);
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
+  }
+
+  setOrbitMenuActive(active: boolean, resetTime = false): void {
+    this.camera.setOrbitMenuActive(active, resetTime);
+  }
+
+  /** Handles `Tab` key for Spectator camera cycling (no-op for logged-in players). */
+  cycleSpectatorTarget(): boolean {
+    const aliveOnline = sortRobotIdsOfficial(
+      this.latestMatchSnapshot.robots
+        .filter((r) => r.isAlive && r.isOnline)
+        .map((r) => r.robotId),
+    );
+    const res = this.spectatorCamera.handleTabPressed(
+      !this.isSpectator,
+      this.camera.currentMode,
+      this.observedRobotId,
+      aliveOnline,
+    );
+    if (!res.handled) return false;
+    this.observedRobotId = res.targetRobotId;
+    this.camera.setMode(res.targetMode);
+    this.pendingInput.cameraMode = res.targetMode;
+    return true;
   }
 
   getLastArmorHits(): readonly ArmorHitEvent0x0206[] {
@@ -234,31 +450,60 @@ export class WebLocalSession implements ISimulationSession {
     profileId: string,
     robotId: number,
   ): Promise<void> {
+    const wasPlayer = !this.isSpectator && this.localRobotId > 0;
     this.arenaId = arenaId;
     this.venueId = venueId;
-    this.localRobotId = robotId;
+    this.isSpectator = robotId <= 0;
+    this.localRobotId = robotId > 0 ? robotId : 0;
     this.localProfileId = profileId;
 
     const localManifest = await this.registry.resolve(profileId);
     this.referee = new RefereeEngine2027(arenaId, this.rng);
-    this.referee.setRobotProfile(robotId, localManifest.profileId);
+    if (this.localRobotId > 0) {
+      this.referee.setRobotProfile(this.localRobotId, localManifest.profileId);
+    }
 
     this.ballistics.clear();
     this.clockIsolator.reset();
-    this.camera.configureArena(arenaId, this.pendingInput.cameraMode);
+    this.autoAimer.release();
+
+    const roster = getRosterForArena(arenaId);
+    const aliveOnlineIds = sortRobotIdsOfficial(roster.map((r) => r.robotId));
+    const switchRes = this.spectatorCamera.resolveAfterArenaSwitch(
+      wasPlayer,
+      this.localRobotId,
+      this.isSpectator ? 3 : 1,
+      this.observedRobotId,
+      aliveOnlineIds,
+    );
+    this.observedRobotId = this.isSpectator ? switchRes.targetObservedRobotId : this.localRobotId;
+    const initialMode: CameraMode = this.isSpectator ? switchRes.targetMode : 1; // 1=FPV for player, 3=Broadcast for spectator
+    this.camera.setOrbitMenuActive(false);
+    this.camera.configureArena(arenaId, initialMode);
+    this.pendingInput = { ...EMPTY_INPUT, cameraMode: initialMode };
+
     this.fireCooldownSec = 0;
     this.redOutpostAngleRad = 0;
     this.blueOutpostAngleRad = 0;
     this.redBaseOpening = 0;
     this.blueBaseOpening = 0;
+    this.propOverride = {};
     this.lastAutoAim = null;
+    this.lastAutoAimTelemetry = createIdleAutoAimTelemetry();
     this.lastArmorHits = [];
+    this.lastPhysicsError = null;
+    if (this.reportPhysicsErrorsToStore) {
+      try {
+        useAppStore.getState().setPhysicsError(null);
+      } catch {
+        // ignore store access error in headless tests
+      }
+    }
 
-    const roster = getRosterForArena(arenaId);
+    const primaryPhysicsId = this.localRobotId > 0 ? this.localRobotId : (roster[0]?.robotId ?? 3);
     const additionalRobots: Array<{ robotId: number; manifest: RobotManifest }> = [];
     for (const entry of roster) {
-      if (entry.robotId === robotId) continue;
-      // Spawn default opposing/ally robots for live practice & combat
+      if (entry.robotId === primaryPhysicsId) continue;
       const snap = this.referee.getRobotInternal(entry.robotId);
       const pid = snap?.profileId ?? localManifest.profileId;
       const m = this.registry.getSync(pid);
@@ -268,7 +513,7 @@ export class WebLocalSession implements ISimulationSession {
     const customPkg = this.customPackages.get(localManifest.profileId);
     await this.physics.loadArena(
       arenaId,
-      robotId,
+      primaryPhysicsId,
       localManifest,
       additionalRobots,
       customPkg
@@ -277,19 +522,35 @@ export class WebLocalSession implements ISimulationSession {
     );
 
     this.referee.updateField(this.physics.getRobotPositionsMap());
-    this.latestMatchSnapshot = this.referee.getSnapshot();
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
   }
 
   pushInput(input: DirectControlInput): void {
+    const ext = input as ExtendedDirectControlInput;
+    const prevPan = this.pendingInput.topDownPanDeltaPx;
+    const nextPan = ext.topDownPanDeltaPx
+      ? {
+          x: (prevPan?.x ?? 0) + ext.topDownPanDeltaPx.x,
+          y: (prevPan?.y ?? 0) + ext.topDownPanDeltaPx.y,
+        }
+      : prevPan;
+
     this.pendingInput = {
-      ...input,
+      ...ext,
       gimbalYawDeltaRad: this.pendingInput.gimbalYawDeltaRad + input.gimbalYawDeltaRad,
       gimbalPitchDeltaRad: this.pendingInput.gimbalPitchDeltaRad + input.gimbalPitchDeltaRad,
+      wheelDelta: (this.pendingInput.wheelDelta ?? 0) + (ext.wheelDelta ?? 0),
+      jumpJustPressed: Boolean(this.pendingInput.jumpJustPressed || ext.jumpJustPressed),
+      topDownPanDeltaPx: nextPan,
     };
   }
 
   sendPlayerAction(action: PlayerActionKind, amount?: number): void {
+    if (this.isSpectator || this.localRobotId <= 0) return;
     switch (action) {
       case 'buy-ammo':
         this.referee.buyAmmo(this.localRobotId, { amount: amount ?? 10 });
@@ -324,33 +585,61 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.toggleWeaponPriority(this.localRobotId);
         break;
     }
-    this.latestMatchSnapshot = this.referee.getSnapshot();
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
   }
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): void {
     this.referee.executeRefereeCommand(action, targetId, value);
-    this.latestMatchSnapshot = this.referee.getSnapshot();
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
   }
 
   /**
    * Advances simulation by `realDtSec`.
    * - Authoritative `worldDtSec` ALWAYS equals `realDtSec` (`1.0x`) for referee, projectiles, props, remote robots.
    * - Local robot physics step uses isolated `localRobotDtSec` (`<= worldDtSec`), isolating slow-host stutter locally.
+   * - Driving Mode Gate: Camera Modes 3 (Broadcast), 4 (TopDown), 5 (FreeFly), and Spectator mode
+   *   COMPLETELY BLOCK robot driving, firing, and gimbal turning — WASD/Shift/Ctrl/Mouse move ONLY the camera.
    */
   stepFrame(realDtSec: number, options?: StepFrameOptions): void {
     if (this.disposed || realDtSec <= 0 || !Number.isFinite(realDtSec)) return;
 
-    const input: DirectControlInput = { ...this.pendingInput };
+    const rawInput: ExtendedDirectControlInput = { ...this.pendingInput };
     this.pendingInput.gimbalYawDeltaRad = 0;
     this.pendingInput.gimbalPitchDeltaRad = 0;
+    this.pendingInput.wheelDelta = 0;
+    this.pendingInput.jumpJustPressed = false;
+    this.pendingInput.topDownPanDeltaPx = undefined;
 
     // 1. Authoritative world clock vs slow-host isolated local robot dt
     const tick = this.clockIsolator.tick(realDtSec, options?.measuredStepMs);
     const { worldDtSec, localRobotDtSec } = tick;
 
-    // 2. Sync referee power limit & cut timer into physics before stepping
+    // 2. Driving Mode Gate: ONLY Modes 1 (FPV) & 2 (TPV) while logged in as a player may drive/fire!
+    const canDriveRobot =
+      !this.isSpectator &&
+      this.localRobotId > 0 &&
+      (rawInput.cameraMode === 1 || rawInput.cameraMode === 2);
+
+    const physicsInput: ExtendedDirectControlInput = canDriveRobot
+      ? rawInput
+      : {
+          ...EMPTY_INPUT,
+          cameraMode: rawInput.cameraMode,
+          wantFold: rawInput.wantFold,
+          crouchOrFold: Boolean(rawInput.wantFold),
+          legStance: rawInput.legStance ?? 'low',
+        };
+
+    // 3. Sync referee power limit, cut timer & live arena prop states into physics before stepping
     const preSnap = this.referee.getSnapshot();
-    const localRef = preSnap.robots.find((r) => r.robotId === this.localRobotId);
+    const localRef =
+      this.localRobotId > 0 ? preSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
     if (localRef) {
       this.physics.setChassisPowerLimit(
         this.localRobotId,
@@ -358,18 +647,20 @@ export class WebLocalSession implements ISimulationSession {
         localRef.chassisCutSeconds,
       );
     }
+    this.physics.setPropsState(this.buildPropState(preSnap));
 
     const stage = this.referee.currentStage;
     const enforcePower =
       this.arenaId !== 'lab_flat' &&
       (stage === MATCH_STAGE.Preparation || stage === MATCH_STAGE.InProgress);
 
-    // 3. Step PhysicsBridge (local robot at localRobotDtSec, remote robots at worldDtSec!)
+    // 4. Step PhysicsBridge (local robot at localRobotDtSec, remote robots at worldDtSec!)
+    const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : (preSnap.robots[0]?.robotId ?? 3);
     const physOut = this.physics.step(
-      this.localRobotId,
+      activePhysicsId,
       localRobotDtSec,
       worldDtSec,
-      input,
+      physicsInput,
       enforcePower,
       enforcePower,
       options?.remoteMotion,
@@ -379,80 +670,132 @@ export class WebLocalSession implements ISimulationSession {
       this.clockIsolator.recordStepDuration(physOut.measuredStepMs, worldDtSec);
     }
 
-    const localState = this.physics.getRobotState(this.localRobotId);
-    if (localState) {
+    const localState = this.localRobotId > 0 ? this.physics.getRobotState(this.localRobotId) : null;
+    if (localState && this.localRobotId > 0) {
       this.referee.setRobotChassisTelemetry(
         this.localRobotId,
         localState.chassisPowerWatts,
         localState.superCapEnergyRatio,
       );
     }
-    if (physOut.localOverpowerTripped) {
+    if (physOut.localOverpowerTripped && this.localRobotId > 0) {
       this.referee.applyChassisOverpower(this.localRobotId);
     }
 
-    // 4. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
+    // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
     this.referee.updateField(this.physics.getRobotPositionsMap());
-    this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec);
+    if (this.localRobotId > 0) {
+      this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec);
+    }
     this.referee.advance(worldDtSec);
 
-    // 5. Update 7V7 rotating outpost & base petals at 1.0x `worldDtSec`
+    // 6. Update 7V7 rotating outpost & base petals at 1.0x `worldDtSec`
     if (this.arenaId === 'rmuc2027_7v7') {
       if (!this.referee.isOutpostRotationStopped('red')) {
-        this.redOutpostAngleRad = (this.redOutpostAngleRad + OUTPOST_ANGULAR_SPEED_RAD_S * worldDtSec) % TWO_PI;
+        this.redOutpostAngleRad =
+          (this.redOutpostAngleRad + OUTPOST_ANGULAR_SPEED_RAD_S * worldDtSec) % TWO_PI;
       }
       if (!this.referee.isOutpostRotationStopped('blue')) {
-        this.blueOutpostAngleRad = (this.blueOutpostAngleRad + OUTPOST_ANGULAR_SPEED_RAD_S * worldDtSec) % TWO_PI;
+        this.blueOutpostAngleRad =
+          (this.blueOutpostAngleRad + OUTPOST_ANGULAR_SPEED_RAD_S * worldDtSec) % TWO_PI;
       }
       const redTargetOpen = (this.referee.openBaseBitmask & 1) !== 0 ? 1 : 0;
       const blueTargetOpen = (this.referee.openBaseBitmask & 2) !== 0 ? 1 : 0;
       this.redBaseOpening += clamp(redTargetOpen - this.redBaseOpening, -worldDtSec * 0.5, worldDtSec * 0.5);
-      this.blueBaseOpening += clamp(blueTargetOpen - this.blueBaseOpening, -worldDtSec * 0.5, worldDtSec * 0.5);
+      this.blueBaseOpening += clamp(
+        blueTargetOpen - this.blueBaseOpening,
+        -worldDtSec * 0.5,
+        worldDtSec * 0.5,
+      );
     }
 
     const matchSnap = this.referee.getSnapshot();
     const targets = this.buildCombatTargets(matchSnap);
+
+    // 7. Determine viewed robot (local player or spectator observed target) & compute mounts
+    const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
+    const viewedState = viewedRobotId > 0 ? this.physics.getRobotState(viewedRobotId) : null;
+    const viewedManifest = viewedState ? this.registry.getSync(viewedState.profileId) : null;
     const localManifest = this.registry.getSync(this.localProfileId);
+    const pitchPivotOverride =
+      viewedRobotId === activePhysicsId ? this.physics.getLatestPitchPivotWorld() : undefined;
 
-    // 6. Camera & Mount computation (modes 1-5 + industrial camera from robot.json)
-    const camOut = this.camera.update(worldDtSec, input, localState, localManifest);
+    let camOut = this.camera.update(worldDtSec, rawInput, viewedState, viewedManifest, {
+      isSpectator: this.isSpectator,
+      pitchPivotWorldOverride: pitchPivotOverride,
+    });
 
-    // 7. Auto-Aim tracking (right-click / fireSecondary) & Primary Launcher Firing
-    this.lastAutoAim = null;
-    if (input.fireSecondary && localState && camOut.mounts) {
-      const solution = computeAutoAimSolution({
+    // 8. Web Simple Auto-Aim (RMB hold or Auto-Aim toggle) & Primary Launcher Firing — Driving Modes ONLY!
+    const autoAimActive =
+      canDriveRobot &&
+      Boolean(localState && camOut.mounts) &&
+      (rawInput.fireSecondary || this.autoAimToggled);
+
+    if (autoAimActive && localState && camOut.mounts) {
+      const isHeavy = this.localRobotId % 100 === 1;
+      const aimSpeedMps = this.resolveMuzzleSpeedMps(isHeavy);
+      const aimCam = camOut.mounts.industrialCamera ?? camOut.mounts.fpvCamera;
+      const aimFovDeg =
+        camOut.mounts.industrialCamera?.fovDeg ??
+        DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG;
+
+      const aimRes = this.autoAimer.update({
+        dtSec: localRobotDtSec,
+        active: true,
         shooterId: this.localRobotId,
+        isHeavy42mm: isHeavy,
+        projectileSpeedMps: aimSpeedMps,
+        currentYawRad: localState.gimbalWorldYawRad,
+        currentPitchRad: localState.gimbalPitchRad,
         muzzlePosition: camOut.mounts.muzzlePosition,
-        cameraForward: camOut.mounts.muzzleForward,
+        cameraPosition: aimCam.position,
+        cameraForward: normalizeVec3({
+          x: aimCam.target.x - aimCam.position.x,
+          y: aimCam.target.y - aimCam.position.y,
+          z: aimCam.target.z - aimCam.position.z,
+        }),
+        cameraUp: aimCam.up,
         gimbalPivot: camOut.mounts.gimbalPivot,
         barrelLengthM: camOut.mounts.barrelLengthM,
-        projectileSpeedMps: this.parameters.projectileMuzzleSpeedMps,
-        halfFovRad: (this.parameters.autoAimFovDeg * DEG_TO_RAD) * 0.5,
         minPitchRad: (localManifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD,
         maxPitchRad: (localManifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD,
-        targets,
+        fovDeg: aimFovDeg,
+        maxRangeM: WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M,
         mode: this.parameters.autoAimMode,
+        targets,
       });
-      this.lastAutoAim = solution;
-      if (solution) {
-        const maxTrackRate = 18.0 * localRobotDtSec;
-        const nextYaw = wrapAngleRad(
-          localState.gimbalWorldYawRad +
-            clamp(wrapAngleRad(solution.yawRad - localState.gimbalWorldYawRad), -maxTrackRate, maxTrackRate),
-        );
-        const nextPitch =
-          localState.gimbalPitchRad +
-          clamp(solution.pitchRad - localState.gimbalPitchRad, -maxTrackRate, maxTrackRate);
-        this.physics.setGimbalAngles(this.localRobotId, nextYaw, nextPitch);
+
+      this.lastAutoAim = aimRes.solution;
+      this.lastAutoAimTelemetry = aimRes.telemetry;
+
+      if (aimRes.solution) {
+        this.physics.setGimbalAngles(this.localRobotId, aimRes.nextYawRad, aimRes.nextPitchRad);
+        const updatedLocal = this.physics.getRobotState(this.localRobotId);
+        if (updatedLocal) {
+          camOut = this.camera.update(0, rawInput, updatedLocal, localManifest, {
+            isSpectator: false,
+            pitchPivotWorldOverride: pitchPivotOverride,
+          });
+        }
       }
+    } else {
+      this.autoAimer.release();
+      this.lastAutoAim = null;
+      this.lastAutoAimTelemetry = this.autoAimer.telemetry;
     }
 
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
-    if (input.firePrimary && localState && camOut.mounts && this.fireCooldownSec <= 1e-8) {
-      const autoAimAllows = !input.fireSecondary || (this.lastAutoAim?.firePermitted ?? false);
+    if (
+      canDriveRobot &&
+      rawInput.firePrimary &&
+      localState &&
+      camOut.mounts &&
+      this.fireCooldownSec <= 1e-8
+    ) {
+      const autoAimAllows = !autoAimActive || (this.lastAutoAim?.firePermitted ?? true);
       if (autoAimAllows) {
         const isHeavy = this.localRobotId % 100 === 1;
-        const speed = this.parameters.projectileMuzzleSpeedMps;
+        const speed = this.resolveMuzzleSpeedMps(isHeavy);
         const perm = this.referee.tryFire(this.localRobotId, speed, {
           heavy: isHeavy,
           protectHeat: this.parameters.directControlHeatProtectionEnabled,
@@ -473,11 +816,11 @@ export class WebLocalSession implements ISimulationSession {
       }
     }
 
-    // 8. Step 1 ms Ballistics at 1.0x `worldDtSec` and apply 2027 0x0206 hits to Referee
+    // 9. Step 1 ms Ballistics at 1.0x `worldDtSec` and apply 2027 0x0206 hits to Referee
     const dims = getArenaDimensions(this.arenaId);
     const armorHits = this.ballistics.step(worldDtSec, targets, {
-      halfWidthX: dims.widthX * 0.5,
-      halfDepthY: dims.depthY * 0.5,
+      halfWidthX: this.arenaId === 'lab_flat' ? 200 : dims.widthX * 0.5,
+      halfDepthY: this.arenaId === 'lab_flat' ? 200 : dims.depthY * 0.5,
       floorZAt: (x, y) => sampleArenaFloorZ(this.arenaId, x, y),
     });
     this.lastArmorHits = armorHits;
@@ -504,8 +847,11 @@ export class WebLocalSession implements ISimulationSession {
       }
     }
 
-    // 9. Publish updated snapshots
-    this.latestMatchSnapshot = this.referee.getSnapshot();
+    // 10. Publish updated snapshots (with live autoAimTelemetry)
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
     this.latestRenderFrame = this.buildRenderFrame(
       Math.round(tick.worldClockSec * 1000),
       camOut.mainCamera,
@@ -517,7 +863,7 @@ export class WebLocalSession implements ISimulationSession {
     return this.latestRenderFrame;
   }
 
-  getLatestMatchSnapshot(): MatchSnapshot {
+  getLatestMatchSnapshot(): WebMatchSnapshot {
     return this.latestMatchSnapshot;
   }
 
@@ -537,6 +883,15 @@ export class WebLocalSession implements ISimulationSession {
       pkg.dispose();
     }
     this.customPackages.clear();
+  }
+
+  private resolveMuzzleSpeedMps(isHeavy42mm: boolean): number {
+    if (isHeavy42mm) {
+      return Math.min(this.parameters.projectileMuzzleSpeedMps, WEB_AUTO_AIM_42MM_SPEED_MPS);
+    }
+    return this.parameters.projectileMuzzleSpeedMps > 0
+      ? this.parameters.projectileMuzzleSpeedMps
+      : WEB_AUTO_AIM_17MM_SPEED_MPS;
   }
 
   private startAnimationLoop(): void {
@@ -617,6 +972,36 @@ export class WebLocalSession implements ISimulationSession {
     return targets;
   }
 
+  private buildPropState(matchSnap: MatchSnapshot): RenderPropState {
+    const [redRune, blueRune] = this.referee.getRuneSides();
+    const activeRuneTeam: 'none' | 'red' | 'blue' =
+      redRune.stage !== RuneStage.Idle
+        ? 'red'
+        : blueRune.stage !== RuneStage.Idle
+          ? 'blue'
+          : 'none';
+
+    return {
+      redBaseOpening: this.redBaseOpening,
+      blueBaseOpening: this.blueBaseOpening,
+      redBaseHp: matchSnap.redBaseHp,
+      blueBaseHp: matchSnap.blueBaseHp,
+      redOutpostAngleRad: this.redOutpostAngleRad,
+      blueOutpostAngleRad: this.blueOutpostAngleRad,
+      redOutpostHp: matchSnap.redOutpostHp,
+      blueOutpostHp: matchSnap.blueOutpostHp,
+      redOutpostOwner: this.referee.getOutpostOwner('red'),
+      blueOutpostOwner: this.referee.getOutpostOwner('blue'),
+      powerRuneAngleRad: matchSnap.rune.angleRad,
+      powerRuneLitMask: activeRuneTeam === 'blue' ? blueRune.lit : redRune.lit,
+      powerRuneLockedMask: activeRuneTeam === 'blue' ? blueRune.locked : redRune.locked,
+      powerRuneTeam: activeRuneTeam,
+      stationDoorOpenRed: 0,
+      stationDoorOpenBlue: 0,
+      ...this.propOverride,
+    };
+  }
+
   private buildRenderFrame(
     timestampMs: number,
     mainCamera?: RenderFrameState['mainCamera'],
@@ -650,55 +1035,25 @@ export class WebLocalSession implements ISimulationSession {
         hpRatio: clamp(hp / maxHp, 0, 1),
         respawnProgress,
         ledState: resolveRobotLedState(rSnap),
-        isLocalPlayer: phys.robotId === this.localRobotId,
+        isLocalPlayer: !this.isSpectator && phys.robotId === this.localRobotId,
         isAlive,
       };
     });
 
-    const [redRune, blueRune] = this.referee.getRuneSides();
-    const activeRuneTeam: 'none' | 'red' | 'blue' =
-      redRune.stage !== RuneStage.Idle
-        ? 'red'
-        : blueRune.stage !== RuneStage.Idle
-          ? 'blue'
-          : 'none';
+    const props = this.buildPropState(matchSnap);
+    const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
+    const viewedState = viewedRobotId > 0 ? this.physics.getRobotState(viewedRobotId) : null;
+    const viewedManifest = viewedState ? this.registry.getSync(viewedState.profileId) : null;
 
-    const props: RenderPropState = {
-      redBaseOpening: this.redBaseOpening,
-      blueBaseOpening: this.blueBaseOpening,
-      redBaseHp: matchSnap.redBaseHp,
-      blueBaseHp: matchSnap.blueBaseHp,
-      redOutpostAngleRad: this.redOutpostAngleRad,
-      blueOutpostAngleRad: this.blueOutpostAngleRad,
-      redOutpostHp: matchSnap.redOutpostHp,
-      blueOutpostHp: matchSnap.blueOutpostHp,
-      redOutpostOwner: this.referee.getOutpostOwner('red'),
-      blueOutpostOwner: this.referee.getOutpostOwner('blue'),
-      powerRuneAngleRad: matchSnap.rune.angleRad,
-      powerRuneLitMask: activeRuneTeam === 'blue' ? blueRune.lit : redRune.lit,
-      powerRuneLockedMask: activeRuneTeam === 'blue' ? blueRune.locked : redRune.locked,
-      powerRuneTeam: activeRuneTeam,
-      stationDoorOpenRed: 0,
-      stationDoorOpenBlue: 0,
-    };
-
-    const resolvedCamera =
-      mainCamera ??
-      this.camera.update(
-        0,
-        this.pendingInput,
-        this.physics.getRobotState(this.localRobotId),
-        this.registry.getSync(this.localProfileId),
-      ).mainCamera;
-
-    const resolvedIndustrial =
-      industrialCamera ??
-      this.camera.update(
-        0,
-        this.pendingInput,
-        this.physics.getRobotState(this.localRobotId),
-        this.registry.getSync(this.localProfileId),
-      ).industrialCamera;
+    let resolvedCamera = mainCamera;
+    let resolvedIndustrial = industrialCamera;
+    if (!resolvedCamera) {
+      const fallbackCam = this.camera.update(0, this.pendingInput, viewedState, viewedManifest, {
+        isSpectator: this.isSpectator,
+      });
+      resolvedCamera = fallbackCam.mainCamera;
+      resolvedIndustrial = resolvedIndustrial ?? fallbackCam.industrialCamera;
+    }
 
     return {
       timestampMs,

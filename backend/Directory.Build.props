@@ -1,11 +1,19 @@
 <Project>
-  <!-- Centralize all .NET build outputs under repo-root build/<platform>/intermediate/dotnet so src/ and tests/ remain 100% free of bin/ and obj/. -->
-  <!-- Isolate windows / linux / macos trees so shared Windows + WSL2 workspaces never collide. -->
+  <!-- Centralize .NET build outputs under backend/.artifacts/<rid>/ so project dirs remain free of bin/ and obj/,
+       and Windows / WSL2 Linux / macOS / cross-RID builds never collide on shared workspaces. -->
   <PropertyGroup>
     <UseArtifactsOutput>true</UseArtifactsOutput>
-    <ArtifactsPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(MSBuildThisFileDirectory)build/windows/intermediate/dotnet</ArtifactsPath>
-    <ArtifactsPath Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(MSBuildThisFileDirectory)build/linux/intermediate/dotnet</ArtifactsPath>
-    <ArtifactsPath Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(MSBuildThisFileDirectory)build/macos/intermediate/dotnet</ArtifactsPath>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**;build/**</DefaultItemExcludes>
+    <_HostArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)</_HostArch>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(_HostArch)' == 'Arm64'">win-arm64</_DefaultHostRid>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(_DefaultHostRid)' == ''">win-x64</_DefaultHostRid>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('Linux')) and '$(_HostArch)' == 'Arm64'">linux-arm64</_DefaultHostRid>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('Linux')) and '$(_DefaultHostRid)' == ''">linux-x64</_DefaultHostRid>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(_HostArch)' == 'X64'">osx-x64</_DefaultHostRid>
+    <_DefaultHostRid Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(_DefaultHostRid)' == ''">osx-arm64</_DefaultHostRid>
+    <_DefaultHostRid Condition="'$(_DefaultHostRid)' == ''">portable</_DefaultHostRid>
+    <RuntimeIdentifierOrHost Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</RuntimeIdentifierOrHost>
+    <RuntimeIdentifierOrHost Condition="'$(RuntimeIdentifierOrHost)' == ''">$(_DefaultHostRid)</RuntimeIdentifierOrHost>
+    <ArtifactsPath>$(MSBuildThisFileDirectory).artifacts/$(RuntimeIdentifierOrHost)</ArtifactsPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**;build/**;.artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

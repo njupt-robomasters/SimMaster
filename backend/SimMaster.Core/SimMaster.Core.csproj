@@ -12,7 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../assets/robots/wheel_leg/robot.json" LogicalName="SimMaster.defaultRobot.json" />
-    <EmbeddedResource Include="render_settings.json" LogicalName="SimMaster.render_settings.json" />
     <EmbeddedResource Include="../../assets/i18n/*.json" LogicalName="SimMaster.i18n.%(Filename).json" WithCulture="false" />
   </ItemGroup>
   <Target Name="GenerateDisplayVersion" BeforeTargets="CoreCompile">

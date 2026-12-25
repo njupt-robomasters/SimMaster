@@ -1,351 +1,91 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Gamepad2, GripHorizontal, RotateCcw, X } from 'lucide-react';
-import { useI18n } from '@/i18n';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { GripHorizontal, RotateCcw, X } from 'lucide-react';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
-import { ChamferPanel, TacticalButton } from '@/ui/common';
+import { SM_THEME } from '@/ui/arena';
 
-const VT13_KEYS = ['W', 'S', 'A', 'D', 'Q', 'E', 'Shift', 'Ctrl', 'R', 'F', 'G', 'B', 'Z', 'X', 'C', 'V'] as const;
+const SVG_WIDTH = 432;
+const SVG_HEIGHT = 288;
+const STICK_LEFT_CENTER = { x: 120, y: 100, r: 39 };
+const STICK_RIGHT_CENTER = { x: 312, y: 100, r: 39 };
+const WHEEL_CENTER_X = 92;
+const WHEEL_HALF_SPAN = 40;
+const MODE_X: Record<'C' | 'N' | 'S', number> = { C: 184, N: 216, S: 248 };
 
-const CODE_TO_VT13: Record<string, string> = {
-  KeyW: 'W',
-  KeyS: 'S',
-  KeyA: 'A',
-  KeyD: 'D',
-  KeyQ: 'Q',
-  KeyE: 'E',
-  ShiftLeft: 'Shift',
-  ShiftRight: 'Shift',
-  ControlLeft: 'Ctrl',
-  ControlRight: 'Ctrl',
-  KeyR: 'R',
-  KeyF: 'F',
-  KeyG: 'G',
-  KeyB: 'B',
-  KeyZ: 'Z',
-  KeyX: 'X',
-  KeyC: 'C',
-  KeyV: 'V',
-};
+type DragTarget = 'none' | 'left' | 'right' | 'wheel' | 'mode';
 
-const STICK_LEFT_CENTER = { x: 120, y: 100, r: 44 };
-const STICK_RIGHT_CENTER = { x: 312, y: 100, r: 44 };
-
-const MODE_X: Record<'C' | 'N' | 'S', number> = {
-  C: 184,
-  N: 216,
-  S: 248,
-};
-
-function createSvgEl<K extends keyof SVGElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  attrs: Record<string, string | number>
-): SVGElementTagNameMap[K] {
-  const el = doc.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    el.setAttribute(k, String(v));
-  }
-  return el;
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
 }
 
-export function Vt13Overlay() {
-  const { t } = useI18n();
-  const isOpen = useAppStore((s) => s.openOverlays.vt13);
+function round2(v: number): number {
+  const n = Number(v.toFixed(2));
+  return Object.is(n, -0) ? 0 : n;
+}
+
+export interface Vt13OverlayProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+}
+
+/**
+ * Pure DJI RoboMaster VT13 desktop hardware peripheral floating window.
+ * Renders only the tactile VT13 controller body (dual spring-return gimbals,
+ * knurled top-left scroll wheel, top-right trigger, C/N/S 3-position switch,
+ * Fn1/Fn2 custom buttons, Pause & Power buttons, and 4 hardware status LEDs)
+ * with direct output into `useAppStore.patchVt13State` -> `commands.onVt13Input`.
+ */
+export function Vt13Overlay({
+  isOpen: controlledOpen,
+  onClose: controlledClose,
+}: Vt13OverlayProps) {
+  const storeOpen = useAppStore((s) => s.openOverlays.vt13);
+  const isOpen = controlledOpen ?? storeOpen;
   const vt13State = useAppStore((s) => s.vt13State);
   const patchVt13State = useAppStore((s) => s.patchVt13State);
   const setVt13State = useAppStore((s) => s.setVt13State);
-  const closeOverlay = useAppStore((s) => s.closeOverlay);
+  const closeOverlayStore = useAppStore((s) => s.closeOverlay);
 
-  const svgHostRef = useRef<HTMLDivElement>(null);
-  const svgElRef = useRef<SVGSVGElement | null>(null);
-  const dragModeRef = useRef<'none' | 'left' | 'right' | 'wheel'>('none');
-  const panelDragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const uid = useId().replace(/:/g, '');
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const activeDragRef = useRef<DragTarget>('none');
+  const panelDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
-  const [svgRaw, setSvgRaw] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [panelPos, setPanelPos] = useState({ x: 36, y: 76 });
+  const [latchedSticks, setLatchedSticks] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+  const [customPos, setCustomPos] = useState<{ x: number; y: number } | null>(null);
 
-  // Fetch `assets/images/ui/vt13.svg` once when opened
+  const closeOverlay = useCallback(() => {
+    if (controlledClose) controlledClose();
+    else closeOverlayStore('vt13');
+  }, [controlledClose, closeOverlayStore]);
+
+  // Ensure Settings Pause Rail never obscures VT13 when opened
   useEffect(() => {
-    if (!isOpen || svgRaw) return;
-    let cancelled = false;
-    fetch('./assets/images/ui/vt13.svg', { cache: 'no-cache' })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.text();
-      })
-      .then((text) => {
-        if (!cancelled) {
-          setSvgRaw(text);
-          setLoadError(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, svgRaw]);
-
-  // Mount parsed SVG DOM & attach interactive hit handlers
-  useEffect(() => {
-    const host = svgHostRef.current;
-    if (!isOpen || !host || !svgRaw) return;
-
-    const parser = new DOMParser();
-    const parsed = parser.parseFromString(svgRaw, 'image/svg+xml');
-    const svg = parsed.querySelector('svg');
-    if (!svg) {
-      setLoadError(true);
-      return;
+    if (isOpen && useAppStore.getState().openOverlays.settings) {
+      useAppStore.getState().closeOverlay('settings');
     }
+  }, [isOpen]);
 
-    const adopted = document.importNode(svg, true) as SVGSVGElement;
-    adopted.setAttribute('width', '100%');
-    adopted.setAttribute('height', 'auto');
-    adopted.style.display = 'block';
-    adopted.style.userSelect = 'none';
-    adopted.style.touchAction = 'none';
-
-    // Append dynamic live indicator overlay elements (mode thumb, wheel thumb, stick dots)
-    const liveGroup = createSvgEl(document, 'g', { id: 'sm-vt13-live', 'pointer-events': 'none' });
-    const modeKnob = createSvgEl(document, 'rect', {
-      id: 'sm_mode_knob',
-      x: MODE_X.N - 13,
-      y: 193.5,
-      width: 26,
-      height: 21,
-      rx: 10.5,
-      fill: '#38bdf8',
-      stroke: '#e0f2fe',
-      'stroke-width': 1.5,
-    });
-    const wheelThumb = createSvgEl(document, 'rect', {
-      id: 'sm_wheel_thumb',
-      x: 84,
-      y: 4,
-      width: 16,
-      height: 19,
-      rx: 6,
-      fill: '#38bdf8',
-      'fill-opacity': 0.85,
-    });
-    const leftStickDot = createSvgEl(document, 'circle', {
-      id: 'sm_stick_left_dot',
-      cx: STICK_LEFT_CENTER.x,
-      cy: STICK_LEFT_CENTER.y,
-      r: 12,
-      fill: '#38bdf8',
-      stroke: '#f8fafc',
-      'stroke-width': 2,
-    });
-    const rightStickDot = createSvgEl(document, 'circle', {
-      id: 'sm_stick_right_dot',
-      cx: STICK_RIGHT_CENTER.x,
-      cy: STICK_RIGHT_CENTER.y,
-      r: 12,
-      fill: '#38bdf8',
-      stroke: '#f8fafc',
-      'stroke-width': 2,
-    });
-
-    liveGroup.append(modeKnob, wheelThumb, leftStickDot, rightStickDot);
-    adopted.appendChild(liveGroup);
-
-    host.innerHTML = '';
-    host.appendChild(adopted);
-    svgElRef.current = adopted;
-
-    // Make key/button targets clearly interactive
-    const setPointer = (id: string) => {
-      const el = adopted.getElementById(id);
-      if (el) (el as SVGElement).style.cursor = 'pointer';
-    };
-    ['stick_left', 'stick_right', 'wheel_track', 'btn_Trigger', 'btn_Fn1', 'btn_Fn2', 'btn_Pause', 'btn_power', 'mode_C', 'mode_N', 'mode_S'].forEach(setPointer);
-    VT13_KEYS.forEach((k) => setPointer(`key_${k}`));
-
-    const stickLeftEl = adopted.getElementById('stick_left');
-    const stickRightEl = adopted.getElementById('stick_right');
-    if (stickLeftEl) stickLeftEl.setAttribute('fill', 'transparent');
-    if (stickRightEl) stickRightEl.setAttribute('fill', 'transparent');
-
-    const updateStickFromPointer = (clientX: number, clientY: number, kind: 'left' | 'right' | 'wheel') => {
-      const rect = adopted.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const sx = ((clientX - rect.left) / rect.width) * 432;
-      const sy = ((clientY - rect.top) / rect.height) * 376;
-      if (kind === 'wheel') {
-        const norm = Math.max(-1, Math.min(1, (sx - 92) / 40));
-        patchVt13State({ wheel: Number(norm.toFixed(2)) });
-        return;
-      }
-      const c = kind === 'left' ? STICK_LEFT_CENTER : STICK_RIGHT_CENTER;
-      let dx = (sx - c.x) / c.r;
-      let dy = (sy - c.y) / c.r;
-      const mag = Math.hypot(dx, dy);
-      if (mag > 1) {
-        dx /= mag;
-        dy /= mag;
-      }
-      if (kind === 'left') {
-        patchVt13State({ leftX: Number(dx.toFixed(2)), leftY: Number((-dy).toFixed(2)) });
-      } else {
-        patchVt13State({ rightX: Number(dx.toFixed(2)), rightY: Number((-dy).toFixed(2)) });
-      }
-    };
-
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Element | null;
-      const id = target?.id ?? '';
-      if (id === 'stick_left') {
-        dragModeRef.current = 'left';
-        updateStickFromPointer(e.clientX, e.clientY, 'left');
-      } else if (id === 'stick_right') {
-        dragModeRef.current = 'right';
-        updateStickFromPointer(e.clientX, e.clientY, 'right');
-      } else if (id === 'wheel_track') {
-        dragModeRef.current = 'wheel';
-        updateStickFromPointer(e.clientX, e.clientY, 'wheel');
-      } else if (id === 'mode_C' || id === 'mode_N' || id === 'mode_S') {
-        patchVt13State({ modeSwitch: id.slice(-1) as 'C' | 'N' | 'S' });
-      } else if (id === 'btn_Trigger') {
-        patchVt13State({ trigger: !useAppStore.getState().vt13State.trigger });
-      } else if (id === 'btn_Fn1') {
-        patchVt13State({ fn1: !useAppStore.getState().vt13State.fn1 });
-      } else if (id === 'btn_Fn2') {
-        patchVt13State({ fn2: !useAppStore.getState().vt13State.fn2 });
-      } else if (id === 'btn_Pause') {
-        patchVt13State({ pause: !useAppStore.getState().vt13State.pause });
-      } else if (id === 'btn_power') {
-        patchVt13State({ power: !useAppStore.getState().vt13State.power });
-      } else if (id.startsWith('key_')) {
-        const keyName = id.slice(4);
-        const cur = useAppStore.getState().vt13State.pressedKeys;
-        patchVt13State({ pressedKeys: { ...cur, [keyName]: !cur[keyName] } });
-      }
-    };
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (dragModeRef.current === 'none') return;
-      updateStickFromPointer(e.clientX, e.clientY, dragModeRef.current);
-    };
-
-    const onPointerUp = () => {
-      const mode = dragModeRef.current;
-      dragModeRef.current = 'none';
-      if (mode === 'left') patchVt13State({ leftX: 0, leftY: 0 });
-      if (mode === 'right') patchVt13State({ rightX: 0, rightY: 0 });
-    };
-
-    adopted.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-
-    return () => {
-      adopted.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      svgElRef.current = null;
-    };
-  }, [isOpen, svgRaw, patchVt13State]);
-
-  // Synchronize live `vt13State` onto SVG DOM attributes
-  useEffect(() => {
-    const svg = svgElRef.current;
-    if (!svg) return;
-
-    const leftDot = svg.getElementById('sm_stick_left_dot');
-    if (leftDot) {
-      leftDot.setAttribute('cx', String(STICK_LEFT_CENTER.x + vt13State.leftX * STICK_LEFT_CENTER.r));
-      leftDot.setAttribute('cy', String(STICK_LEFT_CENTER.y - vt13State.leftY * STICK_LEFT_CENTER.r));
-    }
-
-    const rightDot = svg.getElementById('sm_stick_right_dot');
-    if (rightDot) {
-      rightDot.setAttribute('cx', String(STICK_RIGHT_CENTER.x + vt13State.rightX * STICK_RIGHT_CENTER.r));
-      rightDot.setAttribute('cy', String(STICK_RIGHT_CENTER.y - vt13State.rightY * STICK_RIGHT_CENTER.r));
-    }
-
-    const modeKnob = svg.getElementById('sm_mode_knob');
-    if (modeKnob) {
-      modeKnob.setAttribute('x', String(MODE_X[vt13State.modeSwitch] - 13));
-    }
-
-    const wheelThumb = svg.getElementById('sm_wheel_thumb');
-    if (wheelThumb) {
-      wheelThumb.setAttribute('x', String(84 + vt13State.wheel * 34));
-    }
-
-    const highlight = (id: string, active: boolean, activeColor = '#0284c7') => {
-      const el = svg.getElementById(id) as SVGElement | null;
-      if (!el) return;
-      if (active) {
-        el.style.fill = activeColor;
-        el.style.stroke = '#7dd3fc';
-        el.style.strokeWidth = '2';
-      } else {
-        el.style.fill = '';
-        el.style.stroke = '';
-        el.style.strokeWidth = '';
-      }
-    };
-
-    highlight('btn_Trigger', vt13State.trigger, '#ef4444');
-    highlight('btn_Fn1', vt13State.fn1, '#f59e0b');
-    highlight('btn_Fn2', vt13State.fn2, '#f59e0b');
-    highlight('btn_Pause', vt13State.pause, '#f59e0b');
-    highlight('btn_power', vt13State.power, '#10b981');
-
-    VT13_KEYS.forEach((k) => {
-      highlight(`key_${k}`, Boolean(vt13State.pressedKeys[k]), '#0ea5e9');
-    });
-
-    vt13State.leds.forEach((on, idx) => {
-      const led = svg.getElementById(`led_${idx}`);
-      if (led) {
-        led.setAttribute('fill', on ? '#34d399' : '#0c141d');
-      }
-    });
-  }, [vt13State]);
-
-  // Live keyboard listener for testing VT13 keys
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const mapped = CODE_TO_VT13[e.code];
-      if (!mapped) return;
-      const cur = useAppStore.getState().vt13State.pressedKeys;
-      if (!cur[mapped]) {
-        patchVt13State({ pressedKeys: { ...cur, [mapped]: true } });
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      const mapped = CODE_TO_VT13[e.code];
-      if (!mapped) return;
-      const cur = useAppStore.getState().vt13State.pressedKeys;
-      if (cur[mapped]) {
-        patchVt13State({ pressedKeys: { ...cur, [mapped]: false } });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [isOpen, patchVt13State]);
-
-  // Draggable header
+  // Floating peripheral window dragging
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
-      const drag = panelDragRef.current;
-      if (!drag) return;
-      setPanelPos({
-        x: Math.max(8, Math.min(window.innerWidth - 220, drag.originX + e.clientX - drag.startX)),
-        y: Math.max(8, Math.min(window.innerHeight - 120, drag.originY + e.clientY - drag.startY)),
+      const d = panelDragRef.current;
+      if (!d) return;
+      const maxX = Math.max(8, window.innerWidth - d.width - 8);
+      const maxY = Math.max(8, window.innerHeight - d.height - 44);
+      setCustomPos({
+        x: clamp(d.originX + e.clientX - d.startX, 8, maxX),
+        y: clamp(d.originY + e.clientY - d.startY, 8, maxY),
       });
     };
     const onUp = () => {
@@ -353,100 +93,695 @@ export function Vt13Overlay() {
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, []);
 
+  const toSvgPoint = useCallback((clientX: number, clientY: number): { x: number; y: number } | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * SVG_WIDTH,
+      y: ((clientY - rect.top) / rect.height) * SVG_HEIGHT,
+    };
+  }, []);
+
+  const applyDragPoint = useCallback(
+    (target: DragTarget, clientX: number, clientY: number) => {
+      const pt = toSvgPoint(clientX, clientY);
+      if (!pt) return;
+
+      if (target === 'left' || target === 'right') {
+        const center = target === 'left' ? STICK_LEFT_CENTER : STICK_RIGHT_CENTER;
+        let dx = (pt.x - center.x) / center.r;
+        let dy = (pt.y - center.y) / center.r;
+        const mag = Math.hypot(dx, dy);
+        if (mag > 1) {
+          dx /= mag;
+          dy /= mag;
+        }
+        if (target === 'left') {
+          patchVt13State({ leftX: round2(dx), leftY: round2(-dy) });
+        } else {
+          patchVt13State({ rightX: round2(dx), rightY: round2(-dy) });
+        }
+        return;
+      }
+
+      if (target === 'wheel') {
+        const norm = clamp((pt.x - WHEEL_CENTER_X) / WHEEL_HALF_SPAN, -1, 1);
+        patchVt13State({ wheel: round2(norm) });
+        return;
+      }
+
+      if (target === 'mode') {
+        const nextMode: 'C' | 'N' | 'S' = pt.x < 200 ? 'C' : pt.x > 232 ? 'S' : 'N';
+        if (useAppStore.getState().vt13State.modeSwitch !== nextMode) {
+          patchVt13State({ modeSwitch: nextMode });
+        }
+      }
+    },
+    [toSvgPoint, patchVt13State],
+  );
+
+  const beginStickDrag = (side: 'left' | 'right', e: React.PointerEvent<SVGCircleElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.button === 2) {
+      // Right-click latches or releases a stick position hands-free
+      setLatchedSticks((prev) => {
+        const nextLatched = !prev[side];
+        if (!nextLatched) {
+          if (side === 'left') patchVt13State({ leftX: 0, leftY: 0 });
+          else patchVt13State({ rightX: 0, rightY: 0 });
+        } else {
+          applyDragPoint(side, e.clientX, e.clientY);
+        }
+        return { ...prev, [side]: nextLatched };
+      });
+      return;
+    }
+
+    if (latchedSticks[side]) {
+      setLatchedSticks((prev) => ({ ...prev, [side]: false }));
+    }
+    activeDragRef.current = side;
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    applyDragPoint(side, e.clientX, e.clientY);
+  };
+
+  const beginWheelDrag = (e: React.PointerEvent<SVGGElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    activeDragRef.current = 'wheel';
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    applyDragPoint('wheel', e.clientX, e.clientY);
+  };
+
+  const handleWheelScroll = (e: React.WheelEvent<SVGGElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? -e.deltaY : e.deltaX;
+    if (rawDelta === 0) return;
+    const step = Math.sign(rawDelta) * 0.12;
+    const next = clamp(useAppStore.getState().vt13State.wheel + step, -1, 1);
+    patchVt13State({ wheel: round2(next) });
+  };
+
+  const beginModeDrag = (mode: 'C' | 'N' | 'S', e: React.PointerEvent<SVGRectElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    patchVt13State({ modeSwitch: mode });
+    activeDragRef.current = 'mode';
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const target = activeDragRef.current;
+    if (target === 'none') return;
+    applyDragPoint(target, e.clientX, e.clientY);
+  };
+
+  const finishSvgDrag = (e: React.PointerEvent<SVGSVGElement>) => {
+    const target = activeDragRef.current;
+    if (target === 'none') return;
+    activeDragRef.current = 'none';
+    if (svgRef.current?.hasPointerCapture?.(e.pointerId)) {
+      svgRef.current.releasePointerCapture(e.pointerId);
+    }
+    if (target === 'left' && !latchedSticks.left) {
+      patchVt13State({ leftX: 0, leftY: 0 });
+    } else if (target === 'right' && !latchedSticks.right) {
+      patchVt13State({ rightX: 0, rightY: 0 });
+    }
+  };
+
+  const handleResetCenter = () => {
+    setLatchedSticks({ left: false, right: false });
+    setVt13State({
+      ...DEFAULT_VT13_STATE,
+      leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean],
+      pressedKeys: {},
+    });
+  };
+
   if (!isOpen) return null;
+
+  const dockStyle: React.CSSProperties = customPos
+    ? { left: customPos.x, top: customPos.y }
+    : { left: '50%', bottom: 48, transform: 'translateX(-50%)' };
+
+  const leftKnobX = STICK_LEFT_CENTER.x + vt13State.leftX * STICK_LEFT_CENTER.r;
+  const leftKnobY = STICK_LEFT_CENTER.y - vt13State.leftY * STICK_LEFT_CENTER.r;
+  const rightKnobX = STICK_RIGHT_CENTER.x + vt13State.rightX * STICK_RIGHT_CENTER.r;
+  const rightKnobY = STICK_RIGHT_CENTER.y - vt13State.rightY * STICK_RIGHT_CENTER.r;
+  const wheelThumbX = WHEEL_CENTER_X + vt13State.wheel * 36 - 8;
+  const modeKnobX = MODE_X[vt13State.modeSwitch] - 13;
+
+  const idShell = `${uid}-shell`;
+  const idSide = `${uid}-side`;
+  const idMetal = `${uid}-metal`;
+  const idButton = `${uid}-button`;
+  const idLip = `${uid}-lip`;
+  const idWell = `${uid}-well`;
+  const idThumb = `${uid}-thumb`;
+  const idKnurl = `${uid}-knurl`;
+  const idShade = `${uid}-shade`;
+  const idContour = `${uid}-contour`;
+
+  const contourPath =
+    'M44 24 H388 Q414 24 414 50 V210 Q414 280 345 280 H87 Q18 280 18 210 V50 Q18 24 44 24 Z';
 
   return (
     <div
-      className="fixed z-40 w-[430px] max-w-[95vw]"
-      style={{ left: panelPos.x, top: panelPos.y }}
+      ref={dockRef}
+      className="fixed z-40 select-none"
+      style={dockStyle}
+      data-vt13-dock
     >
-      <ChamferPanel
-        accent="sky"
-        cutSize={12}
-        header={
+      <div className="w-[392px] max-w-[92vw] rounded-[18px] bg-[#0A111D]/86 backdrop-blur-md border border-[#344C68]/80 shadow-[0_18px_42px_rgba(0,0,0,0.68)] px-2.5 pt-1.5 pb-2">
+        {/* Minimal Floating Peripheral Drag Bar */}
+        <div className="flex items-center justify-between gap-2 pb-1 px-1">
           <div
-            className="flex items-center gap-2 cursor-grab active:cursor-grabbing select-none"
+            className="flex items-center gap-1.5 cursor-grab active:cursor-grabbing text-[#9DB4CC] hover:text-[#E6F1FC] transition-colors"
+            data-vt13-drag-handle
             onPointerDown={(e) => {
+              const rect = dockRef.current?.getBoundingClientRect();
               panelDragRef.current = {
                 startX: e.clientX,
                 startY: e.clientY,
-                originX: panelPos.x,
-                originY: panelPos.y,
+                originX: customPos?.x ?? rect?.left ?? 200,
+                originY: customPos?.y ?? rect?.top ?? 200,
+                width: rect?.width ?? 392,
+                height: rect?.height ?? 290,
               };
             }}
           >
-            <GripHorizontal className="w-4 h-4 text-slate-400" />
-            <Gamepad2 className="w-4 h-4 text-sky-400" />
-            <span>{t('web.vt13.title')}</span>
+            <GripHorizontal className="w-3.5 h-3.5 text-[#6E89A6]" />
+            <span className="text-[11px] font-semibold tracking-[0.12em] uppercase">
+              VT13 遥控器
+            </span>
           </div>
-        }
-        headerRight={
-          <div className="flex items-center gap-1.5">
-            <TacticalButton
-              variant="ghost"
-              size="xs"
-              leftIcon={<RotateCcw className="w-3 h-3" />}
-              onClick={() =>
-                setVt13State({
-                  ...DEFAULT_VT13_STATE,
-                  leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean],
-                  pressedKeys: {},
-                })
-              }
-            >
-              {t('web.vt13.reset')}
-            </TacticalButton>
+
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => closeOverlay('vt13')}
-              className="text-slate-400 hover:text-white cursor-pointer"
-              aria-label={t('web.common.close')}
+              onClick={handleResetCenter}
+              className="p-1 rounded text-[#8CA6C2] hover:text-white hover:bg-[#19283D]/80 transition-colors cursor-pointer"
+              title="归中复位"
+              aria-label="归中复位"
             >
-              <X className="w-4 h-4" />
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={closeOverlay}
+              className="p-1 rounded text-[#8CA6C2] hover:text-white hover:bg-[#19283D]/80 transition-colors cursor-pointer"
+              title="关闭"
+              aria-label="关闭 VT13 遥控器"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
-        }
-        bodyClassName="p-3.5 space-y-3"
-      >
-        <p className="text-[11px] text-slate-400">{t('web.vt13.hint')}</p>
-
-        {loadError ? (
-          <div className="p-6 text-center rounded bg-slate-950/80 border border-slate-800 space-y-2">
-            <img
-              src="./assets/images/ui/vt13.svg"
-              alt="VT13"
-              className="w-full h-auto opacity-80"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = 'none';
-              }}
-            />
-            <div className="text-xs text-amber-300">{t('web.vt13.loadError')}</div>
-          </div>
-        ) : (
-          <div ref={svgHostRef} className="w-full rounded bg-slate-950/60 p-2 border border-slate-800/80" />
-        )}
-
-        <div className="grid grid-cols-4 gap-2 text-[10px] font-mono text-slate-300 bg-slate-950/75 px-2.5 py-1.5 rounded border border-slate-800">
-          <div>
-            L: {vt13State.leftX.toFixed(2)}, {vt13State.leftY.toFixed(2)}
-          </div>
-          <div>
-            R: {vt13State.rightX.toFixed(2)}, {vt13State.rightY.toFixed(2)}
-          </div>
-          <div>
-            {t('web.vt13.wheel')}: {vt13State.wheel.toFixed(2)}
-          </div>
-          <div className="text-right text-sky-300">
-            {t('web.vt13.mode')}: {vt13State.modeSwitch}
-          </div>
         </div>
-      </ChamferPanel>
+
+        {/* Pure DJI VT13 Hardware Remote Body (432x288 — zero virtual WASD keys, zero extra scales/readouts) */}
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+          className="block w-full h-auto touch-none"
+          data-vt13-svg
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={finishSvgDrag}
+          onPointerCancel={finishSvgDrag}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <defs>
+            <radialGradient id={idShell} cx="50%" cy="8%" r="100%">
+              <stop stopColor="#3c434f" />
+              <stop offset="45%" stopColor="#2c323c" />
+              <stop offset="100%" stopColor="#20252e" />
+            </radialGradient>
+            <linearGradient id={idSide}>
+              <stop stopColor="#070c15" stopOpacity="0.38" />
+              <stop offset="5%" stopColor="#171d28" stopOpacity="0.09" />
+              <stop offset="35%" stopColor="#bbcbd8" stopOpacity="0.02" />
+              <stop offset="65%" stopColor="#bbcbd8" stopOpacity="0.02" />
+              <stop offset="95%" stopColor="#171d28" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="#070c15" stopOpacity="0.38" />
+            </linearGradient>
+            <linearGradient id={idMetal} x2="0" y2="1">
+              <stop stopColor="#96a5b6" />
+              <stop offset="14%" stopColor="#556173" />
+              <stop offset="62%" stopColor="#252d38" />
+              <stop offset="100%" stopColor="#111721" />
+            </linearGradient>
+            <linearGradient id={idButton} x2="0" y2="1">
+              <stop stopColor="#3a414f" />
+              <stop offset="65%" stopColor="#232832" />
+              <stop offset="100%" stopColor="#191d25" />
+            </linearGradient>
+            <linearGradient id={idLip} x2="0" y2="1">
+              <stop stopColor="#090e16" />
+              <stop offset="62%" stopColor="#1c222c" />
+              <stop offset="100%" stopColor="#6c7b8a" />
+            </linearGradient>
+            <radialGradient id={idWell} cx="50%" cy="62%" r="62%">
+              <stop stopColor="#121925" />
+              <stop offset="54%" stopColor="#1b2430" />
+              <stop offset="86%" stopColor="#0f151f" />
+              <stop offset="100%" stopColor="#060a10" />
+            </radialGradient>
+            <radialGradient id={idThumb} cx="42%" cy="35%" r="65%">
+              <stop stopColor="#465262" />
+              <stop offset="55%" stopColor="#1d2530" />
+              <stop offset="100%" stopColor="#0c1118" />
+            </radialGradient>
+            <pattern id={idKnurl} width="6" height="26" patternUnits="userSpaceOnUse">
+              <path d="M1 0v26" stroke="#070d14" strokeWidth="2" />
+              <path d="M3 0v26" stroke="#9eaebe" strokeOpacity="0.6" />
+            </pattern>
+            <filter id={idShade} x="-35%" y="-35%" width="170%" height="180%">
+              <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#040910" floodOpacity="0.78" />
+            </filter>
+            <path id={idContour} d={contourPath} />
+          </defs>
+
+          {/* Folded Center Antenna & Shoulder Housing */}
+          <rect
+            x="177"
+            y="8"
+            width="78"
+            height="29"
+            rx="7"
+            fill={`url(#${idMetal})`}
+            stroke="#121924"
+            strokeWidth="2"
+          />
+          <rect
+            x="168"
+            y="17"
+            width="96"
+            height="20"
+            rx="5"
+            fill={`url(#${idButton})`}
+            stroke="#141922"
+          />
+          <path d="M46 47V20H140V34M292 34V20H386V47" fill="#171f29" />
+
+          {/* Top-Left Knurled Scroll Wheel (drag or mouse-wheel scroll; double-click centers) */}
+          <g
+            data-vt13-control="wheel_track"
+            className="cursor-ew-resize"
+            onPointerDown={beginWheelDrag}
+            onWheel={handleWheelScroll}
+            onDoubleClick={() => patchVt13State({ wheel: 0 })}
+          >
+            <rect
+              x="42"
+              y="2"
+              width="100"
+              height="24"
+              rx="9"
+              fill={`url(#${idMetal})`}
+              stroke="#0b1119"
+              strokeWidth="2"
+            />
+            <rect x="45" y="3" width="94" height="21" rx="7" fill={`url(#${idKnurl})`} />
+            <rect
+              x={wheelThumbX}
+              y="4"
+              width="16"
+              height="19"
+              rx="6"
+              fill={vt13State.wheel !== 0 ? '#00D4FF' : '#71F5DD'}
+              fillOpacity={vt13State.wheel !== 0 ? 0.9 : 0.65}
+              stroke="#E6FAFF"
+              strokeOpacity="0.65"
+              strokeWidth="1"
+              pointerEvents="none"
+            />
+          </g>
+
+          {/* Top-Right Shoulder Trigger Button */}
+          <g
+            data-vt13-control="btn_Trigger"
+            className="cursor-pointer"
+            onClick={() => patchVt13State({ trigger: !vt13State.trigger })}
+          >
+            <rect
+              x="290"
+              y="2"
+              width="100"
+              height="24"
+              rx="10"
+              fill={vt13State.trigger ? SM_THEME.red : `url(#${idButton})`}
+              stroke={vt13State.trigger ? '#FF9AA2' : '#101721'}
+              strokeWidth="2"
+            />
+            <text
+              x="340"
+              y="19"
+              fontSize="13.5"
+              fontWeight="600"
+              fill={vt13State.trigger ? '#FFFFFF' : '#E3EBF2'}
+              textAnchor="middle"
+              pointerEvents="none"
+            >
+              Trigger
+            </text>
+          </g>
+
+          {/* Sculpted Soft-Touch Chassis Frame */}
+          <use href={`#${idContour}`} y="4" fill="#0d131b" stroke="#111823" strokeWidth="4" />
+          <use href={`#${idContour}`} fill={`url(#${idShell})`} stroke="#4c5566" strokeWidth="2.5" />
+          <use href={`#${idContour}`} fill={`url(#${idSide})`} stroke="#4c5566" strokeWidth="1" />
+
+          {/* Top-Left Custom Button (Fn1) */}
+          <g
+            data-vt13-control="btn_Fn1"
+            className="cursor-pointer"
+            onClick={() => patchVt13State({ fn1: !vt13State.fn1 })}
+          >
+            <g filter={`url(#${idShade})`}>
+              <circle cx="46" cy="55" r="15" fill={`url(#${idLip})`} />
+              <circle cx="46" cy="55" r="13" fill={`url(#${idMetal})`} />
+            </g>
+            <circle
+              cx="46"
+              cy="55"
+              r="12.2"
+              fill={vt13State.fn1 ? '#C77A28' : `url(#${idButton})`}
+              stroke={vt13State.fn1 ? '#FFD699' : 'none'}
+              strokeWidth={vt13State.fn1 ? '1.6' : '0'}
+            />
+            <text
+              x="46"
+              y="59"
+              fontSize="10.5"
+              fontWeight="600"
+              fill={vt13State.fn1 ? '#FFFFFF' : '#E3EBF2'}
+              textAnchor="middle"
+              pointerEvents="none"
+            >
+              Fn
+            </text>
+          </g>
+
+          {/* Top-Right Custom Button (Fn2 / Shutter) */}
+          <g
+            data-vt13-control="btn_Fn2"
+            className="cursor-pointer"
+            onClick={() => patchVt13State({ fn2: !vt13State.fn2 })}
+          >
+            <g filter={`url(#${idShade})`}>
+              <circle cx="386" cy="55" r="15" fill={`url(#${idLip})`} />
+              <circle cx="386" cy="55" r="13" fill={`url(#${idMetal})`} />
+            </g>
+            <circle
+              cx="386"
+              cy="55"
+              r="12.2"
+              fill={vt13State.fn2 ? '#C77A28' : `url(#${idButton})`}
+              stroke={vt13State.fn2 ? '#FFD699' : 'none'}
+              strokeWidth={vt13State.fn2 ? '1.6' : '0'}
+            />
+            <g
+              transform="translate(378 46.5) scale(.8)"
+              fill="none"
+              stroke={vt13State.fn2 ? '#FFFFFF' : '#E3EBF2'}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.5"
+              pointerEvents="none"
+            >
+              <path d="M3 7h2.5l1.2-2h6.6l1.2 2H17a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 17 16H3a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 3 7z" />
+              <circle cx="10" cy="11.3" r="2.7" />
+            </g>
+          </g>
+
+          {/* Left Analog Gimbal Socket & 3D Spring-Return Thumbstick */}
+          <g>
+            <circle cx={STICK_LEFT_CENTER.x} cy={STICK_LEFT_CENTER.y} r="59" fill={`url(#${idLip})`} />
+            <circle
+              cx={STICK_LEFT_CENTER.x}
+              cy={STICK_LEFT_CENTER.y}
+              r="56.5"
+              fill={`url(#${idWell})`}
+              stroke="#080e17"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx={STICK_LEFT_CENTER.x}
+              cy={STICK_LEFT_CENTER.y}
+              r="51"
+              fill="none"
+              stroke="#3b4858"
+              strokeWidth="1.2"
+            />
+            {/* Interactive hit dome */}
+            <circle
+              cx={STICK_LEFT_CENTER.x}
+              cy={STICK_LEFT_CENTER.y}
+              r="58"
+              fill="transparent"
+              data-vt13-control="stick_left"
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => beginStickDrag('left', e)}
+            />
+            {/* Realistic 3D thumbstick cap */}
+            <g filter={`url(#${idShade})`} pointerEvents="none">
+              <circle
+                cx={leftKnobX}
+                cy={leftKnobY}
+                r="17"
+                fill={latchedSticks.left ? '#F4A261' : '#8FA1B4'}
+                stroke={latchedSticks.left ? '#FFE0B5' : '#C5D3E0'}
+                strokeWidth="1.2"
+              />
+              <circle cx={leftKnobX} cy={leftKnobY} r="12.5" fill={`url(#${idThumb})`} />
+              <circle
+                cx={leftKnobX}
+                cy={leftKnobY}
+                r="3.2"
+                fill={latchedSticks.left ? '#FFE0B5' : '#71F5DD'}
+              />
+            </g>
+          </g>
+
+          {/* Right Analog Gimbal Socket & 3D Spring-Return Thumbstick */}
+          <g>
+            <circle cx={STICK_RIGHT_CENTER.x} cy={STICK_RIGHT_CENTER.y} r="59" fill={`url(#${idLip})`} />
+            <circle
+              cx={STICK_RIGHT_CENTER.x}
+              cy={STICK_RIGHT_CENTER.y}
+              r="56.5"
+              fill={`url(#${idWell})`}
+              stroke="#080e17"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx={STICK_RIGHT_CENTER.x}
+              cy={STICK_RIGHT_CENTER.y}
+              r="51"
+              fill="none"
+              stroke="#3b4858"
+              strokeWidth="1.2"
+            />
+            {/* Interactive hit dome */}
+            <circle
+              cx={STICK_RIGHT_CENTER.x}
+              cy={STICK_RIGHT_CENTER.y}
+              r="58"
+              fill="transparent"
+              data-vt13-control="stick_right"
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => beginStickDrag('right', e)}
+            />
+            {/* Realistic 3D thumbstick cap */}
+            <g filter={`url(#${idShade})`} pointerEvents="none">
+              <circle
+                cx={rightKnobX}
+                cy={rightKnobY}
+                r="17"
+                fill={latchedSticks.right ? '#F4A261' : '#8FA1B4'}
+                stroke={latchedSticks.right ? '#FFE0B5' : '#C5D3E0'}
+                strokeWidth="1.2"
+              />
+              <circle cx={rightKnobX} cy={rightKnobY} r="12.5" fill={`url(#${idThumb})`} />
+              <circle
+                cx={rightKnobX}
+                cy={rightKnobY}
+                r="3.2"
+                fill={latchedSticks.right ? '#FFE0B5' : '#71F5DD'}
+              />
+            </g>
+          </g>
+
+          {/* Engraved Center Faceplate Wordmark */}
+          <text
+            x="216"
+            y="104"
+            fontSize="13"
+            fontWeight="700"
+            letterSpacing="1.8"
+            fill="#AEBDCB"
+            textAnchor="middle"
+            pointerEvents="none"
+          >
+            VT13
+          </text>
+
+          {/* Lower-Left Pause Button */}
+          <g
+            data-vt13-control="btn_Pause"
+            className="cursor-pointer"
+            onClick={() => patchVt13State({ pause: !vt13State.pause })}
+          >
+            <g filter={`url(#${idShade})`}>
+              <circle cx="137" cy="204" r="20.5" fill={`url(#${idLip})`} />
+              <circle cx="137" cy="204" r="18" fill={`url(#${idMetal})`} />
+            </g>
+            <circle
+              cx="137"
+              cy="204"
+              r="17"
+              fill={vt13State.pause ? '#C77A28' : `url(#${idButton})`}
+              stroke={vt13State.pause ? '#FFD699' : 'none'}
+              strokeWidth={vt13State.pause ? '1.8' : '0'}
+            />
+            <path
+              d="M133 197v14M141 197v14"
+              stroke={vt13State.pause ? '#FFFFFF' : '#E7EDF4'}
+              strokeLinecap="round"
+              strokeWidth="3.8"
+              pointerEvents="none"
+            />
+          </g>
+
+          {/* Lower-Right Power Button */}
+          <g
+            data-vt13-control="btn_power"
+            className="cursor-pointer"
+            onClick={() => patchVt13State({ power: !vt13State.power })}
+          >
+            <g filter={`url(#${idShade})`}>
+              <circle cx="294" cy="204" r="20.5" fill={`url(#${idLip})`} />
+              <circle cx="294" cy="204" r="18" fill={`url(#${idMetal})`} />
+            </g>
+            <circle
+              cx="294"
+              cy="204"
+              r="17"
+              fill={vt13State.power ? '#145E52' : `url(#${idButton})`}
+              stroke={vt13State.power ? '#66F0D2' : 'none'}
+              strokeWidth={vt13State.power ? '1.6' : '0'}
+            />
+            <path
+              d="M294 194v10M288.3 197.7a8.6 8.6 0 1 0 11.4 0"
+              fill="none"
+              stroke={vt13State.power ? '#C8F7EC' : '#8FA3B8'}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              pointerEvents="none"
+            />
+          </g>
+
+          {/* Center 3-Position Slide Switch (C / N / S) */}
+          <g fontSize="13" fontWeight="600" textAnchor="middle" pointerEvents="none">
+            <text x="184" y="184" fill={vt13State.modeSwitch === 'C' ? '#71F5DD' : '#C5D3E0'}>
+              C
+            </text>
+            <text x="216" y="184" fill={vt13State.modeSwitch === 'N' ? '#71F5DD' : '#C5D3E0'}>
+              N
+            </text>
+            <text x="248" y="184" fill={vt13State.modeSwitch === 'S' ? '#71F5DD' : '#C5D3E0'}>
+              S
+            </text>
+          </g>
+          <rect
+            x="167"
+            y="191.5"
+            width="98"
+            height="25"
+            rx="12.5"
+            fill="#0b1018"
+            stroke="#566472"
+            strokeWidth="1.5"
+          />
+          <rect
+            x={modeKnobX}
+            y="194"
+            width="26"
+            height="20"
+            rx="10"
+            fill="#00B4D8"
+            stroke="#D9F6FF"
+            strokeWidth="1.4"
+            pointerEvents="none"
+          />
+          <rect
+            x="167"
+            y="174"
+            width="32.67"
+            height="44"
+            fill="transparent"
+            data-vt13-control="mode_C"
+            className="cursor-pointer"
+            onPointerDown={(e) => beginModeDrag('C', e)}
+          />
+          <rect
+            x="199.67"
+            y="174"
+            width="32.66"
+            height="44"
+            fill="transparent"
+            data-vt13-control="mode_N"
+            className="cursor-pointer"
+            onPointerDown={(e) => beginModeDrag('N', e)}
+          />
+          <rect
+            x="232.33"
+            y="174"
+            width="32.67"
+            height="44"
+            fill="transparent"
+            data-vt13-control="mode_S"
+            className="cursor-pointer"
+            onPointerDown={(e) => beginModeDrag('S', e)}
+          />
+
+          {/* 4 Hardware Status LEDs on Faceplate */}
+          <g stroke="#111821" strokeWidth="2" pointerEvents="none">
+            {[189, 207, 225, 243].map((cx, idx) => {
+              const lit = vt13State.power && Boolean(vt13State.leds[idx]);
+              return (
+                <circle
+                  key={cx}
+                  cx={cx}
+                  cy="237"
+                  r="3.6"
+                  fill={lit ? '#5AF0C8' : '#0c141d'}
+                />
+              );
+            })}
+          </g>
+
+          {/* Sculpted Lower Grip & Lanyard Recesses */}
+          <g stroke="#515f6e" strokeWidth="0.9" fill="#0d131c" pointerEvents="none">
+            <rect x="146" y="267" width="34" height="3" rx="1.5" />
+            <rect x="252" y="267" width="34" height="3" rx="1.5" />
+            <rect x="208" y="266" width="16" height="5" rx="2.5" />
+          </g>
+        </svg>
+      </div>
     </div>
   );
 }

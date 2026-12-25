@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CameraMode, PlayerActionKind } from '@/contracts';
+import type { CameraMode, LegStance, PlayerActionKind } from '@/contracts';
 import {
   DEFAULT_MOUSE_SENSITIVITY,
   DEFAULT_TOUCH_SENSITIVITY,
   InputAdapter,
+  OfficialMouseSensitivity,
+  ViewportMouseCapturePolicy,
+  ViewportPointerButtonState,
   type MouseButtonState,
-} from '@/input/InputAdapter';
+} from '@/input';
 import {
   ALL_TOUCH_CONTROL_IDS,
   BUILTIN_CLAW_PRESET_ID,
@@ -32,89 +35,167 @@ function createMemoryStorage(): StorageLike & { data: Map<string, string> } {
   };
 }
 
-describe('InputAdapter', () => {
-  it('handles default keyboard movement, spin, jump, fold, and supercap', () => {
-    const adapter = new InputAdapter();
+describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Pointer Capture', () => {
+  it('handles native driving keybinds: WASD, Shift CCW / Ctrl CW spin, E jump/fold, Q unfold, Z/X/C stances', () => {
+    const stances: LegStance[] = [];
+    const folds: boolean[] = [];
+    const adapter = new InputAdapter({
+      callbacks: {
+        onLegStanceChange: (s) => stances.push(s),
+        onFoldChange: (f) => folds.push(f),
+      },
+    });
 
+    // W + D + Shift (Spin CCW = +1) + E (Jump & Fold latch)
     adapter.injectKeyDown('KeyW', 0);
     adapter.injectKeyDown('KeyD', 0);
-    adapter.injectKeyDown('KeyQ', 0);
-    adapter.injectKeyDown('Space', 0);
-    adapter.injectKeyDown('ControlRight', 0);
-    adapter.injectKeyDown('ShiftRight', 0);
+    adapter.injectKeyDown('ShiftLeft', 0);
+    adapter.injectKeyDown('KeyE', 0);
 
-    const frame = adapter.poll(1 / 60, 16);
-    expect(frame.moveForward).toBe(1);
-    expect(frame.moveRight).toBe(1);
-    expect(frame.spinTop).toBe(true);
-    expect(frame.jump).toBe(true);
-    expect(frame.crouchOrFold).toBe(true);
-    expect(frame.boostCap).toBe(true);
-    expect(frame.freeFlyUp).toBe(0);
+    const frameCcw = adapter.poll(1 / 60, 16);
+    expect(frameCcw.moveForward).toBe(1);
+    expect(frameCcw.moveRight).toBe(1);
+    expect(frameCcw.spinTop).toBe(true);
+    expect(frameCcw.spinDirection).toBe(1);
+    expect(frameCcw.jump).toBe(true);
+    expect(frameCcw.wantFold).toBe(true);
+    expect(frameCcw.crouchOrFold).toBe(true);
+    expect(frameCcw.freeFlyUp).toBe(0);
+    expect(folds).toEqual([true]);
+
+    // Release Shift & E, press Ctrl (Spin CW = -1) & Q (Unfold) & Z/X/C stances
+    adapter.injectKeyUp('ShiftLeft');
+    adapter.injectKeyUp('KeyE');
+    adapter.injectKeyDown('ControlLeft', 20);
+    adapter.injectKeyDown('KeyQ', 20);
+    adapter.injectKeyDown('KeyZ', 20);
+
+    const frameCw = adapter.poll(1 / 60, 32);
+    expect(frameCw.spinTop).toBe(true);
+    expect(frameCw.spinDirection).toBe(-1);
+    expect(frameCw.wantFold).toBe(false);
+    expect(frameCw.legStance).toBe('low');
+
+    adapter.injectKeyDown('KeyC', 40);
+    const frameHigh = adapter.poll(1 / 60, 48);
+    expect(frameHigh.legStance).toBe('high');
+    expect(stances).toEqual(['low', 'high']);
+    expect(folds).toEqual([true, false]);
 
     adapter.injectKeyUp('KeyW');
     adapter.injectKeyUp('KeyD');
+    adapter.injectKeyUp('ControlLeft');
     adapter.injectKeyUp('KeyQ');
-    adapter.injectKeyUp('Space');
-    adapter.injectKeyUp('ControlRight');
-    adapter.injectKeyUp('ShiftRight');
+    adapter.injectKeyUp('KeyZ');
+    adapter.injectKeyUp('KeyC');
 
-    const idle = adapter.poll(1 / 60, 32);
+    const idle = adapter.poll(1 / 60, 64);
     expect(idle.moveForward).toBe(0);
-    expect(idle.moveRight).toBe(0);
     expect(idle.spinTop).toBe(false);
+    expect(idle.spinDirection).toBe(0);
     expect(idle.jump).toBe(false);
-    expect(idle.crouchOrFold).toBe(false);
-    expect(idle.boostCap).toBe(false);
   });
 
-  it('respects custom key bindings and camera mode hotkeys 1-5 + free-fly axes', () => {
+  it('COMPLETELY blocks robot driving/firing/spin/jump in Camera Modes 3/4/5 and maps Shift/Ctrl to FreeFly Up/Down', () => {
     const modes: CameraMode[] = [];
     const adapter = new InputAdapter({
-      keyBindings: { moveForward: 'ArrowUp', spinTop: 'KeyE' },
       callbacks: { onCameraModeChange: (m) => modes.push(m) },
     });
 
-    adapter.injectKeyDown('ArrowUp', 0);
-    adapter.injectKeyDown('KeyE', 0);
-    adapter.injectKeyDown('Digit5', 0);
-    adapter.injectKeyDown('Space', 0);
-    adapter.injectKeyDown('ShiftLeft', 0);
+    for (const modeKey of ['Digit3', 'Digit4', 'Digit5'] as const) {
+      adapter.injectKeyDown(modeKey, 0);
+      adapter.injectKeyDown('KeyW', 0);
+      adapter.injectKeyDown('ShiftLeft', 0);
+      adapter.injectKeyDown('KeyE', 0);
+      adapter.injectMouseButton(0, true);
+      adapter.injectMouseButton(2, true);
 
-    const frame = adapter.poll(1 / 60, 16);
-    expect(modes).toEqual([5]);
-    expect(frame.cameraMode).toBe(5);
-    expect(frame.moveForward).toBe(1);
-    expect(frame.spinTop).toBe(true);
-    expect(frame.freeFlyUp).toBe(1);
-    expect(frame.freeFlyFast).toBe(true);
-    expect(frame.jump).toBe(false);
-    expect(frame.boostCap).toBe(false);
+      const frame = adapter.poll(1 / 60, 16);
+      expect(frame.moveForward).toBe(1); // Passes through for camera pan/fly!
+      expect(frame.freeFlyUp).toBe(1); // Shift = Camera Up/ZoomOut!
+      expect(frame.firePrimary).toBe(false); // Blocked!
+      expect(frame.fireSecondary).toBe(false); // Blocked!
+      expect(frame.spinTop).toBe(false); // Blocked!
+      expect(frame.spinDirection).toBe(0);
+      expect(frame.jump).toBe(false); // Blocked!
+
+      adapter.injectKeyUp('ShiftLeft');
+      adapter.injectKeyDown('ControlLeft', 20);
+      const downFrame = adapter.poll(1 / 60, 32);
+      expect(downFrame.freeFlyUp).toBe(-1); // Ctrl = Camera Down!
+      adapter.injectKeyUp('ControlLeft');
+      adapter.injectKeyUp('KeyW');
+      adapter.injectKeyUp('KeyE');
+      adapter.injectMouseButton(0, false);
+      adapter.injectMouseButton(2, false);
+    }
+
+    expect(modes).toEqual([3, 4, 5]);
   });
 
-  it('triggers power rune only after holding F for 1000ms and fires quick actions on edge', () => {
+  it('suppresses accidental shot on LMB capture click and enforces Two-Stage ESC', () => {
+    let settingsOpened = 0;
+    let locked = false;
+    const adapter = new InputAdapter({
+      callbacks: {
+        onOpenSettings: () => {
+          settingsOpened += 1;
+        },
+        onPointerLockChange: (v) => {
+          locked = v;
+        },
+      },
+    });
+
+    // Click LMB to acquire capture -> MUST NOT fire on that click!
+    adapter.injectMouseButton(0, true, true);
+    expect(locked).toBe(true);
+    const clickFrame = adapter.poll(1 / 60, 16);
+    expect(clickFrame.firePrimary).toBe(false);
+
+    // Release LMB, then press again while already captured -> NOW fires!
+    adapter.injectMouseButton(0, false);
+    adapter.poll(1 / 60, 32);
+    adapter.injectMouseButton(0, true);
+    const shotFrame = adapter.poll(1 / 60, 48);
+    expect(shotFrame.firePrimary).toBe(true);
+
+    // 1st ESC while captured releases capture ONLY (does NOT open settings/Pause Rail!)
+    adapter.injectKeyDown('Escape', 64);
+    expect(locked).toBe(false);
+    expect(settingsOpened).toBe(0);
+
+    // 2nd ESC when not captured toggles Settings / Pause Rail!
+    adapter.injectKeyDown('Escape', 80);
+    expect(settingsOpened).toBe(1);
+  });
+
+  it('supports native single-source hotkeys P/O/H/F1/Y/N/F11/Tab, wheel zoom, and 1s F-key rune hold', () => {
     const actions: PlayerActionKind[] = [];
+    const events: string[] = [];
     const progressEvents: number[] = [];
-    let spectatorCycles = 0;
 
     const adapter = new InputAdapter({
       callbacks: {
         onAction: (a) => actions.push(a),
         onRuneHoldProgress: (p) => progressEvents.push(p),
-        onCycleSpectatorTarget: () => {
-          spectatorCycles += 1;
-        },
+        onCycleSpectatorTarget: () => events.push('tab'),
+        onOpenPlayerSettings: () => events.push('player-settings'),
+        onConfirm: () => events.push('confirm'),
+        onCancel: () => events.push('cancel'),
+        onToggleFullscreen: () => events.push('fullscreen'),
+        onWheelZoom: (d) => events.push(`wheel:${d}`),
       },
     });
 
-    // Release early -> must NOT trigger rune
+    // Release F early -> must NOT trigger rune
     adapter.injectKeyDown('KeyF', 100);
     adapter.poll(1 / 60, 600);
     expect(actions).not.toContain('trigger-power-rune');
     adapter.injectKeyUp('KeyF');
     expect(adapter.getRuneHoldProgress(700)).toBe(0);
 
-    // Hold full 1000ms -> triggers once
+    // Hold F full 1000ms -> triggers once
     adapter.injectKeyDown('KeyF', 1000);
     adapter.poll(1 / 60, 1500);
     expect(actions).toEqual([]);
@@ -124,13 +205,18 @@ describe('InputAdapter', () => {
     expect(progressEvents.some((p) => p >= 1)).toBe(true);
     adapter.injectKeyUp('KeyF');
 
-    // Quick edge actions
+    // Quick edge actions & modal/UI hotkeys
     adapter.injectKeyDown('KeyO', 3000);
     adapter.injectKeyDown('KeyH', 3000);
     adapter.injectKeyDown('F1', 3000);
     adapter.injectKeyDown('KeyR', 3000);
+    adapter.injectKeyDown('KeyP', 3000);
+    adapter.injectKeyDown('KeyY', 3000);
+    adapter.injectKeyDown('KeyN', 3000);
+    adapter.injectKeyDown('F11', 3000);
     adapter.injectKeyDown('Tab', 3000);
     adapter.injectKeyDown('KeyO', 3010, true); // repeat ignored
+    adapter.injectWheel(2);
 
     expect(actions).toEqual([
       'trigger-power-rune',
@@ -139,10 +225,32 @@ describe('InputAdapter', () => {
       'confirm-respawn',
       'upright-robot',
     ]);
-    expect(spectatorCycles).toBe(1);
+    expect(events).toEqual(['player-settings', 'confirm', 'cancel', 'fullscreen', 'tab', 'wheel:2']);
+    expect(adapter.poll(1 / 60, 3020).wheelDelta).toBe(2);
   });
 
-  it('tracks live mouse buttons (L/M/R) and fuses mouse + touch controls cleanly', () => {
+  it('tracks live mouse buttons (L/M/R), OfficialMouseSensitivity curve, and mouse + touch fusion', () => {
+    const eval60 = OfficialMouseSensitivity.evaluate(36, 60, 60);
+    const eval120 = OfficialMouseSensitivity.evaluate(36, 120, 120);
+    const evalDrop = OfficialMouseSensitivity.evaluate(36, 120, 40);
+    expect(eval60.effectiveDegPerPixel).toBeCloseTo(0.6 * 0.36, 6);
+    expect(eval120.effectiveDegPerPixel).toBeCloseTo(eval60.effectiveDegPerPixel * 0.5, 6);
+    expect(evalDrop.effectiveDegPerPixel).toBeCloseTo(eval120.effectiveDegPerPixel, 6);
+
+    const btnState = new ViewportPointerButtonState();
+    btnState.markCaptureEnteredByLeftButton();
+    btnState.sync(true, false, 'left-pressed', true);
+    expect(btnState.consumeLeftFireInput()).toBe(false);
+    btnState.sync(false, false, 'left-released', true);
+    btnState.sync(true, false, 'left-pressed', true);
+    expect(btnState.consumeLeftFireInput()).toBe(true);
+
+    expect(ViewportMouseCapturePolicy.isDrivingCameraMode(1)).toBe(true);
+    expect(ViewportMouseCapturePolicy.isDrivingCameraMode(2)).toBe(true);
+    expect(ViewportMouseCapturePolicy.isDrivingCameraMode(3)).toBe(false);
+    expect(ViewportMouseCapturePolicy.isDrivingCameraMode(4)).toBe(false);
+    expect(ViewportMouseCapturePolicy.isDrivingCameraMode(5)).toBe(false);
+
     const snapshots: MouseButtonState[] = [];
     const adapter = new InputAdapter({
       callbacks: {
@@ -162,7 +270,7 @@ describe('InputAdapter', () => {
     adapter.addTouchAimDelta(5, 10);
 
     const frame = adapter.poll(1 / 60, 16);
-    expect(frame.moveForward).toBe(1); // 1.0 + 0.7 clamped to 1.0
+    expect(frame.moveForward).toBe(1);
     expect(frame.moveRight).toBeCloseTo(-0.6, 5);
     expect(frame.firePrimary).toBe(true);
     expect(frame.fireSecondary).toBe(true);
@@ -177,12 +285,10 @@ describe('InputAdapter', () => {
       6,
     );
 
-    // Subsequent poll consumes deltas
     const next = adapter.poll(1 / 60, 32);
     expect(next.gimbalYawDeltaRad).toBe(0);
     expect(next.gimbalPitchDeltaRad).toBe(0);
 
-    // Suspending clears transient keyboard & mouse state
     adapter.setSuspended(true);
     expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
     const suspendedFrame = adapter.poll(1 / 60, 48);
@@ -194,9 +300,9 @@ describe('InputAdapter', () => {
     const origNavigator = globalThis.navigator;
     const mockGamepad = {
       connected: true,
-      axes: [0.0, -0.8, 0.5, 0.0], // left Y active, right X active, zero pitch
+      axes: [0.0, -0.8, 0.5, 0.0],
       buttons: Array.from({ length: 16 }, (_, idx) => ({
-        pressed: idx === 7 || idx === 2 || idx === 5, // RT fire, X spin, RB supercap
+        pressed: idx === 7 || idx === 2 || idx === 5,
         value: idx === 7 ? 0.9 : idx === 2 || idx === 5 ? 1 : 0,
       })),
     };
@@ -220,7 +326,6 @@ describe('InputAdapter', () => {
       expect(frame.gimbalPitchDeltaRad).toBeCloseTo(0, 6);
       expect(adapter.getActiveDevice()).toBe('gamepad');
 
-      // Sub-deadzone radial noise must be filtered strictly to zero
       mockGamepad.axes = [0.06, -0.06, 0.08, 0.05];
       const deadFrame = adapter.poll(0.05, 150);
       expect(deadFrame.moveForward).toBe(0);
@@ -264,12 +369,11 @@ describe('TouchLayoutStore', () => {
     const storage = createMemoryStorage();
     const store1 = new TouchLayoutStore(storage);
 
-    // Drag & tweak with out-of-range values to confirm clamping
     store1.updateWidget('btn-fire', {
-      xPct: 1.5, // clamped to 0.96
-      yPct: -0.2, // clamped to 0.06
-      scale: 3.5, // clamped to 2.0
-      opacity: 0.02, // clamped to 0.15
+      xPct: 1.5,
+      yPct: -0.2,
+      scale: 3.5,
+      opacity: 0.02,
       visible: false,
     });
 
@@ -278,7 +382,6 @@ describe('TouchLayoutStore', () => {
 
     expect(storage.data.has(TOUCH_LAYOUT_STORAGE_KEY)).toBe(true);
 
-    // Reload into a brand-new store instance
     const store2 = new TouchLayoutStore(storage);
     expect(store2.getActivePreset().id).toBe(custom.id);
     expect(store2.getActivePreset().name).toBe('竞技三指');
@@ -296,7 +399,6 @@ describe('TouchLayoutStore', () => {
     expect(stick.scale).toBe(1.25);
     expect(stick.opacity).toBe(0.72);
 
-    // Rename & delete custom preset; built-in default cannot be deleted
     expect(store2.renamePreset(custom.id, '大赛专用')).toBe(true);
     expect(store2.getActivePreset().name).toBe('大赛专用');
     expect(store2.deletePreset(BUILTIN_DEFAULT_PRESET_ID)).toBe(false);

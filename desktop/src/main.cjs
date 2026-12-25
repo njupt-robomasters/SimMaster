@@ -49,6 +49,12 @@ const gpuSwitches = buildGpuChromiumSwitches(desktopConfig.gpuPreference);
 for (const sw of gpuSwitches) {
   app.commandLine.appendSwitch(sw);
 }
+// Disable Windows 11 EcoQoS & background tab/window throttling so desktop 3D simulation,
+// WebRTC networking, and local engine telemetry stay responsive when switching to an IDE.
+app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const gpuEnv = buildGpuEnv(desktopConfig.gpuPreference, process.platform);
 for (const [key, value] of Object.entries(gpuEnv)) {
   if (process.env[key] === undefined) {
@@ -193,6 +199,13 @@ function resolveBundledRoots() {
   return { desktopRoot, repoRoot, resourcesPath };
 }
 
+function detectHostRid() {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  if (process.platform === 'win32') return `win-${arch}`;
+  if (process.platform === 'darwin') return `osx-${arch}`;
+  return `linux-${arch}`;
+}
+
 function resolveWebEntryUrl() {
   if (cli.url) return cli.url;
   const { desktopRoot, repoRoot, resourcesPath } = resolveBundledRoots();
@@ -200,7 +213,7 @@ function resolveWebEntryUrl() {
     path.join(resourcesPath, 'app', 'web', 'index.html'),
     path.join(desktopRoot, 'web', 'index.html'),
     path.join(repoRoot, 'web', 'dist', 'index.html'),
-    path.join(repoRoot, 'dist-preview', 'web', 'index.html'),
+    path.join(repoRoot, 'tmp', 'preview', 'web', 'index.html'),
   ];
   for (const file of candidates) {
     if (fs.existsSync(file)) {
@@ -212,6 +225,7 @@ function resolveWebEntryUrl() {
 
 function resolveEngineLaunchSpec() {
   const { repoRoot, resourcesPath } = resolveBundledRoots();
+  const hostRid = detectHostRid();
   const exeName = process.platform === 'win32' ? 'SimMaster.Engine.exe' : 'SimMaster.Engine';
 
   if (cli.enginePath && fs.existsSync(cli.enginePath)) {
@@ -222,9 +236,9 @@ function resolveEngineLaunchSpec() {
 
   const exeCandidates = [
     path.join(resourcesPath, 'runtime', 'engine', exeName),
-    path.join(repoRoot, 'dist-preview', 'runtime', 'engine', exeName),
-    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'win-x64', 'publish', exeName),
-    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'publish', exeName),
+    path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, exeName),
+    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', exeName),
+    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', exeName),
   ];
   for (const exe of exeCandidates) {
     if (fs.existsSync(exe)) {
@@ -234,9 +248,9 @@ function resolveEngineLaunchSpec() {
 
   const dllCandidates = [
     path.join(resourcesPath, 'runtime', 'engine', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'dist-preview', 'runtime', 'engine', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Debug', 'net8.0', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
   ];
   for (const dll of dllCandidates) {
     if (fs.existsSync(dll)) {

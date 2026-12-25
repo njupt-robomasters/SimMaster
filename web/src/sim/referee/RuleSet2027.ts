@@ -366,6 +366,61 @@ export function getArenaDimensions(arenaId: ArenaId): { widthX: number; depthY: 
   }
 }
 
+export interface ArenaPlayableBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  defaultFloorZ: number;
+  isInfinite: boolean;
+}
+
+/**
+ * Authoritative MuJoCo Z-up playable boundaries matching native `MujocoArenaPhysicsWorld.cs:194-200`.
+ * Note: `lab_flat` is an infinite calibration plane (`isInfinite = true`, NEVER clamped to 32x32!).
+ */
+export function getArenaPlayableBounds(arenaId: ArenaId): ArenaPlayableBounds {
+  switch (arenaId) {
+    case 'rmul2027_1v1':
+      return {
+        minX: -2.46,
+        maxX: 2.46,
+        minY: -2.46,
+        maxY: 2.46,
+        defaultFloorZ: 0,
+        isInfinite: false,
+      };
+    case 'rmul2027_3v3':
+      return {
+        minX: -5.96,
+        maxX: 5.96,
+        minY: -3.96,
+        maxY: 3.96,
+        defaultFloorZ: 0,
+        isInfinite: false,
+      };
+    case 'lab_flat':
+      return {
+        minX: -100000,
+        maxX: 100000,
+        minY: -100000,
+        maxY: 100000,
+        defaultFloorZ: 0,
+        isInfinite: true,
+      };
+    case 'rmuc2027_7v7':
+    default:
+      return {
+        minX: -13.94,
+        maxX: 13.94,
+        minY: -7.44,
+        maxY: 7.44,
+        defaultFloorZ: -0.001,
+        isInfinite: false,
+      };
+  }
+}
+
 export interface ArenaTunnelGate {
   route: number;
   centerX: number;

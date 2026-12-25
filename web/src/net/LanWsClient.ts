@@ -425,6 +425,18 @@ export class LanWsClient {
 
     try {
       const env = decodeEnvelope(decodedFrame.payload);
+      if (env.roomPing && typeof env.roomPing.pingSeq === 'number') {
+        // Automatically reply to native desktop server RoomPing on channel 1
+        this.sendEnvelope(
+          {
+            roomPong: {
+              timestampMs: env.roomPing.timestampMs ?? Date.now(),
+              pingSeq: env.roomPing.pingSeq,
+            },
+          },
+          1
+        );
+      }
       if (env.roomPong && typeof env.roomPong.pingSeq === 'number') {
         const sentAt = this.pendingPings.get(env.roomPong.pingSeq);
         if (sentAt !== undefined) {

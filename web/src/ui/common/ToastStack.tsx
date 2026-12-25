@@ -1,19 +1,27 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { useAppStore, type ToastItem, type ToastKind } from '@/store';
+import { ChamferPanel, type ChamferAccent } from './ChamferPanel';
 
 const ICON_BY_KIND: Record<ToastKind, React.ReactNode> = {
-  info: <Info className="w-4 h-4 text-sky-400 shrink-0" />,
-  success: <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />,
-  warning: <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />,
-  error: <XCircle className="w-4 h-4 text-red-400 shrink-0" />,
+  info: <Info className="w-4 h-4 text-[#38BDF8] shrink-0" />,
+  success: <CheckCircle2 className="w-4 h-4 text-[#2ECC71] shrink-0" />,
+  warning: <AlertTriangle className="w-4 h-4 text-[#F4A261] shrink-0" />,
+  error: <XCircle className="w-4 h-4 text-[#E63946] shrink-0" />,
 };
 
-const BORDER_BY_KIND: Record<ToastKind, string> = {
-  info: 'border-sky-400/40 bg-[#0b1624]/92',
-  success: 'border-emerald-400/40 bg-[#091c17]/92',
-  warning: 'border-amber-400/45 bg-[#1f1708]/92',
-  error: 'border-red-400/45 bg-[#200d10]/92',
+const ACCENT_BY_KIND: Record<ToastKind, ChamferAccent> = {
+  info: 'cyan',
+  success: 'emerald',
+  warning: 'amber',
+  error: 'red',
+};
+
+const HEX_BY_KIND: Record<ToastKind, string> = {
+  info: '#38B6FF',
+  success: '#2ECC71',
+  warning: '#F4A261',
+  error: '#E63946',
 };
 
 function ToastRow({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string) => void }) {
@@ -24,21 +32,28 @@ function ToastRow({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string
   }, [item.id, item.durationMs, onDismiss]);
 
   return (
-    <div
+    <ChamferPanel
       role="alert"
-      className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded border shadow-xl backdrop-blur-md text-xs text-slate-100 max-w-sm ${BORDER_BY_KIND[item.kind]}`}
+      accent={ACCENT_BY_KIND[item.kind]}
+      accentEdge="left"
+      accentColor={HEX_BY_KIND[item.kind]}
+      borderColor={`${HEX_BY_KIND[item.kind]}88`}
+      surfaceColor="rgba(11, 18, 31, 0.94)"
+      cutSize={8}
+      className="pointer-events-auto max-w-sm shadow-xl"
+      bodyClassName="flex items-start gap-2.5 px-3.5 py-2.5 text-xs text-[#F0F4F8]"
     >
       {ICON_BY_KIND[item.kind]}
       <span className="flex-1 leading-relaxed break-words">{item.message}</span>
       <button
         type="button"
         onClick={() => onDismiss(item.id)}
-        className="text-slate-400 hover:text-slate-100 transition-colors cursor-pointer"
+        className="text-[#9BB0C9] hover:text-white transition-colors cursor-pointer"
         aria-label="Close"
       >
         <X className="w-3.5 h-3.5" />
       </button>
-    </div>
+    </ChamferPanel>
   );
 }
 
@@ -50,7 +65,7 @@ export function ToastStack({ className = '' }: { className?: string }) {
 
   return (
     <div
-      className={`pointer-events-none fixed bottom-4 right-4 z-[90] flex flex-col gap-2 items-end ${className}`}
+      className={`pointer-events-none fixed bottom-12 right-4 z-[90] flex flex-col gap-2 items-end ${className}`}
     >
       {toasts.map((item) => (
         <ToastRow key={item.id} item={item} onDismiss={dismissToast} />

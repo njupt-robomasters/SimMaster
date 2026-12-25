@@ -160,7 +160,7 @@ describe('AssetManager', () => {
         });
       }
       fetchedAssetUrls.push(url);
-      const body = filePayloads.get(url);
+      const body = filePayloads.get(url.split('?')[0]);
       if (body === undefined) {
         return new Response('Not found', { status: 404 });
       }
@@ -208,7 +208,7 @@ describe('AssetManager', () => {
     expect(third.cachedFileCount).toBe(1);
     expect(third.downloadedFileCount).toBe(1);
     expect(third.updatedFileCount).toBe(1);
-    expect(fetchedAssetUrls).toEqual(['./assets/i18n/zh-CN.json']);
+    expect(fetchedAssetUrls).toEqual(['./assets/i18n/zh-CN.json?v=hash-i18']);
     expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'updated-v2' });
 
     manager.dispose();
@@ -318,5 +318,49 @@ describe('AssetManager', () => {
     expect(formatBytes(2.5 * 1024 * 1024)).toBe('2.50 MB');
     expect(formatSpeed(0)).toBe('0.0 MB/s');
     expect(formatSpeed(3.4 * 1024 * 1024)).toBe('3.4 MB/s');
+  });
+
+  it('loads multiple root bundles with unified maxPercent scaling, clearOnComplete=false, and skipEmitWhenFullyCached=true', async () => {
+    const manifest = makeManifest();
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === './assets/asset-manifest.json') {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      return makeStreamingResponse(`payload:${url}`);
+    });
+
+    const manager = new AssetManager({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      forceMemory: true,
+    });
+
+    const events: Array<AssetLoadProgress | null> = [];
+    manager.onProgress((p) => events.push(p));
+
+    const first = await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7'], {
+      blocking: true,
+      primaryBundleId: 'arena_rmuc2027_7v7',
+      maxPercent: 95,
+      clearOnComplete: false,
+    });
+    expect(first.downloadedFileCount).toBe(5);
+    expect(first.totalBytes).toBeGreaterThan(0);
+    // Ended at 95% and did NOT emit null because clearOnComplete=false
+    const nonNull = events.filter((e): e is AssetLoadProgress => e !== null);
+    expect(nonNull[nonNull.length - 1]?.percent).toBe(95);
+    expect(events[events.length - 1]).not.toBeNull();
+
+    // Second call with skipEmitWhenFullyCached=true emits ZERO progress events
+    events.length = 0;
+    const second = await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7'], {
+      blocking: false,
+      skipEmitWhenFullyCached: true,
+    });
+    expect(second.cachedFileCount).toBe(5);
+    expect(second.downloadedFileCount).toBe(0);
+    expect(events).toHaveLength(0);
+
+    manager.dispose();
   });
 });

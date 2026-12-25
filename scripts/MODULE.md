@@ -1,0 +1,19 @@
+# scripts
+
+仓库级工程编排、声明式资产管线、协议生成、发布打包与自动化验证脚本目录。**严禁打入发布归档或被运行时代码调用。**
+
+## 关键入口文件
+- `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
+- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `nir905` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/asset-manifest.json`）。
+- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `backend/.artifacts/<rid>/` 与 `backend/.artifacts/publish/<rid>/`。
+- `publish-preview.mjs` & `preview-server.mjs`：将 `web/dist/` 原子发布至 `tmp/preview/web/` 并提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `18080`，`/__health` 探针）。
+- `package-desktop.mjs`：统一发布打包器，生成 `release/SimMaster-<ver>-web.zip`、`release/<rid>/`、`release/SimMaster-<ver>-<rid>.{zip,tar.gz}` 与 `release/SHA256SUMS.txt`，内置构建脚本零泄漏强校验。
+- `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：随机端口 `0` 端到端 Chrome CDP + 实时 `.NET 8 Engine` 验收与视觉对比拼图脚本。
+
+## 契约与不变量
+- 由顶层入口 `SimMaster.ps1` / `SimMaster.sh` 与根 `package.json` 统一编排调用。
+- `package-desktop.mjs` 在发布前强校验归档中不含 `scripts/` 及任何 `.mjs`/`.py` 构建脚本。
+
+## 依赖边界
+- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `webp_worker.py` / 拼图）、`.NET 8 SDK`。
+- **禁止被引用**：`web/`、`desktop/`、`backend/` 生产代码不得导入本目录任何文件。

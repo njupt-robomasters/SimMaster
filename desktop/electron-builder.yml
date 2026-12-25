@@ -1,0 +1,134 @@
+appId: io.simmaster.desktop
+productName: SimMaster
+executableName: SimMaster
+copyright: Copyright (c) SimMaster Contributors
+asar: false
+
+directories:
+  app: .
+  output: ../release/electron-builder
+
+protocols:
+  - name: SimMaster
+    schemes:
+      - simmaster
+
+files:
+  - src/**/*.cjs
+  - package.json
+  - node_modules/koffi/index.js
+  - node_modules/koffi/indirect.js
+  - node_modules/koffi/package.json
+  - node_modules/koffi/LICENSE.txt
+  - "!**/*.d.ts"
+  - "!test/**"
+  - "!scripts/**"
+  - "!native/**"
+
+extraResources:
+  - from: ../web/dist
+    to: app/web
+    filter:
+      - "**/*"
+  - from: ../assets
+    to: app/web/assets
+    filter:
+      - "**/*"
+
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: SimMaster-${version}-win-${arch}.${ext}
+  files:
+    - node_modules/koffi/build/koffi/win32_x64/**/*
+  extraResources:
+    - from: ../backend/.artifacts/publish/win-x64
+      to: runtime/engine
+      filter:
+        - "**/*"
+    - from: ../tools/windows/renode
+      to: runtime/renode
+      filter:
+        - "**/*"
+    - from: ../tools/windows/mujoco
+      to: runtime/mujoco
+      filter:
+        - "mujoco.dll"
+        - "LICENSE"
+        - "VERSION"
+    - from: ../backend/.artifacts/render/win-x64
+      to: runtime/render
+      filter:
+        - "**/*"
+
+linux:
+  category: Development
+  synopsis: RoboMaster 2027 cross-platform simulator
+  desktop:
+    entry:
+      Name: SimMaster
+      MimeType: x-scheme-handler/simmaster;
+      StartupWMClass: SimMaster
+  target:
+    - target: tar.gz
+      arch:
+        - x64
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: SimMaster-${version}-linux-${arch}.${ext}
+  files:
+    - node_modules/koffi/build/koffi/linux_x64/**/*
+  extraResources:
+    - from: ../backend/.artifacts/publish/linux-x64
+      to: runtime/engine
+      filter:
+        - "**/*"
+    - from: ../tools/linux/renode
+      to: runtime/renode
+      filter:
+        - "**/*"
+    - from: ../tools/linux/mujoco
+      to: runtime/mujoco
+      filter:
+        - "libmujoco.so*"
+        - "LICENSE"
+        - "VERSION"
+    - from: ../backend/.artifacts/render/linux-x64
+      to: runtime/render
+      filter:
+        - "**/*"
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  artifactName: SimMaster-${version}-macos-${arch}.${ext}
+  files:
+    - node_modules/koffi/build/koffi/darwin_arm64/**/*
+  extraResources:
+    - from: ../backend/.artifacts/publish/osx-arm64
+      to: runtime/engine
+      filter:
+        - "**/*"
+    - from: ../tools/macos/renode
+      to: runtime/renode
+      filter:
+        - "**/*"
+    - from: ../tools/macos/mujoco
+      to: runtime/mujoco
+      filter:
+        - "libmujoco.dylib"
+        - "LICENSE"
+        - "VERSION"
+    - from: ../backend/.artifacts/render/osx-arm64
+      to: runtime/render
+      filter:
+        - "**/*"

@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../assets/robots/wheel_leg/physics/robot.xml" LogicalName="SimMaster.defaultRobot.xml" />
-    <InternalsVisibleTo Include="SimMaster.Tests" />
+    <InternalsVisibleTo Include="SimMaster.Engine.Tests" />
     <ProjectReference Include="..\SimMaster.Core\SimMaster.Core.csproj" />
   </ItemGroup>
 </Project>

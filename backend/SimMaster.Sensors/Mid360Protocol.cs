@@ -1,8 +1,6 @@
 using System.Net;
-using System.Numerics;
 using System.Text;
 using SimMaster.Core;
-using SimMaster.Physics;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace SimMaster.Sensors;
@@ -271,7 +269,7 @@ internal sealed class Mid360Protocol
         return bytes;
     }
 
-    internal static int Points(Span<byte> packet, LidarScan scan, int offset, byte format, byte frame)
+    internal static int Points(Span<byte> packet, Mid360Scan scan, int offset, byte format, byte frame)
     {
         int stride = format == 1 ? 14 : 8;
         int count = Math.Min(PointsPerPacket, scan.Points.Length - offset);
@@ -281,19 +279,26 @@ internal sealed class Mid360Protocol
         {
             var point = scan.Points[offset + i];
             var entry = packet.Slice(DataHeader + i * stride, stride);
-            for (int j = 0; j < 3; j++)
+            if (format == 1)
             {
-                if (format == 1) WriteInt32LittleEndian(entry[(4 * j)..], (int)MathF.Round(1000 * point[j]));
-                else WriteInt16LittleEndian(entry[(2 * j)..], (short)MathF.Round(100 * point[j]));
+                WriteInt32LittleEndian(entry[0..], (int)MathF.Round(1000f * point.X));
+                WriteInt32LittleEndian(entry[4..], (int)MathF.Round(1000f * point.Y));
+                WriteInt32LittleEndian(entry[8..], (int)MathF.Round(1000f * point.Z));
             }
-            entry[^2] = point == Vector3.Zero ? (byte)0 : (byte)100;
-            entry[^1] = 0;
+            else
+            {
+                WriteInt16LittleEndian(entry[0..], (short)Math.Clamp((int)MathF.Round(100f * point.X), short.MinValue, short.MaxValue));
+                WriteInt16LittleEndian(entry[2..], (short)Math.Clamp((int)MathF.Round(100f * point.Y), short.MinValue, short.MaxValue));
+                WriteInt16LittleEndian(entry[4..], (short)Math.Clamp((int)MathF.Round(100f * point.Z), short.MinValue, short.MaxValue));
+            }
+            entry[^2] = point.IsEmpty ? (byte)0 : point.Reflectivity;
+            entry[^1] = point.Tag;
         }
         WriteUInt32LittleEndian(packet[24..], Crc32(packet[28..]));
         return packet.Length;
     }
 
-    internal static void Imu(Span<byte> packet, LidarImu sample, ushort counter)
+    internal static void Imu(Span<byte> packet, Mid360Imu sample, ushort counter)
     {
         WriteHeader(packet, 0, 0, counter, 1, sample.TimestampNs);
         for (int i = 0; i < 3; i++)

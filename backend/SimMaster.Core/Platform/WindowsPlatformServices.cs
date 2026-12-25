@@ -256,83 +256,6 @@ internal sealed class WindowsPlatformServices : IPlatformServices
         return list.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public void ApplyNoActivateBottomMost(IntPtr nativeWindowHandle)
-    {
-        if (nativeWindowHandle == IntPtr.Zero) return;
-        try
-        {
-            const int GWL_EXSTYLE = -20;
-            const long WS_EX_NOACTIVATE = 0x08000000L;
-            const uint SWP_NOSIZE = 0x0001;
-            const uint SWP_NOMOVE = 0x0002;
-            const uint SWP_NOACTIVATE = 0x0010;
-            var curStyle = GetWindowLongPtr(nativeWindowHandle, GWL_EXSTYLE).ToInt64();
-            SetWindowLongPtr(nativeWindowHandle, GWL_EXSTYLE, new IntPtr(curStyle | WS_EX_NOACTIVATE));
-            SetWindowPos(nativeWindowHandle, new IntPtr(1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-        catch { }
-    }
-
-    private RECT? _cursorClip;
-    private IntPtr _previousCursor;
-
-    public bool TryCenterCursorInWindow(IntPtr nativeWindowHandle, out int screenX, out int screenY)
-    {
-        screenX = screenY = 0;
-        if (nativeWindowHandle == IntPtr.Zero || GetForegroundWindow() != nativeWindowHandle
-            || !GetClientRect(nativeWindowHandle, out var rect) || rect.Right <= 1 || rect.Bottom <= 1)
-            return false;
-
-        // The HWND client rectangle and system pointer use physical pixels, including on mixed-DPI desktops.
-        var origin = new POINT();
-        if (!ClientToScreen(nativeWindowHandle, ref origin)) return false;
-        rect.Left = origin.X;
-        rect.Top = origin.Y;
-        rect.Right += origin.X;
-        rect.Bottom += origin.Y;
-        screenX = rect.Left + (rect.Right - rect.Left) / 2;
-        screenY = rect.Top + (rect.Bottom - rect.Top) / 2;
-        if (_cursorClip is not { } last || last.Left != rect.Left || last.Top != rect.Top
-            || last.Right != rect.Right || last.Bottom != rect.Bottom)
-        {
-            if (!ClipCursor(ref rect)) return false;
-            if (_cursorClip == null) _previousCursor = GetCursor();
-            _cursorClip = rect;
-        }
-        SetCursor(IntPtr.Zero);
-        if (SetCursorPos(screenX, screenY)) return true;
-        ReleaseCursorLock();
-        return false;
-    }
-
-    public void ReleaseCursorLock()
-    {
-        if (_cursorClip is not { } clip) return;
-        _cursorClip = null;
-        // Focus may already have moved to a different application with its own pointer constraint.
-        if (!GetClipCursor(out var current) || current.Equals(clip) || GetForegroundWindow() == GetActiveWindow())
-            ClipCursor(IntPtr.Zero);
-        SetCursor(_previousCursor != IntPtr.Zero ? _previousCursor : LoadCursor(IntPtr.Zero, 32512));
-        _previousCursor = IntPtr.Zero;
-    }
-
-    public bool TryGetCursorScreenPosition(out int screenX, out int screenY)
-    {
-        screenX = 0;
-        screenY = 0;
-        try
-        {
-            if (GetCursorPos(out var pt))
-            {
-                screenX = pt.X;
-                screenY = pt.Y;
-                return true;
-            }
-        }
-        catch { }
-        return false;
-    }
-
     /// <summary>
     /// Windows Task Manager 1:1 CPU sampler using Win32 PDH
     /// "\Processor Information(_Total)\% Processor Utility" + "% Processor Performance",
@@ -494,9 +417,6 @@ internal sealed class WindowsPlatformServices : IPlatformServices
     private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, IntPtr lprcMonitor, IntPtr dwData);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -613,48 +533,6 @@ internal sealed class WindowsPlatformServices : IPlatformServices
     [DllImport("advapi32.dll")]
     private static extern int RegCloseKey(IntPtr hKey);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetCursorPos(int x, int y);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetActiveWindow();
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetCursor();
-
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(ref RECT clip);
-
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(IntPtr clip);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetClipCursor(out RECT clip);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetCursor(IntPtr cursor);
-
-    [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
-    private static extern IntPtr LoadCursor(IntPtr instance, int resource);
-
     private sealed class WindowsHighResWaiter : IHighResWaiter
     {
         private const uint CreateWaitableTimerHighResolution = 0x00000002;
@@ -701,7 +579,4 @@ internal sealed class WindowsPlatformServices : IPlatformServices
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
 }

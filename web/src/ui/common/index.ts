@@ -4,3 +4,8 @@ export * from './SegmentedControl';
 export * from './CapabilityGateBadge';
 export * from './ControlLeaseBanner';
 export * from './ToastStack';
+export * from './ScaledAnchorBox';
+export * from './KeyCapBadge';
+export * from './TacticalToggleRow';
+export * from './ControlHintStrip';
+export * from './PageBreadcrumbBar';

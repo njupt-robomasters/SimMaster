@@ -1,8 +1,10 @@
 import type {
   ArenaId,
   AssetCacheSummary,
+  CameraMode,
   ControlSource,
   EngineCapabilities,
+  HostMigrationSnapshot,
   KeyBindingsConfig,
   LobbyRules,
   LogLevel,
@@ -13,6 +15,7 @@ import type {
   PlayerIdentityRecord,
   RelayEndpointConfig,
   RenderBackendId,
+  RenderPropState,
   RenderQualityConfig,
   RoomDirectoryEntry,
   RoomMemberView,
@@ -21,12 +24,14 @@ import type {
   TurnConfig,
   VenueId,
 } from '@/contracts';
-import type { SupportedLanguage } from '@/i18n';
+import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import type { LanguagePreference } from '@/i18n';
 
 export type AppScreen = 'menu' | 'solo-setup' | 'lobby' | 'room' | 'arena';
 
 export type OverlayId =
   | 'settings'
+  | 'playerSettings'
   | 'oscilloscope'
   | 'vt13'
   | 'touchEditor'
@@ -70,6 +75,8 @@ export interface RobotCatalogEntry {
   capabilitySlots: string[];
   canStrafe: boolean;
   canJump: boolean;
+  hasFold?: boolean;
+  hasLegs?: boolean;
   isCustomImported?: boolean;
   boardCount?: number;
 }
@@ -119,6 +126,7 @@ export interface AppCommandBus {
   requestControlTakeover?: () => Promise<void> | void;
   switchRenderBackend?: (backendId: RenderBackendId) => Promise<void> | void;
   applyRenderQuality?: (quality: RenderQualityConfig) => void;
+  previewArena?: (arenaId: ArenaId, venueId: VenueId) => Promise<void> | void;
   startSoloSession?: (params: {
     arenaId: ArenaId;
     venueId: VenueId;
@@ -167,7 +175,21 @@ export interface AppCommandBus {
   exportDiagnosticLogsZip?: () => Promise<void> | void;
   syncKeyBindings?: (bindings: KeyBindingsConfig) => void;
   syncAudioConfig?: (audio: AudioConfig) => void;
-  syncLanguage?: (lang: SupportedLanguage) => void;
+  syncLanguage?: (lang: LanguagePreference) => void;
+
+  // In-Arena Official Referee, Props, Camera & Vehicle Controls
+  selectCameraMode?: (mode: CameraMode) => void;
+  applyRefereeCommand?: (action: string, targetId?: number, value?: number) => void;
+  applyPropOverride?: (patch: Partial<RenderPropState>) => void;
+  locatePropCamera?: (prop: string, team: 'red' | 'blue') => void;
+  launchDartTest?: (team: 'red' | 'blue', target: string) => void;
+  editScoreboardField?: (field: string, team: 'red' | 'blue' | 'neutral', value: number) => void;
+  switchPlayerRobot?: (config: {
+    team: TeamSide;
+    robotId: number;
+    profileId: string;
+    controlSource: ControlSource;
+  }) => Promise<void> | void;
 }
 
 export type EngineCapabilityKey = keyof Pick<

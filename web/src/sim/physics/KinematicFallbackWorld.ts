@@ -1,4 +1,12 @@
-import type { ArenaId, DirectControlInput, QuatTuple, Vec3Tuple } from '@/contracts';
+import type {
+  ArenaId,
+  DirectControlInput,
+  ExtendedDirectControlInput,
+  LegStance,
+  QuatTuple,
+  SpinDirection,
+  Vec3Tuple,
+} from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
 import { DEFAULT_ROBOT_PARAMETERS } from '../types';
 import {
@@ -7,9 +15,10 @@ import {
   quatFromAxisAngle,
   vec3,
   wrapAngleRad,
+  yawFromQuat,
 } from '../math3d';
 import {
-  getArenaDimensions,
+  getArenaPlayableBounds,
   needsLowProfileTunnel,
 } from '../referee/RuleSet2027';
 import { ChassisEnergy2027, type PowerControlPolicy } from '../referee/ChassisEnergy2027';
@@ -50,16 +59,23 @@ interface InternalRobotBody {
   jumpBufferTimer: number;
   prevJumpPressed: boolean;
   isFolded: boolean;
+  wantFold: boolean;
   foldSmallYawRad: number;
   foldPitchRad: number;
   legHeightM: number;
+  legStance: LegStance;
   energy: ChassisEnergy2027;
   chassisPowerLimitW: number;
   externalCutSeconds: number;
 }
 
 /**
- * Pure data-driven spawn poses in MuJoCo right-handed Z-up meters matching SimMaster arenas.
+ * Pure data-driven spawn poses in MuJoCo right-handed Z-up meters matching native
+ * `SimRender/pipeline/transforms.cpp` & `RuleSet2027` (`X_mj = X_gltf`, `Y_mj = -Z_gltf`):
+ * - `rmuc2027_7v7`: Red `(5.95, -2.20)` / Blue `(-5.95, +2.20)`
+ * - `rmul2027_3v3`: Red `(4.35, -2.20)` / Blue `(-4.35, +2.20)`
+ * - `rmul2027_1v1`: Red `(1.55, -1.55)` / Blue `(-1.55, +1.55)`
+ * - `lab_flat`:     Red `(2.00,  0.00)` / Blue `(-2.00,  0.00)`
  */
 export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpawnPose {
   const isRed = robotId < 100;
@@ -69,22 +85,22 @@ export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpa
 
   if (arenaId === 'rmuc2027_7v7') {
     const offsets: Record<number, [number, number]> = {
-      1: [6.8, 1.4],
-      3: [6.2, -1.4],
-      4: [7.2, 0.2],
-      6: [8.0, -3.2],
-      7: [5.95, -2.2],
+      1: [10.34, -0.52],
+      3: [5.95, -2.2],
+      4: [11.92, -1.31],
+      6: [12.68, -0.76],
+      7: [11.92, 1.31],
     };
-    const [ox, oy] = offsets[num] ?? [6.5, 0];
+    const [ox, oy] = offsets[num] ?? [5.95, -2.2];
     return { position: vec3(sign * ox, sign * oy, 0), yawRad };
   }
   if (arenaId === 'rmul2027_3v3') {
     const offsets: Record<number, [number, number]> = {
-      1: [4.35, -2.2],
-      3: [4.35, -1.5],
-      7: [2.3, -0.2],
+      1: [5.15, -2.65],
+      3: [4.35, -2.2],
+      7: [4.8, -1.4],
     };
-    const [ox, oy] = offsets[num] ?? [4.35, -1.5];
+    const [ox, oy] = offsets[num] ?? [4.35, -2.2];
     return { position: vec3(sign * ox, sign * oy, 0), yawRad };
   }
   if (arenaId === 'rmul2027_1v1') {
@@ -92,12 +108,12 @@ export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpa
   }
   // lab_flat
   const offsets: Record<number, [number, number]> = {
-    1: [2.8, -1.5],
+    1: [2.0, 1.4],
     3: [2.0, 0.0],
-    4: [2.5, 1.2],
-    7: [3.2, 0.8],
+    4: [2.0, -1.4],
+    7: [3.2, 0.0],
   };
-  const [ox, oy] = offsets[num] ?? [2.0, 0];
+  const [ox, oy] = offsets[num] ?? [2.0, 0.0];
   return { position: vec3(sign * ox, sign * oy, 0), yawRad };
 }
 
@@ -107,30 +123,48 @@ export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpa
  */
 export function sampleArenaFloorZ(arenaId: ArenaId, x: number, y: number): number {
   if (arenaId === 'rmuc2027_7v7') {
-    // Symmetric red/blue central highland ramp near |x| in [1.38, 3.67], |y| <= 2.91
     const ax = Math.abs(x);
     const ay = Math.abs(y);
     if (ax >= 1.38 && ax <= 3.67 && ay <= 2.91) {
-      // Smooth ramp up from x=3.67 (0m) to x=2.6 (0.35m plateau)
       if (ax > 2.6) {
         return clamp(((3.67 - ax) / (3.67 - 2.6)) * 0.35, 0, 0.35);
       }
       return 0.35;
     }
-    // Road bridge elevation near |y| in [5.4, 7.5], |x| < 1.5
     if (ay >= 5.4 && ay <= 7.5 && ax <= 1.5) {
       return 0.05;
     }
     return 0;
   }
   if (arenaId === 'rmul2027_3v3') {
-    // Slight central raised platform (0.12 m) inside central 3x3m zone
     const d = Math.max(Math.abs(x), Math.abs(y));
     if (d <= 1.5) return 0.12;
     if (d <= 2.0) return ((2.0 - d) / 0.5) * 0.12;
     return 0;
   }
   return 0;
+}
+
+function hasFiveBarLegs(manifest: RobotManifest): boolean {
+  return Boolean(
+    manifest.transmissions &&
+      Object.values(manifest.transmissions).some((t) => t.type === 'symmetric_five_bar'),
+  );
+}
+
+function buildStandingJoints(manifest: RobotManifest): Record<string, number> {
+  const joints: Record<string, number> = {};
+  for (const j of manifest.syncJoints) {
+    joints[j] = manifest.standingPose.jointAnglesRad?.[j] ?? 0;
+  }
+  if (manifest.kinematics.fold) {
+    const f = manifest.kinematics.fold;
+    joints[f.smallYawJoint] = f.yawStandingRad;
+    joints[f.pitchJoint] = f.pitchStandingRad;
+    joints[f.followerJoint] = -f.pitchStandingRad;
+    joints[manifest.joints.gimbalPitch.joint] = -f.pitchStandingRad;
+  }
+  return joints;
 }
 
 /**
@@ -159,25 +193,25 @@ export class KinematicFallbackWorld {
     const team: 'red' | 'blue' = robotId < 100 ? 'red' : 'blue';
     const spawn = customSpawn ?? getDefaultSpawnPose(this.arenaId, robotId);
     const floorZ = sampleArenaFloorZ(this.arenaId, spawn.position.x, spawn.position.y);
-    const baseHeight = manifest.standingPose.baseHeightM;
-    const initJoints: Record<string, number> = {};
-    for (const j of manifest.syncJoints) {
-      initJoints[j] = manifest.standingPose.jointAnglesRad?.[j] ?? 0;
-    }
+    const hasLegs = hasFiveBarLegs(manifest);
+    const wheelR = manifest.standingPose.wheelRadiusM;
+    const defaultLegHeight = hasLegs
+      ? (manifest.kinematics.lowLengthM ?? Math.max(0.08, manifest.standingPose.baseHeightM - wheelR))
+      : manifest.standingPose.baseHeightM;
+    const restBaseHeight = hasLegs ? defaultLegHeight + wheelR : manifest.standingPose.baseHeightM;
 
+    const initJoints = buildStandingJoints(manifest);
     const wheelAngles: Record<string, number> = {};
     for (const w of manifest.kinematics.wheelJoints) {
       wheelAngles[w] = 0;
     }
 
     const fold = manifest.kinematics.fold;
-    const defaultLegHeight = manifest.kinematics.middleLengthM ?? baseHeight;
-
     const body: InternalRobotBody = {
       robotId,
       team,
       manifest,
-      position: vec3(spawn.position.x, spawn.position.y, floorZ + baseHeight),
+      position: vec3(spawn.position.x, spawn.position.y, floorZ + restBaseHeight),
       yawRad: spawn.yawRad,
       pitchRad: 0,
       rollRad: 0,
@@ -193,9 +227,11 @@ export class KinematicFallbackWorld {
       jumpBufferTimer: 0,
       prevJumpPressed: false,
       isFolded: false,
+      wantFold: false,
       foldSmallYawRad: fold ? fold.yawStandingRad : 0,
       foldPitchRad: fold ? fold.pitchStandingRad : 0,
       legHeightM: defaultLegHeight,
+      legStance: 'low',
       energy: new ChassisEnergy2027(),
       chassisPowerLimitW: manifest.directDrive.powerLimit?.maxPowerW ?? 80,
       externalCutSeconds: 0,
@@ -224,11 +260,16 @@ export class KinematicFallbackWorld {
     const b = this.bodies.get(robotId);
     if (!b) return;
     const floorZ = sampleArenaFloorZ(this.arenaId, b.position.x, b.position.y);
+    const hasLegs = hasFiveBarLegs(b.manifest);
+    const baseHeight = hasLegs
+      ? (b.manifest.kinematics.lowLengthM ?? 0.14) + b.manifest.standingPose.wheelRadiusM
+      : b.manifest.standingPose.baseHeightM;
     b.rollRad = 0;
     b.pitchRad = 0;
-    b.position.z = Math.max(b.position.z, floorZ + b.manifest.standingPose.baseHeightM + 0.08);
+    b.position.z = Math.max(b.position.z, floorZ + baseHeight + 0.04);
     b.linearVelocity.z = Math.max(0, b.linearVelocity.z);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
+    this.resetChildJoints(b);
   }
 
   returnToSpawn(robotId: number): void {
@@ -236,13 +277,20 @@ export class KinematicFallbackWorld {
     if (!b) return;
     const spawn = getDefaultSpawnPose(this.arenaId, robotId);
     const floorZ = sampleArenaFloorZ(this.arenaId, spawn.position.x, spawn.position.y);
-    b.position = vec3(spawn.position.x, spawn.position.y, floorZ + b.manifest.standingPose.baseHeightM);
+    const hasLegs = hasFiveBarLegs(b.manifest);
+    const baseHeight = hasLegs
+      ? (b.manifest.kinematics.lowLengthM ?? 0.14) + b.manifest.standingPose.wheelRadiusM
+      : b.manifest.standingPose.baseHeightM;
+    b.position = vec3(spawn.position.x, spawn.position.y, floorZ + baseHeight);
     b.yawRad = spawn.yawRad;
+    b.rollRad = 0;
+    b.pitchRad = 0;
     b.gimbalWorldYawRad = spawn.yawRad;
     b.gimbalPitchRad = 0;
     b.linearVelocity = vec3(0, 0, 0);
     b.angularVelocity = vec3(0, 0, 0);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
+    this.resetChildJoints(b);
   }
 
   setRobotPoseDirect(
@@ -252,18 +300,34 @@ export class KinematicFallbackWorld {
     joints?: Record<string, number>,
     linearVelocity?: Vec3Tuple,
     angularVelocity?: Vec3Tuple,
+    extras?: {
+      resetJoints?: boolean;
+      isGrounded?: boolean;
+      isFolded?: boolean;
+      legHeightM?: number;
+    },
   ): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
     b.position = { ...position };
     b.orientation = { ...orientation };
+    b.yawRad = wrapAngleRad(yawFromQuat(orientation));
+    const q = orientation;
+    b.rollRad = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+    b.pitchRad = Math.asin(clamp(2 * (q.w * q.y - q.z * q.x), -1, 1));
     if (linearVelocity) b.linearVelocity = { ...linearVelocity };
     if (angularVelocity) b.angularVelocity = { ...angularVelocity };
+    if (extras?.resetJoints) {
+      this.resetChildJoints(b);
+    }
     if (joints) {
       for (const [k, v] of Object.entries(joints)) {
         b.joints[k] = v;
       }
     }
+    if (extras?.isGrounded !== undefined) b.isGrounded = extras.isGrounded;
+    if (extras?.isFolded !== undefined) b.isFolded = extras.isFolded;
+    if (extras?.legHeightM !== undefined) b.legHeightM = extras.legHeightM;
   }
 
   setGimbalAngles(robotId: number, worldYawRad: number, pitchRad: number): void {
@@ -273,13 +337,104 @@ export class KinematicFallbackWorld {
     const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
     b.gimbalWorldYawRad = wrapAngleRad(worldYawRad);
     b.gimbalPitchRad = clamp(pitchRad, minPitch, maxPitch);
-    this.updateGimbalJoints(b, 0, false);
+    this.updateGimbalJoints(b, 0, b.wantFold);
+  }
+
+  /**
+   * Updates ONLY gimbal aim angles & chassis energy telemetry for the local robot
+   * when MuJoCo WASM is authoritative for rigid-body motion (NO dual-stepping!).
+   */
+  applyLocalGimbalOnly(
+    robotId: number,
+    localDtSec: number,
+    input: DirectControlInput,
+    powerLimitEnabled: boolean,
+    tripEnabled: boolean,
+  ): { localOverpowerTripped: boolean } {
+    const b = this.bodies.get(robotId);
+    if (!b) return { localOverpowerTripped: false };
+
+    const ext = input as ExtendedDirectControlInput;
+    const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
+    if (isDrivingMode) {
+      b.gimbalWorldYawRad = wrapAngleRad(b.gimbalWorldYawRad - input.gimbalYawDeltaRad);
+      const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
+      const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
+      b.gimbalPitchRad = clamp(b.gimbalPitchRad + input.gimbalPitchDeltaRad, minPitch, maxPitch);
+      if (ext.legStance) b.legStance = ext.legStance;
+      if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
+      else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
+    }
+
+    if (localDtSec > 0) {
+      const speed = Math.hypot(b.linearVelocity.x, b.linearVelocity.y);
+      const driveCutActive = b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
+      const reqW =
+        (isDrivingMode ? Math.hypot(input.moveForward, input.moveRight) * b.manifest.directDrive.maxSpeedMps * 14 : 0) +
+        Math.abs(b.angularVelocity.z) * 4.0;
+      const policy: PowerControlPolicy = {
+        enabled: powerLimitEnabled && !this.parameters.chassisUnlimitedPower,
+        drivePowered: !driveCutActive,
+        superCapEnabled: this.parameters.superCapEnabled,
+        tripEnabled,
+        maxPowerW: b.chassisPowerLimitW,
+      };
+      b.energy.stepDirect(reqW, policy, localDtSec, speed * speed * 2.2, 5.0);
+      return { localOverpowerTripped: b.energy.snapshot.trippedNow };
+    }
+    return { localOverpowerTripped: false };
+  }
+
+  /**
+   * Steps ONLY remote/non-local robots at authoritative 1.0x `worldDtSec`.
+   */
+  stepRemoteRobotsOnly(
+    localRobotId: number,
+    worldDtSec: number,
+    remoteMotion?: readonly RemoteRobotMotionTarget[],
+  ): void {
+    if (worldDtSec <= 0) return;
+    const targetMap = new Map<number, RemoteRobotMotionTarget>();
+    if (remoteMotion) {
+      for (const r of remoteMotion) targetMap.set(r.robotId, r);
+    }
+
+    for (const body of this.bodies.values()) {
+      if (body.robotId === localRobotId) continue;
+      const remoteTarget = targetMap.get(body.robotId);
+      if (remoteTarget) {
+        if (remoteTarget.position) body.position = { ...remoteTarget.position };
+        if (remoteTarget.orientation) {
+          body.orientation = { ...remoteTarget.orientation };
+          body.yawRad = wrapAngleRad(yawFromQuat(remoteTarget.orientation));
+        }
+        if (remoteTarget.linearVelocity) body.linearVelocity = { ...remoteTarget.linearVelocity };
+        if (remoteTarget.angularVelocity) {
+          body.angularVelocity = { ...remoteTarget.angularVelocity };
+        }
+        if (remoteTarget.gimbalWorldYawRad !== undefined) {
+          body.gimbalWorldYawRad = remoteTarget.gimbalWorldYawRad;
+        }
+        if (remoteTarget.gimbalPitchRad !== undefined) {
+          body.gimbalPitchRad = remoteTarget.gimbalPitchRad;
+        }
+        if (remoteTarget.joints) {
+          Object.assign(body.joints, remoteTarget.joints);
+        }
+      } else {
+        body.position.x += body.linearVelocity.x * worldDtSec;
+        body.position.y += body.linearVelocity.y * worldDtSec;
+        body.yawRad = wrapAngleRad(body.yawRad + body.angularVelocity.z * worldDtSec);
+        body.orientation = quatFromAxisAngle(vec3(0, 0, 1), body.yawRad);
+        this.clampToArenaBounds(body);
+        this.updateGimbalJoints(body, worldDtSec, false);
+      }
+    }
   }
 
   /**
    * Steps ONLY the local controlled robot using `localDtSec`, while stepping all remote robots
    * using `worldDtSec` (enforcing slow-host local-only slowdown isolation).
-   * Returns `overpowerTripped` if the local robot tripped the 5-second power cut on this step.
    */
   step(
     localRobotId: number,
@@ -303,44 +458,7 @@ export class KinematicFallbackWorld {
       );
     }
 
-    // Remote robots advance strictly at `worldDtSec` (1.0x real time), NEVER affected by local slowdown!
-    if (worldDtSec > 0) {
-      const targetMap = new Map<number, RemoteRobotMotionTarget>();
-      if (remoteMotion) {
-        for (const r of remoteMotion) targetMap.set(r.robotId, r);
-      }
-
-      for (const body of this.bodies.values()) {
-        if (body.robotId === localRobotId) continue;
-        const remoteTarget = targetMap.get(body.robotId);
-        if (remoteTarget) {
-          if (remoteTarget.position) body.position = { ...remoteTarget.position };
-          if (remoteTarget.orientation) body.orientation = { ...remoteTarget.orientation };
-          if (remoteTarget.linearVelocity) body.linearVelocity = { ...remoteTarget.linearVelocity };
-          if (remoteTarget.angularVelocity) {
-            body.angularVelocity = { ...remoteTarget.angularVelocity };
-          }
-          if (remoteTarget.gimbalWorldYawRad !== undefined) {
-            body.gimbalWorldYawRad = remoteTarget.gimbalWorldYawRad;
-          }
-          if (remoteTarget.gimbalPitchRad !== undefined) {
-            body.gimbalPitchRad = remoteTarget.gimbalPitchRad;
-          }
-          if (remoteTarget.joints) {
-            Object.assign(body.joints, remoteTarget.joints);
-          }
-        } else {
-          // Integrate autonomous / remote constant velocity at 1.0x worldDtSec
-          body.position.x += body.linearVelocity.x * worldDtSec;
-          body.position.y += body.linearVelocity.y * worldDtSec;
-          body.yawRad = wrapAngleRad(body.yawRad + body.angularVelocity.z * worldDtSec);
-          body.orientation = quatFromAxisAngle(vec3(0, 0, 1), body.yawRad);
-          this.clampToArenaBounds(body);
-          this.updateGimbalJoints(body, worldDtSec, false);
-        }
-      }
-    }
-
+    this.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
     return { localOverpowerTripped };
   }
 
@@ -354,6 +472,29 @@ export class KinematicFallbackWorld {
     return Array.from(this.bodies.values())
       .sort((a, b) => a.robotId - b.robotId)
       .map((b) => this.toPublicState(b));
+  }
+
+  private resetChildJoints(b: InternalRobotBody): void {
+    const standing = buildStandingJoints(b.manifest);
+    for (const [k, v] of Object.entries(standing)) {
+      b.joints[k] = v;
+    }
+    for (const w of b.manifest.kinematics.wheelJoints) {
+      b.wheelAngles[w] = 0;
+      b.joints[w] = 0;
+    }
+    b.wantFold = false;
+    b.isFolded = false;
+    const fold = b.manifest.kinematics.fold;
+    if (fold) {
+      b.foldSmallYawRad = fold.yawStandingRad;
+      b.foldPitchRad = fold.pitchStandingRad;
+    }
+    const hasLegs = hasFiveBarLegs(b.manifest);
+    b.legHeightM = hasLegs
+      ? (b.manifest.kinematics.lowLengthM ?? 0.14)
+      : b.manifest.standingPose.baseHeightM;
+    this.applySuspensionAndFoldJoints(b);
   }
 
   private toPublicState(b: InternalRobotBody): PhysicsRobotState {
@@ -385,11 +526,13 @@ export class KinematicFallbackWorld {
     powerLimitEnabled: boolean,
     tripEnabled: boolean,
   ): boolean {
+    const ext = input as ExtendedDirectControlInput;
     const cfg = b.manifest.directDrive;
     const kin = b.manifest.kinematics;
+    const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
 
-    // 1. Update gimbal world yaw & pitch from mouse/aim deltas (unless in FreeFly mode 5)
-    if (input.cameraMode !== 5) {
+    // 1. Update gimbal world yaw & pitch ONLY in driving camera modes (1=FPV, 2=TPV)
+    if (isDrivingMode) {
       b.gimbalWorldYawRad = wrapAngleRad(b.gimbalWorldYawRad - input.gimbalYawDeltaRad);
       const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
       const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
@@ -400,39 +543,61 @@ export class KinematicFallbackWorld {
     const inTunnel = needsLowProfileTunnel(this.arenaId, b.position.x, b.position.y, b.position.z);
     if (inTunnel) b.gimbalPitchRad = 0;
 
-    // 3. Wheel-leg adjustable height (if five-bar transmissions present)
-    const hasLegs = Boolean(
-      b.manifest.transmissions &&
-        Object.values(b.manifest.transmissions).some((t) => t.type === 'symmetric_five_bar'),
-    );
+    if (isDrivingMode) {
+      if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
+      else if (kin.fold) b.wantFold = input.crouchOrFold;
+    }
+
+    // 3. Wheel-leg adjustable height (Z/X/C latched stance, or crouch fallback)
+    const hasLegs = hasFiveBarLegs(b.manifest);
     if (hasLegs) {
       const lowH = kin.lowLengthM ?? 0.14;
       const midH = kin.middleLengthM ?? 0.22;
       const highH = kin.highLengthM ?? 0.33;
-      const targetLegH = input.crouchOrFold || inTunnel ? lowH : input.boostCap ? highH : midH;
-      const rate = 1.2;
-      b.legHeightM += clamp(targetLegH - b.legHeightM, -rate * dt, rate * dt);
+      if (isDrivingMode && ext.legStance) {
+        b.legStance = ext.legStance;
+      }
+      const targetLegH = inTunnel
+        ? lowH
+        : b.legStance === 'high'
+          ? highH
+          : b.legStance === 'low'
+            ? lowH
+            : midH;
+      const rate = 1.18;
+      b.legHeightM = clamp(
+        b.legHeightM + clamp(targetLegH - b.legHeightM, -rate * dt, rate * dt),
+        lowH,
+        highH,
+      );
     }
 
-    // 4. Chassis drive & spin-top kinematics
+    // 4. Chassis drive & signed spin-top kinematics
     const driveCutActive = b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
-    const boostMult = input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;
-    const maxSpeed = Math.max(0.5, cfg.maxSpeedMps * boostMult);
-    const inFwd = driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
-    const inRight = driveCutActive ? 0 : clamp(input.moveRight, -1, 1);
-    const spinning = !driveCutActive && input.spinTop;
+    const boostMult = isDrivingMode && input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;
+    const maxSpeed = Math.max(0.5, (this.parameters.directControlMoveSpeedMps || cfg.maxSpeedMps) * boostMult);
+    const inFwd = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
+    const inRight = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveRight, -1, 1);
 
-    // Compute desired chassis angular velocity wz
+    const spinDir: SpinDirection =
+      !isDrivingMode || driveCutActive
+        ? 0
+        : ext.spinDirection !== undefined
+          ? ext.spinDirection
+          : input.spinTop
+            ? 1
+            : 0;
+    const spinning = spinDir !== 0;
+
     let targetWz = 0;
     if (spinning) {
-      targetWz = this.parameters.directControlSpinRateRadS || cfg.spinTopRateRadS;
-    } else if (!driveCutActive) {
+      targetWz = spinDir * (this.parameters.directControlSpinRateRadS || cfg.spinTopRateRadS);
+    } else if (!driveCutActive && isDrivingMode) {
       let followYaw = b.gimbalWorldYawRad;
       if (!kin.canStrafe && Math.abs(inRight) > 0.05 && Math.abs(inFwd) < 0.05) {
         followYaw = wrapAngleRad(b.gimbalWorldYawRad - Math.sign(inRight) * (Math.PI * 0.5));
       }
       let yawErr = wrapAngleRad(followYaw - b.yawRad);
-      // Shortest heading alignment (can drive backward if > 90 deg for non-strafe)
       if (!kin.canStrafe && Math.abs(yawErr) > Math.PI * 0.52) {
         yawErr = wrapAngleRad(yawErr + Math.PI);
       }
@@ -450,7 +615,6 @@ export class KinematicFallbackWorld {
       spinAccel * dt,
     );
 
-    // Desired horizontal velocity in Z-up world frame
     let wishVx = 0;
     let wishVy = 0;
     const wishMag = Math.hypot(inFwd, inRight);
@@ -460,7 +624,10 @@ export class KinematicFallbackWorld {
       const sinY = Math.sin(refYaw);
       const normFwd = inFwd / Math.max(1, wishMag);
       const normRight = kin.canStrafe || spinning ? inRight / Math.max(1, wishMag) : 0;
-      const moveFwd = !kin.canStrafe && !spinning ? Math.sign(inFwd || Math.abs(inRight)) * Math.min(1, wishMag) : normFwd;
+      const moveFwd =
+        !kin.canStrafe && !spinning
+          ? Math.sign(inFwd || Math.abs(inRight)) * Math.min(1, wishMag)
+          : normFwd;
       wishVx = (cosY * moveFwd + sinY * normRight) * maxSpeed;
       wishVy = (sinY * moveFwd - cosY * normRight) * maxSpeed;
     }
@@ -470,7 +637,7 @@ export class KinematicFallbackWorld {
     const reqDriveW =
       Math.hypot(wishVx, wishVy) * 18.0 +
       Math.abs(b.angularVelocity.z) * 4.5 +
-      (input.boostCap ? 45.0 : 0);
+      (isDrivingMode && input.boostCap ? 45.0 : 0);
     const quadW = speedNorm * speedNorm * 2.4;
     const policy: PowerControlPolicy = {
       enabled: powerLimitEnabled && !this.parameters.chassisUnlimitedPower,
@@ -483,7 +650,6 @@ export class KinematicFallbackWorld {
     const effectiveWishVx = wishVx * thrustScale;
     const effectiveWishVy = wishVy * thrustScale;
 
-    // Horizontal acceleration / braking
     const accel = b.isGrounded
       ? wishMag > 0.01
         ? cfg.accelMps2
@@ -501,9 +667,10 @@ export class KinematicFallbackWorld {
       b.linearVelocity.y = effectiveWishVy;
     }
 
-    // 5. Jump (coyote time + input buffer, driven strictly by manifest.kinematics.canJump)
-    const jumpJustPressed = input.jump && !b.prevJumpPressed;
-    b.prevJumpPressed = input.jump;
+    // 5. Jump (coyote + input buffer, exact sqrt(2 * 9.81 * jumpHeightM) impulse)
+    const jumpPressed = isDrivingMode && input.jump;
+    const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
+    b.prevJumpPressed = jumpPressed;
     if (jumpJustPressed && kin.canJump && !driveCutActive) {
       b.jumpBufferTimer = 0.09;
     } else {
@@ -513,12 +680,9 @@ export class KinematicFallbackWorld {
     if (b.isGrounded) b.coyoteTimer = 0.08;
     else b.coyoteTimer = Math.max(0, b.coyoteTimer - dt);
 
-    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump && cfg.jumpVelocityMps > 0) {
-      const desiredV =
-        this.parameters.jumpHeightM > 0
-          ? Math.sqrt(2 * cfg.gravityMps2 * this.parameters.jumpHeightM)
-          : cfg.jumpVelocityMps;
-      b.linearVelocity.z = Math.min(cfg.jumpVelocityMps * 1.2, desiredV);
+    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump) {
+      const jumpH = this.parameters.jumpHeightM > 0 ? this.parameters.jumpHeightM : 0.45;
+      b.linearVelocity.z = Math.sqrt(2 * 9.81 * jumpH);
       b.isGrounded = false;
       b.coyoteTimer = 0;
       b.jumpBufferTimer = 0;
@@ -530,11 +694,13 @@ export class KinematicFallbackWorld {
     b.yawRad = wrapAngleRad(b.yawRad + b.angularVelocity.z * dt);
 
     const floorZ = sampleArenaFloorZ(this.arenaId, b.position.x, b.position.y);
+    const wheelR = b.manifest.standingPose.wheelRadiusM;
+    // Wheel-leg rest height = legHeightM + wheelRadiusM (0.14 + 0.06 = 0.20m at Low stance!)
     const targetBaseZ =
-      floorZ + (hasLegs ? b.legHeightM : b.manifest.standingPose.baseHeightM);
+      floorZ + (hasLegs ? b.legHeightM + wheelR : b.manifest.standingPose.baseHeightM);
 
     if (!b.isGrounded || b.linearVelocity.z > 0) {
-      b.linearVelocity.z -= cfg.gravityMps2 * dt;
+      b.linearVelocity.z -= 9.81 * dt;
       b.position.z += b.linearVelocity.z * dt;
       if (b.position.z <= targetBaseZ) {
         b.position.z = targetBaseZ;
@@ -542,7 +708,6 @@ export class KinematicFallbackWorld {
         b.isGrounded = true;
       }
     } else {
-      // Smoothly follow terrain height / leg height changes
       const dz = targetBaseZ - b.position.z;
       b.position.z += clamp(dz, -2.5 * dt, 2.5 * dt);
       b.linearVelocity.z = 0;
@@ -552,17 +717,17 @@ export class KinematicFallbackWorld {
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
 
     // 7. Update wheel rolling joints
-    const wheelR = Math.max(0.02, b.manifest.standingPose.wheelRadiusM);
+    const safeWheelR = Math.max(0.02, wheelR);
     const fwdSpeed =
       b.linearVelocity.x * Math.cos(b.yawRad) + b.linearVelocity.y * Math.sin(b.yawRad);
-    const wheelDelta = (fwdSpeed / wheelR) * dt;
+    const wheelDelta = (fwdSpeed / safeWheelR) * dt;
     for (const wJoint of kin.wheelJoints) {
       b.wheelAngles[wJoint] = wrapAngleRad((b.wheelAngles[wJoint] ?? 0) + wheelDelta);
       b.joints[wJoint] = b.wheelAngles[wJoint];
     }
 
     // 8. Update fold linkage / wheel-leg five-bar joints & gimbal joints
-    this.updateGimbalJoints(b, dt, input.crouchOrFold || inTunnel);
+    this.updateGimbalJoints(b, dt, b.wantFold || inTunnel);
     this.applySuspensionAndFoldJoints(b);
 
     return b.energy.snapshot.trippedNow;
@@ -572,18 +737,22 @@ export class KinematicFallbackWorld {
     const relYaw = wrapAngleRad(b.gimbalWorldYawRad - b.yawRad);
     const fold = b.manifest.kinematics.fold;
     if (fold) {
-      const moveToward = (val: number, target: number, rate: number) =>
+      const moveTowardLocal = (val: number, target: number, rate: number) =>
         val + clamp(target - val, -rate * dt, rate * dt);
       if (dt > 0) {
         if (wantFold) {
-          b.foldSmallYawRad = moveToward(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
+          b.foldSmallYawRad = moveTowardLocal(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
           if (Math.abs(b.foldSmallYawRad - fold.yawSafeRad) < 0.005) {
-            b.foldPitchRad = moveToward(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
+            b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
           }
         } else {
-          b.foldPitchRad = moveToward(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
+          b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
           if (Math.abs(b.foldPitchRad - fold.pitchStandingRad) < 0.005) {
-            b.foldSmallYawRad = moveToward(b.foldSmallYawRad, fold.yawStandingRad, fold.yawRateRadS);
+            b.foldSmallYawRad = moveTowardLocal(
+              b.foldSmallYawRad,
+              fold.yawStandingRad,
+              fold.yawRateRadS,
+            );
           }
         }
       }
@@ -593,6 +762,7 @@ export class KinematicFallbackWorld {
 
       b.joints[fold.smallYawJoint] = b.foldSmallYawRad;
       b.joints[fold.pitchJoint] = b.foldPitchRad;
+      b.joints[fold.followerJoint] = -b.foldPitchRad;
       b.joints[b.manifest.joints.gimbalYaw.joint] = wrapAngleRad(
         relYaw + fold.yawStandingRad - b.foldSmallYawRad,
       );
@@ -604,43 +774,57 @@ export class KinematicFallbackWorld {
     }
   }
 
+  /**
+   * Computes 5-bar hip/knee joint deltas relative to `lowLengthM` (`WheelLeg.cs:376-380`),
+   * ensuring `hip = 0, knee = 0` at default zero-angle standing pose (`0.14m` leg + `0.06m` wheel = `0.20m`)!
+   */
   private applySuspensionAndFoldJoints(b: InternalRobotBody): void {
     const transmissions = b.manifest.transmissions;
     if (!transmissions) return;
     const thigh = b.manifest.kinematics.thighLengthM ?? 0.21;
     const calf = b.manifest.kinematics.calfLengthM ?? 0.248;
-    const h = clamp(b.legHeightM, Math.abs(calf - thigh) + 0.02, thigh + calf - 0.02);
-    // Law of cosines for symmetric 2-link leg vertical height
-    const cosKnee = clamp((thigh * thigh + calf * calf - h * h) / (2 * thigh * calf), -1, 1);
-    const kneeAngle = Math.PI - Math.acos(cosKnee);
-    const cosHip = clamp((thigh * thigh + h * h - calf * calf) / (2 * thigh * h), -1, 1);
-    const hipAngle = Math.acos(cosHip) - 0.5;
+    const lowH = b.manifest.kinematics.lowLengthM ?? 0.14;
+    const highH = b.manifest.kinematics.highLengthM ?? 0.33;
+
+    const hipAngleFn = (d: number) =>
+      Math.acos(clamp((thigh * thigh + d * d - calf * calf) / (2 * thigh * d), -1, 1));
+    const kneeAngleFn = (d: number) =>
+      Math.acos(clamp((thigh * thigh + calf * calf - d * d) / (2 * thigh * calf), -1, 1));
+
+    const h = clamp(b.legHeightM, lowH, highH);
+    const hip = hipAngleFn(h) - hipAngleFn(lowH);
+    const knee = kneeAngleFn(h) - kneeAngleFn(lowH);
 
     for (const trans of Object.values(transmissions)) {
       if (trans.type !== 'symmetric_five_bar') continue;
       const [hipJoint, kneeJoint] = trans.joints;
-      b.joints[hipJoint] = hipAngle;
-      b.joints[kneeJoint] = clamp(kneeAngle - 1.1, -0.2, 1.2);
+      b.joints[hipJoint] = hip;
+      b.joints[kneeJoint] = clamp(knee, -0.2, 1.2);
     }
   }
 
   private clampToArenaBounds(b: InternalRobotBody): void {
-    const dims = getArenaDimensions(this.arenaId);
-    const r = b.manifest.standingPose.collisionRadiusM;
-    const maxX = dims.widthX * 0.5 - r;
-    const maxY = dims.depthY * 0.5 - r;
+    const bounds = getArenaPlayableBounds(this.arenaId);
+    // Infinite calibration plane on lab_flat — NEVER clamp to 32x32!
+    if (bounds.isInfinite) return;
+
+    const r = b.manifest.standingPose.collisionRadiusM * 0.5;
+    const minX = bounds.minX + r;
+    const maxX = bounds.maxX - r;
+    const minY = bounds.minY + r;
+    const maxY = bounds.maxY - r;
     if (b.position.x > maxX) {
       b.position.x = maxX;
       if (b.linearVelocity.x > 0) b.linearVelocity.x = 0;
-    } else if (b.position.x < -maxX) {
-      b.position.x = -maxX;
+    } else if (b.position.x < minX) {
+      b.position.x = minX;
       if (b.linearVelocity.x < 0) b.linearVelocity.x = 0;
     }
     if (b.position.y > maxY) {
       b.position.y = maxY;
       if (b.linearVelocity.y > 0) b.linearVelocity.y = 0;
-    } else if (b.position.y < -maxY) {
-      b.position.y = -maxY;
+    } else if (b.position.y < minY) {
+      b.position.y = minY;
       if (b.linearVelocity.y < 0) b.linearVelocity.y = 0;
     }
   }

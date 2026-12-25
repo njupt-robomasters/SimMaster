@@ -15,6 +15,8 @@ public static class EngineProtocolConstants
     public const int DefaultLanWebServerPort = 18088;
     public const uint SmicMagic = 0x534D4943u; // "SMIC"
     public const int SmicHeaderBytes = 32;
+    public const uint SmldMagic = 0x534D4C44u; // "SMLD"
+    public const int SmldHeaderBytes = 32;
 }
 
 public enum SmicCodec : uint
@@ -455,3 +457,101 @@ public sealed record EngineErrorPayload(
     string Code,
     string Message,
     string? RequestType = null);
+
+public sealed record Vec3Dto(double X, double Y, double Z);
+
+public sealed record QuatDto(double X, double Y, double Z, double W);
+
+public sealed record McuStartHilPayload(
+    string? ArenaId = null,
+    string? ProfileId = null,
+    int? RobotId = null,
+    string? BoardId = null,
+    string? FirmwarePath = null,
+    int? Mips = null,
+    double? WheelFriction = null,
+    double? SupplyVoltage = null,
+    double? PublishHz = null);
+
+public sealed record McuStopHilPayload(
+    string? Reason = null);
+
+public sealed record SimPropSyncPayload(
+    double RedBaseOpening = 0,
+    double BlueBaseOpening = 0,
+    double RedBaseCrownOffsetMm = 0,
+    double BlueBaseCrownOffsetMm = 0,
+    double RedOutpostAngleRad = 0,
+    double BlueOutpostAngleRad = 0,
+    double PowerRuneAngleRad = 0,
+    double StationDoorOpenRed = 0,
+    double StationDoorOpenBlue = 0,
+    double[]? RedCoreJointDegrees = null,
+    double[]? BlueCoreJointDegrees = null,
+    double[]? RedCoreTracks = null,
+    double[]? BlueCoreTracks = null);
+
+public sealed record RemoteRobotPoseDto(
+    int RobotId,
+    Vec3Dto Position,
+    QuatDto? Orientation = null,
+    double? RadiusM = null,
+    double? HalfHeightM = null);
+
+public sealed record SimRemotePosesPayload(
+    IReadOnlyList<RemoteRobotPoseDto> Robots);
+
+public sealed record HilShotEventDto(
+    Vec3Dto Origin,
+    Vec3Dto Velocity);
+
+public sealed record McuMotorTelemetryDto(
+    string Name,
+    string BoardId,
+    string CanBus,
+    bool Online,
+    bool Powered,
+    double AngleRad,
+    double SpeedRadS,
+    double TorqueNm,
+    double TargetTorqueNm,
+    double CommandHz,
+    double FeedbackHz);
+
+public sealed record McuHilPosePayload(
+    bool Running,
+    int RobotId,
+    string ProfileId,
+    string ArenaId,
+    double SimTimeSec,
+    long McuTimeUs,
+    double LocalRobotTimeScale,
+    Vec3Dto Position,
+    QuatDto Orientation,
+    Vec3Dto LinearVelocity,
+    Vec3Dto AngularVelocity,
+    double GimbalYawRad,
+    double GimbalPitchRad,
+    IReadOnlyDictionary<string, double> Joints,
+    bool IsGrounded,
+    double PhysicsStepMs,
+    double CpuLoadPct,
+    double MemoryMb,
+    int CircuitBreakerTrips,
+    IReadOnlyList<McuBoardTelemetryDto> Boards,
+    IReadOnlyList<McuMotorTelemetryDto>? Motors = null,
+    IReadOnlyList<HilShotEventDto>? Shots = null,
+    string? Error = null);
+
+public sealed record McuHilStatusDto(
+    bool Running,
+    string ArenaId,
+    string ProfileId,
+    int RobotId,
+    double LocalRobotTimeScale,
+    double PublishHz,
+    bool RenodeAvailable,
+    int PropJointCount,
+    int ActiveRemoteCount,
+    IReadOnlyList<McuBoardTelemetryDto> Boards,
+    string? Error = null);

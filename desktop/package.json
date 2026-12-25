@@ -1,16 +1,25 @@
 {
   "name": "@simmaster/desktop",
+  "productName": "SimMaster",
   "version": "0.13.0",
+  "description": "SimMaster 2027 cross-platform desktop client",
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
     "dev": "electron .",
-    "build": "node scripts/build-desktop.cjs"
+    "build": "node scripts/build-desktop.cjs",
+    "test": "node test/shm-bridge.test.cjs",
+    "pack": "electron-builder --config electron-builder.yml --dir",
+    "dist": "electron-builder --config electron-builder.yml",
+    "dist:win": "electron-builder --config electron-builder.yml --win dir zip",
+    "dist:linux": "electron-builder --config electron-builder.yml --linux tar.gz AppImage",
+    "dist:mac": "electron-builder --config electron-builder.yml --mac dmg"
   },
   "dependencies": {
     "koffi": "^2.10.0"
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
   }
 }

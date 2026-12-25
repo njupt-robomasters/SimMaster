@@ -1,4 +1,5 @@
 import React from 'react';
+import { buildChamferClipPath } from './ChamferPanel';
 
 export interface SegmentedOption<T extends string | number> {
   value: T;
@@ -14,58 +15,97 @@ export interface SegmentedControlProps<T extends string | number> {
   onChange: (value: T) => void;
   size?: 'xs' | 'sm' | 'md';
   fullWidth?: boolean;
+  accentColor?: string;
   className?: string;
 }
 
 const SIZE_CLASSES = {
-  xs: 'px-2 py-1 text-[11px]',
-  sm: 'px-3 py-1.5 text-xs',
-  md: 'px-4 py-2 text-sm',
+  xs: 'px-2.5 py-1 text-[11px] min-h-[26px]',
+  sm: 'px-3 py-1 text-[12px] min-h-[30px]',
+  md: 'px-4 py-1.5 text-[13px] min-h-[34px]',
 };
 
+/**
+ * 1:1 Web port of native `SimMaster.DesignSystem.Controls.SegmentedSelector`:
+ * Chamfered dark trough with crisp vertical dividers and glowing cyan bottom bar on active option.
+ */
 export function SegmentedControl<T extends string | number>({
   value,
   options,
   onChange,
   size = 'sm',
   fullWidth = false,
+  accentColor = '#00B4D8',
   className = '',
 }: SegmentedControlProps<T>) {
+  const troughClip = buildChamferClipPath(7, false, true, false, true);
+
   return (
     <div
       role="tablist"
-      className={`inline-flex items-center gap-1 p-1 rounded-md bg-slate-950/75 border border-slate-700/55 ${fullWidth ? 'w-full' : ''} ${className}`}
+      className={`inline-flex items-stretch p-[2px] bg-[#080D16]/85 ${fullWidth ? 'w-full' : ''} ${className}`}
+      style={{
+        clipPath: troughClip,
+        boxShadow: 'inset 0 0 0 1px #2B3E57',
+      }}
     >
-      {options.map((opt) => {
+      {options.map((opt, idx) => {
         const active = opt.value === value;
+        const isFirst = idx === 0;
+        const isLast = idx === options.length - 1;
+        const segClip = buildChamferClipPath(5.5, false, isLast, false, isFirst);
+
         return (
-          <button
-            key={String(opt.value)}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            disabled={opt.disabled}
-            title={opt.title}
-            onClick={() => {
-              if (!opt.disabled) onChange(opt.value);
-            }}
-            className={`relative inline-flex items-center justify-center gap-1.5 rounded font-medium transition-all cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${fullWidth ? 'flex-1' : ''} ${SIZE_CLASSES[size]} ${
-              active
-                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50 shadow-[inset_0_0_12px_rgba(56,189,248,0.18)]'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent hover:bg-slate-800/60'
-            }`}
-          >
-            {opt.label}
-            {opt.badge && (
+          <React.Fragment key={String(opt.value)}>
+            {idx > 0 && (
               <span
-                className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                  active ? 'bg-sky-400/25 text-sky-100' : 'bg-slate-800 text-slate-400'
-                }`}
-              >
-                {opt.badge}
-              </span>
+                aria-hidden="true"
+                className="w-[1px] self-stretch my-1.5 bg-[#223247] shrink-0"
+              />
             )}
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              disabled={opt.disabled}
+              title={opt.title}
+              onClick={() => {
+                if (!opt.disabled) onChange(opt.value);
+              }}
+              className={`relative inline-flex items-center justify-center gap-1.5 font-semibold transition-all cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                fullWidth ? 'flex-1' : ''
+              } ${SIZE_CLASSES[size]} ${
+                active
+                  ? 'text-white'
+                  : 'text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/55'
+              }`}
+              style={{
+                clipPath: segClip,
+                backgroundColor: active ? `${accentColor}3B` : undefined,
+                boxShadow: active ? `inset 0 0 0 1.1px ${accentColor}` : undefined,
+              }}
+            >
+              <span>{opt.label}</span>
+              {opt.badge && (
+                <span
+                  className="px-1.5 py-0.2 rounded-[2px] text-[10px] sm-mono"
+                  style={{
+                    backgroundColor: active ? `${accentColor}38` : 'rgba(19, 29, 45, 0.9)',
+                    color: active ? '#F0F4F8' : '#7F97B4',
+                  }}
+                >
+                  {opt.badge}
+                </span>
+              )}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2 right-2 bottom-0 h-[2.5px]"
+                  style={{ backgroundColor: accentColor }}
+                />
+              )}
+            </button>
+          </React.Fragment>
         );
       })}
     </div>

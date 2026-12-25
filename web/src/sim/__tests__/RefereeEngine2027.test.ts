@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ChassisEnergy2027,
   ENTITY_IDS_2027,
+  getArenaPlayableBounds,
   getImmediateRespawnCost2027,
   getInfantryAttributes2027,
   getLevelForExperience2027,
@@ -9,10 +10,12 @@ import {
   getSpeedPenalty2027,
   MATCH_STAGE,
   MatchWinReasonCode,
+  readRfidCards2027,
   RefereeBuffKind,
   RefereeEngine2027,
   RMUC_AMMO_QUOTA,
   RuneStage,
+  splitRfidMask,
 } from '../index';
 
 function startRunningMatch(arenaId: 'rmul2027_1v1' | 'rmul2027_3v3' | 'rmuc2027_7v7', rng?: () => number) {
@@ -290,5 +293,49 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     ref7v7.applyBaseDamage('blue', 10000, 3);
     expect(ref7v7.getSnapshot().winnerTeam).toBe(1);
     expect(ref7v7.getSnapshot().winReasonCode).toBe(MatchWinReasonCode.BaseDestroyed);
+  });
+
+  it('matches all official 2027 RFID buff zone polygons, bitmasks, and arena playable bounds 1:1 with native SimMaster', () => {
+    // 1. Playable bounds: lab_flat is infinite; bounded arenas match native MujocoArenaPhysicsWorld.cs
+    expect(getArenaPlayableBounds('lab_flat').isInfinite).toBe(true);
+    const b7 = getArenaPlayableBounds('rmuc2027_7v7');
+    expect(b7.isInfinite).toBe(false);
+    expect(b7.maxX).toBeCloseTo(13.94, 4);
+    expect(b7.maxY).toBeCloseTo(7.44, 4);
+    expect(getArenaPlayableBounds('rmul2027_3v3').maxX).toBeCloseTo(5.96, 4);
+    expect(getArenaPlayableBounds('rmul2027_1v1').maxX).toBeCloseTo(2.46, 4);
+
+    // 2. 7V7 Red RFID zones (local coords = world coords for Red)
+    const hasBit = (mask: bigint, bit: number) => (mask & (1n << BigInt(bit))) !== 0n;
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 9.08, 0.0, true, 0), 47)).toBe(true); // Own Start
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.0, 5.5, true, 0), 0)).toBe(true); // Own Supply
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 11.6, 0.0, true, 0), 2)).toBe(true); // Red Base (bit 2)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 7.3, 0.0, true, 0), 4)).toBe(true); // Red Fortress (bit 4)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.55, -4.62, true, 0), 10)).toBe(true); // Own Peak / Sniper
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.8, 3.8, true, 0), 8)).toBe(true); // Red Outpost (bit 8)
+    const hgMask = readRfidCards2027('rmuc2027_7v7', 3.2, 0.0, true, 0.4);
+    expect(hasBit(hgMask, 6) && hasBit(hgMask, 15)).toBe(true); // Central HighGround (bit 6 + terrain bit 15)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.23, 0.0, true, 0), 14)).toBe(true); // Own HighlandLow
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.78, 5.04, true, 0), 18)).toBe(true); // Own RoadLow
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 5.78, 5.9, true, 0), 19)).toBe(true); // Own RoadHigh
+    // Tunnels route 3 (4.68645, 5.24178), route 4 (0.02375, 6.93588), route 10 (-0.92625, 5.96098)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 4.68645, 5.24178, true, 0), 23)).toBe(true); // Route 3 middle
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 0.02375, 6.93588, true, 0), 26)).toBe(true); // Route 4 middle
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', -0.92625, 5.96098, true, 0), 29)).toBe(true); // Route 10 middle
+
+    // 3. 7V7 Blue symmetric RFID zones (Blue local = -world, team bit = 1)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 12.0, 5.5, false, 0), 0)).toBe(true); // Blue Own Supply
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 11.6, 0.0, false, 0), 3)).toBe(true); // Blue Base (bit 3)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 7.3, 0.0, false, 0), 5)).toBe(true); // Blue Fortress (bit 5)
+    expect(hasBit(readRfidCards2027('rmuc2027_7v7', 2.8, 3.8, false, 0), 9)).toBe(true); // Blue Outpost (bit 9)
+    const split = splitRfidMask((1n << 47n) | 1n);
+    expect(split.rfidMask1).toBe(1);
+    expect(split.rfidMask2).toBe(1 << (47 - 32));
+
+    // 4. 3V3 Center 3x3m (bit 13), Control (bit 11/12), Supply (bit 0) & 1V1 Start (bit 47)
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 0.0, 0.0, true, 0), 13)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 2.5, -0.8, true, 0), 11)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_3v3', 4.75, -2.5, true, 0), 0)).toBe(true);
+    expect(hasBit(readRfidCards2027('rmul2027_1v1', 1.55, -1.55, true, 0), 47)).toBe(true);
   });
 });

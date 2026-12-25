@@ -1,14 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BUILTIN_FALLBACK_DICTIONARIES, type SupportedLanguage } from './fallbackDictionary';
+import {
+  BUILTIN_FALLBACK_DICTIONARIES,
+  type LanguagePreference,
+  type SupportedLanguage,
+} from './fallbackDictionary';
 import { formatTemplate } from './format';
 
-export type { SupportedLanguage } from './fallbackDictionary';
+export type { LanguagePreference, SupportedLanguage } from './fallbackDictionary';
 
 export const LANGUAGE_STORAGE_KEY = 'simmaster.language';
 
 export interface I18nContextValue {
+  /** Resolved effective UI language ('zh-CN' | 'en-US') */
   language: SupportedLanguage;
-  setLanguage: (lang: SupportedLanguage) => void;
+  /** Stored user preference ('auto' | 'zh-CN' | 'en-US') */
+  languagePreference: LanguagePreference;
+  setLanguage: (lang: LanguagePreference) => void;
   toggleLanguage: () => void;
   t: (key: string, ...args: unknown[]) => string;
   hasKey: (key: string) => boolean;
@@ -19,10 +26,10 @@ export interface I18nContextValue {
 
 export interface I18nProviderProps {
   children: React.ReactNode;
-  initialLanguage?: SupportedLanguage;
-  /** Controlled language override (optional, e.g. wired to Zustand store) */
-  language?: SupportedLanguage;
-  onLanguageChange?: (lang: SupportedLanguage) => void;
+  initialLanguage?: LanguagePreference;
+  /** Controlled language preference override (optional, e.g. wired to Zustand store) */
+  language?: LanguagePreference;
+  onLanguageChange?: (lang: LanguagePreference) => void;
   /** Base URL where `zh-CN.json` and `en-US.json` live (default `./assets/i18n`) */
   baseUrl?: string;
   /** Optional custom dictionary loader for tests or embedded hosts */
@@ -31,19 +38,40 @@ export interface I18nProviderProps {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-export function detectInitialLanguage(): SupportedLanguage {
+export function detectSystemLanguage(navLanguage?: string): SupportedLanguage {
+  const raw =
+    navLanguage ??
+    (typeof navigator !== 'undefined'
+      ? navigator.language || navigator.languages?.[0]
+      : undefined);
+  if (raw) {
+    return raw.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+  }
+  return 'zh-CN';
+}
+
+export function resolveLanguagePreference(
+  pref: LanguagePreference,
+  navLanguage?: string
+): SupportedLanguage {
+  if (pref === 'zh-CN' || pref === 'en-US') return pref;
+  return detectSystemLanguage(navLanguage);
+}
+
+export function detectInitialLanguagePreference(): LanguagePreference {
   if (typeof window !== 'undefined') {
     try {
       const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (saved === 'zh-CN' || saved === 'en-US') return saved;
+      if (saved === 'auto' || saved === 'zh-CN' || saved === 'en-US') return saved;
     } catch {
       // Ignore storage access errors in restricted iframes/privacy contexts
     }
   }
-  if (typeof navigator !== 'undefined' && navigator.language) {
-    return navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
-  }
-  return 'zh-CN';
+  return 'auto';
+}
+
+export function detectInitialLanguage(): SupportedLanguage {
+  return resolveLanguagePreference(detectInitialLanguagePreference());
 }
 
 export async function loadLanguageDictionary(
@@ -73,10 +101,22 @@ export function I18nProvider({
   baseUrl = './assets/i18n',
   loadDictionary,
 }: I18nProviderProps) {
-  const [internalLanguage, setInternalLanguage] = useState<SupportedLanguage>(
-    () => initialLanguage ?? detectInitialLanguage()
+  const [internalPreference, setInternalPreference] = useState<LanguagePreference>(
+    () => initialLanguage ?? detectInitialLanguagePreference()
   );
-  const language = controlledLanguage ?? internalLanguage;
+  const [systemLanguage, setSystemLanguage] = useState<SupportedLanguage>(() => detectSystemLanguage());
+  const languagePreference: LanguagePreference = controlledLanguage ?? internalPreference;
+  const language: SupportedLanguage =
+    languagePreference === 'auto' ? systemLanguage : languagePreference;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLanguageChangeEvent = () => {
+      setSystemLanguage(detectSystemLanguage());
+    };
+    window.addEventListener('languagechange', onLanguageChangeEvent);
+    return () => window.removeEventListener('languagechange', onLanguageChangeEvent);
+  }, []);
 
   const [dicts, setDicts] = useState<Record<SupportedLanguage, Record<string, string>>>(() => ({
     'zh-CN': { ...BUILTIN_FALLBACK_DICTIONARIES['zh-CN'] },
@@ -127,17 +167,17 @@ export function I18nProvider({
     }
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, languagePreference);
       } catch {
         // Ignore storage errors
       }
     }
-  }, [language]);
+  }, [language, languagePreference]);
 
   const setLanguage = useCallback(
-    (next: SupportedLanguage) => {
+    (next: LanguagePreference) => {
       if (controlledLanguage === undefined) {
-        setInternalLanguage(next);
+        setInternalPreference(next);
       }
       if (typeof window !== 'undefined') {
         try {
@@ -147,7 +187,7 @@ export function I18nProvider({
         }
       }
       if (typeof document !== 'undefined') {
-        document.documentElement.lang = next;
+        document.documentElement.lang = resolveLanguagePreference(next);
       }
       onLanguageChange?.(next);
     },
@@ -180,6 +220,7 @@ export function I18nProvider({
   const value = useMemo<I18nContextValue>(
     () => ({
       language,
+      languagePreference,
       setLanguage,
       toggleLanguage,
       t,
@@ -188,7 +229,7 @@ export function I18nProvider({
       dictionarySize: Object.keys(activeDict).length,
       loadedLanguages,
     }),
-    [language, setLanguage, toggleLanguage, t, hasKey, isLoading, activeDict, loadedLanguages]
+    [language, languagePreference, setLanguage, toggleLanguage, t, hasKey, isLoading, activeDict, loadedLanguages]
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
@@ -198,9 +239,11 @@ export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (!ctx) {
     // Graceful standalone fallback if a component renders in an isolated preview
-    const dict = BUILTIN_FALLBACK_DICTIONARIES['zh-CN'];
+    const resolved = detectSystemLanguage();
+    const dict = BUILTIN_FALLBACK_DICTIONARIES[resolved];
     return {
-      language: 'zh-CN',
+      language: resolved,
+      languagePreference: 'auto',
       setLanguage: () => {},
       toggleLanguage: () => {},
       t: (key: string, ...args: unknown[]) => formatTemplate(dict[key] ?? key, args),

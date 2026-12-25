@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MatchStage } from '@/contracts';
-import type { ArenaHudRootProps, SupplyModalMode } from './hudTypes';
+import type { ArenaHudRootProps, PenaltyScreenState, SupplyModalMode } from './hudTypes';
+import { computeHudScale, getRobotFullLabel, getRobotShortCode } from './hudUtils';
 import { TopScoreboardBar } from './TopScoreboardBar';
 import { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 import { HeatReticleCanvas } from './HeatReticleCanvas';
@@ -8,11 +9,31 @@ import { CustomUiCanvas } from './CustomUiCanvas';
 import { OfficialMinimapCanvas } from './OfficialMinimapCanvas';
 import { PowerRuneAndSupplyOverlays } from './PowerRuneAndSupplyOverlays';
 import { SettlementOverlay } from './SettlementOverlay';
+import { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
+import { MatchStartOverlay } from './MatchStartOverlay';
+import { PenaltyScreen } from './PenaltyScreen';
+
+function useHudScale(): number {
+  const [scale, setScale] = useState<number>(() => {
+    if (typeof window === 'undefined') return 1;
+    return computeHudScale(window.innerWidth, window.innerHeight);
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const update = () => setScale(computeHudScale(window.innerWidth, window.innerHeight));
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  return scale;
+}
 
 /**
  * Composite 2027 Official Arena HUD shell mounted cleanly over the 3D viewport.
- * Outer shell stays `pointer-events-none` so camera look/drag & canvas controls
- * pass through unobstructed; only interactive buttons/modals/minimap opt in.
+ * Uses continuous 1920x1080 uniform scaling (`clamp(min(w/1920, h/1080), 0.5, 2.0)`)
+ * across all HUD clusters so 1280x720 and 1920x1080 match native proportions with zero overlap.
  */
 export function ArenaHudRoot({
   snapshot,
@@ -36,28 +57,48 @@ export function ArenaHudRoot({
   activeKeys,
   mouseInput,
   notices = [],
+  robotNotices = [],
   membersByRobotId,
   powerRuneHoldProgress,
+  largeRuneDetails,
   pendingDelivery = null,
   activeSupplyModal: controlledSupplyModal,
   teamAmmoQuotaTotal = 1000,
   teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
+  bufferEnergyJ,
+  superCapCapacityJ,
   moduleLinks,
+  canManageRoom = true,
+  showMinimap = true,
+  showMouseStrip = true,
+  showTopRightStats = true,
   defaultMinimapCollapsed = false,
   defaultTopBarCollapsed = false,
+  penaltyState,
+  controlZones,
+  redOutpostRebuilds = 0,
+  blueOutpostRebuilds = 0,
   settlementStageOverride,
   onPlayerAction,
+  onRefereeAction,
+  onScoreEdit,
+  onMemberAction,
+  onSelectPracticeRune,
   onAttachRobot,
   onMinimapPing,
+  onTacticalMove,
   onSupplyModalChange,
   onQuickKeyAction,
   onRematch,
   onReturnToLobby,
+  onCloseSettlement,
   topLeftSlot,
   rightDockSlot,
+  rightDockBottomSlot,
   resolveRobotSnapshot,
 }: ArenaHudRootProps) {
+  const hudScale = useHudScale();
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [internalSupplyModal, setInternalSupplyModal] = useState<SupplyModalMode>('none');
 
@@ -75,15 +116,36 @@ export function ArenaHudRoot({
   const possessedRobot = lookupRobot(possessedRobotId);
   const localRobot = lookupRobot(localRobotId);
 
-  const isFpv = cameraMode === 2;
+  const isFpv = cameraMode === 1;
   const isPossessedBlue =
     possessedRobot !== undefined
       ? possessedRobot.team === 'blue'
       : viewerTeam === 'blue';
 
+  // Derive active PenaltyScreen (explicit override OR local robot red-card ejection)
+  const resolvedPenalty: PenaltyScreenState | null =
+    penaltyState !== undefined
+      ? penaltyState
+      : localRobot?.isRedCardEjected
+        ? {
+            kind: 'red',
+            offenderLabel: getRobotShortCode(localRobot.robotId),
+            robotName: getRobotFullLabel(localRobot.robotId),
+            penaltyPercent: 100,
+            remainingSeconds: 0,
+            yellowCards: localRobot.yellowCards,
+          }
+        : null;
+
+  const isYellowScreenBlocked = Boolean(
+    resolvedPenalty && resolvedPenalty.kind === 'yellow' && resolvedPenalty.remainingSeconds > 0,
+  );
+  const suppressPlayerHud = isYellowScreenBlocked && !canManageRoom;
+
   // Official 0x0301 Custom UI is rendered strictly in FPV for the possessed local robot
   const showCustomUi = Boolean(
-    isFpv &&
+    !isYellowScreenBlocked &&
+      isFpv &&
       localRobotId !== null &&
       localRobot !== undefined &&
       snapshot.customUiGraphics.length > 0,
@@ -91,7 +153,8 @@ export function ArenaHudRoot({
 
   // FPV Heat Reticle (also renders low-exposure aimbot frame badge when previewing)
   const showReticle = Boolean(
-    isFpv &&
+    !isYellowScreenBlocked &&
+      isFpv &&
       possessedRobot !== undefined &&
       (showCrosshair || possessedRobot.isHeatLocked),
   );
@@ -113,8 +176,15 @@ export function ArenaHudRoot({
     <div
       className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100"
       data-arena-hud-root
+      data-hud-scale={hudScale.toFixed(3)}
     >
-      {/* FPV Heat Reticle + Auto-aim Bracket + Hitmarker + Aimbot Preview Badge */}
+      {/* Official Directional Hit Feedback Overlay (crimson crescent + chevron + edge vignette) */}
+      <OfficialHitFeedbackOverlay
+        hitMarker={hitMarker}
+        blocked={isYellowScreenBlocked}
+      />
+
+      {/* FPV Heat Reticle + Auto-aim Diamond/Bracket + Outgoing Hitmarker + Aimbot Preview */}
       <HeatReticleCanvas
         robot={possessedRobot}
         muzzleSpeedMps={snapshot.muzzleSpeedMps}
@@ -133,68 +203,105 @@ export function ArenaHudRoot({
         isBlueTeam={isPossessedBlue}
       />
 
-      {/* Top Official 2027 Scoreboard + Render Backend Badge + Roster Strips + Notice Ticker */}
-      <TopScoreboardBar
-        snapshot={snapshot}
-        viewerTeam={viewerTeam}
-        attachedRobotId={attachedRobotId}
-        renderStats={renderStats}
-        perf={perf}
-        rttMs={rttMs}
-        notices={notices}
-        membersByRobotId={membersByRobotId}
-        collapsed={topBarCollapsed}
-        onToggleCollapse={() => setTopBarCollapsed((v) => !v)}
-        onAttachRobot={onAttachRobot}
-        topLeftSlot={topLeftSlot}
-        showEnemyInfo={minimapVisibility === 2}
-      />
+      {/* Full-Screen Yellow Card 5s Block / Red Card Ejection Screen */}
+      <PenaltyScreen penalty={resolvedPenalty} />
 
-      {/* Bottom-Left Robot Portrait/HP/Energy/Supercap/ChassisCut/LEDs/Keycaps/Mouse Strip */}
-      <BottomLeftStatusPanel
-        robot={possessedRobot}
-        snapshot={snapshot}
-        activeKeys={activeKeys}
-        mouseInput={mouseInput}
-        moduleLinks={moduleLinks}
-        onQuickKeyAction={handleQuickKey}
-      />
+      {/* 15s Self-Check & 5-4-3-2-1-Start Overlay */}
+      <MatchStartOverlay snapshot={snapshot} viewerTeam={viewerTeam} />
 
-      {/* Bottom-Right Official Minimap + Tactical Ping + Optional Referee/Props Dock */}
-      <OfficialMinimapCanvas
-        snapshot={snapshot}
-        viewerTeam={viewerTeam}
-        minimapVisibility={minimapVisibility}
-        robots={minimapRobots}
-        spottedRobotIds={spottedRobotIds}
-        observerPose={observerPose}
-        pings={minimapPings}
-        defaultCollapsed={defaultMinimapCollapsed}
-        onPing={onMinimapPing}
-        rightDockSlot={rightDockSlot}
-      />
+      {!suppressPlayerHud && (
+        <>
+          {/* Top Official 2027 Scoreboard + Roster Strips + Hover/Context/Value Editors + 3V3 ControlZones */}
+          <TopScoreboardBar
+            snapshot={snapshot}
+            viewerTeam={viewerTeam}
+            attachedRobotId={attachedRobotId}
+            renderStats={renderStats}
+            perf={perf}
+            rttMs={rttMs}
+            notices={notices}
+            membersByRobotId={membersByRobotId}
+            collapsed={topBarCollapsed}
+            onToggleCollapse={() => setTopBarCollapsed((v) => !v)}
+            onAttachRobot={onAttachRobot}
+            onRefereeAction={onRefereeAction}
+            onScoreEdit={onScoreEdit}
+            onMemberAction={onMemberAction}
+            canManageRoom={canManageRoom}
+            topLeftSlot={topLeftSlot}
+            showEnemyInfo={minimapVisibility === 2}
+            showTopRightStats={showTopRightStats}
+            hudScale={hudScale}
+            controlZones={controlZones}
+            redOutpostRebuilds={redOutpostRebuilds}
+            blueOutpostRebuilds={blueOutpostRebuilds}
+          />
 
-      {/* Power Rune F-key Hold Ring + O/H/F1 Economy & Respawn Modals + 6s Delivery Banner */}
-      <PowerRuneAndSupplyOverlays
-        snapshot={snapshot}
-        robot={localRobot ?? possessedRobot}
-        viewerTeam={viewerTeam}
-        externalHoldProgress={powerRuneHoldProgress}
-        activeModal={activeSupplyModal}
-        onModalChange={setSupplyModal}
-        pendingDelivery={pendingDelivery}
-        teamAmmoQuotaTotal={teamAmmoQuotaTotal}
-        teamAmmoQuotaUsed={teamAmmoQuotaUsed}
-        outOfCombatSeconds={outOfCombatSeconds}
-        onPlayerAction={onPlayerAction}
-      />
+          {/* Bottom-Left SYS/BOT Feeds + Circular Buffs + Portrait/EXP Badge + Connector + Energy + 11-Item LEDs */}
+          <BottomLeftStatusPanel
+            robot={possessedRobot}
+            snapshot={snapshot}
+            notices={notices}
+            robotNotices={robotNotices}
+            outOfCombatSeconds={outOfCombatSeconds}
+            bufferEnergyJ={bufferEnergyJ}
+            superCapCapacityJ={superCapCapacityJ}
+            activeKeys={activeKeys}
+            mouseInput={mouseInput}
+            moduleLinks={moduleLinks}
+            onQuickKeyAction={handleQuickKey}
+            hudScale={hudScale}
+          />
 
-      {/* Official 2-Stage Match Settlement Animation & Breakdown Card */}
+          {/* Bottom-Right Official 396x226 Minimap + Optional HudConsole & Mouse Strip */}
+          {showMinimap && (
+            <OfficialMinimapCanvas
+              snapshot={snapshot}
+              viewerTeam={viewerTeam}
+              minimapVisibility={minimapVisibility}
+              robots={minimapRobots}
+              spottedRobotIds={spottedRobotIds}
+              observerPose={observerPose}
+              pings={minimapPings}
+              defaultCollapsed={defaultMinimapCollapsed}
+              onPing={onMinimapPing}
+              onTacticalMove={onTacticalMove}
+              controlZones={controlZones}
+              rightDockSlot={rightDockSlot}
+              bottomDockSlot={rightDockBottomSlot}
+              mouseInput={mouseInput}
+              showMouseStrip={showMouseStrip}
+              hudScale={hudScale}
+            />
+          )}
+
+          {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals + 6s Delivery Banner */}
+          <PowerRuneAndSupplyOverlays
+            snapshot={snapshot}
+            robot={localRobot ?? possessedRobot}
+            viewerTeam={viewerTeam}
+            externalHoldProgress={powerRuneHoldProgress}
+            largeRuneDetails={largeRuneDetails}
+            activeModal={isYellowScreenBlocked ? 'none' : activeSupplyModal}
+            onModalChange={setSupplyModal}
+            pendingDelivery={pendingDelivery}
+            teamAmmoQuotaTotal={teamAmmoQuotaTotal}
+            teamAmmoQuotaUsed={teamAmmoQuotaUsed}
+            outOfCombatSeconds={outOfCombatSeconds}
+            onPlayerAction={onPlayerAction}
+            onSelectPracticeRune={onSelectPracticeRune}
+            hudScale={hudScale}
+          />
+        </>
+      )}
+
+      {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}
       <SettlementOverlay
         snapshot={snapshot}
         viewerTeam={viewerTeam}
         stageOverride={settlementStageOverride}
         onRematch={onRematch}
+        onClose={onCloseSettlement}
         onReturnToLobby={onReturnToLobby}
       />
     </div>

@@ -1,10 +1,13 @@
 /// <reference types="vite/client" />
 
 declare global {
+  const __SIMMASTER_BUILD_VERSION__: string | undefined;
+
   interface Window {
     __SIMMASTER_DIAG__?: {
       getState: () => unknown;
       enterArena: (arenaId: string, profileId?: string, robotId?: number) => Promise<void>;
+      setCameraMode?: (mode: number) => void;
       openOverlay: (id: string) => void;
       closeOverlay: (id: string) => void;
       setScreen: (screen: string) => void;

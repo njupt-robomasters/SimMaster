@@ -11,7 +11,11 @@ import {
   decodeSmicHeader,
   encodeSmicFrame,
   type EngineWebSocketLike,
+  type InboundNetRelayEvent,
+  type McuHilPosePayload,
+  type McuHilStatusPayload,
 } from '../LocalEngineClient';
+import { bytesToBase64 } from '@/identity/cryptoPrimitives';
 import {
   LanWsClient,
   buildLanWsUrl,
@@ -237,6 +241,317 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     client.disconnect();
     expect(client.isConnected()).toBe(false);
+  });
+
+  it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, full scan on Electron or manual-full)', async () => {
+    const attemptedUrls: string[] = [];
+
+    class AlwaysRefusedWs implements EngineWebSocketLike {
+      readyState = 3;
+      binaryType = 'arraybuffer';
+      onopen: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+
+      constructor(url: string) {
+        attemptedUrls.push(url);
+        queueMicrotask(() => {
+          this.onerror?.({});
+        });
+      }
+      send(): void {}
+      close(): void {}
+    }
+
+    // 1) Pure browser on public remote origin -> 0 WebSocket connection attempts!
+    const remoteBrowser = new LocalEngineClient({
+      clientKind: 'browser',
+      WebSocketImpl: AlwaysRefusedWs,
+      probeTimeoutMs: 250,
+    });
+    expect(
+      await remoteBrowser.probeAndConnect({ mode: 'auto-silent', pageHostname: 'simmaster.pages.dev' }),
+    ).toBeNull();
+    expect(attemptedUrls).toHaveLength(0);
+
+    // 2) Pure browser on localhost -> tries ONLY default port 18740 ONCE (even if called twice!)
+    const localBrowser = new LocalEngineClient({
+      clientKind: 'browser',
+      WebSocketImpl: AlwaysRefusedWs,
+      probeTimeoutMs: 250,
+    });
+    expect(
+      await localBrowser.probeAndConnect({ mode: 'auto-silent', pageHostname: 'localhost' }),
+    ).toBeNull();
+    expect(
+      await localBrowser.probeAndConnect({ mode: 'auto-silent', pageHostname: 'localhost' }),
+    ).toBeNull();
+    expect(attemptedUrls).toEqual(['ws://127.0.0.1:18740/ws']);
+
+    // 3) Manual user click ('manual-full') scans all 5 ports 18740..18744
+    attemptedUrls.length = 0;
+    expect(
+      await localBrowser.probeAndConnect({ mode: 'manual-full', pageHostname: 'simmaster.pages.dev' }),
+    ).toBeNull();
+    expect(attemptedUrls).toEqual([
+      'ws://127.0.0.1:18740/ws',
+      'ws://127.0.0.1:18741/ws',
+      'ws://127.0.0.1:18742/ws',
+      'ws://127.0.0.1:18743/ws',
+      'ws://127.0.0.1:18744/ws',
+    ]);
+
+    // 4) Electron desktop shell auto-silent scans all 5 ports
+    attemptedUrls.length = 0;
+    const electronClient = new LocalEngineClient({
+      clientKind: 'electron',
+      WebSocketImpl: AlwaysRefusedWs,
+      probeTimeoutMs: 250,
+    });
+    expect(await electronClient.probeAndConnect({ mode: 'auto-silent' })).toBeNull();
+    expect(attemptedUrls).toHaveLength(5);
+  });
+
+  it('handles canonical backend WS events (engine.statePush, net.relayFrame, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and legacy aliases', async () => {
+    let activeSocket: FakePushWs | null = null;
+
+    class FakePushWs implements EngineWebSocketLike {
+      readyState = 0;
+      binaryType = 'arraybuffer';
+      onopen: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+
+      constructor() {
+        activeSocket = this;
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        });
+      }
+
+      emitServer(type: string, payload: unknown, id?: string): void {
+        this.onmessage?.({
+          data: JSON.stringify({ ...(id ? { id } : {}), type, payload }),
+        });
+      }
+
+      send(data: string | Uint8Array | ArrayBuffer): void {
+        if (typeof data !== 'string') return;
+        const req = JSON.parse(data) as { id?: string; type: string };
+        if (req.type === 'engine.hello') {
+          queueMicrotask(() => {
+            this.emitServer(
+              'engine.welcome',
+              {
+                protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                engineVersion: APP_VERSION,
+                enginePid: 1234,
+                osPlatform: 'windows',
+                capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true },
+                lease: {
+                  activeControllerClientId: 'cli-push',
+                  activeControllerKind: 'browser',
+                  activeControllerLabel: 'Browser',
+                  isSelfActiveController: true,
+                  connectedClientsCount: 1,
+                  leaseEpoch: 1,
+                },
+                gpus: [],
+                lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
+                simRender: {
+                  available: false,
+                  running: false,
+                  shmName: '',
+                  width: 0,
+                  height: 0,
+                  backendName: 'SimRender',
+                  activeGpu: '',
+                },
+                sensors: {
+                  enabled: false,
+                  usbipPort: 3240,
+                  usbipListening: false,
+                  cameraMode: 'uvc-mjpeg',
+                  cameraWidth: 1280,
+                  cameraHeight: 720,
+                  cameraFps: 60,
+                  cameraSource: 'threejs-stream',
+                  cameraBandwidthMbps: 0,
+                  cdcSerialAttached: false,
+                  mid360UdpEnabled: false,
+                  mid360TargetHost: '127.0.0.1',
+                  mid360TargetPort: 56301,
+                  mid360PointsPerSec: 0,
+                  selectedWslDistro: 'Ubuntu',
+                  availableWslDistros: ['Ubuntu'],
+                  lastError: null,
+                },
+                mcuBoards: [],
+              } satisfies EngineWelcomePayload,
+              req.id,
+            );
+          });
+        }
+      }
+
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+
+    const client = new LocalEngineClient({
+      clientId: 'cli-push',
+      WebSocketImpl: FakePushWs,
+    });
+
+    const statePushes: Array<{ lanPort?: number; boardCount?: number }> = [];
+    const relayEvents: InboundNetRelayEvent[] = [];
+    const hilStatuses: McuHilStatusPayload[] = [];
+    const hilPoses: McuHilPosePayload[] = [];
+
+    client.onStatePush((push) => {
+      statePushes.push({
+        lanPort: push.lanWebServer?.port,
+        boardCount: push.mcuBoards?.length,
+      });
+    });
+    client.onNetRelay((ev) => relayEvents.push(ev));
+    client.onMcuHilStatus((st) => hilStatuses.push(st));
+    client.onMcuHilPose((pose) => hilPoses.push(pose));
+
+    await client.connectToPort(18740);
+    expect(activeSocket).not.toBeNull();
+
+    // 1. Canonical "engine.statePush" AND legacy "engine.state"
+    activeSocket!.emitServer('engine.statePush', {
+      lanWebServer: { enabled: true, port: 18088, urls: ['http://192.168.1.2:18088'], connectedClients: 1 },
+    });
+    activeSocket!.emitServer('engine.state', {
+      mcuBoards: [
+        {
+          boardId: 'chassis',
+          boardName: 'Chassis C',
+          role: 'f407',
+          firmwarePath: 'chassis.elf',
+          running: true,
+          simSpeedRatio: 0.98,
+          mips: 45,
+          gdbPort: 3333,
+          gdbConnected: false,
+          canTxRateHz: 500,
+          canRxRateHz: 500,
+          uartTxBytes: 0,
+          uartRxBytes: 0,
+          faultText: null,
+        },
+      ],
+    });
+    expect(statePushes).toHaveLength(2);
+    expect(client.getSnapshot().lanWebServer?.enabled).toBe(true);
+    expect(client.getSnapshot().mcuBoards).toHaveLength(1);
+
+    // 2. Canonical "net.relayFrame" AND legacy "net.relay"
+    activeSocket!.emitServer('net.relayFrame', {
+      peerId: 'peer-a',
+      channel: 1,
+      dataBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
+    });
+    activeSocket!.emitServer('net.relay', {
+      peerId: 'peer-b',
+      channel: 2,
+      dataBase64: bytesToBase64(new Uint8Array([4, 5])),
+    });
+    expect(relayEvents).toHaveLength(2);
+    expect(relayEvents[0].peerId).toBe('peer-a');
+    expect(Array.from(relayEvents[0].data)).toEqual([1, 2, 3]);
+    expect(relayEvents[1].peerId).toBe('peer-b');
+    expect(Array.from(relayEvents[1].data)).toEqual([4, 5]);
+
+    // 3. "control.leaseChanged"
+    activeSocket!.emitServer('control.leaseChanged', {
+      activeControllerClientId: 'desktop-other',
+      activeControllerKind: 'electron',
+      activeControllerLabel: 'SimMaster Desktop',
+      isSelfActiveController: false,
+      connectedClientsCount: 2,
+      leaseEpoch: 5,
+    });
+    expect(client.getControlLease().leaseEpoch).toBe(5);
+    expect(client.getControlLease().isSelfActiveController).toBe(false);
+
+    // 4. "mcu.hilStatus"
+    const statusPayload: McuHilStatusPayload = {
+      running: true,
+      arenaId: 'rmuc2027_7v7',
+      profileId: 'wheel_leg',
+      robotId: 3,
+      localRobotTimeScale: 0.94,
+      publishHz: 60,
+      renodeAvailable: true,
+      propJointCount: 4,
+      activeRemoteCount: 1,
+      boards: [
+        {
+          boardId: 'gimbal',
+          boardName: 'Gimbal C',
+          role: 'f407',
+          firmwarePath: 'gimbal.elf',
+          running: true,
+          simSpeedRatio: 0.94,
+          mips: 45,
+          gdbPort: 0,
+          gdbConnected: false,
+          canTxRateHz: 1000,
+          canRxRateHz: 1000,
+          uartTxBytes: 120,
+          uartRxBytes: 140,
+          faultText: null,
+        },
+      ],
+      error: null,
+    };
+    activeSocket!.emitServer('mcu.hilStatus', statusPayload);
+    expect(hilStatuses).toHaveLength(1);
+    expect(hilStatuses[0].running).toBe(true);
+    expect(client.getSnapshot().mcuHilStatus?.profileId).toBe('wheel_leg');
+    expect(client.getSnapshot().mcuBoards[0]?.boardId).toBe('gimbal');
+
+    // 5. "mcu.hilPose"
+    const posePayload: McuHilPosePayload = {
+      running: true,
+      robotId: 3,
+      profileId: 'wheel_leg',
+      arenaId: 'rmuc2027_7v7',
+      simTimeSec: 12.5,
+      mcuTimeUs: 12500000,
+      localRobotTimeScale: 0.94,
+      position: { x: 1.2, y: -0.5, z: 0.25 },
+      orientation: { x: 0, y: 0, z: 0, w: 1 },
+      linearVelocity: { x: 0.5, y: 0, z: 0 },
+      angularVelocity: { x: 0, y: 0, z: 0.1 },
+      gimbalYawRad: 0.4,
+      gimbalPitchRad: -0.05,
+      joints: { wheel_l: 1.5, wheel_r: 1.5 },
+      isGrounded: true,
+      physicsStepMs: 0.6,
+      cpuLoadPct: 32,
+      memoryMb: 180,
+      circuitBreakerTrips: 0,
+      boards: statusPayload.boards,
+      motors: null,
+      shots: null,
+    };
+    activeSocket!.emitServer('mcu.hilPose', posePayload);
+    expect(hilPoses).toHaveLength(1);
+    expect(hilPoses[0].simTimeSec).toBe(12.5);
+    expect(client.getLatestMcuHilPose()?.position.x).toBeCloseTo(1.2, 5);
+
+    client.disconnect();
+    expect(client.getLatestMcuHilPose()).toBeNull();
+    expect(client.getSnapshot().mcuHilStatus).toBeNull();
   });
 });
 

@@ -278,33 +278,6 @@ internal sealed class LinuxPlatformServices : IPlatformServices
         return list.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public void ApplyNoActivateBottomMost(IntPtr nativeWindowHandle) { }
-
-    private X11PointerLock? _pointerLock;
-
-    public bool TryCenterCursorInWindow(IntPtr nativeWindowHandle, out int screenX, out int screenY)
-    {
-        screenX = screenY = 0;
-        if (nativeWindowHandle == IntPtr.Zero) return false;
-        _pointerLock ??= X11PointerLock.Open();
-        if (_pointerLock == null) return false;
-        if (_pointerLock.Center(nativeWindowHandle, out screenX, out screenY)) return true;
-        ReleaseCursorLock();
-        return false;
-    }
-
-    public void ReleaseCursorLock()
-    {
-        _pointerLock?.Dispose();
-        _pointerLock = null;
-    }
-
-    public bool TryGetCursorScreenPosition(out int screenX, out int screenY)
-    {
-        screenX = screenY = 0;
-        return _pointerLock != null && _pointerLock.Query(out screenX, out screenY);
-    }
-
     private static ulong ParseMeminfoKb(string line)
     {
         var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);

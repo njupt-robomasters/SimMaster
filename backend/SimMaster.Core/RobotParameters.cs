@@ -21,27 +21,6 @@ public sealed record RobotParameters
     public double SupplyVoltage { get; init; } = AppSettings.DefaultSupplyVoltage;
     public double BatteryResistanceMilliOhm { get; init; } = AppSettings.DefaultBatteryResistanceMilliOhm;
 
-    public static RobotParameters From(AppSettings settings) => new RobotParameters
-    {
-        DirectControlMoveSpeedMps = settings.DirectControlMoveSpeedMps,
-        DirectControlSpinRateRadS = settings.DirectControlSpinRateRadS,
-        DirectControlMoveAccelMps2 = settings.DirectControlMoveAccelMps2,
-        DirectControlSpinAccelRadS2 = settings.DirectControlSpinAccelRadS2,
-        JumpHeightM = settings.JumpHeightM,
-        WheelFriction = settings.WheelFriction,
-        SuperCapEnabled = settings.SuperCapEnabled,
-        ChassisUnlimitedPower = settings.ChassisUnlimitedPower,
-        ProjectileMuzzleSpeedMps = settings.ProjectileMuzzleSpeedMps,
-        DirectControlFireRateHz = settings.DirectControlFireRateHz,
-        ProjectileSpeedRangeMps = settings.ProjectileSpeedRangeMps,
-        DispersionDistanceM = settings.DispersionDistanceM,
-        DirectControlHeatProtectionEnabled = settings.DirectControlHeatProtectionEnabled,
-        AutoAimMode = settings.AutoAimMode,
-        AutoAimFovDeg = settings.AutoAimFovDeg,
-        SupplyVoltage = settings.SupplyVoltage,
-        BatteryResistanceMilliOhm = settings.BatteryResistanceMilliOhm,
-    }.Normalize();
-
     public RobotParameters Normalize() => this with
     {
         DirectControlMoveSpeedMps = AppSettings.NormalizeDirectControlMoveSpeedMps(DirectControlMoveSpeedMps),
@@ -59,26 +38,4 @@ public sealed record RobotParameters
         SupplyVoltage = AppSettings.NormalizeSupplyVoltage(SupplyVoltage),
         BatteryResistanceMilliOhm = AppSettings.NormalizeBatteryResistanceMilliOhm(BatteryResistanceMilliOhm),
     };
-
-    public void ApplyTo(AppSettings settings)
-    {
-        var next = Normalize();
-        settings.DirectControlMoveSpeedMps = next.DirectControlMoveSpeedMps;
-        settings.DirectControlSpinRateRadS = next.DirectControlSpinRateRadS;
-        settings.DirectControlMoveAccelMps2 = next.DirectControlMoveAccelMps2;
-        settings.DirectControlSpinAccelRadS2 = next.DirectControlSpinAccelRadS2;
-        settings.JumpHeightM = next.JumpHeightM;
-        settings.WheelFriction = next.WheelFriction;
-        settings.SuperCapEnabled = next.SuperCapEnabled;
-        settings.ChassisUnlimitedPower = next.ChassisUnlimitedPower;
-        settings.ProjectileMuzzleSpeedMps = next.ProjectileMuzzleSpeedMps;
-        settings.DirectControlFireRateHz = next.DirectControlFireRateHz;
-        settings.ProjectileSpeedRangeMps = next.ProjectileSpeedRangeMps;
-        settings.DispersionDistanceM = next.DispersionDistanceM;
-        settings.DirectControlHeatProtectionEnabled = next.DirectControlHeatProtectionEnabled;
-        settings.AutoAimMode = next.AutoAimMode;
-        settings.AutoAimFovDeg = next.AutoAimFovDeg;
-        settings.SupplyVoltage = next.SupplyVoltage;
-        settings.BatteryResistanceMilliOhm = next.BatteryResistanceMilliOhm;
-    }
 }

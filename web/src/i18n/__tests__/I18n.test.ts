@@ -10,7 +10,9 @@ import {
   BUILTIN_FALLBACK_ZH,
   I18nProvider,
   LANGUAGE_STORAGE_KEY,
+  detectInitialLanguagePreference,
   formatTemplate,
+  resolveLanguagePreference,
   useI18n,
   type I18nContextValue,
   type SupportedLanguage,
@@ -122,6 +124,58 @@ describe('I18nProvider runtime loading and switching', () => {
       formatTemplate(enAsset['app.RoundsCoins'], [100, 150])
     );
     expect(captured.t('web.settings.previewAimbot')).toBe('Preview Aimbot View (Hikvision)');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('defaults languagePreference to auto and resolves navigator.language for zh/en', async () => {
+    expect(detectInitialLanguagePreference()).toBe('auto');
+    expect(resolveLanguagePreference('auto', 'zh-CN')).toBe('zh-CN');
+    expect(resolveLanguagePreference('auto', 'zh-TW')).toBe('zh-CN');
+    expect(resolveLanguagePreference('auto', 'en-US')).toBe('en-US');
+    expect(resolveLanguagePreference('auto', 'fr-FR')).toBe('en-US');
+    expect(resolveLanguagePreference('zh-CN', 'en-US')).toBe('zh-CN');
+    expect(resolveLanguagePreference('en-US', 'zh-CN')).toBe('en-US');
+
+    let captured!: I18nContextValue;
+    function Probe() {
+      captured = useI18n();
+      return React.createElement('span', null, captured.language);
+    }
+
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(I18nProvider, {
+          loadDictionary: async () => ({}),
+          children: React.createElement(Probe),
+        })
+      );
+    });
+
+    expect(captured.languagePreference).toBe('auto');
+    expect(['zh-CN', 'en-US']).toContain(captured.language);
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('auto');
+
+    await act(async () => {
+      captured.setLanguage('zh-CN');
+    });
+    expect(captured.languagePreference).toBe('zh-CN');
+    expect(captured.language).toBe('zh-CN');
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('zh-CN');
+
+    await act(async () => {
+      captured.setLanguage('auto');
+    });
+    expect(captured.languagePreference).toBe('auto');
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('auto');
 
     await act(async () => {
       root.unmount();

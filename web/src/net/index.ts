@@ -1,4 +1,6 @@
 export * from './ProtoCodec';
+export * from './RemoteRobotSyncAdapter';
+export * from './HostMigrationController';
 export * from './TurnCredentialResolver';
 export * from './RelayPool';
 export * from './WebRtcRoomTransport';

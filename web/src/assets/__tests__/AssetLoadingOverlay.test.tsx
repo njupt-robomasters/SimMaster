@@ -64,4 +64,29 @@ describe('AssetLoadingOverlay', () => {
     expect(html).toContain('4.2 MB/s');
     expect(html).toContain('取消');
   });
+
+  it('renders non-blocking 3D assembly state cleanly without cancel button', () => {
+    const progress: AssetLoadProgress = {
+      phaseLabel: '正在装配 3D 赛场...',
+      bundleId: 'arena_rmul2027_3v3',
+      currentFile: 'arenas/rmul2027_3v3/field.glb',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 97,
+      speedBytesPerSec: 0,
+      cachedFileCount: 16,
+      totalFileCount: 16,
+      updatedFileCount: 0,
+      isBlocking: false,
+      canCancel: false,
+      error: null,
+    };
+
+    const html = renderToStaticMarkup(<AssetLoadingOverlay progress={progress} />);
+    expect(html).toContain('data-asset-switch-overlay');
+    expect(html).toContain('正在装配 3D 赛场...');
+    expect(html).toContain('本地缓存就绪 · 97%');
+    expect(html).toContain('3D 装配中');
+    expect(html).not.toContain('取消');
+  });
 });

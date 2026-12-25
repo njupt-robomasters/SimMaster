@@ -1,0 +1,722 @@
+import {
+  applyBuffDamage2027,
+  getImmediateRespawnCost2027,
+  getInfantryAttributes2027,
+  getLevelForExperience2027,
+  getRemoteHealthCost2027,
+  getSpeedPenalty2027,
+  INFANTRY_17MM_RAW_DAMAGE,
+  RefereeBuffSource,
+  RefereeTerritoryKind,
+  REMOTE_AMMO_AMOUNT,
+  REMOTE_AMMO_COST,
+  RuneStage,
+  SUPPLY_AMMO_STEP,
+} from './RuleSet2027';
+import {
+  applyRobotAttributes,
+  canActivateRobot,
+  emitRefereeEvent,
+  getAttackMultiplier,
+  getEffectiveBuffs,
+  getLogisticsLambdaForTeam,
+  getTeamState,
+  isBaseInvulnerableState,
+  isFireLocked,
+  isHeavyId,
+  isInfantryId,
+  isOutOfCombat,
+  isPracticeStage,
+  isRobotAlive,
+  MATCH_STAGE,
+  oppositeTeam,
+  teamIndex,
+  type RefereeActionResult,
+  type RefereeBuffState,
+  type RefereeRuntimeState,
+  type RobotInternalState,
+  type ShotPermission,
+} from './refereeInternalTypes';
+import { runeDefense } from './refereePowerRune';
+import { checkImmediateWinnerState } from './refereeSnapshots';
+import {
+  recordOutpostDestroyedState,
+  updateFortressesState,
+  updateHealingRate,
+  updateHighGroundState,
+  type ZoneFieldCallbacks,
+} from './refereeTerritoriesAndFortress';
+
+export function createCombatCallbacks(state: RefereeRuntimeState): ZoneFieldCallbacks {
+  return {
+    addBuff: (robotId, buff) => addBuffState(state, robotId, buff),
+    addExperience: (robot, amount) => addExperienceState(state, robot, amount),
+  };
+}
+
+export function enterCombatState(state: RefereeRuntimeState, robot: RobotInternalState): void {
+  robot.lastCombatActionTime = state.fieldClockSeconds;
+  updateHealingRate(state, robot);
+}
+
+export function addBuffState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
+): void {
+  const robot = state.robots.get(robotId);
+  if (!robot || buff.remainingSeconds <= 0) return;
+  if (robot.weaknessRemaining > 0 && buff.sourceCode !== RefereeBuffSource.PowerRune) return;
+  const normalized: RefereeBuffState = {
+    ...buff,
+    totalSeconds:
+      buff.totalSeconds && buff.totalSeconds > 0 ? buff.totalSeconds : buff.remainingSeconds,
+  };
+  robot.buffs = robot.buffs.filter(
+    (existing) =>
+      !(
+        existing.kind === normalized.kind &&
+        existing.source === normalized.source &&
+        existing.outpostSide === normalized.outpostSide
+      ),
+  );
+  robot.buffs.push(normalized);
+}
+
+function experienceRecipients(
+  state: RefereeRuntimeState,
+  attacker: RobotInternalState | null,
+  defenderTeam: 'red' | 'blue',
+): RobotInternalState[] {
+  if (attacker && isInfantryId(attacker.id) && attacker.team !== defenderTeam) {
+    return [attacker];
+  }
+  return Array.from(state.robots.values()).filter(
+    (r) => r.team !== defenderTeam && isRobotAlive(r) && r.isOnline && isInfantryId(r.id),
+  );
+}
+
+export function addExperienceState(
+  state: RefereeRuntimeState,
+  robot: RobotInternalState,
+  amount: number,
+): void {
+  if (
+    state.stage === MATCH_STAGE.Settlement ||
+    state.rules.arenaId !== 'rmuc2027_7v7' ||
+    !isInfantryId(robot.id) ||
+    amount <= 0
+  ) {
+    return;
+  }
+  const ti = teamIndex(robot.team);
+  const side = state.runes[ti];
+  let totalAmount = amount;
+  if (side.stage === RuneStage.Active && !side.large && !side.noTimeout) {
+    const bonus = Math.min(amount, 1200 - side.bonusExperience);
+    totalAmount += bonus;
+    side.bonusExperience += bonus;
+  }
+  robot.experience = Math.round((robot.experience + totalAmount) * 10) / 10;
+  const level = getLevelForExperience2027(state.rules.arenaId, Math.floor(robot.experience));
+  if (level <= robot.level) return;
+  const prevMax = robot.maxHp;
+  robot.level = level;
+  const attrs = getInfantryAttributes2027(
+    state.rules.arenaId,
+    robot.level,
+    robot.chassisPriority,
+    robot.weaponPriority,
+  );
+  applyRobotAttributes(robot, attrs, false);
+  if (isRobotAlive(robot)) robot.hp += Math.max(0, robot.maxHp - prevMax);
+  updateHealingRate(state, robot);
+}
+
+function creditDamageState(
+  state: RefereeRuntimeState,
+  attacker: RobotInternalState | null,
+  defenderTeam: 'red' | 'blue',
+  damage: number,
+  experience: number,
+): void {
+  if (damage <= 0) return;
+  getTeamState(state, oppositeTeam(defenderTeam)).damageDealt += damage;
+  if (attacker && attacker.team !== defenderTeam) attacker.damageDealt += damage;
+  if (state.rules.arenaId !== 'rmuc2027_7v7') return;
+  const recipients = experienceRecipients(state, attacker, defenderTeam);
+  for (const r of recipients) addExperienceState(state, r, experience / recipients.length);
+}
+
+function computeBuildingDamage(
+  state: RefereeRuntimeState,
+  owner: 'red' | 'blue',
+  rawDamage: number,
+  attackerId?: number,
+): number {
+  const attacker = attackerId !== undefined ? state.robots.get(attackerId) : undefined;
+  const mult = attacker && attacker.team !== owner ? getAttackMultiplier(attacker) : 1.0;
+  return applyBuffDamage2027(rawDamage, mult, runeDefense(state.runes[teamIndex(owner)]), 0);
+}
+
+export function computeRemoteHealing(state: RefereeRuntimeState, robot: RobotInternalState): number {
+  return Math.round(robot.maxHp * 0.6 * getLogisticsLambdaForTeam(state, robot.team));
+}
+
+function calculateRespawnSeconds(state: RefereeRuntimeState, robot: RobotInternalState): number {
+  if (state.rules.arenaId === 'rmul2027_3v3') {
+    const diff =
+      getTeamState(state, oppositeTeam(robot.team)).control - getTeamState(state, robot.team).control;
+    const factor = diff >= 400 ? 0.5 : diff >= 200 ? 0.67 : 1.0;
+    return (5.0 + robot.respawnCount * 5.0) * factor;
+  }
+  const baseSeconds = 10.0 + Math.round(state.matchElapsed / 10.0) + robot.respawnCount * 20.0;
+  const lambda = getLogisticsLambdaForTeam(state, robot.team);
+  return baseSeconds / Math.max(0.5, lambda);
+}
+
+export function onRobotDeathState(
+  state: RefereeRuntimeState,
+  victim: RobotInternalState,
+  attacker: RobotInternalState | null,
+): void {
+  victim.hp = 0;
+  victim.heat = 0;
+  victim.heatAtLock = 0;
+  victim.heatLockActive = false;
+  // Cancel any in-flight 6s remote ammo/health deliveries safely on death
+  victim.pendingAmmo = 0;
+  victim.pendingHealAmount = 0;
+  victim.pendingHealCost = 0;
+  victim.pendingAmmoDelay = 0;
+  victim.pendingHealDelay = 0;
+  victim.weaknessRemaining = 0;
+  victim.weaknessTotal = 0;
+  victim.invulnerableRemaining = 0;
+  victim.invulnerableTotal = 0;
+  victim.invulnerableElapsed = 0;
+  victim.invulnerableFromReadBarRespawn = false;
+  victim.respawnPowerBoostRemaining = 0;
+  victim.canBuyHere = false;
+  victim.healingAccumulator = 0;
+  victim.buffs = victim.buffs.filter((b) => b.sourceCode === RefereeBuffSource.PowerRune);
+
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    const callbacks = createCombatCallbacks(state);
+    updateHighGroundState(state, callbacks);
+    updateFortressesState(state, callbacks);
+  }
+  if (attacker && attacker.team !== victim.team) attacker.kills++;
+  emitRefereeEvent(state, 'robot_destroyed', `Robot ${victim.id} destroyed.`, 'warn');
+  state.crossings.delete(victim.id);
+  state.lastCard.delete(victim.id);
+
+  if (state.rules.arenaId === 'rmul2027_3v3') {
+    const team = getTeamState(state, victim.team);
+    team.control = Math.max(0, team.control - 10);
+  }
+
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    const recipients = experienceRecipients(state, attacker, victim.team);
+    if (recipients.length > 0) {
+      const avgExp = recipients.reduce((acc, r) => acc + r.experience, 0) / recipients.length;
+      const avgLevel = getLevelForExperience2027(state.rules.arenaId, Math.floor(avgExp));
+      const xp = 10 * victim.level * (5 + Math.max(0, victim.level - avgLevel));
+      for (const r of recipients) addExperienceState(state, r, xp / recipients.length);
+    }
+  }
+
+  victim.respawnRemaining = state.rules.allowsRespawn
+    ? calculateRespawnSeconds(state, victim)
+    : 0;
+  victim.respawnTotal = victim.respawnRemaining;
+  checkImmediateWinnerState(state);
+}
+
+/**
+ * 2027 UC §5.1.4 / UL §3.3.1.4:
+ * 5-second chassis power cut in BOTH Preparation and InProgress.
+ * Non-lethal 1 HP penalty applied ONLY in InProgress.
+ */
+export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: number): boolean {
+  if (state.stage !== MATCH_STAGE.Preparation && state.stage !== MATCH_STAGE.InProgress) {
+    return false;
+  }
+  const robot = state.robots.get(robotId);
+  if (!robot || !isRobotAlive(robot) || !robot.isOnline || robot.chassisCutSeconds > 0) {
+    return false;
+  }
+  if (state.stage === MATCH_STAGE.InProgress && robot.hp > 1) {
+    robot.hp--;
+    enterCombatState(state, robot);
+  }
+  robot.chassisCutSeconds = 5.0;
+  robot.overpowerRemainingSeconds = 5.0;
+  emitRefereeEvent(state, 'chassis_overpower', `Robot ${robotId} chassis overpower: 5s power cut.`, 'warn');
+  state.sequence++;
+  return true;
+}
+
+export function issueYellowCardState(state: RefereeRuntimeState, robotId: number): boolean {
+  const robot = state.robots.get(robotId);
+  if (!robot || robot.ejected) return false;
+  robot.yellowCards++;
+  robot.screenBlockSeconds = 5.0;
+  enterCombatState(state, robot);
+  if (robot.yellowCards >= 2) {
+    return issueRedCardState(state, robotId);
+  }
+  if (state.stage === MATCH_STAGE.InProgress && robot.hp > 1) {
+    const deduct = Math.round(robot.maxHp * 0.15);
+    robot.hp = Math.max(1, robot.hp - deduct);
+  }
+  emitRefereeEvent(state, 'yellow_card', `Yellow card issued to robot ${robotId}.`, 'warn');
+  state.sequence++;
+  return true;
+}
+
+export function issueRedCardState(state: RefereeRuntimeState, robotId: number): boolean {
+  const robot = state.robots.get(robotId);
+  if (!robot || robot.ejected) return false;
+  robot.ejected = true;
+  robot.hp = 0;
+  robot.respawnRemaining = 0;
+  robot.respawnTotal = 0;
+  robot.heat = 0;
+  robot.heatAtLock = 0;
+  robot.heatLockActive = false;
+  robot.matchLockActive = true;
+  robot.pendingAmmo = 0;
+  robot.pendingAmmoDelay = 0;
+  robot.pendingHealAmount = 0;
+  robot.pendingHealCost = 0;
+  robot.pendingHealDelay = 0;
+  robot.weaknessRemaining = 0;
+  robot.weaknessTotal = 0;
+  robot.invulnerableRemaining = 0;
+  robot.invulnerableTotal = 0;
+  robot.invulnerableElapsed = 0;
+  robot.invulnerableFromReadBarRespawn = false;
+  robot.respawnPowerBoostRemaining = 0;
+  robot.chassisCutSeconds = 0;
+  robot.overpowerRemainingSeconds = 0;
+  robot.canBuyHere = false;
+  robot.healingAccumulator = 0;
+  robot.buffs = [];
+  state.crossings.delete(robotId);
+  state.lastCard.delete(robotId);
+  emitRefereeEvent(state, 'red_card', `Red card ejection for robot ${robotId}.`, 'error');
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    const callbacks = createCombatCallbacks(state);
+    updateHighGroundState(state, callbacks);
+    updateFortressesState(state, callbacks);
+  }
+  checkImmediateWinnerState(state);
+  state.sequence++;
+  return true;
+}
+
+export function tryFireState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  muzzleSpeedMps: number,
+  options?: {
+    heavy?: boolean;
+    shotId?: number;
+    protectHeat?: boolean;
+    measuredDischarge?: boolean;
+  },
+): ShotPermission {
+  const heavy = options?.heavy ?? isHeavyId(robotId);
+  const shotId = options?.shotId ?? 0;
+  const protectHeat = options?.protectHeat ?? false;
+  const measuredDischarge = options?.measuredDischarge ?? false;
+
+  const robot = state.robots.get(robotId);
+  if (!robot || !isRobotAlive(robot) || state.stage === MATCH_STAGE.Settlement) {
+    return {
+      allowed: false,
+      reason: 'Robot unavailable or match settled.',
+      fpvDisabled: false,
+      lockRemainingSeconds: 0,
+    };
+  }
+  if (isFireLocked(robot) || !robot.isOnline || robot.weaknessRemaining > 0) {
+    return {
+      allowed: false,
+      reason: 'Launcher is locked.',
+      fpvDisabled: robot.heatLockActive,
+      lockRemainingSeconds: robot.matchLockActive ? state.matchRemaining : robot.fireLockRemaining,
+    };
+  }
+
+  const practice = isPracticeStage(state);
+  const reserveCost = heavy ? 10 : 1;
+  const addedHeat = heavy ? state.rules.heatPer42MmShot : state.rules.heatPer17MmShot;
+  const nextHeat = robot.heat + addedHeat;
+  if (!practice && protectHeat && nextHeat > robot.heatLimit) {
+    return { allowed: false, reason: 'Heat protection.', fpvDisabled: false, lockRemainingSeconds: 0 };
+  }
+
+  const empty = !practice && !heavy && robot.ammoRemaining + robot.ammoReserve <= 0;
+  if (!empty && robot.ammoReserve >= reserveCost) {
+    robot.ammoReserve -= reserveCost;
+    const ti = teamIndex(robot.team);
+    if (state.fortressOwner[ti] === robot.id) {
+      state.fortressSpent[ti] += reserveCost;
+    }
+  } else if (
+    practice ||
+    robot.ammoRemaining > 0 ||
+    (measuredDischarge && !heavy && state.stage === MATCH_STAGE.InProgress)
+  ) {
+    robot.ammoRemaining--;
+  } else {
+    return {
+      allowed: false,
+      reason: 'No permitted ammunition remains.',
+      fpvDisabled: false,
+      lockRemainingSeconds: 0,
+    };
+  }
+
+  robot.lastAcceptedShot = shotId;
+  robot.heat = practice ? Math.min(robot.heatLimit, nextHeat) : nextHeat;
+  state.lastMuzzleSpeedMps = muzzleSpeedMps;
+
+  const team = getTeamState(state, robot.team);
+  team.ammoFired++;
+  if (team.firstShotTime === null) team.firstShotTime = state.matchElapsed;
+  enterCombatState(state, robot);
+
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    addExperienceState(state, robot, 1);
+  }
+
+  if (practice) {
+    state.sequence++;
+    return { allowed: true, reason: '', fpvDisabled: false, lockRemainingSeconds: 0 };
+  }
+
+  const penalty = getSpeedPenalty2027(state.rules.arenaId, muzzleSpeedMps, heavy);
+  if (penalty.permanent || penalty.seconds > 0) {
+    emitRefereeEvent(state, 'launcher_overspeed', `Robot ${robotId} overspeed penalty.`, 'warn');
+    robot.matchLockActive = robot.matchLockActive || penalty.permanent;
+    robot.fireLockTotal = robot.fireLockRemaining = penalty.seconds;
+  }
+
+  if (robot.heat > robot.heatLimit) {
+    emitRefereeEvent(state, 'launcher_overheat', `Robot ${robotId} overheated.`, 'warn');
+    if (robot.heat >= robot.heatLimit + (heavy ? 200 : 100)) {
+      robot.matchLockActive = true;
+    }
+    robot.heatLockActive = true;
+    robot.heatAtLock = robot.heat;
+  }
+
+  state.sequence++;
+  return {
+    allowed: true,
+    reason: isFireLocked(robot) ? 'Launcher penalty applied.' : '',
+    fpvDisabled: robot.heatLockActive,
+    lockRemainingSeconds: robot.matchLockActive ? state.matchRemaining : robot.fireLockRemaining,
+  };
+}
+
+export function applyRobotDamageState(
+  state: RefereeRuntimeState,
+  attackerId: number,
+  victimId: number,
+  rawDamage = INFANTRY_17MM_RAW_DAMAGE,
+): number {
+  if (rawDamage <= 0 || attackerId === victimId) return 0;
+  const attacker = state.robots.get(attackerId);
+  const victim = state.robots.get(victimId);
+  if (!attacker || !victim || !isRobotAlive(victim) || victim.invulnerableRemaining > 0) {
+    return 0;
+  }
+
+  const buffs = getEffectiveBuffs(victim);
+  let damage = applyBuffDamage2027(
+    rawDamage,
+    getAttackMultiplier(attacker),
+    buffs.defense,
+    buffs.vulnerability,
+  );
+  if (damage > 0) enterCombatState(state, victim);
+  enterCombatState(state, attacker);
+  damage = Math.min(damage, victim.hp);
+  victim.hp -= damage;
+
+  if (state.stage === MATCH_STAGE.InProgress) {
+    const victimTeam = getTeamState(state, victim.team);
+    if (victimTeam.firstDamageTime === null) victimTeam.firstDamageTime = state.matchElapsed;
+  }
+
+  creditDamageState(state, attacker, victim.team, damage, damage * 4);
+  if (
+    attacker.team !== victim.team &&
+    isRobotAlive(attacker) &&
+    state.rules.allowsHealingVampire
+  ) {
+    attacker.hp = Math.min(attacker.maxHp, attacker.hp + Math.round(damage * 0.5));
+  }
+
+  if (!isRobotAlive(victim)) {
+    onRobotDeathState(state, victim, attacker);
+  }
+  state.sequence++;
+  return damage;
+}
+
+export function applyBaseDamageState(
+  state: RefereeRuntimeState,
+  defender: 'red' | 'blue',
+  rawDamage: number,
+  attackerId?: number,
+): number {
+  if (
+    state.rules.arenaId !== 'rmuc2027_7v7' ||
+    rawDamage <= 0 ||
+    isBaseInvulnerableState(state, defender)
+  ) {
+    return 0;
+  }
+  const baseOwner = getTeamState(state, defender);
+  const damage = Math.min(
+    baseOwner.baseHp,
+    computeBuildingDamage(state, defender, rawDamage, attackerId),
+  );
+  baseOwner.baseHp -= damage;
+  baseOwner.minimumBaseHp = Math.min(baseOwner.minimumBaseHp, baseOwner.baseHp);
+  for (const robot of state.robots.values()) {
+    if (robot.team === defender) updateHealingRate(state, robot);
+  }
+  updateFortressesState(state, createCombatCallbacks(state));
+  if (damage > 0 && baseOwner.baseHp === 0) {
+    emitRefereeEvent(state, 'base_destroyed', `${defender.toUpperCase()} base destroyed!`, 'error');
+  }
+  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
+  creditDamageState(state, attacker, defender, damage, Math.floor((damage + 1) / 2));
+  checkImmediateWinnerState(state);
+  state.sequence++;
+  return damage;
+}
+
+export function applyOutpostDamageState(
+  state: RefereeRuntimeState,
+  defender: 'red' | 'blue',
+  rawDamage: number,
+  attackerId?: number,
+): number {
+  if (state.rules.arenaId !== 'rmuc2027_7v7' || rawDamage <= 0) return 0;
+  const outpostTeam = getTeamState(state, defender);
+  const territory = state.territories.find(
+    (t) => t.team === defender && t.kind === RefereeTerritoryKind.Outpost,
+  );
+  const owner = territory?.fullOwner ?? defender;
+  const damage = Math.min(
+    outpostTeam.outpostHp,
+    computeBuildingDamage(state, owner, rawDamage, attackerId),
+  );
+  outpostTeam.outpostHp -= damage;
+  const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
+  creditDamageState(state, attacker, owner, damage, damage * 2);
+  if (damage > 0 && outpostTeam.outpostHp === 0) {
+    recordOutpostDestroyedState(state, defender, createCombatCallbacks(state));
+  }
+  state.sequence++;
+  return damage;
+}
+
+export function buyAmmoState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  options: {
+    atSupplyOrBuffPoint?: boolean;
+    remote?: boolean;
+    isOutOfCombat?: boolean;
+    amount?: number;
+  } = {},
+): boolean {
+  const robot = state.robots.get(robotId);
+  if (
+    !robot ||
+    !state.rules.allowsRespawn ||
+    !isRobotAlive(robot) ||
+    !robot.isOnline ||
+    !isInfantryId(robotId) ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement
+  ) {
+    return false;
+  }
+
+  const practice = isPracticeStage(state);
+  const remote = options.remote ?? false;
+  const amount =
+    options.amount && options.amount !== 0
+      ? options.amount
+      : remote
+        ? REMOTE_AMMO_AMOUNT
+        : SUPPLY_AMMO_STEP;
+
+  if (remote && amount !== REMOTE_AMMO_AMOUNT) return false;
+  if (amount <= 0 || amount % SUPPLY_AMMO_STEP !== 0) return false;
+
+  const cost = remote ? REMOTE_AMMO_COST : amount;
+  if (remote) {
+    const oocAllowed = options.isOutOfCombat ?? true;
+    if (
+      state.rules.arenaId !== 'rmuc2027_7v7' ||
+      !oocAllowed ||
+      !isOutOfCombat(state, robot) ||
+      robot.pendingAmmoDelay > 0
+    ) {
+      return false;
+    }
+  } else {
+    const atPoint = options.atSupplyOrBuffPoint ?? (robot.canBuyHere || practice);
+    if ((!practice && (!atPoint || !robot.canBuyHere)) || !canActivateRobot(robot)) {
+      return false;
+    }
+  }
+
+  const team = getTeamState(state, robot.team);
+  if ((!practice && team.gold < cost) || team.ammoPurchased + amount > state.rules.teamAmmoQuota) {
+    return false;
+  }
+
+  if (!practice) team.gold -= cost;
+  team.ammoPurchased += amount;
+  if (remote) {
+    robot.pendingAmmo += amount;
+    robot.pendingAmmoDelay = 6.0;
+  } else {
+    // Signed ammoRemaining automatically deducts any negative debt first.
+    robot.ammoRemaining += amount;
+    state.onSupplyDelivered?.(robot.id, amount, 0);
+  }
+  state.sequence++;
+  return true;
+}
+
+export function buyRemoteHealthState(
+  state: RefereeRuntimeState,
+  robotId: number,
+): RefereeActionResult {
+  const robot = state.robots.get(robotId);
+  if (
+    state.rules.arenaId !== 'rmuc2027_7v7' ||
+    !robot ||
+    !isRobotAlive(robot) ||
+    !isInfantryId(robotId) ||
+    !robot.isOnline ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement ||
+    robot.pendingHealDelay > 0 ||
+    !isOutOfCombat(state, robot)
+  ) {
+    return { accepted: false, reason: 'Remote health purchase unavailable.', amount: 0, delaySeconds: 0 };
+  }
+  const practice = isPracticeStage(state);
+  const cost = getRemoteHealthCost2027(state.matchElapsed);
+  const team = getTeamState(state, robot.team);
+  if (!practice && team.gold < cost) {
+    return { accepted: false, reason: 'Insufficient gold.', amount: 0, delaySeconds: 0 };
+  }
+  if (!practice) team.gold -= cost;
+  robot.pendingHealCost = practice ? 0 : cost;
+  robot.pendingHealAmount = computeRemoteHealing(state, robot);
+  robot.pendingHealDelay = 6.0;
+  state.sequence++;
+  return { accepted: true, reason: '', amount: robot.pendingHealAmount, delaySeconds: 6.0 };
+}
+
+export function beginRespawnState(state: RefereeRuntimeState, robotId: number): boolean {
+  const robot = state.robots.get(robotId);
+  if (
+    !robot ||
+    isRobotAlive(robot) ||
+    robot.ejected ||
+    !robot.isOnline ||
+    !state.rules.allowsRespawn ||
+    robot.respawnRemaining > 0
+  ) {
+    return false;
+  }
+  const revivedFraction = state.rules.arenaId === 'rmul2027_3v3' ? 0.2 : 0.1;
+  robot.hp = Math.max(1, Math.round(robot.maxHp * revivedFraction));
+  robot.respawnTotal = 0;
+  robot.invulnerableRemaining = 30.0;
+  robot.invulnerableTotal = 30.0;
+  robot.invulnerableElapsed = 0;
+  robot.invulnerableFromReadBarRespawn = true;
+  robot.weaknessRemaining = 30.0;
+  robot.weaknessTotal = 30.0;
+  robot.respawnPowerBoostRemaining = 0;
+  if (state.rules.arenaId === 'rmul2027_3v3') robot.respawnCount++;
+  emitRefereeEvent(state, 'respawned', `Robot ${robotId} respawned.`, 'success');
+  state.sequence++;
+  return true;
+}
+
+export function buyRespawnState(state: RefereeRuntimeState, robotId: number): RefereeActionResult {
+  const robot = state.robots.get(robotId);
+  if (
+    state.stage === MATCH_STAGE.Settlement ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.rules.arenaId !== 'rmuc2027_7v7' ||
+    !robot ||
+    isRobotAlive(robot) ||
+    robot.ejected ||
+    !robot.isOnline
+  ) {
+    return { accepted: false, reason: 'Immediate respawn is unavailable.', amount: 0, delaySeconds: 0 };
+  }
+  const practice = isPracticeStage(state);
+  const cost = getImmediateRespawnCost2027(state.matchElapsed, robot.level);
+  const team = getTeamState(state, robot.team);
+  if (!practice && team.gold < cost) {
+    return { accepted: false, reason: 'Insufficient gold.', amount: 0, delaySeconds: 0 };
+  }
+  if (!practice) team.gold -= cost;
+  robot.respawnRemaining = 0;
+  robot.respawnTotal = 0;
+  robot.hp = robot.maxHp;
+  robot.invulnerableRemaining = 3.0;
+  robot.invulnerableTotal = 3.0;
+  robot.invulnerableElapsed = 0;
+  robot.invulnerableFromReadBarRespawn = false;
+  robot.weaknessRemaining = 3.0;
+  robot.weaknessTotal = 3.0;
+  robot.respawnPowerBoostRemaining = 4.0;
+  robot.respawnCount++;
+  emitRefereeEvent(
+    state,
+    'buy_respawn',
+    `Robot ${robotId} paid ${cost} gold for instant respawn.`,
+    'success',
+  );
+  state.sequence++;
+  return { accepted: true, reason: '', amount: cost, delaySeconds: 0 };
+}
+
+export function respawnOutsideMatchState(state: RefereeRuntimeState, robotId: number): boolean {
+  const robot = state.robots.get(robotId);
+  if (!isPracticeStage(state) || !robot || isRobotAlive(robot) || !robot.isOnline || robot.ejected) {
+    return false;
+  }
+  robot.hp = robot.maxHp;
+  robot.respawnRemaining = 0;
+  robot.respawnTotal = 0;
+  robot.invulnerableRemaining = 0;
+  robot.invulnerableTotal = 0;
+  robot.invulnerableElapsed = 0;
+  robot.invulnerableFromReadBarRespawn = false;
+  robot.weaknessRemaining = 0;
+  robot.weaknessTotal = 0;
+  robot.respawnPowerBoostRemaining = 0;
+  state.sequence++;
+  return true;
+}

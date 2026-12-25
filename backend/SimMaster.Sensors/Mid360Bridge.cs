@@ -5,11 +5,14 @@ using System.Net.Sockets;
 using System.Text.Json;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
-using SimMaster.Physics;
 
 namespace SimMaster.Sensors;
 
-/// <summary>One physical UDP source address per mount when available. Owns the world subscription.</summary>
+/// <summary>
+/// Livox MID-360 UDP bridge. One physical UDP source address per mount when available.
+/// Physics-decoupled: consumes scans/IMU from any <see cref="IMid360Source"/> (e.g. frontend WS <see cref="Mid360Feed"/>)
+/// and emits standards-compliant Livox Ethernet v0 UDP packets with real measured telemetry.
+/// </summary>
 public sealed class Mid360Bridge : IDisposable
 {
     private sealed class Device : IDisposable
@@ -25,7 +28,15 @@ public sealed class Mid360Bridge : IDisposable
         public ushort ImuCount;
         public uint StateSeq;
 
-        public Device(RobotMount mount, int index, IPAddress address, IPAddress target, int offset, bool ephemeral)
+        public Device(
+            RobotMount mount,
+            int index,
+            IPAddress address,
+            IPAddress target,
+            int offset,
+            bool ephemeral,
+            int? targetPointPort,
+            int? targetImuPort)
         {
             Offset = offset;
             UdpClient Open(int port, bool sharePort = false)
@@ -55,9 +66,19 @@ public sealed class Mid360Bridge : IDisposable
                 State = Open(56200);
                 Points = Open(56300);
                 Imu = Open(56400);
-                IPEndPoint Host(int port) => new(target, ephemeral ? 0 : port + offset + index);
+
+                int ResolveHostPort(int standardPort, int? explicitPort)
+                {
+                    if (explicitPort is > 0 and <= 65535)
+                        return Math.Clamp(explicitPort.Value + index, 1, 65535);
+                    return ephemeral ? 0 : standardPort + offset + index;
+                }
+
+                var pointHost = new IPEndPoint(target, ResolveHostPort(56301, targetPointPort));
+                var imuHost = new IPEndPoint(target, ResolveHostPort(56401, targetImuPort));
+                var stateHost = new IPEndPoint(target, ephemeral ? 0 : 56201 + offset + index);
                 Protocol = new(index, mount, Endpoint(Command), Endpoint(Points).Port, Endpoint(Imu).Port,
-                    new(Host(56301), Host(56401), Host(56201)), statePort: Endpoint(State).Port);
+                    new(pointHost, imuHost, stateHost), statePort: Endpoint(State).Port);
             }
             catch
             {
@@ -76,17 +97,42 @@ public sealed class Mid360Bridge : IDisposable
         }
     }
 
-    private readonly LidarStream stream;
+    private readonly IMid360Source source;
+    private readonly bool ownsSource;
     private readonly List<Device> devices = [];
     private readonly HashSet<IPAddress> deviceAddresses = [];
     private readonly UdpClient? broadcastDiscovery;
     private readonly CancellationTokenSource stop = new();
     private readonly List<Task> tasks = [];
     private readonly Action<string> log;
-    private long points, imu;
+    private readonly object rateGate = new();
+    private readonly Queue<(long TimestampTicks, int Points)> pointRateWindow = new();
+    private long pointRateWindowSum;
+    private long lastPointSendTicks;
+    private long pointPackets, pointsSent, imuPackets;
     private int disposed;
-    public long PointPackets => Interlocked.Read(ref points);
-    public long ImuPackets => Interlocked.Read(ref imu);
+
+    public long PointPackets => Interlocked.Read(ref pointPackets);
+    public long PointsSent => Interlocked.Read(ref pointsSent);
+    public long ImuPackets => Interlocked.Read(ref imuPackets);
+
+    /// <summary>Real measured points/sec actually transmitted over UDP in the trailing 1-second window.</summary>
+    public double MeasuredPointsPerSec
+    {
+        get
+        {
+            var now = Stopwatch.GetTimestamp();
+            lock (rateGate)
+            {
+                PrunePointRateWindowUnlocked(now);
+                if (pointRateWindow.Count == 0) return 0;
+                if (now - lastPointSendTicks > Stopwatch.Frequency * 1.5) return 0;
+                var spanSec = Math.Max(0.1, (now - pointRateWindow.Peek().TimestampTicks) / (double)Stopwatch.Frequency);
+                return pointRateWindowSum / spanSec;
+            }
+        }
+    }
+
     public string ConfigJson { get; }
     public IReadOnlyList<string> SourceAddresses { get; }
     public string PrimarySourceAddress => SourceAddresses.Count > 0 ? SourceAddresses[0] : "";
@@ -101,20 +147,30 @@ public sealed class Mid360Bridge : IDisposable
     internal IPEndPoint StateEndpoint(int index) => Endpoint(devices[index].State);
     private static IPEndPoint Endpoint(UdpClient socket) => (IPEndPoint)socket.Client.LocalEndPoint!;
 
-    public Mid360Bridge(LidarStream stream, int count, IPAddress target, IPAddress local, bool ephemeral = false,
-        Action<string>? log = null, int basePortOffset = 0)
+    public Mid360Bridge(
+        IMid360Source source,
+        int count,
+        IPAddress target,
+        IPAddress local,
+        bool ephemeral = false,
+        Action<string>? log = null,
+        int basePortOffset = 0,
+        int? targetPointPort = null,
+        int? targetImuPort = null,
+        bool ownsSource = true)
     {
-        this.stream = stream;
+        this.source = source;
+        this.ownsSource = ownsSource;
         this.log = log ?? (message => Trace.TraceWarning(message));
         int clampedOffset = Math.Clamp(basePortOffset, SensorSettings.MinLidarPortOffset, SensorSettings.MaxLidarPortOffset);
         try
         {
-            if (count < 1 || count != stream.Sensors.Count) throw new ArgumentOutOfRangeException(nameof(count));
+            if (count < 1 || count != source.Sensors.Count) throw new ArgumentOutOfRangeException(nameof(count));
             if (local.AddressFamily != AddressFamily.InterNetwork || target.AddressFamily != AddressFamily.InterNetwork)
                 throw new ArgumentException("MID-360 requires IPv4 addresses.");
             for (int i = 0; i < count; i++)
             {
-                var dev = Bind(i, local, target, clampedOffset, ephemeral);
+                var dev = Bind(i, local, target, clampedOffset, ephemeral, targetPointPort, targetImuPort);
                 devices.Add(dev);
                 deviceAddresses.Add(Endpoint(dev.Discovery).Address);
             }
@@ -166,12 +222,13 @@ public sealed class Mid360Bridge : IDisposable
         catch (SocketException) { }
     }
 
-    private Device Bind(int index, IPAddress local, IPAddress target, int baseOffset, bool ephemeral)
+    private Device Bind(int index, IPAddress local, IPAddress target, int baseOffset, bool ephemeral,
+        int? targetPointPort, int? targetImuPort)
     {
         var address = IPAddress.IsLoopback(local) && index < 154 ? IPAddress.Parse($"127.0.0.{101 + index}") : local;
         for (int offset = baseOffset; ; offset += 10)
         {
-            try { return new(stream.Sensors[index], index, address, target, offset, ephemeral); }
+            try { return new(source.Sensors[index], index, address, target, offset, ephemeral, targetPointPort, targetImuPort); }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable && !address.Equals(local))
             {
                 address = local;
@@ -192,13 +249,17 @@ public sealed class Mid360Bridge : IDisposable
             host_ip = target.ToString(),
             cmd_data_port = 56101 + device.Offset + i,
             push_msg_port = 56201 + device.Offset + i,
-            point_data_port = 56301 + device.Offset + i,
-            imu_data_port = 56401 + device.Offset + i,
+            point_data_port = device.Protocol.Settings.PointHost.Port > 0
+                ? device.Protocol.Settings.PointHost.Port
+                : 56301 + device.Offset + i,
+            imu_data_port = device.Protocol.Settings.ImuHost.Port > 0
+                ? device.Protocol.Settings.ImuHost.Port
+                : 56401 + device.Offset + i,
             log_data_port = 56501 + device.Offset + i
         });
         var lidars = devices.Select((device, i) =>
         {
-            var mount = stream.Sensors[i];
+            var mount = source.Sensors[i];
             var pos = mount.LocalPositionMj * 1000;
             var rpy = mount.LocalRpyDeg;
             return new
@@ -239,7 +300,6 @@ public sealed class Mid360Bridge : IDisposable
                 {
                     var result = await socket.Client.ReceiveMessageFromAsync(buffer, SocketFlags.None, remote, ct).ConfigureAwait(false);
                     var dest = result.PacketInformation.Address;
-                    // Broadcast packets are answered once via broadcastDiscovery to avoid OS-specific duplicates.
                     if (dest != null && !dest.Equals(IPAddress.Any) && !dest.Equals(ownAddress))
                         continue;
                     payload = buffer.AsMemory(0, result.ReceivedBytes);
@@ -274,7 +334,6 @@ public sealed class Mid360Bridge : IDisposable
                 var result = await socket.Client.ReceiveMessageFromAsync(buffer, SocketFlags.None, remote, ct).ConfigureAwait(false);
                 if (result.RemoteEndPoint is not IPEndPoint replyTo) continue;
                 var dest = result.PacketInformation.Address;
-                // Unicast packets addressed directly to a device IP are already handled by device.Discovery.
                 if (dest != null && deviceAddresses.Contains(dest)) continue;
                 var payload = buffer.AsMemory(0, result.ReceivedBytes);
                 foreach (var device in devices)
@@ -319,8 +378,6 @@ public sealed class Mid360Bridge : IDisposable
 
     private async Task AnnounceAsync(IPAddress local, IPAddress target, CancellationToken ct)
     {
-        // Directed advertisements reach SDK2/Viewer even when WSL NAT does not forward 255.255.255.255;
-        // also announce on the local subnet broadcast for zero-config Livox Viewer 2 discovery.
         int port = DiscoveryPort;
         var targets = new List<IPEndPoint> { new(target, port) };
         if (FindSubnetBroadcast(local) is { } subnet && !subnet.Equals(target))
@@ -339,7 +396,6 @@ public sealed class Mid360Bridge : IDisposable
 
     private async Task SendStatePushAsync(CancellationToken ct)
     {
-        // Livox MID-360 pushes 0x0102 health/status frames from port 56200 to StateHost at 1 Hz.
         void PushAll()
         {
             foreach (var device in devices)
@@ -359,35 +415,66 @@ public sealed class Mid360Bridge : IDisposable
     private async Task SendImuAsync(CancellationToken ct)
     {
         var packet = new byte[Mid360Protocol.DataHeader + 24];
-        await foreach (var sample in stream.Imu.ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var sample in source.Imu.ReadAllAsync(ct).ConfigureAwait(false))
         {
+            if ((uint)sample.Index >= (uint)devices.Count) continue;
             var device = devices[sample.Index];
             var settings = device.Protocol.Settings;
             Interlocked.Exchange(ref device.Protocol.TimeNs, sample.TimestampNs);
             if (!settings.Imu || settings.Mode != 1 || settings.ImuHost.Port == 0) continue;
             Mid360Protocol.Imu(packet, sample, device.ImuCount++);
-            if (Send(device.Imu, packet, settings.ImuHost)) Interlocked.Increment(ref imu);
+            if (Send(device.Imu, packet, settings.ImuHost)) Interlocked.Increment(ref imuPackets);
         }
     }
 
     private async Task SendPointsAsync(CancellationToken ct)
     {
         var packet = new byte[Mid360Protocol.DataHeader + Mid360Protocol.PointsPerPacket * 14];
-        await foreach (var scan in stream.Scans.ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var scan in source.Scans.ReadAllAsync(ct).ConfigureAwait(false))
         {
+            if ((uint)scan.Index >= (uint)devices.Count) continue;
             var device = devices[scan.Index];
             var settings = device.Protocol.Settings;
+            Interlocked.Exchange(ref device.Protocol.TimeNs, scan.TimestampNs);
             if (!settings.Points || settings.Mode != 1 || settings.PointHost.Port == 0) continue;
+            int sentInScan = 0;
             for (int i = 0; i < scan.Points.Length; i += Mid360Protocol.PointsPerPacket)
             {
                 if (ct.IsCancellationRequested) return;
+                int batchCount = Math.Min(Mid360Protocol.PointsPerPacket, scan.Points.Length - i);
                 int length = Mid360Protocol.Points(packet, scan, i, settings.Format, device.Frame);
-                if (Send(device.Points, packet.AsSpan(0, length), settings.PointHost)) Interlocked.Increment(ref points);
-                // Let the receiver drain its UDP queue between bursts, including
-                // hosts whose default receive buffer is smaller than one scan.
+                if (Send(device.Points, packet.AsSpan(0, length), settings.PointHost))
+                {
+                    Interlocked.Increment(ref pointPackets);
+                    Interlocked.Add(ref pointsSent, batchCount);
+                    sentInScan += batchCount;
+                }
                 if ((i / Mid360Protocol.PointsPerPacket + 1) % 32 == 0) await Task.Yield();
             }
+            if (sentInScan > 0) RecordSentPoints(sentInScan);
             device.Frame++;
+        }
+    }
+
+    private void RecordSentPoints(int count)
+    {
+        var now = Stopwatch.GetTimestamp();
+        lock (rateGate)
+        {
+            pointRateWindow.Enqueue((now, count));
+            pointRateWindowSum += count;
+            lastPointSendTicks = now;
+            PrunePointRateWindowUnlocked(now);
+        }
+    }
+
+    private void PrunePointRateWindowUnlocked(long nowTicks)
+    {
+        var windowTicks = Stopwatch.Frequency;
+        while (pointRateWindow.Count > 0 && nowTicks - pointRateWindow.Peek().TimestampTicks > windowTicks)
+        {
+            var expired = pointRateWindow.Dequeue();
+            pointRateWindowSum -= expired.Points;
         }
     }
 
@@ -413,7 +500,7 @@ public sealed class Mid360Bridge : IDisposable
         {
             broadcastDiscovery?.Dispose();
             foreach (var device in devices) device.Dispose();
-            stream.Dispose();
+            if (ownsSource) source.Dispose();
             stop.Dispose();
         }
     }

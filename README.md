@@ -1,35 +1,120 @@
 # SimMaster
 
-RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与跨平台桌面客户端（Windows / Linux），提供 3D 赛场仿真、2027 官方裁判规则、WebRTC 与局域网多人联机、真单片机（Renode + OpenOCD）联调与 WSL/Linux 算法外设桥接。
+RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与 Windows / Linux 离线桌面客户端，提供 3D 赛场物理仿真、2027 官方裁判规则、WebRTC 与局域网多人联机、真单片机（Renode + OpenOCD）联调及算法外设桥接。
+
+## 核心能力对比
+
+| 能力域 | 纯网页端（浏览器即开即玩） | 桌面客户端 / 本地引擎（`SimMaster.Engine`） |
+| --- | --- | --- |
+| **3D 渲染与画质** | Three.js `WebGPURenderer`（自动回退 WebGL2）、PBR/Bloom、主视口与自瞄工业相机独立曝光、一键预览自瞄画面 | 完整保留网页端渲染能力，额外支持本地 `SimRender`（D3D12 / Vulkan 光追）共享内存热切与显卡偏好管理 |
+| **物理与裁判** | Web Worker `mujoco-js` WASM 物理仿真、2027 官方 7V7 / 3V3 / 1V1 / 平地裁判与全套 HUD、慢机仅本车降速隔离 | 额外提供单车 1 kHz 进程内原生 MuJoCo HIL 锁步，支持与真单片机实时闭环 |
+| **操控与自瞄** | 键鼠直控、Gamepad 手柄、移动端虚拟摇杆与可拖拽布局编辑器、网页简化自瞄与弹道预测、`.zip` 战车包拖拽导入 | 完整支持真单片机仿真（便携 Renode 1.17.1、STM32F407 / H723）、虚拟 VT13 遥控器、100 Hz 示波器与 OpenOCD 虚拟 SWD/GDB/Tcl |
+| **算法外设桥接** | 浏览器工业相机独立曝光预览 | Windows → WSL2 与原生 Linux USB/IP（UVC / 海康 USB3 Vision / STM32 CDC-ACM 虚拟串口）与 Livox MID-360 UDP 点云/IMU |
+| **多人联机** | 无服务器 WebRTC 4 通道 Proto3（`0.13.0`）、MQTT/Nostr 信令池、双模式 TURN、路径诊断、全网格房主迁移、无账号 PKCS#8 PEM 身份 | 额外支持无公网离线局域网 mDNS 自动发现、手动开启局域网网页共享服与 `simmaster://` 协议唤醒 |
+| **诊断与缓存** | 4 阶段 SHA-256 压缩资产缓存、IndexedDB 滚动日志与 `.zip` 离线诊断包导出 | 额外提供本地引擎/Renode/`SimRender` 合并日志导出与单一操作权租约无缝接管 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+  subgraph Client["统一前端 (web/ · React 19 + TS + Zustand)"]
+    UI["HUD / 控制台 / 移动端触控"]
+    SIM["SimMasterRuntime & WebLocalSession\n(MuJoCo WASM + 2027 裁判 + 自瞄)"]
+    NET["UnifiedMultiplayerManager\n(Proto3 0.13.0 · WebRTC / LAN WS)"]
+    REN["IRenderBackend 抽象层"]
+  end
+
+  subgraph Renderers["渲染后端"]
+    THREE["Three.js\nWebGPU / WebGL2"]
+    SIMR["SimRender\nD3D12 / Vulkan (SHM)"]
+  end
+
+  subgraph Desktop["桌面壳与本地无头引擎 (desktop/ + backend/)"]
+    ELEC["Electron 35\n(simmaster:// + koffi SHM)"]
+    ENG["SimMaster.Engine (.NET 8)\nWS 127.0.0.1:18740 · 单一控制租约"]
+    MCU["Renode 1.17.1 + OpenOCD\n1 kHz 进程内 MuJoCo HIL"]
+    SENS["SimMaster.Sensors\nUSB/IP (UVC/U3V/CDC) + MID-360 UDP"]
+    LAN["mDNS 离线发现\n+ 手动局域网 Web 服"]
+  end
+
+  UI --> SIM
+  SIM --> REN
+  SIM --> NET
+  REN --> THREE
+  REN -. Electron 热切 .-> ELEC --> SIMR
+  NET -. 本机 WS .-> ENG
+  ENG --> MCU
+  ENG --> SENS
+  ENG --> LAN
+  ENG --> SIMR
+```
 
 ## 快速开始
 
-### 1. 安装依赖与构建共享资产
-```bash
-pnpm install
-pnpm run proto:gen
-pnpm run assets:build
-```
+### 前置工具
 
-### 2. 启动网页端预览服务（支持局域网访问）
-```bash
-pnpm run web:build
-pnpm run preview:publish
-pnpm run preview:serve
-```
-默认监听 `http://localhost:18080`（局域网设备可通过本机 IPv4 访问）。
+- **网页端与桌面壳**：Node.js 22+、`pnpm` 9+
+- **本地无头引擎**：.NET 8 SDK
+- **资产压缩与外设排查（按需）**：Python 3.10+
 
-### 3. 构建本地无头引擎与桌面离线包
-```bash
-pnpm run engine:build
-pnpm run desktop:package
-```
-桌面端自动提供真单片机仿真（内置便携 Renode 1.17.1）、OpenOCD 调试、WSL 算法外设桥接（USB/IP 工业相机/串口 + MID-360 UDP）、离线局域网 mDNS 联机、可选手动局域网网页共享服务及本地 `SimRender` 渲染热切。
+### 唯一 CLI 入口
 
-## 目录结构
-- `web/`：全端统一前端应用（Vite + React 19 + TypeScript + Three.js WebGPU/WebGL2 + MuJoCo WASM + WebRTC）
-- `desktop/`：跨平台 Electron 桌面壳、`simmaster://` 协议注册与共享内存渲染桥
-- `backend/`：`.NET 8` 本地无头仿真引擎与 `SimRender` 渲染器
-- `proto/`：Proto3 联机契约（`0.13.0`）
-- `assets/`：共享压缩 3D 资产、物理模型、双语词典与 `asset-manifest.json`
-- `functions/`：Cloudflare Pages Functions 临时 TURN 凭证签发模板
+Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无参运行将优先启动 `release/<rid>/` 下的桌面程序；若未打包则自动构建并启动本地网页预览服（`http://localhost:18080`）。
+
+| 命令 | 说明 |
+| --- | --- |
+| `.\SimMaster.ps1` / `./SimMaster.sh` | 启动已打包桌面客户端，或启动本地网页预览服并打开浏览器 |
+| `... install-deps` | 安装工作区依赖并从 `proto/*.proto` 生成 Proto3 描述符 |
+| `... build-assets` | 运行声明式资产管线，生成压缩 3D 资产与 `assets/asset-manifest.json` |
+| `... build` | 依次构建 `web/`、更新预览镜像、检查 `desktop/` 并发布 `.NET 8 SimMaster.Engine` |
+| `... web [--dev \| --port N \| --dir PATH]` | 启动静态预览服（默认 `tmp/preview/web/`，端口 `18080`）或 Vite 热更开发服 |
+| `... desktop [--dev]` | 启动打包桌面端或 Electron 开发模式 |
+| `... test` | 运行 `web/` Vitest、`desktop/` 共享内存测试与 `backend/` xUnit 测试 |
+| `... package [--rid <rid> \| --web-only \| --skip-zip]` | 产出 `release/` 分发包与 `SHA256SUMS.txt` |
+| `... clean` | 清理构建产物、预览镜像与 `release/` 目录 |
+| `python3 SimSensors.py [install-deps\|uvc\|hik\|serial\|lidar]` | Linux / WSL2 外设自检、预览与协议诊断工具（无参进入交互菜单） |
+
+## 快捷键速查
+
+| 分类 | 按键 | 功能 |
+| --- | --- | --- |
+| **底盘操控** | `W` `A` `S` `D` | 前后左右移动（自由视角下平移相机） |
+| **小陀螺 / 升降** | `Shift` / `Ctrl` | 逆时针 / 顺时针小陀螺（自由视角上升 / 下降） |
+| **特殊机构** | `E` / `Q` | 轮腿跳跃；过洞车折叠（`E`）/ 展开（`Q`） |
+| **腿长与翻正** | `Z` / `X` / `C` · `R` | 轮腿低 / 中 / 高腿长切换 · 战车翻正 |
+| **射击与视角** | `左键` / `右键` · `1`–`5` · `滚轮` · `Alt` | 吸附鼠标并发射 / 自瞄 · FPV / TPV / 导播 / 俯视 / 自由飞行 · 缩放 · 切换吸附 |
+| **裁判交互** | `O` · `H` · `F` · `F1` · `Y` / `N` | 补弹/补给 · 远程兑换 · 长按触发能量机关 · 买活 · 确认 / 取消 |
+| **面板与调试** | `P` · `F9` · `F10` · `F11` · `Esc` | 选手 HUD 与准星设置 · 示波器 · VT13 遥控器 · 全屏 · 释放鼠标 / 暂停菜单 |
+
+## 仓库目录与产物路径
+
+- **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `SimRender`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
+- **中间产物**：`web/dist/`、`backend/.artifacts/<rid>/`、`tmp/preview/web/`
+- **统一发布目录**：`release/`
+  - `SimMaster-<ver>-web.zip`（纯静态网页与共享压缩资产包）
+  - `SimMaster-<ver>-win-x64.zip`（Windows 离线桌面包）
+  - `SimMaster-<ver>-linux-x64.tar.gz`（Linux 离线桌面包）
+  - `SHA256SUMS.txt`（全部发布归档 SHA-256 校验清单）
+
+## 分发与部署
+
+### Cloudflare Pages（纯网页托管）
+
+1. 执行 `pnpm install && pnpm run proto:gen && pnpm run web:build` 构建 `web/dist/`，将 `assets/` 复制至 `web/dist/assets/`（全部单文件严格 `< 25 MiB`），或直接解压 `SimMaster-<ver>-web.zip` 作为站点根目录。
+2. 配合仓库内置 [`functions/_headers`](functions/_headers) 确保 `index.html` 与 `assets/asset-manifest.json` 实时校验更新，其余哈希分块与版本资产享受长效缓存。
+3. 如需托管临时 TURN 中继凭证签发，启用 [`functions/api/turn-credentials.ts`](functions/api/turn-credentials.ts) 并在 Cloudflare Pages 配置环境变量（详见联机部署指南）。
+
+### GitHub Releases（桌面离线包）
+
+在 Releases 页面下载对应平台压缩包并核对 `SHA256SUMS.txt`：
+
+- **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`（或 `Launch-SimMaster.cmd`）。
+- **Linux**：解压 `SimMaster-<ver>-linux-x64.tar.gz`，执行 `./SimMaster`。
+
+离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine` 及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真与局域网联机。
+
+## 专题文档
+
+- [机器人包制作、校验与导入指南](docs/robot-package-guide.md)
+- [WebRTC 与局域网多人联机部署指南](docs/multiplayer-webrtc-guide.md)
+- [单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)

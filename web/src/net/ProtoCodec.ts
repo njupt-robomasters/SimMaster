@@ -8,6 +8,15 @@ import protoDescriptor from '@/contracts/proto-descriptor.json';
  */
 export const APP_VERSION = '0.13.0';
 
+/** Upper bound on a single serialized `simmaster.NetEnvelope` wire packet (2 MiB DoS guard). */
+export const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;
+/** Upper bound on packed robot poses inside a single `WorldFrame` (7v7 is 14; 64 gives ample margin). */
+export const MAX_PACKED_ROBOTS = 64;
+/** Upper bound on articulated joint floats per robot frame. */
+export const MAX_JOINT_ANGLES = 128;
+/** Upper bound on ore entries in a single `WorldFrame` / `ClientFrame`. */
+export const MAX_ORES_PER_FRAME = 256;
+
 // ============================================================================
 // Proto3 Enum Constants (1:1 with proto/*.proto)
 // ============================================================================
@@ -357,6 +366,10 @@ export interface RobotMatchStatusMsg {
   level?: number;
   rfidMask1?: number;
   rfidMask2?: number;
+  /** ProtobufJS wire alias for `rfid_mask_1`; automatically synchronized with `rfidMask1`. */
+  rfidMask_1?: number;
+  /** ProtobufJS wire alias for `rfid_mask_2`; automatically synchronized with `rfidMask2`. */
+  rfidMask_2?: number;
   currentHeat?: number;
   cooling?: number;
   reserve?: number;
@@ -846,6 +859,45 @@ export function getEnvelopePayloadKind(envelope: NetEnvelopePayload): NetEnvelop
 }
 
 /**
+ * Prepares a payload clone for protobufjs `verify`/`create`:
+ * - Strips synthetic `_fieldName` proto3-optional oneof discriminator properties left by `decodeEnvelope`.
+ * - Bridges `rfidMask1`/`rfidMask2` onto protobufjs descriptor names `rfidMask_1`/`rfidMask_2`.
+ */
+function sanitizePayloadForEncode(value: unknown): unknown {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizePayloadForEncode(item));
+  }
+
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(src)) {
+    if (val === undefined) continue;
+    // Skip protobufjs oneof wrapper / proto3_optional synthetic fields (`_fieldName` or `payload`)
+    if (key === 'payload' || key.startsWith('_')) continue;
+    if (key === 'rfidMask1') {
+      if (src.rfidMask_1 === undefined) {
+        out.rfidMask_1 = val;
+      }
+      continue;
+    }
+    if (key === 'rfidMask2') {
+      if (src.rfidMask_2 === undefined) {
+        out.rfidMask_2 = val;
+      }
+      continue;
+    }
+    out[key] = sanitizePayloadForEncode(val);
+  }
+  return out;
+}
+
+/**
  * Encodes a strongly-typed `simmaster.NetEnvelope` payload to Proto3 wire bytes.
  */
 export function encodeEnvelope(
@@ -879,12 +931,13 @@ export function encodeEnvelope(
     }
   }
 
-  const verifyErr = NetEnvelopeType.verify(normalized);
+  const wirePayload = sanitizePayloadForEncode(normalized) as Record<string, unknown>;
+  const verifyErr = NetEnvelopeType.verify(wirePayload);
   if (verifyErr) {
     throw new ProtoCodecError(`Invalid NetEnvelope payload: ${verifyErr}`);
   }
 
-  const msg = NetEnvelopeType.create(normalized);
+  const msg = NetEnvelopeType.create(wirePayload);
   const encoded = NetEnvelopeType.encode(msg).finish();
   return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength).slice();
 }
@@ -897,10 +950,15 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
   if (view.byteLength === 0) {
     throw new ProtoCodecError('Cannot decode empty NetEnvelope buffer');
   }
+  if (view.byteLength > MAX_ENVELOPE_BYTES) {
+    throw new ProtoCodecError(
+      `NetEnvelope buffer exceeds maximum allowed size (${view.byteLength} > ${MAX_ENVELOPE_BYTES} bytes)`
+    );
+  }
   try {
     const decoded = NetEnvelopeType.decode(view);
     const obj = NetEnvelopeType.toObject(decoded, DECODE_TO_OBJECT_OPTIONS) as DecodedNetEnvelope;
-    normalizeDecodedBytes(obj);
+    normalizeDecodedEnvelope(obj);
     return obj;
   } catch (err) {
     throw new ProtoCodecError(
@@ -910,9 +968,10 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
 }
 
 /**
- * Ensures `bytes` fields are plain `Uint8Array` instances across Node (`Buffer`) and Browser runtimes.
+ * Normalizes decoded `bytes` fields to plain `Uint8Array` and bridges `rfidMask_1`/`rfidMask_2`
+ * to canonical camelCase `rfidMask1`/`rfidMask2` across Node and Browser runtimes.
  */
-function normalizeDecodedBytes(env: DecodedNetEnvelope): void {
+function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
   const toPlainU8 = (v: Uint8Array | undefined): Uint8Array | undefined => {
     if (!v) return v;
     return v.constructor === Uint8Array
@@ -932,13 +991,241 @@ function normalizeDecodedBytes(env: DecodedNetEnvelope): void {
   if (env.floorAmmoHeatmap?.cells) {
     env.floorAmmoHeatmap.cells = toPlainU8(env.floorAmmoHeatmap.cells);
   }
+  if (env.matchTick?.robots) {
+    for (const robot of env.matchTick.robots) {
+      if (robot.rfidMask_1 !== undefined && robot.rfidMask1 === undefined) {
+        robot.rfidMask1 = robot.rfidMask_1;
+      }
+      if (robot.rfidMask_2 !== undefined && robot.rfidMask2 === undefined) {
+        robot.rfidMask2 = robot.rfidMask_2;
+      }
+    }
+  }
   if (env.reliableBatch?.envelopes) {
     for (const nested of env.reliableBatch.envelopes) {
-      normalizeDecodedBytes(nested as DecodedNetEnvelope);
+      normalizeDecodedEnvelope(nested as DecodedNetEnvelope);
     }
   }
 }
 
 export function getProtoRoot(): protobuf.Root {
   return protoRoot;
+}
+
+// ============================================================================
+// Native 0.13.0 22-Byte Packed Robot Pose Codec (SimMaster.Net.PackedRobotPoseCodec)
+// ============================================================================
+
+/** Exact byte length of one packed robot pose in `ClientFrame.packedRobot` / `WorldFrame.packedRobots`. */
+export const PACKED_ROBOT_POSE_BYTES = 22;
+
+/**
+ * Unsigned millimeter position bias matching `SimMaster.Net.CombatWire.Bias = (32, 32, 8)` meters.
+ * Allows centered negative arena coordinates (e.g. X in [-14, 14], Y in [-7.5, 7.5], Z >= -8)
+ * to encode cleanly into uint16 millimeters `[0..65.535 m]`.
+ */
+export const COMBAT_WIRE_BIAS = Object.freeze({ x: 32, y: 32, z: 8 });
+
+const INV_SQRT2 = Math.SQRT1_2;
+
+export interface PackedRobotPose {
+  robotId: number;
+  flags: number;
+  /** World chassis position in MuJoCo right-handed Z-up meters */
+  position: { x: number; y: number; z: number };
+  /** Unit orientation quaternion `(x, y, z, w)` */
+  orientation: { x: number; y: number; z: number; w: number };
+  /** Linear velocity in Z-up meters/second */
+  linearVelocity: { x: number; y: number; z: number };
+  /** Yaw angular velocity around Z in rad/s */
+  angularVelocityZ: number;
+}
+
+export interface PackedPoseCodecOptions {
+  /**
+   * When `true` (default), adds/subtracts `COMBAT_WIRE_BIAS` (`32, 32, 8` m)
+   * matching `SimMaster.Shell.Simulation.ArenaNetwork` wire convention.
+   * Pass `false` for raw unsigned-mm positions.
+   */
+  applyBias?: boolean;
+  /** Maximum packed robot poses permitted by `decodePackedRobotPoseList` (default `MAX_PACKED_ROBOTS = 64`). */
+  maxPoses?: number;
+}
+
+function clampInt(value: number, min: number, max: number, nanFallback = 0): number {
+  if (Number.isNaN(value)) return nanFallback;
+  if (value === Number.POSITIVE_INFINITY) return max;
+  if (value === Number.NEGATIVE_INFINITY) return min;
+  const rounded = Math.round(value);
+  return rounded < min ? min : rounded > max ? max : rounded;
+}
+
+function normalizeQuat(q: { x: number; y: number; z: number; w: number } | undefined): [number, number, number, number] {
+  if (!q) return [0, 0, 0, 1];
+  const x = Number.isFinite(q.x) ? q.x : 0;
+  const y = Number.isFinite(q.y) ? q.y : 0;
+  const z = Number.isFinite(q.z) ? q.z : 0;
+  const w = Number.isFinite(q.w) ? q.w : 1;
+  const len = Math.hypot(x, y, z, w);
+  if (!Number.isFinite(len) || len < 1e-9) return [0, 0, 0, 1];
+  return [x / len, y / len, z / len, w / len];
+}
+
+/**
+ * Encodes one robot pose into the exact 22-byte little-endian `PackedRobotPoseCodec` wire format.
+ */
+export function encodePackedRobotPose(
+  pose: PackedRobotPose,
+  options: PackedPoseCodecOptions = {}
+): Uint8Array {
+  const applyBias = options.applyBias ?? true;
+  const out = new Uint8Array(PACKED_ROBOT_POSE_BYTES);
+  const view = new DataView(out.buffer);
+
+  const safeId = Number.isFinite(pose.robotId) ? pose.robotId : 0;
+  out[0] = safeId & 0xff;
+
+  const components = normalizeQuat(pose.orientation);
+  let largestIndex = 0;
+  for (let i = 1; i < 4; i++) {
+    if (Math.abs(components[i]) > Math.abs(components[largestIndex])) {
+      largestIndex = i;
+    }
+  }
+  if (components[largestIndex] < 0) {
+    for (let i = 0; i < 4; i++) components[i] = -components[i];
+  }
+
+  const flags = ((pose.flags ?? 0) & 0xcf) | ((largestIndex & 0x03) << 4);
+  out[1] = flags;
+
+  const bx = applyBias ? COMBAT_WIRE_BIAS.x : 0;
+  const by = applyBias ? COMBAT_WIRE_BIAS.y : 0;
+  const bz = applyBias ? COMBAT_WIRE_BIAS.z : 0;
+
+  const px = pose.position?.x ?? 0;
+  const py = pose.position?.y ?? 0;
+  const pz = pose.position?.z ?? 0;
+  view.setUint16(2, clampInt((px + bx) * 1000, 0, 65535, Math.round(bx * 1000)), true);
+  view.setUint16(4, clampInt((py + by) * 1000, 0, 65535, Math.round(by * 1000)), true);
+  view.setUint16(6, clampInt((pz + bz) * 1000, 0, 65535, Math.round(bz * 1000)), true);
+
+  let dest = 0;
+  for (let i = 0; i < 4; i++) {
+    if (i === largestIndex) continue;
+    const quantized = clampInt((components[i] / INV_SQRT2) * 32767, -32768, 32767, 0);
+    view.setInt16(8 + dest * 2, quantized, true);
+    dest++;
+  }
+
+  const vx = pose.linearVelocity?.x ?? 0;
+  const vy = pose.linearVelocity?.y ?? 0;
+  const vz = pose.linearVelocity?.z ?? 0;
+  const wz = pose.angularVelocityZ ?? 0;
+  view.setInt16(14, clampInt((vx / 32.767) * 32767, -32768, 32767, 0), true);
+  view.setInt16(16, clampInt((vy / 32.767) * 32767, -32768, 32767, 0), true);
+  view.setInt16(18, clampInt((vz / 32.767) * 32767, -32768, 32767, 0), true);
+  view.setInt16(20, clampInt((wz / 32.767) * 32767, -32768, 32767, 0), true);
+
+  return out;
+}
+
+/**
+ * Decodes one 22-byte `PackedRobotPose` slice starting at `offset`.
+ */
+export function decodePackedRobotPose(
+  data: Uint8Array,
+  offset = 0,
+  options: PackedPoseCodecOptions = {}
+): PackedRobotPose {
+  if (!Number.isSafeInteger(offset) || offset < 0 || data.byteLength - offset < PACKED_ROBOT_POSE_BYTES) {
+    throw new ProtoCodecError(
+      `Packed robot pose requires ${PACKED_ROBOT_POSE_BYTES} bytes (got ${
+        Number.isFinite(offset) ? Math.max(0, data.byteLength - offset) : 0
+      })`
+    );
+  }
+  const applyBias = options.applyBias ?? true;
+  const view = new DataView(data.buffer, data.byteOffset + offset, PACKED_ROBOT_POSE_BYTES);
+
+  const robotId = view.getUint8(0);
+  const flags = view.getUint8(1);
+  const largestIndex = (flags >> 4) & 0x03;
+
+  const components: [number, number, number, number] = [0, 0, 0, 0];
+  let sumSq = 0;
+  let src = 0;
+  for (let i = 0; i < 4; i++) {
+    if (i === largestIndex) continue;
+    const v = (view.getInt16(8 + src * 2, true) / 32767) * INV_SQRT2;
+    components[i] = v;
+    sumSq += v * v;
+    src++;
+  }
+  components[largestIndex] = Math.sqrt(Math.max(0, 1 - sumSq));
+  const [qx, qy, qz, qw] = normalizeQuat({
+    x: components[0],
+    y: components[1],
+    z: components[2],
+    w: components[3],
+  });
+
+  const bx = applyBias ? COMBAT_WIRE_BIAS.x : 0;
+  const by = applyBias ? COMBAT_WIRE_BIAS.y : 0;
+  const bz = applyBias ? COMBAT_WIRE_BIAS.z : 0;
+
+  return {
+    robotId,
+    flags,
+    position: {
+      x: view.getUint16(2, true) / 1000 - bx,
+      y: view.getUint16(4, true) / 1000 - by,
+      z: view.getUint16(6, true) / 1000 - bz,
+    },
+    orientation: { x: qx, y: qy, z: qz, w: qw },
+    linearVelocity: {
+      x: view.getInt16(14, true) / 1000,
+      y: view.getInt16(16, true) / 1000,
+      z: view.getInt16(18, true) / 1000,
+    },
+    angularVelocityZ: view.getInt16(20, true) / 1000,
+  };
+}
+
+/**
+ * Encodes a list of robot poses tightly concatenated (`22 * N` bytes) for `WorldFrame.packedRobots`.
+ */
+export function encodePackedRobotPoseList(
+  poses: readonly PackedRobotPose[],
+  options: PackedPoseCodecOptions = {}
+): Uint8Array {
+  const out = new Uint8Array(poses.length * PACKED_ROBOT_POSE_BYTES);
+  for (let i = 0; i < poses.length; i++) {
+    out.set(encodePackedRobotPose(poses[i], options), i * PACKED_ROBOT_POSE_BYTES);
+  }
+  return out;
+}
+
+/**
+ * Decodes all tightly-packed 22-byte robot poses from `WorldFrame.packedRobots`.
+ */
+export function decodePackedRobotPoseList(
+  packedRobots: Uint8Array | undefined,
+  options: PackedPoseCodecOptions = {}
+): PackedRobotPose[] {
+  if (!packedRobots || packedRobots.byteLength < PACKED_ROBOT_POSE_BYTES) {
+    return [];
+  }
+  const maxPoses = options.maxPoses ?? MAX_PACKED_ROBOTS;
+  const count = Math.floor(packedRobots.byteLength / PACKED_ROBOT_POSE_BYTES);
+  if (count > maxPoses) {
+    throw new ProtoCodecError(
+      `Packed robot pose list exceeds maximum allowed count (${count} > ${maxPoses})`
+    );
+  }
+  const result: PackedRobotPose[] = [];
+  for (let i = 0; i < count; i++) {
+    result.push(decodePackedRobotPose(packedRobots, i * PACKED_ROBOT_POSE_BYTES, options));
+  }
+  return result;
 }

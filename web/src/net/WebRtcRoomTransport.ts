@@ -459,6 +459,49 @@ export class WebRtcRoomTransport {
     return out;
   }
 
+  /**
+   * Returns a lightweight direct reachability map (`peerId -> rttMs`) of all currently
+   * connected WebRTC peers for full-mesh host migration gossip.
+   */
+  getConnectedPeerRtts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [peerId, bundle] of this.peers.entries()) {
+      const pcState = bundle.pc?.connectionState;
+      if (pcState === 'failed' || pcState === 'closed' || pcState === 'disconnected') {
+        continue;
+      }
+      out[peerId] = bundle.diagnosis.rttMs;
+    }
+    return out;
+  }
+
+  /**
+   * Requests WebRTC ICE restart (`RTCPeerConnection.restartIce()`) for specified peers
+   * (typically `unreachablePeerIds` under degraded partial-mesh host migration) to
+   * promote P2P / TURN reconnect recovery. Returns peer IDs where restart was requested.
+   */
+  requestIceRestart(peerIds: readonly string[]): string[] {
+    const restarted: string[] = [];
+    for (const peerId of peerIds) {
+      const bundle = this.peers.get(peerId);
+      if (bundle?.pc && typeof bundle.pc.restartIce === 'function') {
+        try {
+          bundle.pc.restartIce();
+          restarted.push(peerId);
+        } catch {
+          this.callbacks.onWarning?.(
+            `ICE restart failed for peer ${peerId}; peer may require TURN reconnect.`
+          );
+        }
+      } else {
+        this.callbacks.onWarning?.(
+          `Peer ${peerId} has no active RTCPeerConnection for ICE restart; awaiting signaling/TURN reconnect.`
+        );
+      }
+    }
+    return restarted;
+  }
+
   async connect(): Promise<void> {
     if (this.closed) {
       throw new Error('WebRtcRoomTransport has been closed');

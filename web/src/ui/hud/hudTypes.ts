@@ -63,7 +63,7 @@ export interface HitMarkerState {
   /** Monotonic timestamp (ms) when hit occurred */
   timestampMs: number;
   isKill?: boolean;
-  /** Incoming damage direction relative to forward (rad, 0 = front) */
+  /** Incoming damage direction relative to forward (rad, 0 = front, +pi/2 = right, pi = back, -pi/2 = left) */
   relativeAngleRad?: number;
 }
 
@@ -87,6 +87,91 @@ export interface HudTelemetryLinks {
   shooter: boolean;
   power: boolean;
   heatOk: boolean;
+  modules?: boolean;
+  uwb?: boolean;
+  marker?: boolean;
+}
+
+export type ModuleStatusState = 'online' | 'active' | 'offline' | 'fault';
+
+export interface ModuleStatusItem11 {
+  key: string;
+  label: string;
+  row: 0 | 1;
+  state: ModuleStatusState;
+  online: boolean;
+}
+
+export type OfficialBuffIconKind =
+  | 'defense'
+  | 'invincible'
+  | 'vulnerability'
+  | 'healing'
+  | 'cooling'
+  | 'reserve'
+  | 'attack'
+  | 'power'
+  | 'rfid';
+
+export interface OfficialBuffDisplayItem {
+  id: string;
+  icon: OfficialBuffIconKind;
+  valueText: string;
+  remainingSeconds: number;
+  durationSeconds: number;
+  detail: string;
+  sustained?: boolean;
+}
+
+export type ScoreboardEditTarget =
+  | 'red-score'
+  | 'blue-score'
+  | 'rounds'
+  | 'red-gold'
+  | 'blue-gold'
+  | 'red-base-hp'
+  | 'blue-base-hp'
+  | 'red-outpost-hp'
+  | 'blue-outpost-hp'
+  | 'red-control'
+  | 'blue-control';
+
+export interface ControlZoneDisplayItem {
+  id: number; // 0=RedHighGround, 1=BlueHighGround, 2=CenterControlZone
+  title: string;
+  owner: 'red' | 'blue' | null;
+  redProgressSec: number;
+  blueProgressSec: number;
+  redActive: boolean;
+  blueActive: boolean;
+  contested: boolean;
+  statusText: string;
+  progressSec: number;
+  maxProgressSec: number;
+}
+
+export interface LargeRuneScoreState {
+  /** 10-slot ring scores: group g uses [g*2, g*2+1]. 0=pending, -1=invalid/miss, 1..10=ring */
+  rings: readonly number[];
+  /** Number of completed groups (0..5) */
+  groups: number;
+  /** Minimum valid ring (1, 4, or 7 after consecutive large rune completions) */
+  minimumRing: number;
+  /** Remaining activation opportunities */
+  opportunities?: number;
+  /** Whether currently in blanking gap between groups */
+  blanking?: boolean;
+  /** Manual / no-timeout practice mode */
+  noTimeout?: boolean;
+}
+
+export interface PenaltyScreenState {
+  kind: 'yellow' | 'red';
+  offenderLabel: string;
+  robotName: string;
+  penaltyPercent: number;
+  remainingSeconds: number;
+  yellowCards?: number;
 }
 
 export interface ArenaHudMemberInfo {
@@ -132,12 +217,16 @@ export interface ArenaHudRootProps {
   activeKeys?: ReadonlySet<string> | Readonly<Record<string, boolean>>;
   /** Live mouse button state */
   mouseInput?: MouseInputDisplayState;
-  /** Recent global referee/system notifications */
+  /** Recent global referee/system notifications (SYS feed) */
   notices?: readonly HudNoticeEntry[];
+  /** Optional robot inter-comm / warning events (BOT feed) */
+  robotNotices?: readonly HudNoticeEntry[];
   /** Optional live member directory mapped by robotId */
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   /** Optional override for Power Rune F-key hold progress (0..1) */
   powerRuneHoldProgress?: number;
+  /** Optional Large Power Rune 5-group hit ring table state */
+  largeRuneDetails?: LargeRuneScoreState | null;
   /** Optional active resupply delivery countdown */
   pendingDelivery?: PendingDeliveryState | null;
   /** Active O / H / F1 modal */
@@ -148,29 +237,56 @@ export interface ArenaHudRootProps {
   teamAmmoQuotaUsed?: number;
   /** Out-of-combat remaining seconds override (seconds) */
   outOfCombatSeconds?: number;
+  /** Optional chassis buffer energy override in Joules (0..60 J) */
+  bufferEnergyJ?: number;
+  /** Optional supercapacitor capacity override in Joules (default 2000 J) */
+  superCapCapacityJ?: number;
   /** Optional module link status override */
   moduleLinks?: Partial<HudTelemetryLinks>;
   /** Whether the local client is currently in direct control */
   isLocalController?: boolean;
+  /** Whether the local user has Host/Admin referee & scoreboard-edit privileges (defaults to true in solo/local) */
+  canManageRoom?: boolean;
+  /** Whether to render the bottom-right OfficialMinimapCanvas (default true; set false if composed externally) */
+  showMinimap?: boolean;
+  /** Whether to render OfficialMouseInputStrip beneath minimap when no rightDockBottomSlot is given (default true) */
+  showMouseStrip?: boolean;
+  /** Whether to render top-right render backend/FPS/RTT capsule (default true; set false when GlobalTopChromeView owns top-right) */
+  showTopRightStats?: boolean;
   /** Whether minimap panel is initially collapsed */
   defaultMinimapCollapsed?: boolean;
   /** Whether top scoreboard bar is initially collapsed */
   defaultTopBarCollapsed?: boolean;
+  /** Optional penalty screen override (yellow 5s block / red card ejection) */
+  penaltyState?: PenaltyScreenState | null;
+  /** Optional 3V3 control zones override */
+  controlZones?: readonly ControlZoneDisplayItem[];
+  /** Optional outpost rebuild counts */
+  redOutpostRebuilds?: number;
+  blueOutpostRebuilds?: number;
   /** Force settlement stage for preview/testing */
   settlementStageOverride?: 1 | 2;
   /** Callbacks */
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
+  onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
+  onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
+  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
+  onSelectPracticeRune?: (isLarge: boolean) => void;
   onAttachRobot?: (robotId: number) => void;
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
+  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onSupplyModalChange?: (mode: SupplyModalMode) => void;
   onQuickKeyAction?: (code: string) => void;
   onRematch?: () => void;
   onReturnToLobby?: () => void;
+  onCloseSettlement?: () => void;
   onToggleAimbotPreview?: () => void;
   /** Extra top-left content slot (e.g. room capsule or settings trigger) */
   topLeftSlot?: React.ReactNode;
-  /** Extra bottom-right dock slot above/beside minimap (e.g. referee controls) */
+  /** Extra bottom-right dock slot above minimap (e.g. HudConsole) */
   rightDockSlot?: React.ReactNode;
+  /** Extra bottom-right dock slot below minimap (e.g. external OfficialMouseInputStrip) */
+  rightDockBottomSlot?: React.ReactNode;
   /** Helper to resolve self snapshot directly when needed */
   resolveRobotSnapshot?: (robotId: number) => MatchRobotSnapshot | undefined;
 }

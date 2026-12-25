@@ -14,7 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { NodeIO } from '@gltf-transform/core';
+import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, meshopt, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder } from 'meshoptimizer';
@@ -227,8 +227,8 @@ async function compressGlb(io, webpClient, srcPath, dstPath, cfg, convertedPngSe
 
   const document = await io.read(srcPath);
   await document.transform(
-    dedup(),
-    prune(),
+    dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.MESH, PropertyType.TEXTURE] }),
+    prune({ keepSolidTextures: true, keepAttributes: true, keepExtras: true }),
     quantize({
       quantizePosition: cfg.quantizePositionBits,
       quantizeNormal: cfg.quantizeNormalBits,
@@ -243,8 +243,8 @@ async function compressGlb(io, webpClient, srcPath, dstPath, cfg, convertedPngSe
     const doc2 = await io.read(srcPath);
     await doc2.transform(
       weld({ tolerance: 0.0001 }),
-      dedup(),
-      prune(),
+      dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.MESH, PropertyType.TEXTURE] }),
+      prune({ keepSolidTextures: true, keepAttributes: true, keepExtras: true }),
       quantize({
         quantizePosition: 13,
         quantizeNormal: 9,
@@ -358,8 +358,13 @@ async function main() {
       ) {
         const rawBuf = await fs.readFile(item.fullPath);
         totalSrcBytes += rawBuf.byteLength;
+        // 4-channel linear mathematical SDF/coverage atlases (floor-print.png, floor-nir905.png)
+        // MUST remain strictly lossless PNG; lossy YUV 4:2:0/DCT WebP leaks RGB channel noise into
+        // blank pixels and corrupts signed-distance anti-aliasing.
+        const isLosslessDataPng =
+          item.relPath.endsWith('floor-print.png') || item.relPath.endsWith('floor-nir905.png');
         let webpBuf = null;
-        if (rawBuf.byteLength >= config.standaloneTextureWebp.minBytesToConvert) {
+        if (!isLosslessDataPng && rawBuf.byteLength >= config.standaloneTextureWebp.minBytesToConvert) {
           webpBuf = await webpClient.encode(rawBuf, config.standaloneTextureWebp.quality, 2048);
         }
         if (webpBuf && webpBuf.byteLength < rawBuf.byteLength) {
@@ -374,6 +379,11 @@ async function main() {
           );
         } else {
           outBuf = rawBuf;
+          if (isLosslessDataPng) {
+            console.log(
+              `  [IMG] ${item.relPath}: ${(rawBuf.byteLength / 1048576).toFixed(2)} MB (preserved lossless PNG)`
+            );
+          }
         }
         const dstPath = path.join(outDir, outRelPosix);
         await fs.mkdir(path.dirname(dstPath), { recursive: true });

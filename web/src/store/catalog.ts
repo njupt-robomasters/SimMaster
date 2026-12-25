@@ -64,6 +64,8 @@ export const DEFAULT_ROBOTS: RobotCatalogEntry[] = [
     capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
     canStrafe: false,
     canJump: true,
+    hasFold: false,
+    hasLegs: true,
     boardCount: 2,
   },
   {
@@ -74,6 +76,8 @@ export const DEFAULT_ROBOTS: RobotCatalogEntry[] = [
     capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
     canStrafe: true,
     canJump: false,
+    hasFold: true,
+    hasLegs: false,
     boardCount: 1,
   },
 ];

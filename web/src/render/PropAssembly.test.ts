@@ -1,0 +1,435 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_RENDER_QUALITY,
+  type RenderFrameState,
+  type RenderPropState,
+} from '@/contracts';
+import { extractDevicePropJoints } from './ArenaSceneManager';
+import {
+  PROP_GROUP_CROWN_BLUE,
+  PROP_GROUP_CROWN_RED,
+  PROP_GROUP_OUTPOST_BLUE_FOOT,
+  PROP_GROUP_OUTPOST_BLUE_ROTOR,
+  PROP_GROUP_OUTPOST_RED_FOOT,
+  PROP_GROUP_OUTPOST_RED_ROTOR,
+  PROP_TRANSFORM_COUNT,
+  PropAssembly,
+  configurePropRoleMaterial,
+  updatePropEmissiveMaterials,
+  type PropLightTarget,
+} from './PropAssembly';
+import { normalizeRenderPropState } from './ThreeJsRenderBackend';
+
+const REST_PROPS: RenderPropState = {
+  redBaseOpening: 0,
+  blueBaseOpening: 0,
+  redBaseHp: 5000,
+  blueBaseHp: 5000,
+  redOutpostAngleRad: 0,
+  blueOutpostAngleRad: 0,
+  redOutpostHp: 1500,
+  blueOutpostHp: 1500,
+  redOutpostOwner: 'red',
+  blueOutpostOwner: 'blue',
+  powerRuneAngleRad: 0,
+  powerRuneLitMask: 0,
+  powerRuneLockedMask: 0,
+  powerRuneTeam: 'none',
+  stationDoorOpenRed: 0,
+  stationDoorOpenBlue: 0,
+};
+
+function loadRealPropsXml(): string {
+  const xmlPath = path.resolve(
+    __dirname,
+    '../../../assets/arenas/rmuc2027_7v7/physics/props.xml',
+  );
+  return fs.readFileSync(xmlPath, 'utf8');
+}
+
+describe('PropAssembly MJCF parser & interactive prop shaders', () => {
+  it('parses all 45 rigid bodies from real rmuc2027_7v7 props.xml with correct parent hierarchy', () => {
+    const assembly = PropAssembly.parseMjcf(loadRealPropsXml());
+    expect(assembly.bodies.length).toBe(PROP_TRANSFORM_COUNT - 4);
+    expect(assembly.bodies.length).toBe(45);
+    expect(assembly.stepSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const byGroup = new Map(assembly.bodies.map((b) => [b.group, b]));
+
+    // Both outposts MUST be top-level (parent === 0), NOT chained under group_1 or group_27!
+    const redOutpost = byGroup.get(PROP_GROUP_OUTPOST_RED_FOOT);
+    const blueOutpost = byGroup.get(PROP_GROUP_OUTPOST_BLUE_FOOT);
+    expect(redOutpost).toBeDefined();
+    expect(blueOutpost).toBeDefined();
+    expect(redOutpost!.parent).toBe(0);
+    expect(blueOutpost!.parent).toBe(0);
+
+    // Outpost rotors are direct children of their respective outpost foot
+    expect(byGroup.get(PROP_GROUP_OUTPOST_RED_ROTOR)?.parent).toBe(PROP_GROUP_OUTPOST_RED_FOOT);
+    expect(byGroup.get(PROP_GROUP_OUTPOST_BLUE_ROTOR)?.parent).toBe(PROP_GROUP_OUTPOST_BLUE_FOOT);
+
+    // Energy rotor (group 1), station doors (20, 21), base crowns (22, 23) are top-level (parent === 0)
+    expect(byGroup.get(1)?.parent).toBe(0);
+    expect(byGroup.get(20)?.parent).toBe(0);
+    expect(byGroup.get(21)?.parent).toBe(0);
+    expect(byGroup.get(PROP_GROUP_CROWN_RED)?.parent).toBe(0);
+    expect(byGroup.get(PROP_GROUP_CROWN_BLUE)?.parent).toBe(0);
+  });
+
+  it('evaluates grounded Three.js Y-up arena positions for outposts, energy rotor, doors, and crowns', () => {
+    const assembly = PropAssembly.parseMjcf(loadRealPropsXml());
+    const rest = assembly.evaluateTransforms(REST_PROPS);
+
+    const pos = new THREE.Vector3();
+
+    // Red Outpost (group_27): MJCF (3.100, 3.864, 0.350) -> Three.js (3.100, 0.350, -3.864)
+    pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_RED_FOOT]);
+    expect(pos.x).toBeCloseTo(3.10003, 3);
+    expect(pos.y).toBeCloseTo(0.35027, 3);
+    expect(pos.z).toBeCloseTo(-3.86414, 3);
+
+    // Blue Outpost (group_28): MJCF (-3.100, -3.864, 0.350) -> Three.js (-3.100, 0.350, +3.864)
+    pos.setFromMatrixPosition(rest[PROP_GROUP_OUTPOST_BLUE_FOOT]);
+    expect(pos.x).toBeCloseTo(-3.10002, 3);
+    expect(pos.y).toBeCloseTo(0.35027, 3);
+    expect(pos.z).toBeCloseTo(3.86445, 3);
+
+    // Energy rotor (group_1) sits at rest identity around its pivot (NOT offset into sky)
+    pos.setFromMatrixPosition(rest[1]);
+    expect(pos.length()).toBeLessThan(1e-4);
+
+    // Station doors (groups 20, 21) slide -1.08m vertically when closed (range -1.11812m along ~75deg rail)
+    for (const g of [20, 21]) {
+      pos.setFromMatrixPosition(rest[g]);
+      expect(pos.y).toBeCloseTo(-1.08, 3);
+    }
+
+    // Base crowns (groups 22, 23) sit at rest identity offset (0, 0, 0) when crownOffsetMm = 0
+    for (const g of [PROP_GROUP_CROWN_RED, PROP_GROUP_CROWN_BLUE]) {
+      pos.setFromMatrixPosition(rest[g]);
+      expect(pos.length()).toBeLessThan(1e-4);
+    }
+
+    // Rotating energy_rotor MUST NOT move group_27 or group_28 (regression check for broken stack.pop)
+    const rotated = assembly.evaluateTransforms({
+      ...REST_PROPS,
+      powerRuneAngleRad: 1.5,
+      redOutpostAngleRad: 0.9,
+      redBaseCrownOffsetMm: 120,
+      stationDoorOpenRed: 1.0,
+      stationDoorOpenBlue: 1.0,
+    });
+    expect(rotated[PROP_GROUP_OUTPOST_RED_FOOT].equals(rest[PROP_GROUP_OUTPOST_RED_FOOT])).toBe(true);
+    expect(rotated[PROP_GROUP_OUTPOST_BLUE_FOOT].equals(rest[PROP_GROUP_OUTPOST_BLUE_FOOT])).toBe(true);
+    expect(rotated[PROP_GROUP_OUTPOST_RED_ROTOR].equals(rest[PROP_GROUP_OUTPOST_RED_ROTOR])).toBe(false);
+    expect(rotated[1].equals(rest[1])).toBe(false);
+    // Open station doors return to y = 0 (open rest position in GLB)
+    pos.setFromMatrixPosition(rotated[20]);
+    expect(pos.y).toBeCloseTo(0, 4);
+    pos.setFromMatrixPosition(rotated[21]);
+    expect(pos.y).toBeCloseTo(0, 4);
+    // Red crown slides +0.12m along +Z_three (-Y_mj)
+    pos.setFromMatrixPosition(rotated[PROP_GROUP_CROWN_RED]);
+    expect(pos.z).toBeCloseTo(0.12, 4);
+  });
+
+  it('drives all interactive lightRoles accurately without painting outpost dart guide red/blue', () => {
+    const mkTarget = (
+      lightRole: number,
+      team: 0 | 1,
+      slot = 0,
+    ): PropLightTarget => {
+      const material = new THREE.MeshStandardMaterial();
+      configurePropRoleMaterial(material, lightRole, team);
+      return {
+        material,
+        lightRole,
+        team,
+        slot,
+        joint: 0,
+        baseColor: material.color.clone(),
+        baseEmissive: new THREE.Color(1, 1, 1),
+        baseEmissiveIntensity: 14,
+      };
+    };
+
+    const runeBladeLit = mkTarget(1, 0, 2);
+    const runeBullseyeLit = mkTarget(14, 0, 2);
+    const runeBullseyeOff = mkTarget(14, 1, 2);
+    const outpostGreenDart = mkTarget(6, 0, 0);
+    const outpostArmorRed = mkTarget(4, 0, 0);
+    const baseHpCore = mkTarget(3, 0, 0);
+    const baseCrystalSleeve = mkTarget(10, 0, 0);
+    const coreLed = mkTarget(8, 1, 0);
+
+    updatePropEmissiveMaterials(
+      [
+        runeBladeLit,
+        runeBullseyeLit,
+        runeBullseyeOff,
+        outpostGreenDart,
+        outpostArmorRed,
+        baseHpCore,
+        baseCrystalSleeve,
+        coreLed,
+      ],
+      {
+        ...REST_PROPS,
+        powerRuneTeam: 'red',
+        powerRuneLitMask: 1 << 2,
+        powerRuneLockedMask: 0,
+        redBaseHp: 2500,
+      },
+      0.25,
+    );
+
+    // Energy rune blade & bullseye for red slot 2 are crisply lit & restrained (no white-clip blowout); blue bullseye is off
+    expect(runeBladeLit.material.emissiveIntensity).toBeGreaterThan(5);
+    expect(runeBladeLit.material.emissiveIntensity).toBeLessThan(10);
+    expect(runeBullseyeLit.material.emissiveIntensity).toBeGreaterThan(7);
+    expect(runeBullseyeLit.material.emissiveIntensity).toBeLessThan(11);
+    expect(runeBullseyeOff.material.emissiveIntensity).toBe(0);
+
+    // Outpost green dart indicator (lightRole === 6) MUST stay crisp emerald green, NOT red & NOT blown out!
+    expect(outpostGreenDart.material.emissive.g).toBeGreaterThan(0.9);
+    expect(outpostGreenDart.material.emissive.r).toBeLessThan(0.1);
+    expect(outpostGreenDart.material.emissiveIntensity).toBeGreaterThan(5);
+    expect(outpostGreenDart.material.emissiveIntensity).toBeLessThan(10);
+
+    // Outpost armor LEDs (role 4) are saturated calibrated team red
+    expect(outpostArmorRed.material.emissive.r).toBeGreaterThan(0.9);
+    expect(outpostArmorRed.material.emissiveIntensity).toBeGreaterThanOrEqual(8);
+    expect(outpostArmorRed.material.emissiveIntensity).toBeLessThan(12);
+
+    // Base HP core (role 3) scales smoothly and crystal sleeve (role 10) stays translucent
+    expect(baseHpCore.material.emissiveIntensity).toBeGreaterThan(3);
+    expect(baseCrystalSleeve.material.transparent).toBe(true);
+    expect(baseCrystalSleeve.material.opacity).toBeGreaterThan(0.2);
+    expect(baseCrystalSleeve.material.opacity).toBeLessThan(0.6);
+
+    // Core inner pedestal accent LEDs (role 8) stay steady calibrated team blue
+    expect(coreLed.material.emissive.b).toBeGreaterThan(0.9);
+    expect(coreLed.material.emissiveIntensity).toBeGreaterThan(3.5);
+    expect(coreLed.material.emissiveIntensity).toBeLessThan(8);
+  });
+
+  it('keeps energy mechanism and tech core outer ring completely dark and non-flashing when idle or on Main Menu OrbitMenu', () => {
+    const mkTarget = (lightRole: number, team: 0 | 1, slot = 0): PropLightTarget => {
+      const material = new THREE.MeshStandardMaterial();
+      configurePropRoleMaterial(material, lightRole, team);
+      return {
+        material,
+        lightRole,
+        team,
+        slot,
+        joint: 0,
+        baseColor: material.color.clone(),
+        baseEmissive: new THREE.Color(1, 1, 1),
+        baseEmissiveIntensity: 10,
+      };
+    };
+
+    const redHub = mkTarget(1, 0, 5);
+    const redBlade0 = mkTarget(1, 0, 0);
+    const redBullseye0 = mkTarget(14, 0, 0);
+    const coreRing0 = mkTarget(7, 0, 0);
+    const coreRing12 = mkTarget(7, 0, 12);
+    const coreBar8 = mkTarget(8, 0, 0);
+    const targets = [redHub, redBlade0, redBullseye0, coreRing0, coreRing12, coreBar8];
+
+    // 1. Idle energy state (even if powerRuneTeam is 'red' with zero lit/locked mask) MUST stay 100% dark across time
+    for (const t of [0.0, 0.25, 0.5, 1.37]) {
+      updatePropEmissiveMaterials(
+        targets,
+        {
+          ...REST_PROPS,
+          powerRuneTeam: 'red',
+          powerRuneLitMask: 0,
+          powerRuneLockedMask: 0,
+        },
+        t,
+      );
+      expect(redHub.material.emissiveIntensity).toBe(0);
+      expect(redBlade0.material.emissiveIntensity).toBe(0);
+      expect(redBullseye0.material.emissiveIntensity).toBe(0);
+      // Tech core 36-slot outer ring stays 100% unlit on idle (matching native props.hlsli:162)
+      expect(coreRing0.material.emissiveIntensity).toBe(0);
+      expect(coreRing12.material.emissiveIntensity).toBe(0);
+      // Inner pedestal bar stays steady & restrained
+      expect(coreBar8.material.emissiveIntensity).toBeCloseTo(4.6, 2);
+    }
+
+    // 2. Active energy blade MUST stay steady (zero distracting strobe oscillation over time)
+    updatePropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, powerRuneTeam: 'red', powerRuneLitMask: 0x01, powerRuneLockedMask: 0 },
+      0.1,
+    );
+    const bladeAtT1 = redBlade0.material.emissiveIntensity;
+    const bullseyeAtT1 = redBullseye0.material.emissiveIntensity;
+    const hubAtT1 = redHub.material.emissiveIntensity;
+    expect(bladeAtT1).toBeGreaterThan(5);
+    expect(hubAtT1).toBeGreaterThan(2);
+    expect(hubAtT1).toBeLessThan(6);
+
+    updatePropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, powerRuneTeam: 'red', powerRuneLitMask: 0x01, powerRuneLockedMask: 0 },
+      0.62,
+    );
+    expect(redBlade0.material.emissiveIntensity).toBe(bladeAtT1);
+    expect(redBullseye0.material.emissiveIntensity).toBe(bullseyeAtT1);
+
+    // 3. Tech core outer ring illuminates cleanly once arm is actively deployed
+    updatePropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
+      0.1,
+    );
+    expect(coreRing0.material.emissiveIntensity).toBeGreaterThan(1);
+
+    // 4. Main Menu OrbitMenu normalization clears spurious menu rune bits while leaving live arena untouched
+    const menuOrbitFrame: RenderFrameState = {
+      timestampMs: 1000,
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      cameraMode: 3,
+      mainCamera: {
+        position: { x: 10, y: 10, z: 8 },
+        target: { x: 0.5, y: 0, z: 0.35 },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 68,
+        nearM: 0.08,
+        farM: 220,
+      },
+      robots: [],
+      projectiles: [],
+      props: {
+        ...REST_PROPS,
+        powerRuneTeam: 'red',
+        powerRuneLitMask: 0x01,
+        powerRuneLockedMask: 0,
+      },
+      quality: DEFAULT_RENDER_QUALITY,
+    };
+    const normalizedMenu = normalizeRenderPropState(menuOrbitFrame);
+    expect(normalizedMenu.powerRuneTeam).toBe('none');
+    expect(normalizedMenu.powerRuneLitMask).toBe(0);
+    expect(normalizedMenu.powerRuneLockedMask).toBe(0);
+
+    // Live arena Broadcast (fov=62, robots present) preserves active rune state intact
+    const arenaFrame: RenderFrameState = {
+      ...menuOrbitFrame,
+      mainCamera: { ...menuOrbitFrame.mainCamera, fovDeg: 62 },
+      robots: [
+        {
+          robotId: 3,
+          team: 'red',
+          profileId: 'wheel_leg',
+          stickerNumber: 3,
+          position: { x: 0, y: 0, z: 0.2 },
+          orientation: { x: 0, y: 0, z: 0, w: 1 },
+          joints: {},
+          gimbalYawRad: 0,
+          gimbalPitchRad: 0,
+          hp: 200,
+          maxHp: 200,
+          hpRatio: 1,
+          respawnProgress: 0,
+          ledState: 0,
+          isLocalPlayer: true,
+          isAlive: true,
+        },
+      ],
+    };
+    const normalizedArena = normalizeRenderPropState(arenaFrame);
+    expect(normalizedArena.powerRuneTeam).toBe('red');
+    expect(normalizedArena.powerRuneLitMask).toBe(0x01);
+  });
+
+  it('extractDevicePropJoints strictly matches /^joint_(\\d+)$/ and preserves quantized submeshes & nested core transforms', () => {
+    const root = new THREE.Group();
+    root.name = 'mock_device_root';
+
+    // 1. Mimic Meshopt-quantized base.glb `joint_0` (scale=12.225) with multi-primitive child meshes `joint_0_1`, `joint_0_2`
+    const joint0 = new THREE.Group();
+    joint0.name = 'joint_0';
+    joint0.position.set(-0.0008, 0.7612, 0.0002);
+    joint0.scale.setScalar(12.225);
+    const sub0a = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub0a.name = 'joint_0_1';
+    const sub0b = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub0b.name = 'joint_0_2';
+    joint0.add(sub0a, sub0b);
+    root.add(joint0);
+
+    // 2. Mimic Meshopt-quantized energy.glb `joint_1` (t=[0, 2.649, 0], scale=0.849) with `joint_1_1`, `joint_1_2`
+    const joint1 = new THREE.Group();
+    joint1.name = 'joint_1';
+    joint1.position.set(0, 2.649, 0);
+    joint1.scale.setScalar(0.849);
+    const sub1a = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub1a.name = 'joint_1_1';
+    const sub1b = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub1b.name = 'joint_1_2';
+    joint1.add(sub1a, sub1b);
+    root.add(joint1);
+
+    // 3. Mimic nested core.glb hierarchy `joint_10 -> joint_11` with sibling submesh `joint_10_1`
+    const joint10 = new THREE.Group();
+    joint10.name = 'joint_10';
+    joint10.position.set(0.4, 1.0, -0.6);
+    joint10.scale.setScalar(0.5);
+    const sub10 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub10.name = 'joint_10_1';
+    const joint11 = new THREE.Group();
+    joint11.name = 'joint_11';
+    joint11.position.set(0.2, 0.4, 0.0);
+    joint11.scale.setScalar(0.5);
+    const sub11 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    sub11.name = 'joint_11_1';
+    joint11.add(sub11);
+    joint10.add(sub10, joint11);
+    root.add(joint10);
+
+    const detached = extractDevicePropJoints(root);
+
+    // Strictly 4 wrappers (groups 0, 1, 10, 11) — NEVER rip out joint_0_1..joint_11_1!
+    expect(detached.map((d) => d.group).sort((a, b) => a - b)).toEqual([0, 1, 10, 11]);
+    const byGroup = new Map(detached.map((d) => [d.group, d]));
+
+    // `joint_0` retains BOTH submeshes AND its quantized scale/translation
+    const g0 = byGroup.get(0)!;
+    expect(g0.node).toBe(joint0);
+    expect(sub0a.parent).toBe(joint0);
+    expect(sub0b.parent).toBe(joint0);
+    expect(joint0.scale.x).toBeCloseTo(12.225, 5);
+    expect(joint0.position.y).toBeCloseTo(0.7612, 4);
+
+    // `joint_1` retains BOTH submeshes AND its quantized Y=2.649m height & scale=0.849
+    const g1 = byGroup.get(1)!;
+    expect(g1.node).toBe(joint1);
+    expect(sub1a.parent).toBe(joint1);
+    expect(sub1b.parent).toBe(joint1);
+    expect(joint1.position.y).toBeCloseTo(2.649, 4);
+    expect(joint1.scale.x).toBeCloseTo(0.849, 5);
+
+    // Nested `joint_10` keeps `joint_10_1` while `joint_11` detaches with exact accumulated world transform
+    const g10 = byGroup.get(10)!;
+    const g11 = byGroup.get(11)!;
+    expect(sub10.parent).toBe(joint10);
+    expect(joint11.parent).toBe(g11.wrapper);
+    expect(sub11.parent).toBe(joint11);
+    expect(g10.node.position.x).toBeCloseTo(0.4, 5);
+    expect(g10.node.scale.x).toBeCloseTo(0.5, 5);
+    // Accumulated world position of joint_11: (0.4 + 0.5 * 0.2, 1.0 + 0.5 * 0.4, -0.6) = (0.5, 1.2, -0.6)
+    expect(g11.node.position.x).toBeCloseTo(0.5, 5);
+    expect(g11.node.position.y).toBeCloseTo(1.2, 5);
+    expect(g11.node.position.z).toBeCloseTo(-0.6, 5);
+    // Accumulated world scale of joint_11: 0.5 * 0.5 = 0.25
+    expect(g11.node.scale.x).toBeCloseTo(0.25, 5);
+  });
+});

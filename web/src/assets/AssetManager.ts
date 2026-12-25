@@ -39,6 +39,23 @@ export interface LoadBundleOptions {
   concurrency?: number;
   /** Suppress throwing on error/abort (used for silent Stage 3 audio prefetch). */
   silent?: boolean;
+  /**
+   * Cap reported download percent at `maxPercent` (default: 100), leaving room
+   * for a subsequent 3D GLB scene assembly stage (e.g. 0..95% download -> 96..100% mount).
+   */
+  maxPercent?: number;
+  /**
+   * Whether to emit `null` progress immediately when download finishes (default: true).
+   * Pass `false` when chaining a 3D visual-ready handshake on the same progress UI.
+   */
+  clearOnComplete?: boolean;
+  /**
+   * When `true` and 100% of requested files are already locally cached, skip emitting
+   * any progress event so instant switches never flicker an overlay.
+   */
+  skipEmitWhenFullyCached?: boolean;
+  /** Optional bundleId label shown in progress telemetry when loading multiple roots together. */
+  primaryBundleId?: string;
 }
 
 export interface PrefetchAudioOptions {
@@ -54,6 +71,8 @@ export interface BundleLoadResult {
   updatedFileCount: number;
   downloadedFileCount: number;
   downloadedBytes: number;
+  cachedBytes: number;
+  totalBytes: number;
   cancelled: boolean;
   failedFiles: string[];
 }
@@ -191,9 +210,140 @@ export class AssetManager {
     return this.manifest;
   }
 
-  getAssetUrl(relPath: string): string {
+  getAssetBaseUrl(): string {
+    return this.assetBaseUrl;
+  }
+
+  getManifestUrl(): string {
+    return `${this.assetBaseUrl}/asset-manifest.json`;
+  }
+
+  getAssetUrl(relPath: string, sha256?: string): string {
     const normalized = normalizeAssetPath(relPath);
-    return `${this.assetBaseUrl}/${normalized}`;
+    const resolvedSha = sha256 ?? this.filesByPath.get(normalized)?.sha256;
+    const base = `${this.assetBaseUrl}/${normalized}`;
+    if (resolvedSha && resolvedSha.length >= 8) {
+      return `${base}?v=${encodeURIComponent(resolvedSha.slice(0, 8))}`;
+    }
+    return base;
+  }
+
+  async getAssetDirectorySnapshot(): Promise<{
+    origin: string;
+    manifestUrl: string;
+    appVersion: string;
+    generatedAtIso: string;
+    storageBackend: AssetStorageBackend;
+    folders: Array<{
+      dirPath: string;
+      cachedFiles: number;
+      totalFiles: number;
+      cachedBytes: number;
+      totalBytes: number;
+      files: Array<{
+        path: string;
+        sizeBytes: number;
+        sha256: string;
+        compression: string;
+        cached: boolean;
+        fullUrl: string;
+      }>;
+    }>;
+  }> {
+    const allMeta = await this.storage.getAllMeta();
+    const metaByPath = new Map<string, CachedAssetMeta>();
+    for (const meta of allMeta) {
+      metaByPath.set(meta.path, meta);
+    }
+
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : this.assetBaseUrl;
+    const toAbsoluteUrl = (relUrl: string): string => {
+      if (typeof window !== 'undefined' && window.location?.href) {
+        try {
+          return new URL(relUrl, window.location.href).href;
+        } catch {
+          return relUrl;
+        }
+      }
+      return relUrl;
+    };
+
+    const folderMap = new Map<
+      string,
+      {
+        dirPath: string;
+        cachedFiles: number;
+        totalFiles: number;
+        cachedBytes: number;
+        totalBytes: number;
+        files: Array<{
+          path: string;
+          sizeBytes: number;
+          sha256: string;
+          compression: string;
+          cached: boolean;
+          fullUrl: string;
+        }>;
+      }
+    >();
+
+    const entries = this.manifest?.files ?? [];
+    for (const file of entries) {
+      const parts = file.path.split('/');
+      const dirPath =
+        parts.length >= 3
+          ? `${parts[0]}/${parts[1]}/`
+          : parts.length === 2
+            ? `${parts[0]}/`
+            : './';
+      let folder = folderMap.get(dirPath);
+      if (!folder) {
+        folder = {
+          dirPath,
+          cachedFiles: 0,
+          totalFiles: 0,
+          cachedBytes: 0,
+          totalBytes: 0,
+          files: [],
+        };
+        folderMap.set(dirPath, folder);
+      }
+      const meta = metaByPath.get(file.path);
+      const cached = Boolean(meta && meta.sha256 === file.sha256);
+      folder.totalFiles += 1;
+      folder.totalBytes += file.sizeBytes;
+      if (cached) {
+        folder.cachedFiles += 1;
+        folder.cachedBytes += meta!.sizeBytes;
+      }
+      folder.files.push({
+        path: file.path,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+        compression: file.compression ?? 'none',
+        cached,
+        fullUrl: toAbsoluteUrl(this.getAssetUrl(file.path, file.sha256)),
+      });
+    }
+
+    const folders = Array.from(folderMap.values()).sort((a, b) =>
+      a.dirPath.localeCompare(b.dirPath),
+    );
+    for (const folder of folders) {
+      folder.files.sort((a, b) => a.path.localeCompare(b.path));
+    }
+
+    return {
+      origin,
+      manifestUrl: toAbsoluteUrl(this.getManifestUrl()),
+      appVersion: this.manifest?.appVersion ?? '',
+      generatedAtIso: this.manifest?.generatedAtIso ?? '',
+      storageBackend: this.storage.getBackend(),
+      folders,
+    };
   }
 
   getProgress(): AssetLoadProgress | null {
@@ -261,6 +411,10 @@ export class AssetManager {
   }
 
   resolveBundleDependencies(bundleId: string): string[] {
+    return this.resolveBundlesDependencies([bundleId]);
+  }
+
+  resolveBundlesDependencies(bundleIds: readonly string[]): string[] {
     if (!this.manifest) {
       throw new Error('Asset manifest not loaded');
     }
@@ -286,7 +440,9 @@ export class AssetManager {
       ordered.push(id);
     };
 
-    visit(bundleId);
+    for (const id of bundleIds) {
+      visit(id);
+    }
     return ordered;
   }
 
@@ -310,8 +466,45 @@ export class AssetManager {
       phaseLabel: options.phaseLabel ?? '加载核心资源',
       concurrency: options.concurrency,
       silent: options.silent,
-      primaryBundleId: coreBundles[0] ?? 'core',
+      primaryBundleId: options.primaryBundleId ?? coreBundles[0] ?? 'core',
       canCancel: false,
+      maxPercent: options.maxPercent,
+      clearOnComplete: options.clearOnComplete,
+      skipEmitWhenFullyCached: options.skipEmitWhenFullyCached,
+    });
+  }
+
+  /**
+   * Loads multiple root bundles and all their transitive dependencies in a single
+   * deduplicated transfer with unified bytes, speed, cache-hit, and percent telemetry.
+   */
+  async loadBundlesWithDeps(
+    bundleIds: readonly string[],
+    options: LoadBundleOptions = {},
+  ): Promise<BundleLoadResult> {
+    await this.storage.init();
+    const forceManifestRefresh = options.forceManifestRefresh ?? true;
+    await this.loadManifest(forceManifestRefresh, options.signal);
+
+    const uniqueRoots = Array.from(new Set(bundleIds.filter(Boolean)));
+    const resolvedIds = this.resolveBundlesDependencies(uniqueRoots);
+    const blocking = options.blocking ?? true;
+    const primaryBundleId =
+      options.primaryBundleId ?? uniqueRoots[uniqueRoots.length - 1] ?? resolvedIds[resolvedIds.length - 1] ?? 'core';
+
+    return this.loadBundleIds(resolvedIds, {
+      blocking,
+      signal: options.signal,
+      phaseLabel:
+        options.phaseLabel ??
+        (blocking ? `加载资源包 · ${primaryBundleId}` : `后台切换资源 · ${primaryBundleId}`),
+      concurrency: options.concurrency,
+      silent: options.silent,
+      primaryBundleId,
+      canCancel: !blocking || Boolean(options.signal),
+      maxPercent: options.maxPercent,
+      clearOnComplete: options.clearOnComplete,
+      skipEmitWhenFullyCached: options.skipEmitWhenFullyCached,
     });
   }
 
@@ -320,21 +513,9 @@ export class AssetManager {
     bundleId: string,
     options: LoadBundleOptions = {},
   ): Promise<BundleLoadResult> {
-    await this.storage.init();
-    const forceManifestRefresh = options.forceManifestRefresh ?? true;
-    await this.loadManifest(forceManifestRefresh, options.signal);
-
-    const resolvedIds = this.resolveBundleDependencies(bundleId);
-    const blocking = options.blocking ?? true;
-    return this.loadBundleIds(resolvedIds, {
-      blocking,
-      signal: options.signal,
-      phaseLabel:
-        options.phaseLabel ?? (blocking ? `加载资源包 · ${bundleId}` : `后台切换资源 · ${bundleId}`),
-      concurrency: options.concurrency,
-      silent: options.silent,
-      primaryBundleId: bundleId,
-      canCancel: !blocking || Boolean(options.signal),
+    return this.loadBundlesWithDeps([bundleId], {
+      ...options,
+      primaryBundleId: options.primaryBundleId ?? bundleId,
     });
   }
 
@@ -402,9 +583,15 @@ export class AssetManager {
       primaryBundleId: string;
       canCancel: boolean;
       emitProgress?: boolean;
+      maxPercent?: number;
+      clearOnComplete?: boolean;
+      skipEmitWhenFullyCached?: boolean;
     },
   ): Promise<BundleLoadResult> {
     const emitProgress = opts.emitProgress ?? true;
+    const maxPercent = Math.max(1, Math.min(100, opts.maxPercent ?? 100));
+    const clearOnComplete = opts.clearOnComplete ?? true;
+    const skipEmitWhenFullyCached = opts.skipEmitWhenFullyCached ?? false;
 
     // Collect unique file entries preserving bundle order.
     const uniqueFiles: AssetFileEntry[] = [];
@@ -421,6 +608,7 @@ export class AssetManager {
 
     const totalFileCount = uniqueFiles.length;
     let cachedFileCount = 0;
+    let cachedBytes = 0;
     let updatedFileCount = 0;
     let downloadedFileCount = 0;
     let downloadedBytes = 0;
@@ -433,12 +621,14 @@ export class AssetManager {
       const meta = await this.storage.getMeta(entry.path);
       if (meta && meta.sha256 === entry.sha256 && (await this.storage.hasBlob(entry.path))) {
         cachedFileCount += 1;
+        cachedBytes += entry.sizeBytes;
       } else {
         toFetch.push({ entry, isUpdate: Boolean(meta && meta.sha256 !== entry.sha256) });
       }
     }
 
     const totalBytesToDownload = toFetch.reduce((sum, item) => sum + item.entry.sizeBytes, 0);
+    const totalBundleBytes = cachedBytes + totalBytesToDownload;
 
     // Fast path: 100% cache hit, 0 network requests for asset blobs.
     if (toFetch.length === 0) {
@@ -446,7 +636,7 @@ export class AssetManager {
         'AssetManager',
         `Bundle [${bundleIds.join(', ')}] ready from cache (${cachedFileCount}/${totalFileCount} hits, 0 B transferred)`,
       );
-      if (emitProgress) {
+      if (emitProgress && !skipEmitWhenFullyCached) {
         this.emitProgress(
           {
             phaseLabel: opts.phaseLabel,
@@ -454,7 +644,7 @@ export class AssetManager {
             currentFile: '',
             downloadedBytes: 0,
             totalBytes: 0,
-            percent: 100,
+            percent: maxPercent,
             speedBytesPerSec: 0,
             cachedFileCount,
             totalFileCount,
@@ -465,7 +655,9 @@ export class AssetManager {
           },
           true,
         );
-        this.clearProgress();
+        if (clearOnComplete) {
+          this.clearProgress();
+        }
       }
       return {
         bundleIds,
@@ -474,6 +666,8 @@ export class AssetManager {
         updatedFileCount: 0,
         downloadedFileCount: 0,
         downloadedBytes: 0,
+        cachedBytes,
+        totalBytes: totalBundleBytes,
         cancelled: false,
         failedFiles: [],
       };
@@ -499,7 +693,8 @@ export class AssetManager {
         totalFileCount > 0
           ? ((cachedFileCount + downloadedFileCount) / totalFileCount) * 100
           : 100;
-      const percent = Math.min(100, Math.round((clampedTotal > 0 ? bytePercent : filePercent) * 10) / 10);
+      const rawPercent = clampedTotal > 0 ? bytePercent : filePercent;
+      const percent = Math.min(maxPercent, Math.round(rawPercent * (maxPercent / 100) * 10) / 10);
 
       this.emitProgress(
         {
@@ -619,6 +814,8 @@ export class AssetManager {
         updatedFileCount,
         downloadedFileCount,
         downloadedBytes,
+        cachedBytes,
+        totalBytes: totalBundleBytes,
         cancelled: true,
         failedFiles,
       };
@@ -637,7 +834,7 @@ export class AssetManager {
           currentFile: '',
           downloadedBytes,
           totalBytes: Math.max(totalBytesToDownload, downloadedBytes),
-          percent: 100,
+          percent: maxPercent,
           speedBytesPerSec: this.computeSpeed(),
           cachedFileCount,
           totalFileCount,
@@ -648,7 +845,9 @@ export class AssetManager {
         },
         true,
       );
-      this.clearProgress();
+      if (clearOnComplete) {
+        this.clearProgress();
+      }
     }
 
     return {
@@ -658,6 +857,8 @@ export class AssetManager {
       updatedFileCount,
       downloadedFileCount,
       downloadedBytes,
+      cachedBytes,
+      totalBytes: totalBundleBytes,
       cancelled: false,
       failedFiles,
     };
@@ -668,7 +869,7 @@ export class AssetManager {
     signal: AbortSignal,
     onChunkBytes: (deltaBytes: number) => void,
   ): Promise<ArrayBuffer> {
-    const url = this.getAssetUrl(entry.path);
+    const url = this.getAssetUrl(entry.path, entry.sha256);
     const response = await this.fetchImpl(url, {
       cache: 'no-store',
       signal,

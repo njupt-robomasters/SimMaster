@@ -1,3 +1,4 @@
+export * from './SplashView';
 export * from './MainMenuPanel';
 export * from './SoloSetupPanel';
 export * from './UnifiedMultiplayerLobby';

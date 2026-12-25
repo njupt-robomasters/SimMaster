@@ -4,14 +4,18 @@ node_modules/
 web/dist/
 desktop/dist/
 desktop/out/
+backend/.artifacts/
+backend/build/
 backend/**/bin/
 backend/**/obj/
-backend/build/
 backend/SimRender/build/
 
-# Preview & temporary outputs
+# Release, preview & temporary outputs
+release/
 dist-preview/
 tmp/
+__pycache__/
+*.pyc
 *.log
 *.zip
 

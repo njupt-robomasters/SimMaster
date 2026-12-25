@@ -6,9 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
-    <InternalsVisibleTo Include="SimMaster.Tests" />
+    <InternalsVisibleTo Include="SimMaster.Engine.Tests" />
     <ProjectReference Include="../SimMaster.Core/SimMaster.Core.csproj" />
-    <ProjectReference Include="../SimMaster.Physics/SimMaster.Physics.csproj" />
     <ProjectReference Include="../SimMaster.Mcu/SimMaster.Mcu.csproj" />
   </ItemGroup>
 </Project>

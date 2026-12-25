@@ -1,9 +1,8 @@
 # SimMaster.Physics
 
-共享 MuJoCo 场景与弹丸物理，仅依赖 SimMaster.Core。
+极薄单车 MCU HIL 原生 MuJoCo 3.17.0 步进内核，仅依赖 `SimMaster.Core`。
 
-- MujocoNative 和 MujocoModelBuilder 管理动态库、MJCF 与二进制模型缓存。7V7 合并 [props.xml](../../assets/arenas/rmuc2027_7v7/physics/props.xml) 中的道具模型，其摘要参与缓存失效判断。
-- MujocoArenaPhysicsWorld 负责机器人池、按槽位绑定的异构原型、直控与硬件驱动、接触求解、场地道具和射线查询。每个物理子步后恢复裁判控制的道具关节，滑条突变时平滑分离重叠机器人。
-- ArenaRobotLifecycleManager 与 IdealRobotController 管理席位生命周期与直控。
-- LidarStream 每 5 ms 采集连杆位姿、速度和场景快照，LidarScene 在独立 MuJoCo 副本上用包围盒层次结构筛选射线，再对候选碰撞体精确求交。点云、挂点 IMU 和工业相机共用求解器纳秒时钟。
-- ProjectileSimulator 与 MujocoProjectileCollisionWorld 负责 1 ms 弹道积分、装甲求交、反弹、落地和休眠。TargetGeometry 供可见性判断、碰撞与自瞄共享。
+- `MujocoNative` 负责跨平台 `libmujoco` 3.17.0 P/Invoke 绑定与 ABI 版本强校验。
+- `MujocoModelBuilder` 按共享 `assets/arenas/<arenaId>/physics/arena.xml`（含 7v7 `props.xml`）与单车 `assets/robots/<profileId>/physics/robot.xml` 构建单车 HIL 模型，并预置 0-DOF `mocap` 远端车碰撞代理，附 `.mjb` 二进制缓存。
+- `MujocoArenaPhysicsWorld` 专供 `SimMaster.Mcu` 进程内 1 kHz Renode 锁步，暴露 `ConfigureHardware`、`StepHardware`、`StepTorques`、`ReadJointState`、`ReadLinkMotion`、`ReadMuzzle`、`SyncProps`、`SyncRemotePoses` 与 60–120 Hz `CapturePoseSnapshot`。
+- `ChassisEnergy` 与 `BallisticDispersion` 为 MCU 功率缓冲结算与发射机构初速色散提供最小共享原语。

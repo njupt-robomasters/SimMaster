@@ -31,3 +31,17 @@
   - 实时 `.NET 8 SimMaster.Engine`（随机端口 `0`）：`GET /health` + `Access-Control-Allow-Private-Network: true`、双端（browser + electron）单一操作权无缝接管（`leaseEpoch: 2`）、32B 二进制 SMIC 帧接收、默认关闭手动局域网 Web Server 开关实测、合并日志导出 `.zip` 全通；
   - 完整桌面离线包发布至 `dist-preview/desktop-win-x64/`（含 Electron 35 + `.NET 8 Engine` + `SimRender` + 便携 Renode 1.17.1 + MuJoCo + 共享资产，预估 ZIP `336.22 MiB`，零工程脚本混入），`SimMaster.exe --headless-check` 退出码 `0`。
   - 视觉巡检热修记录：修复桌面端触控误显、隐藏本车头顶血条、调整 7V7 出生点避开红方基地近距遮挡、左上快捷栏避让红方基地血条并完成二轮全量回归验证。
+
+---
+
+### 2026-12-26 04:15 · 里程碑 `v0.13.1` 全栈精修、后端大减重、对抗加固与防锁桌面发布
+- **自动化回归全绿（275 / 275）**：
+  - Web `tsc --noEmit` 0 错误；Vitest `36/36` 文件、`247/247` 测试通过；
+  - Desktop `pnpm --filter @simmaster/desktop build` + `koffi` SHM `8/8` 测试通过；
+  - `.NET 8 SimMaster.Engine` Release `0 警告 / 0 错误`，xUnit `20/20` 测试通过（含跨端原生 MuJoCo 3.17.0 vs 前端 WASM `mujoco-js` 3.3.8 自由落体稳态误差 `0.004 mm` / 固定力矩脉冲误差 `0.367 mm` 对拍）；
+  - `SimMaster.ps1` AST 0 错误、`scripts/package-desktop.mjs` 语法校验 0 错误。
+- **核心落地成果**：
+  - **渲染与加载 (`R3 + R4 + L1`)**：解决 Three.js `0.175.0` `SMAANode/RTTNode` 模糊问题，实装 `DrawingBufferGradeNode` + `4× MSAA` + `5-tap RCAS (0.26)` + 紧致 Bloom（RTX 3060 实测 `75.8 FPS`）；无损 `floor-print.png` 彻底根除红斑与锯齿；5 大道具按 `refs/图片/` 精调且待机能量机关/核心 100% 灭灯；全并发离屏装配原子显现 + F5 0ms 非阻塞进度条 + 300ms 渐显 + `?v=<sha8>` 缓存穿透。
+  - **UI 与体验对齐 (`U1 + U2 + E4`)**：Git Tag/Hash(`-dirty`) 构建版本号；1 次点击直接展开设置页、精简 ESC 菜单、纯硬件 VT13 仅单片机模式底栏提供；全高右上角画质/仿真浮层（动态撑满至底栏上方）+ 真实 `30/60/120` 帧率门控 + 显卡偏好归入「画质细节」；真实目录树资产检查器与硬性保护私钥的「清空缓存」；PKCS#8 PEM 私钥导入导出 + 12 位分组纯数字 UID；禁止生产态 WASM 静默降级。
+  - **后端大减重与 HIL (`E2 + E3`)**：净删 ~15,800 行无用旧代码（`GameSim`/`Referee`/`Net`/`desktop/native/` 等）；保留极薄单车原生 MuJoCo 3.17.0 HIL 内核与 Renode 1 kHz 锁步（`wheel_leg` 双 ELF 实测 `0.109 ms/step`）；`SimMaster.Sensors` 完全解耦 `Physics`；Electron 注入禁用 Win11 EcoQoS 开关；`release/builds/` 防文件锁版本化发布目录。
+  - **对抗验收与文档 (`REF-AUDIT + NET-QA + MOBILE-QA + D1 + A-REV + PRE-RES`)**：3,226 行裁判拆为 8 模块并补齐 `willBallisticShotHit` 火控门控（48/48）；WebRTC 换房主补齐安全与脑裂防护（53/53）；手游 4 指触控与布局编辑器加固（11/11）；补齐 24/24 `MODULE.md`、3 篇指南、`AGENTS.md` 门禁 5、`agents/PRODUCT-DECISIONS.md`、`AI-MAINTAINABILITY-AUDIT.md` 及 2 份零侵入远期预研 RFC。

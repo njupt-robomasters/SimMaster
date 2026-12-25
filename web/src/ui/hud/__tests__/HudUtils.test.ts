@@ -8,31 +8,136 @@ import {
   type SightGraphicPrimitive,
 } from '@/contracts';
 import { ArenaHudRoot } from '../ArenaHudRoot';
+import { MatchStartOverlay } from '../MatchStartOverlay';
+import { PenaltyScreen } from '../PenaltyScreen';
 import {
   CUSTOM_UI_BLUE_PRIMARY,
   CUSTOM_UI_PALETTE,
   HUD_VIRTUAL_HEIGHT,
   computeAmmoQuotaStatus,
+  computeExpArcPath,
+  computeExpProgress,
+  computeHudScale,
   computeImmediateRespawnCost,
+  computeLargeRuneTableStats,
   computeMinimapFieldRect,
+  computeModuleStatus11,
+  computeRemoteHealthCost,
+  computeScoreboardEditBounds,
+  computeSupplyStepper,
   computeVirtualViewportTransform,
   customUiArcPoint,
   customUiToCanvasPoint,
+  derive3v3ControlZones,
   filterVisibleRobotsForMinimap,
   formatMatchClock,
+  formatOfficialBuffItems,
   formatRenderBackendBadge,
   formatRttMs,
   getArenaDimensions,
   getCustomUiColor,
+  getRosterForArena,
   getWinReasonInfo,
   isUrgentCountdown,
   minimapPixelToWorld,
+  resolveSettlementMvpRobotId,
   sortCustomUiGraphics,
   worldToMinimapPixel,
   worldYawToMinimapAngleRad,
   yawFromQuatZUp,
 } from '../hudUtils';
 import type { MinimapRobotPose } from '../hudTypes';
+
+function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
+  return {
+    robotId: 3,
+    team: 'red',
+    profileId: 'wheel_leg',
+    hp: 200,
+    maxHp: 200,
+    level: 1,
+    experience: 0,
+    ammoRemaining: 50,
+    ammoReserve: 0,
+    currentHeat: 0,
+    heatLimit: 100,
+    coolingRate: 20,
+    chassisPowerWatts: 40,
+    chassisPowerLimitWatts: 45,
+    superCapEnergyRatio: 1,
+    chassisCutSeconds: 0,
+    overpowerRemainingSeconds: 0,
+    respawnRemainingSeconds: 0,
+    respawnTotalSeconds: 15,
+    invulnerableSeconds: 0,
+    weaknessRemainingSeconds: 0,
+    fireLockRemainingSeconds: 0,
+    isAlive: true,
+    isOnline: true,
+    isDisabled: false,
+    isHeatLocked: false,
+    isRedCardEjected: false,
+    yellowCards: 0,
+    inSupplyZone: true,
+    damageDealt: 0,
+    kills: 0,
+    rfidMask1: 0,
+    rfidMask2: 0,
+    buffs: [],
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
+  return {
+    sequence: 12,
+    resetSequence: 1,
+    arenaId: 'rmuc2027_7v7',
+    stage: MatchStage.InProgress,
+    phaseRemainingSeconds: 255,
+    elapsedSeconds: 165,
+    redGold: 850,
+    blueGold: 620,
+    redBaseHp: 9200,
+    blueBaseHp: 7800,
+    redOutpostHp: 1000,
+    blueOutpostHp: 450,
+    redScore: 1,
+    blueScore: 0,
+    redControl: 120,
+    blueControl: 80,
+    winnerTeam: 0,
+    winReasonCode: 0,
+    currentRound: 1,
+    totalRounds: 3,
+    robots: [makeRobot({ robotId: 3, team: 'red' }), makeRobot({ robotId: 103, team: 'blue' })],
+    territories: [],
+    rune: {
+      angleRad: 0.3,
+      direction: 1,
+      redStage: 0,
+      blueStage: 0,
+      redLitMask: 0b00111,
+      blueLitMask: 0b00001,
+      redRemainingSec: 0,
+      blueRemainingSec: 0,
+      isLarge: false,
+      isStopped: false,
+    },
+    customUiGraphics: [],
+    muzzleSpeedMps: 23.8,
+    ...overrides,
+  };
+}
+
+describe('Continuous 1920x1080 HUD scaling', () => {
+  it('computes exact scale across 1280x720, 1920x1080, small, and 4K viewports', () => {
+    expect(computeHudScale(1920, 1080)).toBeCloseTo(1, 5);
+    expect(computeHudScale(1280, 720)).toBeCloseTo(1280 / 1920, 5);
+    expect(computeHudScale(640, 360)).toBe(0.5); // clamped floor
+    expect(computeHudScale(7680, 4320)).toBe(2.0); // clamped ceiling
+  });
+});
 
 describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
   it('maps Red (+X) left, Blue (-X) right, and +Y downward on RMUC 7v7', () => {
@@ -50,7 +155,6 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
     expect(blueBase.x).toBeGreaterThan(center.x);
     expect(redBase.y).toBeCloseTo(center.y, 4);
     expect(blueBase.y).toBeCloseTo(center.y, 4);
-    // Red outpost (+3.1, +3.864) appears left-of-center & lower half; Blue outpost upper right
     expect(redOutpost.x).toBeLessThan(center.x);
     expect(redOutpost.y).toBeGreaterThan(center.y);
     expect(blueOutpost.x).toBeGreaterThan(center.x);
@@ -60,7 +164,7 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
   it('round-trips worldToMinimapPixel <-> minimapPixelToWorld across all arenas', () => {
     const arenas = ['rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'] as const;
     for (const arenaId of arenas) {
-      const rect = computeMinimapFieldRect(312, 176, arenaId, 5);
+      const rect = computeMinimapFieldRect(396, 226, arenaId, 5);
       const samples = [
         { x: 0, y: 0 },
         { x: 1.5, y: -1.2 },
@@ -83,12 +187,10 @@ describe('Minimap coordinate mapping (Z-up meters <-> pixels)', () => {
   });
 
   it('extracts Z-up quaternion yaw and maps heading into minimap screen angle', () => {
-    // 90 deg CCW around +Z: (0, 0, sin(pi/4), cos(pi/4))
     const q = { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 };
     const yaw = yawFromQuatZUp(q);
     expect(yaw).toBeCloseTo(Math.PI / 2, 5);
 
-    // +X (yaw=0) points left (pi rad) on broadcast minimap; +Y (yaw=pi/2) points down (+pi/2)
     expect(worldYawToMinimapAngleRad(0)).toBeCloseTo(Math.PI, 5);
     expect(worldYawToMinimapAngleRad(Math.PI / 2)).toBeCloseTo(Math.PI / 2, 5);
   });
@@ -129,7 +231,6 @@ describe('Custom UI 0x0301 color, layer sorting & coordinate transforms', () => 
     expect(getCustomUiColor(0, true)).toBe(CUSTOM_UI_BLUE_PRIMARY);
     expect(getCustomUiColor(6, true)).toBe('#44ECF1');
     expect(getCustomUiColor(8, false)).toBe('#FFFFFF');
-    // Out-of-range safely clamps
     expect(getCustomUiColor(-5, false)).toBe('#FF4949');
     expect(getCustomUiColor(99, false)).toBe('#FFFFFF');
   });
@@ -175,7 +276,145 @@ describe('Custom UI 0x0301 color, layer sorting & coordinate transforms', () => 
   });
 });
 
-describe('Settlement win reason, match clock & economy helpers', () => {
+describe('EXP arc math & 2-Row 11-Item OfficialModuleStatusStrip flags', () => {
+  it('computes exact 2027 EXP thresholds, ratio, label, and SVG arc path', () => {
+    const lv1Zero = computeExpProgress(1, 0);
+    expect(lv1Zero.currentThreshold).toBe(0);
+    expect(lv1Zero.nextThreshold).toBe(550);
+    expect(lv1Zero.ratio).toBe(0);
+    expect(lv1Zero.label).toBe('Lv.1 经验 0/550');
+
+    const lv2Mid = computeExpProgress(2, 825);
+    expect(lv2Mid.currentThreshold).toBe(550);
+    expect(lv2Mid.nextThreshold).toBe(1100);
+    expect(lv2Mid.ratio).toBeCloseTo(0.5, 4);
+    expect(lv2Mid.label).toBe('Lv.2 经验 825/1100');
+
+    const lv10Max = computeExpProgress(10, 5200);
+    expect(lv10Max.ratio).toBe(1);
+    expect(lv10Max.label).toBe('Lv.10 经验 5200');
+
+    expect(computeExpArcPath(57.5, 55.5, 51.4, 0)).toBe('');
+    const halfArc = computeExpArcPath(57.5, 55.5, 51.4, 0.5);
+    expect(halfArc).toMatch(/^M [\d.-]+ [\d.-]+ A 51\.40 51\.40 0 0 1 [\d.-]+ [\d.-]+$/);
+  });
+
+  it('produces exact 11-item module status order, 42mm hero label, RFID active & fault flags', () => {
+    const infantry = makeRobot({
+      robotId: 3,
+      rfidMask1: 0b100,
+      chassisCutSeconds: 2.5,
+      isHeatLocked: true,
+    });
+    const items = computeModuleStatus11(infantry, { customUiGraphics: [] });
+    expect(items).toHaveLength(11);
+    expect(items.filter((i) => i.row === 0).map((i) => i.label)).toEqual([
+      '机器人',
+      '遥控器',
+      '自定义客户端',
+      '图传',
+      'RFID识别',
+    ]);
+    expect(items.filter((i) => i.row === 1).map((i) => i.label)).toEqual([
+      '模块',
+      'UWB',
+      'Marker',
+      '底盘',
+      '云台',
+      '17mm电源',
+    ]);
+
+    expect(items.find((i) => i.key === 'rfid')?.state).toBe('active');
+    expect(items.find((i) => i.key === 'chassis')?.state).toBe('fault');
+    expect(items.find((i) => i.key === 'shooter')?.state).toBe('fault');
+    expect(items.find((i) => i.key === 'customClient')?.online).toBe(false);
+    expect(items.find((i) => i.key === 'marker')?.online).toBe(false);
+
+    const heroItems = computeModuleStatus11(makeRobot({ robotId: 101 }), { customUiGraphics: [] });
+    expect(heroItems.find((i) => i.key === 'shooter')?.label).toBe('42mm电源');
+  });
+});
+
+describe('5-Group Large Power Rune table, Supply Stepper & Remote Exchange math', () => {
+  it('computes 5-group large rune hits, total score, average ring, and excluded rings', () => {
+    const stats = computeLargeRuneTableStats([10, 9, 8, -1, 7, 0, 0, 0, 0, 0], 2, 4);
+    expect(stats.hits).toBe(4);
+    expect(stats.totalScore).toBe(34);
+    expect(stats.average).toBeCloseTo(8.5, 4);
+    expect(stats.excludedRingsText).toBe('1 2 3');
+    expect(stats.rows).toHaveLength(5);
+    expect(stats.rows[0].state).toBe('completed');
+    expect(stats.rows[1].state).toBe('completed');
+    expect(stats.rows[2].state).toBe('current');
+    expect(stats.rows[3].state).toBe('pending');
+    expect(stats.rows[1].hit2).toBe(-1);
+
+    const min1 = computeLargeRuneTableStats([], 0, 1);
+    expect(min1.excludedRingsText).toBe('—');
+    expect(min1.average).toBe(0);
+  });
+
+  it('clamps O-key supply stepper increments and computes dynamic H-key remote HP cost', () => {
+    expect(computeSupplyStepper(50, 100, 420)).toBe(150);
+    expect(computeSupplyStepper(50, -100, 420)).toBe(10);
+    expect(computeSupplyStepper(50, 'max', 425)).toBe(420);
+    expect(computeSupplyStepper(250, 'clear', 425)).toBe(10);
+    expect(computeSupplyStepper(50, 50, 80)).toBe(80);
+
+    // Remote Health Cost: 50 + ceil((elapsed/60)*20)
+    expect(computeRemoteHealthCost(0)).toBe(50);
+    expect(computeRemoteHealthCost(60)).toBe(70);
+    expect(computeRemoteHealthCost(180)).toBe(110);
+  });
+
+  it('formats scoreboard edit bounds accurately per arena mode', () => {
+    const s7 = makeSnapshot({ arenaId: 'rmuc2027_7v7', redBaseHp: 9000, redGold: 800 });
+    expect(computeScoreboardEditBounds('red-base-hp', s7)).toMatchObject({ max: 10000, step: 100, current: 9000 });
+    expect(computeScoreboardEditBounds('red-gold', s7)).toMatchObject({ max: 99999, step: 100, current: 800 });
+
+    const s3 = makeSnapshot({ arenaId: 'rmul2027_3v3', redControl: 450 });
+    expect(computeScoreboardEditBounds('red-base-hp', s3)).toMatchObject({ max: 600, step: 50, current: 450 });
+
+    const s1 = makeSnapshot({ arenaId: 'rmul2027_1v1', robots: [makeRobot({ robotId: 3, hp: 160, maxHp: 200 })] });
+    expect(computeScoreboardEditBounds('red-base-hp', s1)).toMatchObject({ max: 200, step: 20, current: 160 });
+  });
+});
+
+describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpers', () => {
+  it('nets Defense vs Vulnerability and formats official circular buff strip items', () => {
+    const robot = makeRobot({
+      invulnerableSeconds: 4.2,
+      ammoReserve: 120,
+      buffs: [
+        { kind: 0, value: 0.5, remainingSeconds: 10, totalSeconds: 20 }, // Defense 50%
+        { kind: 5, value: 0.2, remainingSeconds: 8, totalSeconds: 10 }, // Vulnerability 20% -> net Defense 30%
+        { kind: 4, value: 2.0, remainingSeconds: 15, totalSeconds: 45 }, // Attack x2
+        { kind: 2, value: 3.0, remainingSeconds: 12, totalSeconds: 30 }, // Cooling x3
+      ],
+    });
+    const buffs = formatOfficialBuffItems(robot);
+    expect(buffs.find((b) => b.icon === 'invincible')?.valueText).toBe('5s');
+    expect(buffs.find((b) => b.icon === 'reserve')?.valueText).toBe('120');
+    expect(buffs.find((b) => b.icon === 'defense')?.valueText).toBe('30%');
+    expect(buffs.find((b) => b.icon === 'attack')?.valueText).toBe('×2');
+    expect(buffs.find((b) => b.icon === 'cooling')?.valueText).toBe('×3');
+  });
+
+  it('derives 3V3 control zones and official 7v7/lab roster slots with 重装 slot 1', () => {
+    const r7 = getRosterForArena('rmuc2027_7v7', 'blue');
+    expect(r7.map((s) => s.slotNumber)).toEqual([1, 3, 4, 6, 7]);
+    expect(r7[0].roleLabel).toBe('重装');
+
+    const zones = derive3v3ControlZones(makeSnapshot({ arenaId: 'rmul2027_3v3' }));
+    expect(zones.map((z) => z.title)).toEqual(['红方高地', '中央控制区', '蓝方高地']);
+
+    const mvp = resolveSettlementMvpRobotId(
+      [makeRobot({ robotId: 3, team: 'red', damageDealt: 400, kills: 1 }), makeRobot({ robotId: 4, team: 'red', damageDealt: 900, kills: 2 })],
+      1,
+    );
+    expect(mvp).toBe(4);
+  });
+
   it('formats all 16 official MatchWinReasonCode values with Chinese/English descriptions', () => {
     for (let code = 0; code <= 15; code++) {
       const info = getWinReasonInfo(code);
@@ -206,44 +445,10 @@ describe('Settlement win reason, match clock & economy helpers', () => {
     expect(computeImmediateRespawnCost(60, 3)).toBe(140);
     expect(computeImmediateRespawnCost(125, 5)).toBe(340);
 
-    const dummyRobot = (ammoRemaining: number, ammoReserve: number): MatchRobotSnapshot => ({
-      robotId: 3,
-      team: 'red',
-      profileId: 'infantry',
-      hp: 200,
-      maxHp: 200,
-      level: 1,
-      experience: 0,
-      ammoRemaining,
-      ammoReserve,
-      currentHeat: 0,
-      heatLimit: 100,
-      coolingRate: 20,
-      chassisPowerWatts: 40,
-      chassisPowerLimitWatts: 50,
-      superCapEnergyRatio: 1,
-      chassisCutSeconds: 0,
-      overpowerRemainingSeconds: 0,
-      respawnRemainingSeconds: 0,
-      respawnTotalSeconds: 15,
-      invulnerableSeconds: 0,
-      weaknessRemainingSeconds: 0,
-      fireLockRemainingSeconds: 0,
-      isAlive: true,
-      isOnline: true,
-      isDisabled: false,
-      isHeatLocked: false,
-      isRedCardEjected: false,
-      yellowCards: 0,
-      inSupplyZone: false,
-      damageDealt: 0,
-      kills: 0,
-      rfidMask1: 0,
-      rfidMask2: 0,
-      buffs: [],
-    });
-
-    const quota = computeAmmoQuotaStatus([dummyRobot(100, 150), dummyRobot(-20, 50)], 1000);
+    const quota = computeAmmoQuotaStatus(
+      [makeRobot({ ammoRemaining: 100, ammoReserve: 150 }), makeRobot({ ammoRemaining: -20, ammoReserve: 50 })],
+      1000,
+    );
     expect(quota.used).toBe(300);
     expect(quota.remaining).toBe(700);
     expect(quota.ratio).toBeCloseTo(0.7, 4);
@@ -259,88 +464,52 @@ describe('Settlement win reason, match clock & economy helpers', () => {
   });
 });
 
-describe('ArenaHudRoot composite SSR smoke test', () => {
-  it('renders live HUD, local slowdown alert, chassis cut bar, custom UI, and settlement card cleanly', () => {
-    const baseRobot = (robotId: number, team: 'red' | 'blue'): MatchRobotSnapshot => ({
-      robotId,
-      team,
-      profileId: 'wheel_leg',
-      hp: team === 'red' ? 180 : 120,
+describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
+  it('renders 1:1 2027 HUD, SYS/BOT feeds, 11-item LEDs, Large Rune table, O-key Supply, Delivery & Settlement', () => {
+    const red3 = makeRobot({
+      robotId: 3,
+      team: 'red',
+      hp: 180,
       maxHp: 200,
       level: 3,
-      experience: 140,
-      ammoRemaining: team === 'red' ? -15 : 80,
+      experience: 1400,
+      ammoRemaining: 20,
       ammoReserve: 100,
       currentHeat: 75,
       heatLimit: 100,
-      coolingRate: 20,
       chassisPowerWatts: 48,
       chassisPowerLimitWatts: 50,
       superCapEnergyRatio: 0.62,
-      chassisCutSeconds: team === 'red' ? 3.2 : 0,
-      overpowerRemainingSeconds: 0,
-      respawnRemainingSeconds: 0,
-      respawnTotalSeconds: 15,
-      invulnerableSeconds: 0,
-      weaknessRemainingSeconds: 0,
-      fireLockRemainingSeconds: 0,
-      isAlive: true,
-      isOnline: team === 'red',
-      isDisabled: false,
-      isHeatLocked: false,
-      isRedCardEjected: false,
-      yellowCards: team === 'red' ? 1 : 0,
-      inSupplyZone: false,
-      damageDealt: team === 'red' ? 420 : 210,
-      kills: team === 'red' ? 2 : 1,
+      chassisCutSeconds: 3.2,
+      yellowCards: 1,
+      damageDealt: 420,
+      kills: 2,
       rfidMask1: 1,
-      rfidMask2: 0,
-      buffs: [{ kind: 1, value: 0.5, remainingSeconds: 8, totalSeconds: 10 }],
+      buffs: [{ kind: 0, value: 0.5, remainingSeconds: 8, totalSeconds: 10 }],
+    });
+    const blue3 = makeRobot({
+      robotId: 103,
+      team: 'blue',
+      hp: 120,
+      maxHp: 200,
+      level: 2,
+      isOnline: false,
+      damageDealt: 210,
+      kills: 1,
     });
 
-    const snapshot: MatchSnapshot = {
-      sequence: 12,
-      resetSequence: 1,
-      arenaId: 'rmuc2027_7v7',
-      stage: MatchStage.InProgress,
-      phaseRemainingSeconds: 255,
-      elapsedSeconds: 165,
-      redGold: 850,
-      blueGold: 620,
-      redBaseHp: 9200,
-      blueBaseHp: 7800,
-      redOutpostHp: 1000,
-      blueOutpostHp: 450,
-      redScore: 1,
-      blueScore: 0,
-      redControl: 120,
-      blueControl: 80,
-      winnerTeam: 0,
-      winReasonCode: 0,
-      currentRound: 1,
-      totalRounds: 3,
-      robots: [baseRobot(3, 'red'), baseRobot(103, 'blue')],
-      territories: [
-        {
-          team: 'red',
-          kind: 0,
-          fullOwner: 'red',
-          temporaryOwner: 'none',
-          captureProgressSeconds: 4,
-          fullControlProgressSeconds: 5,
-          highGroundHolder: 'red',
-        },
-      ],
+    const snapshot = makeSnapshot({
+      robots: [red3, blue3],
       rune: {
         angleRad: 0.3,
         direction: 1,
-        redStage: 0,
+        redStage: 1,
         blueStage: 0,
         redLitMask: 0b00111,
         blueLitMask: 0b00001,
-        redRemainingSec: 0,
+        redRemainingSec: 14,
         blueRemainingSec: 0,
-        isLarge: false,
+        isLarge: true,
         isStopped: false,
       },
       customUiGraphics: [
@@ -361,15 +530,14 @@ describe('ArenaHudRoot composite SSR smoke test', () => {
           text: 'AIM OK',
         },
       ],
-      muzzleSpeedMps: 23.8,
-    };
+    });
 
     const html = renderToStaticMarkup(
       React.createElement(ArenaHudRoot, {
         snapshot,
         viewerTeam: 'red',
         localRobotId: 3,
-        cameraMode: 2,
+        cameraMode: 1,
         renderStats: {
           backendId: 'three-webgpu',
           backendBadge: 'WebGPU',
@@ -391,6 +559,12 @@ describe('ArenaHudRoot composite SSR smoke test', () => {
         rttMs: 18,
         minimapVisibility: 0,
         notices: [{ id: 1, timestamp24h: '12:00:05', message: '比赛开始', tone: 'success' }],
+        largeRuneDetails: {
+          rings: [10, 9, 8, -1, 0, 0, 0, 0, 0, 0],
+          groups: 2,
+          minimumRing: 4,
+          opportunities: 1,
+        },
         pendingDelivery: { kind: 'hp', remainingSeconds: 4.2, totalSeconds: 6, amount: 120 },
         activeSupplyModal: 'ammo',
         settlementStageOverride: 2,
@@ -401,10 +575,224 @@ describe('ArenaHudRoot composite SSR smoke test', () => {
     expect(html).toContain('本机降速 0.72×');
     expect(html).toContain('底盘断电保护');
     expect(html).toContain('0x0301 Custom UI');
-    expect(html).toContain('17mm 弹丸补给');
+    expect(html).toContain('17 mm 补给兑换');
+    expect(html).toContain('RFID识别');
+    expect(html).toContain('自定义客户端');
+    expect(html).toContain('17mm电源');
+    expect(html).toContain('平均环数/总臂数');
+    expect(html).toContain('第1组');
     expect(html).toContain('远程回血');
     expect(html).toContain('再来一局');
     expect(html).toContain('返回大厅');
     expect(html).toContain('离线');
+    // P0/P1 visual parity regressions: clearance >= 42px above 36px ControlHintStrip, real Blue gold, nowrap 控制, zero height="auto" SVGs
+    expect(html).toContain('bottom:42px');
+    expect(html).toContain('whitespace-nowrap');
+    expect(html).toContain('>620<');
+    expect(html).not.toMatch(/<svg[^>]*height="auto"/);
+
+    // lab_flat with default 0 base HP renders full 10000 Base HP bars matching native 06-native-arena-lab-flat
+    const labHtml = renderToStaticMarkup(
+      React.createElement(ArenaHudRoot, {
+        snapshot: makeSnapshot({
+          arenaId: 'lab_flat',
+          redBaseHp: 0,
+          blueBaseHp: 0,
+          redGold: 9999,
+          blueGold: 9999,
+        }),
+        viewerTeam: 'red',
+        localRobotId: 3,
+        cameraMode: 1,
+        renderStats: {
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 75,
+          frameTimeMs: 13.3,
+          drawCalls: 24,
+          triangles: 12000,
+          activeArenaId: 'lab_flat',
+        },
+        perf: {
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2.0,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        minimapVisibility: 0,
+      }),
+    );
+    expect(labHtml).toContain('>10000<');
+    expect(labHtml).toContain('蓝方金币 9999');
+
+    // Standby pre-match clock shows official format duration (07:00 / 05:00 / 03:00 / FREE),
+    // dims idle unoccupied roster slots, and O-key supply shows 0 / 1000 even when Sentry carries 300 free rounds
+    const standbyRobots = [
+      makeRobot({ robotId: 1, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 3, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 4, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 6, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 7, team: 'red', ammoRemaining: 300, chassisPowerWatts: 0 }),
+      makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 0, chassisPowerWatts: 0 }),
+    ];
+    const standby7v7Html = renderToStaticMarkup(
+      React.createElement(ArenaHudRoot, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          stage: MatchStage.NotStarted,
+          phaseRemainingSeconds: 0,
+          redGold: 800,
+          robots: standbyRobots,
+        }),
+        viewerTeam: 'red',
+        localRobotId: 3,
+        attachedRobotId: 3,
+        cameraMode: 3,
+        renderStats: {
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 60,
+          frameTimeMs: 16.6,
+          drawCalls: 20,
+          triangles: 10000,
+          activeArenaId: 'rmuc2027_7v7',
+        },
+        perf: {
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2.0,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        minimapVisibility: 0,
+        activeSupplyModal: 'ammo',
+      }),
+    );
+    expect(standby7v7Html).toContain('>07:00<');
+    expect(standby7v7Html).toContain('未参战');
+    expect(standby7v7Html).toContain('0 / 1000');
+    expect(standby7v7Html).not.toContain('0 / 700');
+    expect(standby7v7Html).not.toContain('>清零<');
+
+    const standby3v3Html = renderToStaticMarkup(
+      React.createElement(ArenaHudRoot, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmul2027_3v3',
+          stage: MatchStage.NotStarted,
+          phaseRemainingSeconds: 0,
+          robots: [makeRobot({ robotId: 3, team: 'red', ammoRemaining: 0 })],
+        }),
+        viewerTeam: 'red',
+        localRobotId: 3,
+        attachedRobotId: 3,
+        cameraMode: 3,
+        renderStats: {
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 60,
+          frameTimeMs: 16.6,
+          drawCalls: 20,
+          triangles: 10000,
+          activeArenaId: 'rmul2027_3v3',
+        },
+        perf: {
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2.0,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        minimapVisibility: 0,
+      }),
+    );
+    expect(standby3v3Html).toContain('>05:00<');
+
+    const standby1v1Html = renderToStaticMarkup(
+      React.createElement(ArenaHudRoot, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmul2027_1v1',
+          stage: MatchStage.NotStarted,
+          phaseRemainingSeconds: 0,
+          robots: [makeRobot({ robotId: 3, team: 'red', ammoRemaining: 0 })],
+        }),
+        viewerTeam: 'red',
+        localRobotId: 3,
+        attachedRobotId: 3,
+        cameraMode: 3,
+        renderStats: {
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 60,
+          frameTimeMs: 16.6,
+          drawCalls: 20,
+          triangles: 10000,
+          activeArenaId: 'rmul2027_1v1',
+        },
+        perf: {
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2.0,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        minimapVisibility: 0,
+      }),
+    );
+    expect(standby1v1Html).toContain('>03:00<');
+  });
+
+  it('renders MatchStartOverlay (15s self-check & 5s countdown) and PenaltyScreen (yellow & red card)', () => {
+    const checkHtml = renderToStaticMarkup(
+      React.createElement(MatchStartOverlay, {
+        snapshot: makeSnapshot({ stage: MatchStage.SelfCheck, phaseRemainingSeconds: 12 }),
+        viewerTeam: 'red',
+      }),
+    );
+    expect(checkHtml).toContain('裁判系统自检');
+    expect(checkHtml).toContain('12 s');
+
+    const startHtml = renderToStaticMarkup(
+      React.createElement(MatchStartOverlay, {
+        snapshot: makeSnapshot({ stage: MatchStage.InProgress, elapsedSeconds: 0.4 }),
+        viewerTeam: 'blue',
+      }),
+    );
+    expect(startHtml).toContain('比赛开始');
+
+    const yellowHtml = renderToStaticMarkup(
+      React.createElement(PenaltyScreen, {
+        penalty: {
+          kind: 'yellow',
+          offenderLabel: 'R3',
+          robotName: '红 3 步兵',
+          penaltyPercent: 15,
+          remainingSeconds: 4.6,
+        },
+      }),
+    );
+    expect(yellowHtml).toContain('黄牌警告');
+    expect(yellowHtml).toContain('视野屏蔽倒计时 4.6s');
+
+    const redHtml = renderToStaticMarkup(
+      React.createElement(PenaltyScreen, {
+        penalty: {
+          kind: 'red',
+          offenderLabel: 'R3',
+          robotName: '红 3 步兵',
+          penaltyPercent: 100,
+          remainingSeconds: 0,
+        },
+      }),
+    );
+    expect(redHtml).toContain('红牌罚下');
   });
 });

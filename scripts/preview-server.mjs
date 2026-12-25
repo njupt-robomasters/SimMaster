@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * Persistent staging preview web server (fixed port 18080, LAN accessible, non-HTTPS compatible).
- * Serves `dist-preview/web/` with strict cache rules:
- * - `index.html` and `assets/asset-manifest.json`: `Cache-Control: no-cache`
+ * Local and LAN preview static web server (default port 18080, non-HTTPS compatible).
+ * Serves `tmp/preview/web/` by default (override via `--dir <path>`) with cache headers:
+ * - `index.html` and `assets/asset-manifest.json`: `Cache-Control: no-cache, no-store, must-revalidate`
  * - Hashed JS/CSS chunks: `Cache-Control: public, max-age=31536000, immutable`
- * - CORS + Private Network Access headers so LAN browsers and local engine work seamlessly.
+ * - CORS + Private Network Access headers for LAN browsers and local engine connections.
+ *
+ * Usage:
+ *   node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>]
  */
 
 import http from 'node:http';
@@ -17,11 +20,48 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const args = process.argv.slice(2);
-const portIdx = args.indexOf('--port');
-const dirIdx = args.indexOf('--dir');
-const PORT = portIdx >= 0 ? Number(args[portIdx + 1]) : Number(process.env.PREVIEW_PORT || 18080);
-const WEB_DIR = dirIdx >= 0 ? path.resolve(args[dirIdx + 1]) : path.join(REPO_ROOT, 'dist-preview', 'web');
+function parseArgs(argv) {
+  let port = Number(process.env.PREVIEW_PORT || 18080);
+  let host = process.env.PREVIEW_HOST || '0.0.0.0';
+  let webDir = process.env.PREVIEW_DIR
+    ? path.resolve(process.env.PREVIEW_DIR)
+    : path.join(REPO_ROOT, 'tmp', 'preview', 'web');
+  let showHelp = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      showHelp = true;
+    } else if (arg === '--port' && i + 1 < argv.length) {
+      port = Number(argv[++i]);
+    } else if (arg.startsWith('--port=')) {
+      port = Number(arg.slice('--port='.length));
+    } else if (arg === '--dir' && i + 1 < argv.length) {
+      webDir = path.resolve(argv[++i]);
+    } else if (arg.startsWith('--dir=')) {
+      webDir = path.resolve(arg.slice('--dir='.length));
+    } else if (arg === '--host' && i + 1 < argv.length) {
+      host = argv[++i];
+    } else if (arg.startsWith('--host=')) {
+      host = arg.slice('--host='.length);
+    }
+  }
+  return { port, host, webDir, showHelp };
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (opts.showHelp) {
+  console.log(
+    'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>]\n' +
+      `  Default port: 18080\n` +
+      `  Default dir:  ${path.join(REPO_ROOT, 'tmp', 'preview', 'web')}`,
+  );
+  process.exit(0);
+}
+
+const PORT = Number.isFinite(opts.port) ? opts.port : 18080;
+const HOST = opts.host;
+const WEB_DIR = opts.webDir;
 const FALLBACK_ASSETS_DIR = path.join(REPO_ROOT, 'assets');
 
 const MIME_TYPES = {
@@ -65,8 +105,8 @@ async function resolveFile(urlPath) {
   const safePath = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
   const rel = safePath.replace(/^[/\\]+/, '');
 
-  // Check primary dist-preview/web/
-  let candidate = path.join(WEB_DIR, rel || 'index.html');
+  // Check primary preview web root
+  const candidate = path.join(WEB_DIR, rel || 'index.html');
   try {
     const st = await fsp.stat(candidate);
     if (st.isFile()) return candidate;
@@ -75,7 +115,7 @@ async function resolveFile(urlPath) {
       if ((await fsp.stat(idx)).isFile()) return idx;
     }
   } catch {
-    // Fallback: serve /assets/* directly from repo assets/ if not copied into dist-preview/web/assets
+    // Fallback: serve /assets/* directly from repo assets/ if not copied into preview web root
     if (rel.startsWith('assets/') || rel.startsWith('assets\\')) {
       const assetRel = rel.slice('assets/'.length);
       const assetCand = path.join(FALLBACK_ASSETS_DIR, assetRel);
@@ -154,9 +194,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, HOST, () => {
   const actualPort = server.address().port;
-  console.log(`[SimMaster Preview Server] Listening on http://0.0.0.0:${actualPort} (PID ${process.pid})`);
+  console.log(`[SimMaster Preview Server] Listening on http://${HOST}:${actualPort} (PID ${process.pid})`);
   console.log(`  Local: http://localhost:${actualPort}`);
   for (const ip of getLanAddresses()) {
     console.log(`  LAN:   http://${ip}:${actualPort}`);

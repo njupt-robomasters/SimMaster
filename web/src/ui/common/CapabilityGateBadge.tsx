@@ -66,7 +66,7 @@ export function CapabilityGateBadge({
   if (isAllowed) {
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 ${className}`}
+        className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-medium bg-[#2ECC71]/15 text-[#7CF0A8] border border-[#2ECC71]/40 ${className}`}
       >
         <CheckCircle2 className="w-3 h-3 shrink-0" />
         {labelReady ?? t('web.capability.ready')}
@@ -76,7 +76,7 @@ export function CapabilityGateBadge({
 
   return (
     <div className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}>
-      <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-400/30">
+      <span className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-medium bg-[#F4A261]/15 text-[#FAD48E] border border-[#F4A261]/40">
         <Lock className="w-3 h-3 shrink-0" />
         {labelLocked ?? t('web.capability.requiresLocalEngine')}
       </span>
@@ -89,10 +89,10 @@ export function CapabilityGateBadge({
             leftIcon={<Zap className="w-3 h-3" />}
             onClick={() => {
               triggerLocalEngineWakeup(commands.wakeupLocalEngine);
-              pushToast('info', `${t('web.capability.wakeupEngine')} (simmaster://)`);
+              pushToast('info', t('web.capability.wakeupEngine'));
             }}
           >
-            {compact ? t('web.capability.wakeupProtocol') : `${t('web.capability.wakeupEngine')} (simmaster://)`}
+            {t('web.capability.wakeupEngine')}
           </TacticalButton>
           {!compact && (
             <TacticalButton

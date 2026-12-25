@@ -18,24 +18,19 @@ public sealed record MujocoLoadedModel(
     string SourceSha256);
 
 /// <summary>
-/// Builds the unified composite MJCF model (arena terrain + dynamic props + 10 robot slots)
-/// from assets/arenas/&lt;arena&gt;/physics/arena.xml and an ordered set of robot prototypes,
-/// and caches compiled binary models in cache/physics/&lt;arena&gt;.mjb tracked via cache/manifest.json.
+/// Compiles a lightweight single-robot HIL MJCF scene (shared arena terrain + optional 7v7 dynamic props +
+/// 1 real articulated MCU robot + zero-DOF mocap obstacle proxies for remote robots) with .mjb binary caching.
 /// </summary>
 public static unsafe class MujocoModelBuilder
 {
-    public const int MaxRobotSlots = 10;
-    public const string BuilderSchemaVersion = "SimMaster-MuJoCo-Composite-v12";
+    public const int MaxRemoteProxies = 13;
+    public const string BuilderSchemaVersion = "SimMaster-MuJoCo-SingleHil-v1";
 
-    public static MujocoLoadedModel LoadOrCompileArena(
+    public static MujocoLoadedModel LoadSingleHil(
         ArenaMapId mapId,
         string? arenaXmlPath,
         string? robotXmlPath,
-        string? cacheDir = null) =>
-        LoadComposite(mapId, arenaXmlPath, Enumerable.Repeat(robotXmlPath, MaxRobotSlots).ToArray(), cacheDir);
-
-    internal static MujocoLoadedModel LoadComposite(ArenaMapId mapId, string? arenaXmlPath,
-        IReadOnlyList<string?> robotFiles, string? cacheDir)
+        string? cacheDir = null)
     {
         MujocoNative.EnsureResolverRegistered();
         MujocoNative.VerifyAbiVersion();
@@ -45,22 +40,23 @@ public static unsafe class MujocoModelBuilder
         var effectiveArenaXml = !string.IsNullOrWhiteSpace(arenaXmlPath) && File.Exists(arenaXmlPath)
             ? Path.GetFullPath(arenaXmlPath)
             : null;
-        var prototypes = robotFiles.Distinct().ToArray();
-        var layout = robotFiles.Select(file => Array.IndexOf(prototypes, file)).ToArray();
-        var sourceSha = ComputeCompositeSourceSha256(mapId, effectiveArenaXml, prototypes, layout);
+        var effectiveRobotXml = !string.IsNullOrWhiteSpace(robotXmlPath) && File.Exists(robotXmlPath)
+            ? Path.GetFullPath(robotXmlPath)
+            : null;
+
+        var sourceSha = ComputeSourceSha256(mapId, effectiveArenaXml, effectiveRobotXml);
         var engineVer = $"{MujocoNative.EngineVersionTag}|{BuilderSchemaVersion}";
         var hwFingerprint = MujocoNative.GetVersionFingerprint();
-        var cacheName = prototypes.Length == 1 && (prototypes[0] is null ||
-            Directory.GetParent(prototypes[0]!)?.Parent?.Name == RobotVehicleCatalog.DefaultPackageId)
-            ? arenaId : $"{arenaId}-{sourceSha[..16]}";
-        var manifestKey = $"physics/{cacheName}";
+        var profileTag = effectiveRobotXml is null
+            ? "builtin"
+            : (Directory.GetParent(effectiveRobotXml)?.Parent?.Name ?? "robot");
+        var manifestKey = $"physics/hil-{arenaId}-{profileTag}-{sourceSha[..16]}";
         var relMjbPath = $"{manifestKey}.mjb";
 
         CacheManifestStore? manifest = null;
         string? mjbFullPath = null;
         if (!string.IsNullOrWhiteSpace(cacheDir))
         {
-            // Entering an arena must not queue behind a renderer flushing its PSO cache.
             manifest = new CacheManifestStore(cacheDir, TimeSpan.FromMilliseconds(15));
             try
             {
@@ -80,11 +76,11 @@ public static unsafe class MujocoModelBuilder
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Trace.TraceWarning($"MuJoCo cache read skipped: {ex.Message}");
+                Trace.TraceWarning($"MuJoCo HIL cache read skipped: {ex.Message}");
             }
         }
 
-        var compositeDoc = BuildCompositeDocument(mapId, effectiveArenaXml, prototypes, layout);
+        var compositeDoc = BuildSingleHilDocument(mapId, effectiveArenaXml, effectiveRobotXml);
         var modelPtr = CompileModel(compositeDoc, arenaId);
         if (mjbFullPath is not null && manifest is not null)
         {
@@ -97,7 +93,7 @@ public static unsafe class MujocoModelBuilder
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                Trace.TraceWarning($"MuJoCo cache write skipped: {error.Message}");
+                Trace.TraceWarning($"MuJoCo HIL cache write skipped: {error.Message}");
             }
         }
 
@@ -157,7 +153,7 @@ public static unsafe class MujocoModelBuilder
             var model = MujocoNative.mj_loadXML("arena.xml", vfs, error, 1024);
             if (model != 0) return model;
             var message = Marshal.PtrToStringUTF8((nint)error);
-            throw new InvalidOperationException($"MuJoCo mj_loadXML failed for arena '{arenaId}': {message}");
+            throw new InvalidOperationException($"MuJoCo mj_loadXML failed for HIL arena '{arenaId}': {message}");
         }
         finally
         {
@@ -165,8 +161,7 @@ public static unsafe class MujocoModelBuilder
         }
     }
 
-    private static string ComputeCompositeSourceSha256(ArenaMapId mapId, string? arenaXmlPath,
-        string?[] prototypes, int[] layout)
+    private static string ComputeSourceSha256(ArenaMapId mapId, string? arenaXmlPath, string? robotXmlPath)
     {
         var files = new List<string>();
         if (!string.IsNullOrWhiteSpace(arenaXmlPath) && File.Exists(arenaXmlPath))
@@ -175,37 +170,32 @@ public static unsafe class MujocoModelBuilder
             var props = Path.Combine(Path.GetDirectoryName(arenaXmlPath)!, "props.xml");
             if (File.Exists(props)) files.Add(props);
         }
-        foreach (var file in prototypes)
+        if (!string.IsNullOrWhiteSpace(robotXmlPath) && File.Exists(robotXmlPath))
         {
-            if (file is null) continue;
-            files.Add(file);
-            var directory = Path.GetDirectoryName(Path.GetFullPath(file))!;
-            var xml = XElement.Load(file);
+            files.Add(robotXmlPath);
+            var directory = Path.GetDirectoryName(robotXmlPath)!;
+            var xml = XElement.Load(robotXmlPath);
             foreach (var mesh in xml.Elements("asset").Elements("mesh").Attributes("file"))
                 files.Add(RobotPackageValidator.ResolveFile(directory, mesh.Value));
         }
 
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var signature = $"{BuilderSchemaVersion}|{mapId}|slots={string.Join(',', layout)}|builtIn={Array.IndexOf(prototypes, null)}";
+        var signature = $"{BuilderSchemaVersion}|{mapId}|proxies={MaxRemoteProxies}|builtIn={robotXmlPath is null}";
         sha.AppendData(Encoding.UTF8.GetBytes(signature));
         foreach (var file in files)
         {
-            var tag = Encoding.UTF8.GetBytes(Path.GetFileName(file) + ":");
-            sha.AppendData(tag);
-            var fileHash = CacheManifestStore.ComputeFileSha256(file);
-            sha.AppendData(Encoding.UTF8.GetBytes(fileHash + "\n"));
+            sha.AppendData(Encoding.UTF8.GetBytes(Path.GetFileName(file) + ":"));
+            sha.AppendData(Encoding.UTF8.GetBytes(CacheManifestStore.ComputeFileSha256(file) + "\n"));
         }
         return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
-    private static XDocument BuildCompositeDocument(ArenaMapId mapId, string? arenaXmlPath,
-        string?[] prototypes, int[] layout)
+    private static XDocument BuildSingleHilDocument(ArenaMapId mapId, string? arenaXmlPath, string? robotXmlPath)
     {
         XDocument arenaDoc;
         if (!string.IsNullOrWhiteSpace(arenaXmlPath))
         {
             arenaDoc = XDocument.Load(arenaXmlPath);
-            // The combined arena is compiled in a memory VFS without a filesystem base path.
             var include = arenaDoc.Root?.Elements("include").SingleOrDefault(e => (string?)e.Attribute("file") == "props.xml");
             if (include is not null)
             {
@@ -219,9 +209,8 @@ public static unsafe class MujocoModelBuilder
         }
 
         var root = arenaDoc.Root ?? throw new InvalidDataException("Invalid arena MJCF root element.");
-        root.SetAttributeValue("model", $"simmaster_composite_{ArenaMapMetadata.GetArenaIdString(mapId)}");
+        root.SetAttributeValue("model", $"simmaster_hil_{ArenaMapMetadata.GetArenaIdString(mapId)}");
 
-        // Compiler: use radians + autolimits; drop meshdir so absolute STL paths resolve cleanly
         var compiler = root.Element("compiler");
         if (compiler is null)
         {
@@ -232,7 +221,7 @@ public static unsafe class MujocoModelBuilder
         compiler.SetAttributeValue("autolimits", "true");
         compiler.Attribute("meshdir")?.Remove();
 
-        // Option: fast 400 Hz (0.0025s) implicitfast + Newton solver (great stability & <0.1ms/step)
+        // Match frontend MujocoDirectCore.ts solver parameters verbatim for <2 mm cross-end parity.
         var option = root.Element("option");
         if (option is null)
         {
@@ -244,9 +233,8 @@ public static unsafe class MujocoModelBuilder
         option.SetAttributeValue("integrator", "implicitfast");
         option.SetAttributeValue("solver", "Newton");
         option.SetAttributeValue("iterations", "36");
-        EnsureChild(option, "flag").SetAttributeValue("sleep", "enable");
+        EnsureChild(option, "flag").SetAttributeValue("multiccd", "disable");
 
-        // Ensure <size> has generous contact & constraint buffers for 10 robots + complex terrain
         var sizeEl = root.Element("size");
         if (sizeEl is null)
         {
@@ -261,7 +249,6 @@ public static unsafe class MujocoModelBuilder
         EnsureChild(root, "contact");
         EnsureChild(root, "actuator");
 
-        // Resolve any relative mesh paths that existed in arena.xml
         if (!string.IsNullOrWhiteSpace(arenaXmlPath))
         {
             var arenaDir = Path.GetDirectoryName(arenaXmlPath)!;
@@ -269,62 +256,71 @@ public static unsafe class MujocoModelBuilder
             {
                 var fileAttr = mesh.Attribute("file");
                 if (fileAttr is not null && !Path.IsPathRooted(fileAttr.Value))
-                {
-                    var abs = Path.GetFullPath(Path.Combine(arenaDir, fileAttr.Value));
-                    fileAttr.Value = abs.Replace('\\', '/');
-                }
+                    fileAttr.Value = Path.GetFullPath(Path.Combine(arenaDir, fileAttr.Value)).Replace('\\', '/');
             }
         }
 
-        var robots = new List<XElement>();
-        foreach (var path in prototypes)
+        var robot = robotXmlPath is null ? FallbackRobot() : XElement.Load(robotXmlPath);
+        const string meshPrefix = "hil_";
+        const string robotPrefix = "r0_";
+
+        if (robotXmlPath is not null)
         {
-            var robot = path is null ? FallbackRobot() : XElement.Load(path);
-            var prefix = $"prototype{robots.Count}_";
-            // A single MuJoCo model has one mesh namespace. Share each prototype's
-            // meshes across its slots, including when teams use the same STL names.
+            var robotDir = Path.GetDirectoryName(robotXmlPath)!;
             foreach (var mesh in robot.Elements("asset").Elements("mesh"))
             {
                 var copy = new XElement(mesh);
-                PrefixAttr(copy, "name", prefix);
+                PrefixAttr(copy, "name", meshPrefix);
                 var relative = (string?)mesh.Attribute("file") ?? "";
-                copy.SetAttributeValue("file", RobotPackageValidator.ResolveFile(Path.GetDirectoryName(Path.GetFullPath(path!))!, relative));
+                copy.SetAttributeValue("file", RobotPackageValidator.ResolveFile(robotDir, relative));
                 asset.Add(copy);
             }
-            foreach (var geom in robot.Descendants("geom")) PrefixAttr(geom, "mesh", prefix);
-            robot.Descendants("camera").Remove();
-            // MultiCCD is a model-wide setting. A request to disable it wins for mixed lineups.
-            if ((string?)robot.Element("option")?.Element("flag")?.Attribute("multiccd") == "disable")
-                EnsureChild(option, "flag").SetAttributeValue("multiccd", "disable");
-            robots.Add(robot);
+            foreach (var geom in robot.Descendants("geom")) PrefixAttr(geom, "mesh", meshPrefix);
+        }
+        robot.Descendants("camera").Remove();
+
+        var body = robot.Element("worldbody")?.Element("body") ?? throw new InvalidDataException("Missing robot root body.");
+        var robotBody = CloneAndPrefixSingleRobotBody(body, robotPrefix);
+        worldbody.Add(robotBody);
+
+        foreach (var section in new[] { "contact", "equality", "tendon", "actuator" })
+        foreach (var entry in robot.Elements(section).Elements())
+        {
+            var copy = new XElement(entry);
+            foreach (var attr in copy.DescendantsAndSelf().Attributes())
+                if (attr.Name.LocalName is "name" or "body1" or "body2" or "joint" or "joint1" or "joint2"
+                    or "geom" or "geom1" or "geom2" or "site" or "site1" or "site2" or "tendon" or "tendon1" or "tendon2")
+                    attr.Value = robotPrefix + attr.Value;
+            EnsureChild(root, section).Add(copy);
         }
 
-        for (var i = 0; i < layout.Length; i++)
+        // Zero-DOF mocap obstacle proxies for 10-30 Hz remote robot pose injection (anti-invisible-wall collision).
+        for (int i = 0; i < MaxRemoteProxies; i++)
         {
-            var robot = robots[layout[i]];
-            var prefix = $"r{i}_";
-            var body = robot.Element("worldbody")?.Element("body") ?? throw new InvalidDataException("Missing robot root body.");
-            var clone = CloneAndPrefixRobotBody(body, prefix, 40.0 + i * 3.0);
-            clone.SetAttributeValue("sleep", "init");
-            worldbody.Add(clone);
-            foreach (var section in new[] { "contact", "equality", "tendon", "actuator" })
-            foreach (var entry in robot.Elements(section).Elements())
-            {
-                var copy = new XElement(entry);
-                foreach (var attr in copy.DescendantsAndSelf().Attributes())
-                    if (attr.Name.LocalName is "name" or "body1" or "body2" or "joint" or "joint1" or "joint2"
-                        or "geom" or "geom1" or "geom2" or "site" or "site1" or "site2" or "tendon" or "tendon1" or "tendon2")
-                        attr.Value = prefix + attr.Value;
-                EnsureChild(root, section).Add(copy);
-            }
+            var parkZ = (60.0 + i * 2.0).ToString("F1", CultureInfo.InvariantCulture);
+            worldbody.Add(new XElement("body",
+                new XAttribute("name", $"remote_{i}"),
+                new XAttribute("mocap", "true"),
+                new XAttribute("pos", $"0 0 {parkZ}"),
+                new XElement("geom",
+                    new XAttribute("name", $"remote_{i}_geom"),
+                    new XAttribute("type", "cylinder"),
+                    new XAttribute("size", "0.28 0.25"),
+                    new XAttribute("contype", "0"),
+                    new XAttribute("conaffinity", "0"),
+                    new XAttribute("group", "2"),
+                    new XAttribute("friction", "0.3 0.005 0.001"),
+                    new XAttribute("solref", "0.006 1"),
+                    new XAttribute("solimp", "0.95 0.99 0.001"))));
         }
+
         return arenaDoc;
     }
 
-    private static XElement CloneAndPrefixRobotBody(XElement template, string prefix, double parkedZ)
+    private static XElement CloneAndPrefixSingleRobotBody(XElement template, string prefix)
     {
         var clone = new XElement(template);
-        clone.SetAttributeValue("pos", $"0 0 {parkedZ.ToString("F3", CultureInfo.InvariantCulture)}");
+        clone.SetAttributeValue("pos", "0 0 0.205");
 
         foreach (var el in clone.DescendantsAndSelf())
         {
@@ -334,21 +330,13 @@ public static unsafe class MujocoModelBuilder
 
             if (tag == "geom")
             {
-                // Bodies need a broad-phase mask at compilation. The live slot
-                // updates its geom masks on spawn and parking.
-                el.SetAttributeValue("group", el.Parent == clone ? "2" : "3");
+                // Preserve robot.xml solref/solimp/friction/margin/group verbatim so native & WASM contact physics align.
+                // Bit 0 = arena, Bit 1 = local HIL robot, Bit 2 = remote mocap obstacles.
                 el.SetAttributeValue("contype", "2");
-                el.SetAttributeValue("conaffinity", "3");
-                el.SetAttributeValue("priority", "1");
+                el.SetAttributeValue("conaffinity", "5");
                 el.Attribute("material")?.Remove();
             }
         }
-
-        // Keep a solid chassis for misses between plates. This ray proxy never contributes mass or contacts.
-        clone.Add(new XElement("geom", new XAttribute("name", prefix + "chassis_ray"),
-            new XAttribute("type", "box"), new XAttribute("size", "0.195 0.17 0.075"),
-            new XAttribute("group", "4"), new XAttribute("mass", "0"),
-            new XAttribute("contype", "0"), new XAttribute("conaffinity", "0")));
         return clone;
     }
 
@@ -378,7 +366,7 @@ public static unsafe class MujocoModelBuilder
                 new XElement("option", new XAttribute("timestep", "0.0025"), new XAttribute("gravity", "0 0 -9.81"), new XAttribute("integrator", "implicitfast")),
                 new XElement("worldbody",
                     new XElement("geom",
-                        new XAttribute("name", "floor"),
+                        new XAttribute("name", "lab_floor"),
                         new XAttribute("type", "plane"),
                         new XAttribute("pos", "0 0 0"),
                         new XAttribute("size", "0 0 0.1"),
@@ -386,13 +374,11 @@ public static unsafe class MujocoModelBuilder
                         new XAttribute("conaffinity", "2"),
                         new XAttribute("friction", "1.0 0.01 0.002"),
                         new XAttribute("solref", "0.008 1.2"),
-                        new XAttribute("solimp", "0.90 0.95 0.002")))));
+                        new XAttribute("solimp", "0.9 0.95 0.002")))));
     }
 
     private static XElement FallbackRobot()
     {
-        // The packaged XML remains the only joint declaration even in a build
-        // without the optional mesh assets. Keep primitive guards and wheel shapes.
         using var stream = typeof(MujocoModelBuilder).Assembly.GetManifestResourceStream("SimMaster.defaultRobot.xml")!;
         var robot = XElement.Load(stream);
         robot.Elements("asset").Remove();

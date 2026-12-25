@@ -61,6 +61,7 @@ export interface MatchRobotSnapshot {
   isHeatLocked: boolean;
   isRedCardEjected: boolean;
   yellowCards: number;
+  screenBlockSeconds?: number;
   inSupplyZone: boolean;
   damageDealt: number;
   kills: number;

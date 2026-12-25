@@ -238,4 +238,12 @@ describe('useAppStore capability gating & state transitions', () => {
     useAppStore.getState().setSelectedTeam('spectator');
     expect(useAppStore.getState().selectedRobotId).toBe(0);
   });
+
+  it('defaults language preference to auto and supports switching between auto / zh-CN / en-US', () => {
+    expect(useAppStore.getState().language).toBe('auto');
+    useAppStore.getState().setLanguage('en-US');
+    expect(useAppStore.getState().language).toBe('en-US');
+    useAppStore.getState().setLanguage('auto');
+    expect(useAppStore.getState().language).toBe('auto');
+  });
 });

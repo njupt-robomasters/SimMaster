@@ -1,423 +1,380 @@
-import React, { useRef, useState } from 'react';
-import {
-  Activity,
-  FileArchive,
-  Gamepad2,
-  Globe,
-  HardDrive,
-  Play,
-  Radio,
-  Settings,
-  Upload,
-  Users,
-  Zap,
-} from 'lucide-react';
+import React, { useState } from 'react';
+import type { ArenaId } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { ChamferPanel, TacticalButton, triggerLocalEngineWakeup } from '@/ui/common';
+import { GlobalTopChromeView } from '@/ui/arena';
+import {
+  ChamferPanel,
+  ControlHintStrip,
+  SegmentedControl,
+  triggerLocalEngineWakeup,
+} from '@/ui/common';
+import { APP_BUILD_VERSION } from '@/version';
 
-export function MainMenuPanel() {
-  const { t, language, toggleLanguage } = useI18n();
+export interface MainMenuPanelProps {
+  /** Direct callback that opens SettingsOverlay with Stage 2 already expanded */
+  onOpenSettings?: () => void;
+}
+
+interface MainMenuNavItemProps {
+  title: string;
+  subtitle: string;
+  badge?: React.ReactNode;
+  dangerHover?: boolean;
+  onClick: () => void;
+}
+
+function MainMenuNavItem({
+  title,
+  subtitle,
+  badge,
+  dangerHover = false,
+  onClick,
+}: MainMenuNavItemProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group relative w-full flex items-center justify-between text-left py-2.5 pr-4 cursor-pointer select-none focus:outline-none transition-all duration-200 ${
+        dangerHover
+          ? 'focus-visible:ring-1 focus-visible:ring-[#FF5A67]/80'
+          : 'focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80'
+      }`}
+    >
+      {/* Subtle hover aura */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+        style={{
+          background: dangerHover
+            ? 'linear-gradient(90deg, rgba(230, 57, 70, 0.16) 0%, rgba(230, 57, 70, 0.04) 56%, rgba(230, 57, 70, 0) 100%)'
+            : 'linear-gradient(90deg, rgba(0, 196, 232, 0.14) 0%, rgba(0, 180, 216, 0.04) 56%, rgba(0, 180, 216, 0) 100%)',
+        }}
+      />
+
+      {/* Left vertical accent bar */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-[34px] rounded-[1px] group-hover:w-[3.5px] group-hover:h-[44px] transition-all duration-200 ${
+          dangerHover
+            ? 'bg-[#5A4249]/80 group-hover:bg-[#FF4D5A] group-hover:shadow-[0_0_12px_rgba(255,77,90,0.72)]'
+            : 'bg-[#466280]/80 group-hover:bg-[#00D4FF] group-hover:shadow-[0_0_12px_rgba(0,212,255,0.72)]'
+        }`}
+      />
+
+      {/* Label + concise subtitle with smooth rightward shift */}
+      <span className="relative z-10 min-w-0 flex-1 pl-4 transition-transform duration-200 group-hover:translate-x-1.5">
+        <span
+          className={`block text-[23px] font-bold leading-snug tracking-[0.04em] transition-colors truncate ${
+            dangerHover
+              ? 'text-[#B8C6D8] group-hover:text-[#FF6B77]'
+              : 'text-[#E6EFF8] group-hover:text-white'
+          }`}
+        >
+          {title}
+        </span>
+        <span
+          className={`block text-[11.5px] tracking-[0.02em] transition-colors mt-0.5 truncate ${
+            dangerHover
+              ? 'text-[#7389A4] group-hover:text-[#FFB3BA]'
+              : 'text-[#7D95B2] group-hover:text-[#B4CCE4]'
+          }`}
+        >
+          {subtitle}
+        </span>
+      </span>
+
+      {/* Optional count badge + subtle hover chevron */}
+      <span className="relative z-10 flex items-center gap-2 shrink-0 pl-2">
+        {badge}
+        <span
+          aria-hidden="true"
+          className={`text-[15px] font-bold opacity-0 -translate-x-1.5 group-hover:opacity-95 group-hover:translate-x-0 transition-all duration-200 ${
+            dangerHover ? 'text-[#FF5A67]' : 'text-[#00D4FF]'
+          }`}
+        >
+          ▸
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * SimMaster Web Main Menu:
+ * Transparent overlay over live 3D arena, left cinematic scrim + stacked borderless hero rail,
+ * top-right persistent graphics/audio chrome, bottom-right 4-arena switcher, and bottom keycap strip.
+ */
+export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
+  const { t, language } = useI18n();
+  const isEn = language === 'en-US';
+
+  const arenaId = useAppStore((s) => s.arenaId);
   const capabilities = useAppStore((s) => s.capabilities);
   const isEngineConnecting = useAppStore((s) => s.isEngineConnecting);
-  const renderStats = useAppStore((s) => s.renderStats);
   const rooms = useAppStore((s) => s.rooms);
-  const identity = useAppStore((s) => s.identity);
+  const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
   const requestMultiplayerEntry = useAppStore((s) => s.requestMultiplayerEntry);
   const openOverlay = useAppStore((s) => s.openOverlay);
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
-  const registerCustomRobot = useAppStore((s) => s.registerCustomRobot);
   const pushToast = useAppStore((s) => s.pushToast);
   const commands = useAppStore((s) => s.commands);
-  const setLanguageStore = useAppStore((s) => s.setLanguage);
+  const clearNonIdentityWebCaches = useAppStore((s) => s.clearNonIdentityWebCaches);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isDraggingZip, setIsDraggingZip] = useState(false);
-
-  const handleToggleLanguage = () => {
-    const next = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    toggleLanguage();
-    setLanguageStore(next);
-  };
-
-  const handleImportFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.zip')) {
-      pushToast('warning', t('web.menu.dropzoneInvalid'));
-      return;
-    }
+  const handleConfirmClearAllCaches = async () => {
+    setClearingCache(true);
     try {
-      if (commands.importRobotZip) {
-        const entry = await commands.importRobotZip(file);
-        if (entry) {
-          registerCustomRobot(entry);
-        }
-      } else {
-        const baseId = file.name.replace(/\.zip$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');
-        registerCustomRobot({
-          profileId: baseId || `custom_${Date.now()}`,
-          displayNameKey: baseId,
-          displayNameOverride: file.name.replace(/\.zip$/i, ''),
-          chassisSummaryKey: baseId,
-          chassisSummaryOverride: 'ZIP Package',
-          roles: ['Infantry'],
-          capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
-          canStrafe: true,
-          canJump: false,
-          isCustomImported: true,
-        });
-      }
-      pushToast('success', t('web.menu.dropzoneImported', file.name));
+      await clearNonIdentityWebCaches({
+        beforeClear: () => commands.clearAssetCache?.(),
+        reload: true,
+      });
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
+      setClearingCache(false);
+      setConfirmClearCache(false);
     }
-  };
-
-  const onDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    if (!isDraggingZip) setIsDraggingZip(true);
-  };
-
-  const onDragLeave = (e: React.DragEvent) => {
-    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-    setIsDraggingZip(false);
-  };
-
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDraggingZip(false);
-    const file = e.dataTransfer.files?.[0];
-    void handleImportFile(file);
-  };
-
-  const openDiagnostics = () => {
-    setSettingsTab('system');
-    openOverlay('settings');
   };
 
   return (
-    <div
-      className="relative w-full h-full flex flex-col justify-between sm-tactical-grid bg-[#070b12] text-slate-100 overflow-y-auto"
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
-      {/* Ambient glows */}
+    <div className="pointer-events-none relative w-full h-full flex flex-col justify-between bg-transparent text-[#F0F4F8] overflow-hidden select-none">
+      {/* Top-Right Graphics / FPS / Audio Chrome */}
+      <GlobalTopChromeView showRobotPill={false} />
+
+      {/* Left-to-Right Cinematic Scrim keeping right 3D arena crystal clear (zero backdrop-blur) */}
       <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(56,189,248,0.11),transparent_42%),radial-gradient(circle_at_85%_80%,rgba(239,68,68,0.08),transparent_42%)]"
+        aria-hidden="true"
+        data-main-menu-scrim
+        className="pointer-events-none absolute inset-y-0 left-0 w-[560px] max-w-[82vw]"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(6, 10, 17, 0.94) 0%, rgba(8, 13, 22, 0.72) 58%, rgba(8, 13, 22, 0) 100%)',
+        }}
       />
 
-      {/* Full-viewport zip drag overlay */}
-      {isDraggingZip && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md border-2 border-dashed border-sky-400 m-4 rounded-xl pointer-events-none">
-          <div className="flex flex-col items-center gap-3 text-sky-200">
-            <FileArchive className="w-12 h-12 text-sky-400 animate-pulse" />
-            <div className="text-lg font-semibold tracking-wider">{t('web.menu.dropzoneActive')}</div>
-          </div>
-        </div>
-      )}
+      {/* Subtle Top Vignette Scrim */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[84px]"
+        style={{
+          background: 'linear-gradient(180deg, rgba(6, 10, 17, 0.56) 0%, rgba(6, 10, 17, 0) 100%)',
+        }}
+      />
 
-      {/* Top status bar */}
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-800/70 bg-slate-950/45 backdrop-blur-sm">
-        <div className="flex items-center gap-3">
-          <img
-            src="./assets/images/brand/emblem.png"
-            alt="SimMaster"
-            className="w-8 h-8 object-contain"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = 'none';
-            }}
-          />
-          <div className="text-xs font-mono tracking-widest text-slate-400 uppercase">
-            {t('web.brand.subtitle')}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Local Engine connection status pill */}
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs border ${
-              capabilities.localEngineConnected
-                ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300'
-                : isEngineConnecting
-                  ? 'bg-sky-500/12 border-sky-400/35 text-sky-300'
-                  : 'bg-slate-900/80 border-slate-700/70 text-slate-300'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                capabilities.localEngineConnected
-                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                  : isEngineConnecting
-                    ? 'bg-sky-400 animate-pulse'
-                    : 'bg-slate-500'
-              }`}
-            />
-            <span>
-              {capabilities.localEngineConnected
-                ? t('web.capability.engineConnected')
-                : isEngineConnecting
-                  ? t('web.capability.engineConnecting')
-                  : t('web.capability.engineDisconnected')}
-            </span>
-          </div>
-
-          {!capabilities.localEngineConnected && (
-            <TacticalButton
-              variant="amber"
-              size="xs"
-              leftIcon={<Zap className="w-3.5 h-3.5" />}
-              onClick={() => {
-                triggerLocalEngineWakeup(commands.wakeupLocalEngine);
-                pushToast('info', `${t('web.capability.wakeupEngine')} (simmaster://)`);
-              }}
-            >
-              {t('web.capability.wakeupEngine')} (simmaster://)
-            </TacticalButton>
-          )}
-
-          {/* Render backend badge */}
-          <span className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-[11px] font-mono text-sky-300">
-            {renderStats.backendBadge}
-          </span>
-
-          {/* Language toggle */}
-          <TacticalButton
-            variant="secondary"
-            size="xs"
-            leftIcon={<Globe className="w-3.5 h-3.5" />}
-            onClick={handleToggleLanguage}
-          >
-            {language === 'zh-CN' ? '中文 / EN' : 'EN / 中文'}
-          </TacticalButton>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-6 py-10 flex flex-col justify-center gap-8">
-        {/* Hero Wordmark */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+      {/* Main Content Grid (Hero Rail Left + Live Arena Switcher Bottom-Right) */}
+      <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between">
+        {/* LEFT FLOATING HERO NAVIGATION RAIL */}
+        <aside className="pointer-events-auto w-full max-w-[448px] flex flex-col justify-between pl-8 sm:pl-[52px] pr-6 pt-8 sm:pt-[42px] pb-5">
+          {/* Top Brand Identity + Slogan */}
           <div className="space-y-3">
-            <div className="flex items-center gap-4">
-              <img
-                src="./assets/images/brand/emblem.png"
-                alt="SimMaster Emblem"
-                className="w-16 h-16 md:w-20 md:h-20 object-contain drop-shadow-[0_0_24px_rgba(56,189,248,0.3)]"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+            <div className="flex items-stretch gap-3.5">
+              {/* Crisp luminous crimson-to-gold vertical brand bar */}
+              <div
+                aria-hidden="true"
+                className="w-[4px] rounded-[1px] shrink-0 my-0.5"
+                style={{
+                  background: 'linear-gradient(180deg, #FF3B48 0%, #E63946 58%, #F4A261 100%)',
+                  boxShadow: '0 0 14px rgba(230, 57, 70, 0.42)',
                 }}
               />
-              <div>
-                <img
-                  src="./assets/images/brand/wordmark.png"
-                  alt="SimMaster"
-                  className="h-9 md:h-12 object-contain"
-                  onError={(e) => {
-                    const img = e.currentTarget as HTMLImageElement;
-                    img.style.display = 'none';
-                    const fallback = img.nextElementSibling as HTMLElement | null;
-                    if (fallback) fallback.style.display = 'block';
+              <div className="min-w-0">
+                <span
+                  className="inline-block text-[17px] sm:text-[18px] font-black italic uppercase tracking-[0.16em] leading-none bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent pr-1"
+                  style={{
+                    filter: 'drop-shadow(0 1px 6px rgba(180, 215, 245, 0.18))',
                   }}
-                />
-                <h1 className="hidden text-4xl md:text-5xl font-black tracking-[0.14em] text-white">
-                  SIMMASTER <span className="text-sky-400">2027</span>
+                >
+                  ROBOMASTER
+                </span>
+                <h1 className="text-[48px] sm:text-[54px] font-black leading-[1.02] tracking-[0.03em] text-[#F5F9FD] mt-0.5">
+                  SimMaster
                 </h1>
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="px-2 py-0.5 text-[10px] font-mono uppercase tracking-widest rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
-                    v0.13.0
-                  </span>
-                  <span className="text-sm text-slate-400">
-                    {t('mainMenu.StillBuildingYourRobotRun7')}
-                  </span>
-                </div>
               </div>
             </div>
+
+            <p className="text-[14px] font-medium tracking-[0.02em] text-[#B4C9E0]/92 pl-0.5">
+              {t('mainMenu.StillBuildingYourRobotRun7')}
+            </p>
           </div>
 
-          {identity && (
-            <button
-              type="button"
-              onClick={() => openOverlay('identityModal')}
-              className="flex items-center gap-3 px-4 py-2 rounded-lg bg-slate-900/75 border border-slate-700/60 hover:border-sky-400/50 transition-colors cursor-pointer text-left"
-            >
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-              <div>
-                <div className="text-xs font-semibold text-slate-100">{identity.displayName}</div>
-                <div className="text-[11px] font-mono text-slate-400">{identity.publicPlayerId}</div>
-              </div>
-            </button>
-          )}
-        </div>
+          {/* Center Stacked Borderless Navigation */}
+          <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2">
+            <MainMenuNavItem
+              title={isEn ? 'Create Room' : '创建房间'}
+              subtitle={isEn ? 'Select arena · Solo or multiplayer' : '选择赛场 · 单机或联机'}
+              onClick={() => setScreen('solo-setup')}
+            />
 
-        {/* Primary Action Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Solo Arena */}
-          <ChamferPanel
-            accent="sky"
-            cutSize={14}
-            className="group transition-transform duration-150 hover:-translate-y-0.5"
-            bodyClassName="p-6 flex flex-col justify-between gap-5"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-sky-300 text-xs font-mono uppercase tracking-widest">
-                  <Play className="w-3.5 h-3.5" />
-                  <span>01 · SOLO</span>
-                </div>
-                <h2 className="text-2xl font-bold tracking-wide text-white">{t('web.menu.solo')}</h2>
-                <p className="text-sm text-slate-400">{t('web.menu.soloDesc')}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-sky-500/12 border border-sky-400/25 text-sky-300">
-                <Gamepad2 className="w-7 h-7" />
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-mono text-slate-500">
-                RMUC / RMUL / LAB · Z-UP
-              </span>
-              <TacticalButton
-                variant="primary"
-                size="md"
-                leftIcon={<Play className="w-4 h-4 fill-current" />}
-                onClick={() => setScreen('solo-setup')}
-              >
-                {t('web.menu.solo')}
-              </TacticalButton>
-            </div>
-          </ChamferPanel>
+            <MainMenuNavItem
+              title={isEn ? 'Join Match' : '加入比赛'}
+              subtitle={isEn ? 'Room code · LAN · Public' : '房间号直连 · 局域网 · 公网'}
+              badge={
+                rooms.length > 0 ? (
+                  <span className="px-1.5 py-0.5 text-[10.5px] sm-mono bg-[#00B4D8]/16 border border-[#00B4D8]/45 text-[#8CE7FB]">
+                    {rooms.length}
+                  </span>
+                ) : undefined
+              }
+              onClick={requestMultiplayerEntry}
+            />
 
-          {/* Single Unified Multiplayer Button */}
-          <ChamferPanel
-            accent="red"
-            cutSize={14}
-            className="group transition-transform duration-150 hover:-translate-y-0.5"
-            bodyClassName="p-6 flex flex-col justify-between gap-5"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-red-300 text-xs font-mono uppercase tracking-widest">
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>02 · WEBRTC + MDNS</span>
-                </div>
-                <h2 className="text-2xl font-bold tracking-wide text-white">
-                  {t('web.menu.multiplayer')}
-                </h2>
-                <p className="text-sm text-slate-400">{t('web.menu.multiplayerDesc')}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-red-500/12 border border-red-400/25 text-red-300">
-                <Users className="w-7 h-7" />
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-mono text-slate-400">
-                {t('web.menu.roomsBadge', rooms.length)}
-              </span>
-              <TacticalButton
-                variant="danger"
-                size="md"
-                leftIcon={<Users className="w-4 h-4" />}
-                onClick={requestMultiplayerEntry}
-              >
-                {t('web.menu.multiplayer')}
-              </TacticalButton>
-            </div>
-          </ChamferPanel>
-        </div>
+            <div
+              aria-hidden="true"
+              className="h-px my-2 mr-14"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(64, 96, 132, 0.65) 0%, rgba(40, 61, 88, 0.35) 60%, rgba(40, 61, 88, 0) 100%)',
+              }}
+            />
 
-        {/* Secondary Row: Settings, Diagnostics, Tools & Robot ZIP Dropzone */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <ChamferPanel accent="slate" cutSize={10} bodyClassName="p-4 flex flex-col justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-slate-200 font-semibold text-sm">
-                <Settings className="w-4 h-4 text-sky-400" />
-                {t('web.menu.settings')}
-              </div>
-              <p className="text-xs text-slate-400">{t('web.menu.settingsDesc')}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <TacticalButton
-                variant="secondary"
-                size="sm"
-                onClick={() => {
+            <MainMenuNavItem
+              title={t('mainMenu.Settings')}
+              subtitle={isEn ? 'Graphics · Controls · Audio' : '画质与光追 · 操控 · 音频'}
+              onClick={() => {
+                if (onOpenSettings) {
+                  onOpenSettings();
+                } else {
                   setSettingsTab('graphics');
                   openOverlay('settings');
-                }}
-              >
-                {t('web.menu.settings')}
-              </TacticalButton>
-              <TacticalButton
-                variant="ghost"
-                size="sm"
-                onClick={() => openOverlay('vt13')}
-              >
-                {t('web.menu.vt13')}
-              </TacticalButton>
-            </div>
-          </ChamferPanel>
+                }
+              }}
+            />
 
-          <ChamferPanel accent="slate" cutSize={10} bodyClassName="p-4 flex flex-col justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-slate-200 font-semibold text-sm">
-                <HardDrive className="w-4 h-4 text-emerald-400" />
-                {t('web.menu.diagnostics')}
-              </div>
-              <p className="text-xs text-slate-400">{t('web.menu.diagnosticsDesc')}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <TacticalButton variant="secondary" size="sm" onClick={openDiagnostics}>
-                {t('web.menu.diagnostics')}
-              </TacticalButton>
-              <TacticalButton
-                variant="ghost"
-                size="sm"
-                leftIcon={<Activity className="w-3.5 h-3.5" />}
-                onClick={() => openOverlay('oscilloscope')}
-              >
-                {t('web.menu.oscilloscope')}
-              </TacticalButton>
-            </div>
-          </ChamferPanel>
-
-          {/* Drag-and-Drop .zip Custom Robot Package Dropzone */}
-          <ChamferPanel
-            accent={isDraggingZip ? 'sky' : 'slate'}
-            cutSize={10}
-            className="border-dashed"
-            bodyClassName="p-4 flex flex-col justify-between gap-3 h-full"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-slate-200 font-semibold text-sm">
-                <Upload className="w-4 h-4 text-amber-400" />
-                {t('web.menu.dropzoneTitle')}
-              </div>
-              <p className="text-xs text-slate-400">{t('web.menu.dropzoneDesc')}</p>
-            </div>
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  void handleImportFile(file);
-                  e.target.value = '';
-                }}
+            {/* Last-position Red-Hover Clear All Caches (hard-protects private key & UID) */}
+            {!confirmClearCache ? (
+              <MainMenuNavItem
+                dangerHover
+                title={isEn ? 'Clear Cache' : '清空缓存'}
+                subtitle={
+                  isEn
+                    ? 'Reset cached assets & reload · Keeps private key'
+                    : '重置离线资产与网页缓存并刷新 · 自动保留身份私钥'
+                }
+                onClick={() => setConfirmClearCache(true)}
               />
-              <TacticalButton
-                variant="secondary"
-                size="sm"
-                leftIcon={<FileArchive className="w-3.5 h-3.5" />}
-                onClick={() => fileInputRef.current?.click()}
+            ) : (
+              <div
+                className="pl-3.5 pr-3 py-2.5 rounded-[3px] bg-[#1E0D14]/88 border border-[#E63946]/65 space-y-2"
+                data-main-menu-clear-cache-confirm
               >
-                {t('web.menu.dropzoneBrowse')}
-              </TacticalButton>
+                <div className="text-[11.5px] leading-snug text-[#FFD4D8]">
+                  {isEn
+                    ? 'Clear all cached assets & temporary data and reload? Your identity private key & UID are protected.'
+                    : '确认清空全部离线资产与网页缓存并刷新？您的本机身份私钥与 UID 将自动保留。'}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingCache}
+                    onClick={() => void handleConfirmClearAllCaches()}
+                    className="px-3 py-1 rounded-[2px] bg-[#E63946] hover:bg-[#F04956] text-[11px] font-bold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {clearingCache
+                      ? isEn
+                        ? 'Clearing…'
+                        : '清理中…'
+                      : isEn
+                        ? 'Confirm Clear & Reload'
+                        : '确认清空并刷新'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingCache}
+                    onClick={() => setConfirmClearCache(false)}
+                    className="px-2.5 py-1 rounded-[2px] bg-[#152235] hover:bg-[#1E304A] border border-[#324B6B] text-[11px] text-[#C4D6E8] cursor-pointer"
+                  >
+                    {isEn ? 'Cancel' : '取消'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Restrained dark local engine status strip */}
+            <div className="pt-4 pl-0.5">
+              {capabilities.localEngineConnected ? (
+                <div
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[3px] bg-[#0B1320]/70 border border-[#243B52]/80 text-[11.5px] text-[#BDD3E8]"
+                  style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2ECC71] shadow-[0_0_6px_rgba(46,204,113,0.75)]" />
+                  <span>{isEn ? 'Local Engine' : '本地引擎'}</span>
+                  <span className="text-[10.5px] text-[#7FE8AE]">
+                    {isEn ? 'Connected' : '已连接'}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerLocalEngineWakeup(commands.wakeupLocalEngine);
+                    pushToast('info', isEn ? 'Launching local engine…' : '正在唤醒本地引擎…');
+                  }}
+                  className="group inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[3px] bg-[#0A111D]/62 hover:bg-[#111E31]/82 border border-[#23364D]/80 hover:border-[#3A6084] text-[11.5px] text-[#8DA6C2] hover:text-[#E2EFFA] transition-all cursor-pointer"
+                  style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isEngineConnecting
+                        ? 'bg-[#00D4FF] animate-pulse shadow-[0_0_6px_rgba(0,212,255,0.8)]'
+                        : 'bg-[#59728E] group-hover:bg-[#00D4FF] transition-colors'
+                    }`}
+                  />
+                  <span>
+                    {isEngineConnecting
+                      ? isEn
+                        ? 'Connecting local engine…'
+                        : '本地引擎连接中…'
+                      : isEn
+                        ? 'Local Engine Offline'
+                        : '本地引擎未连接'}
+                  </span>
+                  {!isEngineConnecting && (
+                    <span className="text-[11px] text-[#6ECAE4]/80 group-hover:text-[#7CE6FC] transition-colors">
+                      {isEn ? 'Launch ↗' : '唤醒 ↗'}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
+          </nav>
+
+          {/* Bottom-Left Software Version Stamp (Single canonical instance) */}
+          <div className="flex items-center gap-2.5 text-[12px] pl-0.5" data-app-version>
+            <span className="text-[#8098B4]">{isEn ? 'Version' : '软件版本'}</span>
+            <span className="sm-mono font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
+          </div>
+        </aside>
+
+        {/* BOTTOM-RIGHT: Live 3D Background Arena Switcher */}
+        <div className="pointer-events-auto self-end pr-[22px] pb-[18px] hidden sm:block">
+          <ChamferPanel
+            accent="cyan"
+            cutSize={8}
+            surfaceColor="rgba(10, 17, 29, 0.80)"
+            borderColor="#324B6B"
+            bodyClassName="p-1.5"
+          >
+            <SegmentedControl<ArenaId>
+              value={arenaId}
+              size="sm"
+              className="w-[364px]"
+              fullWidth
+              options={[
+                { value: 'rmuc2027_7v7', label: '7V7' },
+                { value: 'rmul2027_3v3', label: '3V3' },
+                { value: 'rmul2027_1v1', label: '1V1' },
+                { value: 'lab_flat', label: isEn ? 'Flat' : '平地' },
+              ]}
+              onChange={(nextArena) => setArenaId(nextArena)}
+            />
           </ChamferPanel>
         </div>
-      </main>
+      </div>
+
+      {/* Persistent Bottom Tactical Keycap Bar */}
+      <ControlHintStrip context="menu" />
     </div>
   );
 }

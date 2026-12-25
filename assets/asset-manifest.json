@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-25T17:32:49.677Z",
-  "maxSingleFileBytes": 15017680,
-  "totalBytes": 69837084,
+  "generatedAtIso": "2026-12-25T19:26:00.954Z",
+  "maxSingleFileBytes": 15018504,
+  "totalBytes": 70405174,
   "bundles": {
     "core": {
       "id": "core",
@@ -66,7 +66,7 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 28121100,
+      "totalBytes": 28501262,
       "fileCount": 16,
       "dependencies": [
         "core",
@@ -90,7 +90,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 12934474,
+      "totalBytes": 13047886,
       "fileCount": 14,
       "dependencies": [
         "core"
@@ -101,7 +101,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8953352,
+      "totalBytes": 9027868,
       "fileCount": 12,
       "dependencies": [
         "core"
@@ -167,8 +167,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/field.glb",
-      "sizeBytes": 15017680,
-      "sha256": "d1cb5b4a10ede33e4895e5a96fbc9739b30d5f4b31c65bcf73a4a0e0591c54b5",
+      "sizeBytes": 15018504,
+      "sha256": "82a01962968dfaaef38ce81a06325022f1a6312e928fa854b617482d4c2fd076",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
@@ -184,13 +184,13 @@
       "compression": "none"
     },
     {
-      "path": "arenas/rmuc2027_7v7/floor-print.webp",
-      "sizeBytes": 72930,
-      "sha256": "dc80e534fe0845cb8d592e8c2dbe2779d579ee19349e21384996c5f927143b30",
-      "contentType": "image/webp",
+      "path": "arenas/rmuc2027_7v7/floor-print.png",
+      "sizeBytes": 438464,
+      "sha256": "67a860f2b7103c53d82320ea37b4c96898a1e3e8640b2b7b7353120b7ad44381",
+      "contentType": "image/png",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
-      "compression": "webp"
+      "compression": "none"
     },
     {
       "path": "arenas/rmuc2027_7v7/minimap.png",
@@ -230,8 +230,8 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/base.glb",
-      "sizeBytes": 2976032,
-      "sha256": "bb46c8a4116651d654c764228bd174a8de38eff73d0a73ea95fabf248dc55009",
+      "sizeBytes": 2979840,
+      "sha256": "fd77d8142fc3bfca329ffeb6b6a9f5bb84727ba7ba14004f4b98cbe05e00489f",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -239,35 +239,35 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/props/core.glb",
-      "sizeBytes": 1642576,
-      "sha256": "fdec8e2aaede636941ca8957759ead25133eadd26fa0723c42df5bc8ff235b6f",
+      "sizeBytes": 1646572,
+      "sha256": "4061c092bfc09831eacc7c1659b5be54cb7c2c473afaa4e798393a7a3dcbc045",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
-      "compression": "meshopt"
+      "compression": "meshopt+webp"
     },
     {
       "path": "arenas/rmuc2027_7v7/props/energy.glb",
-      "sizeBytes": 2363184,
-      "sha256": "32bc8bae96e2dc01238562d49fcbc193886dcdbf0cb9a1f7c36b0695c5390f40",
+      "sizeBytes": 2366220,
+      "sha256": "a4005187a6c04f54c75052b9dd38338a1d4c842050f4de650ee21c234b6d9db9",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
-      "compression": "meshopt"
+      "compression": "meshopt+webp"
     },
     {
       "path": "arenas/rmuc2027_7v7/props/outpost.glb",
-      "sizeBytes": 1398392,
-      "sha256": "9365748cb916a075794e95c236fa4f956534ecc4788619b2e5b737795f5277b1",
+      "sizeBytes": 1399908,
+      "sha256": "fb8fb3991714d102ae4709712d36999e8758b3e8d59cc1d1f49c8dfeeae4b55b",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
-      "compression": "meshopt"
+      "compression": "meshopt+webp"
     },
     {
       "path": "arenas/rmuc2027_7v7/props/station.glb",
-      "sizeBytes": 3458104,
-      "sha256": "4b80709f745c8c320295337b3adabbea849f0fb84f7293d9fb087cb7b82bc491",
+      "sizeBytes": 3459552,
+      "sha256": "bd6082f6bbd7f0e9b3aeb29e1c60990c78e0b2f0731fd5466834b12fd97da554",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 2,
@@ -833,8 +833,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8629688,
-      "sha256": "f4497ff0fa2744285dd8e076ae6a2e84401dc5fe9829e76edd4274d8cd06a412",
+      "sizeBytes": 8704204,
+      "sha256": "2eb0ef15ca88455d2d0d0fec45fc56d9caae21fb94f4d205a3404beed361275f",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -950,8 +950,8 @@
     },
     {
       "path": "robots/wheel_leg/model/robot.glb",
-      "sizeBytes": 12455560,
-      "sha256": "e633bca2fbe39f5a60d123bb7502b67eaac50ed363de1150847d33d4c7c38a9f",
+      "sizeBytes": 12568972,
+      "sha256": "7a86385e9323d1dbb8e94786377d4e24fa6786eb816673c3bc9d108a9c7638f3",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_wheel_leg",
       "stage": 1,

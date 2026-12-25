@@ -1,9 +1,10 @@
 import {
   DEFAULT_LOBBY_RULES,
-  DEFAULT_WEB_CAPABILITIES,
   type ArenaId,
   type DataChannelIndex,
   type EngineCapabilities,
+  type HostMigrationEvent,
+  type HostMigrationSnapshot,
   type IdentityChallenge,
   type LobbyRules,
   type PeerConnectionPath,
@@ -26,6 +27,7 @@ import {
 } from '@/identity/IdentityService';
 import {
   APP_VERSION,
+  FieldOperation,
   HelloRejectCode,
   decodeEnvelope,
   encodeEnvelope,
@@ -34,8 +36,26 @@ import {
   validateHelloReq,
   validateHelloResp,
   type DecodedNetEnvelope,
+  type MatchTickMsg,
   type NetEnvelopePayload,
+  type PropPoseStateMsg,
+  type RobotParametersStateMsg,
+  type RoomMetaMsg,
+  type WorldFrameMsg,
 } from './ProtoCodec';
+import {
+  RemoteRobotSyncAdapter,
+  type LocalRobotPoseInput,
+  type NormalizedRemoteRobotPose,
+  type RemoteSyncSource,
+} from './RemoteRobotSyncAdapter';
+import {
+  HostMigrationController,
+  tryDecodeMigrationFrame,
+  type AuthoritativeRoomCheckpoint,
+  type ControlRemainderSnapshot,
+  type HostMigrationControllerOptions,
+} from './HostMigrationController';
 import {
   TurnCredentialResolver,
   turnCredentialResolver as defaultTurnResolver,
@@ -58,8 +78,27 @@ import {
   localEngineClient as defaultLocalEngineClient,
 } from './LocalEngineClient';
 import { LanWsClient, probeLanServer } from './LanWsClient';
+import {
+  PEER_CONNECTION_PATH_LABELS,
+  diagnoseMemberConnectionPath,
+  formatMemberPathBadge,
+  getPeerConnectionPathLabel,
+  type MemberPathBadgeSummary,
+} from './WebRtcPathDiagnosis';
+
+export {
+  PEER_CONNECTION_PATH_LABELS,
+  diagnoseMemberConnectionPath,
+  formatMemberPathBadge,
+  getPeerConnectionPathLabel,
+  type MemberPathBadgeSummary,
+};
 
 export const ROOM_SHARE_CODE_PREFIX = 'SMROOM-';
+
+const AUTH_CHALLENGE_TTL_MS = 30_000;
+const MAX_PENDING_AUTH_CHALLENGES = 64;
+const MAX_MATCH_TICK_ROBOTS = 64;
 
 /** 4-byte ASCII prefix (`SMA1`) for Ch3 cryptographic identity handshake packets. */
 const AUTH_FRAME_MAGIC = new Uint8Array([0x53, 0x4d, 0x41, 0x31]);
@@ -105,6 +144,10 @@ export interface MultiplayerSnapshot {
   activeIceConfig: ResolvedIceConfig | null;
   localConnectionPath: PeerConnectionPath;
   lastError: string | null;
+  /** WebRTC full-mesh host migration & original-host return authority state */
+  hostMigration: HostMigrationSnapshot;
+  /** Latest synchronized host robot physical parameters (proto `RobotParametersState`) */
+  robotParameters: RobotParametersStateMsg | null;
 }
 
 export interface HostRoomOptions {
@@ -115,6 +158,7 @@ export interface HostRoomOptions {
   maxMembers?: number;
   password?: string;
   rules?: Partial<LobbyRules>;
+  robotParameters?: RobotParametersStateMsg;
   broadcastInLobby?: boolean;
   roomCode?: string;
   customRelays?: CustomRelayHints;
@@ -133,6 +177,20 @@ export interface UnifiedMultiplayerOptions {
   localEngineClient?: LocalEngineClient;
   /** Optional custom Trystero signaling strategy loader (primarily for headless testing). */
   webrtcStrategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
+  /** Optional tuning for WebRTC full-mesh host migration controller & timers. */
+  hostMigrationConfig?: Partial<
+    Pick<
+      HostMigrationControllerOptions,
+      | 'gossipIntervalMs'
+      | 'heartbeatIntervalMs'
+      | 'hostTimeoutMs'
+      | 'checkpointIntervalMs'
+      | 'ownerChallengeTtlMs'
+      | 'electionClaimGraceMs'
+      | 'enableTimers'
+      | 'nowFn'
+    >
+  >;
 }
 
 // ============================================================================
@@ -273,7 +331,8 @@ export interface MergeDirectoryOptions {
 
 /**
  * Merges WebRTC public rooms, local engine mDNS offline rooms, and LAN WS rooms
- * into a single unified lobby directory, strictly deduplicated by `roomId`.
+ * into a single unified lobby directory, deduplicated by `roomId` as well as matching
+ * valid 6-digit `roomCode` across distinct discovery sources (`mdns-offline` + `webrtc-public`).
  */
 export function mergeRoomDirectories(
   entries: readonly RoomDirectoryEntry[],
@@ -283,19 +342,40 @@ export function mergeRoomDirectories(
   const staleMs = options.staleMs ?? 20_000;
   const preferOfflineLan = options.preferOfflineLan ?? true;
 
-  const byRoomId = new Map<string, RoomDirectoryEntry>();
+  const byKey = new Map<string, RoomDirectoryEntry>();
+  const keyByRoomCode = new Map<string, string>();
+
+  const isMergeableRoomCode = (code: string | undefined): code is string =>
+    typeof code === 'string' && /^[1-9]\d{5}$/.test(code);
+
+  const isSyntheticLanId = (id: string): boolean =>
+    id.startsWith('lan-') || id.startsWith('mdns-') || id.startsWith('mdns_');
 
   for (const entry of entries) {
     if (!entry || typeof entry.roomId !== 'string' || entry.roomId.length === 0) {
+      continue;
+    }
+    if (typeof entry.lastSeenMs !== 'number' || !Number.isFinite(entry.lastSeenMs)) {
       continue;
     }
     if (staleMs > 0 && nowMs - entry.lastSeenMs > staleMs) {
       continue;
     }
 
-    const existing = byRoomId.get(entry.roomId);
+    let mergeKey = entry.roomId;
+    if (!byKey.has(mergeKey) && isMergeableRoomCode(entry.roomCode)) {
+      const mappedKey = keyByRoomCode.get(entry.roomCode);
+      if (mappedKey && byKey.has(mappedKey)) {
+        mergeKey = mappedKey;
+      }
+    }
+
+    const existing = byKey.get(mergeKey);
     if (!existing) {
-      byRoomId.set(entry.roomId, { ...entry });
+      byKey.set(mergeKey, { ...entry });
+      if (isMergeableRoomCode(entry.roomCode)) {
+        keyByRoomCode.set(entry.roomCode, mergeKey);
+      }
       continue;
     }
 
@@ -320,22 +400,41 @@ export function mergeRoomDirectories(
     );
     const bestRtt = validRtts.length > 0 ? Math.min(...validRtts) : undefined;
 
-    byRoomId.set(entry.roomId, {
+    const canonicalRoomId =
+      existing.roomId === entry.roomId
+        ? existing.roomId
+        : !isSyntheticLanId(fresher.roomId)
+          ? fresher.roomId
+          : !isSyntheticLanId(older.roomId)
+            ? older.roomId
+            : fresher.roomId;
+
+    byKey.set(mergeKey, {
       ...older,
       ...fresher,
+      roomId: canonicalRoomId,
       source: preferredSource,
       lanAddress: fresher.lanAddress ?? older.lanAddress,
       lanPort: fresher.lanPort ?? older.lanPort,
       rttMs: bestRtt,
       lastSeenMs: Math.max(existing.lastSeenMs, entry.lastSeenMs),
     });
+    if (isMergeableRoomCode(fresher.roomCode)) {
+      keyByRoomCode.set(fresher.roomCode, mergeKey);
+    }
   }
 
-  return Array.from(byRoomId.values()).sort((a, b) => {
+  return Array.from(byKey.values()).sort((a, b) => {
     const srcDiff = SOURCE_PRIORITY[a.source] - SOURCE_PRIORITY[b.source];
     if (srcDiff !== 0) return srcDiff;
-    const rttA = typeof a.rttMs === 'number' && a.rttMs >= 0 ? a.rttMs : Number.MAX_SAFE_INTEGER;
-    const rttB = typeof b.rttMs === 'number' && b.rttMs >= 0 ? b.rttMs : Number.MAX_SAFE_INTEGER;
+    const rttA =
+      typeof a.rttMs === 'number' && Number.isFinite(a.rttMs) && a.rttMs >= 0
+        ? a.rttMs
+        : Number.MAX_SAFE_INTEGER;
+    const rttB =
+      typeof b.rttMs === 'number' && Number.isFinite(b.rttMs) && b.rttMs >= 0
+        ? b.rttMs
+        : Number.MAX_SAFE_INTEGER;
     if (rttA !== rttB) return rttA - rttB;
     if (b.lastSeenMs !== a.lastSeenMs) return b.lastSeenMs - a.lastSeenMs;
     return a.roomName.localeCompare(b.roomName);
@@ -414,16 +513,85 @@ function tryDecodeAuthFrame(bytes: Uint8Array): AuthFrameMessage | null {
   }
 }
 
+function isOptionalFiniteNumber(v: unknown): boolean {
+  return v === undefined || (typeof v === 'number' && Number.isFinite(v));
+}
+
+function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchTickMsg {
+  if (!tick || typeof tick !== 'object') return false;
+  if (
+    tick.sequence !== undefined &&
+    (!Number.isSafeInteger(tick.sequence) || tick.sequence < 0)
+  ) {
+    return false;
+  }
+  if (
+    tick.resetSequence !== undefined &&
+    (!Number.isSafeInteger(tick.resetSequence) || tick.resetSequence < 0)
+  ) {
+    return false;
+  }
+  if (
+    !isOptionalFiniteNumber(tick.phaseRemainingSeconds) ||
+    !isOptionalFiniteNumber(tick.elapsed) ||
+    !isOptionalFiniteNumber(tick.redGold) ||
+    !isOptionalFiniteNumber(tick.blueGold) ||
+    !isOptionalFiniteNumber(tick.redBaseHp) ||
+    !isOptionalFiniteNumber(tick.blueBaseHp) ||
+    !isOptionalFiniteNumber(tick.redOutpostHp) ||
+    !isOptionalFiniteNumber(tick.blueOutpostHp) ||
+    !isOptionalFiniteNumber(tick.red?.controlRemainder) ||
+    !isOptionalFiniteNumber(tick.blue?.controlRemainder)
+  ) {
+    return false;
+  }
+  if (tick.robots) {
+    if (tick.robots.length > MAX_MATCH_TICK_ROBOTS) return false;
+    for (const r of tick.robots) {
+      if (
+        !r ||
+        !isOptionalFiniteNumber(r.hp) ||
+        !isOptionalFiniteNumber(r.maxHp) ||
+        !isOptionalFiniteNumber(r.currentHeat) ||
+        !isOptionalFiniteNumber(r.chassisPowerWatts)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function sanitizeRobotParameters(
+  params: RobotParametersStateMsg | undefined
+): RobotParametersStateMsg | null {
+  if (!params || typeof params !== 'object') return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) continue;
+      out[k] = v;
+    } else if (typeof v === 'boolean') {
+      out[k] = v;
+    }
+  }
+  return out as RobotParametersStateMsg;
+}
+
 // ============================================================================
 // Unified Multiplayer Manager
 // ============================================================================
 
 export class UnifiedMultiplayerManager {
+  readonly remoteSync = new RemoteRobotSyncAdapter();
+
   private readonly identity: IdentityService;
   private readonly relays: RelayPool;
   private readonly turn: TurnCredentialResolver;
   private readonly engine: LocalEngineClient;
   private readonly webrtcStrategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
+  private readonly hostMigration: HostMigrationController;
 
   private webrtcTransport: WebRtcRoomTransport | null = null;
   private lobbyDirectory: WebRtcLobbyDirectory | null = null;
@@ -434,12 +602,32 @@ export class UnifiedMultiplayerManager {
   private lanWsRooms: RoomDirectoryEntry[] = [];
 
   private pendingChallenges = new Map<string, IdentityChallenge>();
+  private rejectedPeers = new Set<string>();
+  private latestMatchTick: MatchTickMsg | null = null;
+  private lastMatchTickSequence = -1;
+  private lastMatchResetSequence = -1;
+  private latestControlRemainder: ControlRemainderSnapshot = { red: 0, blue: 0 };
+  private latestRoomMeta: RoomMetaMsg | null = null;
+  private latestRobotParameters: RobotParametersStateMsg | null = null;
+  private latestPropStates: PropPoseStateMsg[] = [];
+  private roomMetaRevision = 0;
+
   private snapshot: MultiplayerSnapshot;
 
   private readonly stateListeners = new Set<(snap: MultiplayerSnapshot) => void>();
   private readonly envelopeListeners = new Set<
     (peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void
   >();
+  private readonly worldFrameListeners = new Set<
+    (
+      frame: WorldFrameMsg,
+      robots: NormalizedRemoteRobotPose[],
+      source: RemoteSyncSource,
+      peerId: string
+    ) => void
+  >();
+  private readonly matchTickListeners = new Set<(tick: MatchTickMsg, peerId: string) => void>();
+  private readonly migrationEventListeners = new Set<(event: HostMigrationEvent) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
   constructor(options: UnifiedMultiplayerOptions = {}) {
@@ -449,8 +637,58 @@ export class UnifiedMultiplayerManager {
     this.engine = options.localEngineClient ?? defaultLocalEngineClient;
     this.webrtcStrategyLoader = options.webrtcStrategyLoader;
 
-    const caps = this.engine.getCapabilities();
+    this.hostMigration = new HostMigrationController({
+      identityService: this.identity,
+      ...options.hostMigrationConfig,
+      callbacks: {
+        sendControlFrame: (channel, bytes, targetPeerId) => {
+          this.webrtcTransport?.send(channel, bytes, targetPeerId);
+        },
+        getLocalIdentity: () => this.identity.getIdentity(),
+        getDirectReachablePeers: () => this.webrtcTransport?.getConnectedPeerRtts() ?? {},
+        getLocalHasEngine: () => this.engine.getCapabilities().localEngineConnected,
+        captureCheckpointState: () => ({
+          matchTick: this.latestMatchTick,
+          controlRemainder: { ...this.latestControlRemainder },
+          roomMeta: this.latestRoomMeta ?? this.buildCurrentRoomMeta(),
+          lobbyRules: { ...this.snapshot.rules },
+          robotParameters: this.latestRobotParameters ? { ...this.latestRobotParameters } : null,
+          propState: this.latestPropStates.map((p) => ({ ...p })),
+          robotStates: this.remoteSync.exportSnapshotEntries(),
+          members: this.snapshot.members.map((m) => ({ ...m })),
+        }),
+        applyCheckpointState: (checkpoint) => {
+          this.applyAuthoritativeCheckpoint(checkpoint);
+        },
+        onAuthorityChanged: (migrationSnap, isLocalActingHost) => {
+          this.updateSnapshot({
+            isHost: isLocalActingHost,
+            localConnectionPath: isLocalActingHost
+              ? 'local-host'
+              : this.snapshot.localConnectionPath,
+            hostMigration: migrationSnap,
+          });
+        },
+        onMigrationEvent: (event) => {
+          this.updateSnapshot({ hostMigration: this.hostMigration.getSnapshot() });
+          for (const listener of this.migrationEventListeners) {
+            try {
+              listener(event);
+            } catch {
+              // Isolate subscriber errors.
+            }
+          }
+        },
+        onRequestIceRestart: (unreachablePeerIds) => {
+          this.webrtcTransport?.requestIceRestart(unreachablePeerIds);
+        },
+      },
+    });
+
+    const engineSnap = this.engine.getSnapshot();
+    const caps = engineSnap.capabilities;
     const rules: LobbyRules = { ...DEFAULT_LOBBY_RULES };
+    this.mdnsRooms = [...engineSnap.lanRooms];
 
     this.snapshot = {
       status: 'idle',
@@ -466,10 +704,14 @@ export class UnifiedMultiplayerManager {
       rules,
       seatEligibility: evaluateSeatEligibility(rules, caps),
       members: [],
-      directory: [],
+      directory: mergeRoomDirectories(this.mdnsRooms, {
+        preferOfflineLan: caps.canOfflineLanMdns,
+      }),
       activeIceConfig: null,
       localConnectionPath: 'connecting',
       lastError: null,
+      hostMigration: this.hostMigration.getSnapshot(),
+      robotParameters: null,
     };
 
     // Reactively re-merge mDNS rooms and re-evaluate rule gate whenever LocalEngineClient updates.
@@ -503,7 +745,33 @@ export class UnifiedMultiplayerManager {
       seatEligibility: { ...this.snapshot.seatEligibility },
       members: this.snapshot.members.map((m) => ({ ...m })),
       directory: this.snapshot.directory.map((d) => ({ ...d })),
+      hostMigration: {
+        ...this.snapshot.hostMigration,
+        unreachablePeerIds: [...this.snapshot.hostMigration.unreachablePeerIds],
+      },
+      robotParameters: this.snapshot.robotParameters
+        ? { ...this.snapshot.robotParameters }
+        : null,
     };
+  }
+
+  getRemoteRobotSyncAdapter(): RemoteRobotSyncAdapter {
+    return this.remoteSync;
+  }
+
+  getHostMigrationController(): HostMigrationController {
+    return this.hostMigration;
+  }
+
+  getHostMigrationSnapshot(): HostMigrationSnapshot {
+    return this.hostMigration.getSnapshot();
+  }
+
+  /**
+   * Returns structured connection path labels + RTT ms badges for every member in the current room.
+   */
+  getMemberPathBadges(): MemberPathBadgeSummary[] {
+    return this.snapshot.members.map((m) => diagnoseMemberConnectionPath(m));
   }
 
   subscribe(listener: (snap: MultiplayerSnapshot) => void): () => void {
@@ -519,6 +787,34 @@ export class UnifiedMultiplayerManager {
     this.envelopeListeners.add(listener);
     return () => {
       this.envelopeListeners.delete(listener);
+    };
+  }
+
+  onWorldFrame(
+    listener: (
+      frame: WorldFrameMsg,
+      robots: NormalizedRemoteRobotPose[],
+      source: RemoteSyncSource,
+      peerId: string
+    ) => void
+  ): () => void {
+    this.worldFrameListeners.add(listener);
+    return () => {
+      this.worldFrameListeners.delete(listener);
+    };
+  }
+
+  onMatchTick(listener: (tick: MatchTickMsg, peerId: string) => void): () => void {
+    this.matchTickListeners.add(listener);
+    return () => {
+      this.matchTickListeners.delete(listener);
+    };
+  }
+
+  onHostMigrationEvent(listener: (event: HostMigrationEvent) => void): () => void {
+    this.migrationEventListeners.add(listener);
+    return () => {
+      this.migrationEventListeners.delete(listener);
     };
   }
 
@@ -623,9 +919,11 @@ export class UnifiedMultiplayerManager {
       displayName: id.displayName,
       role: seatEligibility.forcedRole,
       robotId: seatEligibility.canJoinCombatSeat ? 3 : 0,
-      profileId: 'standard_infantry',
+      profileId: 'wheel_leg',
       isReady: true,
       isOwner: true,
+      isOriginalOwner: true,
+      isActingHost: true,
       isAdmin: true,
       isOnline: true,
       isVerifiedIdentity: true,
@@ -633,6 +931,9 @@ export class UnifiedMultiplayerManager {
       rttMs: 0,
       hasLocalEngine: caps.localEngineConnected,
     };
+
+    this.latestRobotParameters = options.robotParameters ? { ...options.robotParameters } : null;
+    this.roomMetaRevision = 1;
 
     this.updateSnapshot({
       status: 'hosting',
@@ -651,6 +952,7 @@ export class UnifiedMultiplayerManager {
       activeIceConfig: iceConfig,
       localConnectionPath: 'local-host',
       lastError: null,
+      robotParameters: this.latestRobotParameters,
     });
 
     const transport = new WebRtcRoomTransport(
@@ -663,12 +965,12 @@ export class UnifiedMultiplayerManager {
         strategyLoader: this.webrtcStrategyLoader,
       },
       {
-        onPeerJoin: (peerId) => this.handleHostPeerJoin(peerId),
+        onPeerJoin: (peerId) => this.handleWebRtcPeerJoin(peerId, roomCode, id),
         onPeerLeave: (peerId) => this.handlePeerLeave(peerId),
         onMessage: (peerId, ch, bytes) => {
           void this.handleTransportBytes(peerId, ch, bytes);
         },
-        onPeerPathUpdated: (peerId, diagnosis) => this.updatePeerDiagnosis(peerId, diagnosis),
+        onPeerPathUpdated: (peerId, diagnosis) => this.handleWebRtcPeerPathUpdated(peerId, diagnosis),
       }
     );
 
@@ -680,6 +982,23 @@ export class UnifiedMultiplayerManager {
         this.webrtcTransport = null;
       }
       throw err;
+    }
+
+    const realSelfPeerId = transport.selfId || 'host';
+    const updatedHostMembers = this.snapshot.members.map((m) =>
+      m.peerId === 'host' ? { ...m, peerId: realSelfPeerId } : m
+    );
+    this.updateSnapshot({ members: updatedHostMembers });
+    this.latestRoomMeta = this.buildCurrentRoomMeta();
+
+    this.hostMigration.startAsOriginalHost({
+      roomId,
+      roomCode,
+      selfPeerId: realSelfPeerId,
+      selfPublicId: id.publicPlayerId,
+    });
+    for (const existingPeerId of transport.getPeerIds()) {
+      this.hostMigration.handlePeerJoin(existingPeerId);
     }
 
     if (options.broadcastInLobby !== false) {
@@ -713,7 +1032,10 @@ export class UnifiedMultiplayerManager {
       source: 'webrtc-public',
     });
 
-    this.updateSnapshot({ status: 'connected' });
+    this.updateSnapshot({
+      status: 'connected',
+      hostMigration: this.hostMigration.getSnapshot(),
+    });
     return this.getSnapshot();
   }
 
@@ -760,15 +1082,14 @@ export class UnifiedMultiplayerManager {
       },
       {
         onPeerJoin: (peerId) => {
-          this.sendHelloToHost(peerId, parsed.roomCode, id);
+          this.handleWebRtcPeerJoin(peerId, parsed.roomCode, id);
         },
         onPeerLeave: (peerId) => this.handlePeerLeave(peerId),
         onMessage: (peerId, ch, bytes) => {
           void this.handleTransportBytes(peerId, ch, bytes);
         },
         onPeerPathUpdated: (peerId, diagnosis) => {
-          this.updatePeerDiagnosis(peerId, diagnosis);
-          this.updateSnapshot({ localConnectionPath: diagnosis.path });
+          this.handleWebRtcPeerPathUpdated(peerId, diagnosis);
         },
       }
     );
@@ -783,6 +1104,17 @@ export class UnifiedMultiplayerManager {
       throw err;
     }
 
+    const selfPeerId = transport.selfId || id.publicPlayerId;
+    this.hostMigration.startAsMember({
+      roomId: `room_${parsed.roomCode}`,
+      roomCode: parsed.roomCode,
+      selfPeerId,
+      selfPublicId: id.publicPlayerId,
+    });
+    for (const existingPeerId of transport.getPeerIds()) {
+      this.hostMigration.handlePeerJoin(existingPeerId);
+    }
+
     this.identity.saveLastSession({
       roomId: `room_${parsed.roomCode}`,
       roomCode: parsed.roomCode,
@@ -791,11 +1123,14 @@ export class UnifiedMultiplayerManager {
       robotId: this.snapshot.seatEligibility.canJoinCombatSeat
         ? (options.preferredRobotId ?? 0)
         : 0,
-      profileId: options.profileId ?? 'standard_infantry',
+      profileId: options.profileId ?? 'wheel_leg',
       source: 'webrtc-public',
     });
 
-    this.updateSnapshot({ status: 'connected' });
+    this.updateSnapshot({
+      status: 'connected',
+      hostMigration: this.hostMigration.getSnapshot(),
+    });
     return this.getSnapshot();
   }
 
@@ -831,11 +1166,40 @@ export class UnifiedMultiplayerManager {
         lastError: null,
       });
 
+      const lanHostMember: RoomMemberView = {
+        peerId: 'lan-host',
+        publicPlayerId: '',
+        displayName: entry.hostName || entry.lanAddress,
+        role: 0,
+        robotId: 0,
+        profileId: 'wheel_leg',
+        isReady: true,
+        isOwner: true,
+        isOriginalOwner: true,
+        isActingHost: true,
+        isAdmin: true,
+        isOnline: true,
+        isVerifiedIdentity: false,
+        connectionPath: 'offline-lan',
+        rttMs:
+          typeof entry.rttMs === 'number' && Number.isFinite(entry.rttMs) && entry.rttMs >= 0
+            ? entry.rttMs
+            : -1,
+        hasLocalEngine: true,
+      };
+
       const lanClient = new LanWsClient(
         {},
         {
           onChannelFrame: (channel, payload) => {
             void this.handleTransportBytes('lan-host', channel, payload);
+          },
+          onRttUpdate: (rttMs) => {
+            this.updatePeerDiagnosis('lan-host', {
+              path: 'offline-lan',
+              rttMs,
+              inspectedAtMs: Date.now(),
+            });
           },
           onStateChange: (state, err) => {
             if (state === 'disconnected' && this.lanClient === lanClient) {
@@ -847,6 +1211,7 @@ export class UnifiedMultiplayerManager {
 
       await lanClient.connect(entry.lanAddress, entry.lanPort);
       this.lanClient = lanClient;
+      this.updateSnapshot({ members: [lanHostMember] });
       this.sendHelloViaLanWs(entry.roomCode, id);
 
       this.identity.saveLastSession({
@@ -855,7 +1220,7 @@ export class UnifiedMultiplayerManager {
         roomName: entry.roomName,
         role: seatEligibility.forcedRole,
         robotId: seatEligibility.canJoinCombatSeat ? (options.preferredRobotId ?? 0) : 0,
-        profileId: options.profileId ?? 'standard_infantry',
+        profileId: options.profileId ?? 'wheel_leg',
         source: entry.source,
         lanAddress: entry.lanAddress,
         lanPort: entry.lanPort,
@@ -903,7 +1268,109 @@ export class UnifiedMultiplayerManager {
       seatEligibility: eligibility,
       members: updatedMembers,
     });
+
+    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
+      this.roomMetaRevision += 1;
+      const meta = this.buildCurrentRoomMeta();
+      this.latestRoomMeta = meta;
+      this.sendEnvelope({ roomMeta: meta });
+      this.hostMigration.broadcastCheckpoint();
+    }
     return eligibility;
+  }
+
+  /**
+   * Updates synchronized host robot physical parameters and broadcasts RoomMeta + warm standby checkpoint.
+   */
+  updateRobotParameters(params: RobotParametersStateMsg): boolean {
+    this.latestRobotParameters = { ...(this.latestRobotParameters ?? {}), ...params };
+    this.updateSnapshot({ robotParameters: { ...this.latestRobotParameters } });
+    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
+      this.roomMetaRevision += 1;
+      const meta = this.buildCurrentRoomMeta();
+      this.latestRoomMeta = meta;
+      this.sendEnvelope({ roomMeta: meta });
+      this.hostMigration.broadcastCheckpoint();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Encodes and transmits local robot world pose + full `syncJoints` array (`ClientFrame` / `WorldFrame`).
+   */
+  sendLocalRobotPose(input: LocalRobotPoseInput): boolean {
+    const clientFrame = this.remoteSync.encodeLocalClientFrame(input);
+    const source: RemoteSyncSource =
+      this.snapshot.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
+    this.remoteSync.ingestClientFrame(
+      clientFrame,
+      Date.now(),
+      source,
+      this.webrtcTransport?.selfId || 'local'
+    );
+
+    if (this.snapshot.transportKind === 'lan-ws' && this.lanClient) {
+      return this.lanClient.sendEnvelope({ clientFrame }, 0);
+    }
+    if (this.webrtcTransport) {
+      if (this.snapshot.isHost) {
+        return this.broadcastWorldFrame(input.includeJoints ?? true);
+      }
+      const actingHost = this.hostMigration.getSnapshot().actingHostPeerId ?? undefined;
+      return this.sendEnvelope({ clientFrame }, actingHost);
+    }
+    return false;
+  }
+
+  /**
+   * Broadcasts an authoritative `WorldFrame` (packed poses + full joint arrays) from the acting host.
+   */
+  broadcastWorldFrame(includeJoints = true): boolean {
+    if (!this.snapshot.isHost || !this.webrtcTransport) return false;
+    const worldFrame = this.remoteSync.buildWorldFrameFromTracks({ includeJoints });
+    return this.sendEnvelope({ worldFrame });
+  }
+
+  /**
+   * Publishes an authoritative `MatchTick` (including `controlRemainder`, HP, ammo, heat, buffs, props)
+   * and updates warm standby host migration state.
+   */
+  publishAuthoritativeMatchTick(tick: MatchTickMsg): boolean {
+    this.recordMatchTickState(tick);
+    if (
+      this.snapshot.isHost &&
+      this.snapshot.transportKind === 'webrtc' &&
+      !this.hostMigration.isMutationFrozen()
+    ) {
+      return this.sendEnvelope({ matchTick: tick });
+    }
+    return false;
+  }
+
+  /**
+   * Publishes an authoritative field prop override (outpost/base/power rune/dart station/core)
+   * and persists it inside the warm standby checkpoint for host migration.
+   */
+  publishAuthoritativePropOverride(prop: PropPoseStateMsg): boolean {
+    this.mergePropState(prop);
+    if (
+      this.snapshot.isHost &&
+      this.snapshot.transportKind === 'webrtc' &&
+      !this.hostMigration.isMutationFrozen()
+    ) {
+      const ok = this.sendEnvelope({ propOverride: { state: prop } });
+      this.hostMigration.broadcastCheckpoint();
+      return ok;
+    }
+    return false;
+  }
+
+  /**
+   * Requests cryptographic original-host authority return handover from the current acting host.
+   */
+  requestOriginalHostReturn(): boolean {
+    return this.hostMigration.requestOriginalHostReturn();
   }
 
   /**
@@ -926,6 +1393,17 @@ export class UnifiedMultiplayerManager {
 
   async leaveRoom(): Promise<void> {
     this.pendingChallenges.clear();
+    this.rejectedPeers.clear();
+    this.hostMigration.stop();
+    this.remoteSync.clear();
+    this.latestMatchTick = null;
+    this.lastMatchTickSequence = -1;
+    this.lastMatchResetSequence = -1;
+    this.latestControlRemainder = { red: 0, blue: 0 };
+    this.latestRoomMeta = null;
+    this.latestRobotParameters = null;
+    this.latestPropStates = [];
+    this.roomMetaRevision = 0;
 
     if (this.lobbyDirectory && this.snapshot.isHost) {
       this.lobbyDirectory.setHostedRoom(null);
@@ -949,6 +1427,8 @@ export class UnifiedMultiplayerManager {
       shareCode: null,
       members: [],
       localConnectionPath: 'connecting',
+      hostMigration: this.hostMigration.getSnapshot(),
+      robotParameters: null,
     });
   }
 
@@ -961,6 +1441,9 @@ export class UnifiedMultiplayerManager {
     this.unsubscribers.length = 0;
     this.stateListeners.clear();
     this.envelopeListeners.clear();
+    this.worldFrameListeners.clear();
+    this.matchTickListeners.clear();
+    this.migrationEventListeners.clear();
   }
 
   private requireIdentity(): LocalIdentityRecord {
@@ -1005,6 +1488,27 @@ export class UnifiedMultiplayerManager {
     );
   }
 
+  private handleWebRtcPeerJoin(
+    peerId: string,
+    roomCode: string,
+    identity: LocalIdentityRecord
+  ): void {
+    if (this.snapshot.isHost) {
+      this.handleHostPeerJoin(peerId);
+    } else {
+      this.sendHelloToHost(peerId, roomCode, identity);
+    }
+    this.hostMigration.handlePeerJoin(peerId);
+  }
+
+  private handleWebRtcPeerPathUpdated(peerId: string, diagnosis: PeerPathDiagnosis): void {
+    this.updatePeerDiagnosis(peerId, diagnosis);
+    const actingHostPeer = this.hostMigration.getSnapshot().actingHostPeerId;
+    if (!this.snapshot.isHost && (!actingHostPeer || actingHostPeer === peerId)) {
+      this.updateSnapshot({ localConnectionPath: diagnosis.path });
+    }
+  }
+
   private handleHostPeerJoin(peerId: string): void {
     const existing = this.snapshot.members.find((m) => m.peerId === peerId);
     if (existing) return;
@@ -1015,9 +1519,11 @@ export class UnifiedMultiplayerManager {
       displayName: `Peer ${peerId.slice(0, 6)}`,
       role: this.snapshot.rules.allowDirectControl ? 0 : 1,
       robotId: 0,
-      profileId: 'standard_infantry',
+      profileId: 'wheel_leg',
       isReady: false,
       isOwner: false,
+      isOriginalOwner: false,
+      isActingHost: false,
       isAdmin: false,
       isOnline: true,
       isVerifiedIdentity: false,
@@ -1033,9 +1539,14 @@ export class UnifiedMultiplayerManager {
 
   private handlePeerLeave(peerId: string): void {
     this.pendingChallenges.delete(peerId);
+    this.rejectedPeers.delete(peerId);
     const nextMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
     if (nextMembers.length !== this.snapshot.members.length) {
       this.updateSnapshot({ members: nextMembers });
+    }
+    this.hostMigration.handlePeerLeave(peerId);
+    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
+      this.hostMigration.broadcastCheckpoint();
     }
   }
 
@@ -1058,6 +1569,14 @@ export class UnifiedMultiplayerManager {
       this.engine.relayWebRtcFrame(peerId, channel, bytes);
     }
 
+    if (channel === 1 || channel === 3) {
+      const migrationMsg = tryDecodeMigrationFrame(bytes);
+      if (migrationMsg) {
+        await this.hostMigration.handleControlMessage(peerId, migrationMsg);
+        return;
+      }
+    }
+
     if (channel === 3) {
       const authMsg = tryDecodeAuthFrame(bytes);
       if (authMsg) {
@@ -1073,26 +1592,100 @@ export class UnifiedMultiplayerManager {
       return;
     }
 
-    if (envelope.helloReq && this.snapshot.isHost) {
+    const payloadKind = getEnvelopePayloadKind(envelope);
+    if (!payloadKind) {
+      return;
+    }
+
+    // Drop frames from handshake-rejected / failed-auth peers (except a fresh HelloReq retry)
+    if (this.rejectedPeers.has(peerId) && payloadKind !== 'helloReq') {
+      return;
+    }
+
+    const syncSource: RemoteSyncSource =
+      this.snapshot.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
+
+    if (envelope.worldFrame) {
+      const res = this.remoteSync.ingestWorldFrameChecked(
+        envelope.worldFrame,
+        Date.now(),
+        syncSource,
+        peerId
+      );
+      if (!res.accepted) {
+        return;
+      }
+      for (const listener of this.worldFrameListeners) {
+        try {
+          listener(envelope.worldFrame, res.robots, syncSource, peerId);
+        } catch {
+          // Isolate subscriber errors.
+        }
+      }
+    } else if (envelope.clientFrame) {
+      const acceptedPose = this.remoteSync.ingestClientFrame(
+        envelope.clientFrame,
+        Date.now(),
+        syncSource,
+        peerId
+      );
+      if (!acceptedPose) {
+        return;
+      }
+    } else if (envelope.matchTick) {
+      if (!this.acceptInboundMatchTick(envelope.matchTick)) {
+        return;
+      }
+      for (const listener of this.matchTickListeners) {
+        try {
+          listener(envelope.matchTick, peerId);
+        } catch {
+          // Isolate subscriber errors.
+        }
+      }
+    } else if (envelope.propOverride?.state) {
+      this.mergePropState(envelope.propOverride.state);
+    } else if (envelope.helloReq && this.snapshot.isHost) {
       this.handleInboundHelloReq(peerId, envelope);
     } else if (envelope.helloResp && !this.snapshot.isHost) {
       const check = validateHelloResp(envelope.helloResp);
       if (!check.ok) {
         this.updateSnapshot({ status: 'error', lastError: check.reason ?? 'Handshake rejected' });
       }
-    } else if (envelope.roomMeta?.rules) {
-      this.applyLobbyRules({
-        allowDirectControl: envelope.roomMeta.rules.allowDirectControl ?? true,
-        allowExtraCameras: envelope.roomMeta.rules.allowExtraCameras ?? true,
-        allowManualSentryControl: envelope.roomMeta.rules.allowManualSentryControl ?? true,
-        allowRobotUpright: envelope.roomMeta.rules.allowRobotUpright ?? true,
-        allowDebugMode: envelope.roomMeta.rules.allowDebugMode ?? false,
-        minimapVisibility: envelope.roomMeta.rules.minimapVisibility ?? 0,
-        allowOverheadHealthBars: envelope.roomMeta.rules.allowOverheadHealthBars ?? true,
-        showEnemyInfo: envelope.roomMeta.rules.showEnemyInfo ?? false,
-        allowReturnToSpawn: envelope.roomMeta.rules.allowReturnToSpawn ?? true,
-        followHostRobotParams: envelope.roomMeta.rules.followHostRobotParams ?? true,
-      });
+    } else if (envelope.roomMeta) {
+      const rev = envelope.roomMeta.revision;
+      if (
+        typeof rev === 'number' &&
+        Number.isFinite(rev) &&
+        rev > 0 &&
+        this.roomMetaRevision > 0 &&
+        rev < this.roomMetaRevision
+      ) {
+        return;
+      }
+      if (typeof rev === 'number' && Number.isFinite(rev) && rev > 0) {
+        this.roomMetaRevision = Math.max(this.roomMetaRevision, rev);
+      }
+      this.latestRoomMeta = envelope.roomMeta;
+      const sanitizedParams = sanitizeRobotParameters(envelope.roomMeta.robotParameters);
+      if (sanitizedParams && Object.keys(sanitizedParams).length > 0) {
+        this.latestRobotParameters = { ...sanitizedParams };
+        this.updateSnapshot({ robotParameters: { ...this.latestRobotParameters } });
+      }
+      if (envelope.roomMeta.rules) {
+        this.applyLobbyRules({
+          allowDirectControl: envelope.roomMeta.rules.allowDirectControl ?? true,
+          allowExtraCameras: envelope.roomMeta.rules.allowExtraCameras ?? true,
+          allowManualSentryControl: envelope.roomMeta.rules.allowManualSentryControl ?? true,
+          allowRobotUpright: envelope.roomMeta.rules.allowRobotUpright ?? true,
+          allowDebugMode: envelope.roomMeta.rules.allowDebugMode ?? false,
+          minimapVisibility: envelope.roomMeta.rules.minimapVisibility ?? 0,
+          allowOverheadHealthBars: envelope.roomMeta.rules.allowOverheadHealthBars ?? true,
+          showEnemyInfo: envelope.roomMeta.rules.showEnemyInfo ?? false,
+          allowReturnToSpawn: envelope.roomMeta.rules.allowReturnToSpawn ?? true,
+          followHostRobotParams: envelope.roomMeta.rules.followHostRobotParams ?? true,
+        });
+      }
     }
 
     for (const listener of this.envelopeListeners) {
@@ -1109,6 +1702,7 @@ export class UnifiedMultiplayerManager {
     const versionCheck = validateHelloReq(req);
 
     if (!versionCheck.ok) {
+      this.rejectedPeers.add(peerId);
       const rejectBytes = encodeEnvelope({
         helloResp: {
           accepted: false,
@@ -1118,10 +1712,15 @@ export class UnifiedMultiplayerManager {
         },
       });
       this.webrtcTransport?.send(3, rejectBytes, peerId);
+      this.updateSnapshot({
+        members: this.snapshot.members.filter((m) => m.peerId !== peerId),
+        lastError: `Rejected peer ${peerId}: ${versionCheck.reason ?? 'APP_VERSION_MISMATCH'}`,
+      });
       return;
     }
 
     if (this.snapshot.roomCode && req?.roomCode && req.roomCode !== this.snapshot.roomCode) {
+      this.rejectedPeers.add(peerId);
       const rejectBytes = encodeEnvelope({
         helloResp: {
           accepted: false,
@@ -1131,9 +1730,14 @@ export class UnifiedMultiplayerManager {
         },
       });
       this.webrtcTransport?.send(3, rejectBytes, peerId);
+      this.updateSnapshot({
+        members: this.snapshot.members.filter((m) => m.peerId !== peerId),
+        lastError: `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`,
+      });
       return;
     }
 
+    this.rejectedPeers.delete(peerId);
     const hasLocalEngine = req?.platformKind === 'desktop';
     const allowCombat = this.snapshot.rules.allowDirectControl || hasLocalEngine;
 
@@ -1159,7 +1763,7 @@ export class UnifiedMultiplayerManager {
             displayName: req?.displayName || `Peer ${peerId.slice(0, 6)}`,
             role: allowCombat ? 0 : 1,
             robotId: 0,
-            profileId: 'standard_infantry',
+            profileId: 'wheel_leg',
             isReady: false,
             isOwner: false,
             isAdmin: false,
@@ -1182,14 +1786,46 @@ export class UnifiedMultiplayerManager {
     });
     this.webrtcTransport?.send(3, acceptBytes, peerId);
 
+    // Prune expired auth challenges before issuing a new one to prevent unbounded memory growth
+    const now = Date.now();
+    for (const [k, existingChallenge] of this.pendingChallenges.entries()) {
+      if (now - existingChallenge.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
+        this.pendingChallenges.delete(k);
+      }
+    }
+    if (
+      !this.pendingChallenges.has(peerId) &&
+      this.pendingChallenges.size >= MAX_PENDING_AUTH_CHALLENGES
+    ) {
+      const oldestKey = this.pendingChallenges.keys().next().value;
+      if (oldestKey) this.pendingChallenges.delete(oldestKey);
+    }
+
     // Issue cryptographic anti-impersonation challenge immediately after HelloResp.
     const challenge = this.identity.createChallenge(this.snapshot.roomId ?? 'room');
     this.pendingChallenges.set(peerId, challenge);
     this.webrtcTransport?.send(3, encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
+
+    // Ensure the joining/reconnecting peer immediately learns room authority metadata & originalHostPublicId.
+    this.hostMigration.broadcastHostHeartbeat(peerId);
+    this.hostMigration.broadcastCheckpoint(peerId);
   }
 
   private async handleAuthFrame(peerId: string, msg: AuthFrameMessage): Promise<void> {
     if (msg.type === 'auth.challenge' && !this.snapshot.isHost) {
+      // Cross-protocol oracle guard: never sign owner-return challenges over SMA1 auth channel
+      if (
+        !msg.challenge ||
+        typeof msg.challenge.nonce !== 'string' ||
+        msg.challenge.nonce.length === 0 ||
+        msg.challenge.nonce.includes(':owner-return:')
+      ) {
+        return;
+      }
+      const actingHost = this.hostMigration.getSnapshot().actingHostPeerId;
+      if (this.snapshot.transportKind === 'webrtc' && actingHost && peerId !== actingHost) {
+        return;
+      }
       const id = this.identity.getIdentity();
       if (!id) return;
       const response = await this.identity.signChallenge(id, msg.challenge);
@@ -1207,11 +1843,21 @@ export class UnifiedMultiplayerManager {
       if (!expected) return;
       this.pendingChallenges.delete(peerId);
 
+      if (Date.now() - expected.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
+        this.rejectedPeers.add(peerId);
+        this.updateSnapshot({
+          members: this.snapshot.members.filter((m) => m.peerId !== peerId),
+          lastError: `Rejected peer ${peerId}: identity challenge expired`,
+        });
+        return;
+      }
+
       const verification = await this.identity.verifyChallengeSignatureDetailed(
         msg.response,
         expected.nonce
       );
       if (!verification.valid) {
+        this.rejectedPeers.add(peerId);
         this.updateSnapshot({
           members: this.snapshot.members.filter((m) => m.peerId !== peerId),
           lastError: `Rejected peer ${peerId}: identity signature verification failed (${
@@ -1228,11 +1874,179 @@ export class UnifiedMultiplayerManager {
               publicPlayerId: msg.response.proof.publicPlayerId,
               displayName: msg.response.proof.displayName || m.displayName,
               isVerifiedIdentity: true,
+              isOriginalOwner:
+                msg.response.proof.publicPlayerId ===
+                this.hostMigration.getSnapshot().originalHostPublicId,
             }
           : m
       );
       this.updateSnapshot({ members: updatedMembers });
+
+      // Sync latest RoomMeta & warm standby checkpoint to the newly verified peer
+      this.roomMetaRevision += 1;
+      const meta = this.buildCurrentRoomMeta();
+      this.latestRoomMeta = meta;
+      this.sendEnvelope({ roomMeta: meta }, peerId);
+      this.hostMigration.broadcastCheckpoint();
     }
+  }
+
+  private acceptInboundMatchTick(tick: MatchTickMsg): boolean {
+    if (!isValidMatchTick(tick)) return false;
+    const resetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
+    const seq = typeof tick.sequence === 'number' ? tick.sequence : -1;
+
+    if (this.lastMatchResetSequence >= 0) {
+      if (resetSeq < this.lastMatchResetSequence) {
+        return false;
+      }
+      if (
+        resetSeq === this.lastMatchResetSequence &&
+        seq >= 0 &&
+        this.lastMatchTickSequence >= 0 &&
+        seq <= this.lastMatchTickSequence
+      ) {
+        return false;
+      }
+    }
+
+    this.recordMatchTickState(tick);
+    return true;
+  }
+
+  private recordMatchTickState(tick: MatchTickMsg): void {
+    if (!isValidMatchTick(tick)) return;
+    this.latestMatchTick = JSON.parse(JSON.stringify(tick)) as MatchTickMsg;
+    const resetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
+    if (resetSeq > this.lastMatchResetSequence) {
+      this.lastMatchResetSequence = resetSeq;
+      this.lastMatchTickSequence = typeof tick.sequence === 'number' ? tick.sequence : -1;
+    } else if (typeof tick.sequence === 'number') {
+      this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, resetSeq);
+      this.lastMatchTickSequence = Math.max(this.lastMatchTickSequence, tick.sequence);
+    }
+    if (typeof tick.red?.controlRemainder === 'number' && Number.isFinite(tick.red.controlRemainder)) {
+      this.latestControlRemainder.red = tick.red.controlRemainder;
+    }
+    if (typeof tick.blue?.controlRemainder === 'number' && Number.isFinite(tick.blue.controlRemainder)) {
+      this.latestControlRemainder.blue = tick.blue.controlRemainder;
+    }
+    if (typeof tick.sequence === 'number' && Number.isFinite(tick.sequence)) {
+      this.hostMigration.recordWorldSequence(tick.sequence);
+    }
+  }
+
+  private mergePropState(prop: PropPoseStateMsg): void {
+    if (prop.operation === FieldOperation.RESET_ALL) {
+      this.latestPropStates = [];
+      return;
+    }
+    if (prop.operation === FieldOperation.RESET_DEVICE) {
+      this.latestPropStates = this.latestPropStates.filter(
+        (p) => !(p.team === prop.team && p.device === prop.device)
+      );
+      return;
+    }
+    if (prop.operation === FieldOperation.EDIT || prop.operation === undefined) {
+      const idx = this.latestPropStates.findIndex(
+        (p) =>
+          p.team === prop.team &&
+          p.device === prop.device &&
+          p.corePoseIndex === prop.corePoseIndex
+      );
+      if (idx >= 0) {
+        const existingRev = this.latestPropStates[idx].revision;
+        if (
+          typeof existingRev === 'number' &&
+          typeof prop.revision === 'number' &&
+          prop.revision < existingRev
+        ) {
+          return;
+        }
+        this.latestPropStates[idx] = { ...this.latestPropStates[idx], ...prop };
+      } else {
+        this.latestPropStates.push({ ...prop });
+      }
+    }
+  }
+
+  private buildCurrentRoomMeta(): RoomMetaMsg {
+    return {
+      roomId: this.snapshot.roomId ?? '',
+      roomName: this.snapshot.roomName,
+      mapId: this.snapshot.arenaId,
+      format: this.snapshot.format,
+      roomCode: this.snapshot.roomCode ?? '',
+      revision: this.roomMetaRevision,
+      rules: {
+        allowExtraCameras: this.snapshot.rules.allowExtraCameras,
+        allowManualSentryControl: this.snapshot.rules.allowManualSentryControl,
+        allowDirectControl: this.snapshot.rules.allowDirectControl,
+        allowRobotUpright: this.snapshot.rules.allowRobotUpright,
+        allowDebugMode: this.snapshot.rules.allowDebugMode,
+        minimapVisibility: this.snapshot.rules.minimapVisibility,
+        allowOverheadHealthBars: this.snapshot.rules.allowOverheadHealthBars,
+        showEnemyInfo: this.snapshot.rules.showEnemyInfo,
+        allowReturnToSpawn: this.snapshot.rules.allowReturnToSpawn,
+        followHostRobotParams: this.snapshot.rules.followHostRobotParams,
+      },
+      ...(this.latestRobotParameters ? { robotParameters: { ...this.latestRobotParameters } } : {}),
+      members: this.snapshot.members.map((m) => ({
+        peerId: m.peerId,
+        accountId: m.publicPlayerId,
+        displayName: m.displayName,
+        role: m.role,
+        robotId: m.robotId,
+        isReady: m.isReady,
+        isOwner: m.isOwner,
+        isAdmin: m.isAdmin,
+        isOnline: m.isOnline,
+        platformKind: m.hasLocalEngine ? 'desktop' : 'web',
+      })),
+    };
+  }
+
+  private applyAuthoritativeCheckpoint(checkpoint: AuthoritativeRoomCheckpoint): void {
+    if (checkpoint.matchTick && isValidMatchTick(checkpoint.matchTick)) {
+      this.lastMatchResetSequence =
+        typeof checkpoint.matchTick.resetSequence === 'number'
+          ? checkpoint.matchTick.resetSequence
+          : 0;
+      this.lastMatchTickSequence =
+        typeof checkpoint.matchTick.sequence === 'number' ? checkpoint.matchTick.sequence : -1;
+      this.recordMatchTickState(checkpoint.matchTick);
+    }
+    this.latestControlRemainder = {
+      red: Number.isFinite(checkpoint.controlRemainder?.red) ? checkpoint.controlRemainder.red : 0,
+      blue: Number.isFinite(checkpoint.controlRemainder?.blue)
+        ? checkpoint.controlRemainder.blue
+        : 0,
+    };
+    if (checkpoint.roomMeta) {
+      this.latestRoomMeta = checkpoint.roomMeta;
+      if (typeof checkpoint.roomMeta.revision === 'number') {
+        this.roomMetaRevision = Math.max(this.roomMetaRevision, checkpoint.roomMeta.revision);
+      }
+    }
+    if (checkpoint.robotParameters) {
+      this.latestRobotParameters = { ...checkpoint.robotParameters };
+    }
+    this.latestPropStates = checkpoint.propState.map((p) => ({ ...p }));
+    if (checkpoint.robotStates.length > 0) {
+      this.remoteSync.restoreSnapshotEntries(checkpoint.robotStates, Date.now(), 'webrtc');
+    }
+
+    const nextRules: LobbyRules = { ...this.snapshot.rules, ...checkpoint.lobbyRules };
+    const nextEligibility = evaluateSeatEligibility(nextRules, this.engine.getCapabilities());
+
+    this.updateSnapshot({
+      roomName: checkpoint.roomMeta?.roomName || this.snapshot.roomName,
+      rules: nextRules,
+      seatEligibility: nextEligibility,
+      members: checkpoint.members.map((m) => ({ ...m })),
+      robotParameters: this.latestRobotParameters ? { ...this.latestRobotParameters } : null,
+      hostMigration: this.hostMigration.getSnapshot(),
+    });
   }
 
   private recomputeSeatEligibility(capabilities: EngineCapabilities): void {

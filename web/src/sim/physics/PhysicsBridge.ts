@@ -1,8 +1,18 @@
-import type { ArenaId, DirectControlInput, SimPerformanceStats, Vec3Tuple } from '@/contracts';
+import type {
+  ArenaId,
+  DirectControlInput,
+  ExtendedDirectControlInput,
+  RenderPropState,
+  SimPerformanceStats,
+  Vec3Tuple,
+} from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
+import { DEFAULT_ROBOT_PARAMETERS } from '../types';
+import { yawFromQuat } from '../math3d';
 import {
   getDefaultSpawnPose,
   KinematicFallbackWorld,
+  sampleArenaFloorZ,
   type RemoteRobotMotionTarget,
   type RobotSpawnPose,
 } from './KinematicFallbackWorld';
@@ -14,52 +24,130 @@ import type {
   WorkerStepRequest,
 } from './mujoco.worker';
 
+export type PhysicsErrorCode =
+  | 'WORKER_UNAVAILABLE'
+  | 'WORKER_INIT_FAILED'
+  | 'WORKER_RUNTIME_ERROR'
+  | 'ASSET_FETCH_FAILED'
+  | 'WASM_SCENE_LOAD_FAILED';
+
+export interface PhysicsErrorInfo {
+  code: PhysicsErrorCode;
+  reason: string;
+  userMessage: string;
+  arenaId?: ArenaId;
+  timestampMs: number;
+}
+
+export function formatPhysicsLoadErrorMessage(reason: string): string {
+  const clean = reason.trim() || '未知错误';
+  return `物理引擎 (MuJoCo WASM) 加载失败：${clean}，请刷新或清空缓存后重试`;
+}
+
 export interface PhysicsBridgeOptions {
   assetBaseUrl?: string;
   enableWasmWorker?: boolean;
+  /**
+   * Explicitly authorizes `KinematicFallbackWorld` to step the local robot.
+   * Defaults to `true` ONLY when `enableWasmWorker === false` (headless unit tests).
+   * In production (`enableWasmWorker !== false`), defaults to `false` so WASM failures
+   * are NEVER silently masked by fake kinematics.
+   */
+  allowKinematicFallback?: boolean;
+  /** Optional Worker factory override for deterministic unit testing. */
+  workerFactory?: () => Worker;
+  /** Optional fetch implementation override for deterministic unit testing. */
+  fetchImpl?: typeof fetch;
+  /** Invoked whenever MuJoCo WASM initialization, asset fetch, scene compilation, or execution fails. */
+  onPhysicsError?: (error: PhysicsErrorInfo) => void;
 }
 
 export interface PhysicsStepOutput {
   localOverpowerTripped: boolean;
   measuredStepMs: number;
   engineBackend: SimPerformanceStats['engineBackend'];
+  physicsError: PhysicsErrorInfo | null;
 }
 
 /**
- * Seamless Physics Bridge:
- * - Always runs `KinematicFallbackWorld` instantaneously so 60–120 FPS driving, jumping,
- *   wheel-leg crouch, tunnel-sentry fold, spin-top, and headless Vitest tests work everywhere.
- * - When running in a browser with Web Worker support, loads `mujoco-js` WASM inside
- *   `mujoco.worker.ts`, mounts arena/props/robot MJCF + collision STLs into Emscripten MEMFS,
- *   and seamlessly upgrades local rigid-body stepping to `'mujoco-wasm'` if XML compiles cleanly.
+ * Authoritative MuJoCo WASM Physics Bridge:
+ * - Production mode (`enableWasmWorker: true`, `allowKinematicFallback: false`) NEVER silently
+ *   falls back to `KinematicFallbackWorld` if `mujoco-js` WASM fails to initialize or crashes;
+ *   every failure surfaces explicitly via `onPhysicsError` and `getPhysicsError()`.
+ * - Headless logic unit tests (`enableWasmWorker: false` or explicit `allowKinematicFallback: true`)
+ *   continue to step smoothly using `KinematicFallbackWorld`.
+ * - Once `wasmReady === true`, WASM is 100% AUTHORITATIVE for the local robot (zero dual-stepping).
  */
 export class PhysicsBridge {
   private readonly fallback = new KinematicFallbackWorld();
   private readonly assetBaseUrl: string;
   private readonly enableWasmWorker: boolean;
+  private readonly allowKinematicFallback: boolean;
+  private readonly workerFactory?: () => Worker;
+  private readonly fetchImpl?: typeof fetch;
+  private readonly onPhysicsError?: (error: PhysicsErrorInfo) => void;
 
   private worker: Worker | null = null;
   private wasmReady = false;
+  private wasmLoading = false;
   private workerBusy = false;
   private lastWorkerStepMs = 0;
   private latestWorkerState: WorkerStateResponse | null = null;
+  private latestProps: RenderPropState | undefined;
+  private parameters: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
   private requestCounter = 0;
   private activeLoadRequestId = 0;
+  private activeArenaId: ArenaId | undefined;
+  private lastError: PhysicsErrorInfo | null = null;
+  private pendingUpgradePromise: Promise<void> | null = null;
 
   constructor(options: PhysicsBridgeOptions = {}) {
     this.assetBaseUrl = (options.assetBaseUrl ?? './assets').replace(/\/+$/, '');
     this.enableWasmWorker = options.enableWasmWorker ?? true;
+    this.allowKinematicFallback = options.allowKinematicFallback ?? !this.enableWasmWorker;
+    this.workerFactory = options.workerFactory;
+    this.fetchImpl = options.fetchImpl;
+    this.onPhysicsError = options.onPhysicsError;
   }
 
   get engineBackend(): SimPerformanceStats['engineBackend'] {
-    return this.wasmReady ? 'mujoco-wasm' : 'fallback-kinematic';
+    if (this.wasmReady) return 'mujoco-wasm';
+    if (this.allowKinematicFallback) return 'fallback-kinematic';
+    return 'mujoco-wasm';
+  }
+
+  isWasmReady(): boolean {
+    return this.wasmReady;
+  }
+
+  isWasmLoading(): boolean {
+    return this.wasmLoading;
+  }
+
+  getPhysicsError(): PhysicsErrorInfo | null {
+    return this.lastError;
+  }
+
+  async waitForPendingLoad(): Promise<void> {
+    if (this.pendingUpgradePromise) {
+      await this.pendingUpgradePromise;
+    }
   }
 
   getFallbackWorld(): KinematicFallbackWorld {
     return this.fallback;
   }
 
+  getLatestPitchPivotWorld(): Vec3Tuple | undefined {
+    return this.latestWorkerState?.pitchPivotWorld;
+  }
+
+  setPropsState(props: RenderPropState): void {
+    this.latestProps = props;
+  }
+
   setRobotParameters(params: Partial<RobotParameters>): void {
+    this.parameters = { ...this.parameters, ...params };
     this.fallback.setRobotParameters(params);
   }
 
@@ -74,9 +162,12 @@ export class PhysicsBridge {
       const msg: WorkerResetPoseRequest = {
         type: 'set-pose',
         position: s.position,
-        yawRad: s.gimbalWorldYawRad,
+        yawRad: yawFromQuat(s.orientation),
+        gimbalWorldYawRad: s.gimbalWorldYawRad,
+        gimbalPitchRad: s.gimbalPitchRad,
       };
       this.worker.postMessage(msg);
+      this.latestWorkerState = null;
     }
   }
 
@@ -87,9 +178,12 @@ export class PhysicsBridge {
       const msg: WorkerResetPoseRequest = {
         type: 'set-pose',
         position: s.position,
-        yawRad: s.gimbalWorldYawRad,
+        yawRad: yawFromQuat(s.orientation),
+        gimbalWorldYawRad: s.gimbalWorldYawRad,
+        gimbalPitchRad: 0,
       };
       this.worker.postMessage(msg);
+      this.latestWorkerState = null;
     }
   }
 
@@ -111,10 +205,15 @@ export class PhysicsBridge {
       collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
     },
   ): Promise<void> {
+    this.activeArenaId = arenaId;
     this.wasmReady = false;
+    this.wasmLoading = false;
     this.workerBusy = false;
     this.latestWorkerState = null;
+    this.lastError = null;
+    this.pendingUpgradePromise = null;
 
+    // Seed static spawn poses for rendering/camera orientation before WASM scene finishes loading
     this.fallback.setArena(arenaId);
     this.fallback.spawnRobot(localRobotId, localManifest);
     for (const r of additionalRobots) {
@@ -123,12 +222,32 @@ export class PhysicsBridge {
       }
     }
 
-    if (!this.enableWasmWorker || typeof Worker === 'undefined' || typeof fetch !== 'function') {
+    if (!this.enableWasmWorker) {
       return;
     }
 
-    // Attempt asynchronous upgrade to MuJoCo WASM worker (never blocks instant fallback startup)
-    void this.tryUpgradeToMujocoWorker(arenaId, localRobotId, localManifest, customPhysicsAssets);
+    const hasWorker = Boolean(this.workerFactory) || typeof Worker !== 'undefined';
+    if (!hasWorker) {
+      this.reportPhysicsError('WORKER_UNAVAILABLE', '当前浏览器环境不支持 Web Worker', arenaId);
+      return;
+    }
+
+    const activeFetch = this.fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
+    if (!activeFetch) {
+      this.reportPhysicsError('ASSET_FETCH_FAILED', '当前运行环境不支持 fetch 加载物理资产', arenaId);
+      return;
+    }
+
+    this.wasmLoading = true;
+    const upgradePromise = this.tryUpgradeToMujocoWorker(
+      arenaId,
+      localRobotId,
+      localManifest,
+      activeFetch,
+      customPhysicsAssets,
+    );
+    this.pendingUpgradePromise = upgradePromise;
+    void upgradePromise;
   }
 
   step(
@@ -141,26 +260,20 @@ export class PhysicsBridge {
     remoteMotion?: readonly RemoteRobotMotionTarget[],
   ): PhysicsStepOutput {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const res = this.fallback.step(
-      localRobotId,
-      localDtSec,
-      worldDtSec,
-      input,
-      powerLimitEnabled,
-      tripEnabled,
-      remoteMotion,
-    );
+    const ext = input as ExtendedDirectControlInput;
+    let localOverpowerTripped = false;
 
     if (this.wasmReady && this.worker) {
+      // WASM IS AUTHORITATIVE FOR THE LOCAL ROBOT — NEVER dual-step fallback chassis!
+      // 1. Apply latest authoritative WASM pose/velocities/joints cleanly
       if (this.latestWorkerState) {
         const ws = this.latestWorkerState;
-        // Blend/apply authoritative rigid-body pose from MuJoCo WASM when finite
         if (
           Number.isFinite(ws.position.x) &&
           Number.isFinite(ws.position.y) &&
           Number.isFinite(ws.position.z) &&
           ws.position.z > -1.0 &&
-          ws.position.z < 10.0
+          ws.position.z < 15.0
         ) {
           this.fallback.setRobotPoseDirect(
             localRobotId,
@@ -169,36 +282,95 @@ export class PhysicsBridge {
             ws.joints,
             ws.linearVelocity,
             ws.angularVelocity,
+            {
+              isGrounded: ws.isGrounded,
+              isFolded: ws.isFolded,
+              legHeightM: ws.legHeightM,
+            },
           );
         }
       }
 
+      // 2. Update local gimbal aim & power telemetry ONLY (never moves local chassis!)
+      const gimbalRes = this.fallback.applyLocalGimbalOnly(
+        localRobotId,
+        localDtSec,
+        input,
+        powerLimitEnabled,
+        tripEnabled,
+      );
+      localOverpowerTripped = gimbalRes.localOverpowerTripped;
+
+      // 3. Step ONLY remote/AI robots in KinematicFallbackWorld at 1.0x world clock
+      this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
+
+      // 4. Dispatch next authoritative MuJoCo WASM step
       if (!this.workerBusy && localDtSec > 0) {
         const localState = this.fallback.getRobotState(localRobotId);
         if (localState) {
+          const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
           this.workerBusy = true;
           const stepMsg: WorkerStepRequest = {
             type: 'step',
             dtSec: localDtSec,
-            moveForward: input.moveForward,
-            moveRight: input.moveRight,
-            spinTop: input.spinTop,
-            jump: input.jump,
+            moveForward: isDrivingMode ? input.moveForward : 0,
+            moveRight: isDrivingMode ? input.moveRight : 0,
+            spinTop: isDrivingMode ? input.spinTop : false,
+            spinDirection: isDrivingMode ? ext.spinDirection : 0,
+            jump: isDrivingMode ? input.jump : false,
+            jumpJustPressed: isDrivingMode ? ext.jumpJustPressed : false,
+            legStance: ext.legStance,
+            wantFold: ext.wantFold,
             gimbalWorldYawRad: localState.gimbalWorldYawRad,
             gimbalPitchRad: localState.gimbalPitchRad,
             driveCutActive: localState.chassisCutSeconds > 0,
+            jumpHeightM: this.parameters.jumpHeightM,
+            wheelFriction: this.parameters.wheelFriction,
+            maxSpeedMps: this.parameters.directControlMoveSpeedMps,
+            spinRateRadS: this.parameters.directControlSpinRateRadS,
+            moveAccelMps2: this.parameters.directControlMoveAccelMps2,
+            spinAccelRadS2: this.parameters.directControlSpinAccelRadS2,
+            props: this.latestProps,
           };
-          this.worker.postMessage(stepMsg);
+          try {
+            this.worker.postMessage(stepMsg);
+          } catch (err) {
+            this.reportPhysicsError(
+              'WORKER_RUNTIME_ERROR',
+              err instanceof Error ? err.message : String(err),
+              this.activeArenaId,
+            );
+          }
         }
+      }
+    } else if (this.allowKinematicFallback) {
+      // Explicit headless unit-test fallback mode ONLY (`enableWasmWorker: false` or `allowKinematicFallback: true`)
+      const res = this.fallback.step(
+        localRobotId,
+        localDtSec,
+        worldDtSec,
+        input,
+        powerLimitEnabled,
+        tripEnabled,
+        remoteMotion,
+      );
+      localOverpowerTripped = res.localOverpowerTripped;
+    } else {
+      // Production strict mode while WASM is loading or has failed:
+      // NEVER silently drive the local robot with KinematicFallbackWorld!
+      // Only update remote network robots so multiplayer snapshots remain synchronized.
+      if (remoteMotion && remoteMotion.length > 0) {
+        this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
       }
     }
 
     const localMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
     const measuredStepMs = this.wasmReady ? Math.max(localMs, this.lastWorkerStepMs) : localMs;
     return {
-      localOverpowerTripped: res.localOverpowerTripped,
+      localOverpowerTripped,
       measuredStepMs,
       engineBackend: this.engineBackend,
+      physicsError: this.lastError,
     };
   }
 
@@ -220,8 +392,10 @@ export class PhysicsBridge {
 
   dispose(): void {
     this.wasmReady = false;
+    this.wasmLoading = false;
     this.workerBusy = false;
     this.latestWorkerState = null;
+    this.pendingUpgradePromise = null;
     if (this.worker) {
       try {
         this.worker.postMessage({ type: 'dispose' });
@@ -233,17 +407,50 @@ export class PhysicsBridge {
     }
   }
 
-  private ensureWorker(): Worker | null {
+  private reportPhysicsError(code: PhysicsErrorCode, reason: string, arenaId?: ArenaId): void {
+    this.wasmReady = false;
+    this.wasmLoading = false;
+    this.workerBusy = false;
+    const cleanReason = reason.trim() || '未知错误';
+    const info: PhysicsErrorInfo = {
+      code,
+      reason: cleanReason,
+      userMessage: formatPhysicsLoadErrorMessage(cleanReason),
+      arenaId,
+      timestampMs: Date.now(),
+    };
+    this.lastError = info;
+    try {
+      this.onPhysicsError?.(info);
+    } catch {
+      // Isolate callback exceptions
+    }
+  }
+
+  private ensureWorker(arenaId: ArenaId): Worker | null {
     if (this.worker) return this.worker;
     try {
-      const worker = new Worker(new URL('./mujoco.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker = this.workerFactory
+        ? this.workerFactory()
+        : new Worker(new URL('./mujoco.worker.ts', import.meta.url), {
+            type: 'module',
+          });
       worker.onmessage = (ev: MessageEvent<MujocoWorkerOutbound>) => {
         const msg = ev.data;
         if (msg.type === 'scene-loaded') {
           if (msg.requestId === this.activeLoadRequestId) {
-            this.wasmReady = msg.ok;
+            this.wasmLoading = false;
+            this.workerBusy = false;
+            if (msg.ok) {
+              this.wasmReady = true;
+              this.lastError = null;
+            } else {
+              this.reportPhysicsError(
+                'WASM_SCENE_LOAD_FAILED',
+                msg.error || 'MuJoCo WASM 场景编译失败',
+                this.activeArenaId,
+              );
+            }
           }
         } else if (msg.type === 'state') {
           this.workerBusy = false;
@@ -251,13 +458,28 @@ export class PhysicsBridge {
           this.latestWorkerState = msg;
         }
       };
-      worker.onerror = () => {
-        this.wasmReady = false;
-        this.workerBusy = false;
+      worker.onerror = (ev: ErrorEvent) => {
+        const detail =
+          (typeof ev?.message === 'string' && ev.message.trim()) ||
+          (ev?.error instanceof Error && ev.error.message.trim()) ||
+          'MuJoCo WASM Worker 运行时崩溃';
+        this.reportPhysicsError('WORKER_RUNTIME_ERROR', detail, this.activeArenaId);
+      };
+      worker.onmessageerror = () => {
+        this.reportPhysicsError(
+          'WORKER_RUNTIME_ERROR',
+          'MuJoCo WASM Worker 消息反序列化失败',
+          this.activeArenaId,
+        );
       };
       this.worker = worker;
       return worker;
-    } catch {
+    } catch (err) {
+      this.reportPhysicsError(
+        'WORKER_INIT_FAILED',
+        err instanceof Error ? err.message : String(err),
+        arenaId,
+      );
       return null;
     }
   }
@@ -266,22 +488,31 @@ export class PhysicsBridge {
     arenaId: ArenaId,
     localRobotId: number,
     manifest: RobotManifest,
+    fetchImpl: typeof fetch,
     customPhysicsAssets?: {
       robotXml: string;
       collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
     },
   ): Promise<void> {
-    const worker = this.ensureWorker();
+    const worker = this.ensureWorker(arenaId);
     if (!worker) return;
 
     try {
-      const arenaXmlResp = await fetch(`${this.assetBaseUrl}/arenas/${arenaId}/physics/arena.xml`);
-      if (!arenaXmlResp.ok) return;
+      const arenaXmlUrl = `${this.assetBaseUrl}/arenas/${arenaId}/physics/arena.xml`;
+      const arenaXmlResp = await fetchImpl(arenaXmlUrl);
+      if (!arenaXmlResp.ok) {
+        this.reportPhysicsError(
+          'ASSET_FETCH_FAILED',
+          `赛场物理文件加载失败 (${arenaXmlResp.status} ${arenaXmlUrl})`,
+          arenaId,
+        );
+        return;
+      }
       const arenaXml = await arenaXmlResp.text();
 
       let propsXml: string | undefined;
       if (arenaId === 'rmuc2027_7v7') {
-        const propsResp = await fetch(`${this.assetBaseUrl}/arenas/${arenaId}/physics/props.xml`);
+        const propsResp = await fetchImpl(`${this.assetBaseUrl}/arenas/${arenaId}/physics/props.xml`);
         if (propsResp.ok) propsXml = await propsResp.text();
       }
 
@@ -298,11 +529,18 @@ export class PhysicsBridge {
         }
       } else {
         const robotBase = `${this.assetBaseUrl}/robots/${encodeURIComponent(manifest.profileId)}`;
-        const robotXmlResp = await fetch(`${robotBase}/${manifest.physicsPath}`);
-        if (!robotXmlResp.ok) return;
+        const robotXmlUrl = `${robotBase}/${manifest.physicsPath}`;
+        const robotXmlResp = await fetchImpl(robotXmlUrl);
+        if (!robotXmlResp.ok) {
+          this.reportPhysicsError(
+            'ASSET_FETCH_FAILED',
+            `战车物理文件加载失败 (${robotXmlResp.status} ${robotXmlUrl})`,
+            arenaId,
+          );
+          return;
+        }
         robotXml = await robotXmlResp.text();
 
-        // Discover referenced collision STL mesh files inside <asset><mesh file="..."/>
         const meshPaths = new Set<string>();
         const regex = /<mesh[^>]+file="([^"]+)"/g;
         let match: RegExpExecArray | null;
@@ -314,16 +552,34 @@ export class PhysicsBridge {
           ? manifest.physicsPath.slice(0, manifest.physicsPath.lastIndexOf('/'))
           : '';
         for (const rel of meshPaths) {
-          const fetchPath = physicsDir ? `${robotBase}/${physicsDir}/${rel}` : `${robotBase}/${rel}`;
-          const meshResp = await fetch(fetchPath);
-          if (!meshResp.ok) return; // Missing STL -> stay cleanly on fallback
+          const fetchPath = physicsDir
+            ? `${robotBase}/${physicsDir}/${rel}`
+            : `${robotBase}/${rel}`;
+          const meshResp = await fetchImpl(fetchPath);
+          if (!meshResp.ok) {
+            this.reportPhysicsError(
+              'ASSET_FETCH_FAILED',
+              `碰撞网格加载失败 (${meshResp.status} ${rel})`,
+              arenaId,
+            );
+            return;
+          }
           const buf = await meshResp.arrayBuffer();
           collisionMeshes.push({ relativePath: rel, bytes: buf });
           transferables.push(buf);
         }
       }
 
-      const spawn = getDefaultSpawnPose(arenaId, localRobotId);
+      // Spawn WASM at the robot's CURRENT pose & true floor height (never hardcoded (0,0)!)
+      const currentRobot = this.fallback.getRobotState(localRobotId);
+      const fallbackSpawn = getDefaultSpawnPose(arenaId, localRobotId);
+      const spawnX = currentRobot ? currentRobot.position.x : fallbackSpawn.position.x;
+      const spawnY = currentRobot ? currentRobot.position.y : fallbackSpawn.position.y;
+      const floorZ = sampleArenaFloorZ(arenaId, spawnX, spawnY);
+      const spawnYawRad = currentRobot
+        ? yawFromQuat(currentRobot.orientation)
+        : fallbackSpawn.yawRad;
+
       const reqId = ++this.requestCounter;
       this.activeLoadRequestId = reqId;
       const loadReq: WorkerLoadSceneRequest = {
@@ -335,16 +591,20 @@ export class PhysicsBridge {
         robotXml,
         robotManifest: manifest,
         spawnPosition: {
-          x: spawn.position.x,
-          y: spawn.position.y,
-          z: spawn.position.z + manifest.standingPose.baseHeightM,
+          x: spawnX,
+          y: spawnY,
+          z: floorZ + manifest.standingPose.baseHeightM,
         },
-        spawnYawRad: spawn.yawRad,
+        spawnYawRad,
         collisionMeshes,
       };
       worker.postMessage(loadReq, transferables);
-    } catch {
-      this.wasmReady = false;
+    } catch (err) {
+      this.reportPhysicsError(
+        'WASM_SCENE_LOAD_FAILED',
+        err instanceof Error ? err.message : String(err),
+        arenaId,
+      );
     }
   }
 }

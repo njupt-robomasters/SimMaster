@@ -136,25 +136,6 @@ internal sealed class MacOsPlatformServices : IPlatformServices
         return list.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public void ApplyNoActivateBottomMost(IntPtr nativeWindowHandle) { }
-
-    public bool TryCenterCursorInWindow(IntPtr nativeWindowHandle, out int screenX, out int screenY)
-    {
-        // Reserved for CGWarpMouseCursorPosition
-        screenX = 0;
-        screenY = 0;
-        return false;
-    }
-
-    public void ReleaseCursorLock() { }
-
-    public bool TryGetCursorScreenPosition(out int screenX, out int screenY)
-    {
-        screenX = 0;
-        screenY = 0;
-        return false;
-    }
-
     private sealed class MacOsStubCpuSampler : ISystemCpuSampler
     {
         // Reserved for host_processor_info(PROCESSOR_CPU_LOAD_INFO)

@@ -13,7 +13,9 @@ export interface AssetModelLoaderOptions {
 }
 
 const KNOWN_WEBP_CONVERTED_TEXTURE_RE =
-  /(?:^|\/)(?:concrete|court|deck|metal|rubber)-(?:color|mr|normal)\.png$|\/cad-mr\.png$|\/floor-print\.png$/i;
+  /(?:^|\/)(?:concrete|court|deck|metal|rubber)-(?:color|mr|normal)\.png$|\/cad-mr\.png$/i;
+
+const LOSSLESS_DATA_TEXTURE_RE = /(?:^|\/)(?:floor-print|floor-nir905)\.png$/i;
 
 let meshoptReadyPromise: Promise<void> | null = null;
 
@@ -112,7 +114,7 @@ export class AssetModelLoader {
    */
   async resolveTextureUrl(relPath: string): Promise<string> {
     const normalized = normalizeAssetPath(relPath);
-    if (KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(normalized)) {
+    if (!LOSSLESS_DATA_TEXTURE_RE.test(normalized) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(normalized)) {
       const webpPath = normalized.replace(/\.png$/i, '.webp');
       try {
         return await this.resolveUrl(webpPath);

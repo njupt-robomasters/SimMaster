@@ -15,7 +15,7 @@ const DEFAULT_INDUSTRIAL_CONFIG: IndustrialCameraConfig = {
   targetFps: 30,
   codec: 'mjpeg',
   jpegQuality: 0.82,
-  exposureEv: -3.2,
+  exposureEv: -4.0,
 };
 
 interface BandwidthSample {
@@ -25,11 +25,33 @@ interface BandwidthSample {
 
 type FrameListener = (packet: IndustrialFramePacket) => void;
 
+export interface WebGpuOffscreenCaptureHandle {
+  canvas: HTMLCanvasElement;
+  renderer: {
+    toneMapping: THREE.ToneMapping;
+    toneMappingExposure: number;
+    getRenderTarget?: () => THREE.RenderTarget | null;
+    setRenderTarget?: (target: THREE.RenderTarget | null) => void;
+    render: (scene: THREE.Scene, camera: THREE.Camera) => unknown;
+    readRenderTargetPixelsAsync?: (
+      renderTarget: THREE.RenderTarget,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+    ) => Promise<ArrayBufferView>;
+  };
+  isPreviewingAimbot: boolean;
+}
+
 /**
  * Secondary offscreen industrial aimbot camera streamer (`IIndustrialCameraSource`).
  * Shares the live Three.js scene and lighting base while applying the independent
- * aimbot low-exposure preset (`aimbotImaging`) and encoding compressed MJPEG,
+ * aimbot low-exposure preset (`aimbotImaging`, ACESFilmicToneMapping) and encoding compressed MJPEG,
  * WebCodecs H.264 Annex-B (when available in SecureContext), or raw RGBA8 packets.
+ *
+ * Under WebGPU, captures cleanly via WebGPU offscreen RenderTarget async readback or direct
+ * active-canvas copy — NEVER creating a second incompatible WebGLRenderer on the WebGPU scene.
  */
 export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private config: IndustrialCameraConfig = { ...DEFAULT_INDUSTRIAL_CONFIG };
@@ -37,11 +59,12 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private readonly camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.04, 150);
 
   private renderTarget: THREE.WebGLRenderTarget | null = null;
+  private webGpuRenderTarget: THREE.RenderTarget | null = null;
+  private webGpuOffscreenFailed = false;
   private pixelBuf: Uint8Array | null = null;
   private flippedBuf: Uint8ClampedArray | null = null;
   private captureCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
   private captureCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
-  private fallbackOffscreenRenderer: THREE.WebGLRenderer | null = null;
 
   private h264Encoder: VideoEncoder | null = null;
   private h264ConfiguredKey = '';
@@ -66,7 +89,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       targetFps: Math.max(1, Math.min(120, config.targetFps || 30)),
       codec: config.codec,
       jpegQuality: Math.max(0.5, Math.min(0.95, config.jpegQuality || 0.82)),
-      exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -3.2,
+      exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -4.0,
     };
 
     this.camera.aspect = clampedW / clampedH;
@@ -113,6 +136,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     aimbotImaging: CameraImagingPreset,
     sharedWebGlRenderer: THREE.WebGLRenderer | null,
     nowMs: number,
+    webGpuCapture: WebGpuOffscreenCaptureHandle | null = null,
   ): void {
     if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
     if (this.encodingInFlight) return;
@@ -134,17 +158,57 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       ? aimbotImaging.exposureEv
       : this.config.exposureEv;
     const targetExposure = Math.pow(2, exposureEv);
+    const timestampNs = BigInt(Math.round(nowMs * 1_000_000));
 
-    const renderer = sharedWebGlRenderer ?? this.ensureFallbackOffscreenRenderer(w, h);
-    if (!renderer) return;
+    // WebGL2 path: synchronous shared-context offscreen render target readback
+    if (sharedWebGlRenderer) {
+      this.captureWebGl2(
+        scene,
+        sharedWebGlRenderer,
+        aimbotImaging,
+        targetExposure,
+        w,
+        h,
+        nowMs,
+        timestampNs,
+      );
+      return;
+    }
 
-    this.ensureCaptureBuffers(w, h);
+    // WebGPU path: NEVER create a secondary WebGLRenderer on a WebGPU scene!
+    if (webGpuCapture) {
+      this.captureWebGpu(
+        scene,
+        webGpuCapture,
+        aimbotImaging,
+        targetExposure,
+        w,
+        h,
+        nowMs,
+        timestampNs,
+      );
+    }
+  }
+
+  private captureWebGl2(
+    scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+    aimbotImaging: CameraImagingPreset,
+    targetExposure: number,
+    w: number,
+    h: number,
+    nowMs: number,
+    timestampNs: bigint,
+  ): void {
+    this.ensureCaptureBuffers(w, h, false);
     if (!this.renderTarget || !this.pixelBuf || !this.flippedBuf) return;
 
     const prevTarget = renderer.getRenderTarget();
     const prevExposure = renderer.toneMappingExposure;
+    const prevToneMapping = renderer.toneMapping;
 
     try {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = targetExposure;
       renderer.setRenderTarget(this.renderTarget);
       renderer.clear();
@@ -152,18 +216,133 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       renderer.readRenderTargetPixels(this.renderTarget, 0, 0, w, h, this.pixelBuf);
     } finally {
       renderer.setRenderTarget(prevTarget);
+      renderer.toneMapping = prevToneMapping;
       renderer.toneMappingExposure = prevExposure;
     }
 
-    // Flip WebGL bottom-up rows into standard top-down image rows + optional contrast/ISP curve
-    const contrast = aimbotImaging.contrast || 1.0;
+    this.processPixelRowsAndEmit(this.pixelBuf, true, aimbotImaging.contrast || 1.0, w, h, nowMs, timestampNs);
+  }
+
+  private captureWebGpu(
+    scene: THREE.Scene,
+    handle: WebGpuOffscreenCaptureHandle,
+    aimbotImaging: CameraImagingPreset,
+    targetExposure: number,
+    w: number,
+    h: number,
+    nowMs: number,
+    timestampNs: bigint,
+  ): void {
+    this.ensureCaptureBuffers(w, h, true);
+    const r = handle.renderer;
+
+    // Prefer native WebGPU offscreen RenderTarget + async GPU readback when supported
+    if (
+      !this.webGpuOffscreenFailed &&
+      this.webGpuRenderTarget &&
+      typeof r.setRenderTarget === 'function' &&
+      typeof r.readRenderTargetPixelsAsync === 'function'
+    ) {
+      const prevTarget = typeof r.getRenderTarget === 'function' ? r.getRenderTarget() : null;
+      const prevExposure = r.toneMappingExposure;
+      const prevToneMapping = r.toneMapping;
+
+      try {
+        r.toneMapping = THREE.ACESFilmicToneMapping;
+        r.toneMappingExposure = targetExposure;
+        r.setRenderTarget(this.webGpuRenderTarget);
+        r.render(scene, this.camera);
+      } catch {
+        this.webGpuOffscreenFailed = true;
+      } finally {
+        r.setRenderTarget(prevTarget);
+        r.toneMapping = prevToneMapping;
+        r.toneMappingExposure = prevExposure;
+      }
+
+      if (!this.webGpuOffscreenFailed) {
+        this.encodingInFlight = true;
+        void r
+          .readRenderTargetPixelsAsync(this.webGpuRenderTarget, 0, 0, w, h)
+          .then((view) => {
+            if (this.disposed) {
+              this.encodingInFlight = false;
+              return;
+            }
+            const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+            // WebGPU RenderTarget readback is top-down (no vertical flip)
+            const handedOffAsync = this.processPixelRowsAndEmit(
+              bytes,
+              false,
+              aimbotImaging.contrast || 1.0,
+              w,
+              h,
+              nowMs,
+              timestampNs,
+            );
+            if (!handedOffAsync) {
+              this.encodingInFlight = false;
+            }
+          })
+          .catch(() => {
+            this.webGpuOffscreenFailed = true;
+            this.encodingInFlight = false;
+          });
+        return;
+      }
+    }
+
+    // Safe fallback: blit directly from active WebGPU canvas into 2D capture canvas
+    if (!this.captureCtx || !this.captureCanvas) return;
+    try {
+      this.captureCtx.drawImage(handle.canvas, 0, 0, w, h);
+    } catch {
+      return;
+    }
+
+    if (this.config.codec === 'rgba') {
+      try {
+        const img = this.captureCtx.getImageData(0, 0, w, h);
+        this.emitPacket({
+          seq: ++this.seq,
+          timestampNs,
+          width: w,
+          height: h,
+          codec: 'rgba',
+          payload: new Uint8Array(img.data.buffer.slice(0)),
+        });
+      } catch {
+        // ignore readback failure
+      }
+      return;
+    }
+
+    if (this.config.codec === 'h264' && this.tryEncodeH264(w, h, nowMs, timestampNs)) {
+      return;
+    }
+    this.encodeMjpegAsync(w, h, timestampNs);
+  }
+
+  /**
+   * Copy RGBA pixel rows (optionally flipping Y and applying contrast curve) and emit/encode.
+   * Returns `true` when an async MJPEG encode owns resetting `encodingInFlight`.
+   */
+  private processPixelRowsAndEmit(
+    src: Uint8Array,
+    flipY: boolean,
+    contrast: number,
+    w: number,
+    h: number,
+    nowMs: number,
+    timestampNs: bigint,
+  ): boolean {
+    if (!this.flippedBuf || src.byteLength < w * h * 4) return false;
     const rowBytes = w * 4;
-    const src = this.pixelBuf;
     const dst = this.flippedBuf;
     const applyContrast = Math.abs(contrast - 1.0) > 0.02;
 
     for (let y = 0; y < h; y++) {
-      const srcOffset = (h - 1 - y) * rowBytes;
+      const srcOffset = (flipY ? h - 1 - y : y) * rowBytes;
       const dstOffset = y * rowBytes;
       if (!applyContrast) {
         dst.set(src.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
@@ -177,8 +356,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
     }
 
-    const timestampNs = BigInt(Math.round(nowMs * 1_000_000));
-
     if (this.config.codec === 'rgba') {
       const payload = new Uint8Array(dst.buffer.slice(0));
       this.emitPacket({
@@ -189,10 +366,9 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
         codec: 'rgba',
         payload,
       });
-      return;
+      return false;
     }
 
-    // Blit into capture canvas for MJPEG or WebCodecs H.264 encoding
     if (this.captureCtx && typeof ImageData !== 'undefined') {
       const imgData = new ImageData(
         new Uint8ClampedArray(dst.buffer, dst.byteOffset, dst.byteLength) as Uint8ClampedArray<ArrayBuffer>,
@@ -203,11 +379,11 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
 
     if (this.config.codec === 'h264' && this.tryEncodeH264(w, h, nowMs, timestampNs)) {
-      return;
+      return false;
     }
 
-    // Default / automatic fallback: compressed MJPEG
     this.encodeMjpegAsync(w, h, timestampNs);
+    return true;
   }
 
   private tryEncodeH264(
@@ -223,7 +399,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       return false;
     }
 
-    // H.264 requires even dimensions
     if ((w & 1) !== 0 || (h & 1) !== 0) return false;
 
     const cfgKey = `${w}x${h}@${this.config.targetFps}`;
@@ -292,7 +467,10 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
   private encodeMjpegAsync(w: number, h: number, timestampNs: bigint): void {
     const canvas = this.captureCanvas;
-    if (!canvas) return;
+    if (!canvas) {
+      this.encodingInFlight = false;
+      return;
+    }
     this.encodingInFlight = true;
 
     const quality = this.config.jpegQuality;
@@ -349,26 +527,40 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
   }
 
-  private ensureCaptureBuffers(w: number, h: number): void {
+  private ensureCaptureBuffers(w: number, h: number, forWebGpu: boolean): void {
+    const existingTarget = forWebGpu ? this.webGpuRenderTarget : this.renderTarget;
     if (
-      this.renderTarget &&
-      this.renderTarget.width === w &&
-      this.renderTarget.height === h &&
+      existingTarget &&
+      existingTarget.width === w &&
+      existingTarget.height === h &&
       this.captureCanvas
     ) {
       return;
     }
     this.disposeCaptureBuffers();
 
-    this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
-      colorSpace: THREE.SRGBColorSpace,
-      depthBuffer: true,
-      stencilBuffer: false,
-    });
+    if (forWebGpu) {
+      this.webGpuRenderTarget = new THREE.RenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        colorSpace: THREE.SRGBColorSpace,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+    } else {
+      this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        colorSpace: THREE.SRGBColorSpace,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+    }
+
     this.pixelBuf = new Uint8Array(w * h * 4);
     this.flippedBuf = new Uint8ClampedArray(w * h * 4);
 
@@ -381,32 +573,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       c.height = h;
       this.captureCanvas = c;
       this.captureCtx = c.getContext('2d', { willReadFrequently: false });
-    }
-  }
-
-  private ensureFallbackOffscreenRenderer(w: number, h: number): THREE.WebGLRenderer | null {
-    if (this.fallbackOffscreenRenderer) {
-      this.fallbackOffscreenRenderer.setSize(w, h, false);
-      return this.fallbackOffscreenRenderer;
-    }
-    if (typeof document === 'undefined') return null;
-    try {
-      const hiddenCanvas = document.createElement('canvas');
-      hiddenCanvas.width = w;
-      hiddenCanvas.height = h;
-      const renderer = new THREE.WebGLRenderer({
-        canvas: hiddenCanvas,
-        antialias: false,
-        powerPreference: 'high-performance',
-        alpha: false,
-      });
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.setSize(w, h, false);
-      this.fallbackOffscreenRenderer = renderer;
-      return renderer;
-    } catch {
-      return null;
     }
   }
 
@@ -427,6 +593,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private disposeCaptureBuffers(): void {
     this.renderTarget?.dispose();
     this.renderTarget = null;
+    this.webGpuRenderTarget?.dispose();
+    this.webGpuRenderTarget = null;
     this.pixelBuf = null;
     this.flippedBuf = null;
     this.captureCanvas = null;
@@ -438,8 +606,6 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.listeners.clear();
     this.closeH264Encoder();
     this.disposeCaptureBuffers();
-    this.fallbackOffscreenRenderer?.dispose();
-    this.fallbackOffscreenRenderer = null;
     this.bandwidthWindow.length = 0;
   }
 }

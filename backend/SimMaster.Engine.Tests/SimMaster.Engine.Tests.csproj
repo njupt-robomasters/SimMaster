@@ -16,6 +16,8 @@
   <ItemGroup>
     <ProjectReference Include="..\SimMaster.Engine\SimMaster.Engine.csproj" />
     <ProjectReference Include="..\SimMaster.Core\SimMaster.Core.csproj" />
+    <ProjectReference Include="..\SimMaster.Physics\SimMaster.Physics.csproj" />
+    <ProjectReference Include="..\SimMaster.Mcu\SimMaster.Mcu.csproj" />
     <ProjectReference Include="..\SimMaster.Sensors\SimMaster.Sensors.csproj" />
   </ItemGroup>
 </Project>

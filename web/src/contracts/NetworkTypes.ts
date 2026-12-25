@@ -49,6 +49,57 @@ export interface RoomMemberView {
   rttMs: number;
   /** True if peer's client has local engine / MCU capability */
   hasLocalEngine: boolean;
+  /** True if this member is the immutable original room creator (bound to publicPlayerId) */
+  isOriginalOwner?: boolean;
+  /** True if this member is currently serving as the authoritative acting host */
+  isActingHost?: boolean;
+}
+
+export type HostMigrationStatus =
+  | 'normal'
+  | 'electing'
+  | 'migrated'
+  | 'returning-to-owner'
+  | 'degraded-partial-mesh';
+
+export interface HostMigrationSnapshot {
+  /** Immutable cryptographic publicPlayerId of the player who created the room */
+  originalHostPublicId: string | null;
+  /** Current or last-known WebRTC peerId of the original room creator */
+  originalHostPeerId: string | null;
+  /** WebRTC peerId of the peer currently serving as authoritative host */
+  actingHostPeerId: string | null;
+  /** Cryptographic publicPlayerId of the current acting host */
+  actingHostPublicId: string | null;
+  /** Monotonically increasing authority epoch incremented on every handover */
+  authorityEpoch: number;
+  status: HostMigrationStatus;
+  /** Peers unreachable from the elected acting host under degraded partial-mesh topology */
+  unreachablePeerIds: string[];
+  /** Latest human-readable host migration / handover diagnostic message */
+  lastEventMessage: string | null;
+  lastTransitionAtMs: number;
+}
+
+export type HostMigrationEventKind =
+  | 'election-started'
+  | 'host-migrated'
+  | 'degraded-partial-mesh'
+  | 'owner-return-started'
+  | 'owner-return-completed'
+  | 'owner-return-rejected'
+  | 'ice-restart-requested';
+
+export interface HostMigrationEvent {
+  kind: HostMigrationEventKind;
+  authorityEpoch: number;
+  actingHostPeerId: string | null;
+  actingHostPublicId: string | null;
+  originalHostPublicId: string | null;
+  unreachablePeerIds: string[];
+  status: HostMigrationStatus;
+  message: string;
+  timestampMs: number;
 }
 
 export interface RelayEndpointConfig {

@@ -19,15 +19,46 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const VERIFY_DIR = path.join(REPO_ROOT, 'tmp', 'verify');
 const WEB_DIST = path.join(REPO_ROOT, 'web', 'dist');
 const ASSETS_DIR = path.join(REPO_ROOT, 'assets');
+const HOST_RID =
+  process.platform === 'win32'
+    ? process.arch === 'arm64'
+      ? 'win-arm64'
+      : 'win-x64'
+    : process.platform === 'darwin'
+      ? process.arch === 'arm64'
+        ? 'osx-arm64'
+        : 'osx-x64'
+      : process.arch === 'arm64'
+        ? 'linux-arm64'
+        : 'linux-x64';
 const ENGINE_DLL_CANDIDATES = [
-  path.join(REPO_ROOT, 'backend', 'build', 'windows', 'intermediate', 'dotnet', 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
-  path.join(REPO_ROOT, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'SimMaster.Engine.dll'),
+  path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', HOST_RID, 'SimMaster.Engine.dll'),
+  path.join(REPO_ROOT, 'backend', '.artifacts', HOST_RID, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
+  path.join(REPO_ROOT, 'backend', '.artifacts', HOST_RID, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
 ];
 const ENGINE_DLL = ENGINE_DLL_CANDIDATES.find((p) => fs.existsSync(p)) || ENGINE_DLL_CANDIDATES[0];
-const DOTNET_BIN =
-  process.platform === 'win32'
-    ? 'E:\\rm\\code\\potential\\SimMaster\\tools\\windows\\dotnet\\dotnet.exe'
-    : 'dotnet';
+function resolveDotnetBin() {
+  if (process.env.DOTNET_EXE && fs.existsSync(process.env.DOTNET_EXE)) {
+    return process.env.DOTNET_EXE;
+  }
+  const platformDir =
+    process.platform === 'win32'
+      ? 'windows'
+      : process.platform === 'darwin'
+        ? 'macos'
+        : 'linux';
+  const exeName = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
+  const candidates = [
+    path.join(REPO_ROOT, 'tools', platformDir, 'dotnet', exeName),
+    path.resolve(REPO_ROOT, '..', 'SimMaster', 'tools', platformDir, 'dotnet', exeName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return 'dotnet';
+}
+
+const DOTNET_BIN = resolveDotnetBin();
 
 const CHROME_CANDIDATES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',

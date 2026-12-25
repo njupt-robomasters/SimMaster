@@ -7,11 +7,13 @@ import {
   type ArenaId,
   type AssetCacheSummary,
   type CameraImagingPreset,
+  type CameraMode,
   type ControlLeaseState,
   type ControlSource,
   type EngineCapabilities,
   type EngineWelcomePayload,
   type GpuAdapterInfo,
+  type HostMigrationSnapshot,
   type KeyBindingsConfig,
   type LanWebServerStatus,
   type LobbyRules,
@@ -34,7 +36,19 @@ import {
   type TurnConfig,
   type VenueId,
 } from '@/contracts';
-import { detectInitialLanguage, LANGUAGE_STORAGE_KEY, type SupportedLanguage } from '@/i18n';
+import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import {
+  clearAllWebCachesPreservingIdentity,
+  type ClearWebCachesOptions,
+  type ClearWebCachesResult,
+} from '@/identity';
+import {
+  detectInitialLanguagePreference,
+  LANGUAGE_STORAGE_KEY,
+  resolveLanguagePreference,
+  type LanguagePreference,
+  type SupportedLanguage,
+} from '@/i18n';
 import {
   DEFAULT_ARENAS,
   DEFAULT_AUDIO_CONFIG,
@@ -63,6 +77,7 @@ export const MAX_OSCILLOSCOPE_SAMPLES = 1200;
 
 export interface OpenOverlaysState {
   settings: boolean;
+  playerSettings: boolean;
   oscilloscope: boolean;
   vt13: boolean;
   touchEditor: boolean;
@@ -72,6 +87,7 @@ export interface OpenOverlaysState {
 
 const INITIAL_OVERLAYS: OpenOverlaysState = {
   settings: false,
+  playerSettings: false,
   oscilloscope: false,
   vt13: false,
   touchEditor: false,
@@ -131,9 +147,11 @@ export interface AppStoreState {
   openOverlays: OpenOverlaysState;
   settingsTab: SettingsTabId;
   pendingMultiplayerEntry: boolean;
+  cameraMode: CameraMode;
+  bootDecision: BootRestoreDecision | null;
 
   // Localization
-  language: SupportedLanguage;
+  language: LanguagePreference;
 
   // Capabilities & Local Engine Lease
   capabilities: EngineCapabilities;
@@ -171,6 +189,7 @@ export interface AppStoreState {
   rooms: RoomDirectoryEntry[];
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
+  hostMigration: HostMigrationSnapshot | null;
   lobbyRules: LobbyRules;
   relays: RelayEndpointConfig[];
   turnConfig: TurnConfig;
@@ -181,6 +200,7 @@ export interface AppStoreState {
   logLevel: LogLevel;
   logStats: LogStorageStats | null;
   assetCacheSummary: AssetCacheSummary | null;
+  physicsError: string | null;
   vt13State: Vt13ControlState;
 
   // Notifications & Command Bus
@@ -194,10 +214,13 @@ export interface AppStoreState {
   toggleOverlay: (overlay: OverlayId) => void;
   closeAllOverlays: () => void;
   setSettingsTab: (tab: SettingsTabId) => void;
+  setCameraMode: (mode: CameraMode) => void;
+  setBootDecision: (decision: BootRestoreDecision | null) => void;
+  setHostMigration: (migration: HostMigrationSnapshot | null) => void;
   requestMultiplayerEntry: () => void;
 
   // Actions — Language
-  setLanguage: (language: SupportedLanguage) => void;
+  setLanguage: (language: LanguagePreference) => void;
   toggleLanguage: () => void;
 
   // Actions — Capabilities & Engine
@@ -269,6 +292,8 @@ export interface AppStoreState {
   setLogLevel: (level: LogLevel) => void;
   setLogStats: (stats: LogStorageStats | null) => void;
   setAssetCacheSummary: (summary: AssetCacheSummary | null) => void;
+  setPhysicsError: (error: string | null) => void;
+  clearNonIdentityWebCaches: (options?: ClearWebCachesOptions) => Promise<ClearWebCachesResult>;
   setVt13State: (state: Vt13ControlState) => void;
   patchVt13State: (patch: Partial<Vt13ControlState>) => void;
 
@@ -299,7 +324,9 @@ function createInitialDataState() {
     openOverlays: { ...INITIAL_OVERLAYS },
     settingsTab: 'graphics' as SettingsTabId,
     pendingMultiplayerEntry: false,
-    language: detectInitialLanguage(),
+    cameraMode: 3 as CameraMode,
+    bootDecision: null as BootRestoreDecision | null,
+    language: detectInitialLanguagePreference(),
     capabilities: {
       ...DEFAULT_WEB_CAPABILITIES,
       availableRenderBackends: [...DEFAULT_WEB_CAPABILITIES.availableRenderBackends],
@@ -313,7 +340,7 @@ function createInitialDataState() {
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
-    arenaId: 'rmul2027_3v3' as ArenaId,
+    arenaId: 'rmuc2027_7v7' as ArenaId,
     venueId: 'default_studio' as VenueId,
     selectedProfileId: 'wheel_leg',
     selectedTeam: 'red' as TeamSide,
@@ -330,6 +357,7 @@ function createInitialDataState() {
     rooms: [] as RoomDirectoryEntry[],
     currentRoom: null as RoomDirectoryEntry | null,
     roomMembers: [] as RoomMemberView[],
+    hostMigration: null as HostMigrationSnapshot | null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },
     relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
     turnConfig: {
@@ -342,6 +370,7 @@ function createInitialDataState() {
     logLevel: 'Info' as LogLevel,
     logStats: null as LogStorageStats | null,
     assetCacheSummary: null as AssetCacheSummary | null,
+    physicsError: null as string | null,
     vt13State: { ...DEFAULT_VT13_STATE, leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean], pressedKeys: {} },
     toastNotifications: [] as ToastItem[],
     commands: {} as AppCommandBus,
@@ -396,6 +425,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }),
 
   setSettingsTab: (settingsTab) => set({ settingsTab }),
+  setCameraMode: (cameraMode) => set({ cameraMode }),
+  setBootDecision: (bootDecision) => set({ bootDecision }),
+  setHostMigration: (hostMigration) => set({ hostMigration }),
 
   requestMultiplayerEntry: () => {
     const state = get();
@@ -421,14 +453,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
     }
     if (typeof document !== 'undefined') {
-      document.documentElement.lang = language;
+      document.documentElement.lang = resolveLanguagePreference(language);
     }
     set({ language });
     get().commands.syncLanguage?.(language);
   },
 
   toggleLanguage: () => {
-    const next: SupportedLanguage = get().language === 'zh-CN' ? 'en-US' : 'zh-CN';
+    const resolved = resolveLanguagePreference(get().language);
+    const next: SupportedLanguage = resolved === 'zh-CN' ? 'en-US' : 'zh-CN';
     get().setLanguage(next);
   },
 
@@ -709,7 +742,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const next: KeyBindingsConfig = { ...current, [action]: code };
     for (const key of Object.keys(current) as Array<keyof KeyBindingsConfig>) {
       if (key !== action && current[key] === code) {
-        next[key] = prevCode;
+        (next as unknown as Record<string, string | undefined>)[key] = prevCode;
         swappedWith = key;
         break;
       }
@@ -738,6 +771,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setLogStats: (logStats) => set({ logStats }),
   setAssetCacheSummary: (assetCacheSummary) => set({ assetCacheSummary }),
+  setPhysicsError: (physicsError) => set({ physicsError }),
+
+  clearNonIdentityWebCaches: async (options) => {
+    const result = await clearAllWebCachesPreservingIdentity({
+      beforeClear: async () => {
+        await options?.beforeClear?.();
+        if (!options?.beforeClear) {
+          await get().commands.clearAssetCache?.();
+        }
+      },
+      ...options,
+    });
+    set({
+      assetCacheSummary: null,
+      logStats: null,
+      physicsError: null,
+    });
+    return result;
+  },
 
   setVt13State: (vt13State) => {
     set({ vt13State });
