@@ -9,16 +9,15 @@ import {
   type RoundEditorState,
   type ValueEditorState,
 } from './ScoreboardInlineEditors';
-import { RobotPrecisionRefereeMenu } from './RobotPrecisionRefereeMenu';
+import {
+  RobotPrecisionRefereeMenu,
+  type RobotContextMenuState,
+} from './RobotPrecisionRefereeMenu';
 
 export type { RoundEditorState, ValueEditorState } from './ScoreboardInlineEditors';
+export type { RobotContextMenuState } from './RobotPrecisionRefereeMenu';
 
 export interface HoverPopoverState {
-  meta: RosterSlotMeta;
-  pos: AnchorPos;
-}
-
-export interface RobotContextMenuState {
   meta: RosterSlotMeta;
   pos: AnchorPos;
 }

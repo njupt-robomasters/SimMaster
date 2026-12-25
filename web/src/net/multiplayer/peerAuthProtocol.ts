@@ -1,4 +1,5 @@
 import type {
+  ArenaId,
   DataChannelIndex,
   IdentityChallenge,
   LobbyRules,
@@ -74,9 +75,13 @@ export interface InboundTransportDispatchContext {
   mergePropState: (prop: PropPoseStateMsg) => void;
   acceptRoomMeta: (meta: RoomMetaMsg) => {
     accepted: boolean;
+    roomName?: string;
+    arenaId?: ArenaId;
+    format?: string;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
   };
+  applyRoomMeta?: (patch: { roomName?: string; arenaId?: ArenaId; format?: string }) => void;
   applyRobotParameters: (params: RobotParametersStateMsg) => void;
   applyLobbyRules: (rules: LobbyRules) => void;
   setHandshakeError: (reason: string) => void;
@@ -217,20 +222,43 @@ export async function openLanWsClient(params: {
  * Manages Ch3 `HelloReq/HelloResp` handshake validation, `SMA1` anti-impersonation auth,
  * and inbound transport frame routing across Ch0..Ch3.
  */
+interface PendingReauthHelloMeta {
+  accountId: string;
+  displayName: string;
+  hasLocalEngine: boolean;
+}
+
 export class PeerAuthProtocol {
   private readonly pendingChallenges = new Map<string, IdentityChallenge>();
+  private readonly pendingReauthHello = new Map<string, PendingReauthHelloMeta>();
   private readonly rejectedPeers = new Set<string>();
 
   constructor(private readonly identity: IdentityService) {}
 
   clear(): void {
     this.pendingChallenges.clear();
+    this.pendingReauthHello.clear();
     this.rejectedPeers.clear();
   }
 
   handlePeerLeave(peerId: string): void {
     this.pendingChallenges.delete(peerId);
+    this.pendingReauthHello.delete(peerId);
     this.rejectedPeers.delete(peerId);
+  }
+
+  private isAuthoritativeHostSender(
+    ctx: InboundTransportDispatchContext,
+    authCtx: PeerAuthContext,
+    peerId: string,
+  ): boolean {
+    if (ctx.isHost) return false;
+    if (ctx.transportKind === 'lan-ws') return peerId === 'lan-host';
+    return Boolean(authCtx.actingHostPeerId && peerId === authCtx.actingHostPeerId);
+  }
+
+  private isVerifiedPeer(authCtx: PeerAuthContext, peerId: string): boolean {
+    return authCtx.members.some((m) => m.peerId === peerId && m.isVerifiedIdentity);
   }
 
   async dispatchInboundBytes(
@@ -239,20 +267,26 @@ export class PeerAuthProtocol {
     channel: DataChannelIndex,
     bytes: Uint8Array,
   ): Promise<void> {
-    if (ctx.isHost && ctx.engineConnected) ctx.relayToEngine(peerId, channel, bytes);
-
-    if (channel === 1 || channel === 3) {
-      const migrationMsg = tryDecodeMigrationFrame(bytes);
-      if (migrationMsg) {
-        await ctx.handleMigrationControl(peerId, migrationMsg);
-        return;
-      }
-    }
+    const authCtx = ctx.getPeerAuthContext();
+    const isRejected = this.rejectedPeers.has(peerId);
 
     if (channel === 3) {
       const authMsg = tryDecodeAuthFrame(bytes);
       if (authMsg) {
-        await this.handleAuthFrame(ctx.getPeerAuthContext(), peerId, authMsg);
+        // Rejected peers may ONLY finish a pending re-challenge (`auth.response`) issued after a valid helloReq.
+        if (isRejected && !(ctx.isHost && authMsg.type === 'auth.response' && this.pendingChallenges.has(peerId))) {
+          return;
+        }
+        await this.handleAuthFrame(authCtx, peerId, authMsg);
+        return;
+      }
+    }
+
+    if (channel === 1 || channel === 3) {
+      const migrationMsg = tryDecodeMigrationFrame(bytes);
+      if (migrationMsg) {
+        if (isRejected) return;
+        await ctx.handleMigrationControl(peerId, migrationMsg);
         return;
       }
     }
@@ -266,29 +300,48 @@ export class PeerAuthProtocol {
 
     const payloadKind = getEnvelopePayloadKind(envelope);
     if (!payloadKind) return;
-    if (this.rejectedPeers.has(peerId) && payloadKind !== 'helloReq') return;
+    if (isRejected && payloadKind !== 'helloReq') return;
+
+    const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
+    if (ctx.isHost && ctx.engineConnected && isVerified) {
+      ctx.relayToEngine(peerId, channel, bytes);
+    }
 
     const syncSource: RemoteSyncSource = ctx.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
 
     if (envelope.worldFrame) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, Date.now(), syncSource, peerId);
       if (!res.accepted) return;
       ctx.onWorldFrame(envelope.worldFrame, res.robots, syncSource, peerId);
     } else if (envelope.clientFrame) {
+      if (!ctx.isHost || !isVerified) return;
       if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, Date.now(), syncSource, peerId)) return;
     } else if (envelope.matchTick) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       if (!ctx.acceptMatchTick(envelope.matchTick)) return;
       ctx.onMatchTick(envelope.matchTick, peerId);
     } else if (envelope.propOverride?.state) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       ctx.mergePropState(envelope.propOverride.state);
-    } else if (envelope.helloReq && ctx.isHost) {
-      this.handleInboundHelloReq(ctx.getPeerAuthContext(), peerId, envelope);
-    } else if (envelope.helloResp && !ctx.isHost) {
+    } else if (envelope.helloReq) {
+      if (!ctx.isHost) return;
+      this.handleInboundHelloReq(authCtx, peerId, envelope);
+    } else if (envelope.helloResp) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const check = validateHelloResp(envelope.helloResp);
       if (!check.ok) ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
     } else if (envelope.roomMeta) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const metaRes = ctx.acceptRoomMeta(envelope.roomMeta);
       if (!metaRes.accepted) return;
+      if (metaRes.roomName || metaRes.arenaId || metaRes.format) {
+        ctx.applyRoomMeta?.({
+          ...(metaRes.roomName ? { roomName: metaRes.roomName } : {}),
+          ...(metaRes.arenaId ? { arenaId: metaRes.arenaId } : {}),
+          ...(metaRes.format ? { format: metaRes.format } : {}),
+        });
+      }
       if (metaRes.robotParameters) ctx.applyRobotParameters(metaRes.robotParameters);
       if (metaRes.rules) ctx.applyLobbyRules(metaRes.rules);
     }
@@ -308,11 +361,40 @@ export class PeerAuthProtocol {
       return;
     }
 
-    this.rejectedPeers.delete(peerId);
     const hasLocalEngine = req?.platformKind === 'desktop';
     const allowCombat = ctx.allowDirectControl || hasLocalEngine;
-    const existingMember = ctx.members.find((m) => m.peerId === peerId);
+    const wasRejected = this.rejectedPeers.has(peerId);
 
+    const now = Date.now();
+    for (const [k, existingChallenge] of this.pendingChallenges.entries()) {
+      if (now - existingChallenge.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
+        this.pendingChallenges.delete(k);
+        this.pendingReauthHello.delete(k);
+      }
+    }
+    if (!this.pendingChallenges.has(peerId) && this.pendingChallenges.size >= MAX_PENDING_AUTH_CHALLENGES) {
+      const oldestKey = this.pendingChallenges.keys().next().value;
+      if (oldestKey) {
+        this.pendingChallenges.delete(oldestKey);
+        this.pendingReauthHello.delete(oldestKey);
+      }
+    }
+
+    // Do NOT clear `rejectedPeers` until cryptographic auth verification succeeds.
+    // Issue a clean re-challenge while keeping all non-auth packets blocked.
+    if (wasRejected) {
+      this.pendingReauthHello.set(peerId, {
+        accountId: req?.accountId ?? '',
+        displayName: req?.displayName || `Peer ${peerId.slice(0, 6)}`,
+        hasLocalEngine,
+      });
+      const challenge = this.identity.createChallenge(ctx.roomId ?? 'room');
+      this.pendingChallenges.set(peerId, challenge);
+      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
+      return;
+    }
+
+    const existingMember = ctx.members.find((m) => m.peerId === peerId);
     const updatedMembers: RoomMemberView[] = existingMember
       ? ctx.members.map((m) =>
           m.peerId === peerId
@@ -347,6 +429,7 @@ export class PeerAuthProtocol {
         ];
     ctx.updateMembersAndError({ members: updatedMembers });
 
+    ctx.onHostPeerAccepted(peerId);
     ctx.sendCh3Bytes(
       encodeEnvelope({
         helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
@@ -354,19 +437,9 @@ export class PeerAuthProtocol {
       peerId,
     );
 
-    const now = Date.now();
-    for (const [k, existingChallenge] of this.pendingChallenges.entries()) {
-      if (now - existingChallenge.issuedAtMs > AUTH_CHALLENGE_TTL_MS) this.pendingChallenges.delete(k);
-    }
-    if (!this.pendingChallenges.has(peerId) && this.pendingChallenges.size >= MAX_PENDING_AUTH_CHALLENGES) {
-      const oldestKey = this.pendingChallenges.keys().next().value;
-      if (oldestKey) this.pendingChallenges.delete(oldestKey);
-    }
-
     const challenge = this.identity.createChallenge(ctx.roomId ?? 'room');
     this.pendingChallenges.set(peerId, challenge);
     ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
-    ctx.onHostPeerAccepted(peerId);
   }
 
   async handleAuthFrame(ctx: PeerAuthContext, peerId: string, msg: AuthFrameMessage): Promise<void> {
@@ -391,6 +464,8 @@ export class PeerAuthProtocol {
       const expected = this.pendingChallenges.get(peerId);
       if (!expected) return;
       this.pendingChallenges.delete(peerId);
+      const reauthMeta = this.pendingReauthHello.get(peerId);
+      this.pendingReauthHello.delete(peerId);
 
       if (Date.now() - expected.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
         this.rejectedPeers.add(peerId);
@@ -411,25 +486,65 @@ export class PeerAuthProtocol {
         return;
       }
 
-      ctx.updateMembersAndError({
-        members: ctx.members.map((m) =>
-          m.peerId === peerId
-            ? {
-                ...m,
-                publicPlayerId: msg.response.proof.publicPlayerId,
-                displayName: msg.response.proof.displayName || m.displayName,
-                isVerifiedIdentity: true,
-                isOriginalOwner: msg.response.proof.publicPlayerId === ctx.originalHostPublicId,
-              }
-            : m,
-        ),
-      });
+      const wasRejected = this.rejectedPeers.delete(peerId);
+      const hasMember = ctx.members.some((m) => m.peerId === peerId);
+      const verifiedPublicId = msg.response.proof.publicPlayerId;
+      const verifiedDisplayName = msg.response.proof.displayName || reauthMeta?.displayName || `Peer ${peerId.slice(0, 6)}`;
+      const hasLocalEngine = reauthMeta?.hasLocalEngine ?? false;
+      const allowCombat = ctx.allowDirectControl || hasLocalEngine;
+
+      const updatedMembers: RoomMemberView[] = hasMember
+        ? ctx.members.map((m) =>
+            m.peerId === peerId
+              ? {
+                  ...m,
+                  publicPlayerId: verifiedPublicId,
+                  displayName: msg.response.proof.displayName || m.displayName,
+                  isVerifiedIdentity: true,
+                  isOriginalOwner: verifiedPublicId === ctx.originalHostPublicId,
+                }
+              : m,
+          )
+        : [
+            ...ctx.members,
+            {
+              peerId,
+              publicPlayerId: verifiedPublicId,
+              displayName: verifiedDisplayName,
+              role: allowCombat ? 0 : 1,
+              robotId: 0,
+              profileId: 'wheel_leg',
+              isReady: false,
+              isOwner: false,
+              isOriginalOwner: verifiedPublicId === ctx.originalHostPublicId,
+              isActingHost: false,
+              isAdmin: false,
+              isOnline: true,
+              isVerifiedIdentity: true,
+              connectionPath: 'connecting' as PeerConnectionPath,
+              rttMs: -1,
+              hasLocalEngine,
+            },
+          ];
+
+      ctx.updateMembersAndError({ members: updatedMembers });
+      if (wasRejected) {
+        ctx.onHostPeerAccepted(peerId);
+        ctx.sendCh3Bytes(
+          encodeEnvelope({
+            helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
+          }),
+          peerId,
+        );
+      }
       ctx.onHostPeerVerified(peerId);
     }
   }
 
   private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, lastError: string): void {
     this.rejectedPeers.add(peerId);
+    this.pendingChallenges.delete(peerId);
+    this.pendingReauthHello.delete(peerId);
     ctx.sendCh3Bytes(
       encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, assignedPeerId: '' } }),
       peerId,

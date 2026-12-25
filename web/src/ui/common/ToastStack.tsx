@@ -2,12 +2,13 @@ import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { useAppStore, type ToastItem, type ToastKind } from '@/store';
 import { ChamferPanel, type ChamferAccent } from './ChamferPanel';
+import { useViewportHudScale } from './ScaledAnchorBox';
 
 const ICON_BY_KIND: Record<ToastKind, React.ReactNode> = {
-  info: <Info className="w-4 h-4 text-[#38BDF8] shrink-0" />,
-  success: <CheckCircle2 className="w-4 h-4 text-[#2ECC71] shrink-0" />,
-  warning: <AlertTriangle className="w-4 h-4 text-[#F4A261] shrink-0" />,
-  error: <XCircle className="w-4 h-4 text-[#E63946] shrink-0" />,
+  info: <Info className="w-4 h-4 text-[#38B6FF] shrink-0" />,
+  success: <CheckCircle2 className="w-4 h-4 text-[#36D97C] shrink-0" />,
+  warning: <AlertTriangle className="w-4 h-4 text-[#F6C84C] shrink-0" />,
+  error: <XCircle className="w-4 h-4 text-[#E95661] shrink-0" />,
 };
 
 const ACCENT_BY_KIND: Record<ToastKind, ChamferAccent> = {
@@ -19,17 +20,51 @@ const ACCENT_BY_KIND: Record<ToastKind, ChamferAccent> = {
 
 const HEX_BY_KIND: Record<ToastKind, string> = {
   info: '#38B6FF',
-  success: '#2ECC71',
-  warning: '#F4A261',
-  error: '#E63946',
+  success: '#36D97C',
+  warning: '#F6C84C',
+  error: '#E95661',
 };
 
-function ToastRow({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string) => void }) {
+const ARENA_TEXT_BY_KIND: Record<ToastKind, string> = {
+  info: '#7CE0FF',
+  success: '#7AF0AA',
+  warning: '#FDE08D',
+  error: '#FFA2AA',
+};
+
+function ToastRow({
+  item,
+  onDismiss,
+  arenaBanner = false,
+}: {
+  item: ToastItem;
+  onDismiss: (id: string) => void;
+  arenaBanner?: boolean;
+}) {
   useEffect(() => {
     if (item.durationMs <= 0) return;
     const timer = window.setTimeout(() => onDismiss(item.id), item.durationMs);
     return () => window.clearTimeout(timer);
   }, [item.id, item.durationMs, onDismiss]);
+
+  if (arenaBanner) {
+    return (
+      <ChamferPanel
+        role="alert"
+        accent={ACCENT_BY_KIND[item.kind]}
+        accentEdge="left"
+        accentColor={HEX_BY_KIND[item.kind]}
+        borderColor={HEX_BY_KIND[item.kind]}
+        surfaceColor="rgba(11, 18, 31, 0.95)"
+        cutSize={8}
+        className="pointer-events-none max-w-[540px] shadow-[0_8px_24px_rgba(2,6,14,0.68)]"
+        bodyClassName="flex items-center justify-center px-4 py-[7px] text-[13px] font-semibold tracking-wide leading-snug"
+        data-toast-kind={item.kind}
+      >
+        <span style={{ color: ARENA_TEXT_BY_KIND[item.kind] }}>{item.message}</span>
+      </ChamferPanel>
+    );
+  }
 
   return (
     <ChamferPanel
@@ -37,11 +72,12 @@ function ToastRow({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string
       accent={ACCENT_BY_KIND[item.kind]}
       accentEdge="left"
       accentColor={HEX_BY_KIND[item.kind]}
-      borderColor={`${HEX_BY_KIND[item.kind]}88`}
-      surfaceColor="rgba(11, 18, 31, 0.94)"
+      borderColor={`${HEX_BY_KIND[item.kind]}AA`}
+      surfaceColor="rgba(11, 18, 31, 0.95)"
       cutSize={8}
       className="pointer-events-auto max-w-sm shadow-xl"
       bodyClassName="flex items-start gap-2.5 px-3.5 py-2.5 text-xs text-[#F0F4F8]"
+      data-toast-kind={item.kind}
     >
       {ICON_BY_KIND[item.kind]}
       <span className="flex-1 leading-relaxed break-words">{item.message}</span>
@@ -58,13 +94,30 @@ function ToastRow({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string
 }
 
 export function ToastStack({ className = '' }: { className?: string }) {
+  const screen = useAppStore((s) => s.screen);
   const toasts = useAppStore((s) => s.toastNotifications);
   const dismissToast = useAppStore((s) => s.dismissToast);
+  const hudScale = useViewportHudScale(1920, 1080, 0.5, 2.0);
 
   if (toasts.length === 0) return null;
 
+  if (screen === 'arena') {
+    return (
+      <div
+        data-arena-toast-host
+        style={{ top: `${Math.round(156 * hudScale)}px` }}
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 ${className}`}
+      >
+        {toasts.map((item) => (
+          <ToastRow key={item.id} item={item} onDismiss={dismissToast} arenaBanner />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div
+      data-global-toast-host
       className={`pointer-events-none fixed bottom-12 right-4 z-[90] flex flex-col gap-2 items-end ${className}`}
     >
       {toasts.map((item) => (

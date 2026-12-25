@@ -50,7 +50,8 @@ export function resolveFortressState(
   snapshot: MatchSnapshot,
   team: 'red' | 'blue',
 ): FortressState {
-  const territory = snapshot.territories.find((x) => x.team === team && x.kind === 0);
+  // RefereeTerritoryKind.Base = 1 tracks Base/Fortress sector state (Outpost = 0).
+  const territory = snapshot.territories.find((x) => x.team === team && x.kind === 1);
   if (!territory) return 'neutral';
   if (territory.temporaryOwner !== 'none' || territory.captureProgressSeconds > 0.1) {
     return 'contested';

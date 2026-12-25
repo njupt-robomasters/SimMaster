@@ -9,6 +9,7 @@ export interface RoomMembersAndAdminsSectionProps {
   actingHostPeerId?: string | null;
   isLocalHost: boolean;
   isLocalAdmin: boolean;
+  showAuthoritySection?: boolean;
   linkBadges: Readonly<Record<string, PeerLinkBadge>>;
   remarkDraft: string;
   onRemarkDraftChange: (value: string) => void;
@@ -30,7 +31,7 @@ export interface RoomMembersAndAdminsSectionProps {
  * Mirrors native permission tiers and links selection/hover bidirectionally with `MeshTopologyWindow`.
  */
 export function RoomMembersAndAdminsSection({
-  members, selfPeerId, actingHostPeerId, isLocalHost, isLocalAdmin, linkBadges,
+  members, selfPeerId, actingHostPeerId, isLocalHost, isLocalAdmin, showAuthoritySection = true, linkBadges,
   remarkDraft, onRemarkDraftChange, onSaveRemark,
   selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer,
   onToggleAdmin, onTransferHost, onKickMember,
@@ -142,23 +143,20 @@ export function RoomMembersAndAdminsSection({
         </button>
       </div>
 
-      {/* Dedicated Host & Admin Association List */}
-      <div className="p-2 rounded-[4px] bg-[#0B1422]/95 border border-[#2D4663] space-y-1.5" data-admin-association-list>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-[#DCE8F5]">房主与管理员</span>
-          <span className="text-[10px] font-mono text-[#95ABC6]">房主 {hostMember ? 1 : 0} · 管理员 {adminMembers.length}</span>
+      {/* Dedicated Host & Admin Association List (multiplayer only, zero empty-state filler copy) */}
+      {showAuthoritySection && (hostMember || actingMember || adminMembers.length > 0) && (
+        <div className="p-2 rounded-[4px] bg-[#0B1422]/95 border border-[#2D4663] space-y-1.5" data-admin-association-list>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-[#DCE8F5]">房主与管理员</span>
+            <span className="text-[10px] font-mono text-[#95ABC6]">房主 {hostMember ? 1 : 0} · 管理员 {adminMembers.length}</span>
+          </div>
+          <div className="space-y-1">
+            {hostMember && renderAuthorityChip(hostMember, 'host')}
+            {actingMember && renderAuthorityChip(actingMember, 'acting')}
+            {adminMembers.map((adm) => renderAuthorityChip(adm, 'admin'))}
+          </div>
         </div>
-        <div className="space-y-1">
-          {hostMember && renderAuthorityChip(hostMember, 'host')}
-          {actingMember && renderAuthorityChip(actingMember, 'acting')}
-          {adminMembers.map((adm) => renderAuthorityChip(adm, 'admin'))}
-          {adminMembers.length === 0 && (
-            <div className="px-1.5 py-0.5 text-[10.2px] text-[#7A92AD]">
-              {isLocalHost ? '暂无额外管理员，可在下方成员列表中设为管理员' : '当前仅房主持有管理权限'}
-            </div>
-          )}
-        </div>
-      </div>
+      )}
 
       <div className="flex items-center justify-between text-[11px]">
         <span className="font-semibold text-[#95ABC6]">成员列表</span>

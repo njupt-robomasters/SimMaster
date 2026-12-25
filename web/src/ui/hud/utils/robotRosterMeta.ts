@@ -101,12 +101,12 @@ export function formatMatchClock(seconds: number, isFreeRoam = false, stage?: Ma
   const clamped = Math.max(0, Math.ceil(Number.isFinite(seconds) ? seconds : 0));
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export function isUrgentCountdown(stage: MatchStage, remainingSeconds: number): boolean {
   if (stage === MatchStage.Countdown5s) return true;
-  return stage === MatchStage.InProgress && remainingSeconds <= 30 && remainingSeconds >= 0;
+  return stage === MatchStage.InProgress && remainingSeconds <= 10 && remainingSeconds >= 0;
 }
 
 export interface StageMeta {
@@ -173,27 +173,56 @@ export function getWinReasonInfo(code: number): WinReasonInfo {
   return { code: safeCode, ...entry };
 }
 
+export interface ModuleStatusOverrides extends Partial<HudTelemetryLinks> {
+  /** Video transmission link bitrate in Mbps (`2..10 Mbps` emits official yellow `'warning'`; `< 2` offline). */
+  videoRateMbps?: number;
+  /** Explicit degraded VTM warning flag (`'warning'`). */
+  videoWarning?: boolean;
+  /** Speed-monitor / module installation warning flag (`'warning'`). */
+  modulesWarning?: boolean;
+  /** Alias for module fault warning (`'warning'`). */
+  moduleFault?: boolean;
+}
+
 /**
- * Exact 2-row 11-item OfficialModuleStatusStrip matching OfficialModuleStatusStrip.cs.
- * Row 1 (5): 机器人 / 遥控器 / 自定义客户端 / 图传 / RFID识别
- * Row 2 (6): 模块 / UWB / Marker / 底盘 / 云台 / 17mm电源 (or 42mm电源 for hero)
+ * Official 2-row dynamic Module Status Strip (`Signallamp` spec):
+ * Row 1 (5): 机器人 / 遥控器 / 自定义客户端 (user-locked) / 图传 / RFID识别 (激光检测模块 for Aerial)
+ * Row 2 (up to 6): 模块 / [UWB / Marker hidden in 3V3] / 底盘 / 云台 / [17mm电源 or 42mm电源, hidden for Engineer]
+ * RFID strictly emits `'online'` | `'offline'` (never `'active'`); degraded VTM (2..10 Mbps) & module fault emit `'warning'`.
  */
 export function computeModuleStatus11(
   robot: MatchRobotSnapshot | undefined,
-  snapshot: Pick<MatchSnapshot, 'customUiGraphics'>,
-  overrides?: Partial<HudTelemetryLinks>,
+  snapshot: Pick<MatchSnapshot, 'customUiGraphics'> & Partial<Pick<MatchSnapshot, 'arenaId'>>,
+  overrides?: ModuleStatusOverrides,
 ): ModuleStatusItem11[] {
-  const isHero = robot ? robot.robotId % 100 === 1 : false;
+  const slot = robot ? robot.robotId % 100 : 0;
+  const isHero = slot === 1;
+  const isEngineer = slot === 2;
+  const isAerial = slot === 6;
+  const is3v3 = snapshot.arenaId === 'rmul2027_3v3';
   const launcherLabel = isHero ? '42mm电源' : '17mm电源';
+  const rfidLabel = isAerial ? '激光检测模块' : 'RFID识别';
 
   const robotOnline = overrides?.robot ?? Boolean(robot?.isOnline);
   const radioOnline = overrides?.radio ?? Boolean(robot?.isOnline);
   const customClientOnline = overrides?.customClient ?? snapshot.customUiGraphics.length > 0;
-  const videoOnline = overrides?.video ?? Boolean(robot?.isOnline);
-  const rfidActive =
+
+  const rateMbps = overrides?.videoRateMbps;
+  const hasFiniteRate = rateMbps !== undefined && Number.isFinite(rateMbps);
+  const videoOnline =
+    overrides?.video ?? (hasFiniteRate ? rateMbps >= 2 : Boolean(robot?.isOnline));
+  const videoDegraded = Boolean(
+    videoOnline &&
+      (overrides?.videoWarning || (hasFiniteRate && rateMbps >= 2 && rateMbps <= 10)),
+  );
+
+  const rfidDetected =
     overrides?.rfid ?? Boolean(robot && (robot.rfidMask1 !== 0 || robot.rfidMask2 !== 0));
 
   const modulesOnline = overrides?.modules ?? robotOnline;
+  const modulesDegraded = Boolean(
+    modulesOnline && (overrides?.modulesWarning || overrides?.moduleFault),
+  );
   const uwbOnline = overrides?.uwb ?? robotOnline;
   const markerOnline = overrides?.marker ?? false;
 
@@ -218,27 +247,37 @@ export function computeModuleStatus11(
     label: string,
     row: 0 | 1,
     online: boolean,
-    opts?: { active?: boolean; fault?: boolean },
+    opts?: { warning?: boolean; fault?: boolean },
   ): ModuleStatusItem11 => {
     let state: ModuleStatusState = online ? 'online' : 'offline';
     if (opts?.fault) state = 'fault';
-    else if (opts?.active && online) state = 'active';
-    return { key, label, row, state, online: state === 'online' || state === 'active' };
+    else if (opts?.warning && online) state = 'warning' as ModuleStatusState;
+    const isWarn = (state as string) === 'warning';
+    return { key, label, row, state, online: state === 'online' || isWarn };
   };
 
-  return [
+  const items: ModuleStatusItem11[] = [
     toItem('robot', '机器人', 0, robotOnline),
     toItem('radio', '遥控器', 0, radioOnline),
     toItem('customClient', '自定义客户端', 0, customClientOnline),
-    toItem('video', '图传', 0, videoOnline),
-    toItem('rfid', 'RFID识别', 0, rfidActive, { active: rfidActive }),
-    toItem('modules', '模块', 1, modulesOnline),
-    toItem('uwb', 'UWB', 1, uwbOnline),
-    toItem('marker', 'Marker', 1, markerOnline),
-    toItem('chassis', '底盘', 1, chassisOnline, { fault: chassisFault }),
-    toItem('gimbal', '云台', 1, gimbalOnline),
-    toItem('shooter', launcherLabel, 1, shooterOnline, { fault: shooterFault }),
+    toItem('video', '图传', 0, videoOnline, { warning: videoDegraded }),
+    toItem('rfid', rfidLabel, 0, rfidDetected),
+    toItem('modules', '模块', 1, modulesOnline, { warning: modulesDegraded }),
   ];
+
+  if (!is3v3) {
+    items.push(toItem('uwb', 'UWB', 1, uwbOnline));
+    items.push(toItem('marker', 'Marker', 1, markerOnline));
+  }
+
+  items.push(toItem('chassis', '底盘', 1, chassisOnline, { fault: chassisFault }));
+  items.push(toItem('gimbal', '云台', 1, gimbalOnline));
+
+  if (!isEngineer) {
+    items.push(toItem('shooter', launcherLabel, 1, shooterOnline, { fault: shooterFault }));
+  }
+
+  return items;
 }
 
 export function computeRobotUnitStatus(

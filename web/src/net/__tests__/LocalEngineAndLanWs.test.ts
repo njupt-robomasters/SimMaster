@@ -138,7 +138,7 @@ describe('LocalEngineClient & SMIC framing', () => {
             this.onmessage?.({
               data: JSON.stringify({
                 id: req.id,
-                type: 'control.lease',
+                type: 'control.leaseChanged',
                 payload: {
                   activeControllerClientId: req.payload.clientId,
                   activeControllerKind: 'browser',
@@ -313,7 +313,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(attemptedUrls).toHaveLength(5);
   });
 
-  it('handles canonical backend WS events (engine.statePush, net.relayFrame, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and legacy aliases', async () => {
+  it('handles canonical backend WS events (engine.statePush, net.relayFrame, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {
     let activeSocket: FakePushWs | null = null;
 
     class FakePushWs implements EngineWebSocketLike {
@@ -425,11 +425,11 @@ describe('LocalEngineClient & SMIC framing', () => {
     await client.connectToPort(18740);
     expect(activeSocket).not.toBeNull();
 
-    // 1. Canonical "engine.statePush" AND legacy "engine.state"
+    // 1. Canonical "engine.statePush" works; removed legacy alias "engine.state" is ignored
     activeSocket!.emitServer('engine.statePush', {
       lanWebServer: { enabled: true, port: 18088, urls: ['http://192.168.1.2:18088'], connectedClients: 1 },
     });
-    activeSocket!.emitServer('engine.state', {
+    activeSocket!.emitServer('engine.statePush', {
       mcuBoards: [
         {
           boardId: 'chassis',
@@ -449,11 +449,12 @@ describe('LocalEngineClient & SMIC framing', () => {
         },
       ],
     });
+    activeSocket!.emitServer('engine.state', { mcuBoards: [] });
     expect(statePushes).toHaveLength(2);
     expect(client.getSnapshot().lanWebServer?.enabled).toBe(true);
     expect(client.getSnapshot().mcuBoards).toHaveLength(1);
 
-    // 2. Canonical "net.relayFrame" AND legacy "net.relay"
+    // 2. Canonical "net.relayFrame" works; removed legacy alias "net.relay" is ignored
     activeSocket!.emitServer('net.relayFrame', {
       peerId: 'peer-a',
       channel: 1,
@@ -464,11 +465,9 @@ describe('LocalEngineClient & SMIC framing', () => {
       channel: 2,
       dataBase64: bytesToBase64(new Uint8Array([4, 5])),
     });
-    expect(relayEvents).toHaveLength(2);
+    expect(relayEvents).toHaveLength(1);
     expect(relayEvents[0].peerId).toBe('peer-a');
     expect(Array.from(relayEvents[0].data)).toEqual([1, 2, 3]);
-    expect(relayEvents[1].peerId).toBe('peer-b');
-    expect(Array.from(relayEvents[1].data)).toEqual([4, 5]);
 
     // 3. "control.leaseChanged"
     activeSocket!.emitServer('control.leaseChanged', {

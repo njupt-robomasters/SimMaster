@@ -61,6 +61,7 @@ export function createRobotInternal(
     rfidMask: 0n,
     ejected: false,
     yellowCards: 0,
+    yellowWindowSeconds: 0,
     screenBlockSeconds: 0,
     damageDealt: 0,
     kills: 0,
@@ -132,6 +133,8 @@ export function createRefereeRuntimeState(
     controlZones: [],
     territories: [],
     pendingEvents: [],
+    recentEvents: [],
+    eventSequence: 0,
     customUiGraphics: [],
     baseShields: [false, false],
     rebuildCounts: [0, 0],
@@ -161,7 +164,7 @@ export function createRefereeRuntimeState(
     totalRounds: 3,
     sequence: 0,
     resetSequence: 0,
-    lastMuzzleSpeedMps: 24.0,
+    lastMuzzleSpeedMps: 0,
     runes: [createEmptyRuneSide(1), createEmptyRuneSide(1)],
     runeMotion: { angle: 0, direction: 1, time: 0, amplitude: 0, frequency: 0 },
     runeGranted: 0,
@@ -211,6 +214,9 @@ export function resetRoundRuntimeState(
   state.winner = null;
   state.winReason = MatchWinReasonCode.None;
   state.aborted = false;
+  state.lastMuzzleSpeedMps = 0;
+  state.pendingEvents.length = 0;
+  state.recentEvents.length = 0;
 
   state.red = createInitialTeamState('red', state.rules);
   state.blue = createInitialTeamState('blue', state.rules);

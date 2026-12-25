@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { MatchRobotSnapshot } from '@/contracts';
+import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
 import type { AutoAimLockState, HitMarkerState } from './hudTypes';
 import {
   computeVirtualViewportTransform,
@@ -17,7 +17,50 @@ export interface HeatReticleCanvasProps {
   hitMarker?: HitMarkerState | null;
   previewAimbotCamera?: boolean;
   aimbotExposureEv?: number;
+  aimbotExposureMs?: number;
   isMatchFinished?: boolean;
+}
+
+export interface ReticleTelemetryDisplay {
+  speedLabel: '射击初速度';
+  speedText: string;
+  overspeed: boolean;
+  ammoLabel: '允许发弹量';
+  ammoValue: number;
+  ammoText: string;
+  ammoAlert: boolean;
+  reserveText: string | null;
+}
+
+const RETICLE_LABEL_FONT =
+  '500 13.5px "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif';
+const RETICLE_NUMERIC_FONT =
+  '700 22px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+const RETICLE_RESERVE_FONT =
+  '700 18px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+
+/** Formats official FPV right-flank muzzle velocity, allowed ammo & Fortress reserve ammo (+N). */
+export function formatReticleTelemetry(
+  robot: Pick<MatchRobotSnapshot, 'ammoRemaining' | 'ammoReserve'> | undefined,
+  muzzleSpeedMps: number,
+  isMatchFinished = false,
+): ReticleTelemetryDisplay {
+  const validSpeed = Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0;
+  const overspeed = validSpeed && muzzleSpeedMps > RM_17MM_SPEED_LIMIT_MPS + 0.001;
+  const speedText = validSpeed ? muzzleSpeedMps.toFixed(1) : '0.0';
+  const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
+  const reserveValue = isMatchFinished ? 0 : Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
+
+  return {
+    speedLabel: '射击初速度',
+    speedText,
+    overspeed,
+    ammoLabel: '允许发弹量',
+    ammoValue,
+    ammoText: String(ammoValue),
+    ammoAlert: ammoValue <= 0,
+    reserveText: reserveValue > 0 ? `+${reserveValue}` : null,
+  };
 }
 
 function drawArc(
@@ -52,7 +95,8 @@ export function HeatReticleCanvas({
   autoAimLock,
   hitMarker,
   previewAimbotCamera = false,
-  aimbotExposureEv = -3.2,
+  aimbotExposureEv = -3.0,
+  aimbotExposureMs,
   isMatchFinished = false,
 }: HeatReticleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -125,7 +169,11 @@ export function HeatReticleCanvas({
         ctx.lineTo(lx + fw, ly + fh - tick);
         ctx.stroke();
 
-        const badgeText = `AIMBOT CAM · HIKVISION LOW-EXP · ${aimbotExposureEv >= 0 ? '+' : ''}${aimbotExposureEv.toFixed(1)} EV`;
+        const resolvedExposureMs =
+          aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
+            ? aimbotExposureMs
+            : exposureEvToMs(aimbotExposureEv);
+        const badgeText = `AIMBOT CAM · HIKVISION LOW-EXP · ${resolvedExposureMs.toFixed(1)} ms`;
         ctx.font = '700 16px "Consolas", "Cascadia Mono", monospace';
         const tw = ctx.measureText(badgeText).width + 28;
         ctx.fillStyle = 'rgba(9, 27, 45, 0.84)';
@@ -140,7 +188,7 @@ export function HeatReticleCanvas({
       }
 
       if (visible) {
-        // Outer curved arcs & exact right-flank telemetry box (matches 06-native-arena-lab-flat.png)
+        // Outer curved arcs, horizontal crosshair hairlines & official ultra-light right-flank telemetry cluster
         if (showOuterArcs) {
           const radiusY = 399;
           const radiusX = (radiusY * 976) / 992;
@@ -149,38 +197,63 @@ export function HeatReticleCanvas({
           drawArc(ctx, cx, cy, radiusX, radiusY, -42.5, 42.5);
           drawArc(ctx, cx, cy, radiusX, radiusY, 137.5, 222.5);
 
-          const boxW = 88;
-          const boxH = 138;
-          const boxX = cx + 436 - boxW * 0.5;
-          const boxY = cy - boxH * 0.5;
-          ctx.fillStyle = 'rgba(18, 24, 32, 0.72)';
+          // Crisp subtle left & right horizontal crosshair hairlines connecting heat ring <-> outer arc
+          ctx.strokeStyle = 'rgba(208, 220, 232, 0.24)';
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
-          ctx.roundRect(boxX, boxY, boxW, boxH, 3);
+          ctx.moveTo(cx - radiusX, cy);
+          ctx.lineTo(cx - (innerR + 6), cy);
+          ctx.moveTo(cx + (innerR + 6), cy);
+          ctx.lineTo(cx + radiusX, cy);
+          ctx.stroke();
+
+          const boxW = 99;
+          const boxH = 164;
+          const boxX = cx + 386;
+          const boxY = cy - boxH * 0.5;
+          const boxCx = boxX + boxW * 0.5;
+
+          // Ultra-light translucent scrim matching 4K official look
+          ctx.fillStyle = 'rgba(10, 14, 20, 0.22)';
+          ctx.beginPath();
+          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
           ctx.fill();
+          ctx.strokeStyle = 'rgba(210, 224, 238, 0.08)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
 
-          const overspeed = muzzleSpeedMps > RM_17MM_SPEED_LIMIT_MPS + 0.001;
-          const speedText = muzzleSpeedMps > 0 ? muzzleSpeedMps.toFixed(1) : '-';
-          const ammoVal = isMatchFinished ? 0 : (robot?.ammoRemaining ?? 0);
-          const ammoText = String(ammoVal);
-          const ammoDebt = ammoVal < 0;
+          const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
 
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+          ctx.shadowBlur = 3;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 1;
           ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.font = '500 11.4px "Microsoft YaHei UI", "PingFang SC", sans-serif';
-          ctx.fillStyle = '#D0DAE6';
-          ctx.fillText('射击初速度', boxX + boxW * 0.5, boxY + 13);
+          ctx.textBaseline = 'middle';
 
-          ctx.font = '700 19px "Consolas", "Cascadia Mono", monospace';
-          ctx.fillStyle = overspeed ? '#FF5258' : '#F5F8FC';
-          ctx.fillText(speedText, boxX + boxW * 0.5, boxY + 40);
+          ctx.font = RETICLE_LABEL_FONT;
+          ctx.fillStyle = '#E4ECF5';
+          ctx.fillText(telemetry.speedLabel, boxCx, cy - 55);
 
-          ctx.font = '500 11.4px "Microsoft YaHei UI", "PingFang SC", sans-serif';
-          ctx.fillStyle = ammoDebt ? '#FF808A' : '#D0DAE6';
-          ctx.fillText(ammoDebt ? '欠弹量' : '允许发弹量', boxX + boxW * 0.5, boxY + 67);
+          ctx.font = RETICLE_NUMERIC_FONT;
+          ctx.fillStyle = telemetry.overspeed ? '#FF4545' : '#F8FBFF';
+          ctx.fillText(telemetry.speedText, boxCx, cy - 28);
 
-          ctx.font = '700 19px "Consolas", "Cascadia Mono", monospace';
-          ctx.fillStyle = ammoVal > 0 ? '#FFFFFF' : '#E64A50';
-          ctx.fillText(ammoText, boxX + boxW * 0.5, boxY + 94);
+          ctx.font = RETICLE_LABEL_FONT;
+          ctx.fillStyle = '#E4ECF5';
+          ctx.fillText(telemetry.ammoLabel, boxCx, cy - 1);
+
+          ctx.font = RETICLE_NUMERIC_FONT;
+          ctx.fillStyle = telemetry.ammoAlert ? '#FF4545' : '#FFFFFF';
+          ctx.fillText(telemetry.ammoText, boxCx, cy + 26);
+
+          if (telemetry.reserveText !== null) {
+            ctx.font = RETICLE_RESERVE_FONT;
+            ctx.fillStyle = '#5EE878';
+            ctx.fillText(telemetry.reserveText, boxCx, cy + 55);
+          }
+          ctx.restore();
         }
 
         // Full 360-degree barrel heat ring (r = 76)
@@ -393,6 +466,7 @@ export function HeatReticleCanvas({
     hitMarker,
     previewAimbotCamera,
     aimbotExposureEv,
+    aimbotExposureMs,
     isMatchFinished,
   ]);
 
@@ -402,6 +476,7 @@ export function HeatReticleCanvas({
     <canvas
       ref={canvasRef}
       className="pointer-events-none fixed inset-0 z-10 h-full w-full"
+      style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-hidden="true"
     />
   );

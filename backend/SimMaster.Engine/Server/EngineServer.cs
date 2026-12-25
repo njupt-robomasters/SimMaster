@@ -26,6 +26,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     private sealed class WsClientConnection
     {
         public string ClientId;
+        public readonly string ConnectionToken = Guid.NewGuid().ToString("N");
         public readonly WebSocket Socket;
         public readonly SemaphoreSlim SendGate = new(1, 1);
 
@@ -39,6 +40,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     private readonly EngineCliOptions _options;
     private readonly EngineSessionHost _session;
     private readonly ConcurrentDictionary<string, WsClientConnection> _connections = new(StringComparer.Ordinal);
+    private readonly object _rebindGate = new();
     private WebApplication? _app;
     private int _boundPort;
     private bool _disposed;
@@ -210,14 +212,34 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         var conn = new WsClientConnection(tempId, ws);
         _connections[tempId] = conn;
 
-        void RebindClientId(string newClientId)
+        ClientIdBindResult TryRebindClientId(string requestedClientId)
         {
-            if (string.IsNullOrWhiteSpace(newClientId) || string.Equals(conn.ClientId, newClientId, StringComparison.Ordinal))
-                return;
-            var oldId = conn.ClientId;
-            _connections.TryRemove(oldId, out _);
-            conn.ClientId = newClientId;
-            _connections[newClientId] = conn;
+            if (string.IsNullOrWhiteSpace(requestedClientId))
+                return new ClientIdBindResult(Accepted: true);
+
+            var normalized = requestedClientId.Trim();
+            if (string.Equals(conn.ClientId, normalized, StringComparison.Ordinal))
+                return new ClientIdBindResult(Accepted: true);
+
+            lock (_rebindGate)
+            {
+                var replacedClosed = false;
+                if (_connections.TryGetValue(normalized, out var existing) && !ReferenceEquals(existing, conn))
+                {
+                    if (existing.Socket.State is WebSocketState.Open or WebSocketState.Connecting)
+                    {
+                        return new ClientIdBindResult(Accepted: false);
+                    }
+                    // Previous socket is already closed/aborted (legitimate reconnect): allow safe takeover.
+                    replacedClosed = true;
+                }
+
+                var oldId = conn.ClientId;
+                _connections.TryRemove(KeyValuePair.Create(oldId, conn));
+                conn.ClientId = normalized;
+                _connections[normalized] = conn;
+                return new ClientIdBindResult(Accepted: true, ReplacedClosedConnection: replacedClosed);
+            }
         }
 
         var recvBuffer = new byte[64 * 1024];
@@ -256,7 +278,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
                 if (result.MessageType == WebSocketMessageType.Text)
                 {
                     var text = Encoding.UTF8.GetString(messageStream.GetBuffer(), 0, (int)messageStream.Length);
-                    await _session.HandleTextEnvelopeAsync(conn.ClientId, RebindClientId, text, ct).ConfigureAwait(false);
+                    await _session.HandleTextEnvelopeAsync(conn.ClientId, conn.ConnectionToken, TryRebindClientId, text, ct).ConfigureAwait(false);
                 }
                 else if (result.MessageType == WebSocketMessageType.Binary)
                 {
@@ -269,8 +291,11 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         catch (WebSocketException) { }
         finally
         {
-            _connections.TryRemove(conn.ClientId, out _);
-            await _session.OnClientDisconnectedAsync(conn.ClientId, CancellationToken.None).ConfigureAwait(false);
+            var removedOwn = _connections.TryRemove(KeyValuePair.Create(conn.ClientId, conn));
+            if (removedOwn)
+            {
+                await _session.OnClientDisconnectedAsync(conn.ClientId, conn.ConnectionToken, CancellationToken.None).ConfigureAwait(false);
+            }
             conn.SendGate.Dispose();
         }
     }

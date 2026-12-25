@@ -37,7 +37,7 @@ export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
   dispersionDistanceM: 10,
   directControlHeatProtectionEnabled: true,
   autoAimMode: 'enemy',
-  autoAimFovDeg: 28.0,
+  autoAimFovDeg: 45.0,
 };
 
 export interface RobotLocalPoseJson {

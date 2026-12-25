@@ -73,6 +73,8 @@ export class SimMasterRuntime {
   private latestManifestHash = '';
   private latestAppVersion = '0.13.0';
   private unsubscribePersist: (() => void) | null = null;
+  private unsubscribeBgmSync: (() => void) | null = null;
+  private lastBgmStageKey: string | null = null;
   private unsubscribeAssetProgress: (() => void) | null = null;
   private restoreTracker: RestoreProgressTracker | null = null;
   private viewportBootDrivers = 0;
@@ -202,6 +204,7 @@ export class SimMasterRuntime {
 
     this.engineBridge.bind();
     bindMultiplayerStoreSync(this.multiplayer);
+    this.enableBgmContextSync();
     registerRuntimeCommands({
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       turnResolver: this.turnResolver, engineBridge: this.engineBridge,
@@ -313,7 +316,7 @@ export class SimMasterRuntime {
 
       offlineLogger.info('ARENA', `Entered arena=${params.arenaId} venue=${params.venueId} robot=${params.profileId}#${effectiveRobotId} cam=${nextCamMode}`);
       void this.assets.prefetchStage3Audio();
-      void audioManager.playBgm(params.arenaId === 'lab_flat' ? 'robot_heart' : 'match_loop');
+      this.syncBgmForCurrentContext();
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         const msg = err instanceof Error ? err.message : String(err);
@@ -388,6 +391,12 @@ export class SimMasterRuntime {
   private async runStartupAssetOrchestration(): Promise<void> {
     try {
       const persisted = loadPersistedSession();
+      if (persisted && fromPersistedScreen(persisted.screen) !== 'menu') {
+        const persistedKey = makeVisualKey(persisted.arenaId, persisted.venueId);
+        if (this.activeVisualReadyKey !== persistedKey) {
+          this.startRestoreVisualProgress(persisted.arenaId, persisted.venueId);
+        }
+      }
       const manifest = await this.assets.loadManifest(true).catch(() => null);
       if (manifest) { this.latestAppVersion = manifest.appVersion || '0.13.0'; this.latestManifestHash = computeManifestHash(manifest); }
       const preCache = await this.assets.getCacheSummary().catch(() => null);
@@ -451,6 +460,9 @@ export class SimMasterRuntime {
         offlineLogger.info('BOOT', `Zero-splash refresh restored screen=${restoredScreen} arena=${t.arenaId}`);
       } else {
         this.stopRestoreVisualProgress(false);
+        if (useAppStore.getState().screen !== 'menu') {
+          useAppStore.getState().setScreen('menu');
+        }
         if (decision?.mode === 'full-reload-updated') {
           useAppStore.getState().pushToast('info', '检测到版本或资源更新，正在为您重新同步最新资源包…', 4200);
         }
@@ -474,6 +486,49 @@ export class SimMasterRuntime {
       this.resolveBootAssetsReady(); this.isBootstrapping = false;
       if (!this.restoreTracker) this.emitLoadProgress(null);
       this.enableSessionPersistence();
+      void this.assets.prefetchStage3Audio();
+      this.syncBgmForCurrentContext();
+    }
+  }
+
+  private enableBgmContextSync(): void {
+    if (this.unsubscribeBgmSync) return;
+    this.unsubscribeBgmSync = useAppStore.subscribe(() => {
+      this.syncBgmForCurrentContext();
+    });
+  }
+
+  /**
+   * Aligns BGM with native SimMaster: default everywhere to `robot_heart` (机甲之心),
+   * switching only when an active match starts (`prep_3min` / `countdown_5s` + `match_loop`),
+   * and returning to `robot_heart` upon settlement or outside the arena.
+   */
+  private syncBgmForCurrentContext(): void {
+    const s = useAppStore.getState();
+    const stage = s.screen === 'arena' ? (s.matchSnapshot?.stage ?? 0) : -1;
+    const key = `${s.screen}:${stage}`;
+    if (key === this.lastBgmStageKey) return;
+    const prevKey = this.lastBgmStageKey;
+    this.lastBgmStageKey = key;
+
+    if (s.screen !== 'arena') {
+      void audioManager.playBgm('robot_heart');
+      return;
+    }
+
+    // MatchStage: 0=NotStarted, 1=Preparation, 2=SelfCheck, 3=Countdown5s, 4=InProgress, 5=Settlement, 6=Paused
+    if (stage === 1) {
+      void audioManager.playBgm('prep_3min');
+    } else if (stage === 3) {
+      if (prevKey !== null) void audioManager.playCue('countdown_5s');
+      void audioManager.playBgm('match_loop');
+    } else if (stage === 4) {
+      void audioManager.playBgm('match_loop');
+    } else if (stage === 5) {
+      if (prevKey !== null) void audioManager.playCue('match_end');
+      void audioManager.playBgm('robot_heart');
+    } else {
+      void audioManager.playBgm('robot_heart');
     }
   }
 

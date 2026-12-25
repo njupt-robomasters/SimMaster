@@ -9,10 +9,21 @@ import { audioManager } from '@/audio';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
+import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
+import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
+import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
+import { QuickSimPopover } from '@/ui/arena/QuickSimPopover';
+import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
+import { DEFAULT_WEB_GPU_ADAPTERS } from '@/app/PlatformShellAdapter';
+import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
+import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
+import { computeAnchoredPos, DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
+import { ToastStack } from '@/ui/common/ToastStack';
 import { buildAssetDirTree } from '@/ui/panels/AssetCacheInspector';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
+import { DESKTOP_CLIENT_DOWNLOAD_TOAST } from '@/ui/settings/graphicsPresetUtils';
 import { APP_BUILD_DATE, APP_BUILD_VERSION, formatCompactBrowserVersion } from '@/version';
 
 vi.mock('@/ui/ArenaViewport', () => ({
@@ -176,13 +187,14 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     const popover = container.querySelector('[data-quick-audio-popover]');
     expect(popover).not.toBeNull();
     expect(popover!.textContent).toContain('全局静音');
-    expect(popover!.textContent).toContain('音效音量 (SFX)');
-    expect(popover!.textContent).toContain('背景音乐 (BGM)');
+    expect(popover!.textContent).toContain('音效音量');
+    expect(popover!.textContent).toContain('背景音乐');
+    expect(popover!.textContent).not.toContain('SFX 75%');
     expect(popover!.querySelectorAll('[data-tactical-number-slider]').length).toBe(2);
 
     // Adjust SFX & BGM sliders (0..100%)
-    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音效音量 (SFX)"]');
-    const bgmSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="背景音乐 (BGM)"]');
+    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音效音量"]');
+    const bgmSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="背景音乐"]');
     expect(sfxSlider).not.toBeNull();
     expect(bgmSlider).not.toBeNull();
 
@@ -559,6 +571,477 @@ describe('MainMenuPanel bottom-left diagnostics & concise system subtitle', () =
         value: origUa,
         configurable: true,
       });
+    }
+  });
+});
+
+describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => {
+  it('UI-1 & UI-3: keeps official vsync & videoOrientation controls and avoids duplicate selectSeat when onApply is provided', () => {
+    const selectSeatSpy = vi.fn();
+    const onApplySpy = vi.fn();
+    const onCloseSpy = vi.fn();
+    useAppStore.getState().registerCommands({ selectSeat: selectSeatSpy });
+
+    const container = mount(
+      React.createElement(PlayerSettingsPanelView, {
+        isOpen: true,
+        onClose: onCloseSpy,
+        onApply: onApplySpy,
+      }),
+    );
+
+    expect(container.textContent).toContain('垂直同步');
+    expect(container.textContent).toContain('帧率设置');
+    expect(container.textContent).toContain('图传方向');
+
+    const applyBtn = Array.from(container.querySelectorAll('button')).find((b) => {
+      const txt = b.textContent?.trim();
+      return txt === '登录' || txt === '登出';
+    }) ?? null;
+    click(applyBtn);
+
+    expect(onApplySpy).toHaveBeenCalledTimes(1);
+    expect(selectSeatSpy).not.toHaveBeenCalled();
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('UI-2 & UI-4: QuickSimPopover 完整设置 opens SystemPreferencesPage inside Arena, ESC cancels keybind capture first, and blocking modals auto-dismiss popovers', () => {
+    const mockSession = {
+      getStartingFormations: () => ({
+        red: { left: 1, center: 3, right: 4, reserve: 7 },
+        blue: { left: 101, center: 103, right: 104, reserve: 107 },
+      }),
+      subscribeFormations: () => () => {},
+    };
+    const container = mount(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(App),
+        React.createElement(GlobalTopChromeView, { showRobotPill: true, inline: true }),
+        React.createElement(HudRoomPanel, {
+          inline: true,
+          defaultExpanded: true,
+          defaultTopologyOpen: true,
+          session: mockSession as never,
+        }),
+      ),
+    );
+
+    act(() => {
+      useAppStore.getState().setScreen('arena');
+    });
+
+    // Open QuickSimPopover from GlobalTopChromeView
+    const simBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('战车与操控'),
+    ) ?? null;
+    click(simBtn);
+    const simPopover = container.querySelector('[data-quick-sim-popover]');
+    expect(simPopover).not.toBeNull();
+
+    // Enter keybind capture -> marks data-keybind-capturing="true"
+    const wBtn = Array.from(simPopover!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'W',
+    ) ?? null;
+    click(wBtn);
+    expect(simPopover!.getAttribute('data-keybind-capturing')).toBe('true');
+
+    // 1st ESC cancels keybind capture WITHOUT closing QuickSimPopover!
+    pressEscape();
+    expect(container.querySelector('[data-quick-sim-popover]')).not.toBeNull();
+    expect(container.querySelector('[data-keybind-capturing="true"]')).toBeNull();
+
+    // Clicking 完整设置 inside Arena opens SystemPreferencesPage (NOT ArenaEscConfirmModal!)
+    click(container.querySelector('[data-open-full-settings-btn]'));
+    expect(container.querySelector('[data-quick-sim-popover]')).toBeNull();
+    expect(container.querySelector('[data-system-preferences-page]')).not.toBeNull();
+    expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
+    // Opening blocking modal auto-dismissed HudRoomPanel popover too!
+    expect(document.body.querySelector('[data-room-popover]')).toBeNull();
+
+    // 1st ESC closes SystemPreferencesPage (highest blocking modal z-50), NOT MeshTopologyWindow (z-46) underneath
+    pressEscape();
+    expect(container.querySelector('[data-system-preferences-page]')).toBeNull();
+    expect(document.body.querySelector('[data-mesh-topology-window]')).not.toBeNull();
+
+    // 2nd ESC closes MeshTopologyWindow (z-46)
+    pressEscape();
+    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
+
+    // 3rd ESC inside Arena opens ArenaEscConfirmModal cleanly
+    pressEscape();
+    expect(container.querySelector('[data-arena-esc-modal]')).not.toBeNull();
+  });
+
+  it('COPY-1 & Bonus-1: LocalEngineBridge uses player-facing copy and createRoom auto-enters arena as spectator', async () => {
+    const fakeEngine = {
+      probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '0.13.0' }),
+      launchDesktopEngine: vi.fn(),
+      configureSimRender: vi.fn(),
+      isConnected: vi.fn().mockReturnValue(false),
+    };
+    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never });
+    await bridge.wakeupLocalEngine();
+    await bridge.switchRenderBackend('simrender-shm');
+
+    const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
+    expect(toasts.some((m) => m.includes('已连接本地引擎 v0.13.0'))).toBe(true);
+    expect(toasts.some((m) => m.includes('本地渲染器热切需要本地桌面客户端并连接本地引擎'))).toBe(true);
+    expect(toasts.some((m) => m.includes('SimRender') || m.includes('SimMaster.Engine'))).toBe(false);
+
+    // Verify createRoom auto-enters arena as spectator and emits aligned toast
+    const startSoloSpy = vi.fn().mockImplementation(async () => {
+      useAppStore.getState().setScreen('arena');
+    });
+    registerRuntimeCommands({
+      session: {} as never,
+      assets: {} as never,
+      multiplayer: {
+        hostRoom: vi.fn().mockResolvedValue({ roomCode: '888666', roomName: '华南测试房' }),
+      } as never,
+      turnResolver: {} as never,
+      engineBridge: bridge,
+      registerCustomPackage: vi.fn(),
+      switchArenaPreview: vi.fn().mockResolvedValue(undefined),
+      startSoloSession: startSoloSpy,
+      joinRoomByCode: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await useAppStore.getState().commands.createRoom?.({
+      roomName: '华南测试房',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      rules: useAppStore.getState().lobbyRules,
+    });
+
+    expect(startSoloSpy).toHaveBeenCalledTimes(1);
+    expect(startSoloSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        arenaId: 'rmuc2027_7v7',
+        team: 'spectator',
+        robotId: 0,
+        initialCameraMode: 3,
+      }),
+    );
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message.includes('房间已开启 [888666]')),
+    ).toBe(true);
+  });
+
+  it('Aimbot banner renders real millisecond exposure (ms) instead of -3.0 EV', () => {
+    const drawnTexts: string[] = [];
+    const fakeCtx = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      measureText: vi.fn(() => ({ width: 220 })),
+      fillText: vi.fn((text: string) => drawnTexts.push(text)),
+      font: '',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      textAlign: 'center',
+      textBaseline: 'middle',
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeCtx as never);
+
+    mount(
+      React.createElement(HeatReticleCanvas, {
+        robot: undefined,
+        muzzleSpeedMps: 24,
+        visible: false,
+        previewAimbotCamera: true,
+        aimbotExposureMs: 1.5,
+      }),
+    );
+
+    expect(drawnTexts).toContain('AIMBOT CAM · HIKVISION LOW-EXP · 1.5 ms');
+    expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
+
+    // Derived fallback from aimbotExposureEv (-3.0 EV -> 2.0 ms)
+    drawnTexts.length = 0;
+    act(() => {
+      root!.render(
+        <I18nProvider language="zh-CN">
+          {React.createElement(HeatReticleCanvas, {
+            robot: undefined,
+            muzzleSpeedMps: 24,
+            visible: false,
+            previewAimbotCamera: true,
+            aimbotExposureEv: -3.0,
+          })}
+        </I18nProvider>,
+      );
+    });
+    expect(drawnTexts).toContain('AIMBOT CAM · HIKVISION LOW-EXP · 2.0 ms');
+    expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
+  });
+});
+
+describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
+  it('P0-1: clicking 唤起本地端 / 下载客户端 inside a portaled DesktopClientHoverTip is NOT swallowed by GlobalTopChromeView pointerdown', () => {
+    const wakeupSpy = vi.fn();
+    useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
+    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
+
+    const container = mount(
+      React.createElement(GlobalTopChromeView, { showRobotPill: true, inline: true }),
+    );
+
+    // Open QuickGraphicsPopover via top-chrome 画质 button
+    const graphicsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('画质'),
+    ) ?? null;
+    click(graphicsBtn);
+    const gfxPopover = container.querySelector<HTMLElement>('[data-quick-graphics-popover]');
+    expect(gfxPopover).not.toBeNull();
+
+    // Mock bounding rects so DesktopClientHoverTip portals into document.body
+    vi.spyOn(gfxPopover!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(956, 36, 312, 420),
+    );
+    const hoverTipTrigger = gfxPopover!.querySelector<HTMLElement>('[data-desktop-hover-tip]');
+    expect(hoverTipTrigger).not.toBeNull();
+    vi.spyOn(hoverTipTrigger!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(1159, 100, 98, 25),
+    );
+
+    // Hover trigger -> portaled tooltip appears inside document.body (outside rootRef)
+    act(() => {
+      hoverTipTrigger!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    const portaledTip = document.body.querySelector<HTMLElement>('[data-desktop-hover-popover]');
+    expect(portaledTip).not.toBeNull();
+    expect(container.contains(portaledTip)).toBe(false);
+
+    // Dispatch pointerdown THEN click on 唤起本地端 (simulating real browser pointer sequence)
+    const wakeupBtn = portaledTip!.querySelector<HTMLButtonElement>('[data-desktop-action="wakeup"]');
+    expect(wakeupBtn).not.toBeNull();
+    act(() => {
+      wakeupBtn!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+      wakeupBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
+    expect(document.body.querySelector('[data-desktop-hover-popover]')).not.toBeNull();
+    expect(wakeupSpy).toHaveBeenCalledTimes(1);
+
+    // Dispatch pointerdown THEN click on 下载客户端 -> toast fires cleanly without closing popover
+    const downloadBtn = document.body.querySelector<HTMLButtonElement>('[data-desktop-action="download"]');
+    expect(downloadBtn).not.toBeNull();
+    act(() => {
+      downloadBtn!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+      downloadBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message === DESKTOP_CLIENT_DOWNLOAD_TOAST),
+    ).toBe(true);
+  });
+
+  it('P0-2: QuickGraphicsPopover gates 当前显卡 behind disabled DesktopClientHoverTip when pure Web has synthetic pref:* adapters', () => {
+    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
+    useAppStore.getState().patchCapabilities({ canUseNativeSimRender: false, localEngineConnected: false });
+
+    const container = mount(
+      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
+    );
+
+    const gpuSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    expect(gpuSelect).not.toBeNull();
+    expect(gpuSelect!.disabled).toBe(true);
+    expect(gpuSelect!.closest('[data-desktop-hover-tip]')).not.toBeNull();
+    expect(gpuSelect!.textContent).not.toContain('高性能 GPU');
+
+    // Expanding 画质细节 reveals 显卡电源偏好 on pure Web
+    const detailsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('画质细节'),
+    ) ?? null;
+    click(detailsBtn);
+    expect(container.textContent).toContain('显卡电源偏好');
+
+    // When native SimRender + real hardware GPU are available, picker unlocks cleanly
+    act(() => {
+      useAppStore.getState().patchCapabilities({ canUseNativeSimRender: true, localEngineConnected: true });
+      useAppStore.getState().setAvailableGpus([
+        ...DEFAULT_WEB_GPU_ADAPTERS,
+        { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete' },
+      ]);
+    });
+    const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    expect(unlockedSelect!.disabled).toBe(false);
+    expect(unlockedSelect!.closest('[data-desktop-hover-tip]')).toBeNull();
+    expect(unlockedSelect!.textContent).toContain('RTX 4090');
+    expect(unlockedSelect!.textContent).not.toContain('高性能 GPU');
+  });
+
+  it('P1-1: DesktopClientHoverTip anchors 8px left of enclosing docked popover card instead of overlapping sibling controls', () => {
+    // Pure helper verification: right-column trigger at left=1159 inside graphics popover left=956
+    const pos = computeAnchoredPos(
+      new DOMRect(1159, 100, 98, 25),
+      'left',
+      228,
+      78,
+      new DOMRect(956, 36, 312, 420),
+    );
+    expect(pos.left).toBe(956 - 228 - 8); // 720 -> right edge 948, 8px clear of popover left=956
+    expect(pos.left + 228).toBeLessThanOrEqual(956 - 8);
+
+    // Live DOM portal check inside [data-quick-sim-popover]
+    const container = mount(
+      <div data-quick-sim-popover>
+        <DesktopClientHoverTip disabled placement="left" featureLabel="单片机仿真">
+          <button type="button" aria-disabled="true">单片机仿真</button>
+        </DesktopClientHoverTip>
+      </div>,
+    );
+    const popoverEl = container.querySelector<HTMLElement>('[data-quick-sim-popover]')!;
+    const triggerEl = container.querySelector<HTMLElement>('[data-desktop-hover-tip]')!;
+    vi.spyOn(popoverEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(988, 36, 280, 480));
+    vi.spyOn(triggerEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(1125, 120, 125, 28));
+
+    act(() => {
+      triggerEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    const tipEl = document.body.querySelector<HTMLElement>('[data-desktop-hover-popover]');
+    expect(tipEl).not.toBeNull();
+    expect(tipEl!.style.left).toBe(`${988 - 228 - 8}px`); // 752px -> zero overlap into 988px popover
+  });
+
+  it('P1-3: App hides MainMenuPanel while SystemPreferencesPage is open and applies backdrop-blur-md', () => {
+    const container = mount(React.createElement(App));
+    expect(container.querySelector('[data-main-menu-scrim]')).not.toBeNull();
+
+    act(() => {
+      useAppStore.getState().openSystemPreferences();
+    });
+    const sysPage = container.querySelector('[data-system-preferences-page]');
+    expect(sysPage).not.toBeNull();
+    expect(sysPage!.className).toContain('backdrop-blur-md');
+    expect(container.querySelector('[data-main-menu-scrim]')).toBeNull();
+    expect(container.querySelector('[data-app-version]')).toBeNull();
+  });
+
+  it('P1-4: ControlHintStrip splits logged-in Broadcast hints from Spectator hints and scales cleanly at 1280x720', () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 720, configurable: true });
+    try {
+      // Logged-in robot in cameraMode 3 (Broadcast): native P 选手设置 + WASD 平移 + 鼠标拖拽 环绕 + 滚轮 缩放
+      const broadcastContainer = mount(
+        React.createElement(ControlHintStrip, {
+          context: 'arena',
+          cameraMode: 3,
+          isSpectator: false,
+        }),
+      );
+      const bText = broadcastContainer.textContent ?? '';
+      expect(bText).toContain('选手设置');
+      expect(bText).toContain('平移');
+      expect(bText).toContain('鼠标拖拽');
+      expect(bText).toContain('环绕');
+      expect(bText).toContain('缩放');
+      expect(bText).not.toContain('切换目标');
+      expect(bText).not.toContain('登录战车');
+
+      // Verify full-width inverse-scaled inner container at 1280x720 (hudScale = 0.6667)
+      const innerRow = broadcastContainer.querySelector<HTMLElement>('footer > div');
+      expect(innerRow).not.toBeNull();
+      expect(innerRow!.style.transform).toContain('scale(0.6666');
+      expect(parseFloat(innerRow!.style.width)).toBeCloseTo(150, 0);
+
+      act(() => root!.unmount());
+      root = null;
+      hostEl!.remove();
+      hostEl = null;
+
+      // Spectator mode in cameraMode 3 keeps Tab 切换目标 & P 登录战车
+      const specContainer = mount(
+        React.createElement(ControlHintStrip, {
+          context: 'arena',
+          cameraMode: 3,
+          isSpectator: true,
+        }),
+      );
+      expect(specContainer.textContent).toContain('切换目标');
+      expect(specContainer.textContent).toContain('登录战车');
+
+      act(() => root!.unmount());
+      root = null;
+      hostEl!.remove();
+      hostEl = null;
+
+      // Logged-in FPV includes full unclipped hint set ending with O 补给, H 兑换, P 选手设置
+      const fpvContainer = mount(
+        React.createElement(ControlHintStrip, {
+          context: 'arena',
+          cameraMode: 1,
+          isSpectator: false,
+          canJump: true,
+          hasLegs: true,
+        }),
+      );
+      const fpvText = fpvContainer.textContent ?? '';
+      expect(fpvText).toContain('射击');
+      expect(fpvText).toContain('自瞄');
+      expect(fpvText).toContain('补给');
+      expect(fpvText).toContain('兑换');
+      expect(fpvText).toContain('选手设置');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
+    }
+  });
+
+  it('P2-4, P2-5 & P2-6: Arena ToastStack centers below top scoreboard with 4 semantic colors, version stamp is single-line, and QuickSimPopover removes double-dimming', () => {
+    // 1. Arena centered toast host
+    act(() => {
+      useAppStore.getState().setScreen('arena');
+      useAppStore.getState().pushToast('success', '已登录成功：R3 - 红 3 步兵');
+    });
+    const toastContainer = mount(React.createElement(ToastStack));
+    const arenaHost = toastContainer.querySelector<HTMLElement>('[data-arena-toast-host]');
+    expect(arenaHost).not.toBeNull();
+    expect(arenaHost!.className).toContain('left-1/2');
+    expect(arenaHost!.className).toContain('pointer-events-none');
+    expect(arenaHost!.textContent).toContain('已登录成功：R3 - 红 3 步兵');
+    expect(arenaHost!.querySelector('[data-toast-kind="success"]')).not.toBeNull();
+
+    act(() => root!.unmount());
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+
+    // 2. Single-line bottom-left version stamp
+    const menuContainer = mount(React.createElement(MainMenuPanel));
+    const versionStamp = menuContainer.querySelector<HTMLElement>('[data-app-version]');
+    expect(versionStamp).not.toBeNull();
+    expect(versionStamp!.className).toContain('whitespace-nowrap');
+
+    act(() => root!.unmount());
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+
+    // 3. QuickSimPopover 算法外设 rows do NOT double-dim toggles with stacked opacity-65
+    useAppStore.getState().patchCapabilities({ canBridgeWslSensors: false });
+    const simContainer = mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
+    const switches = Array.from(simContainer.querySelectorAll('button[role="switch"]'));
+    const disabledSwitches = switches.filter((sw) => (sw as HTMLButtonElement).disabled);
+    expect(disabledSwitches.length).toBeGreaterThanOrEqual(2);
+    for (const sw of disabledSwitches) {
+      expect(sw.closest('.opacity-65')).toBeNull();
     }
   });
 });

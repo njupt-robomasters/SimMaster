@@ -21,7 +21,12 @@ export interface PowerRuneHudClusterProps {
   hudScale: number;
 }
 
-/** Power Rune F-key hold trigger card, standby practice toggle, and 5-group large-rune ring table. */
+/**
+ * Official left-edge borderless Power Rune HUD strip (`x=0, top=190px`):
+ * - Visible strictly for an alive, online Infantry (never Hero/Aerial/Sentry/dead/spectator).
+ * - Horizontal dark fade-out gradient bar, soft frosted `[F]` keycap with 1.0s drain overlay.
+ * - Narrow flush-left (`280px`) Large Rune 5-group ring score table without `(总XX)` clutter.
+ */
 export function PowerRuneHudCluster({
   snapshot,
   robot,
@@ -43,7 +48,17 @@ export function PowerRuneHudCluster({
   const stage = isBlue ? snapshot.rune.blueStage : snapshot.rune.redStage;
   const remainingSec = isBlue ? snapshot.rune.blueRemainingSec : snapshot.rune.redRemainingSec;
   const isWaiting = snapshot.stage === MatchStage.NotStarted;
-  const isInfantry = Boolean(robot && (robot.robotId % 100 === 3 || robot.robotId % 100 === 4));
+  const slotNumber = robot ? robot.robotId % 100 : 0;
+  const isInfantry = slotNumber === 3 || slotNumber === 4 || slotNumber === 5;
+  const isAliveOnlineInfantry = Boolean(
+    robot && isInfantry && robot.isOnline && robot.isAlive && !robot.isRedCardEjected,
+  );
+  const isVisible = Boolean(
+    is7v7 &&
+      viewerTeam !== 'spectator' &&
+      isAliveOnlineInfantry &&
+      snapshot.stage !== MatchStage.Settlement,
+  );
   const isLarge = isWaiting ? practiceLargeLocal : snapshot.rune.isLarge;
 
   useEffect(() => {
@@ -60,8 +75,14 @@ export function PowerRuneHudCluster({
     }
   };
 
+  const available = Boolean(
+    isVisible &&
+      stage === 0 &&
+      (snapshot.stage === MatchStage.NotStarted || snapshot.stage === MatchStage.InProgress),
+  );
+
   useEffect(() => {
-    if (!is7v7 || externalHoldProgress !== undefined) return;
+    if (!isVisible || !available || externalHoldProgress !== undefined) return;
 
     const tick = () => {
       if (holdStartRef.current === null) return;
@@ -81,6 +102,9 @@ export function PowerRuneHudCluster({
       if (e.code !== 'KeyF' || e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"], [aria-modal="true"]')) {
+        return;
+      }
       holdStartRef.current = performance.now();
       firedRef.current = false;
       pointerRafRef.current = window.requestAnimationFrame(tick);
@@ -102,18 +126,22 @@ export function PowerRuneHudCluster({
       }
       holdStartRef.current = null;
     };
-  }, [is7v7, externalHoldProgress, onTrigger]);
+  }, [isVisible, available, externalHoldProgress, onTrigger]);
 
-  if (!is7v7 || viewerTeam === 'spectator') return null;
+  if (!isVisible) return null;
 
   const progress = Math.max(0, Math.min(1, externalHoldProgress ?? internalProgress));
   const open = stage !== 0;
-  const available = Boolean(
-    stage === 0 &&
-      (!robot || (robot.isOnline && robot.isAlive)) &&
-      (snapshot.stage === MatchStage.NotStarted || snapshot.stage === MatchStage.InProgress),
-  );
   const opportunities = largeRuneDetails?.opportunities ?? 1;
+  const explicitActivated = (
+    largeRuneDetails as (LargeRuneScoreState & { activatedCount?: number }) | null | undefined
+  )?.activatedCount;
+  const activatedCount =
+    explicitActivated !== undefined
+      ? Math.max(0, Math.trunc(explicitActivated))
+      : largeRuneDetails && largeRuneDetails.minimumRing > 1
+        ? Math.max(0, Math.floor((largeRuneDetails.minimumRing - 1) / 3))
+        : 0;
 
   const largeRings = largeRuneDetails?.rings ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const largeStats = computeLargeRuneTableStats(
@@ -122,24 +150,25 @@ export function PowerRuneHudCluster({
     largeRuneDetails?.minimumRing ?? 1,
     largeRuneDetails?.blanking ?? false,
   );
-  const showLargeTable = Boolean(isLarge && (stage === 1 || largeRuneDetails != null));
+  const showLargeTable = Boolean(
+    isLarge && (stage === 1 || stage === 2 || largeStats.hits > 0 || (largeRuneDetails?.groups ?? 0) > 0),
+  );
 
+  const remSecInt = Math.ceil(Math.max(0, remainingSec));
+  const largeActivatedSuffix = isLarge ? ` 已激活(${activatedCount})` : '';
   const caption =
     stage === 0
-      ? `长按开启${isLarge ? '大' : '小'}能量机关(${opportunities})`
+      ? `长按开启${isLarge ? '大' : '小'}能量机关(${opportunities})${largeActivatedSuffix}`
       : largeRuneDetails?.noTimeout
-        ? '已开启（无超时）'
+        ? `已开启(无超时)${largeActivatedSuffix}`
         : stage === 1
-          ? `已开启，${Math.ceil(Math.max(0, remainingSec))}s后结束`
+          ? `已开启,${remSecInt}s后结束${largeActivatedSuffix}`
           : isLarge
-            ? `已激活 · 剩余${Math.ceil(Math.max(0, remainingSec))}s · 均${largeStats.average.toFixed(1)}环/${largeStats.hits}臂`
-            : `已激活 · 剩余${Math.ceil(Math.max(0, remainingSec))}s`;
+            ? `已激活(${Math.max(1, activatedCount)}),${remSecInt}s后结束`
+            : `已激活,${remSecInt}s后结束`;
 
-  const cardWidth = isLarge && (open || showLargeTable) ? 366 : 265;
-  const accent = open || available ? '#89F3FF' : '#93A8BA';
   const pressing = progress > 0.01;
-  const teamStroke = isBlue ? '#72BFFF' : '#FF8088';
-  const bottomClearance = Math.max(42, Math.round(38 + 4 * hudScale));
+  const teamStroke = isBlue ? '#68BFFF' : '#FF7680';
 
   const startPointerHold = () => {
     if (!available) return;
@@ -163,29 +192,98 @@ export function PowerRuneHudCluster({
 
   return (
     <div
-      className="pointer-events-none fixed z-20 grid h-[332px] grid-rows-[38px_auto] content-start"
+      className="pointer-events-none fixed left-0 z-20 flex flex-col items-start gap-[4px]"
       style={{
-        left: Math.round(20 * hudScale),
-        bottom: bottomClearance + Math.round(422 * hudScale),
+        left: 0,
+        top: Math.round(194 * hudScale),
         transform: `scale(${hudScale})`,
-        transformOrigin: 'bottom left',
+        transformOrigin: 'top left',
       }}
       data-power-rune-panel
     >
-      {/* Practice small/large rune selector */}
-      <div className="flex items-start">
-        {isWaiting && isInfantry && (
-          <div className="pointer-events-auto grid h-[32px] w-[182px] grid-cols-2 overflow-hidden rounded-[3px] border border-[#46627C]/80 bg-[#0D1826]/90 p-[2px]">
+      {/* Official left-edge borderless horizontal fade-out gradient bar */}
+      <div
+        className="pointer-events-auto flex h-[56px] min-w-[360px] items-center gap-[12px] pl-[24px] pr-[36px]"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(15,22,32,0.86) 0%, rgba(15,22,32,0.58) 72%, rgba(15,22,32,0) 100%)',
+        }}
+        data-power-rune-fade-strip
+      >
+        {/* Soft frosted 40x40 [F] keycap with 1.0s vertical progress drain overlay */}
+        <button
+          type="button"
+          onPointerDown={startPointerHold}
+          onPointerUp={stopHold}
+          onPointerLeave={stopHold}
+          className="relative flex h-[40px] w-[40px] shrink-0 items-center justify-center overflow-hidden rounded-[4px] transition active:scale-95"
+          style={{
+            background: available
+              ? 'linear-gradient(180deg, rgba(226,238,248,0.22) 0%, rgba(112,134,154,0.16) 100%)'
+              : 'rgba(26, 33, 42, 0.72)',
+            border: available
+              ? '1px solid rgba(206, 224, 240, 0.42)'
+              : '1px solid rgba(130, 144, 160, 0.28)',
+            boxShadow: available
+              ? 'inset 0 1px 0 rgba(255,255,255,0.22), 0 0 10px rgba(176,220,245,0.14)'
+              : undefined,
+            backdropFilter: 'blur(4px)',
+          }}
+          aria-label="长按 F 触发能量机关"
+        >
+          {pressing && progress < 1 && (
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0"
+              style={{
+                height: `${((1 - progress) * 100).toFixed(1)}%`,
+                background: 'linear-gradient(180deg, rgba(174, 236, 250, 0.48) 0%, rgba(92, 184, 212, 0.34) 100%)',
+              }}
+              data-rune-drain-overlay
+            />
+          )}
+          <span
+            className="relative z-10 text-[21px] font-bold leading-none"
+            style={{
+              color: available || pressing ? '#F4F8FC' : '#AFAFAF',
+              fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+            }}
+          >
+            F
+          </span>
+        </button>
+
+        <span
+          className="whitespace-nowrap text-[15px] font-medium tracking-[0.01em]"
+          style={{
+            color: open || available ? '#F2F6FA' : '#AFAFAF',
+            textShadow: '0 1px 2px rgba(0,0,0,0.75)',
+          }}
+        >
+          {caption}
+        </span>
+      </div>
+
+      {/* D4: Compact narrow left-aligned 小符 | 大符 practice toggle directly below F bar for all Infantry in standby */}
+      {isWaiting && (
+        <div
+          className="pointer-events-auto flex h-[28px] items-center pl-[24px] pr-[20px]"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(15,22,32,0.82) 0%, rgba(15,22,32,0.56) 76%, rgba(15,22,32,0) 100%)',
+          }}
+          data-rune-practice-toggle
+        >
+          <div className="inline-flex items-center overflow-hidden rounded-[3px] border border-[#5B6E82]/40 bg-[#0E1520]/70 p-[1.5px]">
             <button
               type="button"
               onClick={() => {
                 setPracticeLargeLocal(false);
                 onSelectPracticeRune?.(false);
               }}
-              className="rounded-[2px] text-[12.5px] font-bold transition"
+              className="h-[20px] min-w-[46px] rounded-[2px] px-2 text-[11.5px] font-semibold transition"
               style={{
-                background: !isLarge ? '#1C6F8C' : 'transparent',
-                color: !isLarge ? '#FFFFFF' : '#93A8BA',
+                background: !isLarge ? 'rgba(84, 164, 198, 0.38)' : 'transparent',
+                color: !isLarge ? '#F2F6FA' : '#8FA0B2',
               }}
             >
               小符
@@ -196,79 +294,19 @@ export function PowerRuneHudCluster({
                 setPracticeLargeLocal(true);
                 onSelectPracticeRune?.(true);
               }}
-              className="rounded-[2px] text-[12.5px] font-bold transition"
+              className="h-[20px] min-w-[46px] rounded-[2px] px-2 text-[11.5px] font-semibold transition"
               style={{
-                background: isLarge ? '#1C6F8C' : 'transparent',
-                color: isLarge ? '#FFFFFF' : '#93A8BA',
+                background: isLarge ? 'rgba(84, 164, 198, 0.38)' : 'transparent',
+                color: isLarge ? '#F2F6FA' : '#8FA0B2',
               }}
             >
               大符
             </button>
           </div>
-        )}
-      </div>
-
-      {/* F-key hold card + expandable 5-group large-rune table */}
-      <div className="flex flex-col gap-[6px]">
-        <div
-          className="pointer-events-auto relative flex h-[56px] items-center gap-[10px] pl-[10px] pr-[12px]"
-          style={{
-            width: cardWidth,
-            background: 'linear-gradient(180deg, rgba(37,57,78,0.94) 0%, rgba(10,20,33,0.92) 100%)',
-            clipPath: 'polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))',
-            border: '1px solid rgba(73,105,131,0.45)',
-          }}
-        >
-          <span className="absolute left-0 top-[1px] h-[40px] w-[2px]" style={{ background: accent }} />
-          <span className="absolute left-0 top-0 h-[1.5px] w-[58px]" style={{ background: accent }} />
-
-          <button
-            type="button"
-            onPointerDown={startPointerHold}
-            onPointerUp={stopHold}
-            onPointerLeave={stopHold}
-            className="relative flex h-[40px] w-[40px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] transition active:scale-95"
-            style={{
-              background: pressing
-                ? 'linear-gradient(180deg, #A6FAFF 0%, #39B9CC 100%)'
-                : available
-                  ? 'linear-gradient(180deg, #51687A 0%, #112331 100%)'
-                  : '#19242F',
-              border: `1.4px solid ${available ? '#89F3FF' : '#93A8BA'}`,
-              boxShadow: available
-                ? pressing
-                  ? '0 0 12px rgba(106, 255, 251, 0.55)'
-                  : '0 0 8px rgba(106, 255, 251, 0.25)'
-                : undefined,
-            }}
-            aria-label="长按 F 触发能量机关"
-          >
-            {pressing && progress < 1 && (
-              <div
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background: `conic-gradient(transparent ${(progress * 360).toFixed(1)}deg, rgba(36, 83, 111, 0.65) 0deg)`,
-                }}
-              />
-            )}
-            <span
-              className="relative z-10 font-mono text-[23px] font-bold leading-none"
-              style={{ color: pressing ? '#081018' : available ? '#FFFFFF' : '#93A8BA' }}
-            >
-              F
-            </span>
-          </button>
-
-          <span
-            className="min-w-0 flex-1 truncate text-[15.5px] font-semibold"
-            style={{ color: open || available ? '#FFFFFF' : '#93A8BA' }}
-          >
-            {caption}
-          </span>
         </div>
+      )}
 
-        {showLargeTable && <LargeRuneScoreTable stats={largeStats} teamStroke={teamStroke} />}
-      </div>
+      {showLargeTable && <LargeRuneScoreTable stats={largeStats} teamStroke={teamStroke} />}
     </div>
   );
 }
@@ -282,18 +320,16 @@ function LargeRuneScoreTable({
 }) {
   return (
     <div
-      className="pointer-events-none relative w-[366px] overflow-hidden"
+      className="pointer-events-none relative w-[280px] overflow-hidden"
       style={{
-        height: 230,
-        background: 'linear-gradient(180deg, rgba(37,57,78,0.94) 0%, rgba(10,20,33,0.92) 100%)',
-        clipPath: 'polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))',
-        border: '1px solid rgba(73,105,131,0.45)',
+        background:
+          'linear-gradient(90deg, rgba(15,22,32,0.86) 0%, rgba(15,22,32,0.74) 84%, rgba(15,22,32,0.42) 100%)',
       }}
       data-large-rune-table
     >
-      {/* Header: 5-blade windmill icon + average ring / hits / excluded rings */}
-      <div className="flex h-[66px] items-center px-[14px]">
-        <svg width="52" height="52" viewBox="-28 -28 56 56" className="shrink-0">
+      {/* Compact official header: 5-blade windmill + 平均环数 / 总臂数 (no 总XX) */}
+      <div className="flex items-center px-[14px] py-[10px]">
+        <svg width="42" height="42" viewBox="-28 -28 56 56" className="shrink-0">
           {[0, 1, 2, 3, 4].map((i) => (
             <path
               key={i}
@@ -306,34 +342,57 @@ function LargeRuneScoreTable({
           ))}
           <circle cx="0" cy="0" r="3" fill="#FFFFFF" stroke={teamStroke} strokeWidth="1.5" />
         </svg>
-        <div className="ml-[14px] flex flex-1 flex-col gap-[6px]">
+        <div className="ml-[12px] flex flex-1 flex-col gap-[3px]">
           <div className="flex items-baseline justify-between">
-            <span className="text-[14.5px] font-semibold text-white">平均环数/总臂数</span>
-            <span className="font-mono text-[17.5px] font-bold text-[#FFE07A]">
-              {stats.average.toFixed(1)} / {stats.hits}
-              <span className="ml-1.5 text-[11px] font-medium text-amber-200/80">
-                (总{stats.totalScore})
+            <span className="text-[12.5px] font-medium text-[#C8D4E2]">平均环数</span>
+            <span
+              className="text-[15.5px] font-bold text-[#FFE07A]"
+              style={{
+                fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {stats.average.toFixed(1)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between">
+            <span className="text-[12.5px] font-medium text-[#C8D4E2]">总臂数</span>
+            <span
+              className="text-[15.5px] font-bold text-[#F4F8FC]"
+              style={{
+                fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {stats.hits}
+            </span>
+          </div>
+          {stats.excludedRingsText !== '—' && (
+            <div className="flex items-baseline justify-between">
+              <span className="text-[11.5px] font-medium text-[#93A8BA]">不可命中环数</span>
+              <span
+                className="text-[12.5px] font-semibold text-[#E2EAF2]"
+                style={{
+                  fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {stats.excludedRingsText}
               </span>
-            </span>
-          </div>
-          <div className="flex items-baseline justify-between">
-            <span className="text-[13px] font-medium text-[#93A8BA]">不可命中环数</span>
-            <span className="font-mono text-[14px] font-semibold text-white">
-              {stats.excludedRingsText}
-            </span>
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* 5 group rows */}
+      {/* 5 compact group rows flush left */}
       <div className="flex flex-col">
         {stats.rows.map((row) => {
           const rowCol =
             row.state === 'current'
               ? '#FFE07A'
               : row.state === 'completed'
-                ? '#89F3FF'
-                : '#93A8BA';
+                ? '#C6EBF5'
+                : '#8E9EAD';
 
           const formatHit = (val: number) => {
             if (val === 0 && row.state !== 'completed') return '';
@@ -345,42 +404,50 @@ function LargeRuneScoreTable({
           return (
             <div
               key={row.groupIndex}
-              className="grid h-[32px] grid-cols-[64px_92px_1fr_1px_1fr] items-center border-t border-[#496983]/35 px-2"
+              className="grid h-[28px] grid-cols-[30px_60px_1fr_1px_1fr] items-center border-t border-white/10 px-2"
               style={{
-                background: row.state === 'current' ? 'rgba(255, 215, 107, 0.09)' : undefined,
+                background: row.state === 'current' ? 'rgba(255, 224, 122, 0.10)' : undefined,
               }}
             >
               <div className="flex items-center justify-center">
                 <span
-                  className="flex h-[18px] w-[18px] items-center justify-center rounded-full"
+                  className="flex h-[14px] w-[14px] items-center justify-center rounded-full"
                   style={{
                     background:
-                      row.state === 'current' ? 'rgba(255, 215, 107, 0.28)' : 'transparent',
-                    border: row.state === 'current' ? '1.5px solid #FFE07A' : 'none',
+                      row.state === 'current' ? 'rgba(255, 224, 122, 0.24)' : 'transparent',
+                    border: row.state === 'current' ? '1.2px solid #FFE07A' : 'none',
                   }}
                 >
                   <span
-                    className="h-[8px] w-[8px] rounded-full"
+                    className="h-[6px] w-[6px] rounded-full"
                     style={{
                       background: row.state !== 'pending' ? rowCol : 'transparent',
-                      border: `1.2px solid ${rowCol}`,
+                      border: `1.1px solid ${rowCol}`,
                     }}
                   />
                 </span>
               </div>
-              <span className="text-[15px] font-semibold" style={{ color: rowCol }}>
+              <span className="text-[13.5px] font-medium" style={{ color: rowCol }}>
                 {row.label}
               </span>
               <span
-                className="text-center font-mono text-[15px] font-bold"
-                style={{ color: row.hit1 < 0 ? '#FF808A' : rowCol }}
+                className="text-center text-[13.5px] font-bold"
+                style={{
+                  color: row.hit1 < 0 ? '#FF6B70' : rowCol,
+                  fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
               >
                 {formatHit(row.hit1)}
               </span>
-              <span className="h-[18px] bg-[#496983]/45" />
+              <span className="h-[14px] bg-white/15" />
               <span
-                className="text-center font-mono text-[15px] font-bold"
-                style={{ color: row.hit2 < 0 ? '#FF808A' : rowCol }}
+                className="text-center text-[13.5px] font-bold"
+                style={{
+                  color: row.hit2 < 0 ? '#FF6B70' : rowCol,
+                  fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
               >
                 {formatHit(row.hit2)}
               </span>

@@ -113,6 +113,59 @@ function extractGlbExternalImageUris(buffer: ArrayBuffer): string[] {
 }
 
 /**
+ * Traverse all scenes in a decoded GLTF asset and dispose every unique BufferGeometry,
+ * Material, and embedded Texture once.
+ */
+export function disposeGltfResources(gltf: GLTF | null | undefined): void {
+  if (!gltf) return;
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+
+  const collectMaterial = (mat: THREE.Material | null | undefined) => {
+    if (!mat || materials.has(mat)) return;
+    materials.add(mat);
+    for (const value of Object.values(mat as unknown as Record<string, unknown>)) {
+      if (value instanceof THREE.Texture) {
+        textures.add(value);
+      }
+    }
+  };
+
+  const roots: THREE.Object3D[] = [];
+  if (gltf.scene) roots.push(gltf.scene);
+  if (Array.isArray(gltf.scenes)) {
+    for (const s of gltf.scenes) {
+      if (s && !roots.includes(s)) roots.push(s);
+    }
+  }
+
+  for (const root of roots) {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
+        geometries.add(mesh.geometry);
+      }
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) collectMaterial(m);
+      } else if (mesh.material) {
+        collectMaterial(mesh.material);
+      }
+    });
+  }
+
+  for (const tex of textures) {
+    tex.dispose();
+  }
+  for (const mat of materials) {
+    mat.dispose();
+  }
+  for (const geo of geometries) {
+    geo.dispose();
+  }
+}
+
+/**
  * Unified Meshopt + WebP GLB, HDR, Texture, JSON, and Text/XML asset loader.
  * Supports both standalone HTTP fetches (`./assets/...`) and IndexedDB blob resolvers,
  * with automatic single-retry corrupt-blob self-healing back to network origin (`?v=<sha8>`).
@@ -130,6 +183,8 @@ export class AssetModelLoader {
   private readonly jsonCache = new Map<string, Promise<unknown>>();
   private readonly textCache = new Map<string, Promise<string>>();
   private readonly resolvedTextures: THREE.Texture[] = [];
+  private readonly resolvedGlbs = new Set<GLTF>();
+  private readonly disposedGlbs = new WeakSet<GLTF>();
   private disposed = false;
 
   constructor(options: AssetModelLoaderOptions = {}) {
@@ -453,20 +508,34 @@ export class AssetModelLoader {
         return { gltf, buffer, blobExternalKeys };
       };
 
+      const finalizeGlb = (gltf: GLTF): GLTF => {
+        if (this.disposed) {
+          if (!this.disposedGlbs.has(gltf)) {
+            this.disposedGlbs.add(gltf);
+            disposeGltfResources(gltf);
+          }
+          return gltf;
+        }
+        this.resolvedGlbs.add(gltf);
+        return gltf;
+      };
+
       const url = await this.resolveUrl(key);
       try {
         const result = await loadAndParseGlb(url, false);
-        return result.gltf;
+        return finalizeGlb(result.gltf);
       } catch (err) {
         if (!isBlobUrl(url)) throw err;
         const originUrl = await this.recoverCorruptAssetUrl(key, 'glb', err);
         const retried = await loadAndParseGlb(originUrl, true);
         await this.tryStoreRepairedBytes(key, retried.buffer, 'model/gltf-binary');
-        return retried.gltf;
+        return finalizeGlb(retried.gltf);
       }
     })();
 
-    this.glbCache.set(key, promise);
+    if (!this.disposed) {
+      this.glbCache.set(key, promise);
+    }
     promise.catch(() => this.glbCache.delete(key));
     return promise;
   }
@@ -483,6 +552,11 @@ export class AssetModelLoader {
 
     const promise = (async () => {
       const target = await this.resolveTextureTarget(key);
+      if (this.disposed) {
+        const empty = new THREE.Texture();
+        empty.dispose();
+        return empty;
+      }
       const loadFromUrl = async (targetUrl: string): Promise<THREE.Texture> => {
         const loader = new THREE.TextureLoader();
         const tex = await loader.loadAsync(targetUrl);
@@ -501,16 +575,25 @@ export class AssetModelLoader {
       } catch (err) {
         if (!isBlobUrl(target.url)) throw err;
         const originUrl = await this.recoverCorruptAssetUrl(target.effectiveKey, 'texture', err);
+        if (this.disposed) {
+          const empty = new THREE.Texture();
+          empty.dispose();
+          return empty;
+        }
         tex = await loadFromUrl(originUrl);
       }
 
-      if (!this.disposed) {
+      if (this.disposed) {
+        tex.dispose();
+      } else {
         this.resolvedTextures.push(tex);
       }
       return tex;
     })();
 
-    this.textureCache.set(cacheKey, promise);
+    if (!this.disposed) {
+      this.textureCache.set(cacheKey, promise);
+    }
     promise.catch(() => this.textureCache.delete(cacheKey));
     return promise;
   }
@@ -532,24 +615,30 @@ export class AssetModelLoader {
 
       try {
         const url = await this.resolveUrl(key);
+        if (this.disposed) return null;
         let hdr: THREE.DataTexture;
         try {
           hdr = await loadFromUrl(url);
         } catch (err) {
           if (!isBlobUrl(url)) throw err;
           const originUrl = await this.recoverCorruptAssetUrl(key, 'hdr', err);
+          if (this.disposed) return null;
           hdr = await loadFromUrl(originUrl);
         }
-        if (!this.disposed) {
-          this.resolvedTextures.push(hdr);
+        if (this.disposed) {
+          hdr.dispose();
+          return null;
         }
+        this.resolvedTextures.push(hdr);
         return hdr;
       } catch {
         return null;
       }
     })();
 
-    this.hdrCache.set(key, promise);
+    if (!this.disposed) {
+      this.hdrCache.set(key, promise);
+    }
     return promise;
   }
 
@@ -559,6 +648,27 @@ export class AssetModelLoader {
       tex.dispose();
     }
     this.resolvedTextures.length = 0;
+
+    for (const gltf of this.resolvedGlbs) {
+      if (!this.disposedGlbs.has(gltf)) {
+        this.disposedGlbs.add(gltf);
+        disposeGltfResources(gltf);
+      }
+    }
+    this.resolvedGlbs.clear();
+
+    for (const glbPromise of this.glbCache.values()) {
+      void glbPromise.then(
+        (gltf) => {
+          if (gltf && !this.disposedGlbs.has(gltf)) {
+            this.disposedGlbs.add(gltf);
+            disposeGltfResources(gltf);
+          }
+        },
+        () => {},
+      );
+    }
+
     this.glbCache.clear();
     this.textureCache.clear();
     this.hdrCache.clear();

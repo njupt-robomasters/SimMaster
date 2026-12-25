@@ -30,8 +30,8 @@ import {
   type CombatTarget,
 } from '../combat/BallisticsEngine';
 
-/** Industrial/FPV camera default horizontal FOV matching native `SimRender/core/quality.hpp:64` */
-export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = 56.0;
+/** Official 4:3 Auto-Aim default horizontal FOV (`AppSettings.DefaultAutoAimFovDeg = 45°`). */
+export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = 45.0;
 export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 12.0;
 export const WEB_AUTO_AIM_17MM_SPEED_MPS = 25.0;
 export const WEB_AUTO_AIM_42MM_SPEED_MPS = 15.0;
@@ -152,7 +152,7 @@ function isTargetEligible(target: CombatTarget, shooterId: number, mode: AutoAim
   if (target.kind === 'power-rune-blade') {
     if (mode === 'off' || !target.litMask) return false;
     const expectedRuneId = shooterIsRed ? 12 : 112;
-    return mode === 'both' || target.targetId === expectedRuneId;
+    return target.targetId === expectedRuneId;
   }
   if (mode === 'both') return true;
   if (mode === 'enemy') {
@@ -515,7 +515,10 @@ export class WebSimpleAutoAim {
     if (
       (this.lockedTargetId === 12 || this.lockedTargetId === 112) &&
       params.targets.some(
-        (t) => t.targetId === this.lockedTargetId && t.isAlive && (t.litMask ?? 0) === 0,
+        (t) =>
+          t.targetId === this.lockedTargetId &&
+          t.isAlive &&
+          ((t.litMask ?? 0) === 0 || Boolean(t.runeBlanking)),
       )
     ) {
       this.yawAxis = { angleRad: params.currentYawRad, velocityRadS: 0 };
@@ -612,6 +615,7 @@ export class WebSimpleAutoAim {
         targets: [target],
         mode: target.kind === 'power-rune-blade' ? 'both' : mode,
         settings,
+        hasClearLineOfSight: params.hasClearLineOfSight,
       });
 
       if (!sol) continue;
@@ -742,7 +746,7 @@ export function estimateSimpleBallisticLead(
   targetPos: Vec3Tuple,
   targetVel: Vec3Tuple,
   muzzleSpeedMps: number,
-  gravityMps2 = 9.81,
+  gravityMps2 = 9.7833,
 ): { aimPoint: Vec3Tuple; yawRad: number; pitchRad: number; flightTimeSec: number } {
   const dist0 = distanceVec3(shooterPos, targetPos);
   let t = dist0 / Math.max(1, muzzleSpeedMps);

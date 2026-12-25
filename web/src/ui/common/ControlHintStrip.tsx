@@ -112,19 +112,12 @@ function HintChip({ item }: { item: ControlHintItem }) {
         className={`relative inline-flex items-center px-1.5 py-[2px] rounded-[3px] border transition-colors cursor-pointer select-none ${
           item.highlight
             ? isCyan
-              ? 'bg-[#0C2736]/80 border-[#00D4FF]/75 shadow-[0_0_10px_rgba(0,212,255,0.22)]'
-              : 'bg-[#2A2012]/70 border-[#F4A261]/75 shadow-[0_0_10px_rgba(244,162,97,0.22)]'
+              ? 'bg-[#0C2736]/85 border-[#00D4FF]/80 shadow-[0_0_10px_rgba(0,212,255,0.22)]'
+              : 'bg-[#3D2C12]/90 border-[#F4B951]/90 shadow-[0_0_10px_rgba(244,185,81,0.26)]'
             : 'bg-[#132032]/55 border-[#5D80A2]/35 hover:border-[#8DB5DA]/65 hover:bg-[#1B2D44]/75'
         }`}
       >
         {content}
-        {item.highlight && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-1 right-1 -bottom-[1px] h-[2px]"
-            style={{ backgroundColor: activeHex }}
-          />
-        )}
       </button>
     );
   }
@@ -166,7 +159,7 @@ export function ControlHintStrip({
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
   const setScreen = useAppStore((s) => s.setScreen);
   const keyBindings = useAppStore((s) => s.keyBindings);
-  const hudScale = useViewportHudScale(1920, 1080, 0.72, 1.15);
+  const hudScale = useViewportHudScale(1920, 1080, 0.666, 1.15);
 
   const handleFullscreen = onToggleFullscreen ?? togglePlatformFullscreen;
   const handleMenu =
@@ -198,7 +191,10 @@ export function ControlHintStrip({
       return [];
     }
 
-    // Arena mode hints: Modes 1-2 Player vs Modes 3-5 Spectator/FreeFly
+    // Arena mode hints:
+    // 1. Logged-in player in FPV/TPV (modes 1-2)
+    // 2. Logged-in player in Broadcast/Top-Down/Free-Fly (modes 3-5)
+    // 3. Spectator mode
     const inPlayerModes = !isSpectator && (cameraMode === 1 || cameraMode === 2);
     if (inPlayerModes) {
       const hints: ControlHintItem[] = [
@@ -218,13 +214,22 @@ export function ControlHintStrip({
         hints.push({ keyCap: 'Z/X/C', label: isEn ? 'Leg Height' : '腿高' });
       }
       hints.push(
-        { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '开火', startGroup: true },
+        { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '射击', startGroup: true },
         { keyCap: isEn ? 'RMB' : '右键', label: isEn ? 'Auto-Aim' : '自瞄' },
         { keyCap: 'O', label: isEn ? 'Supply' : '补给', startGroup: true },
         { keyCap: 'H', label: isEn ? 'Exchange' : '兑换' },
-        { keyCap: 'P', label: isEn ? 'Select Robot' : '选车' },
+        { keyCap: 'P', label: isEn ? 'Settings' : '选手设置' },
       );
       return hints;
+    }
+
+    if (!isSpectator) {
+      return [
+        { keyCap: 'P', label: isEn ? 'Settings' : '选手设置' },
+        { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
+        { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
+        { keyCap: isEn ? 'Wheel' : '滚轮', label: isEn ? 'Zoom' : '缩放' },
+      ];
     }
 
     return [
@@ -326,39 +331,47 @@ export function ControlHintStrip({
     handleMenu,
   ]);
 
+  const applyScale = hudScale < 0.98;
+  const scaledRowStyle: React.CSSProperties = applyScale
+    ? {
+        width: `${(100 / hudScale).toFixed(4)}%`,
+        transform: `scale(${hudScale})`,
+        transformOrigin: 'left center',
+      }
+    : { width: '100%' };
+
   return (
     <footer
       aria-label="Control hints"
-      className={`pointer-events-auto w-full h-[36px] shrink-0 flex items-center justify-between gap-3 px-4 bg-[#0A101A]/85 backdrop-blur-md border-t border-[#243449] select-none overflow-hidden ${className}`}
+      className={`pointer-events-auto w-full h-[36px] shrink-0 flex items-center bg-[#0A101A]/85 backdrop-blur-md border-t border-[#243449] select-none overflow-hidden ${className}`}
     >
-      {/* Left context-sensitive gameplay/navigation hints */}
       <div
-        className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar"
-        style={{ transform: hudScale < 0.95 ? `scale(${hudScale})` : undefined, transformOrigin: 'left center' }}
+        className="shrink-0 flex items-center justify-between gap-2 px-3.5"
+        style={scaledRowStyle}
       >
-        {resolvedLeftHints.map((item, idx) => (
-          <React.Fragment key={`${item.keyCap}-${item.label}-${idx}`}>
-            {item.startGroup && idx > 0 && (
-              <span aria-hidden="true" className="w-[1px] h-[18px] bg-[#627893]/65 mx-0.5 shrink-0" />
-            )}
-            <HintChip item={item} />
-          </React.Fragment>
-        ))}
-      </div>
+        {/* Left context-sensitive gameplay/navigation hints */}
+        <div className="flex items-center gap-1.5 min-w-0">
+          {resolvedLeftHints.map((item, idx) => (
+            <React.Fragment key={`${item.keyCap}-${item.label}-${idx}`}>
+              {item.startGroup && idx > 0 && (
+                <span aria-hidden="true" className="w-[1px] h-[16px] bg-[#627893]/65 mx-0.5 shrink-0" />
+              )}
+              <HintChip item={item} />
+            </React.Fragment>
+          ))}
+        </div>
 
-      {/* Right clickable camera pills + F11 + ESC */}
-      <div
-        className="flex items-center gap-2 shrink-0"
-        style={{ transform: hudScale < 0.95 ? `scale(${hudScale})` : undefined, transformOrigin: 'right center' }}
-      >
-        {resolvedRightHints.map((item, idx) => (
-          <React.Fragment key={`${item.keyCap}-${item.label}-${idx}`}>
-            {item.startGroup && idx > 0 && (
-              <span aria-hidden="true" className="w-[1px] h-[18px] bg-[#627893]/65 mx-0.5 shrink-0" />
-            )}
-            <HintChip item={item} />
-          </React.Fragment>
-        ))}
+        {/* Right clickable camera pills + F11 + ESC */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {resolvedRightHints.map((item, idx) => (
+            <React.Fragment key={`${item.keyCap}-${item.label}-${idx}`}>
+              {item.startGroup && idx > 0 && (
+                <span aria-hidden="true" className="w-[1px] h-[16px] bg-[#627893]/65 mx-0.5 shrink-0" />
+              )}
+              <HintChip item={item} />
+            </React.Fragment>
+          ))}
+        </div>
       </div>
     </footer>
   );

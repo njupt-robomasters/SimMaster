@@ -8,8 +8,13 @@ import {
   type SightGraphicPrimitive,
 } from '@/contracts';
 import { ArenaHudRoot } from '../ArenaHudRoot';
+import { formatReticleTelemetry } from '../HeatReticleCanvas';
 import { MatchStartOverlay } from '../MatchStartOverlay';
+import { PowerRuneHudCluster } from '../overlays/PowerRuneHudCluster';
 import { PenaltyScreen } from '../PenaltyScreen';
+import { OfficialRobotRosterCardItem } from '../scoreboard/RobotRosterCardItem';
+import { OfficialEconomyFortressBarSvg, OfficialOutpostRing } from '../scoreboard/ScoreboardPlatesSvg';
+import { OfficialMouseInputStrip, filterOfficialControlInput } from '@/ui/arena/OfficialMouseInputStrip';
 import {
   CUSTOM_UI_BLUE_PRIMARY,
   CUSTOM_UI_PALETTE,
@@ -299,14 +304,14 @@ describe('EXP arc math & 2-Row 11-Item OfficialModuleStatusStrip flags', () => {
     expect(halfArc).toMatch(/^M [\d.-]+ [\d.-]+ A 51\.40 51\.40 0 0 1 [\d.-]+ [\d.-]+$/);
   });
 
-  it('produces exact 11-item module status order, 42mm hero label, RFID active & fault flags', () => {
+  it('produces official dynamic module lamps, keeps 自定义客户端, strict RFID green/red, and yellow warning states', () => {
     const infantry = makeRobot({
       robotId: 3,
       rfidMask1: 0b100,
       chassisCutSeconds: 2.5,
       isHeatLocked: true,
     });
-    const items = computeModuleStatus11(infantry, { customUiGraphics: [] });
+    const items = computeModuleStatus11(infantry, { customUiGraphics: [], arenaId: 'rmuc2027_7v7' });
     expect(items).toHaveLength(11);
     expect(items.filter((i) => i.row === 0).map((i) => i.label)).toEqual([
       '机器人',
@@ -324,14 +329,65 @@ describe('EXP arc math & 2-Row 11-Item OfficialModuleStatusStrip flags', () => {
       '17mm电源',
     ]);
 
-    expect(items.find((i) => i.key === 'rfid')?.state).toBe('active');
+    // RFID strictly emits 'online' | 'offline' (NEVER 'active')
+    expect(items.find((i) => i.key === 'rfid')?.state).toBe('online');
+    expect(items.find((i) => i.key === 'rfid')?.online).toBe(true);
     expect(items.find((i) => i.key === 'chassis')?.state).toBe('fault');
     expect(items.find((i) => i.key === 'shooter')?.state).toBe('fault');
     expect(items.find((i) => i.key === 'customClient')?.online).toBe(false);
     expect(items.find((i) => i.key === 'marker')?.online).toBe(false);
 
+    const noRfid = computeModuleStatus11(makeRobot({ robotId: 3, rfidMask1: 0, rfidMask2: 0 }), {
+      customUiGraphics: [],
+    });
+    expect(noRfid.find((i) => i.key === 'rfid')?.state).toBe('offline');
+
+    // Heavy/Hero slot 1 -> 42mm电源
     const heroItems = computeModuleStatus11(makeRobot({ robotId: 101 }), { customUiGraphics: [] });
     expect(heroItems.find((i) => i.key === 'shooter')?.label).toBe('42mm电源');
+
+    // 3V3 hides UWB & Marker
+    const items3v3 = computeModuleStatus11(makeRobot({ robotId: 3 }), {
+      customUiGraphics: [],
+      arenaId: 'rmul2027_3v3',
+    });
+    expect(items3v3.filter((i) => i.row === 1).map((i) => i.label)).toEqual([
+      '模块',
+      '底盘',
+      '云台',
+      '17mm电源',
+    ]);
+
+    // Engineer (slot 2) hides 17mm/42mm电源
+    const engineerItems = computeModuleStatus11(makeRobot({ robotId: 2 }), {
+      customUiGraphics: [],
+      arenaId: 'rmuc2027_7v7',
+    });
+    expect(engineerItems.find((i) => i.key === 'shooter')).toBeUndefined();
+
+    // Aerial (slot 6) replaces RFID识别 with 激光检测模块
+    const aerialItems = computeModuleStatus11(makeRobot({ robotId: 6 }), {
+      customUiGraphics: [],
+      arenaId: 'rmuc2027_7v7',
+    });
+    expect(aerialItems.find((i) => i.key === 'rfid')?.label).toBe('激光检测模块');
+
+    // Degraded VTM (2..10 Mbps) & module fault emit official yellow 'warning' state
+    const degradedItems = computeModuleStatus11(
+      makeRobot({ robotId: 3 }),
+      { customUiGraphics: [], arenaId: 'rmuc2027_7v7' },
+      { videoRateMbps: 6, modulesWarning: true },
+    );
+    expect(degradedItems.find((i) => i.key === 'video')?.state).toBe('warning');
+    expect(degradedItems.find((i) => i.key === 'video')?.online).toBe(true);
+    expect(degradedItems.find((i) => i.key === 'modules')?.state).toBe('warning');
+
+    const offlineVtmItems = computeModuleStatus11(
+      makeRobot({ robotId: 3 }),
+      { customUiGraphics: [] },
+      { videoRateMbps: 1.2 },
+    );
+    expect(offlineVtmItems.find((i) => i.key === 'video')?.state).toBe('offline');
   });
 });
 
@@ -428,15 +484,19 @@ describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpe
     expect(getWinReasonInfo(999).labelEn).toBe('Match Complete');
   });
 
-  it('formats MM:SS clock, FREE roam mode, and urgent countdown threshold', () => {
-    expect(formatMatchClock(420)).toBe('07:00');
-    expect(formatMatchClock(65.2)).toBe('01:06');
-    expect(formatMatchClock(-3)).toBe('00:00');
+  it('formats official M:SS clock, FREE roam mode, and 10s urgent countdown threshold', () => {
+    expect(formatMatchClock(420)).toBe('7:00');
+    expect(formatMatchClock(65.2)).toBe('1:06');
+    expect(formatMatchClock(10)).toBe('0:10');
+    expect(formatMatchClock(-3)).toBe('0:00');
     expect(formatMatchClock(999, true, MatchStage.InProgress)).toBe('FREE');
-    expect(formatMatchClock(15, true, MatchStage.SelfCheck)).toBe('00:15');
+    expect(formatMatchClock(15, true, MatchStage.SelfCheck)).toBe('0:15');
 
     expect(isUrgentCountdown(MatchStage.Countdown5s, 5)).toBe(true);
-    expect(isUrgentCountdown(MatchStage.InProgress, 29.9)).toBe(true);
+    expect(isUrgentCountdown(MatchStage.InProgress, 10)).toBe(true);
+    expect(isUrgentCountdown(MatchStage.InProgress, 9.4)).toBe(true);
+    expect(isUrgentCountdown(MatchStage.InProgress, 10.1)).toBe(false);
+    expect(isUrgentCountdown(MatchStage.InProgress, 29.9)).toBe(false);
     expect(isUrgentCountdown(MatchStage.InProgress, 120)).toBe(false);
   });
 
@@ -575,12 +635,18 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(html).toContain('本机降速 0.72×');
     expect(html).toContain('底盘断电保护');
     expect(html).toContain('0x0301 Custom UI');
-    expect(html).toContain('17 mm 补给兑换');
+    expect(html).toContain('17mm弹丸补给面板');
     expect(html).toContain('RFID识别');
     expect(html).toContain('自定义客户端');
     expect(html).toContain('17mm电源');
-    expect(html).toContain('平均环数/总臂数');
+    expect(html).toContain('平均环数');
+    expect(html).toContain('总臂数');
+    expect(html).toContain('已开启,14s后结束 已激活(1)');
+    expect(html).not.toContain('(总');
     expect(html).toContain('第1组');
+    expect(html).toContain('剩余重建次数:0');
+    expect(html).toContain('data-base-invincible="true"');
+    expect(html).not.toContain('>无敌<');
     expect(html).toContain('远程回血');
     expect(html).toContain('再来一局');
     expect(html).toContain('返回大厅');
@@ -673,11 +739,52 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         activeSupplyModal: 'ammo',
       }),
     );
-    expect(standby7v7Html).toContain('>07:00<');
+    expect(standby7v7Html).toContain('>7:00<');
     expect(standby7v7Html).toContain('未参战');
     expect(standby7v7Html).toContain('0 / 1000');
     expect(standby7v7Html).not.toContain('0 / 700');
     expect(standby7v7Html).not.toContain('>清零<');
+
+    // Logged-in local robot (#3) MUST immediately show active (NOT 未参战) even when attachedRobotId=null and chassisPowerWatts=0
+    const loggedInStandbyHtml = renderToStaticMarkup(
+      React.createElement(ArenaHudRoot, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          stage: MatchStage.NotStarted,
+          phaseRemainingSeconds: 0,
+          robots: standbyRobots,
+        }),
+        viewerTeam: 'red',
+        isSpectator: false,
+        localRobotId: 3,
+        attachedRobotId: null,
+        cameraMode: 1,
+        renderStats: {
+          backendId: 'three-webgpu',
+          backendBadge: 'WebGPU',
+          gpuName: 'Test GPU',
+          fps: 60,
+          frameTimeMs: 16.6,
+          drawCalls: 20,
+          triangles: 10000,
+          activeArenaId: 'rmuc2027_7v7',
+        },
+        perf: {
+          worldTimeScale: 1,
+          localRobotTimeScale: 1,
+          physicsStepMs: 2.0,
+          physicsHz: 200,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        minimapVisibility: 0,
+      }),
+    );
+    const card3Match = loggedInStandbyHtml.match(/data-roster-card="3"[\s\S]*?<\/button>/);
+    const card4Match = loggedInStandbyHtml.match(/data-roster-card="4"[\s\S]*?<\/button>/);
+    expect(card3Match?.[0]).toBeTruthy();
+    expect(card3Match?.[0]).not.toContain('未参战');
+    expect(card4Match?.[0]).toContain('未参战');
 
     const standby3v3Html = renderToStaticMarkup(
       React.createElement(ArenaHudRoot, {
@@ -712,7 +819,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         minimapVisibility: 0,
       }),
     );
-    expect(standby3v3Html).toContain('>05:00<');
+    expect(standby3v3Html).toContain('>5:00<');
 
     const standby1v1Html = renderToStaticMarkup(
       React.createElement(ArenaHudRoot, {
@@ -747,7 +854,189 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         minimapVisibility: 0,
       }),
     );
-    expect(standby1v1Html).toContain('>03:00<');
+    expect(standby1v1Html).toContain('>3:00<');
+  });
+
+  it('verifies official HUD parity fixes: Roster ammo icons/⊘, Hidden Gold Eye, Reticle telemetry, PowerRune gating & D4, Mouse strip 400px & VT13 filter', () => {
+    // 1. Roster card slanted ammo bar: 17mm bullets, 42mm R-ball, red ⊘ no-fire, hidden for notJoined/offline/Engineer
+    const infantryMeta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.slotNumber === 3)!;
+    const heavyMeta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.slotNumber === 1)!;
+    const engineerMeta = { ...infantryMeta, robotId: 2, slotNumber: 2, roleLabel: '工程' };
+
+    const infAmmoHtml = renderToStaticMarkup(
+      React.createElement(OfficialRobotRosterCardItem, {
+        meta: infantryMeta,
+        unit: makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 80 }),
+        mirrorRight: true,
+        isSelected: false,
+        canSeeTeamInfo: true,
+        matchStage: MatchStage.InProgress,
+        hasRosterMembership: true,
+        onHoverStart: () => {},
+        onHoverEnd: () => {},
+      }),
+    );
+    expect(infAmmoHtml).toContain('data-ammo-icon="17mm"');
+    expect(infAmmoHtml).not.toContain('data-ammo-nofire');
+
+    const heavyNoFireHtml = renderToStaticMarkup(
+      React.createElement(OfficialRobotRosterCardItem, {
+        meta: heavyMeta,
+        unit: {
+          ...makeRobot({ robotId: 101, team: 'blue', ammoRemaining: 10 }),
+          shooterPowered: false,
+        } as MatchRobotSnapshot,
+        mirrorRight: true,
+        isSelected: false,
+        canSeeTeamInfo: true,
+        matchStage: MatchStage.InProgress,
+        hasRosterMembership: true,
+        onHoverStart: () => {},
+        onHoverEnd: () => {},
+      }),
+    );
+    expect(heavyNoFireHtml).toContain('data-ammo-icon="42mm"');
+    expect(heavyNoFireHtml).toContain('data-ammo-nofire="true"');
+
+    const zeroAmmoHtml = renderToStaticMarkup(
+      React.createElement(OfficialRobotRosterCardItem, {
+        meta: infantryMeta,
+        unit: makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 0 }),
+        mirrorRight: true,
+        isSelected: false,
+        canSeeTeamInfo: true,
+        matchStage: MatchStage.InProgress,
+        hasRosterMembership: true,
+        onHoverStart: () => {},
+        onHoverEnd: () => {},
+      }),
+    );
+    expect(zeroAmmoHtml).toContain('data-ammo-nofire="true"');
+
+    const offlineHtml = renderToStaticMarkup(
+      React.createElement(OfficialRobotRosterCardItem, {
+        meta: infantryMeta,
+        unit: makeRobot({ robotId: 103, team: 'blue', isOnline: false, damageDealt: 100, ammoRemaining: 50 }),
+        mirrorRight: true,
+        isSelected: false,
+        canSeeTeamInfo: true,
+        matchStage: MatchStage.InProgress,
+        hasRosterMembership: true,
+        onHoverStart: () => {},
+        onHoverEnd: () => {},
+      }),
+    );
+    expect(offlineHtml).not.toContain('data-roster-ammo-bar');
+
+    const engineerHtml = renderToStaticMarkup(
+      React.createElement(OfficialRobotRosterCardItem, {
+        meta: engineerMeta,
+        unit: makeRobot({ robotId: 2, team: 'red', ammoRemaining: 0 }),
+        mirrorRight: false,
+        isSelected: false,
+        canSeeTeamInfo: true,
+        matchStage: MatchStage.InProgress,
+        hasRosterMembership: true,
+        onHoverStart: () => {},
+        onHoverEnd: () => {},
+      }),
+    );
+    expect(engineerHtml).not.toContain('data-roster-ammo-bar');
+
+    // 2. Outpost rebuild copy & Enemy Hidden Gold blue crossed-eye SVG
+    const outpostHtml = renderToStaticMarkup(
+      React.createElement(OfficialOutpostRing, {
+        rebuildCount: 2,
+        factionColor: '#E63946',
+        hp: 1000,
+      }),
+    );
+    expect(outpostHtml).toContain('剩余重建次数:2');
+
+    const hiddenEyeHtml = renderToStaticMarkup(
+      React.createElement(OfficialEconomyFortressBarSvg, {
+        redGold: 800,
+        blueGold: 600,
+        showRed: true,
+        showBlue: false,
+        isBlueViewer: false,
+        redFortressState: 'neutral',
+        blueFortressState: 'neutral',
+        canEdit: false,
+      }),
+    );
+    expect(hiddenEyeHtml).toContain('>800<');
+    expect(hiddenEyeHtml).toContain('data-hidden-gold-eye="blue"');
+    expect(hiddenEyeHtml).not.toContain('>—<');
+
+    // 3. FPV Reticle telemetry: 0.0 default speed, always 允许发弹量 (never 欠弹量), green +N reserve
+    const idleReticle = formatReticleTelemetry(makeRobot({ ammoRemaining: -12, ammoReserve: 1000 }), 0);
+    expect(idleReticle.speedText).toBe('0.0');
+    expect(idleReticle.ammoLabel).toBe('允许发弹量');
+    expect(idleReticle.ammoText).toBe('-12');
+    expect(idleReticle.ammoAlert).toBe(true);
+    expect(idleReticle.reserveText).toBe('+1000');
+
+    const normalReticle = formatReticleTelemetry(makeRobot({ ammoRemaining: 120, ammoReserve: 0 }), 24.3);
+    expect(normalReticle.speedText).toBe('24.3');
+    expect(normalReticle.ammoAlert).toBe(false);
+    expect(normalReticle.reserveText).toBeNull();
+
+    // 4. PowerRuneHudCluster: strict Infantry alive/online gating, flush-left borderless fade, D4 standby toggle
+    const heavyRuneHtml = renderToStaticMarkup(
+      React.createElement(PowerRuneHudCluster, {
+        snapshot: makeSnapshot({ stage: MatchStage.NotStarted }),
+        robot: makeRobot({ robotId: 1, isOnline: true, isAlive: true }),
+        viewerTeam: 'red',
+        hudScale: 1,
+      }),
+    );
+    expect(heavyRuneHtml).toBe('');
+
+    const deadInfRuneHtml = renderToStaticMarkup(
+      React.createElement(PowerRuneHudCluster, {
+        snapshot: makeSnapshot({ stage: MatchStage.InProgress }),
+        robot: makeRobot({ robotId: 3, isOnline: true, isAlive: false }),
+        viewerTeam: 'red',
+        hudScale: 1,
+      }),
+    );
+    expect(deadInfRuneHtml).toBe('');
+
+    const standbyInfRuneHtml = renderToStaticMarkup(
+      React.createElement(PowerRuneHudCluster, {
+        snapshot: makeSnapshot({ stage: MatchStage.NotStarted }),
+        robot: makeRobot({ robotId: 3, isOnline: true, isAlive: true }),
+        viewerTeam: 'red',
+        hudScale: 1,
+      }),
+    );
+    expect(standbyInfRuneHtml).toContain('data-power-rune-fade-strip');
+    expect(standbyInfRuneHtml).toContain('data-rune-practice-toggle');
+    expect(standbyInfRuneHtml).toContain('left:0');
+    expect(standbyInfRuneHtml).not.toContain('clip-path');
+
+    // 5. OfficialMouseInputStrip: 400px default width, blank idle rows, 16-key VT13 filter, 4-way movement & 2 serial lamps
+    expect(filterOfficialControlInput('')).toBe('');
+    expect(filterOfficialControlInput('WASD 待机')).toBe('');
+    expect(filterOfficialControlInput('W A ShiftLeft KeyP Space KeyF ControlLeft')).toBe('W A SHIFT F CTRL');
+    expect(filterOfficialControlInput('Q', { leftHeld: true, wheelDirection: 1 })).toBe('Q LMB SCROLL▲');
+
+    const idleMouseHtml = renderToStaticMarkup(
+      React.createElement(OfficialMouseInputStrip, {
+        mouseMoveX: -8,
+        mouseMoveY: 5,
+        vtmSerialActive: true,
+        customControllerSerialActive: false,
+      }),
+    );
+    expect(idleMouseHtml).toContain('width:400px');
+    expect(idleMouseHtml).not.toContain('WASD 待机');
+    expect(idleMouseHtml).not.toContain('>—<');
+    expect(idleMouseHtml).toContain('data-mouse-dir="left" data-active="true"');
+    expect(idleMouseHtml).toContain('data-mouse-dir="down" data-active="true"');
+    expect(idleMouseHtml).toContain('data-serial-indicator="vtm" data-active="true"');
+    expect(idleMouseHtml).toContain('data-serial-indicator="custom-controller" data-active="false"');
   });
 
   it('renders MatchStartOverlay (15s self-check & 5s countdown) and PenaltyScreen (yellow & red card)', () => {

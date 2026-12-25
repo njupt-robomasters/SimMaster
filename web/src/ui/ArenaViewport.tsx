@@ -12,8 +12,8 @@ import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input
 import { useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
-  ArenaHudRoot, Robot3dMarkerOverlay, yawFromQuatZUp, type HitMarkerState, type HudNoticeEntry,
-  type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type SupplyModalMode,
+  ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp, type HitMarkerState, type HudNoticeEntry,
+  type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState, type SupplyModalMode,
 } from '@/ui/hud';
 import { useSelected3dMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 import {
@@ -48,6 +48,127 @@ const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['KeyG', 'G'], ['KeyZ', 'Z'], ['KeyX', 'X'], ['KeyC', 'C'],
   ['KeyV', 'V'], ['KeyB', 'B'],
 ];
+
+const REFEREE_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
+  start: '开始比赛',
+  'start-match': '开始比赛',
+  'self-check': '进入自检阶段',
+  'countdown-5s': '进入 5 秒倒计时',
+  'start-running': '直接进入正式比赛',
+  'skip-to-match': '直接进入正式比赛',
+  pause: '暂停比赛',
+  resume: '继续比赛',
+  reset: '重置比赛',
+  'reset-match': '重置比赛',
+  reset_match: '重置比赛',
+  abort: '中止并结算比赛',
+  'yellow-card': '判罚黄牌',
+  'red-card': '判罚红牌',
+  'yellow-both': '全员黄牌',
+  'eject-all': '全员红牌罚下',
+  revive: '裁判复活',
+  'revive-all': '全员复活',
+  overpower: '触发底盘超功率',
+  damage: '施加测试伤害',
+  'full-hp': '恢复满血',
+  full_hp: '恢复满血',
+  'set-hp': '调整血量',
+  set_hp: '调整血量',
+  'adjust-hp': '调整血量',
+  adjust_hp: '调整血量',
+  'set-max-hp': '调整血量上限',
+  set_max_hp: '调整血量上限',
+  'adjust-max-hp': '调整血量上限',
+  adjust_max_hp: '调整血量上限',
+  'set-power-limit': '调整功率上限',
+  set_power_limit: '调整功率上限',
+  'adjust-power-limit': '调整功率上限',
+  adjust_power_limit: '调整功率上限',
+  'set-level': '调整等级',
+  set_level: '调整等级',
+  'reset-robot': '重置战车状态',
+  reset_robot: '重置战车状态',
+  'teleport-spawn': '传回出生点',
+  teleport_spawn: '传回出生点',
+  'force-login-robot': '强制上线',
+  force_login_robot: '强制上线',
+  'add-gold': '调整队伍金币',
+  'trigger-rune': '触发能量机关',
+  'set-base-shield': '切换基地无敌护盾',
+  'destroy-outpost': '摧毁前哨站',
+};
+
+function formatRefereeActionToastZh(action: string, targetRobotId?: number): string {
+  const label = REFEREE_ACTION_LABELS_ZH[action] ?? '执行裁判操作';
+  if (
+    targetRobotId !== undefined &&
+    targetRobotId > 0 &&
+    action !== 'add-gold' &&
+    action !== 'set-base-shield' &&
+    action !== 'destroy-outpost'
+  ) {
+    return `裁判指令：${getRobotFullLabel(targetRobotId)} · ${label}`;
+  }
+  return `裁判指令：${label}`;
+}
+
+function formatRefereeEventZh(code: string | undefined, fallbackMessage: string): string {
+  const idMatch = fallbackMessage.match(/\b(?:Robot|robot|Sentry)\s+(\d+)\b/);
+  const robotLabel = idMatch ? getRobotFullLabel(Number(idMatch[1])) : '';
+  const teamLabel = /\bBLUE\b/i.test(fallbackMessage) ? '蓝方' : '红方';
+  switch (code) {
+    case 'robot_destroyed':
+      return robotLabel ? `${robotLabel} 战亡` : '机器人战亡';
+    case 'chassis_overpower':
+      return robotLabel ? `${robotLabel} 底盘超功率，断电保护 5s` : '底盘超功率，断电保护 5s';
+    case 'yellow_card': {
+      const cardMatch = fallbackMessage.match(/\((\d+\/\d+)\)/);
+      return `${robotLabel || '机器人'} 受到黄牌警告${cardMatch ? `（${cardMatch[1]}）` : ''}`;
+    }
+    case 'red_card':
+      return `${robotLabel || '机器人'} 受到红牌罚下`;
+    case 'launcher_overspeed':
+      return `${robotLabel || '机器人'} 射速超限，发射机构锁定`;
+    case 'launcher_overheat':
+      return `${robotLabel || '机器人'} 枪口热量超限`;
+    case 'base_destroyed':
+      return `${teamLabel}基地被摧毁`;
+    case 'respawned':
+      return `${robotLabel || '机器人'} 已复活`;
+    case 'buy_respawn': {
+      const goldMatch = fallbackMessage.match(/paid\s+(\d+)\s+gold/i);
+      return `${robotLabel || '机器人'} 消耗 ${goldMatch ? goldMatch[1] : ''} 金币立即复活`;
+    }
+    case 'outpost_rebuilt':
+      return '前哨站已重建（500 血量）';
+    case 'power_rune_active': {
+      const durMatch = fallbackMessage.match(/\((\d+)s\)/);
+      return `能量机关已激活${durMatch ? `（${durMatch[1]}s）` : ''}`;
+    }
+    case 'periodic_gold': {
+      const amtMatch = fallbackMessage.match(/\+(\d+)/);
+      return `定时金币发放 +${amtMatch ? amtMatch[1] : ''}`;
+    }
+    case 'comeback_bonus': {
+      const amtMatch = fallbackMessage.match(/\+(\d+)/);
+      return `${teamLabel}获得劣势补偿金币 +${amtMatch ? amtMatch[1] : '200'}`;
+    }
+    case 'sentry_ammo': {
+      const amtMatch = fallbackMessage.match(/\+(\d+)/);
+      return `${robotLabel || '哨兵'} 领取补给弹丸 +${amtMatch ? amtMatch[1] : ''}`;
+    }
+    case 'fortress_captured':
+      return '敌方堡垒已被占领，基地护甲展开';
+    case 'reset_robot':
+      return `${robotLabel || '机器人'} 状态已重置`;
+    case 'force_login_robot':
+      return `${robotLabel || '机器人'} 已强制上线`;
+    case 'teleport_spawn':
+      return `${robotLabel || '机器人'} 已回到出生点`;
+    default:
+      return fallbackMessage;
+  }
+}
 
 function formatActiveControlText(activeKeys: Record<string, boolean>): string {
   const keys: string[] = [];
@@ -152,10 +273,11 @@ export function ArenaViewport() {
   const [observerPose, setObserverPose] = useState<{ x: number; y: number; yawRad: number }>({ x: 0, y: 0, yawRad: 0 });
   const [minimapPings, setMinimapPings] = useState<MinimapPing[]>([]);
   const [hitMarker, setHitMarker] = useState<HitMarkerState | null>(null);
-  const [notices, setNotices] = useState<HudNoticeEntry[]>([
-    { id: 1, timestamp24h: formatMatchNoticeClock(matchSnapshot), message: '已以观众视角入场 · 按 P 打开官方设置面板登录战车', tone: 'info' },
-  ]);
-  const [robotNotices, setRobotNotices] = useState<HudNoticeEntry[]>([]);
+  // Official parity: bottom-left `系统` box records official referee / seat-login events ONLY.
+  const [notices, setNotices] = useState<HudNoticeEntry[]>([]);
+  // Official parity (Native OfficialArenaHudView.BottomLeft.cs): `机器人` box ONLY displays
+  // genuine robot-to-robot inter-comm packets (0x0301); NEVER write local UI messages into it.
+  const [robotNotices] = useState<HudNoticeEntry[]>([]);
   const [showTouchControls] = useState<boolean>(() => isTouchEnvironment());
   const [activeKeys, setActiveKeys] = useState<Record<string, boolean>>({});
   const [hudUiPrefs, setHudUiPrefs] = useState<OfficialHudUiPrefs>({
@@ -172,33 +294,26 @@ export function ArenaViewport() {
     setNotices((prev) => [...prev.slice(-11), { id: Date.now() + Math.random(), timestamp24h: clock, message, tone }]);
   }, []);
 
-  const pushRobotNotice = useCallback((message: string, tone: HudNoticeEntry['tone'] = 'info') => {
-    const clock = formatMatchNoticeClock(useAppStore.getState().matchSnapshot);
-    setRobotNotices((prev) => [...prev.slice(-9), { id: Date.now() + Math.random(), timestamp24h: clock, message, tone }]);
-  }, []);
-
   const handlePlayerAction = useCallback(
     (action: PlayerActionKind, amount?: number) => {
       simMasterRuntime.session.sendPlayerAction(action, amount);
       audioManager.playSfx('ui-confirm');
-      if (action === 'upright-robot') pushRobotNotice('已执行战车扶正', 'success');
+      if (action === 'upright-robot') useAppStore.getState().pushToast('success', '已执行战车扶正');
       else if (action === 'trigger-power-rune') pushNotice('已触发能量机关激活', 'success');
-      else if (action === 'buy-ammo') pushRobotNotice(`请求补给弹丸 +${amount ?? 50}`, 'info');
-      else if (action === 'buy-hp') pushRobotNotice('请求远程恢复 60% 血量（6s 送达）', 'info');
-      else if (action === 'buy-respawn' || action === 'confirm-respawn') pushRobotNotice('已确认复活指令', 'info');
-    },
-    [pushNotice, pushRobotNotice],
-  );
-
-  const handleSelectCameraMode = useCallback(
-    (mode: CameraMode) => {
-      inputRef.current?.setCameraMode(mode);
-      simMasterRuntime.session.setCameraMode(mode);
-      useAppStore.getState().setCameraMode(mode);
-      pushNotice(`视角已切换至 ${CAMERA_MODE_NAMES[mode]}`, 'info');
+      else if (action === 'buy-ammo') pushNotice(`请求补给弹丸 +${amount ?? 50}`, 'info');
+      else if (action === 'buy-hp') pushNotice('请求远程恢复 60% 血量（6s 送达）', 'info');
+      else if (action === 'buy-respawn' || action === 'confirm-respawn') pushNotice('已确认复活指令', 'info');
     },
     [pushNotice],
   );
+
+  const handleSelectCameraMode = useCallback((mode: CameraMode) => {
+    inputRef.current?.setCameraMode(mode);
+    simMasterRuntime.session.setCameraMode(mode);
+    const st = useAppStore.getState();
+    st.setCameraMode(mode);
+    st.pushToast('info', `视角已切换至 ${CAMERA_MODE_NAMES[mode]}`);
+  }, []);
 
   const inputAdapter = useMemo(() => {
     const init = useAppStore.getState();
@@ -212,8 +327,9 @@ export function ArenaViewport() {
       callbacks: {
         onCameraModeChange: (mode) => {
           simMasterRuntime.session.setCameraMode(mode);
-          useAppStore.getState().setCameraMode(mode);
-          pushNotice(`视角已切换至 ${CAMERA_MODE_NAMES[mode]}`, 'info');
+          const st = useAppStore.getState();
+          st.setCameraMode(mode);
+          st.pushToast('info', `视角已切换至 ${CAMERA_MODE_NAMES[mode]}`);
         },
         onCycleSpectatorTarget: () => {
           const st = useAppStore.getState();
@@ -222,7 +338,7 @@ export function ArenaViewport() {
           if (simMasterRuntime.session.cycleSpectatorTarget()) {
             const obs = simMasterRuntime.session.getObservedRobotId();
             st.setCameraMode(simMasterRuntime.session.getCameraStateMachine().currentMode as CameraMode);
-            pushNotice(`导播已切换观察目标至 #${obs}`, 'info');
+            st.pushToast('info', `导播已切换观察目标至 #${obs}`);
           }
         },
         onAction: handlePlayerAction,
@@ -255,8 +371,9 @@ export function ArenaViewport() {
           for (const code of pressed) pressedKeys[code] = true;
           st.patchVt13State({ pressedKeys });
         },
-        onLegStanceChange: (s) => pushRobotNotice(`腿部姿态切换为 ${s === 'high' ? '高腿' : s === 'middle' ? '中腿' : '低腿'}`, 'info'),
-        onFoldChange: (f) => pushRobotNotice(f ? '钻洞模式：折叠云台' : '常规模式：展开云台', 'info'),
+        // Leg stance & fold transitions do not write into the `机器人` 0x0301 comm log box.
+        onLegStanceChange: () => {},
+        onFoldChange: () => {},
       },
     });
     inputRef.current = adapter;
@@ -269,6 +386,104 @@ export function ArenaViewport() {
 
   const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
   const localMatchRobot = !isSpectator ? snapshot.robots.find((r) => r.robotId === selectedRobotId) : undefined;
+  const localOutOfCombatSeconds = localMatchRobot?.outOfCombatSeconds ?? 0;
+  const pendingDelivery = useMemo<PendingDeliveryState | null>(() => {
+    if (!localMatchRobot) return null;
+    const ammoDelay = localMatchRobot.pendingAmmoDelaySeconds ?? 0;
+    const healDelay = localMatchRobot.pendingHealDelaySeconds ?? 0;
+    if (ammoDelay > 0.05 && ammoDelay >= healDelay) {
+      const defaultAmt = localMatchRobot.robotId % 100 === 1 ? 10 : 100;
+      return {
+        kind: 'ammo',
+        remainingSeconds: ammoDelay,
+        totalSeconds: 6,
+        amount:
+          localMatchRobot.pendingAmmoAmount && localMatchRobot.pendingAmmoAmount > 0
+            ? localMatchRobot.pendingAmmoAmount
+            : defaultAmt,
+      };
+    }
+    if (healDelay > 0.05) {
+      return {
+        kind: 'hp',
+        remainingSeconds: healDelay,
+        totalSeconds: 6,
+        amount:
+          localMatchRobot.pendingHealAmount && localMatchRobot.pendingHealAmount > 0
+            ? localMatchRobot.pendingHealAmount
+            : Math.round(localMatchRobot.maxHp * 0.6),
+      };
+    }
+    return null;
+  }, [localMatchRobot]);
+
+  const lastRefereeEngineRef = useRef(simMasterRuntime.session.getRefereeEngine());
+  const lastRefereeResetSeqRef = useRef(snapshot.resetSequence);
+  const lastRefereeEventSeqRef = useRef(0);
+
+  useEffect(() => {
+    const engine = simMasterRuntime.session.getRefereeEngine();
+    if (
+      engine !== lastRefereeEngineRef.current ||
+      snapshot.resetSequence !== lastRefereeResetSeqRef.current
+    ) {
+      lastRefereeEngineRef.current = engine;
+      lastRefereeResetSeqRef.current = snapshot.resetSequence;
+      lastRefereeEventSeqRef.current = 0;
+    }
+
+    const drained = simMasterRuntime.session.drainRefereeEvents();
+    const candidates =
+      drained.length > 0
+        ? drained.map((e) => ({
+            seq: e.seq,
+            timestampSec: e.timestampSec,
+            code: e.code,
+            message: e.message,
+            tone: (e.severity === 'warn' ? 'warning' : e.severity) as HudNoticeEntry['tone'],
+            targetTeam: e.targetTeam,
+          }))
+        : (snapshot.recentEvents ?? []).map((e) => ({
+            seq: e.seq,
+            timestampSec: e.timestampSec,
+            code: e.code,
+            message: e.message,
+            tone: (e.tone ?? 'info') as HudNoticeEntry['tone'],
+            targetTeam: e.targetTeam ?? (0 as 0 | 1 | 2),
+          }));
+
+    if (candidates.length === 0) return;
+
+    const fresh: HudNoticeEntry[] = [];
+    for (const evt of candidates) {
+      if (evt.seq <= lastRefereeEventSeqRef.current) continue;
+      lastRefereeEventSeqRef.current = evt.seq;
+      if (
+        evt.targetTeam !== 0 &&
+        selectedTeam !== 'spectator' &&
+        ((evt.targetTeam === 1 && selectedTeam !== 'red') ||
+          (evt.targetTeam === 2 && selectedTeam !== 'blue'))
+      ) {
+        continue;
+      }
+      const clockSec = evt.timestampSec > 0 ? evt.timestampSec : snapshot.phaseRemainingSeconds;
+      const clamped = Math.max(0, Math.ceil(clockSec));
+      const clockText =
+        clamped > 0
+          ? `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`
+          : formatMatchNoticeClock(snapshot);
+      fresh.push({
+        id: `ref-${snapshot.resetSequence}-${evt.seq}`,
+        timestamp24h: clockText,
+        message: formatRefereeEventZh(evt.code, evt.message),
+        tone: evt.tone,
+      });
+    }
+
+    if (fresh.length > 0) {
+      setNotices((prev) => [...prev, ...fresh].slice(-12));
+    }
+  }, [snapshot, selectedTeam]);
   const runeSides = simMasterRuntime.session.getRefereeEngine().getRuneSides();
   const teamRuneSide = localMatchRobot?.team === 'blue' ? runeSides[1] : runeSides[0];
   const localSlotNum = selectedRobotId % 100;
@@ -412,7 +627,11 @@ export function ArenaViewport() {
       width: sensorsStatus.cameraWidth || 640, height: sensorsStatus.cameraHeight || 480,
       targetFps: Math.min(60, sensorsStatus.cameraFps || 30), exposureEv: renderQuality.aimbotImaging.exposureEv,
     });
-  }, [capabilities.localEngineConnected, sensorsStatus.enabled, sensorsStatus.cameraWidth, sensorsStatus.cameraHeight, sensorsStatus.cameraFps, renderQuality.aimbotImaging.exposureEv]);
+  }, [activeRenderBackendId, capabilities.localEngineConnected, sensorsStatus.enabled, sensorsStatus.cameraWidth, sensorsStatus.cameraHeight, sensorsStatus.cameraFps, renderQuality.aimbotImaging.exposureEv]);
+
+  useEffect(() => {
+    controllerRef.current?.setVideoOrientation(hudUiPrefs.videoOrientation);
+  }, [hudUiPrefs.videoOrientation, activeRenderBackendId]);
 
   const handleMinimapPing = useCallback(
     (worldX: number, worldY: number, _arenaId: ArenaId) => {
@@ -423,10 +642,11 @@ export function ArenaViewport() {
   );
 
   const handleToggleAimbotPreview = useCallback(() => {
-    const cur = useAppStore.getState().renderQuality.previewAimbotCamera;
-    useAppStore.getState().patchRenderQuality({ previewAimbotCamera: !cur });
-    pushNotice(!cur ? '已切换主视口至自瞄工业相机预览（海康低曝光）' : '已切回主视角画面', 'info');
-  }, [pushNotice]);
+    const st = useAppStore.getState();
+    const cur = st.renderQuality.previewAimbotCamera;
+    st.patchRenderQuality({ previewAimbotCamera: !cur });
+    st.pushToast('info', !cur ? '已切换主视口至自瞄工业相机预览（海康低曝光）' : '已切回主视角画面');
+  }, []);
 
   const handleApplyPlayerConfig = useCallback(
     (cfg: PlayerVehicleConfig) => {
@@ -442,8 +662,8 @@ export function ArenaViewport() {
       useAppStore.getState().closeOverlay('playerSettings');
       pushNotice(
         isSpec
-          ? '已退出登录 · 返回观众导播视角'
-          : `已登录战车 #${cfg.robotId} (${cfg.profileId})`,
+          ? '已登出战车 · 返回观战席'
+          : `${useAppStore.getState().identity?.displayName || '选手'} 已登录 ${getRobotFullLabel(cfg.robotId)}`,
         'success',
       );
     },
@@ -476,6 +696,14 @@ export function ArenaViewport() {
   }, [latestRenderFrame, isSpectator, selectedRobotId, spectatorAttachedRobotId]);
 
   const keepCanvasOpaque = arenaVisualReady || hasShownAnyFrameRef.current;
+  const isReversedOnboardView =
+    hudUiPrefs.videoOrientation === 'reversed' &&
+    (cameraMode === 1 || renderQuality.previewAimbotCamera);
+  const markerCameraUp = useMemo(() => {
+    const up = latestRenderFrame?.mainCamera.up;
+    if (!up) return { x: 0, y: 0, z: 1 };
+    return isReversedOnboardView ? { x: -up.x, y: -up.y, z: -up.z } : up;
+  }, [latestRenderFrame?.mainCamera.up, isReversedOnboardView]);
 
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
@@ -483,6 +711,7 @@ export function ArenaViewport() {
         key={activeRenderBackendId}
         ref={canvasRef}
         data-arena-visual-ready={arenaVisualReady ? 'true' : 'false'}
+        data-video-orientation={hudUiPrefs.videoOrientation}
         className={`block w-full h-full transition-opacity duration-300 ease-out ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
         } ${isArenaScreen ? 'cursor-crosshair' : 'pointer-events-none'}`}
@@ -506,7 +735,7 @@ export function ArenaViewport() {
         <Robot3dMarkerOverlay
           cameraPos={latestRenderFrame.mainCamera.position}
           cameraLookAt={latestRenderFrame.mainCamera.target}
-          cameraUp={latestRenderFrame.mainCamera.up}
+          cameraUp={markerCameraUp}
           fovDeg={latestRenderFrame.mainCamera.fovDeg}
           viewportWidth={typeof window !== 'undefined' ? window.innerWidth : 1280}
           viewportHeight={typeof window !== 'undefined' ? window.innerHeight : 720}
@@ -539,6 +768,7 @@ export function ArenaViewport() {
             showMouseStrip={false}
             previewAimbotCamera={renderQuality.previewAimbotCamera}
             aimbotExposureEv={renderQuality.aimbotImaging.exposureEv}
+            aimbotExposureMs={renderQuality.aimbotExposureMs ?? renderQuality.aimbotImaging.exposureMs}
             autoAimLock={
               autoAimLocked && autoAimTelemetry
                 ? { locked: true, targetRobotId: autoAimTelemetry.lockedTargetId ?? undefined, distanceM: autoAimTelemetry.distanceM ?? undefined }
@@ -551,35 +781,47 @@ export function ArenaViewport() {
             robotNotices={robotNotices}
             powerRuneHoldProgress={canActivatePowerRune ? runeHoldProgress : 0}
             largeRuneDetails={largeRuneDetails}
+            pendingDelivery={pendingDelivery}
+            outOfCombatSeconds={localOutOfCombatSeconds}
+            redOutpostRebuilds={snapshot.redOutpostRebuilds ?? 0}
+            blueOutpostRebuilds={snapshot.blueOutpostRebuilds ?? 0}
             activeSupplyModal={supplyModal}
             penaltyState={penaltyState}
             canManageRoom={canManageRoom}
             isLocalController={lease.isSelfActiveController || !capabilities.localEngineConnected}
             onPlayerAction={handlePlayerAction}
             onOpenPlayerSettings={() => useAppStore.getState().openOverlay('playerSettings')}
-            onRefereeAction={canManageRoom ? (a, t, v) => { useAppStore.getState().commands.applyRefereeCommand?.(a, t, v); pushNotice(`裁判指令已执行: ${a}`, 'info'); } : undefined}
+            onRefereeAction={
+              canManageRoom
+                ? (a, t, v) => {
+                    const st = useAppStore.getState();
+                    st.commands.applyRefereeCommand?.(a, t, v);
+                    st.pushToast('info', formatRefereeActionToastZh(a, t));
+                  }
+                : undefined
+            }
             onScoreEdit={canManageRoom ? (t, v) => { useAppStore.getState().commands.editScoreboardField?.(t, t.startsWith('blue') ? 'blue' : t.startsWith('red') ? 'red' : 'neutral', v); } : undefined}
-            onSelectPracticeRune={(large) => { simMasterRuntime.session.selectPracticeRune(large); pushNotice(`能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`, 'info'); }}
+            onSelectPracticeRune={(large) => { simMasterRuntime.session.selectPracticeRune(large); useAppStore.getState().pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`); }}
             onAttachRobot={
               isSpectator
                 ? (id) => {
                     simMasterRuntime.session.setObservedRobotId(id);
                     if (cameraMode !== 1 && cameraMode !== 2) handleSelectCameraMode(2);
-                    pushNotice(`已切换观战视角至 #${id}`, 'info');
+                    useAppStore.getState().pushToast('info', `已切换观战视角至 #${id}`);
                   }
                 : undefined
             }
             onMinimapPing={handleMinimapPing}
             onSupplyModalChange={setSupplyModal}
             onToggleAimbotPreview={handleToggleAimbotPreview}
-            onRematch={() => { void simMasterRuntime.session.startArena(arenaId, venueId, selectedProfileId, isSpectator ? 0 : selectedRobotId); pushNotice('已重新开始本局仿真', 'success'); }}
+            onRematch={() => { void simMasterRuntime.session.startArena(arenaId, venueId, selectedProfileId, isSpectator ? 0 : selectedRobotId); useAppStore.getState().pushToast('success', '已重新开始本局仿真'); }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
             topLeftSlot={<HudRoomPanel inline hostMigration={hudHostMigration} localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
             rightDockSlot={
               canManageRoom ? (
                 <HudConsole
                   defaultCollapsed={false}
-                  onRefereeCommand={(a, t, v) => { useAppStore.getState().commands.applyRefereeCommand?.(a, t, v); pushNotice(`已执行裁判操作：${a}`, 'info'); }}
+                  onRefereeCommand={(a, t, v) => { useAppStore.getState().commands.applyRefereeCommand?.(a, t, v); }}
                   onPropsPatch={(p) => useAppStore.getState().commands.applyPropOverride?.(p)}
                   onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)}
                   onLaunchDart={(team, target) => useAppStore.getState().commands.launchDartTest?.(team, target)}
@@ -599,7 +841,7 @@ export function ArenaViewport() {
           />
 
           <GlobalTopChromeView
-            showRobotPill
+            showRobotPill={!isSpectator}
             onOpenPlayerSettings={() => useAppStore.getState().toggleOverlay('playerSettings')}
             onRobotAction={handlePlayerAction}
             onDirectParamsChange={(patch) => simMasterRuntime.session.setRobotParameters(patch)}

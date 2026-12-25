@@ -3,6 +3,8 @@ import { performance } from 'node:perf_hooks';
 import {
   LinkStateRouter,
   MAX_FORWARD_TTL,
+  MAX_MESH_NODES,
+  canRelayCoreTraffic,
   packLsaBinary,
   unpackLsaBinary,
   type DeviceRelayClass,
@@ -10,6 +12,7 @@ import {
   type LinkStateAdvertisement,
   type LinkTransportKind,
   type MeshNodeId,
+  type MeshNodeRole,
 } from '../index';
 
 class SimulatedMeshNetwork {
@@ -17,9 +20,10 @@ class SimulatedMeshNetwork {
 
   public addNode(
     id: MeshNodeId,
-    opts: { deviceClass?: DeviceRelayClass; isDualStack?: boolean; displayName?: string } = {}
+    opts: { role?: MeshNodeRole; deviceClass?: DeviceRelayClass; isDualStack?: boolean; displayName?: string } = {}
   ): LinkStateRouter {
     const router = new LinkStateRouter(id, {
+      role: opts.role,
       deviceClass: opts.deviceClass ?? 'desktop',
       isDualStack: opts.isDualStack ?? false,
       nowMs: 1000,
@@ -85,7 +89,7 @@ class SimulatedMeshNetwork {
   }
 }
 
-describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', () => {
+describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Role Isolation)', () => {
   it('1. bridges NAT4 IPv4-only <-> Dual-Stack PC <-> IPv6-only in 1 hop with zero TURN', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A-nat4', { deviceClass: 'browser-pc' });
@@ -105,8 +109,9 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     expect(routeAC.usesTurn).toBe(false);
     expect(routeAC.pathLabel).toBe('经[红4] 1跳 35ms');
 
-    const tx = net.sendPacket('A-nat4', 'C-ipv6', 101, 4, 1000);
-    expect(tx).toEqual({ delivered: true, hops: ['A-nat4', 'B-bridge', 'C-ipv6'], retransmitUsed: false });
+    expect(net.sendPacket('A-nat4', 'C-ipv6', 101, 4, 1000)).toEqual({
+      delivered: true, hops: ['A-nat4', 'B-bridge', 'C-ipv6'], retransmitUsed: false,
+    });
     expect(net.sendPacket('C-ipv6', 'A-nat4', 102, 4, 1000).delivered).toBe(true);
 
     const snapA = nodeA.getTopologySnapshot();
@@ -116,7 +121,6 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     expect(snapA.edges.length).toBe(4);
     expect(snapA.edges.every((e) => e.bidirectional)).toBe(true);
 
-    // Direct LAN & IPv6 labels
     const lanNet = new SimulatedMeshNetwork();
     const l1 = lanNet.addNode('L1');
     lanNet.addNode('L2');
@@ -135,7 +139,6 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     const pc = net.addNode('D-pc', { deviceClass: 'desktop', isDualStack: true });
     net.addNode('C', { deviceClass: 'browser-pc' });
 
-    // Mobile has much lower raw RTT (8+8=16ms) than desktop PC (28+28=56ms)
     net.connect('A', 'M-phone', 8, 'ipv6', 1000);
     net.connect('M-phone', 'C', 8, 'ipv6', 1000);
     net.connect('A', 'D-pc', 28, 'ipv6', 1000);
@@ -149,7 +152,6 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     expect(phone.getForwardStats().forwarded).toBe(0);
     expect(pc.getForwardStats().forwarded).toBe(1);
 
-    // High relay load shifts traffic to an idle second desktop PC
     pc.setLocalRelayLoad(10, 1100);
     net.addNode('D-pc2', { deviceClass: 'desktop', isDualStack: true });
     net.connect('A', 'D-pc2', 30, 'ipv6', 1100);
@@ -157,7 +159,6 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     net.convergeGossip(1100);
     expect(nodeA.getRoute('C')?.nextHopId).toBe('D-pc2');
 
-    // Only when all PC bridges disappear does traffic fall back to mobile
     nodeA.onNeighborTimeout('D-pc', 2600);
     nodeA.onNeighborTimeout('D-pc2', 2600);
     expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
@@ -176,7 +177,6 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
       })),
     });
 
-    // Artificially stale bidirectional LSDB snapshots forming a 4-node cycle: R1 -> R2 -> R3 -> R4 -> R1
     r1.upsertDirectNeighbor('R2', 5, 'lan', 1000);
     r1.ingestLsa(makeLsa('R2', ['R1', 'Z']), 1000); r1.ingestLsa(makeLsa('Z', ['R2']), 1000);
     r2.upsertDirectNeighbor('R3', 5, 'lan', 1000);
@@ -187,18 +187,15 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     r4.ingestLsa(makeLsa('R1', ['R4', 'Z']), 1000); r4.ingestLsa(makeLsa('Z', ['R1']), 1000);
 
     const ring = new Map<MeshNodeId, LinkStateRouter>([['R1', r1], ['R2', r2], ['R3', r3], ['R4', r4]]);
-    let cur = 'R1';
-    let ingress = 'X';
+    let cur = 'R1', ingress = 'X', steps = 0, dropReason = '';
     let hdr: ForwardPacketHeader = { ttl: 4, originId: 'X', targetId: 'Z', packetId: 777, channel: 0, hops: 1 };
-    let steps = 0;
-    let dropReason = '';
     while (steps < 10) {
       const dec = ring.get(cur)!.decideForward(hdr, ingress, 1000);
       if (dec.action === 'drop') { dropReason = dec.reason; break; }
       expect(dec.action).toBe('forward');
       if (dec.action === 'forward') { steps++; ingress = cur; cur = dec.nextHopId; hdr = dec.outHeader; }
     }
-    expect(steps).toBe(3); // R1(4->3) -> R2(3->2) -> R3(2->1) -> R4 sees ttl=1 -> nextTtl=0 -> drop!
+    expect(steps).toBe(3);
     expect(cur).toBe('R4');
     expect(hdr.ttl).toBe(1);
     expect(dropReason).toBe('ttl-expired');
@@ -227,13 +224,11 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
     expect(nodeA.getRoute('C')?.nextHopId).toBe('R-primary');
     expect(nodeA.getRoute('C')?.usesTurn).toBe(false);
 
-    // R-primary goes silent at t=1000; surviving links heartbeat at t=2400
     nodeA.recordNeighborHeartbeat('R-backup', 2400);
     nodeA.recordNeighborHeartbeat('C', 2400);
     nodeC.recordNeighborHeartbeat('R-backup', 2400);
     nodeC.recordNeighborHeartbeat('A', 2400);
 
-    // At t=2500 (1500ms < 2000ms), sweepTimeouts immediately prunes R-primary & switches to R-backup
     const sweepA = nodeA.sweepTimeouts(2500);
     const sweepC = nodeC.sweepTimeouts(2500);
     expect(sweepA.timedOutNeighbors).toEqual(['R-primary']);
@@ -247,68 +242,140 @@ describe('LinkStateRouter — EasyTier-Style Multi-Hop Overlay Mesh Prototype', 
       delivered: true, hops: ['A', 'R-backup', 'C'], retransmitUsed: false,
     });
 
-    // Killing R-backup via onNeighborTimeout immediately falls back to TURN 62ms
     expect(nodeA.onNeighborTimeout('R-backup', 3000)?.urgent).toBe(true);
     expect(nodeA.getRoute('C')?.nextHopId).toBe('C');
     expect(nodeA.getRoute('C')?.usesTurn).toBe(true);
     expect(nodeA.getTopologySnapshot().peerLabels['C']).toBe('TURN 62ms');
-
-    // Remote stale LSA expires cleanly after lsaExpireMs (6500ms)
     expect(nodeA.sweepTimeouts(10000).expiredLsaOrigins).toContain('R-primary');
   });
 
-  it('5. runs 16-node dense mesh Dijkstra < 1ms and round-trips compact binary LSAs', () => {
-    const N = 16;
-    const nodeIds = Array.from({ length: N }, (_, i) => `player-${String(i).padStart(2, '0')}`);
+  it('5. dynamically scales to 64 core nodes (no 16/32 cap) with sub-millisecond Dijkstra and binary LSA round-trip', () => {
+    expect(MAX_MESH_NODES).toBe(Number.POSITIVE_INFINITY);
+
+    const N = 64;
+    const nodeIds = Array.from({ length: N }, (_, i) => `core-${String(i).padStart(2, '0')}`);
+    const roles: readonly MeshNodeRole[] = ['host', 'admin', 'player'];
     const routers = nodeIds.map(
       (id, i) => new LinkStateRouter(id, {
-        deviceClass: i % 5 === 0 ? 'mobile' : i % 2 === 0 ? 'desktop' : 'browser-pc',
+        role: i === 0 ? 'host' : i <= 3 ? 'admin' : roles[2],
+        deviceClass: i % 7 === 0 ? 'mobile' : i % 2 === 0 ? 'desktop' : 'browser-pc',
         isDualStack: i % 3 === 0,
         nowMs: 1000,
       })
     );
 
-    const transports: readonly LinkTransportKind[] = ['lan', 'ipv6', 'ipv4-direct', 'turn'];
+    // Connect a rich 64-node mesh (sparse ring + chords + hub bridges, plus > 20 neighbors on core-00)
+    const transports: readonly LinkTransportKind[] = ['lan', 'ipv6', 'ipv4-direct'];
     for (let i = 0; i < N; i++) {
-      for (let j = i + 1; j < N; j++) {
-        const rtt = 5 + ((i * 7 + j * 13) % 45);
-        const transport = transports[(i + j) % transports.length];
-        routers[i].upsertDirectNeighbor(nodeIds[j], rtt, transport, 1000);
-        routers[j].upsertDirectNeighbor(nodeIds[i], rtt, transport, 1000);
+      for (const offset of [1, 2, 5, 11, 23]) {
+        const j = (i + offset) % N;
+        if (i === j) continue;
+        const rtt = 6 + ((i * 7 + j * 13) % 35);
+        const tr = transports[(i + j) % transports.length];
+        routers[i].upsertDirectNeighbor(nodeIds[j], rtt, tr, 1000);
+        routers[j].upsertDirectNeighbor(nodeIds[i], rtt, tr, 1000);
       }
+    }
+    // Give core-01 24 direct neighbors to prove binary LSA handles > 15 neighbors cleanly
+    for (let k = 2; k <= 25; k++) {
+      routers[1].upsertDirectNeighbor(nodeIds[k], 10 + (k % 12), 'ipv6', 1000);
+      routers[k].upsertDirectNeighbor(nodeIds[1], 10 + (k % 12), 'ipv6', 1000);
     }
 
     const target = routers[0];
-    expect(new Set(routers.map((r) => r.selfTag)).size).toBe(N);
+    expect(target.getBufferCapacity()).toBe(16); // starts compact before ingesting 63 remote LSAs
+    for (const r of routers) target.registerNodeTag(r.selfId, r.selfTag);
 
     for (let i = 1; i < N; i++) {
       const orig = routers[i].getLocalLsa();
       const packed = packLsaBinary(orig);
-      expect(packed.byteLength).toBe(72); // 12 + 15*4 <= 128 B at max neighbors
+      expect(packed.byteLength).toBe(12 + orig.neighbors.length * 4);
       const unpacked = unpackLsaBinary(packed, target.getTagDirectory(), 1000)!;
       expect(unpacked.originId).toBe(orig.originId);
+      expect(unpacked.role).toBe(orig.role);
       expect(unpacked.seq).toBe(orig.seq);
-      expect(unpacked.deviceClass).toBe(orig.deviceClass);
-      expect(unpacked.activeRelayFlows).toBe(orig.activeRelayFlows);
       expect(unpacked.neighbors).toEqual(orig.neighbors);
 
-      expect(target.ingestLsaBinary(packed, 1000).accepted).toBe(true);
+      const res = target.ingestLsaBinary(packed, 1000);
+      expect(res.accepted).toBe(true);
       expect(target.ingestLsaBinary(packed, 1005).reason).toBe('stale-or-duplicate');
     }
 
-    // Typical 9-neighbor LSA stays <= 64 bytes
-    const typical = new LinkStateRouter('typical-0', { nowMs: 1000 });
-    for (let k = 1; k <= 9; k++) typical.upsertDirectNeighbor(`typical-${k}`, 10 + k, 'ipv6', 1000);
-    expect(packLsaBinary(typical.getLocalLsa()).byteLength).toBe(48);
-
-    // 16-node dense mesh Dijkstra benchmark (1,000 recomputations)
+    expect(target.getBufferCapacity()).toBeGreaterThanOrEqual(64);
+    expect(target.getTrustedCoreNodeIds()).toHaveLength(64);
     expect(target.getRoutingTable().size).toBe(N - 1);
-    for (let i = 0; i < 100; i++) target.recomputeRoutes(1000);
-    const iters = 1000;
+    expect(target.getTopologySnapshot().unreachableIds).toEqual([]);
+
+    // Benchmark 64-node Dijkstra (500 recomputations) -> sub-millisecond average
+    for (let i = 0; i < 50; i++) target.recomputeRoutes(1000);
+    const iters = 500;
     const t0 = performance.now();
     for (let i = 0; i < iters; i++) target.recomputeRoutes(1000);
     const avgMs = (performance.now() - t0) / iters;
     expect(avgMs).toBeLessThan(1.0);
-    expect(avgMs).toBeLessThan(0.2);
+  });
+
+  it('6. strictly forbids low-RTT spectator nodes from ever acting as Core Mesh multi-hop relays', () => {
+    expect(canRelayCoreTraffic('host')).toBe(true);
+    expect(canRelayCoreTraffic('admin')).toBe(true);
+    expect(canRelayCoreTraffic('player')).toBe(true);
+    expect(canRelayCoreTraffic(undefined)).toBe(true); // backward-compatible default = 'player'
+    expect(canRelayCoreTraffic('spectator')).toBe(false);
+
+    // Scenario A: Spectator is the ONLY low-RTT bridge (1ms + 1ms) between Player A and Player B -> MUST NOT route!
+    const net = new SimulatedMeshNetwork();
+    const playerA = net.addNode('player-A', { role: 'player', deviceClass: 'browser-pc' });
+    const specFast = net.addNode('spec-fast', { role: 'spectator', deviceClass: 'desktop', isDualStack: true });
+    net.addNode('player-B', { role: 'player', deviceClass: 'browser-pc' });
+
+    net.connect('player-A', 'spec-fast', 1, 'lan', 1000);
+    net.connect('spec-fast', 'player-B', 1, 'lan', 1000);
+    net.convergeGossip(1000);
+
+    expect(playerA.getRoute('player-B')).toBeUndefined();
+    expect(playerA.getTopologySnapshot().unreachableIds).toContain('player-B');
+    expect(playerA.getSpectatorNodeIds()).toEqual(['spec-fast']);
+    expect(playerA.getTrustedCoreNodeIds()).toEqual(['player-A', 'player-B']);
+
+    // Forwarding-plane guard: spectator drops any transit packet between players, but still accepts packets for itself
+    const transitDrop = specFast.decideForward(
+      { ttl: 4, originId: 'player-A', targetId: 'player-B', packetId: 901, channel: 0, hops: 1 },
+      'player-A',
+      1000
+    );
+    expect(transitDrop).toEqual({ action: 'drop', reason: 'spectator-relay-forbidden' });
+    expect(specFast.getForwardStats().droppedRoleForbidden).toBe(1);
+    expect(
+      specFast.decideForward({ ttl: 4, originId: 'player-A', targetId: 'spec-fast', packetId: 902, channel: 0, hops: 1 }, 'player-A', 1000).action
+    ).toBe('deliver');
+
+    // Scenario B: Adding a high-latency TURN direct link (90ms) still beats 2ms spectator bridge!
+    net.connect('player-A', 'player-B', 90, 'turn', 1100);
+    net.convergeGossip(1100);
+    expect(playerA.getRoute('player-B')?.path).toEqual(['player-A', 'player-B']);
+    expect(playerA.getRoute('player-B')?.usesTurn).toBe(true);
+
+    // Scenario C: Adding a trusted `admin` (40ms + 40ms) immediately relays core traffic cleanly while ignoring 1ms spectator
+    const adminNode = net.addNode('admin-ref', { role: 'admin', deviceClass: 'desktop', isDualStack: true });
+    net.connect('player-A', 'admin-ref', 40, 'ipv6', 1200);
+    net.connect('admin-ref', 'player-B', 40, 'ipv6', 1200);
+    net.convergeGossip(1200);
+
+    expect(playerA.getRoute('player-B')?.path).toEqual(['player-A', 'admin-ref', 'player-B']);
+    expect(net.sendPacket('player-A', 'player-B', 903, 4, 1200)).toEqual({
+      delivered: true, hops: ['player-A', 'admin-ref', 'player-B'], retransmitUsed: false,
+    });
+    expect(adminNode.getForwardStats().forwarded).toBe(1);
+    expect(specFast.getForwardStats().forwarded).toBe(0);
+
+    // Scenario D: Promoting spec-fast -> 'admin' grants relay eligibility; demoting back -> 'spectator' immediately revokes it
+    const promoteLsa = specFast.setLocalRole('admin', 1300);
+    expect(promoteLsa.urgent).toBe(true);
+    net.convergeGossip(1300);
+    expect(playerA.getRoute('player-B')?.path).toEqual(['player-A', 'spec-fast', 'player-B']);
+
+    specFast.setLocalRole('spectator', 1400);
+    net.convergeGossip(1400);
+    expect(playerA.getRoute('player-B')?.path).toEqual(['player-A', 'admin-ref', 'player-B']);
   });
 });

@@ -260,13 +260,18 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(r3Buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
   });
 
-  it('enforces yellow/red cards and official 2027 tie-breaker win reasons', () => {
-    // Two yellow cards -> Red Card ejection
+  it('enforces yellow/red cards (3 yellow -> red card) and official 2027 tie-breaker win reasons', () => {
+    // Three yellow cards -> Red Card ejection (CardPenalty.cs parity)
     const ref = startRunningMatch('rmuc2027_7v7');
     expect(ref.issueYellowCard(3)).toBe(true);
     expect(ref.getSnapshot().robots.find((r) => r.robotId === 3)!.yellowCards).toBe(1);
+    expect(ref.getSnapshot().robots.find((r) => r.robotId === 3)!.isRedCardEjected).toBe(false);
+    expect(ref.issueYellowCard(3)).toBe(true);
+    expect(ref.getSnapshot().robots.find((r) => r.robotId === 3)!.yellowCards).toBe(2);
+    expect(ref.getSnapshot().robots.find((r) => r.robotId === 3)!.isRedCardEjected).toBe(false);
     expect(ref.issueYellowCard(3)).toBe(true);
     const r3 = ref.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    expect(r3.yellowCards).toBe(3);
     expect(r3.isRedCardEjected).toBe(true);
     expect(r3.isAlive).toBe(false);
     expect(ref.buyRespawn(3).accepted).toBe(false);
@@ -337,5 +342,55 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(hasBit(readRfidCards2027('rmul2027_3v3', 2.5, -0.8, true, 0), 11)).toBe(true);
     expect(hasBit(readRfidCards2027('rmul2027_3v3', 4.75, -2.5, true, 0), 0)).toBe(true);
     expect(hasBit(readRfidCards2027('rmul2027_1v1', 1.55, -1.55, true, 0), 47)).toBe(true);
+  });
+
+  it('defaults muzzleSpeedMps to 0 before firing and supports Heavy (#1) 42mm local/remote supply, remote HP, and live telemetry fields', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);
+
+    ref.skipToStage(MATCH_STAGE.InProgress);
+    expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);
+
+    // Move Heavy (#1) into Red Supply Zone and buy 3 rounds of 42mm (step=1, 15 gold/rd, quota weight=10)
+    const startGold = ref.getSnapshot().redGold;
+    ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
+    expect(ref.buyAmmo(1, { amount: 3 })).toBe(true);
+    expect(ref.getSnapshot().redGold).toBe(startGold - 45);
+    expect(ref.getSnapshot().robots.find((r) => r.robotId === 1)!.ammoRemaining).toBe(3);
+
+    // Reject Infantry-sized remote 100-round request on Heavy; accept Heavy CTRL+3 10-round 42mm remote order (150 gold, 6s delivery)
+    expect(ref.buyAmmo(1, { remote: true, amount: 100 })).toBe(false);
+    expect(ref.buyAmmo(1, { remote: true, amount: 10 })).toBe(true);
+    expect(ref.getSnapshot().redGold).toBe(startGold - 45 - 150);
+    const pendingHeavy = ref.getSnapshot().robots.find((r) => r.robotId === 1)!;
+    expect(pendingHeavy.pendingAmmoDelaySeconds).toBeCloseTo(6.0, 4);
+    expect(pendingHeavy.pendingAmmoAmount).toBe(10);
+    expect(pendingHeavy.deliverySeconds).toBeCloseTo(6.0, 4);
+
+    // Advance 6s -> +10 rounds delivered
+    ref.advance(6.05);
+    const deliveredHeavy = ref.getSnapshot().robots.find((r) => r.robotId === 1)!;
+    expect(deliveredHeavy.ammoRemaining).toBe(13);
+    expect(deliveredHeavy.pendingAmmoDelaySeconds).toBe(0);
+
+    // Heavy CTRL+1 remote health purchase (6s delivery)
+    const hpRes = ref.buyRemoteHealth(1);
+    expect(hpRes.accepted).toBe(true);
+    expect(ref.getSnapshot().robots.find((r) => r.robotId === 1)!.pendingHealDelaySeconds).toBeCloseTo(6.0, 4);
+
+    // Firing updates muzzleSpeedMps & sets outOfCombatSeconds > 0, and resetMatch resets muzzleSpeedMps back to 0
+    expect(ref.tryFire(1, 15.8, { heavy: true }).allowed).toBe(true);
+    const afterShot = ref.getSnapshot();
+    expect(afterShot.muzzleSpeedMps).toBeCloseTo(15.8, 4);
+    expect(afterShot.robots.find((r) => r.robotId === 1)!.outOfCombatSeconds).toBeGreaterThan(5.5);
+
+    // Outpost rebuild count projection
+    ref.applyOutpostDamage('red', 1000, 103);
+    ref.advance(5.0);
+    expect(ref.getSnapshot().redOutpostRebuilds).toBe(1);
+
+    ref.resetMatch();
+    expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);
+    expect(ref.getSnapshot().redOutpostRebuilds).toBe(0);
   });
 });

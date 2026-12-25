@@ -18,8 +18,11 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private readonly AssetSlotPaths _assets;
     private readonly Action<string, string> _logInfo;
     private readonly Action<string, string> _logWarn;
+    private readonly ControlLeaseManager? _lease;
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _sensorGate = new(1, 1);
+    private volatile bool _disposed;
+    private int _disposeStarted;
 
     private readonly SensorSettings _sensorSettings = new();
     private readonly CameraStream _cameraStream;
@@ -50,15 +53,28 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         EngineCliOptions options,
         AssetSlotPaths assets,
         Action<string, string> logInfo,
-        Action<string, string> logWarn)
+        Action<string, string> logWarn,
+        ControlLeaseManager? lease = null)
     {
         _options = options;
         _assets = assets;
         _logInfo = logInfo;
         _logWarn = logWarn;
+        _lease = lease;
         _sensorSettings.Normalize();
         _cameraStream = new CameraStream { Settings = _sensorSettings.ToCameraSettings() };
         _cameraBridge = new IndustrialCameraBridge(_cameraStream);
+    }
+
+    public static string ClassifyBinaryFrameRequestType(ReadOnlySpan<byte> span)
+    {
+        if (span.Length >= 4)
+        {
+            var magic = BinaryPrimitives.ReadUInt32LittleEndian(span[..4]);
+            if (magic == EngineProtocolConstants.SmldMagic) return "binary.smld";
+            if (magic == EngineProtocolConstants.SmicMagic) return "binary.smic";
+        }
+        return "binary.frame";
     }
 
     public SensorsBridgeStatusDto GetStatus()
@@ -106,12 +122,32 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         IClientMessenger? messenger,
         CancellationToken ct = default)
     {
+        if (_disposed) return;
+
+        if (_lease is not null && !_lease.IsActiveController(clientId))
+        {
+            if (messenger is not null)
+            {
+                var lease = _lease.GetStateForClient(clientId);
+                await messenger.SendToClientAsync(
+                    clientId,
+                    "control.rejected",
+                    new ControlRejectedPayload(
+                        RequestType: ClassifyBinaryFrameRequestType(payload.Span),
+                        Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
+                        ActiveControllerClientId: lease.ActiveControllerClientId,
+                        LeaseEpoch: lease.LeaseEpoch),
+                    ct: ct).ConfigureAwait(false);
+            }
+            return;
+        }
+
         if (TryHandleMid360BinaryFrame(payload.Span, out var isSmldMagic, out var smldErr))
             return;
 
         if (isSmldMagic)
         {
-            if (messenger is not null && !string.IsNullOrWhiteSpace(smldErr))
+            if (!_disposed && messenger is not null && !string.IsNullOrWhiteSpace(smldErr))
             {
                 await messenger.SendToClientAsync(
                     clientId,
@@ -123,6 +159,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         if (!_cameraBridge.IngestFrame(payload.Span, out _, out var err)
+            && !_disposed
             && messenger is not null
             && !string.IsNullOrWhiteSpace(err))
         {
@@ -139,10 +176,23 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         error = null;
         isSmldMagic = span.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(span[..4]) == EngineProtocolConstants.SmldMagic;
         if (!isSmldMagic) return false;
+        if (_disposed) return true;
 
         Mid360Feed? feed;
-        lock (_stateGate) feed = _mid360Feed;
-        return feed is null || feed.TryPublishBinaryFrame(span, out _, out error);
+        lock (_stateGate)
+        {
+            if (_disposed) return true;
+            feed = _mid360Feed;
+        }
+        if (feed is null) return true;
+        try
+        {
+            return feed.TryPublishBinaryFrame(span, out _, out error);
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
     }
 
     public async Task HandleConfigureAsync(
@@ -153,11 +203,23 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         IClientMessenger? messenger,
         CancellationToken ct = default)
     {
-        if (req is null) return;
+        if (req is null || _disposed) return;
 
-        await _sensorGate.WaitAsync(ct).ConfigureAwait(false);
+        var acquired = false;
         try
         {
+            await _sensorGate.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_disposed) return;
+
             bool enabled;
             string cameraMode;
             int width;
@@ -250,13 +312,19 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _logInfo("SENSORS", "Sensor bridge disabled.");
             }
 
+            if (_disposed) return;
             ConfigureMid360BridgeUnlocked(mid360Enabled, mid360TargetHost, mid360TargetPort, activeProfileId);
         }
         finally
         {
-            _sensorGate.Release();
+            if (acquired)
+            {
+                try { _sensorGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
 
+        if (_disposed) return;
         var status = GetStatus();
         if (messenger is not null)
         {
@@ -271,6 +339,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         IClientMessenger? messenger,
         CancellationToken ct = default)
     {
+        if (_disposed) return;
         IReadOnlyList<string> distros = [];
         try
         {
@@ -281,6 +350,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             _logWarn("WSL", $"WSL distro enumeration failed: {ex.Message}");
         }
 
+        if (_disposed) return;
         string selected;
         lock (_stateGate)
         {
@@ -290,7 +360,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             selected = _selectedWslDistro;
         }
 
-        if (messenger is not null)
+        if (messenger is not null && !_disposed)
         {
             await messenger.SendToClientAsync(clientId, "sensors.wslList", new SensorsWslListResponseDto(distros, selected), reqId, ct).ConfigureAwait(false);
             await messenger.BroadcastAsync("sensors.status", GetStatus(), ct: ct).ConfigureAwait(false);
@@ -400,20 +470,40 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_usbIpServer is not null)
-        {
-            await _usbIpServer.DisposeAsync().ConfigureAwait(false);
-            _usbIpServer = null;
-        }
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+            return;
 
-        Mid360Bridge? mid360;
-        lock (_stateGate)
+        _disposed = true;
+        await _sensorGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
         {
-            mid360 = _mid360Bridge;
-            _mid360Bridge = null;
-            _mid360Feed = null;
+            _disposed = true;
+            if (_usbIpServer is not null)
+            {
+                try { await _usbIpServer.DisposeAsync().ConfigureAwait(false); }
+                catch { }
+                _usbIpServer = null;
+            }
+
+            Mid360Bridge? mid360;
+            lock (_stateGate)
+            {
+                mid360 = _mid360Bridge;
+                _mid360Bridge = null;
+                _mid360Feed = null;
+                _mid360ActiveTargetHost = string.Empty;
+                _mid360ActiveTargetPort = 0;
+                _sensorsEnabled = false;
+                _mid360UdpEnabled = false;
+            }
+            try { mid360?.Dispose(); }
+            catch { }
+            _cameraStream.SetStreaming(false);
         }
-        mid360?.Dispose();
-        _sensorGate.Dispose();
+        finally
+        {
+            _sensorGate.Release();
+            _sensorGate.Dispose();
+        }
     }
 }

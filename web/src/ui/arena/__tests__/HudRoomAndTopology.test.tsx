@@ -85,14 +85,14 @@ afterEach(() => {
 });
 
 describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association List', () => {
-  it('portals dropdown to document.body at z-[70] above HUD and removes legacy solo toy / LAN split copy', () => {
+  it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
     const host = mountElement(<HudRoomPanel inline />);
     clickEl(host.querySelector('[data-room-capsule-trigger]'));
 
     const popover = document.body.querySelector('[data-room-popover]') as HTMLElement | null;
     expect(popover).not.toBeNull();
     expect(popover!.parentElement).toBe(document.body);
-    expect(popover!.className).toContain('z-[70]');
+    expect(popover!.className).toContain('z-[45]');
     expect(popover!.style.maxHeight).toBe('calc(100vh - 92px)');
 
     const text = popover!.textContent ?? '';
@@ -206,7 +206,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 });
 
 describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bidirectional Linkage', () => {
-  it('computes real LinkStateRouter multi-hop routes and renders independent z-[85] window with zoom, resize & bidirectional highlight', () => {
+  it('computes real LinkStateRouter multi-hop routes and renders independent z-[46] window with zoom, resize & bidirectional highlight', () => {
     const members = makeMembers();
     const model = buildRoomTopologyModel({ members, selfPeerId: 'p-self', meshLinks: MULTI_HOP_LINKS });
     expect(model.summary.modeLabel).toBe('多跳混合组网');
@@ -229,7 +229,10 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     const topoWin = document.body.querySelector('[data-mesh-topology-window]') as HTMLElement | null;
     expect(topoWin).not.toBeNull();
     expect(topoWin!.parentElement).toBe(document.body);
-    expect(topoWin!.className).toContain('z-[85]');
+    expect(topoWin!.className).toContain('z-[46]');
+    expect(topoWin!.textContent).not.toContain('滚轮缩放 · 拖拽平移');
+    expect(topoWin!.querySelector('[data-topology-edge-label="p-relay|p-self"]')?.textContent).toBe('LAN 12ms');
+    expect(topoWin!.querySelector('[data-topology-edge-label="p-relay|p-remote"]')?.textContent).toBe('IPv6 23ms');
 
     // Zoom controls (+, -, wheel, 适应画面)
     const zoomReadout = () => topoWin!.querySelector('[data-topology-zoom-readout]')?.textContent;
@@ -249,6 +252,7 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     expect(topoWin!.querySelector('[data-topology-node="p-relay"]')?.getAttribute('data-node-on-path')).toBe('true');
     expect(topoWin!.querySelector('[data-topology-edge="p-relay|p-self"]')?.getAttribute('data-edge-highlighted')).toBe('true');
     expect(topoWin!.querySelector('[data-topology-edge="p-relay|p-remote"]')?.getAttribute('data-edge-highlighted')).toBe('true');
+    expect(topoWin!.querySelector('[data-topology-edge-label="p-relay|p-remote"]')?.textContent).toBe('多跳 23ms');
     expect(topoWin!.querySelector('[data-topology-detail-bar]')?.textContent).toContain('经[红4] 1跳 35ms');
 
     // Topology -> Member bidirectional highlight

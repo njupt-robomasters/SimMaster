@@ -14,15 +14,15 @@ import {
 } from '../index';
 
 describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & AutoAim', () => {
-  it('integrates gravity (9.81 m/s²) + aerodynamic drag and settles floor shots to resting state', () => {
+  it('integrates gravity (9.7833 m/s²) + aerodynamic drag and settles floor shots to resting state', () => {
     const engine = new BallisticsEngine();
     const shot = engine.spawnProjectile(3, vec3(0, 0, 1.0), vec3(1, 0, 0), 10.0, '17mm');
     expect(shot.isResting).toBe(false);
 
-    // Check 1 ms kinematics drops under gravity & slows under drag
+    // Check 1 ms kinematics drops under official gravity (9.7833 m/s²) & slows under quadratic drag
     const oneStep = stepBallisticKinematics(vec3(0, 0, 1), vec3(24, 0, 0), 0.001, engine.config);
     expect(oneStep.velocity.x).toBeLessThan(24);
-    expect(oneStep.velocity.z).toBeCloseTo(-9.81 * 0.001, 5);
+    expect(oneStep.velocity.z).toBeCloseTo(-9.7833 * 0.001, 6);
 
     // Advance until shot hits floor, bounces, and comes to rest
     for (let i = 0; i < 120; i++) {
@@ -97,8 +97,37 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     expect(hit.targetId).toBe(103);
     expect(hit.armorId).toBe(2);
     expect(hit.impactNormalSpeedMps).toBeGreaterThan(18);
-    expect(Math.abs(hit.hitPosXMm)).toBeLessThanOrEqual(75);
-    expect(Math.abs(hit.hitPosYMm)).toBeLessThanOrEqual(70);
+    // 2027 0x0206 bottom-left origin mm coordinates in [0..140] x [0..125]
+    expect(hit.hitPosXMm).toBeGreaterThanOrEqual(0);
+    expect(hit.hitPosXMm).toBeLessThanOrEqual(140);
+    expect(hit.hitPosYMm).toBeGreaterThanOrEqual(0);
+    expect(hit.hitPosYMm).toBeLessThanOrEqual(125);
+    // Shot was offset +0.025m in +Y; plate normal is (-1, 0, 0), so plate right = Z × normal = (0, -1, 0)
+    // => localX = -25mm => bottom-left origin hitPosXMm = 70 - 25 = 45mm
+    expect(hit.hitPosXMm).toBeGreaterThan(35);
+    expect(hit.hitPosXMm).toBeLessThan(55);
+
+    // Back-face hit on an armor plate (even with hullRadiusM = 0) bounces harmlessly & never settles damage
+    const backOnlyTarget: CombatTarget = { ...target, hullRadiusM: 0 };
+    engine.spawnProjectile(3, vec3(5.0, 0, 0.3), vec3(-1, 0, 0), 24.0, '17mm');
+    const backHits = [];
+    for (let i = 0; i < 30; i++) {
+      backHits.push(...engine.step(0.01, [backOnlyTarget], { halfWidthX: 20, halfDepthY: 20 }));
+    }
+    expect(backHits).toHaveLength(0);
+
+    // Bouncing 42mm projectile hitting floor first MUST NOT deal damage after rebound
+    const reboundTarget: CombatTarget = {
+      ...target,
+      position: vec3(3.0, 0, 0.35),
+      hullRadiusM: 0.25,
+    };
+    engine.spawnProjectile(1, vec3(0, 0, 0.3), vec3(1, 0, -0.35), 16.0, '42mm');
+    const reboundHits = [];
+    for (let i = 0; i < 60; i++) {
+      reboundHits.push(...engine.step(0.01, [reboundTarget], { halfWidthX: 20, halfDepthY: 20 }));
+    }
+    expect(reboundHits).toHaveLength(0);
   });
 
   it('computes shooter-side ballistic lead AutoAim compensating target linear velocity and spinning armor', () => {

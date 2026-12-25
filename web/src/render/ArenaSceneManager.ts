@@ -8,8 +8,6 @@ import type {
 import { AssetModelLoader } from './AssetModelLoader';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import {
-  BASE_CORE_Y_MIN,
-  BASE_CORE_Y_SPAN,
   PROP_GROUP_CROWN_BLUE,
   PROP_GROUP_CROWN_RED,
   PROP_GROUP_OUTPOST_BLUE_FOOT,
@@ -18,12 +16,18 @@ import {
   PROP_GROUP_OUTPOST_RED_ROTOR,
   PROP_TRANSFORM_COUNT,
   PropAssembly,
-  configurePropRoleMaterial,
-  createCrystalSleevePhysicalMaterial,
-  ensureBaseCoreVerticalUvs,
-  updatePropEmissiveMaterials,
-  type PropLightTarget,
 } from './PropAssembly';
+import {
+  bakeInteractivePropMeshUvs,
+  calibrateStructuralPropMaterial,
+  createEnergyRunePatternTextures,
+  createOpticalCrystalSleeveMaterial,
+  prepareInteractivePropLightTarget,
+  updateArenaPropEmissiveMaterials,
+  type ArenaPropHpTracker,
+  type ArenaPropLightTarget,
+  type EnergyRunePatternTextures,
+} from './ArenaPropMaterials';
 import {
   createWebGpuFloorPrintMaterial,
   createWebGpuLabGridMaterial,
@@ -320,6 +324,25 @@ function buildProceduralStudioEnvScene(): THREE.Scene {
   envScene.add(floorBounce);
 
   return envScene;
+}
+
+function disposeSceneGeometriesAndMaterials(scene: THREE.Scene): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.geometry) geometries.add(obj.geometry);
+    if (Array.isArray(obj.material)) {
+      for (const m of obj.material) {
+        if (m) materials.add(m);
+      }
+    } else if (obj.material) {
+      materials.add(obj.material);
+    }
+  });
+  for (const geo of geometries) geo.dispose();
+  for (const mat of materials) mat.dispose();
+  scene.clear();
 }
 
 function createFallbackLabGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
@@ -679,8 +702,10 @@ function triangleOverlapsFloorPrintPatches(
 export function suppressLegacyFloorMarkingsForPatches(
   fieldRoot: THREE.Object3D,
   manifest: FloorPrintManifestJson,
-): void {
+  disposableSink?: Array<{ dispose(): void }>,
+): THREE.BufferGeometry[] {
   fieldRoot.updateMatrixWorld(true);
+  const clonedGeometries: THREE.BufferGeometry[] = [];
 
   const preparedPatches: PreparedPatchBounds[] = [];
   for (const patch of manifest.patches) {
@@ -751,9 +776,13 @@ export function suppressLegacyFloorMarkingsForPatches(
         const clonedGeo = geo.clone();
         clonedGeo.setIndex(kept);
         obj.geometry = clonedGeo;
+        clonedGeometries.push(clonedGeo);
+        disposableSink?.push(clonedGeo);
       }
     }
   });
+
+  return clonedGeometries;
 }
 
 function shadowMapSizeForPreset(preset: QualityPreset): number {
@@ -791,7 +820,7 @@ export class ArenaSceneManager {
   private readonly courtFixtures: THREE.PointLight[] = [];
 
   private pmremRenderTarget: { texture: THREE.Texture; dispose(): void } | null = null;
-  private envSceneProcedural: THREE.Scene | null = null;
+  private disposed = false;
   private onEnvironmentChanged?: (envMap: THREE.Texture | null) => void;
 
   private activeArenaId = '';
@@ -815,7 +844,11 @@ export class ArenaSceneManager {
     { length: PROP_TRANSFORM_COUNT },
     () => new THREE.Matrix4(),
   );
-  private propLightTargets: PropLightTarget[] = [];
+  private propLightTargets: ArenaPropLightTarget[] = [];
+  private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
+  private energyRunePatterns: EnergyRunePatternTextures | null = null;
+  private redBaseCoreLight: THREE.PointLight | null = null;
+  private blueBaseCoreLight: THREE.PointLight | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
 
   private courtMaterials: THREE.MeshStandardMaterial[] = [];
@@ -850,8 +883,8 @@ export class ArenaSceneManager {
     this.scene.add(this.arenaGroup, this.venueGroup, this.propsGroup);
 
     // Broadcast RMUC overhead studio truss rig calibrated against SimRender/shaders/lighting.hlsli & real venue photos:
-    // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + symmetric opposing softbox rims + wide ceiling pool
-    this.hemiLight = new THREE.HemisphereLight(0xbcd4ff, 0x0e1420, 0.24);
+    // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + subtle opposing softbox rims + ceiling pool
+    this.hemiLight = new THREE.HemisphereLight(0xc4dcff, 0x161f2e, 0.24);
     this.scene.add(this.hemiLight);
 
     this.keyLight = new THREE.DirectionalLight(0xf0f6ff, 2.55);
@@ -865,14 +898,14 @@ export class ArenaSceneManager {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    // Symmetric opposing broadcast softbox rims (non-shadow-casting) sculpt vertical props from both sides with zero court L/R skew
-    this.rimLightA = new THREE.DirectionalLight(0xdceaff, 0.56);
-    this.rimLightA.position.set(-10.0, 11.5, 14.0);
+    // Subtle opposing broadcast softbox rims (non-shadow-casting) catch sleek bevel highlights on jet-black anodized props
+    this.rimLightA = new THREE.DirectionalLight(0xe4f0ff, 0.62);
+    this.rimLightA.position.set(-10.0, 9.5, 14.0);
     this.rimLightA.castShadow = false;
     this.scene.add(this.rimLightA);
 
-    this.rimLightB = new THREE.DirectionalLight(0xa8ccff, 0.50);
-    this.rimLightB.position.set(12.0, 10.5, -11.0);
+    this.rimLightB = new THREE.DirectionalLight(0xbcd8ff, 0.56);
+    this.rimLightB.position.set(12.0, 9.0, -11.0);
     this.rimLightB.castShadow = false;
     this.scene.add(this.rimLightB);
 
@@ -912,18 +945,27 @@ export class ArenaSceneManager {
     pmremGenerator: PmremGeneratorLike | null,
     envHdrPath = 'venues/default_studio/env.hdr',
   ): void {
-    if (!pmremGenerator) return;
+    if (!pmremGenerator || this.disposed) return;
 
-    // 1. Immediate crisp procedural studio environment so frame 1 always looks dimensional
-    this.envSceneProcedural = buildProceduralStudioEnvScene();
-    const proceduralRT = pmremGenerator.fromScene(this.envSceneProcedural, 0.04);
-    this.replaceEnvironmentTarget(proceduralRT);
+    // 1. Immediate crisp procedural studio environment so frame 1 always looks dimensional;
+    //    dispose temporary procedural scene geometries & materials immediately after PMREM bake.
+    const envScene = buildProceduralStudioEnvScene();
+    try {
+      const proceduralRT = pmremGenerator.fromScene(envScene, 0.04);
+      this.replaceEnvironmentTarget(proceduralRT);
+    } finally {
+      disposeSceneGeometriesAndMaterials(envScene);
+    }
 
     // 2. Async upgrade from studio HDRI when available
     void this.loader.loadHdr(envHdrPath).then((hdr) => {
-      if (!hdr || !this.envSceneProcedural) return;
+      if (!hdr || this.disposed) return;
       try {
         const hdrRT = pmremGenerator.fromEquirectangular(hdr);
+        if (this.disposed) {
+          hdrRT.dispose();
+          return;
+        }
         this.replaceEnvironmentTarget(hdrRT);
       } catch {
         // Keep procedural studio environment cleanly
@@ -1023,8 +1065,8 @@ export class ArenaSceneManager {
       this.scene.fog = null;
       this.hemiLight.intensity = 0.24;
       this.keyLight.intensity = 2.55;
-      this.rimLightA.intensity = 0.56;
-      this.rimLightB.intensity = 0.50;
+      this.rimLightA.intensity = 0.62;
+      this.rimLightB.intensity = 0.56;
       for (const f of this.courtFixtures) f.intensity = 34;
     }
   }
@@ -1333,7 +1375,7 @@ export class ArenaSceneManager {
     }
 
     if (fieldClone) {
-      suppressLegacyFloorMarkingsForPatches(fieldClone, manifest);
+      suppressLegacyFloorMarkingsForPatches(fieldClone, manifest, this.disposableArenaResources);
     }
   }
 
@@ -1386,6 +1428,38 @@ export class ArenaSceneManager {
     if (outpostGltf) {
       this.attachOutpostInstance(outpostGltf.scene.clone(true), 0);
       this.attachOutpostInstance(outpostGltf.scene.clone(true), 1);
+    }
+
+    if (energyGltf && !this.energyRunePatterns) {
+      this.energyRunePatterns = createEnergyRunePatternTextures();
+      if (this.energyRunePatterns) {
+        this.disposableArenaResources.push(this.energyRunePatterns);
+      }
+    }
+
+    // Mount subtle local non-shadow-casting LED bounce & chamber interior lights
+    // matching SimRender/shaders/lighting.hlsli:289-292 & real venue Base crystal inner-petal illumination.
+    if (baseGltf) {
+      const redBounce = new THREE.PointLight(0xff2214, 0.4, 2.8, 2.0);
+      redBounce.position.set(11.611, 0.88, 0);
+      redBounce.castShadow = false;
+      this.propsGroup.add(redBounce);
+      this.redBaseCoreLight = redBounce;
+
+      const blueBounce = new THREE.PointLight(0x1455ff, 0.4, 2.8, 2.0);
+      blueBounce.position.set(-11.611, 0.88, 0);
+      blueBounce.castShadow = false;
+      this.propsGroup.add(blueBounce);
+      this.blueBaseCoreLight = blueBounce;
+    }
+
+    if (stationGltf) {
+      for (const sign of [1, -1] as const) {
+        const chamberLamp = new THREE.PointLight(0xfff0dd, 1.65, 2.4, 2.0);
+        chamberLamp.position.set(sign * 13.08, 0.86, sign * 6.71);
+        chamberLamp.castShadow = false;
+        this.propsGroup.add(chamberLamp);
+      }
     }
 
     await this.mountArenaStickers(arenaDir, epoch);
@@ -1445,11 +1519,6 @@ export class ArenaSceneManager {
       let meshIsTranslucent = false;
 
       const process = (src: THREE.Material): THREE.Material => {
-        const existing = matCloneCache.get(src);
-        if (existing) {
-          if (existing.transparent) meshIsTranslucent = true;
-          return existing;
-        }
         const extras = (src.userData ?? {}) as {
           lightRole?: number;
           team?: number;
@@ -1457,13 +1526,21 @@ export class ArenaSceneManager {
           joint?: number;
         };
         const lightRole = Number(extras.lightRole ?? 0);
+        const existing = matCloneCache.get(src);
+        if (existing) {
+          if (lightRole > 0) {
+            bakeInteractivePropMeshUvs(obj, lightRole, Number(extras.slot ?? 0), this.disposableArenaResources);
+          }
+          if (existing.transparent) meshIsTranslucent = true;
+          return existing;
+        }
         const team: 0 | 1 =
           overrideTeam !== null ? overrideTeam : Number(extras.team ?? 0) === 1 ? 1 : 0;
 
-        // Upgrade Base crystal sleeve (lightRole === 10) to MeshPhysicalMaterial for optical clearcoat Fresnel
+        // Upgrade Base crystal sleeve (lightRole === 10) to optical MeshPhysicalMaterial (clearcoat + IOR 1.49)
         const cloned =
           lightRole === 10 && src instanceof THREE.MeshStandardMaterial
-            ? createCrystalSleevePhysicalMaterial(src, team)
+            ? createOpticalCrystalSleeveMaterial(src, team)
             : src.clone();
         matCloneCache.set(src, cloned);
         this.disposableArenaResources.push(cloned);
@@ -1472,97 +1549,23 @@ export class ArenaSceneManager {
           applyMaxAnisotropy(cloned, this.maxAnisotropy);
 
           if (lightRole > 0) {
-            let hpColumnStrip = undefined;
-            if (lightRole === 3) {
-              hpColumnStrip = ensureBaseCoreVerticalUvs(obj);
-              if (hpColumnStrip) {
-                // Recompute vertical UVs in world meters because base.glb's joint_0 carries
-                // Meshopt quantize() scale (~12.225x) and Y translation (~0.761m).
-                obj.updateWorldMatrix(true, false);
-                const posAttr = obj.geometry.getAttribute('position');
-                const uvAttr = obj.geometry.getAttribute('uv');
-                if (posAttr && uvAttr) {
-                  const m = obj.matrixWorld.elements;
-                  for (let i = 0; i < posAttr.count; i++) {
-                    const lx = posAttr.getX(i);
-                    const ly = posAttr.getY(i);
-                    const lz = posAttr.getZ(i);
-                    const wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
-                    uvAttr.setY(
-                      i,
-                      THREE.MathUtils.clamp((wy - BASE_CORE_Y_MIN) / BASE_CORE_Y_SPAN, 0, 1),
-                    );
-                  }
-                  uvAttr.needsUpdate = true;
-                }
-                this.disposableArenaResources.push(hpColumnStrip.texture, obj.geometry);
-              }
-            }
-            configurePropRoleMaterial(cloned, lightRole, team, hpColumnStrip);
-            if (lightRole === 11 || lightRole === 13) {
-              // Supply/dart station white R (11) & warm chamber interior lamp (13)
-              cloned.emissiveIntensity = lightRole === 13 ? 3.2 : 7.5;
-            }
+            const target = prepareInteractivePropLightTarget(
+              obj,
+              cloned,
+              lightRole,
+              team,
+              Number(extras.slot ?? 0),
+              Number(extras.joint ?? 0),
+              this.disposableArenaResources,
+            );
             if (lightRole === 10 || cloned.transparent) {
               meshIsTranslucent = true;
             }
             // Bind explicit envMap on ALL prop light targets (including unlit Energy Rune / Tech Core diffusers & Crystal Sleeve)
             this.propMaterials.push(cloned);
-            this.propLightTargets.push({
-              material: cloned,
-              lightRole,
-              team,
-              slot: Number(extras.slot ?? 0),
-              joint: Number(extras.joint ?? 0),
-              baseColor: cloned.color.clone(),
-              baseEmissive: cloned.emissive.clone(),
-              baseEmissiveIntensity: cloned.emissiveIntensity || 1.0,
-              hpColumnStrip,
-            });
+            this.propLightTargets.push(target);
           } else {
-            // Data-driven distinction: `metal-mr` materials (G≈0.537, paired with normalScale > 0.01)
-            // vs `led-emission` placeholder MR materials (G=1.0, flat-normal scale 0.0).
-            const hasMetalMr = Boolean(cloned.normalMap && cloned.normalScale.x > 0.01);
-            const maxChan = Math.max(cloned.color.r, cloned.color.g, cloned.color.b);
-            if (hasMetalMr) {
-              cloned.normalScale.set(0.16, 0.16);
-              if (maxChan < 0.05) {
-                // Dark structural metal (`Base frame`, `Door bracket`): preserve high factor so eff r = 0.42..0.51
-                cloned.color.setRGB(
-                  Math.max(cloned.color.r, 0.020),
-                  Math.max(cloned.color.g, 0.024),
-                  Math.max(cloned.color.b, 0.032),
-                );
-                cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.80, 0.95);
-                cloned.metalness = THREE.MathUtils.clamp(cloned.metalness, 0.22, 0.28);
-                cloned.envMapIntensity = 0.55;
-              } else if (cloned.metalness <= 0.08) {
-                // Satin team-painted metal (`Station paint`): eff r ≈ 0.45
-                cloned.roughness = Math.max(0.84, cloned.roughness);
-                cloned.metalness = 0.06;
-                cloned.envMapIntensity = 0.32;
-              } else {
-                // Brushed silver insignia (`Base insignia`): eff r ≈ 0.42
-                cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.78, 0.90);
-                cloned.metalness = 0.20;
-                cloned.envMapIntensity = 0.42;
-              }
-            } else if (maxChan < 0.045) {
-              // Dark powder-coated charcoal frames (`Official prop finish`, `Revised frame`, `Tech core housing`)
-              cloned.color.setRGB(
-                Math.max(cloned.color.r, 0.022),
-                Math.max(cloned.color.g, 0.026),
-                Math.max(cloned.color.b, 0.034),
-              );
-              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness * 0.76, 0.48, 0.56);
-              cloned.metalness = THREE.MathUtils.clamp(Math.max(cloned.metalness, 0.20), 0.20, 0.34);
-              cloned.envMapIntensity = 0.72;
-            } else {
-              // Grey/silver collars & colored CAD subparts
-              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.58, 0.78);
-              cloned.metalness = Math.min(cloned.metalness, 0.16);
-              cloned.envMapIntensity = 0.40;
-            }
+            calibrateStructuralPropMaterial(cloned);
             this.propMaterials.push(cloned);
             if (cloned.transparent) {
               meshIsTranslucent = true;
@@ -1743,29 +1746,57 @@ export class ArenaSceneManager {
             } else if (m.name === 'Industrial field concrete') {
               // Matte architectural concrete walls, ramps & plinths calibrated for near-vertical overhead lighting
               m.color.setRGB(
-                Math.min(1, m.color.r * 1.32),
-                Math.min(1, m.color.g * 1.32),
-                Math.min(1, m.color.b * 1.34),
+                Math.min(1, m.color.r * 1.44),
+                Math.min(1, m.color.g * 1.46),
+                Math.min(1, m.color.b * 1.50),
               );
               m.roughness = 0.94;
               m.metalness = 0.0;
-              m.envMapIntensity = 0.18;
+              m.envMapIntensity = 0.24;
               if (m.normalMap) m.normalScale.set(0.38, 0.38);
               this.propMaterials.push(m);
-            } else if (m.normalMap && m.normalScale.x > 0.08 && maxChan < 0.05) {
-              // Dark powder-coated grilles, fan housings & energy separators (`metal-mr` already yields eff r=0.37..0.44)
+            } else if (m.name === 'CAD (0.521, 0.521, 0.521)') {
+              // Central Energy Rune / Tech Core architectural plinth: match native mid-dark steel-grey plinth
+              m.color.multiplyScalar(0.52);
+              m.roughness = 0.92;
+              m.metalness = 0.0;
+              m.envMapIntensity = 0.14;
+              if (m.normalMap) m.normalScale.set(0.14, 0.14);
+              this.propMaterials.push(m);
+            } else if (m.name === 'Energy cell porcelain') {
+              // Resource station curved white energy modules: clean matte-satin architectural porcelain sheen
+              m.roughness = 0.36;
+              m.metalness = 0.02;
+              m.envMapIntensity = 0.36;
+              this.propMaterials.push(m);
+            } else if (m.name === 'Black powder coated grille' || m.name === 'Fan cast housing') {
+              // Perforated blower grilles & cast housings: suppress sub-pixel grazing fireflies while keeping dark charcoal tone
               m.color.setRGB(
-                Math.max(m.color.r, 0.020),
-                Math.max(m.color.g, 0.024),
-                Math.max(m.color.b, 0.030),
+                Math.max(m.color.r * 1.15, 0.015),
+                Math.max(m.color.g * 1.15, 0.018),
+                Math.max(m.color.b * 1.15, 0.022),
               );
-              m.normalScale.set(0.18, 0.18);
-              m.envMapIntensity = 0.48;
+              m.roughness = 0.94;
+              m.metalness = 0.18;
+              if (m.normalMap) m.normalScale.set(0.10, 0.10);
+              m.envMapIntensity = 0.18;
+              this.propMaterials.push(m);
+            } else if (m.normalMap && m.normalScale.x > 0.08 && maxChan < 0.05) {
+              // Dark anodized energy cell separators (`metal-mr` yields eff r≈0.43)
+              m.color.setRGB(
+                Math.max(m.color.r * 1.15, 0.014),
+                Math.max(m.color.g * 1.15, 0.017),
+                Math.max(m.color.b * 1.15, 0.022),
+              );
+              m.roughness = 0.84;
+              m.metalness = 0.20;
+              m.normalScale.set(0.14, 0.14);
+              m.envMapIntensity = 0.36;
               this.propMaterials.push(m);
             } else {
               m.roughness = Math.max(0.28, m.roughness);
               if (m.normalMap) m.normalScale.set(0.14, 0.14);
-              m.envMapIntensity = 0.18;
+              m.envMapIntensity = 0.22;
               if (m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05)) {
                 m.emissiveIntensity = Math.max(2.6, m.emissiveIntensity || 1.0);
               }
@@ -1775,7 +1806,7 @@ export class ArenaSceneManager {
             if (m.name === 'Perimeter rails') {
               m.roughness = 0.58;
               m.metalness = 0.24;
-              m.envMapIntensity = 0.45;
+              m.envMapIntensity = 0.36;
               this.propMaterials.push(m);
             } else if (m.name === 'Perimeter filtered net') {
               m.transparent = true;
@@ -1945,7 +1976,24 @@ export class ArenaSceneManager {
       }
     }
     if (this.propLightTargets.length > 0) {
-      updatePropEmissiveMaterials(this.propLightTargets, props, timestampMs * 0.001);
+      updateArenaPropEmissiveMaterials(
+        this.propLightTargets,
+        props,
+        timestampMs * 0.001,
+        this.propHpTracker,
+        this.energyRunePatterns,
+      );
+    }
+    const baseMaxHp = Math.max(1, this.propHpTracker.baseMaxHp);
+    if (this.redBaseCoreLight) {
+      const frac = THREE.MathUtils.clamp(props.redBaseHp / baseMaxHp, 0, 1);
+      const open = THREE.MathUtils.clamp(props.redBaseOpening, 0, 1);
+      this.redBaseCoreLight.intensity = frac > 0 ? (0.04 + 1.85 * open) * frac : 0;
+    }
+    if (this.blueBaseCoreLight) {
+      const frac = THREE.MathUtils.clamp(props.blueBaseHp / baseMaxHp, 0, 1);
+      const open = THREE.MathUtils.clamp(props.blueBaseOpening, 0, 1);
+      this.blueBaseCoreLight.intensity = frac > 0 ? (0.04 + 1.85 * open) * frac : 0;
     }
 
     // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
@@ -1982,6 +2030,10 @@ export class ArenaSceneManager {
 
     this.propAssembly = null;
     this.propLightTargets = [];
+    this.propHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
+    this.energyRunePatterns = null;
+    this.redBaseCoreLight = null;
+    this.blueBaseCoreLight = null;
     this.courtMaterials = [];
     this.venueMaterials = [];
     this.propMaterials = [];
@@ -1992,11 +2044,12 @@ export class ArenaSceneManager {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.loadEpoch++;
     this.clearArenaAndProps();
     this.pmremRenderTarget?.dispose();
     this.pmremRenderTarget = null;
-    this.envSceneProcedural = null;
+    this.scene.environment = null;
     this.scene.fog = null;
 
     for (const f of this.courtFixtures) {

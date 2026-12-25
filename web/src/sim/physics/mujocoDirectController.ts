@@ -3,6 +3,7 @@ import type { ArenaId, LegStance, SpinDirection } from '@/contracts';
 import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD, TWO_PI, wrapAngleRad } from '../math3d';
 import { needsLowProfileTunnel, type ArenaPlayableBounds } from '../referee/RuleSet2027';
+import type { ChassisEnergy2027, PowerControlPolicy } from '../referee/ChassisEnergy2027';
 import {
   DEFAULT_WHEEL_FRICTION,
   type ContactGuardState,
@@ -23,6 +24,7 @@ export interface DirectControllerContext {
   bindings: RobotModelBindings;
   guard: ContactGuardState;
   state: DirectControllerState;
+  energy: ChassisEnergy2027;
 }
 
 type RotMat9 = [number, number, number, number, number, number, number, number, number];
@@ -59,21 +61,43 @@ export function applyDirectController(
   req: WorkerStepRequest,
   jumpJustPressed: boolean,
 ): void {
-  const { manifest, bindings, guard, state, data } = ctx;
+  const { manifest, bindings, guard, state, data, energy } = ctx;
   const { qpos, qvel, ctrl, xfrc_applied: xfrc } = data;
   const cfg = manifest.directDrive;
   const kin = manifest.kinematics;
   const followWheels = !kin.canStrafe;
 
+  const manifestPower = cfg.powerLimit;
+  const powerLimitEnabled = req.powerLimitEnabled ?? manifestPower?.enabled ?? false;
+  const powerLimitW = Math.max(1, req.powerLimitW ?? manifestPower?.maxPowerW ?? 80);
+  const superCapEnabled = req.superCapEnabled ?? true;
+  const powerTripEnabled = req.powerTripEnabled ?? false;
+  const drivePowered = (req.drivePowered ?? true) && !req.driveCutActive;
+  const policy: PowerControlPolicy = {
+    enabled: powerLimitEnabled,
+    drivePowered,
+    superCapEnabled,
+    tripEnabled: powerTripEnabled,
+    maxPowerW: powerLimitW,
+  };
+  const rawAccelScale = manifestPower?.maxAccelScale ?? 1.0;
+  const rawSpeedScale = manifestPower?.maxSpeedScale ?? 1.0;
+  const effectiveAccelScale = powerLimitEnabled
+    ? clamp(rawAccelScale, 0.1, 1.0)
+    : clamp(rawAccelScale, 0.1, 2.0);
+  const effectiveSpeedScale = powerLimitEnabled
+    ? clamp(rawSpeedScale, 0.1, 1.0)
+    : clamp(rawSpeedScale, 0.1, 2.0);
+
+  const driveActive = drivePowered && energy.snapshot.cutSeconds <= 0;
   const jumpHeightM = Math.max(0, req.jumpHeightM ?? 0.45);
   if (guard.jumpLockoutTimer > 0) guard.jumpLockoutTimer = Math.max(0, guard.jumpLockoutTimer - dt);
-  if (jumpHeightM <= 0 || req.driveCutActive) state.jumpBufferTimer = 0;
+  if (jumpHeightM <= 0 || !driveActive) state.jumpBufferTimer = 0;
   else if (jumpJustPressed && kin.canJump) state.jumpBufferTimer = 0.09;
   else if (state.jumpBufferTimer > 0) state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
   if (guard.isGrounded) state.coyoteTimer = 0.08;
   else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
 
-  const driveActive = !req.driveCutActive;
   const effectiveSpinRate = req.spinRateRadS ?? cfg.spinTopRateRadS;
   const effectiveMoveSpeed = req.maxSpeedMps ?? cfg.maxSpeedMps;
   const mu = clamp(req.wheelFriction ?? DEFAULT_WHEEL_FRICTION, 0.1, 3.0);
@@ -148,7 +172,8 @@ export function applyDirectController(
   let tauXBody = clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0);
   let tauYBody = clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0);
   const targetWz = state.spinDirection * effectiveSpinRate;
-  const maxYawTorque = bindings.yawInertiaKgM2 * (req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2);
+  const maxYawTorque =
+    bindings.yawInertiaKgM2 * (req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2) * effectiveAccelScale;
   let tauZBody = clamp(
     (bindings.yawInertiaKgM2 * (targetWz - wzB)) / 0.012,
     -maxYawTorque,
@@ -159,8 +184,9 @@ export function applyDirectController(
   // Horizontal traction servo
   const mass = bindings.totalMassKg;
   const speed = Math.hypot(curVx, curVy);
-  let fxW = (mass * ((hasMove ? wishX * effectiveMoveSpeed : 0) - curVx)) / 0.012;
-  let fyW = (mass * ((hasMove ? wishY * effectiveMoveSpeed : 0) - curVy)) / 0.012;
+  const maxSpeed = effectiveMoveSpeed * effectiveSpeedScale;
+  let fxW = (mass * ((hasMove ? wishX * maxSpeed : 0) - curVx)) / 0.012;
+  let fyW = (mass * ((hasMove ? wishY * maxSpeed : 0) - curVy)) / 0.012;
 
   for (const n of guard.wallNormals) {
     const inward = Math.min(0, fxW * n.x + fyW * n.y);
@@ -176,7 +202,7 @@ export function applyDirectController(
   }
   if (!guard.isGrounded) rate = hasMove ? cfg.airAccelMps2 : 0;
 
-  const maxForce = mass * rate;
+  const maxForce = mass * rate * effectiveAccelScale;
   const commandScale = Math.min(1, maxForce / Math.max(1e-6, Math.hypot(fxW, fyW)));
   fxW *= commandScale;
   fyW *= commandScale;
@@ -185,23 +211,37 @@ export function applyDirectController(
   const normalLoad = guard.isGrounded ? mass * 9.81 : 0;
   const moveShare = (fxW * fxW + fyW * fyW) / Math.max(1e-6, maxForce * maxForce);
   const spinShare = (tauZBody * tauZBody) / Math.max(1e-6, maxYawTorque * maxYawTorque);
-  const grip = guard.isGrounded
-    ? Math.min(1, mu / DEFAULT_WHEEL_FRICTION / Math.sqrt(Math.max(1e-6, moveShare + spinShare)))
-    : 1;
+  const demand = Math.sqrt(Math.max(1e-6, moveShare + spinShare));
+  const grip = guard.isGrounded ? Math.min(1, mu / DEFAULT_WHEEL_FRICTION / demand) : 1;
   fxW *= grip;
   fyW *= grip;
   tauZBody *= grip;
 
   const slip = hasMove
-    ? ((1 - grip) * Math.max(0, effectiveMoveSpeed - speed) * 0.15) / (mu + 0.15)
+    ? ((1 - grip) * Math.max(0, maxSpeed - speed) * 0.15) / (mu + 0.15)
     : 0;
+  const forceSquared = fxW * fxW + fyW * fyW;
+  const tractiveW = Math.max(0, fxW * curVx + fyW * curVy) + Math.max(0, tauZBody * wzB);
+  const rampW =
+    0.5 * dt * (forceSquared / mass + (tauZBody * tauZBody) / bindings.yawInertiaKgM2);
+  const wheelCount = Math.max(1, bindings.wheels.length);
+  const copperW = (0.001 * forceSquared + 0.03 * tauZBody * tauZBody) / wheelCount;
+  const scrubTorque = normalLoad * radius * (0.012 + 0.012 * mu);
+  const scalePower = energy.stepDirect(
+    tractiveW,
+    policy,
+    dt,
+    rampW + copperW + Math.sqrt(forceSquared) * slip,
+    5,
+  );
+
   const rollingCoeff = (bindings.hasRollerContacts ? 0 : 0.018) + 0.016 * mu;
   const rolling = guard.isGrounded ? (normalLoad * rollingCoeff) / Math.max(0.12, speed) + 2.15 : 0;
-  const scrub = (normalLoad * radius * (0.012 + 0.012 * mu)) / Math.max(0.4, Math.abs(wzB)) + 0.19;
+  const scrub = scrubTorque / Math.max(0.4, Math.abs(wzB)) + 0.19;
 
-  fxW -= rolling * curVx;
-  fyW -= rolling * curVy;
-  tauZBody -= scrub * wzB;
+  fxW = fxW * scalePower - rolling * curVx;
+  fyW = fyW * scalePower - rolling * curVy;
+  tauZBody = tauZBody * scalePower - scrub * wzB;
 
   tauYBody -= clamp((rm[0] * fxW + rm[3] * fyW) * 0.085, -55.0, 55.0);
   tauXBody += clamp((rm[1] * fxW + rm[4] * fyW) * 0.085, -55.0, 55.0);
@@ -216,8 +256,8 @@ export function applyDirectController(
   }
 
   // Kinematic wheel velocity sync
-  const treadX = curVx + wishX * slip;
-  const treadY = curVy + wishY * slip;
+  const treadX = curVx + wishX * slip * scalePower;
+  const treadY = curVy + wishY * slip * scalePower;
   const bodyFwdVel = treadX * rm[0] + treadY * rm[3];
   const lateral = -treadX * rm[3] + treadY * rm[0];
   const wheelR = Math.max(0.03, manifest.standingPose.wheelRadiusM);

@@ -6,14 +6,18 @@ import type { AssetModelLoader } from './AssetModelLoader';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
   FLYING_EMISSIVE_PEAK_17MM,
-  MUZZLE_FLASH_DURATION_SEC,
+  MAX_ACTIVE_INSTANCES,
+  MAX_RESTING_INSTANCES,
+  PHOSPHOR_CHROMA_RGB,
   ProjectileTrailRenderer,
   RADIUS_17MM_M,
   RADIUS_42MM_M,
   RESTING_EMISSIVE_PEAK,
+  STREAK_EMISSIVE_PEAK_17MM,
   STREAK_MAX_LENGTH_M,
   STREAK_MIN_LENGTH_M,
   computeAdaptiveBallRadius,
+  computePhosphorCharge,
   computeStreakLengthM,
 } from './ProjectileTrailRenderer';
 import { DEFAULT_BLOOM_THRESHOLD, computePeakBloomExcess } from './ThreeJsRenderBackend';
@@ -49,13 +53,56 @@ function readInstanceColor(mesh: THREE.InstancedMesh, index: number): THREE.Colo
 }
 
 describe('ProjectileTrailRenderer', () => {
-  it('renders authentic 17mm/42mm UV-fluorescent flying balls with HDR peak in 6.0-9.0 and subtle broadcast scaling', () => {
+  it('has ZERO muzzle-flash mesh, respects <= 768 WebGPU buffer cap, and guards visible = count > 0', () => {
+    const scene = new THREE.Scene();
+    const renderer = new ProjectileTrailRenderer(scene);
+
+    // Real electric friction-wheel launchers produce zero muzzle flash (no screen white flash).
+    expect(renderer.group.children.length).toBe(3);
+    expect(renderer.group.getObjectByName('ProjectileMuzzleFlashes')).toBeUndefined();
+    expect('muzzleFlashMesh' in renderer).toBe(false);
+
+    // Every InstancedMesh starts hidden (visible = false, count = 0) and stays <= 768 (49,152B << 64 KiB WebGPU limit).
+    for (const child of renderer.group.children) {
+      expect(child).toBeInstanceOf(THREE.InstancedMesh);
+      const inst = child as THREE.InstancedMesh;
+      expect(inst.count).toBe(0);
+      expect(inst.visible).toBe(false);
+      expect(inst.instanceMatrix.count).toBeLessThanOrEqual(768);
+      expect(inst.instanceMatrix.count * 64).toBeLessThan(65_536);
+    }
+    expect(MAX_ACTIVE_INSTANCES).toBe(512);
+    expect(MAX_RESTING_INSTANCES).toBe(768);
+
+    // Firing directly in front of an FPV camera activates only ball + streak, never any flash mesh,
+    // and clearing/resetting immediately restores visible = false.
+    const camPos = new THREE.Vector3(0, 0.5, 0);
+    const fpvShot = makeProjectile({ id: 42, position: { x: 0.45, y: 0.0, z: 0.44 }, velocity: { x: 24, y: 0, z: 0 } });
+    renderer.update([fpvShot], camPos, 1000);
+    expect(renderer.flyingBallMesh.visible).toBe(true);
+    expect(renderer.streakMesh.visible).toBe(true);
+    expect(renderer.restingBallMesh.visible).toBe(false);
+
+    renderer.reset();
+    expect(renderer.flyingBallMesh.visible).toBe(false);
+    expect(renderer.streakMesh.visible).toBe(false);
+    expect(renderer.restingBallMesh.visible).toBe(false);
+
+    renderer.dispose();
+  });
+
+  it('renders authentic SimRender mint-cyan phosphor glow (G > B > R, restrained HDR ~3.1) without white blowout', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
     const camNear = new THREE.Vector3(0, 0.5, 0);
 
     const p17 = makeProjectile({ id: 10, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.5 } });
-    const p42 = makeProjectile({ id: 11, ammoType: '42mm', position: { x: 1.8, y: 0, z: 0.5 }, velocity: { x: 15, y: 0, z: 0 } });
+    const p42 = makeProjectile({
+      id: 11,
+      ammoType: '42mm',
+      position: { x: 1.8, y: 0, z: 0.5 },
+      velocity: { x: 15, y: 0, z: 0 },
+    });
     renderer.update([p17, p42], camNear, 1000);
 
     expect(renderer.flyingBallMesh.count).toBe(2);
@@ -66,16 +113,25 @@ describe('ProjectileTrailRenderer', () => {
     expect(inst17.scale.x).toBeCloseTo(RADIUS_17MM_M, 5);
     expect(inst42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
 
+    // Exact mint-cyan phosphor hue (Vec{48, 310, 178} -> G > B > R, NOT chartreuse yellow-green where R > B)
     const col17 = readInstanceColor(renderer.flyingBallMesh, 0);
-    const peak17 = Math.max(col17.r, col17.g, col17.b);
-    expect(peak17).toBeGreaterThanOrEqual(6.0);
-    expect(peak17).toBeLessThanOrEqual(9.0);
-    expect(col17.g).toBeGreaterThan(col17.r);
+    expect(col17.g).toBeCloseTo(FLYING_EMISSIVE_PEAK_17MM, 2);
     expect(col17.g).toBeGreaterThan(col17.b);
+    expect(col17.b).toBeGreaterThan(col17.r * 3.0);
+    expect(col17.r / col17.g).toBeCloseTo(PHOSPHOR_CHROMA_RGB[0], 3);
+    expect(col17.b / col17.g).toBeCloseTo(PHOSPHOR_CHROMA_RGB[2], 3);
 
-    // Flying projectile triggers strong fluorescent green bloom excess above 1.85 threshold
+    // Restrained HDR peak (2.5 - 3.6): crisp bloom excess above 1.85 without harsh ACES white clip
+    const peak17 = Math.max(col17.r, col17.g, col17.b);
+    expect(peak17).toBeGreaterThanOrEqual(2.5);
+    expect(peak17).toBeLessThanOrEqual(3.6);
     const excess = computePeakBloomExcess(col17.r, col17.g, col17.b, DEFAULT_BLOOM_THRESHOLD);
-    expect(excess[1]).toBeGreaterThan(4.0);
+    expect(excess[1]).toBeGreaterThan(0.8);
+    expect(excess[1]).toBeLessThan(2.0);
+
+    // Phosphor decay matches native two-exponential curve
+    expect(computePhosphorCharge(0)).toBeCloseTo(1.0, 5);
+    expect(computePhosphorCharge(0.9)).toBeCloseTo(0.7 * 0.5 + 0.3 * Math.pow(2, -0.9 / 3.5), 5);
 
     // Distant broadcast camera scales subtly without looking cartoonish (capped at 2.5x)
     const rNear = computeAdaptiveBallRadius(RADIUS_17MM_M, 1.5, false);
@@ -88,34 +144,57 @@ describe('ProjectileTrailRenderer', () => {
     renderer.dispose();
   });
 
-  it('aligns high-speed streaks strictly along velocity, clamps to [0.06m, 0.55m], and never extends behind spawn or bounce points', () => {
+  it('draws uniform-width NormalBlending capsule streaks aligned to velocity and clamped at spawn/bounce/FPV-near', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
     const camPos = new THREE.Vector3(0, 1.0, 5.0);
+
+    // Streak material must use NormalBlending (never AdditiveBlending) so overlapping head+streak never blows out white
+    const streakMat = renderer.streakMesh.material as THREE.MeshBasicMaterial;
+    expect(streakMat.blending).toBe(THREE.NormalBlending);
+    expect(streakMat.transparent).toBe(true);
+    expect(streakMat.depthWrite).toBe(false);
+
+    // Uniform capsule geometry: middle rings have full radius 1.0 (not a pointy tapered comet cone)
+    const posAttr = renderer.streakMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let midRingMaxRadius = 0;
+    for (let i = 0; i < posAttr.count; i++) {
+      const y = posAttr.getY(i);
+      if (y > -0.92 && y < -0.02) {
+        midRingMaxRadius = Math.max(midRingMaxRadius, Math.hypot(posAttr.getX(i), posAttr.getZ(i)));
+      }
+    }
+    expect(midRingMaxRadius).toBeCloseTo(1.0, 4);
 
     // Diagonal 3D velocity in MuJoCo Z-up
     const velMj = { x: 18.0, y: 12.0, z: 6.0 };
     const speed = Math.hypot(velMj.x, velMj.y, velMj.z);
     const expectedDir = mujocoDirToThree(velMj).normalize();
 
-    // Frame 1 (birth): 24 m/s -> ~0.374m streak right out of muzzle
+    // Frame 1 (birth): ~0.374m uniform capsule streak right out of muzzle, flush with ball radius
     const p1 = makeProjectile({ id: 21, position: { x: 2.0, y: 1.0, z: 0.6 }, velocity: velMj });
     renderer.update([p1], camPos, 1000);
 
     expect(renderer.streakMesh.count).toBe(1);
     const streak1 = decomposeInstance(renderer.streakMesh, 0);
+    const ball1 = decomposeInstance(renderer.flyingBallMesh, 0);
     const streakAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(streak1.quat).normalize();
     expect(streakAxis.dot(expectedDir)).toBeGreaterThan(0.9999);
+    expect(streak1.scale.x).toBeCloseTo(ball1.scale.x, 5);
     expect(streak1.scale.y).toBeCloseTo(speed / 60, 3);
     expect(streak1.scale.y).toBeGreaterThanOrEqual(STREAK_MIN_LENGTH_M);
     expect(streak1.scale.y).toBeLessThanOrEqual(STREAK_MAX_LENGTH_M);
+
+    const streakCol1 = readInstanceColor(renderer.streakMesh, 0);
+    expect(streakCol1.g).toBeCloseTo(STREAK_EMISSIVE_PEAK_17MM, 2);
+    expect(streakCol1.b).toBeGreaterThan(streakCol1.r * 3.0);
 
     // Capture spawn muzzle point from Frame 1 tail
     const head1 = mujocoPosToThree(p1.position);
     const spawnPos = head1.clone().addScaledVector(expectedDir, -streak1.scale.y);
 
     // Frame 2: advance forward by 0.10m -> tail must NEVER go behind spawnPos
-    const dt2 = 0.10 / speed;
+    const dt2 = 0.1 / speed;
     const p2 = makeProjectile({
       id: 21,
       position: {
@@ -133,13 +212,14 @@ describe('ProjectileTrailRenderer', () => {
     // Frame 3: simulate bounce off wall (reverse X velocity, small 0.08m post-bounce move)
     const bouncePos = mujocoPosToThree(p2.position);
     const velBounce = { x: -12.0, y: 4.0, z: 2.0 };
+    const bounceSpeed = Math.hypot(-12, 4, 2);
     const dirBounce = mujocoDirToThree(velBounce).normalize();
     const p3 = makeProjectile({
       id: 21,
       position: {
-        x: p2.position.x + (velBounce.x / Math.hypot(-12, 4, 2)) * 0.08,
-        y: p2.position.y + (velBounce.y / Math.hypot(-12, 4, 2)) * 0.08,
-        z: p2.position.z + (velBounce.z / Math.hypot(-12, 4, 2)) * 0.08,
+        x: p2.position.x + (velBounce.x / bounceSpeed) * 0.08,
+        y: p2.position.y + (velBounce.y / bounceSpeed) * 0.08,
+        z: p2.position.z + (velBounce.z / bounceSpeed) * 0.08,
       },
       velocity: velBounce,
     });
@@ -155,45 +235,32 @@ describe('ProjectileTrailRenderer', () => {
     expect(computeStreakLengthM(50.0, 0.8, 5.0)).toBeCloseTo(STREAK_MAX_LENGTH_M, 5);
     expect(computeStreakLengthM(24.0, 0.4, 0.12)).toBeCloseTo(0.12, 5);
 
-    // Verify tapered streak gradient texture fades cleanly from tail (alpha=0) to bright white-green head (alpha=255)
-    const streakMat = renderer.streakMesh.material as THREE.MeshBasicMaterial;
+    // Verify capsule plateau texture: smooth feather at tail tip (alpha=0), solid high-opacity bar mid-body (>= 220), full head (255)
     const texData = streakMat.map!.image.data as Uint8Array;
-    expect(texData[3]).toBe(0); // tail alpha = 0
-    expect(texData[texData.length - 1]).toBe(255); // head alpha = 255
-    expect(texData[texData.length - 3]).toBe(255); // head green = 255
+    const midIdx = Math.floor(texData.length / 8) * 4;
+    expect(texData[3]).toBe(0);
+    expect(texData[midIdx + 3]).toBeGreaterThanOrEqual(220);
+    expect(texData[texData.length - 1]).toBe(255);
 
-    renderer.dispose();
-  });
-
-  it('emits a 45ms directional muzzle-flash pulse on first appearance of a fired projectile and expires cleanly', () => {
-    const scene = new THREE.Scene();
-    const renderer = new ProjectileTrailRenderer(scene);
-    const camPos = new THREE.Vector3(0, 0.5, 2.0);
-    const shot = makeProjectile({ id: 99, position: { x: 1.5, y: 0, z: 0.5 }, velocity: { x: 24, y: 0, z: 0 } });
-
-    // t = 0 ms: birth pulse active at peak brightness
-    renderer.update([shot], camPos, 2000);
-    expect(renderer.muzzleFlashMesh.count).toBe(1);
-    const col0 = readInstanceColor(renderer.muzzleFlashMesh, 0);
-    expect(col0.g).toBeCloseTo(9.0, 2);
-
-    // t = 20 ms (< 45 ms): still active, dimmer, and NOT duplicated for same ID
-    const shotMoved = makeProjectile({ id: 99, position: { x: 1.98, y: 0, z: 0.5 }, velocity: { x: 24, y: 0, z: 0 } });
-    renderer.update([shotMoved], camPos, 2020);
-    expect(renderer.muzzleFlashMesh.count).toBe(1);
-    const col20 = readInstanceColor(renderer.muzzleFlashMesh, 0);
-    expect(col20.g).toBeGreaterThan(0.5);
-    expect(col20.g).toBeLessThan(col0.g);
-
-    // t = 46 ms (>= 45 ms): flash expired cleanly
-    const shotLater = makeProjectile({ id: 99, position: { x: 2.6, y: 0, z: 0.5 }, velocity: { x: 24, y: 0, z: 0 } });
-    renderer.update([shotLater], camPos, 2000 + MUZZLE_FLASH_DURATION_SEC * 1000 + 1);
-    expect(renderer.muzzleFlashMesh.count).toBe(0);
-
-    // Pre-existing resting ball NEVER emits a muzzle flash
-    const resting = makeProjectile({ id: 100, position: { x: 3, y: 0, z: 0.01 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true });
-    renderer.update([shotLater, resting], camPos, 2060);
-    expect(renderer.muzzleFlashMesh.count).toBe(0);
+    // FPV near-camera guard: a shot fired right along the camera axis stays >= 0.10m ahead of lens,
+    // while a perpendicular shot passing 5m away is NOT falsely clipped.
+    const fpvCam = new THREE.Vector3(0, 0.5, 0);
+    const nearShot = makeProjectile({
+      id: 77,
+      position: { x: 0.22, y: 0.0, z: 0.45 }, // 0.22m ahead of lens along +X
+      velocity: { x: 24.0, y: 0.0, z: 0.0 },
+    });
+    const distantCrossShot = makeProjectile({
+      id: 78,
+      position: { x: 0.05, y: 5.0, z: 0.5 }, // 5m laterally away, small X projection
+      velocity: { x: 24.0, y: 0.0, z: 0.0 },
+    });
+    renderer.update([nearShot, distantCrossShot], fpvCam, 1100);
+    expect(renderer.streakMesh.count).toBe(2);
+    const nearStreak = decomposeInstance(renderer.streakMesh, 0);
+    const farStreak = decomposeInstance(renderer.streakMesh, 1);
+    expect(nearStreak.scale.y).toBeLessThanOrEqual(0.125); // tail clamped >= 0.10m in front of camera
+    expect(farStreak.scale.y).toBeCloseTo(24.0 / 60, 3); // distant cross-shot keeps full 0.40m capsule
 
     renderer.dispose();
   });
@@ -203,9 +270,11 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
     const camPos = new THREE.Vector3(0, 2, 4);
 
-    // Verify resting material itself stays strictly below bloom threshold (1.85) & soft-knee start (1.3875)
+    // Resting material stays strictly below bloom threshold (1.85) & soft-knee start (1.3875)
     const restMat = renderer.restingBallMesh.material as THREE.MeshStandardMaterial;
     expect(restMat.emissiveIntensity).toBeCloseTo(RESTING_EMISSIVE_PEAK, 3);
+    expect(restMat.emissive.g).toBeGreaterThan(restMat.emissive.b);
+    expect(restMat.emissive.b).toBeGreaterThan(restMat.emissive.r * 3.0);
     const restExcess = computePeakBloomExcess(
       restMat.emissive.r * restMat.emissiveIntensity,
       restMat.emissive.g * restMat.emissiveIntensity,
@@ -214,7 +283,7 @@ describe('ProjectileTrailRenderer', () => {
     );
     expect(restExcess).toEqual([0, 0, 0]);
 
-    // Launch fast projectile -> full flying glow (~7.8)
+    // Launch fast projectile -> full flying glow (~3.1)
     renderer.update([makeProjectile({ id: 50, velocity: { x: 24, y: 0, z: 0 } })], camPos, 1000);
     expect(renderer.flyingBallMesh.count).toBe(1);
     expect(renderer.restingBallMesh.count).toBe(0);
@@ -242,8 +311,11 @@ describe('ProjectileTrailRenderer', () => {
       );
     }
     expect(renderer.flyingBallMesh.count).toBe(0);
+    expect(renderer.flyingBallMesh.visible).toBe(false);
     expect(renderer.restingBallMesh.count).toBe(1);
+    expect(renderer.restingBallMesh.visible).toBe(true);
     expect(renderer.streakMesh.count).toBe(0);
+    expect(renderer.streakMesh.visible).toBe(false);
 
     renderer.dispose();
   });
@@ -259,8 +331,6 @@ describe('ProjectileTrailRenderer', () => {
     const restingMatBuf = renderer.restingBallMesh.instanceMatrix.array;
     const streakMatBuf = renderer.streakMesh.instanceMatrix.array;
     const streakColBuf = renderer.streakMesh.instanceColor!.array;
-    const flashMatBuf = renderer.muzzleFlashMesh.instanceMatrix.array;
-    const flashColBuf = renderer.muzzleFlashMesh.instanceColor!.array;
 
     const batch: RenderProjectileState[] = Array.from({ length: 32 }, (_, idx) =>
       makeProjectile({
@@ -289,8 +359,6 @@ describe('ProjectileTrailRenderer', () => {
     expect(renderer.restingBallMesh.instanceMatrix.array).toBe(restingMatBuf);
     expect(renderer.streakMesh.instanceMatrix.array).toBe(streakMatBuf);
     expect(renderer.streakMesh.instanceColor!.array).toBe(streakColBuf);
-    expect(renderer.muzzleFlashMesh.instanceMatrix.array).toBe(flashMatBuf);
-    expect(renderer.muzzleFlashMesh.instanceColor!.array).toBe(flashColBuf);
 
     renderer.dispose();
   });
@@ -311,11 +379,22 @@ describe('ProjectileTrailRenderer', () => {
     expect(scene.getObjectByName('ProjectilesRoot')).toBeDefined();
 
     const dummyProps: RenderPropState = {
-      redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 5000, blueBaseHp: 5000,
-      redOutpostAngleRad: 0, blueOutpostAngleRad: 0, redOutpostHp: 1500, blueOutpostHp: 1500,
-      redOutpostOwner: 'red', blueOutpostOwner: 'blue', powerRuneAngleRad: 0,
-      powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'none',
-      stationDoorOpenRed: 0, stationDoorOpenBlue: 0,
+      redBaseOpening: 0,
+      blueBaseOpening: 0,
+      redBaseHp: 5000,
+      blueBaseHp: 5000,
+      redOutpostAngleRad: 0,
+      blueOutpostAngleRad: 0,
+      redOutpostHp: 1500,
+      blueOutpostHp: 1500,
+      redOutpostOwner: 'red',
+      blueOutpostOwner: 'blue',
+      powerRuneAngleRad: 0,
+      powerRuneLitMask: 0,
+      powerRuneLockedMask: 0,
+      powerRuneTeam: 'none',
+      stationDoorOpenRed: 0,
+      stationDoorOpenBlue: 0,
     };
 
     mgr.updateFrame(
@@ -328,7 +407,7 @@ describe('ProjectileTrailRenderer', () => {
     const pr = mgr.getProjectileRenderer();
     expect(pr.flyingBallMesh.count).toBe(1);
     expect(pr.streakMesh.count).toBe(1);
-    expect(pr.muzzleFlashMesh.count).toBe(1);
+    expect(pr.group.children.length).toBe(3);
 
     mgr.dispose();
     expect(scene.getObjectByName('ProjectilesRoot')).toBeUndefined();

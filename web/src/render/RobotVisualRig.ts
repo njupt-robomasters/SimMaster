@@ -31,6 +31,11 @@ interface RobotManifestJson {
   };
   mounts?: {
     fpv?: { mountLink?: string };
+    rearLed?: {
+      mountLink?: string;
+      inverted?: boolean;
+      tilt?: number;
+    };
   };
 }
 
@@ -55,7 +60,11 @@ interface LoadedRobotProfile {
   xmlPivotsThree: Map<string, THREE.Vector3>;
   templateRoot: THREE.Object3D;
   ownedGeometries: THREE.BufferGeometry[];
+  baseHeightM: number;
   bodyHeightM: number;
+  roofHeightM: number;
+  rearLedInverted: boolean;
+  healthBarUvReversed: boolean;
   gimbalYawJointName: string | null;
   gimbalPitchJointName: string | null;
   fpvMountLinkName: string | null;
@@ -101,13 +110,18 @@ interface RobotInstance {
   links: BoundLinkRuntime[];
   plateMats: THREE.MeshStandardMaterial[];
   cncMats: THREE.MeshStandardMaterial[];
-  metallicMats: THREE.MeshStandardMaterial[];
+  envBoundMats: THREE.MeshStandardMaterial[];
   armorLedMats: THREE.MeshStandardMaterial[];
   healthBarMats: THREE.MeshStandardMaterial[];
   auxLedMats: THREE.MeshStandardMaterial[];
   stickerMats: THREE.MeshStandardMaterial[];
+  stickerBaseMaps: Map<THREE.MeshStandardMaterial, THREE.Texture | null>;
+  ownedAtlasSlices: Set<THREE.Texture>;
   appliedStickerNum: number;
   bodyHeightM: number;
+  roofHeightM: number;
+  rearLedInverted: boolean;
+  healthBarUvReversed: boolean;
   overheadBar: OverheadBarHandle;
   healthStripCanvas: HTMLCanvasElement | null;
   healthStripTex: THREE.CanvasTexture | null;
@@ -116,19 +130,47 @@ interface RobotInstance {
 
 const VALID_STICKER_NUMBERS = new Set([1, 2, 3, 4, 5, 7]);
 
-// Deep saturated team & LI01 indicator colors matching SimRender/shaders/props.hlsli:75-77
-const COL_TEAM_RED = new THREE.Color(1.0, 0.005, 0.002);
-const COL_TEAM_BLUE = new THREE.Color(0.006, 0.06, 1.0);
-const COL_GOLD = new THREE.Color(1.0, 0.72, 0.04);
-const COL_CYAN = new THREE.Color(0.02, 0.92, 1.0);
-const COL_AMBER = new THREE.Color(1.0, 0.65, 0.01);
-const COL_GREEN = new THREE.Color(0.02, 1.0, 0.08);
-const COL_RED_ALERT = new THREE.Color(1.0, 0.05, 0.02);
+/**
+ * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, Native `SimRender`,
+ * and Web peak-channel studio bloom (`threshold = 1.85`).
+ * Keeps armor/LI01 LEDs crisp and richly saturated while restraining bloom spill so
+ * adjacent dark carbon-fiber and CNC chassis panels never wash out in neon haze.
+ */
+export const ROBOT_LED_EMISSIVE = {
+  gameplay: {
+    armor: 4.0,
+    healthBar: 3.2,
+    aux: 3.4,
+    auxWhite: 3.1,
+    healingWavePeak: 3.6,
+    placeholderArmor: 4.0,
+  },
+  aimbotPreview: {
+    armor: 14.0,
+    healthBar: 9.0,
+    aux: 9.5,
+    auxWhite: 8.5,
+    healingWavePeak: 10.0,
+    placeholderArmor: 14.0,
+  },
+} as const;
+
+/** Low-hanging overhead 3D HP bar center clearance above the turret roof (0.22–0.32 m). */
+export const OVERHEAD_BAR_ROOF_CLEARANCE_M = 0.24;
+
+// Exact linear team & LI01 indicator colors matching SimRender/shaders/props.hlsli:75-85
+const COL_TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
+const COL_TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
+const COL_REAR_YELLOW = new THREE.Color(1.0, 0.69, 0.001);
+const COL_REAR_GREEN = new THREE.Color(0.002, 1.0, 0.005);
+const COL_WHITE = new THREE.Color(1.0, 1.0, 1.0);
 const COL_OFF = new THREE.Color(0.0, 0.0, 0.0);
-const COL_DIFFUSER_UNLIT = new THREE.Color(0.018, 0.020, 0.026);
+const COL_DIFFUSER_UNLIT = new THREE.Color(0.022, 0.026, 0.033);
 
 const _tmpQuat = new THREE.Quaternion();
-const _tmpEmissive = new THREE.Color();
+const _tmpInvQuat = new THREE.Quaternion();
+const _tmpVec = new THREE.Vector3();
+const _tmpScale = new THREE.Vector3();
 
 function createCanvas2D(width: number, height: number): HTMLCanvasElement {
   if (typeof document !== 'undefined') {
@@ -305,8 +347,76 @@ function synthesizeHealthBarUvs(mesh: THREE.Mesh, ownedGeometries: THREE.BufferG
 }
 
 /**
- * Synthesize object-space box-projected UVs for UV-less CAD `plate` and `cnc` meshes so procedural
- * carbon-twill and brushed-CNC normal/roughness maps render cleanly without stretching.
+ * Detect whether an existing `health_bar` mesh maps `u` inversely along link-local `Z`
+ * (e.g. inverted LI01 mounting where `u=1` at `-Z` and `u=0` at `+Z`).
+ */
+function detectHealthBarUvReversed(mesh: THREE.Mesh): boolean | null {
+  const geo = mesh.geometry;
+  if (!geo) return null;
+  const posAttr = geo.getAttribute('position');
+  const uvAttr = geo.getAttribute('uv');
+  if (!posAttr || !uvAttr || posAttr.count < 2) return null;
+
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let uAtMinZ = 0;
+  let uAtMaxZ = 1;
+  for (let i = 0; i < posAttr.count; i++) {
+    const z = posAttr.getZ(i);
+    if (z < minZ) {
+      minZ = z;
+      uAtMinZ = uvAttr.getX(i);
+    }
+    if (z > maxZ) {
+      maxZ = z;
+      uAtMaxZ = uvAttr.getX(i);
+    }
+  }
+  if (maxZ - minZ <= 1e-5 || Math.abs(uAtMaxZ - uAtMinZ) <= 0.1) return null;
+  return uAtMaxZ < uAtMinZ;
+}
+
+/**
+ * Pure reference evaluator for the continuous LI01 main health strip mask,
+ * matching `SimRender/shaders/props.hlsli:103-109` 1:1 (symmetric team HP,
+ * unidirectional green healing sweep / full-supply solid green, and respawn progress).
+ */
+export function evaluateHealthStripMask(
+  u: number,
+  fraction: number,
+  wavePhase: number,
+  unidirectional: boolean,
+  uvReversed: boolean,
+): number {
+  const clampedFrac = THREE.MathUtils.clamp(fraction, 0, 1);
+  if (clampedFrac <= 0.001) return 0;
+
+  // lateral in [-1, +1] along link-local Z (-Z = left from behind, +Z = right from behind)
+  const lateral = uvReversed ? 1 - 2 * u : 2 * u - 1;
+  const position = unidirectional ? 0.5 + 0.5 * lateral : Math.abs(lateral);
+
+  if (clampedFrac >= 0.999 && wavePhase < 0) {
+    return 1;
+  }
+
+  const edge = 1 - THREE.MathUtils.smoothstep(position, clampedFrac - 0.004, clampedFrac + 0.004);
+  if (edge <= 0.001) return 0;
+
+  if (wavePhase >= 0) {
+    const raw = wavePhase - position / clampedFrac;
+    const sweep = raw - Math.floor(raw);
+    const waveGain =
+      (0.58 + 1.25 * (1 - THREE.MathUtils.smoothstep(sweep, 0.02, 0.39))) / 1.83;
+    return edge * waveGain;
+  }
+
+  return edge;
+}
+
+/**
+ * Synthesize physical-meter box-projected UVs for UV-less CAD `plate` and `cnc` meshes so
+ * procedural carbon-twill and brushed-CNC normal/roughness maps stay uniform across
+ * `KHR_mesh_quantization` link scales without stretching or subpixel moiré.
  */
 function synthesizeBoxProjectedUvs(
   mesh: THREE.Mesh,
@@ -319,12 +429,17 @@ function synthesizeBoxProjectedUvs(
   if (!posAttr || posAttr.count === 0) return;
   const normAttr = geo.getAttribute('normal');
 
+  mesh.getWorldScale(_tmpScale);
+  const sx = Math.abs(_tmpScale.x) > 1e-5 ? Math.abs(_tmpScale.x) : 1;
+  const sy = Math.abs(_tmpScale.y) > 1e-5 ? Math.abs(_tmpScale.y) : 1;
+  const sz = Math.abs(_tmpScale.z) > 1e-5 ? Math.abs(_tmpScale.z) : 1;
+
   const cloned = geo.clone();
   const uvs = new Float32Array(posAttr.count * 2);
   for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const y = posAttr.getY(i);
-    const z = posAttr.getZ(i);
+    const x = posAttr.getX(i) * sx;
+    const y = posAttr.getY(i) * sy;
+    const z = posAttr.getZ(i) * sz;
     const nx = normAttr ? Math.abs(normAttr.getX(i)) : 0;
     const ny = normAttr ? Math.abs(normAttr.getY(i)) : 1;
     const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 0;
@@ -374,41 +489,41 @@ function applyPlateFinishStyle(
   finish: RobotPlateFinish,
   textures: ProceduralFinishTextures,
 ): void {
-  // Calibrated dark matte carbon & optional plate finishes matching native 05-native contrast
+  // Native-aligned linear albedos & studio specular readability (SimRender/shaders/props.hlsli:22-28)
   switch (finish) {
     case 'matte':
-      mat.color.setRGB(0.020, 0.024, 0.030);
+      mat.color.setRGB(0.026, 0.031, 0.038);
       mat.metalness = 0.04;
       mat.roughness = 0.72;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.30;
+      mat.envMapIntensity = 0.48;
       break;
     case 'green':
       mat.color.setRGB(0.088, 0.349, 0.194);
       mat.metalness = 0.03;
-      mat.roughness = 0.50;
+      mat.roughness = 0.48;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.36;
+      mat.envMapIntensity = 0.52;
       break;
     case 'amber':
       mat.color.setRGB(0.741, 0.394, 0.064);
       mat.metalness = 0.03;
-      mat.roughness = 0.44;
+      mat.roughness = 0.41;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.40;
+      mat.envMapIntensity = 0.56;
       break;
     case 'carbon':
     default:
-      mat.color.setRGB(0.028, 0.032, 0.038);
-      mat.metalness = 0.10;
-      mat.roughness = 0.48;
+      mat.color.setRGB(0.037, 0.041, 0.049);
+      mat.metalness = 0.16;
+      mat.roughness = 0.42;
       mat.normalMap = textures.carbonNormal;
-      mat.normalScale.set(0.32, 0.32);
+      mat.normalScale.set(0.36, 0.36);
       mat.roughnessMap = textures.carbonRoughness;
-      mat.envMapIntensity = 0.35;
+      mat.envMapIntensity = 0.72;
       break;
   }
   mat.needsUpdate = true;
@@ -420,28 +535,29 @@ function applyCncFinishStyle(
   textures: ProceduralFinishTextures,
 ): void {
   if (finish === 'raw') {
-    mat.color.setRGB(0.68, 0.71, 0.75);
-    mat.metalness = 0.86;
-    mat.roughness = 0.32;
+    mat.color.setRGB(0.72, 0.75, 0.78);
+    mat.metalness = 0.90;
+    mat.roughness = 0.31;
     mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.18, 0.18);
+    mat.normalScale.set(0.20, 0.20);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.62;
+    mat.envMapIntensity = 1.05;
   } else {
-    mat.color.setRGB(0.045, 0.052, 0.062);
-    mat.metalness = 0.58;
-    mat.roughness = 0.42;
+    mat.color.setRGB(0.059, 0.068, 0.080);
+    mat.metalness = 0.72;
+    mat.roughness = 0.48;
     mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.14, 0.14);
+    mat.normalScale.set(0.16, 0.16);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.40;
+    mat.envMapIntensity = 0.82;
   }
   mat.needsUpdate = true;
 }
 
 /**
  * Tune robot material finishes from `materials.json` `materialGroup` matching
- * `SimRender/shaders/props.hlsli:22-32` linear base colors and specular AA roughness floors.
+ * `SimRender/shaders/props.hlsli:22-32` linear base colors, GLB hardware finishes,
+ * and specular AA roughness floors so dark carbon/anodized surfaces stay crisp and readable.
  */
 function tuneRobotMaterial(
   mat: THREE.MeshStandardMaterial,
@@ -460,54 +576,83 @@ function tuneRobotMaterial(
       return;
     }
     case 'motor': {
-      mat.color.setRGB(0.055, 0.060, 0.070);
-      mat.metalness = 0.65;
-      mat.roughness = 0.44;
-      mat.envMapIntensity = 0.42;
+      // Preserve authentic brushed gunmetal-silver motor housings from robot GLB
+      mat.color.setRGB(0.12, 0.138, 0.153);
+      mat.metalness = 0.82;
+      mat.roughness = 0.36;
+      mat.envMapIntensity = 0.90;
       break;
     }
     case 'rubber': {
-      mat.color.setRGB(0.018, 0.020, 0.025);
-      mat.metalness = 0.02;
-      mat.roughness = 0.82;
-      mat.envMapIntensity = 0.22;
+      mat.color.setRGB(0.022, 0.024, 0.029);
+      mat.metalness = 0.0;
+      mat.roughness = 0.84;
+      mat.envMapIntensity = 0.28;
       break;
     }
     case 'armor_body': {
-      mat.color.setRGB(0.021, 0.024, 0.030);
-      mat.metalness = 0.08;
-      mat.roughness = 0.56;
-      mat.envMapIntensity = 0.30;
+      mat.color.setRGB(0.024, 0.028, 0.035);
+      mat.metalness = 0.06;
+      mat.roughness = 0.58;
+      mat.envMapIntensity = 0.48;
       break;
     }
     case 'sticker': {
-      mat.color.setRGB(0.95, 0.95, 0.95);
+      mat.color.setRGB(0.94, 0.94, 0.96);
       mat.metalness = 0.0;
-      mat.roughness = 0.62;
-      mat.envMapIntensity = 0.38;
+      mat.roughness = 0.65;
+      mat.envMapIntensity = 0.34;
+      mat.side = THREE.FrontSide;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -2;
       break;
     }
     case 'armor_led': {
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
-      mat.roughness = 0.22;
+      mat.roughness = 0.24;
+      mat.envMapIntensity = 0.50;
       mat.emissive.copy(COL_TEAM_RED);
-      mat.emissiveIntensity = 12.0;
+      mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.armor;
       mat.toneMapped = true;
+      mat.side = THREE.FrontSide;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -2;
       break;
     }
-    case 'health_bar':
+    case 'health_bar': {
+      mat.color.copy(COL_DIFFUSER_UNLIT);
+      mat.metalness = 0.0;
+      mat.roughness = 0.30;
+      mat.envMapIntensity = 0.50;
+      mat.emissive.copy(COL_TEAM_RED);
+      mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.healthBar;
+      mat.toneMapped = true;
+      mat.side = THREE.FrontSide;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -2;
+      break;
+    }
     case 'aux_led': {
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
-      mat.roughness = 0.28;
+      mat.roughness = 0.30;
+      mat.envMapIntensity = 0.50;
       mat.emissive.copy(COL_TEAM_RED);
-      mat.emissiveIntensity = 9.0;
+      mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.aux;
       mat.toneMapped = true;
+      mat.side = THREE.FrontSide;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -2;
       break;
     }
     default: {
       mat.roughness = Math.max(0.28, mat.roughness);
+      mat.envMapIntensity = Math.max(0.40, mat.envMapIntensity);
       break;
     }
   }
@@ -530,7 +675,11 @@ function createOverheadBar(): OverheadBarHandle {
     toneMapped: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(0.46, 0.10, 1);
+  sprite.name = 'RobotOverheadHealthBar';
+  sprite.userData.isOverheadHealthBar = true;
+  sprite.userData.excludeFromIndustrialCamera = true;
+  // Compact 4.9:1 low-profile broadcast bar matching SimRender/shaders/overhead.hlsl
+  sprite.scale.set(0.45, 0.092, 1);
   sprite.renderOrder = 20;
 
   return { sprite, canvas, ctx, texture, lastKey: '' };
@@ -538,7 +687,11 @@ function createOverheadBar(): OverheadBarHandle {
 
 function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): void {
   const isRespawning = robot.ledState === RobotLedState.Respawning;
-  const offline = !robot.isAlive && !isRespawning;
+  const offline =
+    !isRespawning &&
+    (!robot.isAlive ||
+      robot.ledState === RobotLedState.CriticalOffline ||
+      robot.ledState === RobotLedState.Off);
   const ratio = THREE.MathUtils.clamp(
     isRespawning ? robot.respawnProgress : robot.hpRatio,
     0,
@@ -670,7 +823,7 @@ function buildWireframePlaceholder(
   const armorMat = new THREE.MeshStandardMaterial({
     color: COL_DIFFUSER_UNLIT.clone(),
     emissive: teamCol.clone(),
-    emissiveIntensity: 20.0,
+    emissiveIntensity: ROBOT_LED_EMISSIVE.gameplay.placeholderArmor,
     roughness: 0.25,
     metalness: 0.0,
   });
@@ -732,7 +885,7 @@ function disposeObjectTree(root: THREE.Object3D): void {
  * Loads any robot package via `robots/<profileId>/robot.json` + `materials.json` + `robot.glb`,
  * synthesizes `TEXCOORD_0` UVs on UV-less `health_bar` / `plate` / `cnc` meshes, applies procedural
  * carbon-twill & brushed CNC finishes, renders instant tactical wireframe placeholders while streaming,
- * and seamlessly hot-swaps to full articulated GLB rigs with 2027 LI01 9-state LEDs and overhead HP bars.
+ * and seamlessly hot-swaps to full articulated GLB rigs with 2027 LI01 10-state LEDs and overhead HP bars.
  */
 export class RobotVisualRigManager {
   private readonly loader: AssetModelLoader;
@@ -749,6 +902,8 @@ export class RobotVisualRigManager {
   private envMap: THREE.Texture | null = null;
   private plateFinish: RobotPlateFinish = 'carbon';
   private cncFinish: RobotCncFinish = 'anodized';
+  private overheadBarsSuppressed = false;
+  private disposed = false;
 
   constructor(
     loader: AssetModelLoader,
@@ -766,16 +921,30 @@ export class RobotVisualRigManager {
   }
 
   /**
-   * Bind PMREM environment map explicitly on metallic robot materials so WebGPU
-   * (`three@0.175.0`) honors per-material `envMapIntensity` independently of `scene.environmentIntensity`.
+   * Bind PMREM environment map explicitly on all robot PBR materials (including dark carbon,
+   * anodized CNC, rubber, and unlit LED diffusers) so WebGPU (`three@0.175.0`) and WebGL2
+   * honor per-material `envMapIntensity` identically.
    */
   setEnvironment(envMap: THREE.Texture | null): void {
     this.envMap = envMap;
     if (!envMap) return;
     for (const inst of this.instances.values()) {
-      for (const m of inst.metallicMats) {
+      for (const m of inst.envBoundMats) {
         m.envMap = envMap;
         m.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Explicitly suppress all overhead 3D HP bars (e.g., around offscreen industrial-camera
+   * capture passes so aimbot sensor frames remain 100% uncontaminated, `MAD = 0.000`).
+   */
+  setOverheadBarsSuppressed(suppressed: boolean): void {
+    this.overheadBarsSuppressed = suppressed;
+    if (suppressed) {
+      for (const inst of this.instances.values()) {
+        inst.overheadBar.sprite.visible = false;
       }
     }
   }
@@ -817,8 +986,10 @@ export class RobotVisualRigManager {
 
     const promise = (async (): Promise<LoadedRobotProfile | null> => {
       try {
+        if (this.disposed) return null;
         const baseDir = `robots/${profileId}`;
         const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
+        if (this.disposed) return null;
         const materialsRel = normalizeAssetPath(
           `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
         );
@@ -834,15 +1005,20 @@ export class RobotVisualRigManager {
           this.loader.loadGlb(visualRel),
           this.loader.loadText(physicsRel).catch(() => ''),
         ]);
+        if (this.disposed) return null;
 
         const xmlPivotsThree = xmlText
           ? parseRobotXmlBodyPivots(xmlText)
           : new Map<string, THREE.Vector3>();
         const templateRoot = gltf.scene;
+        templateRoot.updateMatrixWorld(true);
         const matMap = materialsCfg.materials ?? {};
         const ownedGeometries: THREE.BufferGeometry[] = [];
+        const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
+        let detectedHealthUvReversed: boolean | null = null;
 
         // Synthesize missing/degenerate UVs once on template meshes (health_bar, plate, cnc)
+        // using real-meter worldScale so quantized GLB links keep uniform weave density.
         templateRoot.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           obj.castShadow = true;
@@ -853,12 +1029,24 @@ export class RobotVisualRigManager {
           const group = matMap[firstMat.name]?.materialGroup ?? inferMaterialGroupFromName(firstMat.name);
           if (group === 'health_bar') {
             synthesizeHealthBarUvs(obj, ownedGeometries);
+            const detected = detectHealthBarUvReversed(obj);
+            if (detected !== null) {
+              detectedHealthUvReversed = detected;
+            }
           } else if (group === 'plate') {
-            synthesizeBoxProjectedUvs(obj, 42, ownedGeometries);
+            synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
           } else if (group === 'cnc') {
             synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
           }
         });
+
+        const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
+        const baseHeightM =
+          typeof manifest.standingPose?.baseHeightM === 'number' &&
+          Number.isFinite(manifest.standingPose.baseHeightM)
+            ? manifest.standingPose.baseHeightM
+            : 0;
+        const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
 
         const loaded: LoadedRobotProfile = {
           profileId,
@@ -867,7 +1055,11 @@ export class RobotVisualRigManager {
           xmlPivotsThree,
           templateRoot,
           ownedGeometries,
-          bodyHeightM: manifest.standingPose?.bodyHeightM ?? 0.56,
+          baseHeightM,
+          bodyHeightM,
+          roofHeightM,
+          rearLedInverted,
+          healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
           gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
           gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
           fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
@@ -900,7 +1092,12 @@ export class RobotVisualRigManager {
           anisotropy: this.maxAnisotropy,
         })
         .then((tex) => {
-          this.stickerTextures.set(normalized, tex);
+          if (!this.disposed) {
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.anisotropy = this.maxAnisotropy;
+            this.stickerTextures.set(normalized, tex);
+          }
         })
         .catch(() => {
           // Keep embedded atlas slice fallback cleanly
@@ -916,7 +1113,7 @@ export class RobotVisualRigManager {
    * Synchronize all active robots in the current frame:
    *  - Spawn/despawn instances by `robotId`
    *  - Seamless wireframe placeholder -> decoded GLB hot-swap
-   *  - Update world pose, articulated links, 2027 LI01 9-state LEDs, stickers, and overhead HP bars
+   *  - Update world pose, articulated links, 2027 LI01 10-state LEDs, stickers, and overhead HP bars
    */
   syncRobots(
     robots: readonly RenderRobotState[],
@@ -969,7 +1166,11 @@ export class RobotVisualRigManager {
         for (const mat of inst.placeholderArmorMats) {
           mat.emissive.copy(r.ledState === RobotLedState.Off ? COL_OFF : teamCol);
           mat.emissiveIntensity =
-            r.ledState === RobotLedState.Off ? 0 : previewAimbotCamera ? 24.0 : 14.0;
+            r.ledState === RobotLedState.Off
+              ? 0
+              : previewAimbotCamera
+                ? ROBOT_LED_EMISSIVE.aimbotPreview.placeholderArmor
+                : ROBOT_LED_EMISSIVE.gameplay.placeholderArmor;
         }
       } else if (profile) {
         for (const link of inst.links) {
@@ -999,10 +1200,22 @@ export class RobotVisualRigManager {
         this.updateRobotLeds(inst, r, timeSec, previewAimbotCamera);
       }
 
-      const showBar = showOverheadHealthBars && !hideEntireSelf && !hideFpvMount && !r.isLocalPlayer;
+      // Low-hanging overhead 3D HP bar: hidden for local self robot and ALWAYS hidden on industrial camera (MAD = 0.000)
+      const showBar =
+        showOverheadHealthBars &&
+        !this.overheadBarsSuppressed &&
+        !previewAimbotCamera &&
+        !hideEntireSelf &&
+        !hideFpvMount &&
+        !r.isLocalPlayer;
       inst.overheadBar.sprite.visible = showBar;
       if (showBar) {
-        inst.overheadBar.sprite.position.set(0, inst.bodyHeightM + 0.24, 0);
+        // Keep the bar vertically centered straight above the turret roof in world +Y even on slopes
+        _tmpInvQuat.copy(inst.root.quaternion).invert();
+        _tmpVec
+          .set(0, inst.roofHeightM + OVERHEAD_BAR_ROOF_CLEARANCE_M, 0)
+          .applyQuaternion(_tmpInvQuat);
+        inst.overheadBar.sprite.position.copy(_tmpVec);
         redrawOverheadBar(inst.overheadBar, r);
       }
     }
@@ -1039,13 +1252,18 @@ export class RobotVisualRigManager {
       links: [],
       plateMats: [],
       cncMats: [],
-      metallicMats: [],
+      envBoundMats: [],
       armorLedMats: [],
       healthBarMats: [],
       auxLedMats: [],
       stickerMats: [],
+      stickerBaseMaps: new Map<THREE.MeshStandardMaterial, THREE.Texture | null>(),
+      ownedAtlasSlices: new Set<THREE.Texture>(),
       appliedStickerNum: -1,
       bodyHeightM: profile?.bodyHeightM ?? 0.56,
+      roofHeightM: profile?.roofHeightM ?? 0.36,
+      rearLedInverted: profile?.rearLedInverted ?? false,
+      healthBarUvReversed: profile?.healthBarUvReversed ?? false,
       overheadBar,
       healthStripCanvas: null,
       healthStripTex: null,
@@ -1061,6 +1279,7 @@ export class RobotVisualRigManager {
     robot: RenderRobotState,
     profile: LoadedRobotProfile | null,
   ): void {
+    this.disposeOwnedAtlasSlices(inst);
     while (inst.visualContainer.children.length > 0) {
       const child = inst.visualContainer.children[0];
       inst.visualContainer.remove(child);
@@ -1084,13 +1303,18 @@ export class RobotVisualRigManager {
     inst.links = [];
     inst.plateMats = [];
     inst.cncMats = [];
-    inst.metallicMats = [];
+    inst.envBoundMats = [];
     inst.armorLedMats = [];
     inst.healthBarMats = [];
     inst.auxLedMats = [];
     inst.stickerMats = [];
+    inst.stickerBaseMaps.clear();
     inst.appliedStickerNum = -1;
     inst.bodyHeightM = profile?.bodyHeightM ?? 0.56;
+    inst.roofHeightM = profile?.roofHeightM ?? 0.36;
+    inst.rearLedInverted = profile?.rearLedInverted ?? false;
+    inst.healthBarUvReversed = profile?.healthBarUvReversed ?? false;
+    inst.lastHealthStripKey = '';
 
     this.populateInstanceVisual(inst, robot, profile);
   }
@@ -1131,17 +1355,14 @@ export class RobotVisualRigManager {
           if (copy.map) {
             copy.map.anisotropy = this.maxAnisotropy;
           }
-          if (this.envMap && (group === 'cnc' || group === 'motor' || group === 'plate')) {
+          if (this.envMap) {
             copy.envMap = this.envMap;
           }
+          inst.envBoundMats.push(copy);
           if (group === 'plate') {
             inst.plateMats.push(copy);
-            inst.metallicMats.push(copy);
           } else if (group === 'cnc') {
             inst.cncMats.push(copy);
-            inst.metallicMats.push(copy);
-          } else if (group === 'motor') {
-            inst.metallicMats.push(copy);
           } else if (group === 'armor_led') {
             inst.armorLedMats.push(copy);
           } else if (group === 'health_bar') {
@@ -1150,6 +1371,7 @@ export class RobotVisualRigManager {
             inst.auxLedMats.push(copy);
           } else if (group === 'sticker') {
             inst.stickerMats.push(copy);
+            inst.stickerBaseMaps.set(copy, copy.map ?? null);
           }
         }
         return copy;
@@ -1162,15 +1384,16 @@ export class RobotVisualRigManager {
       }
     });
 
-    // Attach dynamic health strip texture to health_bar materials (now guaranteed to have local-Z UVs)
+    // Attach dynamic continuous health strip texture to health_bar materials
     if (inst.healthBarMats.length > 0 && !inst.healthStripTex) {
-      const stripCanvas = createCanvas2D(64, 4);
+      const stripCanvas = createCanvas2D(128, 4);
       const stripTex = new THREE.CanvasTexture(stripCanvas);
       stripTex.colorSpace = THREE.NoColorSpace;
       stripTex.minFilter = THREE.LinearFilter;
       stripTex.magFilter = THREE.LinearFilter;
       stripTex.wrapS = THREE.ClampToEdgeWrapping;
       stripTex.wrapT = THREE.ClampToEdgeWrapping;
+      stripTex.generateMipmaps = false;
       inst.healthStripCanvas = stripCanvas;
       inst.healthStripTex = stripTex;
     }
@@ -1232,6 +1455,13 @@ export class RobotVisualRigManager {
     inst.visualContainer.add(cloned);
   }
 
+  private disposeOwnedAtlasSlices(inst: RobotInstance): void {
+    for (const tex of inst.ownedAtlasSlices) {
+      tex.dispose();
+    }
+    inst.ownedAtlasSlices.clear();
+  }
+
   private applyStickerNumber(inst: RobotInstance, stickerNumber: number): void {
     if (inst.stickerMats.length === 0) return;
     const normalized = VALID_STICKER_NUMBERS.has(stickerNumber) ? stickerNumber : 3;
@@ -1239,34 +1469,51 @@ export class RobotVisualRigManager {
 
     if (dedicatedTex && inst.appliedStickerNum !== normalized) {
       for (const mat of inst.stickerMats) {
+        const prevMap = mat.map;
         mat.map = dedicatedTex;
         mat.needsUpdate = true;
+        if (prevMap && inst.ownedAtlasSlices.has(prevMap)) {
+          prevMap.dispose();
+          inst.ownedAtlasSlices.delete(prevMap);
+        }
       }
+      this.disposeOwnedAtlasSlices(inst);
       inst.appliedStickerNum = normalized;
       return;
     }
 
     if (inst.appliedStickerNum !== -normalized && !dedicatedTex) {
       const col = normalized === 7 ? 5 : normalized - 1;
+      const prevSlices = Array.from(inst.ownedAtlasSlices);
+      inst.ownedAtlasSlices.clear();
       for (const mat of inst.stickerMats) {
-        if (mat.map) {
-          const atlasSlice = mat.map.clone();
+        const sourceAtlas = inst.stickerBaseMaps.get(mat) ?? mat.map;
+        if (sourceAtlas) {
+          const atlasSlice = sourceAtlas.clone();
           atlasSlice.anisotropy = this.maxAnisotropy;
+          atlasSlice.wrapS = THREE.ClampToEdgeWrapping;
+          atlasSlice.wrapT = THREE.ClampToEdgeWrapping;
+          atlasSlice.minFilter = THREE.LinearMipmapLinearFilter;
+          atlasSlice.magFilter = THREE.LinearFilter;
           atlasSlice.needsUpdate = true;
           atlasSlice.repeat.set(0.984 / 6, 1);
           atlasSlice.offset.set((col + 0.008) / 6, 0);
           mat.map = atlasSlice;
           mat.needsUpdate = true;
+          inst.ownedAtlasSlices.add(atlasSlice);
         }
+      }
+      for (const oldSlice of prevSlices) {
+        oldSlice.dispose();
       }
       inst.appliedStickerNum = -normalized;
     }
   }
 
   /**
-   * Drive 2027 official LI01 9-state LED indicator (`RobotLedState` 0..8)
-   * across `armor_led` (`14.0` gameplay / `26.0` Hikvision `-4 EV` aimbot preview),
-   * `health_bar` (`9.5` / `18.0`), and `aux_led` (`9.5` / `18.0`).
+   * Drive official 2027 LI01 10-state mutually exclusive LED logic (`RobotLedState` 0..8,
+   * with `Healing` distinguishing partial-HP forward sweep vs full-HP steady green) matching
+   * `SimRender/shaders/props.hlsli:82-112` 1:1 — strictly ZERO yellow blinking.
    */
   private updateRobotLeds(
     inst: RobotInstance,
@@ -1276,25 +1523,24 @@ export class RobotVisualRigManager {
   ): void {
     const teamCol = robot.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
     const state = robot.ledState;
-    const baseArmor = previewAimbotCamera ? 26.0 : 12.0;
-    const baseBar = previewAimbotCamera ? 18.0 : 9.0;
-    const baseAux = previewAimbotCamera ? 18.0 : 9.0;
+    const palette = previewAimbotCamera
+      ? ROBOT_LED_EMISSIVE.aimbotPreview
+      : ROBOT_LED_EMISSIVE.gameplay;
+    const baseArmor = palette.armor;
+    const baseBar = palette.healthBar;
+    const baseAux = palette.aux;
 
-    // 1. Armor plate LEDs (deep crisp crimson/blue in gameplay, boosted in Hikvision -4 EV preview)
-    let armorOn = robot.isAlive && state !== RobotLedState.Off;
-    let armorIntensity = baseArmor;
-    if (state === RobotLedState.CriticalOffline) {
-      const blink = Math.floor(timeSec * 6) % 2 === 0;
-      armorOn = blink;
-      armorIntensity = previewAimbotCamera ? 12.0 : 6.0;
-    } else if (state === RobotLedState.Respawning) {
-      armorOn = false;
-    }
+    // 1. Armor plate LEDs (`lightsOn` rail: off when dead, Off, CriticalOffline, or Respawning)
+    const armorOn =
+      robot.isAlive &&
+      state !== RobotLedState.Off &&
+      state !== RobotLedState.CriticalOffline &&
+      state !== RobotLedState.Respawning;
 
     for (const mat of inst.armorLedMats) {
       if (armorOn) {
         mat.emissive.copy(teamCol);
-        mat.emissiveIntensity = armorIntensity;
+        mat.emissiveIntensity = baseArmor;
         mat.color.copy(teamCol).multiplyScalar(0.16);
       } else {
         mat.emissive.copy(COL_OFF);
@@ -1303,51 +1549,58 @@ export class RobotVisualRigManager {
       }
     }
 
-    // 2. Auxiliary LEDs & tail health bar color/pattern per LI01 9 states
+    // 2. LI01 rear continuous main HP strip & outer-ledge dual aux strips (exact 10 states, ZERO yellow blink)
+    const teamRailOn = robot.isAlive && state !== RobotLedState.Off;
     let auxCol = teamCol;
-    let auxIntensity = baseAux;
+    let auxIntensity = teamRailOn ? baseAux : 0;
     let barCol = teamCol;
-    let barIntensity = baseBar;
+    let barIntensity = teamRailOn ? baseBar : 0;
     let barFraction = THREE.MathUtils.clamp(robot.hpRatio, 0, 1);
     let wavePhase = -1;
+    let unidirectional = false;
 
     switch (state) {
       case RobotLedState.Normal:
+        // State 1: Normal symmetric team HP bar + steady team aux strips
         auxCol = teamCol;
-        auxIntensity = robot.isAlive ? baseAux : 0;
+        auxIntensity = teamRailOn ? baseAux : 0;
         barCol = teamCol;
-        barIntensity = robot.isAlive ? baseBar : 0;
+        barIntensity = teamRailOn ? baseBar : 0;
         break;
 
       case RobotLedState.Buff: {
-        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * Math.PI * 8));
-        auxCol = COL_GOLD;
-        auxIntensity = baseAux * 1.15 * pulse;
+        // State 2: Attack/Defense/Cooling buff — symmetric team HP bar + 4 Hz WHITE aux flash
+        const flashPhase = ((timeSec * 4) % 1 + 1) % 1;
+        const flashOn = flashPhase < 0.55;
+        auxCol = flashOn ? COL_WHITE : COL_OFF;
+        auxIntensity = flashOn ? palette.auxWhite : 0;
         barCol = teamCol;
-        barIntensity = baseBar;
+        barIntensity = teamRailOn ? baseBar : 0;
         break;
       }
 
       case RobotLedState.Invulnerable: {
-        const on = (timeSec * 8) % 1 < 0.55;
-        auxCol = COL_CYAN;
-        auxIntensity = on ? baseAux * 1.25 : 2.0;
-        barCol = COL_CYAN;
-        barIntensity = on ? baseBar * 1.15 : 3.0;
+        // State 3: Invulnerable — symmetric team HP bar + 8 Hz WHITE aux flash
+        const flashPhase = ((timeSec * 8) % 1 + 1) % 1;
+        const flashOn = flashPhase < 0.55;
+        auxCol = flashOn ? COL_WHITE : COL_OFF;
+        auxIntensity = flashOn ? palette.auxWhite : 0;
+        barCol = teamCol;
+        barIntensity = teamRailOn ? baseBar : 0;
         break;
       }
 
-      case RobotLedState.CriticalOffline: {
-        const on = (timeSec * 6) % 1 < 0.5;
-        auxCol = COL_RED_ALERT;
-        auxIntensity = on ? baseAux * 1.1 : 0.0;
-        barCol = COL_RED_ALERT;
-        barIntensity = on ? baseBar * 1.05 : 0.0;
+      case RobotLedState.CriticalOffline:
+        // State 4: Critical offline / disconnected — FULL SOLID YELLOW main + aux (ZERO blinking, armor OFF)
+        auxCol = COL_REAR_YELLOW;
+        auxIntensity = baseAux;
+        barCol = COL_REAR_YELLOW;
+        barIntensity = baseBar;
         barFraction = 1.0;
         break;
-      }
 
       case RobotLedState.Off:
+        // State 5: Dead without respawn timer / powered off — everything OFF
         auxCol = COL_OFF;
         auxIntensity = 0;
         barCol = COL_OFF;
@@ -1355,43 +1608,50 @@ export class RobotVisualRigManager {
         barFraction = 0;
         break;
 
-      case RobotLedState.Warning: {
-        const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(timeSec * Math.PI * 6));
-        auxCol = COL_AMBER;
-        auxIntensity = baseAux * 1.05 * pulse;
-        barCol = COL_AMBER;
-        barIntensity = baseBar * 0.95;
-        break;
-      }
-
-      case RobotLedState.Healing: {
-        auxCol = COL_GREEN;
-        auxIntensity = baseAux * 1.05;
-        barCol = COL_GREEN;
-        barIntensity = baseBar * 1.05;
-        wavePhase = (timeSec / 1.1) % 1;
-        break;
-      }
-
-      case RobotLedState.Respawning: {
-        auxCol = COL_GREEN;
+      case RobotLedState.Warning:
+        // State 6: General fault (overheat / motor / warning) — normal team HP bar + SOLID YELLOW aux only (ZERO blinking)
+        auxCol = COL_REAR_YELLOW;
         auxIntensity = baseAux;
-        barCol = COL_GREEN;
+        barCol = teamCol;
+        barIntensity = teamRailOn ? baseBar : 0;
+        break;
+
+      case RobotLedState.Healing:
+        // States 7 & 8: Alive healing — SOLID GREEN aux + green main bar
+        //   - hpRatio >= 1.0 (full-HP supply): 100% solid full green (no sweep)
+        //   - hpRatio < 1.0 (recovering HP): unidirectional periodic forward green sweep (1.1s period)
+        auxCol = COL_REAR_GREEN;
+        auxIntensity = baseAux;
+        barCol = COL_REAR_GREEN;
+        unidirectional = true;
+        if (barFraction >= 0.999) {
+          barFraction = 1.0;
+          barIntensity = baseBar;
+          wavePhase = -1;
+        } else {
+          barIntensity = palette.healingWavePeak;
+          wavePhase = ((timeSec / 1.1) % 1 + 1) % 1;
+        }
+        break;
+
+      case RobotLedState.Respawning:
+        // State 9: Respawning — SOLID GREEN aux + unidirectional green progress bar (no sweep, armor OFF)
+        auxCol = COL_REAR_GREEN;
+        auxIntensity = baseAux;
+        barCol = COL_REAR_GREEN;
         barIntensity = baseBar;
         barFraction = THREE.MathUtils.clamp(robot.respawnProgress, 0, 1);
+        unidirectional = true;
         break;
-      }
 
-      case RobotLedState.Penalty: {
-        const phase = Math.floor(timeSec * 8) % 2 === 0;
-        _tmpEmissive.copy(phase ? COL_AMBER : COL_RED_ALERT);
-        auxCol = _tmpEmissive;
-        auxIntensity = baseAux * 1.15;
-        barCol = _tmpEmissive;
-        barIntensity = baseBar * 1.05;
+      case RobotLedState.Penalty:
+        // State 10: Referee penalty — FULL SOLID YELLOW main + aux (ZERO blinking)
+        auxCol = COL_REAR_YELLOW;
+        auxIntensity = baseAux;
+        barCol = COL_REAR_YELLOW;
+        barIntensity = baseBar;
         barFraction = 1.0;
         break;
-      }
     }
 
     for (const mat of inst.auxLedMats) {
@@ -1406,22 +1666,26 @@ export class RobotVisualRigManager {
 
     for (const mat of inst.healthBarMats) {
       mat.emissive.copy(barCol);
-      mat.emissiveIntensity = barIntensity;
-      if (barIntensity > 0 && barFraction > 0.001) {
-        mat.color.copy(barCol).multiplyScalar(0.16);
-      } else {
-        mat.color.copy(COL_DIFFUSER_UNLIT);
-      }
+      mat.emissiveIntensity = barFraction > 0.001 ? barIntensity : 0;
+      // Keep unlit strip sections dark smoked acrylic; lit regions glow via emissive * emissiveMap
+      mat.color.copy(COL_DIFFUSER_UNLIT);
     }
 
-    this.redrawHealthStrip(inst, barFraction, wavePhase, state === RobotLedState.Respawning);
+    this.redrawHealthStrip(
+      inst,
+      barFraction,
+      wavePhase,
+      unidirectional,
+      inst.healthBarUvReversed,
+    );
   }
 
   private redrawHealthStrip(
     inst: RobotInstance,
     fraction: number,
     wavePhase: number,
-    leftToRight: boolean,
+    unidirectional: boolean,
+    uvReversed: boolean,
   ): void {
     const canvas = inst.healthStripCanvas;
     const tex = inst.healthStripTex;
@@ -1429,40 +1693,47 @@ export class RobotVisualRigManager {
     const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
     if (!ctx) return;
 
-    const fracBucket = Math.round(fraction * 32);
-    const waveBucket = wavePhase >= 0 ? Math.round(wavePhase * 16) : -1;
-    const key = `${fracBucket}|${waveBucket}|${leftToRight ? 1 : 0}`;
+    const fracBucket = Math.round(THREE.MathUtils.clamp(fraction, 0, 1) * 100);
+    const waveBucket = wavePhase >= 0 ? Math.round(wavePhase * 32) % 32 : -1;
+    const key = `${fracBucket}|${waveBucket}|${unidirectional ? 1 : 0}|${uvReversed ? 1 : 0}`;
     if (key === inst.lastHealthStripKey) return;
     inst.lastHealthStripKey = key;
 
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, w, h);
+    const quantFrac = fracBucket / 100;
+    const quantWave = waveBucket >= 0 ? waveBucket / 32 : -1;
 
-    if (fraction <= 0.001) {
-      tex.needsUpdate = true;
-      return;
-    }
-
-    if (leftToRight || wavePhase >= 0) {
-      const litW = Math.round(w * fraction);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, litW, h);
-      if (wavePhase >= 0 && litW > 2) {
-        const waveX = wavePhase * litW;
-        const grad = ctx.createLinearGradient(waveX - 12, 0, waveX + 12, 0);
-        grad.addColorStop(0, 'rgba(180,255,200,0.45)');
-        grad.addColorStop(0.5, 'rgba(255,255,255,1.0)');
-        grad.addColorStop(1, 'rgba(180,255,200,0.45)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, litW, h);
+    if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      for (let x = 0; x < w; x++) {
+        const u = (x + 0.5) / w;
+        const mask = evaluateHealthStripMask(u, quantFrac, quantWave, unidirectional, uvReversed);
+        const byte = Math.round(THREE.MathUtils.clamp(mask, 0, 1) * 255);
+        for (let y = 0; y < h; y++) {
+          const idx = (y * w + x) * 4;
+          data[idx] = byte;
+          data[idx + 1] = byte;
+          data[idx + 2] = byte;
+          data[idx + 3] = 255;
+        }
       }
+      ctx.putImageData(img, 0, 0);
     } else {
-      // Symmetrical fill outward from center (official RoboMaster tail strip)
-      const halfLit = Math.round(w * 0.5 * fraction);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(Math.round(w * 0.5) - halfLit, 0, halfLit * 2, h);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+      if (quantFrac > 0.001) {
+        for (let x = 0; x < w; x++) {
+          const u = (x + 0.5) / w;
+          const mask = evaluateHealthStripMask(u, quantFrac, quantWave, unidirectional, uvReversed);
+          if (mask > 0.004) {
+            const byte = Math.round(THREE.MathUtils.clamp(mask, 0, 1) * 255);
+            ctx.fillStyle = `rgb(${byte},${byte},${byte})`;
+            ctx.fillRect(x, 0, 1, h);
+          }
+        }
+      }
     }
 
     tex.needsUpdate = true;
@@ -1470,6 +1741,8 @@ export class RobotVisualRigManager {
 
   private disposeInstance(inst: RobotInstance): void {
     this.container.remove(inst.root);
+    this.disposeOwnedAtlasSlices(inst);
+    inst.stickerBaseMaps.clear();
     if (inst.isPlaceholderVisual) {
       disposeObjectTree(inst.visualContainer);
     } else {
@@ -1486,6 +1759,7 @@ export class RobotVisualRigManager {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const inst of this.instances.values()) {
       this.disposeInstance(inst);
     }

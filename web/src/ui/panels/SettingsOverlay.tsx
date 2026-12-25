@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import type { AppScreen } from '@/contracts/SessionPersistenceTypes';
 import { useAppStore } from '@/store';
+import type { SettingsOverlayMode } from '@/store/types';
 import { ArenaEscConfirmModal } from '@/ui/settings/ArenaEscConfirmModal';
 import { SystemPreferencesPage } from '@/ui/settings/SystemPreferencesPage';
 
@@ -12,13 +13,14 @@ export interface SettingsOverlayProps {
   onClose?: () => void;
   isHost?: boolean;
   screen?: AppScreen;
+  mode?: SettingsOverlayMode;
   defaultExpanded?: boolean;
   defaultTab?: NativeSettingsTab | 'graphics' | 'audio';
   onOpenPlayerSettings?: () => void;
 }
 
-const POPOVER_SEL =
-  '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
+const SYSTEM_PAGE_POPOVER_SEL =
+  '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover], [data-system-preferences-page] [data-quick-audio-popover]';
 
 export function deriveIsMultiplayerHost(params: {
   currentRoom: RoomDirectoryEntry | null;
@@ -38,16 +40,18 @@ export function deriveIsMultiplayerHost(params: {
 
 /**
  * Clean Settings / ESC Facade:
- * - `screen === 'arena'` -> lean centered `ArenaEscConfirmModal`
- * - non-arena -> standalone `SystemPreferencesPage`
+ * - `'esc-confirm'` (default on ESC in Arena) -> lean centered `ArenaEscConfirmModal`
+ * - `'system-preferences'` (Main Menu `系统设置` or Arena `完整设置`) -> standalone `SystemPreferencesPage`
  */
 export function SettingsOverlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
   isHost: hostOverride,
   screen: screenOverride,
+  mode: modeOverride,
 }: SettingsOverlayProps) {
   const storeOpen = useAppStore((s) => s.openOverlays.settings);
+  const storeMode = useAppStore((s) => s.settingsOverlayMode);
   const identityModalOpen = useAppStore((s) => s.openOverlays.identityModal);
   const storeScreen = useAppStore((s) => s.screen);
   const screen = screenOverride ?? storeScreen;
@@ -60,13 +64,28 @@ export function SettingsOverlay({
   const setScreen = useAppStore((s) => s.setScreen);
 
   const isOpen = controlledOpen ?? storeOpen;
+  const resolvedMode: SettingsOverlayMode =
+    modeOverride ??
+    (screenOverride !== undefined
+      ? screenOverride === 'arena'
+        ? 'esc-confirm'
+        : 'system-preferences'
+      : screen === 'arena'
+        ? storeMode
+        : 'system-preferences');
   const handleClose = () => (controlledClose ? controlledClose() : closeOverlay('settings'));
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || identityModalOpen) return;
-      if (typeof document !== 'undefined' && document.querySelector(POPOVER_SEL)) return;
+      if (
+        resolvedMode === 'system-preferences' &&
+        typeof document !== 'undefined' &&
+        document.querySelector(SYSTEM_PAGE_POPOVER_SEL)
+      ) {
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
@@ -75,11 +94,11 @@ export function SettingsOverlay({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, identityModalOpen, controlledClose, closeOverlay]);
+  }, [isOpen, identityModalOpen, resolvedMode, controlledClose, closeOverlay]);
 
   if (!isOpen) return null;
 
-  if (screen === 'arena') {
+  if (resolvedMode === 'esc-confirm') {
     const resolvedIsHost =
       hostOverride ??
       deriveIsMultiplayerHost({ currentRoom, roomMembers, hostMigration, localPublicPlayerId: identity?.publicPlayerId });
@@ -96,5 +115,9 @@ export function SettingsOverlay({
     );
   }
 
-  return <SystemPreferencesPage onClose={handleClose} />;
+  return (
+    <div className="fixed inset-0 z-50">
+      <SystemPreferencesPage onClose={handleClose} />
+    </div>
+  );
 }

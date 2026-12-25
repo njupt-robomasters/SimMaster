@@ -44,7 +44,7 @@ export interface HudConsoleProps {
 }
 
 /**
- * Collapsible 418px bottom-right arena console anchored above the minimap:
+ * Collapsible 400px bottom-right arena console anchored above the minimap (matching 400px minimap width):
  * - Referee tab: 3×3 tactical command grid and 3-way verdict submenu
  * - Props tab: 5-prop debugger (outpost, base, power rune, tech core, dart station)
  */
@@ -172,7 +172,7 @@ export function HudConsole({
 
   return (
     <div
-      className={`w-[418px] max-w-[95vw] rounded-[4px] bg-[rgba(20,26,35,0.92)] border border-[#3E5066] px-[9px] py-[6px] select-none ${className}`}
+      className={`w-[400px] max-w-[95vw] rounded-[4px] bg-[rgba(20,26,35,0.92)] border border-[#3E5066] px-[9px] py-[6px] select-none ${className}`}
       style={{
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 26px rgba(0, 0, 0, 0.62)',
       }}

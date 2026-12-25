@@ -3,7 +3,9 @@ import {
   addVec3,
   clamp,
   crossVec3,
+  DEG_TO_RAD,
   directionFromYawPitch,
+  distanceSqVec3,
   distanceVec3,
   dotVec3,
   lengthSqVec3,
@@ -23,6 +25,17 @@ import {
 } from './ballisticKinematics';
 import { predictArmorPlateFrame } from './combatTargetBuilders';
 
+/** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
+export const DEFAULT_AUTO_AIM_FOV_DEG = 45.0;
+export const DEFAULT_AUTO_AIM_HALF_FOV_RAD = (DEFAULT_AUTO_AIM_FOV_DEG * DEG_TO_RAD) / 2;
+
+export type AutoAimLineOfSightQuery = (
+  from: Vec3Tuple,
+  to: Vec3Tuple,
+  targetId: number,
+  armorId: number,
+) => boolean;
+
 export interface AutoAimRequest {
   shooterId: number;
   muzzlePosition: Vec3Tuple;
@@ -32,13 +45,16 @@ export interface AutoAimRequest {
   gimbalPivot?: Vec3Tuple;
   barrelLengthM?: number;
   projectileSpeedMps: number;
-  halfFovRad: number;
+  halfFovRad?: number;
+  cameraVerticalFovDeg?: number;
+  viewportAspect?: number;
   minPitchRad?: number;
   maxPitchRad?: number;
   targets: readonly CombatTarget[];
   preferredTargetId?: number | null;
   mode?: 'off' | 'enemy' | 'both';
   settings?: BallisticsSettings;
+  hasClearLineOfSight?: AutoAimLineOfSightQuery;
 }
 
 export interface AutoAimSolution {
@@ -56,16 +72,17 @@ export interface AutoAimSolution {
 
 const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
 const AUTO_AIM_INTERCEPT_ITERS = 8;
-const AUTO_AIM_CONVERGENCE_M = 0.02;
+const AUTO_AIM_CONVERGENCE_M = 0.015;
 const PITCH_SEARCH_MIN_RAD = -0.6;
 const PITCH_SEARCH_MAX_RAD = 1.42;
 
 /**
  * Computes shooter-side ballistic lead Auto-Aim solution compensating:
- * - Gravity (`9.81 m/s²`) and aerodynamic drag
+ * - Gravity (`9.7833 m/s²`) and aerodynamic drag
  * - Target linear velocity (`linearVelocity`)
  * - Target spinning armor plates (`angularVelocity` & `runeMotion`)
  * - Barrel pivot offset (`gimbalPivot` + `barrelLengthM`)
+ * - 150 ms Power Rune blanking lock hold (never jumps onto Base/Outpost while rune group cycles)
  */
 export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution | null {
   const mode = request.mode ?? 'enemy';
@@ -74,6 +91,21 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
     request.projectileSpeedMps <= 0 ||
     !Number.isFinite(request.projectileSpeedMps) ||
     lengthSqVec3(request.cameraForward) < 1e-8
+  ) {
+    return null;
+  }
+
+  // Power Rune 150 ms blanking / second-arm dark window lock hold (matches IdealAutoAimer.cs:93-95):
+  // never drop lock onto enemy Base/Outpost while the locked friendly rune is between lit groups.
+  if (
+    (request.preferredTargetId === 12 || request.preferredTargetId === 112) &&
+    request.targets.some(
+      (t) =>
+        t.targetId === request.preferredTargetId &&
+        t.kind === 'power-rune-blade' &&
+        t.isAlive &&
+        ((t.litMask ?? 0) === 0 || Boolean(t.runeBlanking)),
+    )
   ) {
     return null;
   }
@@ -87,8 +119,26 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
   camRight = normalizeVec3(camRight);
   const camUp = crossVec3(camRight, camFwd);
   const fovOrigin = request.cameraPosition ?? request.gimbalPivot ?? request.muzzlePosition;
-  const halfHTan = Math.tan(request.halfFovRad);
-  const halfVTan = 0.75 * halfHTan;
+  const clampedHalfFovRad = clamp(
+    request.halfFovRad ?? DEFAULT_AUTO_AIM_HALF_FOV_RAD,
+    5 * DEG_TO_RAD,
+    60 * DEG_TO_RAD,
+  );
+  let halfHTan = Math.tan(clampedHalfFovRad);
+  let halfVTan = 0.75 * halfHTan;
+  if (
+    request.cameraVerticalFovDeg !== undefined &&
+    Number.isFinite(request.cameraVerticalFovDeg) &&
+    request.cameraVerticalFovDeg > 0 &&
+    request.viewportAspect !== undefined &&
+    Number.isFinite(request.viewportAspect) &&
+    request.viewportAspect > 0
+  ) {
+    const screenY = Math.tan((request.cameraVerticalFovDeg * DEG_TO_RAD) * 0.5);
+    const screenX = screenY * request.viewportAspect;
+    halfHTan = Math.min(halfHTan, screenX);
+    halfVTan = Math.min(halfVTan, screenY);
+  }
 
   const shooterTeamIsRed = request.shooterId < 100;
   const candidates: AutoAimSolution[] = [];
@@ -154,6 +204,9 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
     }
     if (a.screenCenterAngleRad !== b.screenCenterAngleRad) {
       return a.screenCenterAngleRad - b.screenCenterAngleRad;
+    }
+    if (a.targetId !== b.targetId) {
+      return a.targetId - b.targetId;
     }
     return a.armorId - b.armorId;
   });
@@ -250,6 +303,24 @@ function solvePlateIntercept(
   const minNormalDot = target.kind === 'power-rune-blade' ? -12 : -1e-3;
   if (dotVec3(impactVel, finalFrame.normal) >= minNormalDot) return null;
 
+  if (request.hasClearLineOfSight) {
+    const launchVelocity = scaleVec3(directionFromYawPitch(yaw, pitch), request.projectileSpeedMps);
+    if (
+      !hasClearParabolicPath(
+        muzzle,
+        launchVelocity,
+        flightTime,
+        predictedPos,
+        target.targetId,
+        plate.armorId,
+        settings,
+        request.hasClearLineOfSight,
+      )
+    ) {
+      return null;
+    }
+  }
+
   return {
     yawRad: yaw,
     pitchRad: pitch,
@@ -259,6 +330,43 @@ function solvePlateIntercept(
   };
 }
 
+function hasClearParabolicPath(
+  muzzlePosition: Vec3Tuple,
+  initialVelocity: Vec3Tuple,
+  flightTimeSec: number,
+  hitPosition: Vec3Tuple,
+  targetId: number,
+  armorId: number,
+  settings: BallisticsSettings,
+  query: AutoAimLineOfSightQuery,
+): boolean {
+  if (flightTimeSec <= 0.05 || distanceSqVec3(muzzlePosition, hitPosition) < 1.0) {
+    return query(muzzlePosition, hitPosition, targetId, armorId);
+  }
+  const segmentCount = flightTimeSec >= 0.2 ? 3 : 2;
+  let pos = muzzlePosition;
+  let vel = initialVelocity;
+  let elapsed = 0;
+  let segStart = muzzlePosition;
+
+  for (let seg = 1; seg < segmentCount; seg++) {
+    const sampleTime = (flightTimeSec * seg) / segmentCount;
+    while (elapsed + FIXED_BALLISTIC_STEP_SEC <= sampleTime) {
+      const next = stepBallisticKinematics(pos, vel, FIXED_BALLISTIC_STEP_SEC, settings);
+      pos = next.position;
+      vel = next.velocity;
+      elapsed += FIXED_BALLISTIC_STEP_SEC;
+    }
+    const rem = sampleTime - elapsed;
+    const waypoint =
+      rem > 1e-5 ? stepBallisticKinematics(pos, vel, rem, settings).position : pos;
+    if (!query(segStart, waypoint, 0, 0)) return false;
+    segStart = waypoint;
+  }
+
+  return query(segStart, hitPosition, targetId, armorId);
+}
+
 function trySolveBallisticPitch(
   horizontalDist: number,
   verticalDist: number,
@@ -266,7 +374,7 @@ function trySolveBallisticPitch(
   yawRad: number,
   settings: BallisticsSettings,
 ): { pitchRad: number; flightTimeSec: number; impactPos: Vec3Tuple; impactVel: Vec3Tuple } | null {
-  const samples = 24;
+  const samples = 32;
   let hasPrev = false;
   let prevPitch = PITCH_SEARCH_MIN_RAD;
   let prevErr = 0;
@@ -304,7 +412,7 @@ function trySolveBallisticPitch(
     let lowErr = prevErr;
     let best = res;
 
-    for (let iter = 0; iter < 18; iter++) {
+    for (let iter = 0; iter < 20; iter++) {
       const mid = (low + high) * 0.5;
       const midRes = tryHeightAtRange(mid, horizontalDist, launchSpeed, yawRad, settings);
       if (!midRes) {

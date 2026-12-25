@@ -16,6 +16,12 @@ export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
   if (!penalty) return null;
 
   const isRedCard = penalty.kind === 'red';
+  const isBlueOffender =
+    /^B\d/i.test(penalty.offenderLabel.trim()) || penalty.robotName.trim().startsWith('蓝');
+  const offenderTitleColor = isBlueOffender ? '#26A8FF' : '#FF4236';
+  const offenderTitleShadow = isBlueOffender
+    ? '0 0 20px rgba(38, 168, 255, 0.55)'
+    : '0 0 20px rgba(255, 66, 54, 0.55)';
   const remainingCeil = Math.max(0, Math.ceil(penalty.remainingSeconds));
   const detailText = isRedCard
     ? `${penalty.robotName} 已被红牌罚下，本局无法继续上场`
@@ -29,6 +35,7 @@ export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
           'radial-gradient(ellipse 69% 69% at 50% 50%, #040305 0%, #0D0405 63%, #560C09 93%, #AA2410 100%)',
       }}
       data-penalty-screen={penalty.kind}
+      data-offender-team={isBlueOffender ? 'blue' : 'red'}
       role="alert"
     >
       <div className="flex w-full max-w-[1600px] flex-col items-center px-6">
@@ -36,8 +43,8 @@ export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
         <div
           className="mb-12 text-center text-[32px] font-black tracking-wide sm:text-[42px]"
           style={{
-            color: '#FF4236',
-            textShadow: '0 0 20px rgba(255, 66, 54, 0.55)',
+            color: offenderTitleColor,
+            textShadow: offenderTitleShadow,
           }}
         >
           {isRedCard ? `${penalty.offenderLabel} 红牌罚下` : `${penalty.offenderLabel} 违规`}

@@ -61,6 +61,13 @@ function buildEngineAndHardwareCommands(
 function buildSessionAndArenaCommands(
   deps: RuntimeCommandRegistrarDeps,
 ): Partial<AppCommandBus> {
+  let seatSwitchChain: Promise<void> = Promise.resolve();
+  const runSerializedSeatSwitch = (task: () => Promise<void>): Promise<void> => {
+    const next = seatSwitchChain.then(task, task);
+    seatSwitchChain = next.catch(() => {});
+    return next;
+  };
+
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
     // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default
@@ -175,44 +182,49 @@ function buildSessionAndArenaCommands(
     },
 
     selectSeat: async (robotId, role) => {
-      const s = useAppStore.getState();
-      const isSpec = role === 1 || robotId <= 0;
-      const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
-      s.setSelectedTeam(nextTeam);
-      s.setSelectedRobotId(isSpec ? 0 : robotId);
-      if (s.screen === 'arena') {
-        await deps.startSoloSession({
-          arenaId: s.arenaId,
-          venueId: s.venueId,
-          profileId: s.selectedProfileId,
-          robotId: isSpec ? 0 : robotId,
-          team: nextTeam,
-          controlSource: s.controlSource,
-          silentRestore: true,
-          initialCameraMode: isSpec ? 3 : 1,
-        });
-      }
+      await runSerializedSeatSwitch(async () => {
+        const s = useAppStore.getState();
+        const isSpec = role === 1 || robotId <= 0;
+        const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
+        const nextRobotId = isSpec ? 0 : robotId;
+        s.setSelectedTeam(nextTeam);
+        s.setSelectedRobotId(nextRobotId);
+        if (s.screen === 'arena') {
+          await deps.startSoloSession({
+            arenaId: s.arenaId,
+            venueId: s.venueId,
+            profileId: s.selectedProfileId,
+            robotId: nextRobotId,
+            team: nextTeam,
+            controlSource: s.controlSource,
+            silentRestore: true,
+            initialCameraMode: isSpec ? 3 : 1,
+          });
+        }
+      });
     },
 
     switchPlayerRobot: async (cfg) => {
-      const s = useAppStore.getState();
-      const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
-      const nextRobotId = isSpec ? 0 : cfg.robotId;
-      const nextTeam = isSpec ? 'spectator' : cfg.team;
-      const nextCamMode: CameraMode = isSpec ? 3 : 1;
-      s.setSelectedTeam(nextTeam);
-      s.setSelectedRobotId(nextRobotId);
-      s.setSelectedProfileId(cfg.profileId);
-      s.setControlSource(cfg.controlSource);
-      await deps.startSoloSession({
-        arenaId: s.arenaId,
-        venueId: s.venueId,
-        profileId: cfg.profileId,
-        robotId: nextRobotId,
-        team: nextTeam,
-        controlSource: cfg.controlSource,
-        silentRestore: true,
-        initialCameraMode: nextCamMode,
+      await runSerializedSeatSwitch(async () => {
+        const s = useAppStore.getState();
+        const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
+        const nextRobotId = isSpec ? 0 : cfg.robotId;
+        const nextTeam = isSpec ? 'spectator' : cfg.team;
+        const nextCamMode: CameraMode = isSpec ? 3 : 1;
+        s.setSelectedTeam(nextTeam);
+        s.setSelectedRobotId(nextRobotId);
+        s.setSelectedProfileId(cfg.profileId);
+        s.setControlSource(cfg.controlSource);
+        await deps.startSoloSession({
+          arenaId: s.arenaId,
+          venueId: s.venueId,
+          profileId: cfg.profileId,
+          robotId: nextRobotId,
+          team: nextTeam,
+          controlSource: cfg.controlSource,
+          silentRestore: true,
+          initialCameraMode: nextCamMode,
+        });
       });
     },
   };
@@ -240,13 +252,20 @@ function buildMultiplayerCommands(
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
         st.setVenueId(params.venueId);
-        st.setScreen('room');
-        void deps.switchArenaPreview(params.arenaId, params.venueId);
-        st.pushToast('success', `已创建房间 [${snap.roomCode}] ${snap.roomName}`);
+        await deps.startSoloSession({
+          arenaId: params.arenaId,
+          venueId: params.venueId,
+          profileId: st.selectedProfileId,
+          robotId: 0,
+          team: 'spectator',
+          controlSource: st.controlSource,
+          initialCameraMode: 3,
+        });
+        st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
       } catch (err) {
         useAppStore
           .getState()
-          .pushToast('error', `创建房间失败: ${err instanceof Error ? err.message : String(err)}`);
+          .pushToast('error', `开房失败: ${err instanceof Error ? err.message : String(err)}`);
       }
     },
 

@@ -31,6 +31,7 @@ public sealed class ControlLeaseManager
 {
     private readonly object _gate = new();
     private readonly List<ConnectedClientInfo> _clients = [];
+    private readonly Dictionary<string, string> _clientOwnerTokens = new(StringComparer.Ordinal);
     private string? _activeControllerClientId;
     private long _leaseEpoch;
     private string? _lastTakeoverReason;
@@ -68,6 +69,23 @@ public sealed class ControlLeaseManager
 
     public LeaseChangeResult RegisterClient(string clientId, string? clientKind, string? clientLabel)
     {
+        TryRegisterClient(clientId, clientKind, clientLabel, ownerToken: null, out var result, replaceExistingOwner: true);
+        return result;
+    }
+
+    /// <summary>
+    /// Registers or refreshes a client slot while enforcing per-connection ownership.
+    /// Returns <see langword="false"/> without mutating state when <paramref name="clientId"/>
+    /// is already bound to a different active connection token and <paramref name="replaceExistingOwner"/> is false.
+    /// </summary>
+    public bool TryRegisterClient(
+        string clientId,
+        string? clientKind,
+        string? clientLabel,
+        string? ownerToken,
+        out LeaseChangeResult result,
+        bool replaceExistingOwner = false)
+    {
         if (string.IsNullOrWhiteSpace(clientId))
             throw new ArgumentException("Client ID must not be empty.", nameof(clientId));
 
@@ -81,6 +99,22 @@ public sealed class ControlLeaseManager
         {
             var prevActive = _activeControllerClientId;
             var existingIdx = _clients.FindIndex(c => string.Equals(c.ClientId, id, StringComparison.Ordinal));
+
+            if (existingIdx >= 0
+                && !replaceExistingOwner
+                && !string.IsNullOrWhiteSpace(ownerToken)
+                && _clientOwnerTokens.TryGetValue(id, out var existingToken)
+                && !string.Equals(existingToken, ownerToken, StringComparison.Ordinal))
+            {
+                result = new LeaseChangeResult(
+                    LeaseChanged: false,
+                    LeaseEpoch: _leaseEpoch,
+                    PreviousControllerClientId: prevActive,
+                    ActiveControllerClientId: _activeControllerClientId,
+                    ConnectedClientsCount: _clients.Count);
+                return false;
+            }
+
             var info = new ConnectedClientInfo(id, kind, label, DateTimeOffset.UtcNow);
             if (existingIdx >= 0)
             {
@@ -89,6 +123,11 @@ public sealed class ControlLeaseManager
             else
             {
                 _clients.Add(info);
+            }
+
+            if (!string.IsNullOrWhiteSpace(ownerToken))
+            {
+                _clientOwnerTokens[id] = ownerToken;
             }
 
             var leaseChanged = false;
@@ -104,12 +143,13 @@ public sealed class ControlLeaseManager
                 leaseChanged = true;
             }
 
-            return new LeaseChangeResult(
+            result = new LeaseChangeResult(
                 LeaseChanged: leaseChanged,
                 LeaseEpoch: _leaseEpoch,
                 PreviousControllerClientId: prevActive,
                 ActiveControllerClientId: _activeControllerClientId,
                 ConnectedClientsCount: _clients.Count);
+            return true;
         }
     }
 
@@ -142,7 +182,7 @@ public sealed class ControlLeaseManager
         }
     }
 
-    public LeaseChangeResult UnregisterClient(string clientId)
+    public LeaseChangeResult UnregisterClient(string clientId, string? ownerToken = null)
     {
         if (string.IsNullOrWhiteSpace(clientId))
         {
@@ -154,7 +194,15 @@ public sealed class ControlLeaseManager
         lock (_gate)
         {
             var prev = _activeControllerClientId;
+            if (!string.IsNullOrWhiteSpace(ownerToken)
+                && _clientOwnerTokens.TryGetValue(id, out var currentToken)
+                && !string.Equals(currentToken, ownerToken, StringComparison.Ordinal))
+            {
+                return new LeaseChangeResult(false, _leaseEpoch, prev, _activeControllerClientId, _clients.Count);
+            }
+
             var removed = _clients.RemoveAll(c => string.Equals(c.ClientId, id, StringComparison.Ordinal)) > 0;
+            _clientOwnerTokens.Remove(id);
             if (!removed)
             {
                 return new LeaseChangeResult(false, _leaseEpoch, prev, _activeControllerClientId, _clients.Count);

@@ -48,10 +48,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.solo.teamRed': '红方',
   'web.solo.teamBlue': '蓝方',
   'web.solo.teamSpectator': '观战席',
-  'web.solo.controlSource': '控制源',
-  'web.solo.directControl': '游戏直控',
-  'web.solo.mcuSimulation': '真机固件仿真',
-  'web.solo.mcuHint': '连接本地桌面端后启用真机固件仿真与调试',
 
   // Unified Multiplayer Lobby & Advanced Network Drawer
   'web.lobby.createRoom': '创建房间',
@@ -120,17 +116,10 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.identity.tabProfile': '当前身份',
   'web.identity.displayName': '显示昵称',
   'web.identity.displayNamePlaceholder': '例如：华南虎-步兵03',
-  'web.identity.codeLabel': '选手身份密钥',
   'web.identity.importBtn': '验证并导入身份',
   'web.identity.createdToast': '身份已创建：{0}',
   'web.identity.importedToast': '身份已导入：{0}',
   'web.identity.continueToLobby': '进入联机大厅',
-
-  // Settings & System Core Keys
-  'web.settings.renderBackend': '渲染后端',
-  'web.settings.previewAimbot': '预览自瞄画面（海康视角）',
-  'web.controls.touchEditorBtn': '打开触控布局编辑器',
-  'web.system.exportZip': '导出诊断日志 (.zip)',
 };
 
 export const BUILTIN_FALLBACK_EN: Record<string, string> = {
@@ -180,10 +169,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.solo.teamRed': 'Red',
   'web.solo.teamBlue': 'Blue',
   'web.solo.teamSpectator': 'Spectator',
-  'web.solo.controlSource': 'Control Source',
-  'web.solo.directControl': 'Direct Control',
-  'web.solo.mcuSimulation': 'MCU Firmware Simulation',
-  'web.solo.mcuHint': 'Connect the local desktop app to enable MCU firmware simulation and debugging',
 
   // Unified Multiplayer Lobby & Advanced Network Drawer
   'web.lobby.createRoom': 'Create Room',
@@ -252,17 +237,10 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.identity.tabProfile': 'My Identity',
   'web.identity.displayName': 'Display Name',
   'web.identity.displayNamePlaceholder': 'e.g. Tiger-Infantry03',
-  'web.identity.codeLabel': 'Player Identity Key',
   'web.identity.importBtn': 'Verify & Import',
   'web.identity.createdToast': 'Identity created: {0}',
   'web.identity.importedToast': 'Identity imported: {0}',
   'web.identity.continueToLobby': 'Enter Lobby',
-
-  // Settings & System Core Keys
-  'web.settings.renderBackend': 'Render Backend',
-  'web.settings.previewAimbot': 'Preview Aimbot View (Hikvision)',
-  'web.controls.touchEditorBtn': 'Launch Touch Layout Editor',
-  'web.system.exportZip': 'Export Diagnostic Logs (.zip)',
 };
 
 export const BUILTIN_FALLBACK_DICTIONARIES: Record<SupportedLanguage, Record<string, string>> = {

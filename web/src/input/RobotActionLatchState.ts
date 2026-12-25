@@ -75,7 +75,7 @@ export function createIdleDirectControlInput(
     jumpJustPressed: false,
     crouchOrFold: false,
     wantFold: false,
-    legStance: 'middle',
+    legStance: 'low',
     boostCap: false,
     cameraMode,
     freeFlyUp: 0,
@@ -131,7 +131,7 @@ export function isBoundKeyCode(code: string, kb: NativeKeyBindingsConfig): boole
 export class RobotActionLatchState {
   private robotCapabilities: RobotInputCapabilities;
   private readonly runeHoldDurationMs: number;
-  private legStance: LegStance = 'middle';
+  private legStance: LegStance = 'low';
   private wantFold = false;
   private pendingJumpEdge = false;
 
@@ -172,7 +172,7 @@ export class RobotActionLatchState {
 
   public resetMotionState(): void {
     this.wantFold = false;
-    this.legStance = 'middle';
+    this.legStance = 'low';
     this.pendingJumpEdge = false;
   }
 

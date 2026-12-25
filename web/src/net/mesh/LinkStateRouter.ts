@@ -1,31 +1,49 @@
 import {
-  DEFAULT_LSA_EXPIRE_MS, DEFAULT_NEIGHBOR_TIMEOUT_MS, DEFAULT_ROUTER_WEIGHTS, MAX_FORWARD_TTL, MAX_MESH_NODES,
-  TRANSPORT_KINDS, computeLinkCostMs, computeNodeTag16, computeTransitPenaltyMs, formatPeerPathLabel,
-  isNewerSeq16, unpackLsaBinary,
+  DEFAULT_INITIAL_NODE_CAPACITY, DEFAULT_LSA_EXPIRE_MS, DEFAULT_MESH_NODE_ROLE, DEFAULT_NEIGHBOR_TIMEOUT_MS,
+  DEFAULT_ROUTER_WEIGHTS, MAX_FORWARD_TTL, TRANSPORT_KINDS, canRelayCoreTraffic, computeLinkCostMs,
+  computeNodeTag16, computeTransitPenaltyMs, formatPeerPathLabel, isNewerSeq16, unpackLsaBinary,
   type DeviceRelayClass, type DirectNeighborLink, type ForwardDecision, type ForwardDropReason,
   type ForwardPacketHeader, type LinkLossTier, type LinkStateAdvertisement, type LinkStateRouterOptions,
-  type LinkTransportKind, type LsaIngestResult, type LsaNeighborEntry, type MeshNodeId,
+  type LinkTransportKind, type LsaIngestResult, type LsaNeighborEntry, type MeshNodeId, type MeshNodeRole,
   type RouterCostWeights, type RouterForwardStats, type RoutingTableEntry, type SweepTimeoutResult,
   type TopologyGraphSnapshot, type TopologySnapshotEdge, type TopologySnapshotNode,
 } from './OverlayTopologyModel';
 
 interface LsdbRecord { lsa: LinkStateAdvertisement; receivedAtMs: number; }
+interface RouterScratchBuffers {
+  capacity: number; dist: Float32Array; rtt: Float32Array; hops: Uint8Array; prev: Int32Array; vis: Uint8Array;
+  canRelay: Uint8Array; rawRtt: Float32Array; rawTr: Int8Array; rawLoss: Uint8Array;
+  adjCost: Float32Array; adjRtt: Float32Array; adjTr: Int8Array;
+}
+
 const INF = Number.POSITIVE_INFINITY;
 const TRANSPORT_INDEX: Readonly<Record<LinkTransportKind, number>> = { lan: 0, ipv6: 1, 'ipv4-direct': 2, turn: 3 };
 
+function allocateScratchBuffers(capacity: number): RouterScratchBuffers {
+  const cap = Math.max(4, capacity);
+  const nn = cap * cap;
+  return {
+    capacity: cap, dist: new Float32Array(cap), rtt: new Float32Array(cap), hops: new Uint8Array(cap),
+    prev: new Int32Array(cap), vis: new Uint8Array(cap), canRelay: new Uint8Array(cap),
+    rawRtt: new Float32Array(nn), rawTr: new Int8Array(nn), rawLoss: new Uint8Array(nn),
+    adjCost: new Float32Array(nn), adjRtt: new Float32Array(nn), adjTr: new Int8Array(nn),
+  };
+}
+
 /**
- * Per-node lightweight OSPF-like Link-State Router for <= 16-node overlay meshes.
- * Runs deterministic O(V^2) Dijkstra over preallocated typed arrays (< 0.01 ms at V=16).
+ * Per-node lightweight OSPF-like Link-State Router for the Trusted Core Mesh.
+ * Dynamically scales typed-array Dijkstra buffers with no fixed 16/32 node cap, and strictly
+ * excludes regular `spectator` nodes from acting as intermediate multi-hop Core Mesh relays.
  */
 export class LinkStateRouter {
   public readonly selfId: MeshNodeId;
   public readonly selfTag: number;
   private readonly cfg: {
-    maxNodes: number; maxTtl: number; neighborTimeoutMs: number; lsaExpireMs: number;
+    maxNodes: number | null; maxTtl: number; neighborTimeoutMs: number; lsaExpireMs: number;
     requireBidirectional: boolean; dedupCacheSize: number; weights: RouterCostWeights;
   };
   private readonly state: {
-    deviceClass: DeviceRelayClass; isDualStack: boolean; isBackgroundTab: boolean;
+    role: MeshNodeRole; deviceClass: DeviceRelayClass; isDualStack: boolean; isBackgroundTab: boolean;
     activeRelayFlows: number; localSeq: number; revision: number; lastComputedAtMs: number;
   };
   private readonly directNeighbors = new Map<MeshNodeId, DirectNeighborLink>();
@@ -35,18 +53,21 @@ export class LinkStateRouter {
   private readonly nodeToTag = new Map<MeshNodeId, number>();
   private readonly displayNames = new Map<MeshNodeId, string>();
   private readonly seenPackets = new Map<string, number>();
-  private readonly buf: {
-    dist: Float32Array; rtt: Float32Array; hops: Uint8Array; prev: Int8Array; vis: Uint8Array;
-    rawRtt: Float32Array; rawTr: Int8Array; rawLoss: Uint8Array;
-    adjCost: Float32Array; adjRtt: Float32Array; adjTr: Int8Array;
-  };
+  private buf: RouterScratchBuffers;
   private readonly stats: RouterForwardStats = {
-    delivered: 0, forwarded: 0, droppedTtlExpired: 0, droppedDuplicate: 0, droppedNoRoute: 0, droppedSplitHorizon: 0,
+    delivered: 0, forwarded: 0, droppedTtlExpired: 0, droppedDuplicate: 0,
+    droppedNoRoute: 0, droppedSplitHorizon: 0, droppedRoleForbidden: 0,
   };
 
   constructor(selfId: MeshNodeId, options: LinkStateRouterOptions = {}) {
     this.selfId = selfId;
-    const maxNodes = Math.min(MAX_MESH_NODES, Math.max(2, options.maxNodes ?? MAX_MESH_NODES));
+    const maxNodes = options.maxNodes !== undefined && Number.isFinite(options.maxNodes)
+      ? Math.max(2, Math.floor(options.maxNodes))
+      : null;
+    const initialCap = Math.max(
+      4,
+      Math.floor(options.initialCapacity ?? (maxNodes !== null ? Math.min(maxNodes, 64) : DEFAULT_INITIAL_NODE_CAPACITY))
+    );
     this.cfg = {
       maxNodes,
       maxTtl: Math.min(MAX_FORWARD_TTL, Math.max(1, options.maxTtl ?? MAX_FORWARD_TTL)),
@@ -60,20 +81,15 @@ export class LinkStateRouter {
       },
     };
     this.state = {
-      deviceClass: options.deviceClass ?? 'browser-pc', isDualStack: options.isDualStack ?? false,
-      isBackgroundTab: options.isBackgroundTab ?? false, activeRelayFlows: 0,
-      localSeq: 0, revision: 0, lastComputedAtMs: options.nowMs ?? 0,
+      role: options.role ?? DEFAULT_MESH_NODE_ROLE,
+      deviceClass: options.deviceClass ?? 'browser-pc',
+      isDualStack: options.isDualStack ?? false,
+      isBackgroundTab: options.isBackgroundTab ?? false,
+      activeRelayFlows: 0, localSeq: 0, revision: 0, lastComputedAtMs: options.nowMs ?? 0,
     };
     if (options.displayNames) for (const [id, name] of Object.entries(options.displayNames)) this.displayNames.set(id, name);
     this.selfTag = this.registerNodeTag(selfId);
-
-    const nn = maxNodes * maxNodes;
-    this.buf = {
-      dist: new Float32Array(maxNodes), rtt: new Float32Array(maxNodes), hops: new Uint8Array(maxNodes),
-      prev: new Int8Array(maxNodes), vis: new Uint8Array(maxNodes), rawRtt: new Float32Array(nn),
-      rawTr: new Int8Array(nn), rawLoss: new Uint8Array(nn),
-      adjCost: new Float32Array(nn), adjRtt: new Float32Array(nn), adjTr: new Int8Array(nn),
-    };
+    this.buf = allocateScratchBuffers(initialCap);
     this.commitLocalChange(this.state.lastComputedAtMs, false);
   }
 
@@ -87,6 +103,8 @@ export class LinkStateRouter {
   }
 
   public setDisplayName(nodeId: MeshNodeId, label: string): void { this.displayNames.set(nodeId, label); }
+  public getLocalRole(): MeshNodeRole { return this.state.role; }
+  public getBufferCapacity(): number { return this.buf.capacity; }
   public getTagDirectory(): ReadonlyMap<number, MeshNodeId> { return this.tagToNode; }
   public getDirectNeighbors(): ReadonlyMap<MeshNodeId, DirectNeighborLink> { return this.directNeighbors; }
   public getLocalLsa(): LinkStateAdvertisement { return this.lsdb.get(this.selfId)!.lsa; }
@@ -94,10 +112,30 @@ export class LinkStateRouter {
   public getRoutingTable(): ReadonlyMap<MeshNodeId, RoutingTableEntry> { return this.routes; }
   public getForwardStats(): Readonly<RouterForwardStats> { return this.stats; }
   public createPeriodicLsa(nowMs: number): LinkStateAdvertisement { return this.publishLocalLsa(nowMs, false); }
+
+  public getTrustedCoreNodeIds(): MeshNodeId[] {
+    const out: MeshNodeId[] = [];
+    for (const [id, rec] of this.lsdb) if (canRelayCoreTraffic(rec.lsa.role)) out.push(id);
+    return out.sort();
+  }
+
+  public getSpectatorNodeIds(): MeshNodeId[] {
+    const out: MeshNodeId[] = [];
+    for (const [id, rec] of this.lsdb) if (!canRelayCoreTraffic(rec.lsa.role)) out.push(id);
+    return out.sort();
+  }
+
+  public setLocalRole(role: MeshNodeRole, nowMs: number): LinkStateAdvertisement {
+    const changed = this.state.role !== role;
+    this.state.role = role;
+    return this.commitLocalChange(nowMs, changed);
+  }
+
   public setLocalRelayLoad(activeRelayFlows: number, nowMs: number): LinkStateAdvertisement {
     this.state.activeRelayFlows = Math.max(0, Math.round(activeRelayFlows));
     return this.commitLocalChange(nowMs, false);
   }
+
   public onNeighborTimeout(neighborId: MeshNodeId, nowMs: number): LinkStateAdvertisement | null {
     return this.directNeighbors.delete(neighborId) ? this.commitLocalChange(nowMs, true) : null;
   }
@@ -124,12 +162,15 @@ export class LinkStateRouter {
   }
 
   public setLocalDeviceState(
-    patch: { deviceClass?: DeviceRelayClass; isDualStack?: boolean; isBackgroundTab?: boolean }, nowMs: number
+    patch: { role?: MeshNodeRole; deviceClass?: DeviceRelayClass; isDualStack?: boolean; isBackgroundTab?: boolean },
+    nowMs: number
   ): LinkStateAdvertisement {
+    let urgent = false;
+    if (patch.role !== undefined && patch.role !== this.state.role) { this.state.role = patch.role; urgent = true; }
     if (patch.deviceClass !== undefined) this.state.deviceClass = patch.deviceClass;
     if (patch.isDualStack !== undefined) this.state.isDualStack = patch.isDualStack;
     if (patch.isBackgroundTab !== undefined) this.state.isBackgroundTab = patch.isBackgroundTab;
-    return this.commitLocalChange(nowMs, false);
+    return this.commitLocalChange(nowMs, urgent);
   }
 
   /** Sweeps timed-out direct neighbors (< neighborTimeoutMs) and expired remote LSAs. */
@@ -147,12 +188,13 @@ export class LinkStateRouter {
   public ingestLsa(lsa: LinkStateAdvertisement, nowMs: number): LsaIngestResult {
     if (lsa.originId === this.selfId) return this.rejectLsa('self');
     const existing = this.lsdb.get(lsa.originId);
-    if (!existing && this.lsdb.size >= this.cfg.maxNodes) return this.rejectLsa('capacity-full');
+    if (!existing && this.cfg.maxNodes !== null && this.lsdb.size >= this.cfg.maxNodes) return this.rejectLsa('capacity-full');
     if (existing && !isNewerSeq16(lsa.seq, existing.lsa.seq)) return this.rejectLsa('stale-or-duplicate');
 
     this.registerNodeTag(lsa.originId, lsa.originTag);
     for (const n of lsa.neighbors) this.registerNodeTag(n.neighborId, n.neighborTag);
-    this.lsdb.set(lsa.originId, { lsa, receivedAtMs: nowMs });
+    const normalized: LinkStateAdvertisement = lsa.role ? lsa : { ...lsa, role: DEFAULT_MESH_NODE_ROLE };
+    this.lsdb.set(lsa.originId, { lsa: normalized, receivedAtMs: nowMs });
     const beforeSig = this.routeSignature();
     this.recomputeRoutes(nowMs);
     return { accepted: true, reason: 'accepted', shouldFlood: true, routeTableChanged: beforeSig !== this.routeSignature() };
@@ -163,7 +205,7 @@ export class LinkStateRouter {
     return lsa ? this.ingestLsa(lsa, nowMs) : this.rejectLsa('invalid-binary');
   }
 
-  /** Raw pass-through forwarding decision (zero HOL retransmission, strict TTL <= 4, dedup & Split-Horizon). */
+  /** Raw pass-through forwarding decision (zero HOL retransmission, strict TTL <= 4, dedup, Split-Horizon & role isolation). */
   public decideForward(header: ForwardPacketHeader, ingressNeighborId?: MeshNodeId, nowMs = 0): ForwardDecision {
     if (!Number.isInteger(header.ttl) || header.ttl > this.cfg.maxTtl) return this.dropPacket('invalid-ttl');
     if (header.ttl <= 0) return this.dropPacket('ttl-expired');
@@ -177,11 +219,17 @@ export class LinkStateRouter {
       this.stats.delivered++;
       return { action: 'deliver', header };
     }
+    if (!isOriginating && !canRelayCoreTraffic(this.state.role)) return this.dropPacket('spectator-relay-forbidden');
+
     const nextTtl = isOriginating ? header.ttl : header.ttl - 1;
     if (nextTtl <= 0 || hopsSoFar >= this.cfg.maxTtl) return this.dropPacket('ttl-expired');
     if (this.seenPackets.has(pktKey)) return this.dropPacket('duplicate');
     const route = this.routes.get(header.targetId);
     if (!route) return this.dropPacket('no-route');
+    if (route.nextHopId !== header.targetId) {
+      const nextHopLsa = this.lsdb.get(route.nextHopId)?.lsa;
+      if (nextHopLsa && !canRelayCoreTraffic(nextHopLsa.role)) return this.dropPacket('spectator-relay-forbidden');
+    }
     if (ingressNeighborId && route.nextHopId === ingressNeighborId) return this.dropPacket('split-horizon-loop');
 
     this.rememberPacket(pktKey, nowMs);
@@ -192,10 +240,12 @@ export class LinkStateRouter {
     };
   }
 
-  /** Deterministic O(V^2) Dijkstra over preallocated typed arrays (< 0.01 ms at V=16). */
+  /** Deterministic O(V^2) Dijkstra over dynamically grown typed arrays, strictly excluding `spectator` transit hops. */
   public recomputeRoutes(nowMs = this.state.lastComputedAtMs): void {
     const nodeIds = Array.from(this.lsdb.keys()).sort();
-    const n = Math.min(nodeIds.length, this.cfg.maxNodes);
+    const n = this.cfg.maxNodes !== null ? Math.min(nodeIds.length, this.cfg.maxNodes) : nodeIds.length;
+    this.ensureCapacity(n);
+
     const idToIdx = new Map<MeshNodeId, number>();
     const lsaList: LinkStateAdvertisement[] = new Array(n);
     for (let i = 0; i < n; i++) { idToIdx.set(nodeIds[i], i); lsaList[i] = this.lsdb.get(nodeIds[i])!.lsa; }
@@ -209,21 +259,29 @@ export class LinkStateRouter {
     const b = this.buf, nn = n * n;
     b.rawRtt.fill(-1, 0, nn); b.rawTr.fill(-1, 0, nn); b.rawLoss.fill(0, 0, nn);
     b.adjCost.fill(INF, 0, nn); b.adjRtt.fill(INF, 0, nn); b.adjTr.fill(-1, 0, nn);
+
     for (let u = 0; u < n; u++) {
+      b.canRelay[u] = u === srcIdx || canRelayCoreTraffic(lsaList[u].role) ? 1 : 0;
+      const rowOff = u * n;
       for (const e of lsaList[u].neighbors) {
         const v = idToIdx.get(e.neighborId);
         if (v === undefined || v === u) continue;
-        const slot = u * n + v;
+        const slot = rowOff + v;
         if (b.rawRtt[slot] < 0 || e.rttMs < b.rawRtt[slot]) {
           b.rawRtt[slot] = e.rttMs; b.rawTr[slot] = TRANSPORT_INDEX[e.transport]; b.rawLoss[slot] = e.lossTier;
         }
       }
     }
     for (let u = 0; u < n; u++) {
-      for (let v = 0; v < n; v++) {
-        const uv = u * n + v;
-        if (b.rawRtt[uv] < 0) continue;
-        let rtt = b.rawRtt[uv], tr = b.rawTr[uv], loss = b.rawLoss[uv];
+      const rowOff = u * n;
+      for (const e of lsaList[u].neighbors) {
+        const v = idToIdx.get(e.neighborId);
+        if (v === undefined || v === u) continue;
+        const uv = rowOff + v;
+        if (b.adjCost[uv] !== INF) continue;
+        let rtt = b.rawRtt[uv];
+        if (rtt < 0) continue;
+        let tr = b.rawTr[uv], loss = b.rawLoss[uv];
         if (this.cfg.requireBidirectional) {
           const vu = v * n + u;
           if (b.rawRtt[vu] < 0) continue;
@@ -243,23 +301,25 @@ export class LinkStateRouter {
       for (let i = 0; i < n; i++) if (!b.vis[i] && b.dist[i] < best) { best = b.dist[i]; u = i; }
       if (u < 0) break;
       b.vis[u] = 1;
-      if (b.hops[u] >= this.cfg.maxTtl) continue;
+      if (b.hops[u] >= this.cfg.maxTtl || !b.canRelay[u]) continue;
       const tax = u === srcIdx ? 0 : computeTransitPenaltyMs(lsaList[u], this.cfg.weights);
+      const rowOff = u * n;
       for (let v = 0; v < n; v++) {
-        const slot = u * n + v;
-        if (b.vis[v] || !Number.isFinite(b.adjCost[slot])) continue;
-        const candDist = b.dist[u] + tax + b.adjCost[slot], candHops = b.hops[u] + 1;
+        if (b.vis[v]) continue;
+        const edgeCost = b.adjCost[rowOff + v];
+        if (edgeCost === INF) continue;
+        const candDist = b.dist[u] + tax + edgeCost, candHops = b.hops[u] + 1;
         const better =
           candDist < b.dist[v] - 1e-6 ||
           (Math.abs(candDist - b.dist[v]) <= 1e-6 &&
             (candHops < b.hops[v] || (candHops === b.hops[v] && b.prev[v] >= 0 && nodeIds[u] < nodeIds[b.prev[v]])));
-        if (better) { b.dist[v] = candDist; b.rtt[v] = b.rtt[u] + b.adjRtt[slot]; b.hops[v] = candHops; b.prev[v] = u; }
+        if (better) { b.dist[v] = candDist; b.rtt[v] = b.rtt[u] + b.adjRtt[rowOff + v]; b.hops[v] = candHops; b.prev[v] = u; }
       }
     }
 
     const nameOf = (id: MeshNodeId): string => this.displayNames.get(id) ?? id;
     for (let v = 0; v < n; v++) {
-      if (v === srcIdx || !Number.isFinite(b.dist[v])) continue;
+      if (v === srcIdx || b.dist[v] === INF) continue;
       const revPath: number[] = [];
       let cur = v, usesTurn = false;
       while (cur !== -1) {
@@ -286,8 +346,10 @@ export class LinkStateRouter {
     const peerLabels: Record<MeshNodeId, string> = {};
     for (const nodeId of Array.from(this.lsdb.keys()).sort()) {
       const { lsa, receivedAtMs } = this.lsdb.get(nodeId)!;
+      const role = lsa.role ?? DEFAULT_MESH_NODE_ROLE;
       nodes.push({
         nodeId, nodeTag: lsa.originTag, displayName: this.displayNames.get(nodeId) ?? nodeId,
+        role, canRelayCoreTraffic: canRelayCoreTraffic(role),
         deviceClass: lsa.deviceClass, activeRelayFlows: lsa.activeRelayFlows, isDualStack: lsa.isDualStack,
         isBackgroundTab: lsa.isBackgroundTab, lsaSeq: lsa.seq, lastSeenMs: receivedAtMs, isSelf: nodeId === this.selfId,
       });
@@ -308,36 +370,50 @@ export class LinkStateRouter {
     return { selfId: this.selfId, revision: this.state.revision, computedAtMs: this.state.lastComputedAtMs, nodes, edges, routes: new Map(this.routes), peerLabels, unreachableIds };
   }
 
+  private ensureCapacity(requiredNodes: number): void {
+    if (requiredNodes <= this.buf.capacity) return;
+    let nextCap = Math.max(DEFAULT_INITIAL_NODE_CAPACITY, this.buf.capacity);
+    while (nextCap < requiredNodes) nextCap *= 2;
+    this.buf = allocateScratchBuffers(nextCap);
+  }
+
   private commitLocalChange(nowMs: number, urgent: boolean): LinkStateAdvertisement {
     const lsa = this.publishLocalLsa(nowMs, urgent); this.recomputeRoutes(nowMs); return lsa;
   }
+
   private rejectLsa(reason: LsaIngestResult['reason']): LsaIngestResult {
     return { accepted: false, reason, shouldFlood: false, routeTableChanged: false };
   }
+
   private dropPacket(reason: ForwardDropReason): ForwardDecision {
     if (reason === 'ttl-expired' || reason === 'invalid-ttl') this.stats.droppedTtlExpired++;
     else if (reason === 'duplicate') this.stats.droppedDuplicate++;
     else if (reason === 'no-route') this.stats.droppedNoRoute++;
+    else if (reason === 'spectator-relay-forbidden') this.stats.droppedRoleForbidden++;
     else this.stats.droppedSplitHorizon++;
     return { action: 'drop', reason };
   }
+
   private publishLocalLsa(nowMs: number, urgent: boolean): LinkStateAdvertisement {
     this.state.localSeq = ((this.state.localSeq + 1) & 0xffff) || 1;
     const neighbors: LsaNeighborEntry[] = Array.from(this.directNeighbors.values())
       .sort((a, b) => a.neighborId.localeCompare(b.neighborId))
       .map((l) => ({ neighborId: l.neighborId, neighborTag: this.registerNodeTag(l.neighborId), rttMs: l.rttMs, transport: l.transport, lossTier: l.lossTier }));
     const lsa: LinkStateAdvertisement = {
-      originId: this.selfId, originTag: this.selfTag, seq: this.state.localSeq, deviceClass: this.state.deviceClass,
-      activeRelayFlows: this.state.activeRelayFlows, isDualStack: this.state.isDualStack,
-      isBackgroundTab: this.state.isBackgroundTab, urgent, lsaTtl: 6, timestampMs: nowMs, neighbors,
+      originId: this.selfId, originTag: this.selfTag, seq: this.state.localSeq, role: this.state.role,
+      deviceClass: this.state.deviceClass, activeRelayFlows: this.state.activeRelayFlows,
+      isDualStack: this.state.isDualStack, isBackgroundTab: this.state.isBackgroundTab,
+      urgent, lsaTtl: 6, timestampMs: nowMs, neighbors,
     };
     this.lsdb.set(this.selfId, { lsa, receivedAtMs: nowMs });
     return lsa;
   }
+
   private rememberPacket(key: string, nowMs: number): void {
     this.seenPackets.set(key, nowMs);
     if (this.seenPackets.size > this.cfg.dedupCacheSize) this.seenPackets.delete(this.seenPackets.keys().next().value!);
   }
+
   private routeSignature(): string {
     let sig = '';
     for (const [target, r] of this.routes) sig += `${target}:${r.nextHopId}:${r.hops}|`;

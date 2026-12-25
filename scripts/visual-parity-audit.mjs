@@ -3,7 +3,7 @@
  * Isolated Visual Parity Audit Harness for SimMaster-Web vs Native SimMaster.exe.
  *
  * Features:
- * - Ephemeral static HTTP server bound strictly to `127.0.0.1:0` (NEVER touches persistent preview server 18080).
+ * - Ephemeral static HTTP server bound strictly to `127.0.0.1:0` (NEVER touches persistent preview server 8080).
  * - Launches real installed Chrome/Edge at exact `1280x720` viewport (matching `tmp/native-ref/`) via raw CDP.
  * - Modes:
  *   - `--mode stage1`: Fast Stage 1 check — `lab_flat`, `rmuc2027_7v7` Broadcast/TPV/FPV, Aimbot Low-Exp preview,

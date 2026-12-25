@@ -359,7 +359,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
           {/* Bottom-Left Diagnostics Stamp (Version · Build Time · Browser) */}
           <div
-            className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-0.5 sm-mono text-[11px] leading-tight text-[#7D95B2]"
+            className="flex flex-nowrap items-center gap-x-2.5 pl-0.5 sm-mono text-[12px] leading-tight text-[#7D95B2] whitespace-nowrap"
             data-app-version
           >
             <span>

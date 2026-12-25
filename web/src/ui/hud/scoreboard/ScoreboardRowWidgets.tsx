@@ -182,8 +182,8 @@ export function OutpostCluster({
   );
 
   const bar = (
-    <div className={`${isRed ? 'ml-[2px] mr-[6px]' : 'ml-[6px] mr-[2px]'} flex w-[106px] flex-col gap-[2px]`}>
-      <div className={`${isRed ? 'mr-[5px] justify-end' : 'ml-[5px] justify-start'} flex items-center gap-1`}>
+    <div className={`${isRed ? 'ml-[1px] mr-[5px]' : 'ml-[5px] mr-[1px]'} flex w-[126px] flex-col gap-[2px]`}>
+      <div className={`${isRed ? 'mr-[6px] justify-end' : 'ml-[6px] justify-start'} flex items-center gap-1`}>
         {isRed && <span className="text-[12.5px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
         <span
           className="rounded-[2px] px-1.5 py-[1px] font-mono text-[11px] font-black leading-none"
@@ -207,10 +207,17 @@ export function OutpostCluster({
           barColor={barColor}
           trackColor="rgba(26, 31, 40, 0.60)"
           fillFromRight={isRed}
-          slantOffset={isRed ? -7 : 7}
-          height={21}
+          slantOffset={isRed ? -8 : 8}
+          height={24}
+          widthPx={126}
         >
-          <span className="w-full text-center font-mono text-[14px] font-bold text-white drop-shadow">
+          <span
+            className="w-full text-center text-[14.5px] font-bold text-white drop-shadow"
+            style={{
+              fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
             {hp}
           </span>
         </SlantedGlossBar>
@@ -219,7 +226,7 @@ export function OutpostCluster({
   );
 
   return (
-    <div className="mt-1 flex items-center">
+    <div className="mt-[46px] flex items-center">
       {isRed ? (
         <>
           {ring}
@@ -249,42 +256,47 @@ export function BaseMetricBar({
   onEdit: (rect: DOMRect) => void;
 }) {
   const isRed = team === 'red';
+  const ratio = metric.max > 0 ? metric.value / metric.max : 0;
+  const isLowHp = !showInvincible && ratio > 0 && ratio < 0.2;
+
   return (
     <div
-      className={`pointer-events-auto relative ${isRed ? 'mr-[4px]' : 'ml-[4px]'} mt-[18px] w-[236px] ${canEdit ? 'cursor-pointer' : ''}`}
+      className={`pointer-events-auto relative ${isRed ? 'mr-[4px]' : 'ml-[4px]'} mt-[40px] w-[340px] ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={(e) => {
         if (!canEdit) return;
         e.preventDefault();
         onEdit(e.currentTarget.getBoundingClientRect());
       }}
       title={canEdit ? (isRed ? '右键编辑红方数值' : '右键编辑蓝方数值') : undefined}
+      data-base-metric-bar={team}
+      data-base-invincible={showInvincible ? 'true' : undefined}
+      data-base-low-hp={isLowHp ? 'true' : undefined}
     >
       <SlantedGlossBar
-        ratio={metric.value / metric.max}
+        ratio={ratio}
         barColor={isRed ? '#E23A42' : '#18A6E8'}
         trackColor="rgba(25, 30, 38, 0.71)"
         fillFromRight={isRed}
-        slantOffset={isRed ? -11 : 11}
-        height={30}
+        slantOffset={isRed ? -13 : 13}
+        height={38}
+        widthPx={340}
+        invincible={showInvincible}
+        lowHpPulse={isLowHp}
       >
         <span
           className={
             isRed
-              ? 'pl-[18px] font-mono text-[17px] font-black text-white drop-shadow'
-              : 'w-full pr-[18px] text-right font-mono text-[17px] font-black text-white drop-shadow'
+              ? 'pl-[22px] text-[20px] font-black text-white drop-shadow'
+              : 'w-full pr-[22px] text-right text-[20px] font-black text-white drop-shadow'
           }
+          style={{
+            fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
+            fontVariantNumeric: 'tabular-nums',
+          }}
         >
           {metric.text}
         </span>
       </SlantedGlossBar>
-      {showInvincible && (
-        <span
-          className={`pointer-events-none absolute -top-[9px] ${isRed ? 'right-[6px]' : 'left-[6px]'} rounded-[2px] px-1.5 py-[1px] text-[9.5px] font-bold text-white`}
-          style={{ background: isRed ? 'rgba(232, 179, 75, 0.85)' : 'rgba(121, 217, 239, 0.85)' }}
-        >
-          无敌
-        </span>
-      )}
     </div>
   );
 }
@@ -300,9 +312,9 @@ export function TeamEmblem({
 }) {
   const isRed = team === 'red';
   return (
-    <div className="mt-[8px] flex h-[50px] w-[54px] shrink-0 items-center justify-center">
+    <div className="mt-[16px] flex h-[58px] w-[62px] shrink-0 items-center justify-center">
       <div
-        className={`flex h-[50px] w-[50px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
+        className={`flex h-[58px] w-[58px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
         style={{
           background: isRed
             ? 'radial-gradient(circle at 38% 35%, #F44952 0%, #C9222C 72%, #7E131B 100%)'
@@ -314,10 +326,10 @@ export function TeamEmblem({
             src="./assets/images/brand/emblem.png"
             alt={isRed ? 'Red Emblem' : 'Blue Emblem'}
             onError={onImgError}
-            className="h-[28px] w-[28px] object-contain"
+            className="h-[32px] w-[32px] object-contain"
           />
         ) : (
-          <span className="font-mono text-[23px] font-black text-white">R</span>
+          <span className="font-mono text-[26px] font-black text-white">R</span>
         )}
       </div>
     </div>
@@ -329,6 +341,7 @@ export function RosterStrip({
   snapshot,
   membersByRobotId,
   mirrorRight,
+  localRobotId = null,
   attachedRobotId,
   isSpectator = false,
   canSeeTeamInfo,
@@ -343,6 +356,7 @@ export function RosterStrip({
   snapshot: MatchSnapshot;
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   mirrorRight: boolean;
+  localRobotId?: number | null;
   attachedRobotId: number | null;
   isSpectator?: boolean;
   canSeeTeamInfo: boolean;
@@ -359,6 +373,7 @@ export function RosterStrip({
     >
       {roster.map((meta) => {
         const isAttachedSlot = attachedRobotId === meta.robotId;
+        const isLocalSlot = !isSpectator && (localRobotId ?? attachedRobotId) === meta.robotId;
         return (
           <OfficialRobotRosterCardItem
             key={meta.robotId}
@@ -367,7 +382,7 @@ export function RosterStrip({
             member={membersByRobotId?.get(meta.robotId)}
             mirrorRight={mirrorRight}
             isSelected={isSpectator && isAttachedSlot}
-            isLocalPlayer={!isSpectator && isAttachedSlot}
+            isLocalPlayer={isLocalSlot}
             canSeeTeamInfo={canSeeTeamInfo}
             matchStage={snapshot.stage}
             hasRosterMembership={hasRosterMembership}

@@ -67,7 +67,30 @@ export interface MatchRobotSnapshot {
   kills: number;
   rfidMask1: number;
   rfidMask2: number;
-  buffs: Array<{ kind: number; value: number; remainingSeconds: number; totalSeconds: number }>;
+  /** Enemy fortress capture progress in seconds (0..10s, 7V7). */
+  captureSeconds?: number;
+  /** Enemy fortress capture retention countdown after leaving (0..3s, 7V7). */
+  captureHoldSeconds?: number;
+  /** Remaining seconds until out-of-combat (0..6s; > 0 means currently in combat). */
+  outOfCombatSeconds?: number;
+  /** Remaining countdown seconds for an in-flight 6s remote ammo delivery (0 when none). */
+  pendingAmmoDelaySeconds?: number;
+  /** Pending remote ammo amount awaiting delivery. */
+  pendingAmmoAmount?: number;
+  /** Remaining countdown seconds for an in-flight 6s remote health delivery (0 when none). */
+  pendingHealDelaySeconds?: number;
+  /** Pending remote heal HP amount awaiting delivery. */
+  pendingHealAmount?: number;
+  /** Remaining seconds for the active remote delivery (max of ammo / heal delivery countdowns). */
+  deliverySeconds?: number;
+  buffs: Array<{
+    kind: number;
+    value: number;
+    remainingSeconds: number;
+    totalSeconds: number;
+    sourceCode?: number;
+    isSustainedActive?: boolean;
+  }>;
 }
 
 export interface MatchTerritorySnapshot {
@@ -78,6 +101,18 @@ export interface MatchTerritorySnapshot {
   captureProgressSeconds: number;
   fullControlProgressSeconds: number;
   highGroundHolder: 'none' | 'red' | 'blue';
+  redActive?: boolean;
+  blueActive?: boolean;
+}
+
+export interface MatchControlZoneSnapshot {
+  /** 0 = RedHighGround, 1 = BlueHighGround, 2 = ControlZone (center) */
+  id: number;
+  owner: 'none' | 'red' | 'blue' | null;
+  redActive: boolean;
+  blueActive: boolean;
+  redCaptureProgressSeconds: number;
+  blueCaptureProgressSeconds: number;
 }
 
 export interface MatchRuneSnapshot {
@@ -133,6 +168,20 @@ export interface MatchSnapshot {
   totalRounds: number;
   robots: MatchRobotSnapshot[];
   territories: MatchTerritorySnapshot[];
+  /** RMUL 3V3 capture zones (id 0 = RedHighGround, 1 = BlueHighGround, 2 = ControlZone). */
+  controlZones?: MatchControlZoneSnapshot[];
+  /** Outpost rebuild counts projected from authoritative referee state. */
+  redOutpostRebuilds?: number;
+  blueOutpostRebuilds?: number;
+  /** Recent official referee events (deduplicatable by monotonic `seq`). */
+  recentEvents?: Array<{
+    seq: number;
+    timestampSec: number;
+    code?: string;
+    message: string;
+    tone?: 'info' | 'success' | 'warning' | 'error';
+    targetTeam?: 0 | 1 | 2;
+  }>;
   rune: MatchRuneSnapshot;
   customUiGraphics: SightGraphicPrimitive[];
   muzzleSpeedMps: number;

@@ -123,7 +123,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         };
 
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
-        _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn);
+        _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease);
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _renodeDir, _logger, _renodeLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger);
@@ -198,9 +198,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public IReadOnlyList<McuBoardTelemetryDto> GetMcuBoardsSnapshot() => _mcu.GetBoardsSnapshot();
     public SensorsBridgeStatusDto GetSensorsStatus() => _sensors.GetStatus();
 
-    public async Task OnClientDisconnectedAsync(string clientId, CancellationToken ct = default)
+    public Task OnClientDisconnectedAsync(string clientId, CancellationToken ct = default) =>
+        OnClientDisconnectedAsync(clientId, ownerToken: null, ct);
+
+    public async Task OnClientDisconnectedAsync(string clientId, string? ownerToken, CancellationToken ct = default)
     {
-        var change = _lease.UnregisterClient(clientId);
+        var change = _lease.UnregisterClient(clientId, ownerToken);
         LogInfo("WS", $"Client disconnected: {clientId} (remaining={change.ConnectedClientsCount}, active={change.ActiveControllerClientId ?? "none"}, epoch={change.LeaseEpoch})");
         if (change.LeaseChanged && _messenger is not null)
         {
@@ -211,15 +214,34 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
     }
 
-    public Task HandleBinaryFrameAsync(string clientId, ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
-        _sensors.HandleBinaryFrameAsync(clientId, payload, _messenger, ct);
+    public async Task HandleBinaryFrameAsync(string clientId, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
+    {
+        if (!_lease.IsActiveController(clientId))
+        {
+            var lease = _lease.GetStateForClient(clientId);
+            await SendReplyAsync(
+                clientId,
+                "control.rejected",
+                new ControlRejectedPayload(
+                    RequestType: SensorsBridgeCoordinator.ClassifyBinaryFrameRequestType(payload.Span),
+                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
+                    ActiveControllerClientId: lease.ActiveControllerClientId,
+                    LeaseEpoch: lease.LeaseEpoch),
+                reqId: null,
+                ct).ConfigureAwait(false);
+            return;
+        }
+
+        await _sensors.HandleBinaryFrameAsync(clientId, payload, _messenger, ct).ConfigureAwait(false);
+    }
 
     public Task HandleTextEnvelopeAsync(
         string connectionClientId,
-        Action<string> bindClientId,
+        string connectionOwnerToken,
+        Func<string, ClientIdBindResult> tryBindClientId,
         string rawJson,
         CancellationToken ct = default) =>
-        _router.RouteTextEnvelopeAsync(connectionClientId, bindClientId, rawJson, ct);
+        _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, rawJson, ct);
 
     internal SessionContextSnapshot GetSessionContext()
     {

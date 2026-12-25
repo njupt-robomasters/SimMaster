@@ -113,8 +113,12 @@ export interface RuleSetConfig {
 
 export const RMUC_AMMO_QUOTA = 1000;
 export const REMOTE_AMMO_AMOUNT = 100;
+export const REMOTE_42MM_AMMO_AMOUNT = 10;
 export const REMOTE_AMMO_COST = 150;
 export const SUPPLY_AMMO_STEP = 10;
+export const HERO_42MM_SUPPLY_STEP = 1;
+export const HERO_42MM_UNIT_COST = 15;
+export const HERO_42MM_QUOTA_WEIGHT = 10;
 export const INFANTRY_17MM_RAW_DAMAGE = 20;
 export const HERO_42MM_RAW_DAMAGE = 100;
 export const ARMOR_MIN_DETECTION_INTERVAL_MS = 50;

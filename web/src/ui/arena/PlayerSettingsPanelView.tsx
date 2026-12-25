@@ -1,12 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Cpu, Info, LogOut, ShieldCheck, X, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { MatchStage, type ControlSource, type SensorsBridgeStatus, type TeamSide } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
-import { useI18n } from '@/i18n';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { useAppStore } from '@/store';
-import { CapabilityGateBadge, triggerLocalEngineWakeup } from '@/ui/common';
-import { NativeSegmentedSelector, useHudScale } from './arenaTheme';
+import { useHudScale } from './arenaTheme';
 
 export interface OfficialHudUiPrefs {
   showCrosshair: boolean;
@@ -42,74 +39,165 @@ export interface PlayerSettingsPanelViewProps {
   onClearCustomUi?: () => void;
 }
 
-const SEAT_NAMES: Record<number, string> = { 1: '英雄', 2: '工程', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵' };
+const SEAT_ROLES: Record<number, string> = {
+  1: '重装',
+  2: '工程',
+  3: '步兵',
+  4: '步兵',
+  5: '步兵',
+  6: '空中',
+  7: '哨兵',
+};
+
 const DEFAULT_UI_PREFS: OfficialHudUiPrefs = {
-  showCrosshair: true, showMinimap: true, showCustomUi: true, keyboardControlSource: 'official', videoOrientation: 'normal',
+  showCrosshair: true,
+  showMinimap: true,
+  showCustomUi: true,
+  keyboardControlSource: 'official',
+  videoOrientation: 'normal',
 };
+
 let lastAppliedPrefs = {
-  autoAimMode: 'enemy' as AutoAimMode, sensitivity: 36, chassisPriority: 'health' as ChassisPriority,
-  weaponPriority: 'cooling' as WeaponPriority, muzzleSpeedMps: 24, vsync: false, uiPrefs: { ...DEFAULT_UI_PREFS },
+  autoAimMode: 'enemy' as AutoAimMode,
+  sensitivity: 36,
+  chassisPriority: 'health' as ChassisPriority,
+  weaponPriority: 'cooling' as WeaponPriority,
+  muzzleSpeedMps: 24,
+  videoDecodeMode: 'auto' as 'auto' | 'software',
+  videoChannel: '-' as string,
+  vsync: false,
+  uiPrefs: { ...DEFAULT_UI_PREFS },
 };
 
-const SELECT_CLS =
-  'h-[30px] rounded-[3px] border border-[#454950] bg-[#26282D] px-2 text-[12px] font-medium text-[#00DBFF] outline-none focus:border-[#00DBFF] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed';
-
-function formatSeatShort(robotId: number): string {
-  if (robotId <= 0) return '观众席';
+function formatSeatCode(robotId: number): string {
   const blue = robotId >= 100;
   const num = blue ? robotId - 100 : robotId;
-  return `${blue ? 'B' : 'R'}${num} ${SEAT_NAMES[num] ?? '战车'}`;
+  return `${blue ? 'B' : 'R'}${num}`;
 }
 
-function SelectRow({
-  label, value, options, onChange, widthClass = 'w-[146px]', disabled, tip, dataAttr,
+function formatSeatFull(robotId: number): string {
+  const blue = robotId >= 100;
+  const num = blue ? robotId - 100 : robotId;
+  const side = blue ? '蓝' : '红';
+  const role = SEAT_ROLES[num] ?? '战车';
+  return `${formatSeatCode(robotId)} - ${side} ${num} ${role}`;
+}
+
+function InfoDot({ tip }: { tip: string }) {
+  return (
+    <span
+      title={tip}
+      className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full bg-[#323844] text-[10px] font-bold leading-none text-[#B6C0CC] cursor-help"
+    >
+      i
+    </span>
+  );
+}
+
+const COMBO_CLS =
+  'h-[30px] w-full rounded-[3px] border border-[#3B424E] bg-[#242830] px-2 text-[12px] outline-none focus:border-[#42C4DC] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed';
+
+function ComboRow({
+  label,
+  value,
+  options,
+  onChange,
+  widthClass = 'w-[118px]',
+  valueColor = '#42C4DC',
+  disabled,
+  tip,
+  dataAttr,
 }: {
-  label: string; value: string; options: ReadonlyArray<readonly [string, string]>;
-  onChange: (val: string) => void; widthClass?: string; disabled?: boolean; tip?: string; dataAttr?: string;
+  label: string;
+  value: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  onChange: (val: string) => void;
+  widthClass?: string;
+  valueColor?: string;
+  disabled?: boolean;
+  tip?: string;
+  dataAttr?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-[12.5px]" {...(dataAttr ? { [dataAttr]: true } : undefined)}>
-      <span className="inline-flex items-center gap-1 text-[#C8D0DA]">
-        <span>{label}</span>
-        {tip && <span title={tip}><Info className="w-3.5 h-3.5 text-[#8C939C]" /></span>}
-      </span>
-      <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className={`${widthClass} ${SELECT_CLS}`}>
-        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+    <div
+      className="grid items-center gap-2"
+      style={{ gridTemplateColumns: `1fr ${widthClass === 'w-[110px]' ? '110px' : '118px'}` }}
+      {...(dataAttr ? { [dataAttr]: true } : undefined)}
+    >
+      <div className="flex items-center gap-[5px] min-w-0">
+        <span className="text-[12.8px] text-[#B4C6DA] truncate">{label}</span>
+        {tip && <InfoDot tip={tip} />}
+      </div>
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={COMBO_CLS}
+        style={{ color: valueColor }}
+      >
+        {options.map(([v, text]) => (
+          <option key={v} value={v} className="bg-[#1D2026] text-[#E8EEF5]">
+            {text}
+          </option>
+        ))}
       </select>
     </div>
   );
 }
 
-function SliderRow({
-  label, value, display, min, max, step = 1, onChange,
+function OfficialSliderRow({
+  label,
+  value,
+  min,
+  max,
+  onChange,
 }: {
-  label: string; value: number; display: string; min: number; max: number; step?: number; onChange: (v: number) => void;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (v: number) => void;
 }) {
   return (
-    <label className="block space-y-1">
-      <div className="flex justify-between text-[12px]">
-        <span className="text-[#C8D0DA]">{label}</span>
-        <span className="font-mono font-semibold text-[#00DBFF]">{display}</span>
+    <div className="space-y-[4px]">
+      <div className="flex items-center justify-between">
+        <span className="text-[12.8px] text-[#B4C6DA]">{label}</span>
+        <span className="text-[12.8px] font-semibold font-mono text-[#42C4DC]">{value}</span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-[#00DBFF] cursor-pointer" />
-    </label>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full h-[4px] accent-[#3BAFE0] cursor-pointer"
+      />
+    </div>
   );
 }
 
 /**
- * 1:1 Official RoboMasterClient 12.0.0.213 P-Key Login & Settings Modal (`1600×511` scaled).
- * Dark obsidian `#212121` shell, `#272727` header, 4 distinct `1px #454950` bordered cards
- * (`320 | 360 | 360 | 400`), `#181818` bottom `图传` telemetry bar, cyan `#00DBFF` accent.
+ * Official RoboMaster Student Client & Native SimMaster P-Key Settings Panel (`1380px`).
+ * Preserves Native dark colors (`#1D2026` shell, `#191C22` header, `#16191F` footer),
+ * 4 crisp distinct bordered sub-cards (`登录` | `性能设置` + `图传` | `硬件设置/图形设置` | `UI 设置/操作设置`),
+ * exact official copy & tooltips, dropdown-based seat login/logout, and immediate live setting propagation.
  */
 export function PlayerSettingsPanelView({
-  isOpen, onClose, onApply, sensorsStatusOverride, uiPrefs: controlledUiPrefs, onUiPrefsChange, onClearCustomUi,
+  isOpen,
+  onClose,
+  onApply,
+  sensorsStatusOverride,
+  uiPrefs: controlledUiPrefs,
+  onUiPrefsChange,
+  onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
-  const { t } = useI18n();
-  const scale = useHudScale();
+  const hudScale = useHudScale();
 
   const arenaId = useAppStore((s) => s.arenaId);
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
-  const robotCatalog = useAppStore((s) => s.robotCatalog);
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
@@ -122,23 +210,30 @@ export function PlayerSettingsPanelView({
   const storeSensorsStatus = useAppStore((s) => s.sensorsStatus);
   const sensorsStatus = sensorsStatusOverride ?? storeSensorsStatus;
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
-  const { commands, setSelectedTeam, setSelectedRobotId, setSelectedProfileId, setControlSource, patchAudioConfig, patchRenderQuality, pushToast } = useAppStore.getState();
+  const {
+    commands,
+    setSelectedTeam,
+    setSelectedRobotId,
+    patchAudioConfig,
+    patchRenderQuality,
+    pushToast,
+  } = useAppStore.getState();
 
   const activeArena = arenaCatalog.find((a) => a.id === arenaId) ?? arenaCatalog[0];
   const redSeats = activeArena?.redSeatIds ?? [1, 3, 4, 6, 7];
   const blueSeats = activeArena?.blueSeatIds ?? [101, 103, 104, 106, 107];
-  const currentlySpectating = selectedTeam === 'spectator' || selectedRobotId <= 0;
+  const allSeats = useMemo(() => [...redSeats, ...blueSeats], [redSeats, blueSeats]);
+  const loggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
 
-  const [draftTeam, setDraftTeam] = useState<TeamSide>(selectedTeam === 'spectator' ? 'red' : selectedTeam);
-  const [draftRobotId, setDraftRobotId] = useState<number>(selectedRobotId > 0 ? selectedRobotId : (redSeats[0] ?? 3));
-  const [draftProfileId, setDraftProfileId] = useState<string>(selectedProfileId);
-  const [draftControlSource, setDraftControlSource] = useState<ControlSource>(controlSource);
-  const [autoAimMode, setAutoAimMode] = useState<AutoAimMode>(lastAppliedPrefs.autoAimMode);
+  const [selectedSlotId, setSelectedSlotId] = useState<number>(
+    loggedIn ? selectedRobotId : (redSeats.includes(3) ? 3 : (redSeats[0] ?? 3)),
+  );
   const [sensitivity, setSensitivity] = useState(lastAppliedPrefs.sensitivity);
   const [chassisPriority, setChassisPriority] = useState<ChassisPriority>(lastAppliedPrefs.chassisPriority);
   const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(lastAppliedPrefs.weaponPriority);
-  const [muzzleSpeedMps, setMuzzleSpeedMps] = useState(lastAppliedPrefs.muzzleSpeedMps);
-  const [vsync, setVsync] = useState(lastAppliedPrefs.vsync);
+  const [videoDecodeMode, setVideoDecodeMode] = useState<'auto' | 'software'>(lastAppliedPrefs.videoDecodeMode);
+  const [videoChannel, setVideoChannel] = useState<string>(lastAppliedPrefs.videoChannel);
+  const [vsync, setVsync] = useState<boolean>(lastAppliedPrefs.vsync);
   const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(lastAppliedPrefs.uiPrefs);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
 
@@ -152,22 +247,28 @@ export function PlayerSettingsPanelView({
 
   useEffect(() => {
     if (!isOpen) return;
-    const isSpec = selectedTeam === 'spectator' || selectedRobotId <= 0;
-    const fallbackSeat = redSeats.includes(3) ? 3 : (redSeats[0] ?? 3);
-    setDraftTeam(isSpec ? 'red' : selectedTeam);
-    setDraftRobotId(isSpec ? fallbackSeat : selectedRobotId);
-    setDraftProfileId(selectedProfileId); setDraftControlSource(controlSource);
-    setAutoAimMode(lastAppliedPrefs.autoAimMode); setSensitivity(lastAppliedPrefs.sensitivity);
-    setChassisPriority(lastAppliedPrefs.chassisPriority); setWeaponPriority(lastAppliedPrefs.weaponPriority);
-    setMuzzleSpeedMps(lastAppliedPrefs.muzzleSpeedMps); setVsync(lastAppliedPrefs.vsync);
+    const defaultSeat = redSeats.includes(3) ? 3 : (redSeats[0] ?? 3);
+    setSelectedSlotId(loggedIn ? selectedRobotId : defaultSeat);
+    setSensitivity(lastAppliedPrefs.sensitivity);
+    setChassisPriority(lastAppliedPrefs.chassisPriority);
+    setWeaponPriority(lastAppliedPrefs.weaponPriority);
+    setVideoDecodeMode(lastAppliedPrefs.videoDecodeMode);
+    setVideoChannel(lastAppliedPrefs.videoChannel);
+    setVsync(lastAppliedPrefs.vsync);
     setConflictMsg(null);
-  }, [isOpen, selectedTeam, selectedRobotId, selectedProfileId, controlSource, redSeats]);
+  }, [isOpen, loggedIn, selectedRobotId, redSeats]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useAppStore.getState().openOverlays.identityModal) return;
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-      if (e.key === 'Escape' || e.code === 'KeyP') { e.preventDefault(); onClose(); e.stopImmediatePropagation(); e.stopPropagation(); }
+      if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        onClose();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
@@ -175,266 +276,524 @@ export function PlayerSettingsPanelView({
 
   if (!isOpen) return null;
 
-  const liveRobot = matchSnapshot?.robots.find((r) => r.robotId === draftRobotId);
-  const isHeroSeat = draftRobotId % 100 === 1;
-  const perfLocked = matchSnapshot?.stage === MatchStage.InProgress;
   const getSeatOccupant = (robotId: number) =>
-    roomMembers.find((m) => m.role === 0 && m.robotId === robotId && (!identity || m.publicPlayerId !== identity.publicPlayerId));
+    roomMembers.find(
+      (m) => m.role === 0 && m.robotId === robotId && (!identity || m.publicPlayerId !== identity.publicPlayerId),
+    );
 
-  const handleSelectSeat = (team: TeamSide, robotId: number) => {
-    if (team !== 'spectator') {
-      const occ = getSeatOccupant(robotId);
-      if (occ) {
-        setConflictMsg(`登录角色已存在：${formatSeatShort(robotId)} 已被 ${occ.displayName} 占用`);
-        return;
-      }
+  const activeSeatForPerf = loggedIn ? selectedRobotId : selectedSlotId;
+  const liveRobot = matchSnapshot?.robots.find((r) => r.robotId === activeSeatForPerf);
+  const isHeroSeat = activeSeatForPerf % 100 === 1;
+  const isSentrySeat = activeSeatForPerf % 100 === 7;
+  const perfLocked = matchSnapshot?.stage === MatchStage.InProgress || isSentrySeat;
+
+  const emitApplyConfig = (
+    team: TeamSide,
+    robotId: number,
+    overrides?: Partial<{ chassisPriority: ChassisPriority; weaponPriority: WeaponPriority; sensitivity: number }>,
+  ) => {
+    const isSpec = team === 'spectator' || robotId <= 0;
+    const effectiveId = isSpec ? 0 : robotId;
+    const nextChassis = overrides?.chassisPriority ?? chassisPriority;
+    const nextWeapon = overrides?.weaponPriority ?? weaponPriority;
+    const nextSens = overrides?.sensitivity ?? sensitivity;
+    lastAppliedPrefs = {
+      ...lastAppliedPrefs,
+      sensitivity: nextSens,
+      chassisPriority: nextChassis,
+      weaponPriority: nextWeapon,
+      videoDecodeMode,
+      videoChannel,
+      vsync,
+      uiPrefs,
+    };
+    setSelectedTeam(isSpec ? 'spectator' : team);
+    setSelectedRobotId(effectiveId);
+    if (onApply) {
+      onApply({
+        team: isSpec ? 'spectator' : team,
+        robotId: effectiveId,
+        profileId: selectedProfileId,
+        controlSource,
+        autoAimMode: lastAppliedPrefs.autoAimMode,
+        sensitivity: nextSens,
+        chassisPriority: nextChassis,
+        weaponPriority: nextWeapon,
+        powerLimitWatts: liveRobot?.chassisPowerLimitWatts ?? 80,
+        heatLimit: liveRobot?.heatLimit ?? 200,
+        muzzleSpeedMps: lastAppliedPrefs.muzzleSpeedMps,
+        initialAmmo: liveRobot?.ammoRemaining ?? 200,
+        spawnSlotIndex: 0,
+      });
+    } else {
+      void commands.selectSeat?.(effectiveId, isSpec ? 1 : 0);
+    }
+  };
+
+  const isSelectedCurrentSeat = loggedIn && selectedSlotId === selectedRobotId;
+  const selectedOccupant = getSeatOccupant(selectedSlotId);
+
+  const handleLoginLogoutClick = () => {
+    if (isSelectedCurrentSeat) {
+      setConflictMsg(null);
+      emitApplyConfig('spectator', 0);
+      pushToast('info', '已登出战车 · 返回观战席');
+      onClose();
+      return;
+    }
+    if (selectedOccupant) {
+      setConflictMsg(`登录角色已存在：${formatSeatCode(selectedSlotId)} 已被 ${selectedOccupant.displayName} 占用`);
+      return;
     }
     setConflictMsg(null);
-    setDraftTeam(team);
-    setDraftRobotId(robotId);
+    const targetTeam: TeamSide = selectedSlotId >= 100 ? 'blue' : 'red';
+    emitApplyConfig(targetTeam, selectedSlotId);
+    pushToast('success', `已登录成功：${formatSeatFull(selectedSlotId)}`);
+    onClose();
   };
 
   const handleResetPanel = () => {
-    setAutoAimMode('enemy');
     setSensitivity(36);
     setChassisPriority('health');
     setWeaponPriority('cooling');
-    setMuzzleSpeedMps(24);
+    setVideoDecodeMode('auto');
+    setVideoChannel('-');
     setVsync(false);
+    lastAppliedPrefs = {
+      ...lastAppliedPrefs,
+      sensitivity: 36,
+      chassisPriority: 'health',
+      weaponPriority: 'cooling',
+      videoDecodeMode: 'auto',
+      videoChannel: '-',
+      vsync: false,
+      uiPrefs: { ...DEFAULT_UI_PREFS },
+    };
     patchAudioConfig({ sfxVolume: 0.5, bgmVolume: 0.5 });
     patchRenderQuality({ maxFps: 60 });
     updateUiPrefs({ ...DEFAULT_UI_PREFS });
     onClearCustomUi?.();
     setConflictMsg(null);
-    pushToast('info', '已一键重置所有设置项为官方默认配置');
-  };
-
-  const commitLogin = (team: TeamSide, robotId: number) => {
-    if (team !== 'spectator') {
-      const occ = getSeatOccupant(robotId);
-      if (occ) {
-        setConflictMsg(`登录角色已存在：${formatSeatShort(robotId)} 已被 ${occ.displayName} 占用`);
-        return;
-      }
+    if (loggedIn) {
+      emitApplyConfig(selectedTeam, selectedRobotId, {
+        chassisPriority: 'health',
+        weaponPriority: 'cooling',
+        sensitivity: 36,
+      });
     }
-    const isSpec = team === 'spectator' || robotId <= 0;
-    const effectiveId = isSpec ? 0 : robotId;
-    lastAppliedPrefs = { autoAimMode, sensitivity, chassisPriority, weaponPriority, muzzleSpeedMps, vsync, uiPrefs };
-    setSelectedTeam(isSpec ? 'spectator' : team);
-    setSelectedRobotId(effectiveId);
-    setSelectedProfileId(draftProfileId);
-    setControlSource(draftControlSource);
-    void commands.selectSeat?.(effectiveId, isSpec ? 1 : 0);
-    void commands.updateRobotParams?.({ muzzleSpeedMps });
-    onApply?.({
-      team: isSpec ? 'spectator' : team, robotId: effectiveId, profileId: draftProfileId,
-      controlSource: draftControlSource, autoAimMode, sensitivity, chassisPriority, weaponPriority,
-      powerLimitWatts: liveRobot?.chassisPowerLimitWatts ?? 80, heatLimit: liveRobot?.heatLimit ?? 200,
-      muzzleSpeedMps, initialAmmo: liveRobot?.ammoRemaining ?? 200, spawnSlotIndex: 0,
-    });
-    pushToast('success', isSpec ? '已退出登录 · 返回观众席' : `已登录战车：${formatSeatShort(effectiveId)}`);
-    onClose();
+    pushToast('info', '已一键重置所有设置项');
   };
 
-  const hasActiveCamera = Boolean(sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0);
-  const linkOnline = Boolean(capabilities.localEngineConnected && (sensorsStatus.enabled || sensorsStatus.cdcSerialAttached));
+  const handleChassisChange = (next: ChassisPriority) => {
+    setChassisPriority(next);
+    lastAppliedPrefs.chassisPriority = next;
+    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { chassisPriority: next });
+  };
+
+  const handleWeaponChange = (next: WeaponPriority) => {
+    setWeaponPriority(next);
+    lastAppliedPrefs.weaponPriority = next;
+    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { weaponPriority: next });
+  };
+
+  const handleSensitivityChange = (next: number) => {
+    const clamped = Math.max(1, Math.min(100, Math.round(next)));
+    setSensitivity(clamped);
+    lastAppliedPrefs.sensitivity = clamped;
+    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { sensitivity: clamped });
+  };
+
   const sfxPct = Math.round(audioConfig.sfxVolume * 100);
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
   const isFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+  const normalizedFps = renderQuality.maxFps === 30 || renderQuality.maxFps === 120 ? renderQuality.maxFps : 60;
+
+  const hasActiveCamera = Boolean(sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0);
+  const linkActive = loggedIn || Boolean(capabilities.localEngineConnected && (sensorsStatus.enabled || sensorsStatus.cdcSerialAttached));
+  const dotOnline = '#36D97C';
+  const dotOffline = '#C84048';
+  const vtSerialColor = sensorsStatus.cdcSerialAttached || loggedIn ? dotOnline : dotOffline;
+  const vtUsbColor = hasActiveCamera || loggedIn ? dotOnline : dotOffline;
+  const vtLinkColor = linkActive ? dotOnline : dotOffline;
+  const vtRateColor = hasActiveCamera || loggedIn ? dotOnline : dotOffline;
+
+  // Ensure 1380px official-ratio panel fits comfortably inside 1280x720 viewports as well as 1920px+
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1920;
+  const fitScale = Math.min(1, hudScale, Math.max(0.5, (viewportWidth - 32) / 1380));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080D]/62 backdrop-blur-[2px] select-none" role="dialog" aria-modal="true" aria-label="官方设置与战车登录面板" data-player-settings-panel>
-      <div style={{ transform: `scale(${Math.min(1, scale)})`, transformOrigin: 'center center' }}>
-        <div className="w-[1600px] max-w-[98vw] min-h-[511px] flex flex-col overflow-hidden rounded-[6px] border border-[#454950] bg-[#212121]/96 shadow-[0_16px_48px_rgba(0,0,0,0.78)]" style={{ borderTop: '2px solid #00DBFF' }}>
-          {/* #272727 Top Header Bar */}
-          <div className="h-[68px] px-7 bg-[#272727] border-b border-[#34383F] flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <span className="text-[21px] font-bold tracking-wide text-white">设置面板</span>
-              <span className="text-[13px] font-mono text-[#8C939C]">SimMaster 2027</span>
-              <button type="button" onClick={handleResetPanel} className="h-[34px] px-4 rounded-[3px] bg-[#2E2E2E] border border-[#5A5F66] text-[13px] font-medium text-[#E4EAF0] hover:border-[#00DBFF] hover:text-white transition-colors cursor-pointer">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080E]/50 select-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置面板"
+      data-player-settings-panel
+    >
+      <div style={{ transform: `scale(${fitScale})`, transformOrigin: 'center center' }}>
+        <div className="w-[1380px] flex flex-col overflow-hidden rounded-[5px] border border-[#3B424D] bg-[#1D2026]/95 shadow-[0_12px_40px_rgba(0,0,0,0.72)]">
+          {/* TOP HEADER BAR (54px — Exact Native & Official RoboMaster Client Header) */}
+          <div className="h-[54px] px-[24px] bg-[#191C22] border-b border-[#313640] flex items-center justify-between gap-4">
+            <div className="flex items-center">
+              <span className="text-[17px] font-bold text-[#F0F4F8]">设置面板</span>
+              <span className="ml-[14px] mr-[28px] mt-[2px] text-[12px] text-[#7A8492]">SimMaster 2027</span>
+              <button
+                type="button"
+                onClick={handleResetPanel}
+                className="h-[28px] px-[14px] rounded-[3px] bg-[#2E333C] border border-[#4A5260] text-[12px] text-[#E4EAF0] hover:border-[#6A7688] hover:text-white transition-colors cursor-pointer"
+              >
                 一键重置
               </button>
-              <span className="hidden md:inline text-[13px] text-[#C8D0DA]">一键重置所有设置项，请谨慎使用</span>
+              <span className="ml-[12px] text-[11.5px] text-[#9AA4B2]">一键重置所有设置项，请谨慎使用</span>
             </div>
-            <button type="button" onClick={onClose} className="inline-flex items-center gap-1.5 text-[13.5px] text-[#A8B2BE] hover:text-white transition-colors cursor-pointer">
-              <span>P键关闭面板</span><X className="w-4 h-4" />
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-[8px] py-[4px] text-[12px] text-[#C4D0DF] hover:text-white transition-colors cursor-pointer"
+            >
+              P键关闭面板
             </button>
           </div>
 
-          {/* 4-Card Official Body Band: 320 | 360 | 360 | 400 */}
-          <div className="flex-1 px-7 py-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[320px_360px_360px_400px] gap-6 justify-between">
-            {/* CARD 1 (320px): 登录 (阵营与席位) */}
-            <section className="rounded-[4px] border border-[#454950] bg-[#1C1E22] p-4 flex flex-col justify-between gap-3">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-baseline gap-2">
-                    <h3 className="text-[15.5px] font-bold text-white">登录</h3>
-                    <span className="text-[11px] text-[#8C939C]">阵营与席位</span>
-                  </div>
-                  <span className="font-mono text-[11px] text-[#00DBFF]">{activeArena?.format ?? '7V7'}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {([['red', '红方 1-7', redSeats, '#FF7D85', 'bg-[#3B171D] border-[#E63946] text-white'], ['blue', '蓝方 1-7', blueSeats, '#52DFF5', 'bg-[#113144] border-[#00DBFF] text-white']] as const).map(([team, label, seats, color, activeCls]) => (
-                    <div key={team} className="space-y-1">
-                      <div className="text-[11px] font-semibold" style={{ color }}>{label}</div>
-                      <div className="space-y-1">
-                        {seats.map((id) => {
-                          const occ = getSeatOccupant(id);
-                          const active = draftTeam === team && draftRobotId === id;
-                          return (
-                            <button key={id} type="button" disabled={Boolean(occ)} onClick={() => handleSelectSeat(team, id)} className={`w-full px-2 py-1 rounded-[3px] border text-left flex items-center justify-between text-[11.5px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${active ? `${activeCls} font-semibold` : 'bg-[#26282D] border-[#3C414A] text-[#CBD3DC] hover:border-[#6A7382]'}`}>
-                              <span className="truncate">{formatSeatShort(id)}</span>
-                              <span className="text-[10px] font-mono shrink-0">{occ ? occ.displayName : id === selectedRobotId && !currentlySpectating ? '当前' : active ? '✓' : ''}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-2 pt-1">
-                <button type="button" onClick={() => commitLogin(draftTeam, draftRobotId)} className="w-full h-[38px] rounded-[3px] border border-[#3CA8BC] bg-gradient-to-b from-[#1F4652] to-[#142D36] hover:brightness-115 text-[13.5px] font-semibold text-[#EFFBFF] inline-flex items-center justify-center gap-1.5 shadow-[0_0_12px_rgba(0,219,255,0.18)] transition cursor-pointer">
-                  <Check className="w-4 h-4 text-[#00DBFF]" /><span>登录战车 / 应用设置</span>
-                </button>
-                <button type="button" onClick={() => commitLogin('spectator', 0)} className="w-full h-[32px] rounded-[3px] border border-[#454950] bg-[#26282D] hover:border-[#8C939C] hover:text-white text-[12px] font-medium text-[#C2CAD4] inline-flex items-center justify-center gap-1.5 transition cursor-pointer">
-                  <LogOut className="w-3.5 h-3.5" /><span>退出登录 / 返回观众</span>
-                </button>
-                <div className="flex items-center justify-center">
-                  <span className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#2B2E33] px-3 py-1 text-[11.5px] text-[#DCE4EE]">
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: currentlySpectating ? '#8C939C' : '#8AE59D' }} />
-                    <span>{currentlySpectating ? '观战中 · 未登录' : `已登录 · ${formatSeatShort(selectedRobotId)}`}</span>
-                    {identity && <ShieldCheck className="w-3.5 h-3.5 text-[#8AE59D]" />}
+          {/* 4-COLUMN BORDERED SUB-CARDS BODY (Official 320/360/360/400 proportions in Native dark palette) */}
+          <div
+            className="grid gap-[16px] px-[22px] py-[16px]"
+            style={{ gridTemplateColumns: '0.92fr 1.04fr 1.04fr 1.14fr' }}
+          >
+            {/* COL 1: 登录 */}
+            <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[14px]">
+              <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">登录</h3>
+
+              <select
+                aria-label="选择战车席位"
+                data-login-seat-select
+                value={String(selectedSlotId)}
+                onChange={(e) => {
+                  setConflictMsg(null);
+                  setSelectedSlotId(Number(e.target.value));
+                }}
+                className="h-[38px] w-full rounded-[3px] border border-[#404754] bg-[#262A32] px-[12px] text-[13px] text-[#F0F4F8] outline-none focus:border-[#3CA8BC] cursor-pointer"
+              >
+                {allSeats.map((id) => {
+                  const occ = getSeatOccupant(id);
+                  const isCurrent = loggedIn && id === selectedRobotId;
+                  const tag = isCurrent ? '（当前已登录）' : occ ? `（${occ.displayName}）` : '';
+                  return (
+                    <option key={id} value={String(id)} disabled={Boolean(occ)} className="bg-[#1D2026] text-[#F0F4F8]">
+                      {`${formatSeatFull(id)}${tag}`}
+                    </option>
+                  );
+                })}
+              </select>
+
+              <button
+                type="button"
+                data-login-logout-btn
+                disabled={!isSelectedCurrentSeat && Boolean(selectedOccupant)}
+                onClick={handleLoginLogoutClick}
+                className="h-[38px] w-full rounded-[3px] border-[1.2px] border-[#3CA8BC] bg-[#233E4A]/40 hover:bg-[#233E4A]/70 text-[13.5px] font-semibold text-[#EBF7FA] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {isSelectedCurrentSeat ? '登出' : '登录'}
+              </button>
+
+              <div className="flex justify-center">
+                <div
+                  data-login-status-badge
+                  className="inline-flex items-center gap-[7px] rounded-[4px] border border-[#363C46] bg-[#242830] px-[14px] py-[6px]"
+                >
+                  {loggedIn ? (
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 14 14"
+                      className="shrink-0"
+                      aria-hidden="true"
+                      data-login-check-icon
+                    >
+                      <circle cx="7" cy="7" r="6.25" fill="#8AE59D" />
+                      <path
+                        d="M4.1 7.1 L6.1 9.1 L10.0 5.1"
+                        fill="none"
+                        stroke="#192028"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : (
+                    <span
+                      className="h-[8px] w-[8px] rounded-full"
+                      style={{ backgroundColor: '#6C7A8A' }}
+                    />
+                  )}
+                  <span className="text-[12px] text-[#B5C0CC]">
+                    {loggedIn ? '已登录' : '未登录（观战席）'}
                   </span>
                 </div>
-                {conflictMsg && <div className="px-2.5 py-1.5 rounded-[3px] bg-[#B03D3B]/25 border border-[#B03D3B] text-[11px] font-medium text-[#FFB4B2]">{conflictMsg}</div>}
               </div>
-            </section>
 
-            {/* CARD 2 (360px): 性能设置(战车参数) + 战车机型 (Manifest-Driven) */}
-            <div className="flex flex-col gap-3">
-              <section className="rounded-[4px] border border-[#454950] bg-[#1C1E22] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-[15px] font-bold text-white">性能设置</h3>
-                    <span className="text-[11px] text-[#8C939C]">战车参数</span>
-                    <span title="2027 赛制性能体系：准备与自检阶段允许修改，比赛中锁定"><Info className="w-3.5 h-3.5 text-[#8C939C]" /></span>
-                  </div>
-                  <span className="font-mono text-[10.5px] text-[#00DBFF]">{liveRobot ? `Lv.${liveRobot.level}` : '2027'}</span>
+              {conflictMsg && (
+                <div
+                  data-login-conflict-banner
+                  className="rounded-[4px] border border-[#E63946]/55 bg-[#D93B43]/20 px-[10px] py-[7px] text-[11.5px] font-semibold text-[#FF9BA4]"
+                >
+                  {conflictMsg}
                 </div>
-                <SelectRow label="底盘类型" value={chassisPriority} disabled={perfLocked} widthClass="w-[138px]" options={[['health', '血量优先'], ['power', '功率优先']]} onChange={(v) => setChassisPriority(v as ChassisPriority)} />
-                <SelectRow label={isHeroSeat ? '42mm发射机构' : '17mm发射机构'} value={weaponPriority} disabled={perfLocked} widthClass="w-[138px]" options={[['cooling', '冷却优先'], ['burst', '爆发优先']]} onChange={(v) => setWeaponPriority(v as WeaponPriority)} />
-                <SliderRow label="弹丸初速" value={muzzleSpeedMps} display={`${muzzleSpeedMps.toFixed(1)} m/s`} min={12} max={32} step={0.5} onChange={setMuzzleSpeedMps} />
-                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-1 border-t border-[#2E323A] font-mono text-[10.8px] text-[#9AA4B2]">
-                  <div className="flex justify-between"><span>功率上限</span><span className="text-[#E6EDF5]">{liveRobot ? `${liveRobot.chassisPowerLimitWatts}W` : '随等级'}</span></div>
-                  <div className="flex justify-between"><span>最大血量</span><span className="text-[#E6EDF5]">{liveRobot ? `${liveRobot.maxHp}` : '随等级'}</span></div>
-                  <div className="flex justify-between"><span>热量上限</span><span className="text-[#E6EDF5]">{liveRobot ? `${liveRobot.heatLimit}` : '随等级'}</span></div>
-                  <div className="flex justify-between"><span>冷却速率</span><span className="text-[#E6EDF5]">{liveRobot ? `${liveRobot.coolingRate}/s` : '随等级'}</span></div>
-                </div>
-              </section>
-              <section className="flex-1 rounded-[4px] border border-[#454950] bg-[#1C1E22] p-3.5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[14.5px] font-bold text-white">战车机型</h3>
-                  <span className="text-[10.5px] text-[#8C939C]">清单驱动</span>
-                </div>
-                <div className="space-y-1.5 max-h-[148px] overflow-y-auto sm-scroll pr-0.5">
-                  {robotCatalog.map((robot) => {
-                    const selected = robot.profileId === draftProfileId;
-                    const title = robot.displayNameOverride ?? (robot.displayNameKey ? t(robot.displayNameKey) : robot.profileId);
-                    const tags = [
-                      robot.canJump ? '可跳跃' : '', robot.canStrafe ? '全向移动' : '', robot.hasFold ? '可折叠' : '',
-                      robot.capabilitySlots.includes('Gimbal') ? '云台稳像' : '', robot.capabilitySlots.includes('Camera') ? '工业相机' : '',
-                      (robot.boardCount ?? 1) >= 2 ? `${robot.boardCount}板电控` : '',
-                    ].filter(Boolean);
-                    return (
-                      <button key={robot.profileId} type="button" onClick={() => setDraftProfileId(robot.profileId)} className={`w-full p-2 rounded-[3px] border text-left space-y-1 transition cursor-pointer ${selected ? 'bg-[#122D38] border-[#00DBFF]' : 'bg-[#24272D] border-[#3A3F48] hover:border-[#636C7A]'}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12.2px] font-bold text-white truncate">{title}</span>
-                          <span className="font-mono text-[10px] text-[#00DBFF]">{robot.profileId}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {tags.map((tag) => <span key={tag} className="px-1.5 py-[1px] rounded-[2px] bg-[#181B20] border border-[#3E4550] text-[9.8px] text-[#C8D6E6]">{tag}</span>)}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
+              )}
             </div>
 
-            {/* CARD 3 (360px): 硬件设置 / 图形设置 (操控与自瞄) */}
-            <section className="rounded-[4px] border border-[#454950] bg-[#1C1E22] p-4 flex flex-col justify-between gap-2.5">
-              <div className="space-y-2.5">
-                <div className="flex items-baseline justify-between">
-                  <h3 className="text-[15.5px] font-bold text-white">硬件设置 / 图形设置</h3>
-                  <span className="text-[11px] text-[#8C939C]">操控与自瞄</span>
+            {/* COL 2: Split Top (性能设置) + Bottom (图传) Bordered Sub-Cards */}
+            <div className="flex flex-col gap-[14px]">
+              <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] space-y-[10px]">
+                <div className="flex items-center gap-[6px]">
+                  <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">性能设置</h3>
+                  <InfoDot tip="每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型" />
                 </div>
-                <SliderRow label="控制灵敏度" value={sensitivity} display={String(sensitivity)} min={1} max={100} onChange={setSensitivity} />
-                <SliderRow label="音量设置" value={sfxPct} display={String(sfxPct)} min={0} max={100} onChange={(v) => patchAudioConfig({ sfxVolume: v / 100 })} />
-                <SliderRow label="背景音量设置" value={bgmPct} display={String(bgmPct)} min={0} max={100} onChange={(v) => patchAudioConfig({ bgmVolume: v / 100 })} />
-                <SelectRow label="垂直同步" value={vsync ? 'on' : 'off'} widthClass="w-[122px]" options={[['off', '关闭'], ['on', '开启']]} onChange={(v) => setVsync(v === 'on')} />
-                <SelectRow label="帧率设置" value={String(renderQuality.maxFps)} widthClass="w-[122px]" options={[['30', '30 FPS'], ['60', '60 FPS'], ['120', '120 FPS'], ['0', '不限']]} onChange={(v) => patchRenderQuality({ maxFps: Number(v) as 0 | 30 | 60 | 120 })} />
-                <div className="space-y-1 pt-1 border-t border-[#2E323A]">
-                  <span className="text-[11.5px] text-[#B4C0CE]">网页辅助自瞄</span>
-                  <NativeSegmentedSelector<AutoAimMode> height={26} accentColor="#00DBFF" value={autoAimMode} options={[{ value: 'off', label: '关闭' }, { value: 'enemy', label: '仅敌方' }, { value: 'both', label: '敌我均可' }]} onChange={setAutoAimMode} />
-                </div>
+                <ComboRow
+                  label="底盘类型"
+                  value={chassisPriority}
+                  disabled={perfLocked}
+                  valueColor="#E8EEF5"
+                  options={[
+                    ['health', '血量优先'],
+                    ['power', '功率优先'],
+                  ]}
+                  onChange={(v) => handleChassisChange(v as ChassisPriority)}
+                />
+                <ComboRow
+                  label={isHeroSeat ? '42mm发射机构类型' : '17mm发射机构类型'}
+                  value={weaponPriority}
+                  disabled={perfLocked}
+                  valueColor="#E8EEF5"
+                  options={[
+                    ['cooling', '冷却优先'],
+                    ['burst', '爆发优先'],
+                  ]}
+                  onChange={(v) => handleWeaponChange(v as WeaponPriority)}
+                />
               </div>
-              <div className="space-y-1.5 pt-1 border-t border-[#2E323A]">
-                <div className="flex items-center justify-between text-[11.5px] text-[#B4C0CE]">
-                  <span className="inline-flex items-center gap-1"><Cpu className="w-3.5 h-3.5 text-[#00DBFF]" /><span>仿真模式</span></span>
-                  <CapabilityGateBadge requiredCapability="canRunRenodeMcu" labelReady="单片机就绪" labelLocked="需本地客户端" compact showActions={false} />
-                </div>
-                <NativeSegmentedSelector<ControlSource> height={26} accentColor="#00DBFF" value={draftControlSource} options={[{ value: 'direct', label: '键鼠直控' }, { value: 'mcu', label: '单片机仿真', disabled: !capabilities.canRunRenodeMcu }]} onChange={setDraftControlSource} />
-                {!capabilities.canRunRenodeMcu && (
-                  <button type="button" onClick={() => { triggerLocalEngineWakeup(commands.wakeupLocalEngine); pushToast('info', '正在唤醒本地引擎…'); }} className="w-full h-[26px] rounded-[3px] bg-[#242C36] hover:bg-[#2C3745] border border-[#45566A] text-[11px] font-medium text-[#8CE6FA] inline-flex items-center justify-center gap-1 transition cursor-pointer">
-                    <Zap className="w-3 h-3" /><span>唤醒本地引擎</span>
-                  </button>
-                )}
-              </div>
-            </section>
 
-            {/* CARD 4 (400px): UI 设置 / 操作设置 */}
-            <section className="rounded-[4px] border border-[#454950] bg-[#1C1E22] p-4 flex flex-col justify-between gap-3">
-              <div className="space-y-3.5">
-                <h3 className="text-[15.5px] font-bold text-white">UI 设置 / 操作设置</h3>
-                <div className="flex items-center justify-between gap-3 text-[12.5px]">
-                  <span className="text-[#C8D0DA]">自定义UI</span>
-                  <div className="grid grid-cols-2 gap-2 w-[216px]">
-                    <button type="button" onClick={() => updateUiPrefs({ showCustomUi: !uiPrefs.showCustomUi })} className="h-[32px] rounded-[3px] bg-[#2A2D32] border border-[#585E66] hover:border-[#00DBFF] text-[12.5px] font-medium text-[#E6ECF2] cursor-pointer transition">{uiPrefs.showCustomUi ? '隐藏' : '显示'}</button>
-                    <button type="button" onClick={() => { onClearCustomUi?.(); pushToast('info', '已清除自定义 UI 图层'); }} className="h-[32px] rounded-[3px] bg-[#2A2D32] border border-[#585E66] hover:border-[#00DBFF] text-[12.5px] font-medium text-[#E6ECF2] cursor-pointer transition">清除</button>
-                  </div>
-                </div>
-                <SelectRow label="准心显示" value={uiPrefs.showCrosshair ? 'show' : 'hide'} widthClass="w-[152px]" options={[['show', '显示'], ['hide', '隐藏']]} onChange={(v) => updateUiPrefs({ showCrosshair: v === 'show' })} />
-                <SelectRow label="小地图设置" value={uiPrefs.showMinimap ? 'show' : 'hide'} widthClass="w-[152px]" options={[['show', '显示'], ['hide', '隐藏']]} onChange={(v) => updateUiPrefs({ showMinimap: v === 'show' })} />
-                <SelectRow label="显示设置" value={isFullscreen ? 'fullscreen' : 'windowed'} widthClass="w-[152px]" options={[['windowed', '窗口化'], ['fullscreen', '全屏']]} onChange={() => { void togglePlatformFullscreen(); }} />
-                <SelectRow label="键鼠控制指令来源" value={uiPrefs.keyboardControlSource} widthClass="w-[152px]" tip="切换键盘鼠标控制指令由官方客户端或自定义客户端接管" dataAttr="data-control-command-source-row" options={[['official', '官方客户端'], ['custom', '自定义客户端']]} onChange={(v) => updateUiPrefs({ keyboardControlSource: v as 'official' | 'custom' })} />
-                <SelectRow label="图传方向" value={uiPrefs.videoOrientation} widthClass="w-[152px]" options={[['normal', '正向'], ['reversed', '反向']]} onChange={(v) => updateUiPrefs({ videoOrientation: v as 'normal' | 'reversed' })} />
+              <div className="flex-1 rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] space-y-[10px]">
+                <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">图传</h3>
+                <ComboRow
+                  label="图传方向"
+                  value={uiPrefs.videoOrientation}
+                  valueColor="#42C4DC"
+                  options={[
+                    ['normal', '正向'],
+                    ['reversed', '反向'],
+                  ]}
+                  onChange={(v) => updateUiPrefs({ videoOrientation: v as 'normal' | 'reversed' })}
+                />
+                <ComboRow
+                  label="图传解码方式"
+                  value={videoDecodeMode}
+                  valueColor="#42C4DC"
+                  options={[
+                    ['auto', '自动调节'],
+                    ['software', '强制软解'],
+                  ]}
+                  onChange={(v) => {
+                    const next = v as 'auto' | 'software';
+                    setVideoDecodeMode(next);
+                    lastAppliedPrefs.videoDecodeMode = next;
+                  }}
+                />
+                <ComboRow
+                  label="信道配置"
+                  tip="推荐自动模式，系统将自动选择信道。如自动模式将多台设备分配至同一信道，可手动为设备分配信道。信道切换需要同步时间，请勿频繁切换。"
+                  value={videoChannel}
+                  valueColor="#C8D0DA"
+                  options={[
+                    ['-', '-'],
+                    ['自动', '自动'],
+                    ['信道 1', '信道 1'],
+                    ['信道 2', '信道 2'],
+                    ['信道 3', '信道 3'],
+                    ['信道 4', '信道 4'],
+                  ]}
+                  onChange={(v) => {
+                    setVideoChannel(v);
+                    lastAppliedPrefs.videoChannel = v;
+                  }}
+                />
               </div>
-              <div className="rounded-[3px] border border-[#34383F] bg-[#16181C] px-3 py-2 text-[11px] text-[#9AA4B2] flex items-center justify-between">
-                <span>指令源状态</span>
-                <span className="font-semibold text-[#00DBFF]">{uiPrefs.keyboardControlSource === 'official' ? '官方客户端接管' : '自定义客户端接管'}</span>
+            </div>
+
+            {/* COL 3: 硬件设置/图形设置 */}
+            <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[12px]">
+              <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">硬件设置/图形设置</h3>
+
+              <OfficialSliderRow
+                label="控制灵敏度"
+                value={sensitivity}
+                min={1}
+                max={100}
+                onChange={handleSensitivityChange}
+              />
+              <OfficialSliderRow
+                label="音量设置"
+                value={sfxPct}
+                min={0}
+                max={100}
+                onChange={(v) => patchAudioConfig({ sfxVolume: v / 100 })}
+              />
+              <OfficialSliderRow
+                label="背景音量设置"
+                value={bgmPct}
+                min={0}
+                max={100}
+                onChange={(v) => patchAudioConfig({ bgmVolume: v / 100 })}
+              />
+
+              <div className="pt-[2px] space-y-[10px]">
+                <ComboRow
+                  label="垂直同步"
+                  tip="启用垂直同步可以显著减少屏幕撕裂现象，但可能会增加画面延迟"
+                  widthClass="w-[110px]"
+                  value={vsync ? 'on' : 'off'}
+                  valueColor="#42C4DC"
+                  options={[
+                    ['off', '关闭'],
+                    ['on', '开启'],
+                  ]}
+                  onChange={(v) => {
+                    const next = v === 'on';
+                    setVsync(next);
+                    lastAppliedPrefs.vsync = next;
+                  }}
+                />
+                <ComboRow
+                  label="帧率设置"
+                  widthClass="w-[110px]"
+                  value={String(normalizedFps)}
+                  valueColor="#E8EEF5"
+                  options={[
+                    ['30', '30 FPS'],
+                    ['60', '60 FPS'],
+                    ['120', '120 FPS'],
+                  ]}
+                  onChange={(v) => patchRenderQuality({ maxFps: Number(v) as 30 | 60 | 120 })}
+                />
               </div>
-            </section>
+            </div>
+
+            {/* COL 4: UI 设置/操作设置 */}
+            <div className="rounded-[4px] border border-[#363D48] bg-[#191C22]/75 p-[18px] flex flex-col gap-[14px]">
+              <h3 className="text-[14.5px] font-bold text-[#EFF4F8]">UI 设置/操作设置</h3>
+
+              <div className="grid items-center gap-[12px]" style={{ gridTemplateColumns: '76px 1fr 1fr' }}>
+                <span className="text-[12.8px] text-[#B4C6DA]">自定义UI</span>
+                <button
+                  type="button"
+                  onClick={() => updateUiPrefs({ showCustomUi: !uiPrefs.showCustomUi })}
+                  className="h-[32px] rounded-[3px] border border-[#495160] bg-[#2C313A] hover:border-[#6A7688] text-[12.2px] text-[#E6ECF2] transition-colors cursor-pointer"
+                >
+                  {uiPrefs.showCustomUi ? '隐藏' : '显示'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearCustomUi?.();
+                    pushToast('info', '已清除当前自定义 UI 图层');
+                  }}
+                  className="h-[32px] rounded-[3px] border border-[#495160] bg-[#2C313A] hover:border-[#6A7688] text-[12.2px] text-[#E6ECF2] transition-colors cursor-pointer"
+                >
+                  清除
+                </button>
+              </div>
+
+              <ComboRow
+                label="准心显示"
+                value={uiPrefs.showCrosshair ? 'show' : 'hide'}
+                valueColor="#42C4DC"
+                options={[
+                  ['show', '显示'],
+                  ['hide', '隐藏'],
+                ]}
+                onChange={(v) => updateUiPrefs({ showCrosshair: v === 'show' })}
+              />
+              <ComboRow
+                label="小地图设置"
+                value={uiPrefs.showMinimap ? 'show' : 'hide'}
+                valueColor="#42C4DC"
+                options={[
+                  ['show', '显示'],
+                  ['hide', '隐藏'],
+                ]}
+                onChange={(v) => updateUiPrefs({ showMinimap: v === 'show' })}
+              />
+              <ComboRow
+                label="显示设置"
+                value={isFullscreen ? 'fullscreen' : 'windowed'}
+                valueColor="#42C4DC"
+                options={[
+                  ['fullscreen', '全屏'],
+                  ['windowed', '窗口化'],
+                ]}
+                onChange={(v) => {
+                  const wantFs = v === 'fullscreen';
+                  if (wantFs !== isFullscreen) void togglePlatformFullscreen();
+                }}
+              />
+              <ComboRow
+                label="键鼠控制指令来源"
+                tip="自定义客户端和官方客户端同时仅能通过一个来源生成发送给机器人的键鼠指令。"
+                value={uiPrefs.keyboardControlSource}
+                valueColor="#42C4DC"
+                dataAttr="data-control-command-source-row"
+                options={[
+                  ['official', '官方客户端'],
+                  ['custom', '自定义客户端'],
+                ]}
+                onChange={(v) => updateUiPrefs({ keyboardControlSource: v as 'official' | 'custom' })}
+              />
+            </div>
           </div>
 
-          {/* #181818 Bottom Full-Width 图传 Telemetry Bar */}
-          <div className="h-[58px] px-7 bg-[#181818] border-t border-[#34383F] flex flex-wrap items-center justify-between gap-4 text-[12.5px]">
-            <div className="flex flex-wrap items-center gap-5 text-[#C8D0DA]">
-              <span className="text-[14px] font-bold text-white">图传</span>
-              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: sensorsStatus.cdcSerialAttached ? '#8AE59D' : '#B03D3B' }} />图传串口</span>
-              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: hasActiveCamera ? '#8AE59D' : '#B03D3B' }} />工业相机</span>
-              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: linkOnline ? '#8AE59D' : '#B03D3B' }} />{linkOnline ? '已接入' : '未接入'}</span>
-            </div>
-            <div className="flex items-center gap-6 text-[#9AA4B2]">
-              <span>信道模式 <strong className="font-mono text-[#DCE4EE]">-</strong></span>
-              <span className="inline-flex items-center gap-1.5">
-                <span>速率</span>
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: hasActiveCamera ? '#8AE59D' : '#B03D3B' }} />
-                <strong className="font-mono text-[#DCE4EE]">{hasActiveCamera ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '--'}</strong>
+          {/* BOTTOM FULL-WIDTH VIDEO TRANSMISSION STATUS BAR (40px — Exact Native & Official Footer) */}
+          <div className="h-[40px] px-[24px] bg-[#16191F] border-t border-[#313640] flex items-center justify-between text-[12px]">
+            <div className="flex items-center gap-[16px]">
+              <span className="text-[13.5px] font-bold text-[#EFF4F8]">图传</span>
+              <span className="inline-flex items-center gap-[6px] text-[#C8D0DA]">
+                <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: vtSerialColor }} />
+                <span>图传串口</span>
               </span>
-              <span>温度 <strong className="font-mono text-[#DCE4EE]">-</strong></span>
-              <span>模式 <strong className="text-white">{matchSnapshot?.stage === MatchStage.InProgress ? '正赛' : '备赛'}</strong></span>
-              <span>信道 <strong className="font-mono text-[#DCE4EE]">-</strong></span>
+              <span className="inline-flex items-center gap-[6px] text-[#C8D0DA]">
+                <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: vtUsbColor }} />
+                <span>图传USB口</span>
+              </span>
+              <span className="inline-flex items-center gap-[6px] text-[#C8D0DA]">
+                <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: vtLinkColor }} />
+                <span>连接状态</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-[20px]">
+              <span className="inline-flex items-center gap-[6px]">
+                <span className="text-[#8F99A6]">信道模式</span>
+                <span className="text-[#DCE4EE]">{loggedIn ? '自动' : '-'}</span>
+              </span>
+              <span className="inline-flex items-center gap-[6px]">
+                <span className="text-[#8F99A6]">速率</span>
+                <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: vtRateColor }} />
+                <span className="font-mono text-[#DCE4EE]">
+                  {hasActiveCamera ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '-'}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-[6px]">
+                <span className="text-[#8F99A6]">温度</span>
+                <span className="text-[#DCE4EE]">-</span>
+              </span>
+              <span className="inline-flex items-center gap-[6px]">
+                <span className="text-[#8F99A6]">模式</span>
+                <span className="font-semibold text-[#EFF4F8]">
+                  {matchSnapshot?.stage === MatchStage.InProgress ? '正赛' : '备赛'}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-[6px]">
+                <span className="text-[#8F99A6]">信道</span>
+                <span className="text-[#DCE4EE]">{videoChannel}</span>
+              </span>
             </div>
           </div>
         </div>

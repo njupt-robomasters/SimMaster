@@ -169,7 +169,7 @@ export class LocalEngineBridge {
     if (welcome) {
       useAppStore
         .getState()
-        .pushToast('success', `已连接本地引擎 SimMaster.Engine v${welcome.engineVersion}`);
+        .pushToast('success', `已连接本地引擎 v${welcome.engineVersion}`);
       return;
     }
     this.localEngine.launchDesktopEngine(window.location.href);
@@ -220,7 +220,7 @@ export class LocalEngineBridge {
 
     if (backendId === 'simrender-shm') {
       if (!store.capabilities.canUseNativeSimRender) {
-        store.pushToast('warning', 'SimRender 本地热切需要本地桌面客户端并连接本地引擎');
+        store.pushToast('warning', '本地渲染器热切需要本地桌面客户端并连接本地引擎');
         return;
       }
       try {
@@ -238,7 +238,7 @@ export class LocalEngineBridge {
       } catch (err) {
         store.pushToast(
           'error',
-          `SimRender 启动失败: ${err instanceof Error ? err.message : String(err)}`,
+          `本地渲染器启动失败: ${err instanceof Error ? err.message : String(err)}`,
         );
         return;
       }

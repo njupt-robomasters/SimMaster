@@ -4,6 +4,8 @@ using SimMaster.Engine.Protocol;
 
 namespace SimMaster.Engine.Services;
 
+public readonly record struct ClientIdBindResult(bool Accepted, bool ReplacedClosedConnection = false);
+
 /// <summary>
 /// Routes canonical WebSocket JSON envelopes and enforces single active controller lease guards.
 /// Synchronized with web/src/contracts/LocalEngineProtocol.ts via LocalEngineProtocolParityTests.
@@ -81,7 +83,8 @@ public sealed class EngineEnvelopeRouter
 
     public async Task RouteTextEnvelopeAsync(
         string connectionClientId,
-        Action<string> bindClientId,
+        string connectionOwnerToken,
+        Func<string, ClientIdBindResult> tryBindClientId,
         string rawJson,
         CancellationToken ct = default)
     {
@@ -108,7 +111,7 @@ public sealed class EngineEnvelopeRouter
             switch (type)
             {
                 case "engine.hello":
-                    await HandleHelloAsync(connectionClientId, bindClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
+                    await HandleHelloAsync(connectionClientId, connectionOwnerToken, tryBindClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "engine.ping":
@@ -210,6 +213,7 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "net.relayFrame":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandleNetRelayFrameAsync(connectionClientId, DeserializeOrDefault<EngineNetRelayPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
@@ -245,7 +249,8 @@ public sealed class EngineEnvelopeRouter
 
     private async Task HandleHelloAsync(
         string currentClientId,
-        Action<string> bindClientId,
+        string connectionOwnerToken,
+        Func<string, ClientIdBindResult> tryBindClientId,
         JsonElement payload,
         string? reqId,
         CancellationToken ct)
@@ -260,9 +265,29 @@ public sealed class EngineEnvelopeRouter
 
         var resolvedId = string.IsNullOrWhiteSpace(hello.ClientId) ? currentClientId : hello.ClientId.Trim();
         var kind = ControlLeaseManager.NormalizeClientKind(hello.ClientKind);
-        bindClientId(resolvedId);
+        var bindResult = tryBindClientId(resolvedId);
+        if (!bindResult.Accepted
+            || !_lease.TryRegisterClient(
+                resolvedId,
+                kind,
+                hello.ClientLabel,
+                connectionOwnerToken,
+                out var reg,
+                replaceExistingOwner: bindResult.ReplacedClosedConnection))
+        {
+            _host.LogWarn("WS", $"Rejected colliding clientId '{resolvedId}' from connection '{currentClientId}': already bound to another active connection.");
+            await _host.SendReplyAsync(
+                currentClientId,
+                "engine.error",
+                new EngineErrorPayload(
+                    "CLIENT_ID_CONFLICT",
+                    $"ClientId '{resolvedId}' is already bound to another active connection. Use a unique clientId and send control.takeover to acquire control.",
+                    "engine.hello"),
+                reqId,
+                ct).ConfigureAwait(false);
+            return;
+        }
 
-        var reg = _lease.RegisterClient(resolvedId, kind, hello.ClientLabel);
         _host.LogInfo("WS", $"Client hello: id={resolvedId}, kind={kind}, label={hello.ClientLabel}, active={reg.ActiveControllerClientId}, epoch={reg.LeaseEpoch}, total={reg.ConnectedClientsCount}");
 
         await _host.SendReplyAsync(resolvedId, "engine.welcome", _host.BuildWelcomePayload(resolvedId, kind), reqId, ct).ConfigureAwait(false);

@@ -45,6 +45,14 @@ export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotIntern
   if (amount <= 0) return;
   robot.sentryMinutesCollected = minutes;
   robot.ammoRemaining += amount;
+  // Team-private event only (targetTeam = 1 for red, 2 for blue) — never leak to opponent!
+  emitRefereeEvent(
+    state,
+    'sentry_ammo',
+    `Sentry ${robot.id} collected +${amount} supply ammo.`,
+    'success',
+    robot.team === 'red' ? 1 : 2,
+  );
   state.onSupplyDelivered?.(robot.id, amount, 0);
 }
 

@@ -118,10 +118,10 @@ export function SystemPreferencesPage({ onClose }: SystemPreferencesPageProps) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col justify-between text-[#F0F4F8] overflow-hidden select-none"
+      className="fixed inset-0 z-40 flex flex-col justify-between text-[#F0F4F8] overflow-hidden select-none backdrop-blur-md"
       style={{
         background:
-          'linear-gradient(100deg, rgba(6, 10, 17, 0.93) 0%, rgba(7, 12, 21, 0.88) 54%, rgba(6, 10, 17, 0.92) 100%)',
+          'linear-gradient(100deg, rgba(6, 10, 17, 0.90) 0%, rgba(7, 12, 21, 0.84) 54%, rgba(6, 10, 17, 0.89) 100%)',
       }}
       data-system-preferences-page
       data-settings-overlay

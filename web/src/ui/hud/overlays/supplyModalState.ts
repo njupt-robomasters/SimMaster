@@ -5,11 +5,37 @@ import {
   computeAmmoQuotaStatus,
   computeImmediateRespawnCost,
   computeRemoteHealthCost,
+  computeSupplyStepper,
   hasOfficial7v7Props,
   REMOTE_AMMO_AMOUNT,
   REMOTE_AMMO_COST,
   SUPPLY_AMMO_STEP,
 } from '../hudUtils';
+
+export const HERO_42MM_STEP = 1;
+export const HERO_42MM_UNIT_COST = 15;
+export const HERO_42MM_QUOTA_WEIGHT = 10;
+export const REMOTE_42MM_AMMO_AMOUNT = 10;
+export const REMOTE_42MM_AMMO_COST = REMOTE_AMMO_COST;
+
+export function computeSupplyAmountStepper(
+  currentAmount: number,
+  deltaOrAction: number | 'max' | 'clear',
+  available: number,
+  step: number,
+): number {
+  if (step === SUPPLY_AMMO_STEP) {
+    return computeSupplyStepper(currentAmount, deltaOrAction, available);
+  }
+  const safeStep = Math.max(1, Math.trunc(step));
+  const safeAvail = Math.max(0, Math.floor(available / safeStep) * safeStep);
+  const upper = Math.max(safeStep, safeAvail);
+  if (deltaOrAction === 'max') return upper;
+  if (deltaOrAction === 'clear') return safeStep;
+  const raw = currentAmount + deltaOrAction;
+  const aligned = Math.trunc(raw / safeStep) * safeStep;
+  return Math.max(safeStep, Math.min(upper, aligned));
+}
 
 export interface DerivedSupplyModalsState {
   is7v7: boolean;
@@ -17,6 +43,9 @@ export interface DerivedSupplyModalsState {
   isPractice: boolean;
   caliberLabel: string;
   caliberCompact: string;
+  supplyStep: number;
+  unitCost: number;
+  localSupplyCost: number;
   teamGold: number;
   quota: ReturnType<typeof computeAmmoQuotaStatus>;
   maxPurchasable: number;
@@ -24,9 +53,15 @@ export interface DerivedSupplyModalsState {
   localSupplyError: string | null;
   remoteHpRestoreAmount: number;
   remoteHpCost: number;
+  remoteAmmo17Amount: number;
+  remoteAmmo17Cost: number;
+  remoteAmmo42Amount: number;
+  remoteAmmo42Cost: number;
   remoteCommonError: string | null;
   remoteHpError: string | null;
   remoteAmmoError: string | null;
+  remoteAmmo17Error: string | null;
+  remoteAmmo42Error: string | null;
   isDeadOverlay: boolean;
   showRespawnModal: boolean;
   timedRespawn: boolean;
@@ -69,9 +104,12 @@ export function deriveSupplyModalsState(params: {
     snapshot.stage === MatchStage.SelfCheck ||
     snapshot.stage === MatchStage.Countdown5s;
 
+  // Slot #1 is Heavy (重装, 42mm); Infantry/other slots use 17mm.
   const isHero = Boolean(robot && robot.robotId % 100 === 1);
   const caliberLabel = isHero ? '42 mm' : '17 mm';
   const caliberCompact = isHero ? '42mm' : '17mm';
+  const supplyStep = isHero ? HERO_42MM_STEP : SUPPLY_AMMO_STEP;
+  const unitCost = isHero ? HERO_42MM_UNIT_COST : 1;
 
   const isTeamRed = robot ? robot.team === 'red' : viewerTeam === 'red';
   const teamGold = isTeamRed ? snapshot.redGold : snapshot.blueGold;
@@ -81,14 +119,29 @@ export function deriveSupplyModalsState(params: {
   );
   const quota = computeAmmoQuotaStatus(supplyQuotaRobots, teamAmmoQuotaTotal, teamAmmoQuotaUsed);
 
-  const budgetAvailable = isPractice ? teamAmmoQuotaTotal : Math.max(0, teamGold);
-  const maxPurchasable =
-    Math.floor(Math.min(budgetAvailable, quota.remaining) / SUPPLY_AMMO_STEP) * SUPPLY_AMMO_STEP;
+  const maxPurchasable = isHero
+    ? Math.max(
+        0,
+        Math.min(
+          isPractice
+            ? Math.floor(teamAmmoQuotaTotal / HERO_42MM_QUOTA_WEIGHT)
+            : Math.floor(Math.max(0, teamGold) / HERO_42MM_UNIT_COST),
+          Math.floor(quota.remaining / HERO_42MM_QUOTA_WEIGHT),
+        ),
+      )
+    : Math.floor(
+        Math.min(isPractice ? teamAmmoQuotaTotal : Math.max(0, teamGold), quota.remaining) /
+          SUPPLY_AMMO_STEP,
+      ) * SUPPLY_AMMO_STEP;
 
   const clampedSupplyAmount = Math.max(
-    SUPPLY_AMMO_STEP,
-    Math.min(Math.max(SUPPLY_AMMO_STEP, maxPurchasable), supplyAmount),
+    supplyStep,
+    Math.min(Math.max(supplyStep, maxPurchasable), Math.trunc(supplyAmount)),
   );
+  const localSupplyCost = clampedSupplyAmount * unitCost;
+  const requiredQuotaEquivalent = isHero
+    ? clampedSupplyAmount * HERO_42MM_QUOTA_WEIGHT
+    : clampedSupplyAmount;
 
   const localSupplyError: string | null = !robot
     ? '请先按 P 登录机器人'
@@ -99,11 +152,11 @@ export function deriveSupplyModalsState(params: {
         : !robot.isAlive
           ? '机器人战亡，复活后可兑换'
           : !isPractice && !robot.inSupplyZone
-            ? '未在补给区或可补弹增益点'
-            : quota.remaining < clampedSupplyAmount
-              ? `超出本局全队购弹上限（剩余 ${quota.remaining} 发）`
-              : !isPractice && teamGold < clampedSupplyAmount
-                ? '队伍金币不足，无法兑换'
+            ? '未在补给区'
+            : quota.remaining < requiredQuotaEquivalent
+              ? `超出本局全队购弹上限（剩余 ${isHero ? Math.floor(quota.remaining / HERO_42MM_QUOTA_WEIGHT) : quota.remaining} 发）`
+              : !isPractice && teamGold < localSupplyCost
+                ? '金币不足，无法兑换'
                 : null;
 
   const remoteHpRestoreAmount = robot ? Math.round(robot.maxHp * 0.6) : 0;
@@ -123,14 +176,26 @@ export function deriveSupplyModalsState(params: {
               : null;
 
   const remoteHpError =
-    remoteCommonError ?? (!isPractice && teamGold < remoteHpCost ? '队伍金币不足，无法兑换' : null);
-  const remoteAmmoError =
+    remoteCommonError ?? (!isPractice && teamGold < remoteHpCost ? '金币不足，无法兑换' : null);
+  const remoteAmmo17Error =
     remoteCommonError ??
-    (quota.remaining < REMOTE_AMMO_AMOUNT
-      ? '本次兑换将超过全队 1000 发购弹上限'
-      : !isPractice && teamGold < REMOTE_AMMO_COST
-        ? '队伍金币不足，无法兑换'
-        : null);
+    (isHero
+      ? '当前重装机器人仅支持 42mm 弹丸'
+      : quota.remaining < REMOTE_AMMO_AMOUNT
+        ? '本次兑换将超过全队 1000 发购弹上限'
+        : !isPractice && teamGold < REMOTE_AMMO_COST
+          ? '金币不足，无法兑换'
+          : null);
+  const remoteAmmo42Error =
+    remoteCommonError ??
+    (!isHero
+      ? '当前机器人仅支持 17mm 弹丸'
+      : quota.remaining < REMOTE_42MM_AMMO_AMOUNT * HERO_42MM_QUOTA_WEIGHT
+        ? '本次兑换将超过全队购弹上限'
+        : !isPractice && teamGold < REMOTE_42MM_AMMO_COST
+          ? '金币不足，无法兑换'
+          : null);
+  const remoteAmmoError = isHero ? remoteAmmo42Error : remoteAmmo17Error;
 
   const isDeadOverlay = Boolean(
     robot &&
@@ -162,6 +227,9 @@ export function deriveSupplyModalsState(params: {
     isPractice,
     caliberLabel,
     caliberCompact,
+    supplyStep,
+    unitCost,
+    localSupplyCost,
     teamGold,
     quota,
     maxPurchasable,
@@ -169,9 +237,15 @@ export function deriveSupplyModalsState(params: {
     localSupplyError,
     remoteHpRestoreAmount,
     remoteHpCost,
+    remoteAmmo17Amount: REMOTE_AMMO_AMOUNT,
+    remoteAmmo17Cost: REMOTE_AMMO_COST,
+    remoteAmmo42Amount: REMOTE_42MM_AMMO_AMOUNT,
+    remoteAmmo42Cost: REMOTE_42MM_AMMO_COST,
     remoteCommonError,
     remoteHpError,
     remoteAmmoError,
+    remoteAmmo17Error,
+    remoteAmmo42Error,
     isDeadOverlay,
     showRespawnModal,
     timedRespawn,

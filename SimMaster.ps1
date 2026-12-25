@@ -1,7 +1,8 @@
 # SimMaster 2027 - Windows CLI Entrypoint (PowerShell 5.1+)
 $ErrorActionPreference = 'Stop'
 $RepoRoot = $PSScriptRoot
-$PreviewUrl = 'http://localhost:18080'
+$PreviewDefaultPort = 8080
+$PreviewUrl = "http://localhost:$PreviewDefaultPort"
 
 function Resolve-LatestDesktopExe {
     foreach ($rel in @('release\win-x64\SimMaster.exe', 'release\dist\win-x64\SimMaster.exe')) {
@@ -12,7 +13,7 @@ function Resolve-LatestDesktopExe {
 }
 
 function Show-Help {
-    Write-Host @"
+    Write-Output @"
 SimMaster 2027 - Windows Entrypoint
 
 Usage:
@@ -56,15 +57,22 @@ function Ensure-PreviewReady {
     }
 }
 
-function Test-PreviewRunning {
-    try { return ((Invoke-WebRequest -Uri 'http://127.0.0.1:18080/__health' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) }
-    catch { return $false }
+function Find-RunningPreviewUrl {
+    foreach ($p in $PreviewDefaultPort..($PreviewDefaultPort + 9)) {
+        try {
+            if ((Invoke-WebRequest -Uri "http://127.0.0.1:$p/__health" -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200) {
+                return "http://localhost:$p"
+            }
+        } catch {}
+    }
+    return $null
 }
 
 if ($args.Count -eq 0) {
     $exe = Resolve-LatestDesktopExe
     if ($exe) { & $exe; exit $LASTEXITCODE }
-    if (Test-PreviewRunning) { Write-Host "SimMaster web preview is running at $PreviewUrl"; Start-Process $PreviewUrl; exit 0 }
+    $runningUrl = Find-RunningPreviewUrl
+    if ($runningUrl) { Write-Host "SimMaster web preview is running at $runningUrl"; Start-Process $runningUrl; exit 0 }
     Ensure-PreviewReady; Require-Tool 'node'; Start-Process $PreviewUrl
     Invoke-Step 'node' @('scripts/preview-server.mjs'); exit 0
 }

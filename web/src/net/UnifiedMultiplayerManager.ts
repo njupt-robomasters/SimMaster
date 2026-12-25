@@ -445,6 +445,7 @@ export class UnifiedMultiplayerManager {
         getPeerAuthContext: () => this.peerAuthContext(), remoteSync: this.remoteSync,
         acceptMatchTick: (t) => this.stateSync.acceptInboundMatchTick(t, (seq) => this.hostMigration.recordWorldSequence(seq)),
         mergePropState: (prop) => this.stateSync.mergePropState(prop), acceptRoomMeta: (meta) => this.stateSync.acceptInboundRoomMeta(meta),
+        applyRoomMeta: (patch) => this.updateSnapshot(patch),
         applyRobotParameters: (params) => this.updateSnapshot({ robotParameters: params }),
         applyLobbyRules: (rules) => void this.applyLobbyRules(rules),
         setHandshakeError: (reason) => this.updateSnapshot({ status: 'error', lastError: reason }),

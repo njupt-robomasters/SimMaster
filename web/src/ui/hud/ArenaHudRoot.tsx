@@ -12,6 +12,8 @@ import { SettlementOverlay } from './SettlementOverlay';
 import { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
 import { MatchStartOverlay } from './MatchStartOverlay';
 import { PenaltyScreen } from './PenaltyScreen';
+import { OfficialAuxPanelsHost } from './overlays/OfficialAuxPanelsHost';
+import { UnderGoldCaptureBanners } from './overlays/UnderGoldCaptureBanners';
 
 function useHudScale(): number {
   const [scale, setScale] = useState<number>(() => {
@@ -35,6 +37,10 @@ export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
   isSpectator?: boolean;
   /** Toggle official 0x0301 Custom UI layer visibility from the P-key Settings modal. */
   showCustomUi?: boolean;
+  /** Whether the local robot supercapacitor bar & joule readout are enabled. */
+  superCapEnabled?: boolean;
+  /** Whether chassis power limiting is active (false when unlimited power is enabled). */
+  powerLimitEnabled?: boolean;
   /** Opens the P-key Login & Settings modal from the Spectator login prompt. */
   onOpenPlayerSettings?: () => void;
 };
@@ -63,7 +69,8 @@ export function ArenaHudRoot({
   minimapPings = [],
   showCrosshair = true,
   previewAimbotCamera = false,
-  aimbotExposureEv = -3.2,
+  aimbotExposureEv = -3.0,
+  aimbotExposureMs,
   autoAimLock,
   hitMarker = null,
   activeKeys,
@@ -80,6 +87,8 @@ export function ArenaHudRoot({
   outOfCombatSeconds = 0,
   bufferEnergyJ,
   superCapCapacityJ,
+  superCapEnabled,
+  powerLimitEnabled,
   moduleLinks,
   canManageRoom = true,
   showMinimap = true,
@@ -181,7 +190,7 @@ export function ArenaHudRoot({
   } as Partial<React.ComponentProps<typeof TopScoreboardBar>>;
 
   const handleQuickKey = (code: string) => {
-    if (code === 'KeyO') {
+    if (code === 'KeyO' || code === 'KeyI') {
       setSupplyModal(activeSupplyModal === 'ammo' ? 'none' : 'ammo');
     } else if (code === 'KeyH') {
       setSupplyModal(activeSupplyModal === 'hp' ? 'none' : 'hp');
@@ -192,6 +201,38 @@ export function ArenaHudRoot({
     }
     onQuickKeyAction?.(code);
   };
+
+  // Official Heavy (slot #1 重装) I-key opens 42mm supply modal cleanly alongside Infantry O-key
+  const isLocalHeavy = Boolean(
+    !resolvedIsSpectator && (localRobot ?? possessedRobot) && (localRobot ?? possessedRobot)!.robotId % 100 === 1,
+  );
+  useEffect(() => {
+    if (!isLocalHeavy || isYellowScreenBlocked || activeSupplyModal !== 'none') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyI') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[data-player-settings-panel], [data-settlement-overlay], [data-identity-modal]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setSupplyModal('ammo');
+      onQuickKeyAction?.('KeyI');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isLocalHeavy, isYellowScreenBlocked, activeSupplyModal, onQuickKeyAction]);
 
   return (
     <div
@@ -214,6 +255,7 @@ export function ArenaHudRoot({
         hitMarker={hitMarker}
         previewAimbotCamera={previewAimbotCamera}
         aimbotExposureEv={aimbotExposureEv}
+        aimbotExposureMs={aimbotExposureMs}
         isMatchFinished={snapshot.stage === MatchStage.Settlement}
       />
 
@@ -237,6 +279,7 @@ export function ArenaHudRoot({
             {...scoreboardSpectatorProp}
             snapshot={snapshot}
             viewerTeam={viewerTeam}
+            localRobotId={resolvedIsSpectator ? null : localRobotId}
             attachedRobotId={resolvedIsSpectator ? attachedRobotId : null}
             renderStats={renderStats}
             perf={perf}
@@ -270,6 +313,8 @@ export function ArenaHudRoot({
             outOfCombatSeconds={outOfCombatSeconds}
             bufferEnergyJ={bufferEnergyJ}
             superCapCapacityJ={superCapCapacityJ}
+            superCapEnabled={superCapEnabled}
+            powerLimitEnabled={powerLimitEnabled}
             activeKeys={activeKeys}
             mouseInput={mouseInput}
             moduleLinks={moduleLinks}
@@ -300,6 +345,15 @@ export function ArenaHudRoot({
             />
           )}
 
+          {/* Legacy Under-Gold Capture Progress Bars (Outpost 5s / Enemy Fortress 10s+3s / 3V3 ControlZones) */}
+          <UnderGoldCaptureBanners
+            snapshot={snapshot}
+            focusRobotId={resolvedIsSpectator ? (attachedRobotId ?? 0) : (localRobotId ?? possessedRobot?.robotId ?? 0)}
+            hudScale={hudScale}
+            topBarCollapsed={topBarCollapsed}
+            showControlZones={topBarCollapsed}
+          />
+
           {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals + 6s Delivery Banner */}
           <PowerRuneAndSupplyOverlays
             snapshot={snapshot}
@@ -319,6 +373,15 @@ export function ArenaHudRoot({
           />
         </>
       )}
+
+      {/* Official Auxiliary Panels Host (Hold Tab / ~ / F12) */}
+      <OfficialAuxPanelsHost
+        snapshot={snapshot}
+        localRobot={resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot)}
+        isSpectator={resolvedIsSpectator}
+        disabled={Boolean(isYellowScreenBlocked || activeSupplyModal !== 'none' || suppressPlayerHud)}
+        hudScale={hudScale}
+      />
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}
       <SettlementOverlay

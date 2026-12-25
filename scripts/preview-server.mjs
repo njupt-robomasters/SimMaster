@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local and LAN preview static web server (default port 18080, non-HTTPS compatible).
+ * Local and LAN preview static web server (default port 8080 with automatic 8081..8089 fallback, non-HTTPS compatible).
  * Serves `tmp/preview/web/` by default (override via `--dir <path>`) with cache headers:
  * - `index.html` and `assets/manifest.json`: `Cache-Control: no-cache, no-store, must-revalidate`
  * - Hashed JS/CSS chunks: `Cache-Control: public, max-age=31536000, immutable`
@@ -19,9 +19,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
+const DEFAULT_PORT = 8080;
+const AUTO_PORT_MAX_OFFSET = 9; // 8080..8089
 
 function parseArgs(argv) {
-  let port = Number(process.env.PREVIEW_PORT || 18080);
+  let port = process.env.PREVIEW_PORT ? Number(process.env.PREVIEW_PORT) : DEFAULT_PORT;
+  let explicitPort = Boolean(process.env.PREVIEW_PORT);
   let host = process.env.PREVIEW_HOST || '0.0.0.0';
   let webDir = process.env.PREVIEW_DIR
     ? path.resolve(process.env.PREVIEW_DIR)
@@ -34,8 +37,10 @@ function parseArgs(argv) {
       showHelp = true;
     } else if (arg === '--port' && i + 1 < argv.length) {
       port = Number(argv[++i]);
+      explicitPort = true;
     } else if (arg.startsWith('--port=')) {
       port = Number(arg.slice('--port='.length));
+      explicitPort = true;
     } else if (arg === '--dir' && i + 1 < argv.length) {
       webDir = path.resolve(argv[++i]);
     } else if (arg.startsWith('--dir=')) {
@@ -46,20 +51,21 @@ function parseArgs(argv) {
       host = arg.slice('--host='.length);
     }
   }
-  return { port, host, webDir, showHelp };
+  return { port, explicitPort, host, webDir, showHelp };
 }
 
 const opts = parseArgs(process.argv.slice(2));
 if (opts.showHelp) {
   console.log(
     'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>]\n' +
-      `  Default port: 18080\n` +
+      `  Default port: ${DEFAULT_PORT} (auto-fallback ${DEFAULT_PORT + 1}..${DEFAULT_PORT + AUTO_PORT_MAX_OFFSET} if occupied)\n` +
       `  Default dir:  ${path.join(REPO_ROOT, 'tmp', 'preview', 'web')}`,
   );
   process.exit(0);
 }
 
-const PORT = Number.isFinite(opts.port) ? opts.port : 18080;
+const BASE_PORT = Number.isFinite(opts.port) ? opts.port : DEFAULT_PORT;
+const EXPLICIT_PORT = opts.explicitPort;
 const HOST = opts.host;
 const WEB_DIR = opts.webDir;
 const FALLBACK_ASSETS_DIR = path.join(REPO_ROOT, 'assets');
@@ -195,12 +201,29 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  const actualPort = server.address().port;
-  console.log(`[SimMaster Preview Server] Listening on http://${HOST}:${actualPort} (PID ${process.pid})`);
-  console.log(`  Local: http://localhost:${actualPort}`);
-  for (const ip of getLanAddresses()) {
-    console.log(`  LAN:   http://${ip}:${actualPort}`);
-  }
-  console.log(`  Root:  ${WEB_DIR}`);
-});
+function listenWithFallback(targetPort, attempt = 0) {
+  const onError = (err) => {
+    if (err && err.code === 'EADDRINUSE' && !EXPLICIT_PORT && targetPort > 0 && attempt < AUTO_PORT_MAX_OFFSET) {
+      const nextPort = targetPort + 1;
+      console.warn(`[SimMaster Preview Server] Port ${targetPort} is occupied, trying ${nextPort}...`);
+      listenWithFallback(nextPort, attempt + 1);
+      return;
+    }
+    console.error(`[SimMaster Preview Server] Failed to bind ${HOST}:${targetPort}: ${err?.message || err}`);
+    process.exit(1);
+  };
+
+  server.once('error', onError);
+  server.listen(targetPort, HOST, () => {
+    server.off('error', onError);
+    const actualPort = server.address().port;
+    console.log(`[SimMaster Preview Server] Listening on http://${HOST}:${actualPort} (PID ${process.pid})`);
+    console.log(`  Local: http://localhost:${actualPort}`);
+    for (const ip of getLanAddresses()) {
+      console.log(`  LAN:   http://${ip}:${actualPort}`);
+    }
+    console.log(`  Root:  ${WEB_DIR}`);
+  });
+}
+
+listenWithFallback(BASE_PORT);

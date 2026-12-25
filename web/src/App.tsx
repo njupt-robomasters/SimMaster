@@ -18,10 +18,14 @@ import {
 import { TouchLayoutEditor } from '@/ui/mobile';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 
-export const OPEN_SETTINGS_EXPANDED_EVENT = 'simmaster:open-settings-expanded';
-
 const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
+
+const FLOATING_DISMISSIBLE_SELECTOR =
+  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover]`;
+
+const SYSTEM_PAGE_POPOVER_SELECTOR =
+  '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover], [data-system-preferences-page] [data-quick-audio-popover]';
 
 function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -32,14 +36,13 @@ function isEditableEventTarget(target: EventTarget | null): boolean {
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
   const openOverlays = useAppStore((s) => s.openOverlays);
+  const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(null);
 
   const handleOpenSystemPreferences = useCallback(() => {
-    const st = useAppStore.getState();
-    st.setSettingsTab('system');
-    st.openOverlay('settings');
+    useAppStore.getState().openSystemPreferences();
   }, []);
 
   useEffect(() => {
@@ -48,34 +51,40 @@ function SimMasterShell() {
     return unsub;
   }, []);
 
-  useEffect(() => {
-    const onDirectOpen = () => handleOpenSystemPreferences();
-    window.addEventListener(OPEN_SETTINGS_EXPANDED_EVENT, onDirectOpen);
-    return () => window.removeEventListener(OPEN_SETTINGS_EXPANDED_EVENT, onDirectOpen);
-  }, [handleOpenSystemPreferences]);
-
-  // Unified screen-aware ESC router:
-  // - Main Menu: ESC does NOTHING (blocks ArenaViewport's InputAdapter from opening settings)
-  // - Create Room / Join Match / Standalone System Page: ESC cleanly returns to Main Menu
-  // - Inside Arena: 1st ESC (when no other modal is open) opens ArenaEscConfirmModal; 2nd ESC dismisses it
+  // Unified screen-aware ESC router strictly following visual z-index priority:
+  // 1. Keybind capture (`[data-keybind-capturing="true"]`) always cancels capture first
+  // 2. Blocking modals (`identityModal` z-60 > `settings` / `playerSettings` / `touchEditor` z-50)
+  // 3. Floating popovers & windows (`top-chrome` z-48 > `MeshTopologyWindow` z-46 > `HudRoomPanel` z-45)
+  // 4. Non-modal HUD tools (`oscilloscope` / `vt13` z-40)
+  // 5. Screen navigation (Main Menu: no-op; Sub-pages: back to Menu; Arena: open ArenaEscConfirmModal)
   useEffect(() => {
     const onEscapeCapture = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || isEditableEventTarget(e.target)) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector(TOP_POPOVER_SELECTOR)) {
+      if (typeof document !== 'undefined' && document.querySelector('[data-keybind-capturing="true"]')) {
         return;
       }
 
       const st = useAppStore.getState();
 
+      // Priority 1: z-[60] IdentityModal
       if (st.openOverlays.identityModal) {
         e.preventDefault();
         e.stopImmediatePropagation();
         st.closeOverlay('identityModal');
         return;
       }
+
+      // Priority 2: z-50 blocking modals (yield only if SystemPreferencesPage's own top popover is open)
       if (st.openOverlays.settings) {
+        if (
+          st.settingsOverlayMode === 'system-preferences' &&
+          typeof document !== 'undefined' &&
+          document.querySelector(SYSTEM_PAGE_POPOVER_SELECTOR)
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopImmediatePropagation();
         st.closeOverlay('settings');
@@ -87,6 +96,19 @@ function SimMasterShell() {
         st.closeOverlay('playerSettings');
         return;
       }
+      if (st.openOverlays.touchEditor) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('touchEditor');
+        return;
+      }
+
+      // Priority 3: z-[45]..z-[48] floating popovers / topology window (above z-40 tool panels)
+      if (typeof document !== 'undefined' && document.querySelector(FLOATING_DISMISSIBLE_SELECTOR)) {
+        return;
+      }
+
+      // Priority 4: z-40 non-blocking diagnostic windows
       if (st.openOverlays.oscilloscope) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -97,12 +119,6 @@ function SimMasterShell() {
         e.preventDefault();
         e.stopImmediatePropagation();
         st.closeOverlay('vt13');
-        return;
-      }
-      if (st.openOverlays.touchEditor) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        st.closeOverlay('touchEditor');
         return;
       }
 
@@ -179,12 +195,12 @@ function SimMasterShell() {
       }
       if (
         typeof document !== 'undefined' &&
-        document.querySelector(`${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window]`)
+        document.querySelector(`${FLOATING_DISMISSIBLE_SELECTOR}, [data-keybind-capturing="true"]`)
       ) {
         return;
       }
       e.preventDefault();
-      st.openOverlay('settings');
+      st.openArenaEscModal();
     };
 
     window.addEventListener('keydown', onEscapeCapture, true);
@@ -196,6 +212,8 @@ function SimMasterShell() {
   }, []);
 
   const showNonBlockingSwitchBar = Boolean(loadProgress && !loadProgress.isBlocking);
+  const hidePreArenaLayerForSystemPrefs =
+    openOverlays.settings && settingsOverlayMode === 'system-preferences';
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#070B12] text-slate-100">
@@ -203,7 +221,7 @@ function SimMasterShell() {
       <ArenaViewport />
 
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
-      {screen !== 'arena' && (
+      {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
         <div className="relative z-10 w-full h-full pointer-events-auto">
           {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} />}
           {screen === 'solo-setup' && <SoloSetupPanel />}

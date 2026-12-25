@@ -49,25 +49,14 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
           )}
           <span className="text-[13px] font-bold text-[#F1F6FC]">音频控制</span>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] font-semibold border ${
-              isMuted
-                ? 'bg-[#2A1219]/80 border-[#C93844]/65 text-[#FF9DA6]'
-                : 'bg-[#0E2A38]/80 border-[#00B4D8]/55 text-[#7CE6FC]'
-            }`}
-          >
-            {isMuted ? '已静音' : `SFX ${sfxPct}% · BGM ${bgmPct}%`}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer"
-            aria-label="关闭音频面板"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer"
+          aria-label="关闭音频面板"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Global Mute Row */}
@@ -83,8 +72,8 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
       <div className={`space-y-2 transition-opacity ${isMuted ? 'opacity-60' : 'opacity-100'}`}>
         <div className="flex items-center gap-2">
           <TacticalNumberSlider
-            label="音效音量 (SFX)"
-            labelClassName="w-[88px]"
+            label="音效音量"
+            labelClassName="w-[62px]"
             value={sfxPct}
             min={0}
             max={100}
@@ -106,8 +95,8 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
 
         <div className="flex items-center gap-2">
           <TacticalNumberSlider
-            label="背景音乐 (BGM)"
-            labelClassName="w-[88px]"
+            label="背景音乐"
+            labelClassName="w-[62px]"
             value={bgmPct}
             min={0}
             max={100}

@@ -15,11 +15,6 @@ export { HeatReticleCanvas } from './HeatReticleCanvas';
 export type { HeatReticleCanvasProps } from './HeatReticleCanvas';
 export { CustomUiCanvas } from './CustomUiCanvas';
 export type { CustomUiCanvasProps } from './CustomUiCanvas';
-export { OfficialMinimapCanvas, OfficialMouseInputStrip } from './OfficialMinimapCanvas';
-export type {
-  OfficialMinimapCanvasProps,
-  OfficialMouseInputStripProps,
-} from './OfficialMinimapCanvas';
 export { MinimapOverlay } from './MinimapOverlay';
 export type { MinimapOverlayProps } from './MinimapOverlay';
 export { Robot3dMarkerOverlay, projectRobotMarkersTo2D } from './Robot3dMarkerOverlay';

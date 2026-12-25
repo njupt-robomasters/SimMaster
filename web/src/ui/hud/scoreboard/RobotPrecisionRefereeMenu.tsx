@@ -8,7 +8,13 @@ import {
   CUSTOM_POWER_LIMIT_MIN_W,
 } from '@/sim/referee/refereeCommands';
 import type { ArenaHudMemberInfo } from '../hudTypes';
-import type { RobotContextMenuState } from './ScoreboardPopovers';
+import type { RosterSlotMeta } from '../hudUtils';
+import type { AnchorPos } from './scoreboardHelpers';
+
+export interface RobotContextMenuState {
+  meta: RosterSlotMeta;
+  pos: AnchorPos;
+}
 
 const LEVEL_BUTTONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 

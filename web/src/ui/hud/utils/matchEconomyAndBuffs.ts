@@ -289,18 +289,6 @@ export function formatOfficialBuffItems(
     });
   }
 
-  if ((robot.rfidMask1 !== 0 || robot.rfidMask2 !== 0) && items.length === 0) {
-    items.push({
-      id: 'rfid',
-      icon: 'rfid',
-      valueText: 'RFID',
-      remainingSeconds: 2,
-      durationSeconds: 2,
-      detail: 'RFID 增益区识别中',
-      sustained: true,
-    });
-  }
-
   return items;
 }
 
@@ -317,6 +305,43 @@ export function derive3v3ControlZones(
     { id: 2, title: '中央控制区' },
     { id: 1, title: '蓝方高地' },
   ];
+
+  if (snapshot.controlZones && snapshot.controlZones.length > 0) {
+    return defs.map((def) => {
+      const zone = snapshot.controlZones!.find((z) => z.id === def.id);
+      const redP = zone ? Math.max(0, Math.min(5, zone.redCaptureProgressSeconds)) : 0;
+      const blueP = zone ? Math.max(0, Math.min(5, zone.blueCaptureProgressSeconds)) : 0;
+      const redActive = Boolean(zone?.redActive);
+      const blueActive = Boolean(zone?.blueActive);
+      const contested = redActive && blueActive;
+      const owner: 'red' | 'blue' | null =
+        zone && (zone.owner === 'red' || zone.owner === 'blue') ? zone.owner : null;
+      const team: 'red' | 'blue' | null =
+        owner ?? (redP > 0 ? 'red' : blueP > 0 ? 'blue' : null);
+      const teamLabel = team === 'red' ? '红方' : '蓝方';
+      const statusText = owner
+        ? `${teamLabel}已占领`
+        : contested
+          ? '争夺中'
+          : team
+            ? `${teamLabel}占领中`
+            : '中立';
+
+      return {
+        id: def.id,
+        title: def.title,
+        owner,
+        redProgressSec: redP,
+        blueProgressSec: blueP,
+        redActive,
+        blueActive,
+        contested,
+        statusText,
+        progressSec: Math.max(redP, blueP),
+        maxProgressSec: 5,
+      };
+    });
+  }
 
   return defs.map((def) => {
     const matched = snapshot.territories.find((t) => t.kind === def.id);

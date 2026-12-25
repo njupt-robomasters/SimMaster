@@ -1,4 +1,5 @@
 import type {
+  MatchControlZoneSnapshot,
   MatchRobotSnapshot,
   MatchRuneSnapshot,
   MatchSnapshot,
@@ -11,6 +12,7 @@ import {
   isFireLocked,
   isRobotAlive,
   MATCH_STAGE,
+  outOfCombatRemaining,
   teamIndex,
   type RefereeRuntimeState,
 } from './refereeInternalTypes';
@@ -200,11 +202,21 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         kills: r.kills,
         rfidMask1,
         rfidMask2,
+        captureSeconds: r.captureSeconds,
+        captureHoldSeconds: r.captureHoldSeconds,
+        outOfCombatSeconds: outOfCombatRemaining(state, r),
+        pendingAmmoDelaySeconds: r.pendingAmmoDelay,
+        pendingAmmoAmount: r.pendingAmmo,
+        pendingHealDelaySeconds: r.pendingHealDelay,
+        pendingHealAmount: r.pendingHealAmount,
+        deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
         buffs: r.buffs.map((b) => ({
           kind: b.kind,
           value: b.value,
           remainingSeconds: b.remainingSeconds,
           totalSeconds: b.totalSeconds,
+          sourceCode: b.sourceCode,
+          isSustainedActive: b.isSustainedActive,
         })),
       };
     });
@@ -217,6 +229,17 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     captureProgressSeconds: t.captureProgress,
     fullControlProgressSeconds: t.fullControlProgress,
     highGroundHolder: t.highGroundHolder ?? 'none',
+    redActive: t.redActive,
+    blueActive: t.blueActive,
+  }));
+
+  const controlZones: MatchControlZoneSnapshot[] = state.controlZones.map((z) => ({
+    id: z.id,
+    owner: z.owner ?? 'none',
+    redActive: z.redActive,
+    blueActive: z.blueActive,
+    redCaptureProgressSeconds: z.redProgress,
+    blueCaptureProgressSeconds: z.blueProgress,
   }));
 
   const rune: MatchRuneSnapshot = {
@@ -264,6 +287,17 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     totalRounds: state.totalRounds,
     robots,
     territories,
+    controlZones,
+    redOutpostRebuilds: state.rebuildCounts[0],
+    blueOutpostRebuilds: state.rebuildCounts[1],
+    recentEvents: state.recentEvents.map((evt) => ({
+      seq: evt.seq,
+      timestampSec: evt.timestampSec,
+      code: evt.code,
+      message: evt.message,
+      tone: evt.severity === 'warn' ? 'warning' : evt.severity,
+      targetTeam: evt.targetTeam,
+    })),
     rune,
     customUiGraphics: state.customUiGraphics.slice(),
     muzzleSpeedMps: state.lastMuzzleSpeedMps,

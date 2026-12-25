@@ -127,16 +127,17 @@ export function TopScoreboardBar({
   const is3v3 = snapshot.arenaId === 'rmul2027_3v3';
   const isFreeRoam = snapshot.arenaId === 'lab_flat';
   const stageMeta = getStageMeta(snapshot.stage, snapshot.arenaId);
+  const standbyClockText = getStandbyStandardClockText(snapshot.arenaId).replace(/^0(\d:\d{2})$/, '$1');
   const clockText =
     snapshot.stage === MatchStage.NotStarted && snapshot.phaseRemainingSeconds <= 0
-      ? getStandbyStandardClockText(snapshot.arenaId)
+      ? standbyClockText
       : formatMatchClock(snapshot.phaseRemainingSeconds, isFreeRoam, snapshot.stage);
   const urgent = isUrgentCountdown(snapshot.stage, snapshot.phaseRemainingSeconds);
   const hasRosterMembership = Boolean(membersByRobotId && membersByRobotId.size > 0);
   const redMetric = formatArenaPrimaryMetric(snapshot, 'red');
   const blueMetric = formatArenaPrimaryMetric(snapshot, 'blue');
-  const redOutpostTerritory = snapshot.territories.find((t) => t.team === 'red' && t.kind === 1);
-  const blueOutpostTerritory = snapshot.territories.find((t) => t.team === 'blue' && t.kind === 1);
+  const redOutpostTerritory = snapshot.territories.find((t) => t.team === 'red' && t.kind === 0);
+  const blueOutpostTerritory = snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0);
   const redOutpostTemp =
     redOutpostTerritory && redOutpostTerritory.temporaryOwner !== 'none' ? redOutpostTerritory.temporaryOwner : null;
   const blueOutpostTemp =
@@ -239,7 +240,7 @@ export function TopScoreboardBar({
       <div
         className="pointer-events-none absolute inset-x-0 top-0"
         style={{
-          height: Math.round(150 * hudScale),
+          height: Math.round(176 * hudScale),
           background:
             'linear-gradient(180deg, rgba(10,15,22,0.77) 0%, rgba(14,20,30,0.40) 58%, rgba(14,20,30,0) 100%)',
         }}
@@ -258,10 +259,10 @@ export function TopScoreboardBar({
         hudScale={hudScale}
       />
 
-      {/* Main 2027 official top scoreboard */}
+      {/* Main 2027 official top scoreboard (D1 widened Row 1 ~1532px, zero corner overlap at 720p/1080p) */}
       {!collapsed && (
         <div
-          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[3px]"
+          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[4px]"
           style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
           data-official-scoreboard
         >
@@ -324,13 +325,14 @@ export function TopScoreboardBar({
             )}
           </div>
 
-          {/* Row B: Red Roster | Center Economy & Control | Blue Roster */}
-          <div className="grid grid-cols-[548px_auto_548px] items-start">
+          {/* Row B: Red Roster | Center Economy & Control | Blue Roster (Native 1:1 VerticalAlignment=Center) */}
+          <div className="grid grid-cols-[548px_auto_548px] items-center">
             <RosterStrip
               roster={redRoster}
               snapshot={snapshot}
               membersByRobotId={membersByRobotId}
               mirrorRight={false}
+              localRobotId={resolvedLocalRobotId}
               attachedRobotId={attachedRobotId}
               isSpectator={resolvedIsSpectator}
               canSeeTeamInfo={canSeeRed}
@@ -342,7 +344,7 @@ export function TopScoreboardBar({
               onRightClick={handleRosterRightClick}
             />
 
-            <div className="flex shrink-0 flex-col items-center gap-1 pt-[12px]" data-center-economy-strip>
+            <div className="flex shrink-0 flex-col items-center justify-center gap-1 self-center pt-[4px]" data-center-economy-strip>
               <div className="flex shrink-0 flex-nowrap items-center justify-center gap-[6px]">
                 {is7v7 && (
                   <div
@@ -407,6 +409,7 @@ export function TopScoreboardBar({
               snapshot={snapshot}
               membersByRobotId={membersByRobotId}
               mirrorRight
+              localRobotId={resolvedLocalRobotId}
               attachedRobotId={attachedRobotId}
               isSpectator={resolvedIsSpectator}
               canSeeTeamInfo={canSeeBlue}

@@ -126,6 +126,7 @@ export interface InputAdapterOptions {
   isLoggedInPlayer?: boolean;
   robotActiveOnline?: boolean;
   allowDirectDrive?: boolean;
+  autoAimMode?: 'off' | 'enemy' | 'both';
   /** Official BigRuneStatus gate (logged-in alive Infantry + activatable rune). Defaults true for unit tests. */
   canActivatePowerRune?: boolean;
   robotCapabilities?: RobotInputCapabilities;
@@ -155,6 +156,7 @@ export class InputAdapter {
   private isLoggedInPlayer: boolean;
   private robotActiveOnline: boolean;
   private allowDirectDrive: boolean;
+  private autoAimMode: 'off' | 'enemy' | 'both';
   private canActivatePowerRune: boolean;
   private lastVt13KeyMask = 0;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
@@ -174,12 +176,12 @@ export class InputAdapter {
   private readonly handleKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly handleKeyUpBound = (e: KeyboardEvent) => this.processKeyUp(e.code);
   private readonly handleBlurBound = () => {
-    this.pointer.onWindowDeactivated();
+    this.pointer.onWindowDeactivated(this.pointerCallbacks());
     this.clearTransientInputs();
   };
   private readonly handleVisibilityChangeBound = () => {
     if (this.hostDocument?.hidden) {
-      this.pointer.onWindowDeactivated();
+      this.pointer.onWindowDeactivated(this.pointerCallbacks());
       this.clearTransientInputs();
     }
   };
@@ -190,6 +192,7 @@ export class InputAdapter {
     this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
     this.robotActiveOnline = options.robotActiveOnline ?? true;
     this.allowDirectDrive = options.allowDirectDrive ?? true;
+    this.autoAimMode = options.autoAimMode ?? 'enemy';
     this.canActivatePowerRune = options.canActivatePowerRune ?? true;
     this.callbacks = options.callbacks ?? {};
 
@@ -251,12 +254,14 @@ export class InputAdapter {
     isLoggedInPlayer?: boolean;
     robotActiveOnline?: boolean;
     allowDirectDrive?: boolean;
+    autoAimMode?: 'off' | 'enemy' | 'both';
     canActivatePowerRune?: boolean;
     robotCapabilities?: RobotInputCapabilities;
   }): void {
     if (ctx.isLoggedInPlayer !== undefined) this.isLoggedInPlayer = ctx.isLoggedInPlayer;
     if (ctx.robotActiveOnline !== undefined) this.robotActiveOnline = ctx.robotActiveOnline;
     if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
+    if (ctx.autoAimMode !== undefined) this.autoAimMode = ctx.autoAimMode;
     if (ctx.canActivatePowerRune !== undefined) {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
       if (!ctx.canActivatePowerRune) this.latch.endRuneHold(this.latchCallbacks());
@@ -388,8 +393,9 @@ export class InputAdapter {
 
     this.latch.pollRuneHold(nowMs, this.latchCallbacks());
     const kb = this.keyBindings;
-    const kbForward = (this.isCodePressed(kb.moveForward) ? 1 : 0) - (this.isCodePressed(kb.moveBackward) ? 1 : 0);
-    const kbRight = (this.isCodePressed(kb.moveRight) ? 1 : 0) - (this.isCodePressed(kb.moveLeft) ? 1 : 0);
+    // Last-key-wins opposing-key resolution (no dead-lock when holding A+D or W+S simultaneously).
+    const kbForward = this.resolveOpposingAxis(kb.moveForward, kb.moveBackward);
+    const kbRight = this.resolveOpposingAxis(kb.moveRight, kb.moveLeft);
     const kbSpinCcw = this.isCodePressed(resolveSpinCcwCode(kb));
     const kbSpinCw = this.isCodePressed(kb.spinTopCw ?? NATIVE_KEY_BINDINGS.spinTopCw);
     const kbJump = this.latch.isJumpBlockedByFold() ? false : this.isCodePressed(resolveJumpCode(kb));
@@ -449,9 +455,20 @@ export class InputAdapter {
 
   public clearTransientInputs(): void {
     this.pressedCodes.clear();
+    this.touchState = { ...IDLE_TOUCH_STATE };
+    this.gamepad.reset();
     this.latch.clearTransient(this.latchCallbacks());
     this.pointer.clearTransient(this.pointerCallbacks());
     this.emitVt13KeysIfChanged();
+  }
+
+  private resolveOpposingAxis(posCode: string | undefined, negCode: string | undefined): number {
+    let result = 0;
+    for (const code of this.pressedCodes) {
+      if (isMatchingKeyCode(code, posCode)) result = 1;
+      else if (isMatchingKeyCode(code, negCode)) result = -1;
+    }
+    return result;
   }
 
   private emitVt13KeysIfChanged(): void {
@@ -465,6 +482,7 @@ export class InputAdapter {
     return {
       cameraMode: this.cameraMode, isLoggedInPlayer: this.isLoggedInPlayer,
       robotActiveOnline: this.robotActiveOnline, allowDirectDrive: this.allowDirectDrive,
+      autoAimMode: this.autoAimMode,
     };
   }
   private pointerCallbacks(): PointerCaptureCallbacks {

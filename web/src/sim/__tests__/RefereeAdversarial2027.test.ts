@@ -138,7 +138,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(delivered[1]).toEqual({ id: 3, ammo: 100, heal: 0 });
   });
 
-  it('enforces 1st yellow card (15% HP non-lethal + 5.0s screenBlockSeconds) and 2nd yellow card auto-escalation to permanent red card ejection', () => {
+  it('enforces 3-yellow-card escalation (15%/30% within 30s, sentry 2s cut), unjoined card persistence, and referee revive clearing yellow/red cards', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     ref.skipToStage(MATCH_STAGE.InProgress);
 
@@ -159,27 +159,56 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     ref.advance(2.6);
     expect(getRobot(ref, 3).screenBlockSeconds).toBe(0);
 
-    // Queue a remote health delivery after OOC, then escalate with 2nd yellow card -> red card ejection
-    ref.advance(1.5); // > 6s since yellow card
+    // 2nd yellow card within 30s window deducts 30% maxHp (60 HP: 170 -> 110) without ejecting yet
+    ref.advance(1.5); // > 6s since 1st yellow card, still within 30s escalation window
+    expect(ref.issueYellowCard(3)).toBe(true);
+    r3 = getRobot(ref, 3);
+    expect(r3.yellowCards).toBe(2);
+    expect(r3.hp).toBe(110);
+    expect(r3.isRedCardEjected).toBe(false);
+    expect(r3.screenBlockSeconds).toBeCloseTo(5.0, 6);
+
+    // Queue a remote health delivery after OOC, then escalate with 3rd yellow card -> red card ejection
+    ref.advance(6.1);
     expect(ref.buyRemoteHealth(3).accepted).toBe(true);
     expect(ref.issueYellowCard(3)).toBe(true);
 
     r3 = getRobot(ref, 3);
-    expect(r3.yellowCards).toBe(2);
+    expect(r3.yellowCards).toBe(3);
     expect(r3.isRedCardEjected).toBe(true);
     expect(r3.isAlive).toBe(false);
     expect(r3.hp).toBe(0);
     expect(r3.respawnRemainingSeconds).toBe(0);
 
-    // Cannot respawn by any path after red card ejection, and pending remote heal never revives it
+    // Player self-respawn paths stay blocked after red card ejection, and pending remote heal never revives it
     ref.advance(10);
     expect(getRobot(ref, 3).hp).toBe(0);
     expect(getRobot(ref, 3).isAlive).toBe(false);
     expect(ref.beginRespawn(3)).toBe(false);
     expect(ref.buyRespawn(3).accepted).toBe(false);
     expect(ref.respawnOutsideMatch(3)).toBe(false);
+
+    // Official MatchStateMachine.Revive parity: Referee single-robot `revive` & `revive-all` CAN revive red-carded robots and clear yellowCards!
     ref.executeRefereeCommand('revive', 3);
-    expect(getRobot(ref, 3).isAlive).toBe(false);
+    r3 = getRobot(ref, 3);
+    expect(r3.isAlive).toBe(true);
+    expect(r3.isRedCardEjected).toBe(false);
+    expect(r3.yellowCards).toBe(0);
+    expect(r3.hp).toBe(r3.maxHp);
+
+    // Sentry yellow card applies 2s chassis power cut instead of 5s screen block
+    expect(ref.issueYellowCard(7)).toBe(true);
+    const r7 = getRobot(ref, 7);
+    expect(r7.chassisCutSeconds).toBeCloseTo(2.0, 6);
+    expect(r7.screenBlockSeconds).toBe(0);
+
+    // `revive-all` clears yellow cards, ejections, and locks across all robots
+    ref.issueRedCard(4);
+    ref.executeRefereeCommand('revive-all');
+    expect(getRobot(ref, 4).isAlive).toBe(true);
+    expect(getRobot(ref, 4).isRedCardEjected).toBe(false);
+    expect(getRobot(ref, 7).yellowCards).toBe(0);
+    expect(getRobot(ref, 7).chassisCutSeconds).toBe(0);
 
     // Non-lethal floor check on 1st yellow card when robot is at 2 HP
     ref.applyRobotDamage(3, 103, 198); // 200 -> 2 HP
@@ -189,10 +218,26 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(ref, 103).isAlive).toBe(true);
     expect(getRobot(ref, 103).screenBlockSeconds).toBeCloseTo(5.0, 6);
 
-    // 1V1: 2nd yellow card -> red card immediately ends match via AllAnnihilated
+    // Unjoined offline seat allows yellow/red cards without marking participated/online, and login inherits them!
+    const refUnjoined = new RefereeEngine2027('rmuc2027_7v7', undefined, { defaultRobotsOffline: true });
+    expect(refUnjoined.getRobotInternal(4)?.isOnline).toBe(false);
+    expect(refUnjoined.getRobotInternal(4)?.participated).toBe(false);
+    expect(refUnjoined.issueYellowCard(4)).toBe(true);
+    expect(refUnjoined.getRobotInternal(4)?.isOnline).toBe(false);
+    expect(refUnjoined.getRobotInternal(4)?.participated).toBe(false);
+    expect(getRobot(refUnjoined, 4).yellowCards).toBe(1);
+    refUnjoined.skipToStage(MATCH_STAGE.InProgress);
+    expect(getRobot(refUnjoined, 4).yellowCards).toBe(1); // survives warmup -> InProgress!
+    refUnjoined.setRobotOnline(4, true);
+    expect(getRobot(refUnjoined, 4).isOnline).toBe(true);
+    expect(getRobot(refUnjoined, 4).yellowCards).toBe(1); // inherited upon later login!
+
+    // 1V1: 3rd yellow card -> red card immediately ends match via AllAnnihilated
     const ref1v1 = new RefereeEngine2027('rmul2027_1v1');
     ref1v1.skipToStage(MATCH_STAGE.InProgress);
     ref1v1.issueYellowCard(3);
+    ref1v1.issueYellowCard(3);
+    expect(ref1v1.currentStage).toBe(MATCH_STAGE.InProgress);
     ref1v1.issueYellowCard(3);
     expect(ref1v1.currentStage).toBe(MATCH_STAGE.Settlement);
     expect(ref1v1.getSnapshot().winnerTeam).toBe(2);
@@ -489,5 +534,112 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(resetR3.hp).toBe(resetR3.maxHp);
     expect(resetR4.isRedCardEjected).toBe(false);
     expect(resetR4.isAlive).toBe(true);
+  });
+
+  it('verifies 2027 Fortress (0-buff when outpost controlled; Defense/CoolingBonus/Reserve + 2s grace when outpost lost in Practice & Match), Fig 5-23 [8]/[9], exclusive Highland [12], temp-control FullControlProgress reset, free-respawn weakness persistence, pre-match rune 0 opportunities, and team-private sentry ammo', () => {
+    // 1. Own Fortress (x = ±7.45, y = 0) in BOTH NotStarted (Practice) and InProgress
+    for (const mode of ['practice', 'match'] as const) {
+      const ref = new RefereeEngine2027('rmuc2027_7v7');
+      if (mode === 'match') ref.skipToStage(MATCH_STAGE.InProgress);
+
+      // Outpost intact & controlled by Red -> Own Fortress grants STRICTLY 0 buffs & 0 reserve (RFID bit 4 only!)
+      ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+      let r3 = getRobot(ref, 3);
+      expect((r3.rfidMask1 & (1 << 4)) !== 0).toBe(true);
+      expect(r3.buffs).toHaveLength(0);
+      expect(r3.ammoReserve).toBe(0);
+
+      // Destroy Red outpost & wait 5s for Blue ownership -> Red Fortress activates with 50% Defense + 100 Reserve!
+      ref.applyOutpostDamage('red', 1000, 103);
+      ref.advance(5.0);
+      ref.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+      r3 = getRobot(ref, 3);
+      expect(r3.buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.5)).toBe(true);
+      expect(r3.ammoReserve).toBe(100);
+      expect(r3.buffs.some((b) => b.kind === RefereeBuffKind.CoolingBonus)).toBe(false); // delta=0 < 80
+
+      // Base loses 1600 HP -> CoolingBonus = floor(1600/80) = +20/s (kind: 3), Reserve = 100 + floor(1600/15) = 206!
+      ref.applyBaseDamage('red', 1600, 103);
+      r3 = getRobot(ref, 3);
+      expect(r3.buffs.some((b) => b.kind === RefereeBuffKind.CoolingBonus && b.value === 20)).toBe(true);
+      expect(r3.ammoReserve).toBe(206);
+      // Hitting base NEVER flips outpost ownership back to Red
+      expect(ref.getOutpostOwner('red')).toBe('blue');
+
+      // Leave Fortress -> retains buffs & reserve for 1.9s grace, then strictly zeroes at > 2.0s!
+      ref.updateField(new Map([[3, { x: 5.5, y: 0, z: 0 }]]));
+      ref.advance(1.9);
+      expect(getRobot(ref, 3).ammoReserve).toBe(206);
+      ref.advance(0.15);
+      expect(getRobot(ref, 3).ammoReserve).toBe(0);
+      expect(getRobot(ref, 3).buffs.filter((b) => b.kind === RefereeBuffKind.Defense)).toHaveLength(0);
+
+      // Base takes more damage while Red 3 is outside Fortress -> NEVER leaks +N reserve outside!
+      ref.applyBaseDamage('red', 1500, 103);
+      expect(getRobot(ref, 3).ammoReserve).toBe(0);
+    }
+
+    // 2. Fig 5-23 [8] HighlandLow (5.23, 0) NEVER gives healing; [9] Outpost (2.8, 3.8) gives 50% supply healing only when fully controlled
+    const refZones = new RefereeEngine2027('rmuc2027_7v7');
+    refZones.skipToStage(MATCH_STAGE.InProgress);
+    refZones.updateField(new Map([[3, { x: 5.23, y: 0, z: 0 }]]));
+    expect(getRobot(refZones, 3).buffs.some((b) => b.kind === RefereeBuffKind.Healing)).toBe(false);
+    refZones.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]]));
+    expect(getRobot(refZones, 3).buffs.some((b) => b.kind === RefereeBuffKind.Healing && b.value === 10)).toBe(true);
+
+    // 3. Central Highland [12] first-come exclusive & Temp Control FullControlProgress zeroes even while contested
+    const refHill = new RefereeEngine2027('rmuc2027_7v7');
+    refHill.skipToStage(MATCH_STAGE.InProgress);
+    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }]]));
+    refHill.advance(1.0);
+    // Red 3 steps on same Red-half highland while Blue 103 holds it -> Blue keeps 25% Defense, Red gets 0!
+    refHill.updateField(new Map([[103, { x: 3.2, y: 0, z: 0.4 }], [3, { x: 3.2, y: 0, z: 0.4 }]]));
+    expect(getRobot(refHill, 103).buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
+    expect(getRobot(refHill, 3).buffs).toHaveLength(0);
+
+    // Finish Blue's 5s capture to get temporary control, build FullControlProgress for 3s, then Blue contests with Red -> FullControlProgress MUST zero immediately!
+    refHill.advance(4.0);
+    const outpostTerr = () =>
+      refHill.getSnapshot().territories.find((t) => t.team === 'red' && t.kind === RefereeTerritoryKind.Outpost)!;
+    expect(outpostTerr().temporaryOwner).toBe('blue');
+    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }]])); // Blue leaves -> Red progresses restore
+    refHill.advance(3.0);
+    expect(outpostTerr().fullControlProgressSeconds).toBeCloseTo(3.0, 2);
+    // Both Blue (temporaryOwner) and Red stand on Outpost [9] simultaneously -> FullControlProgress MUST reset to 0!
+    refHill.updateField(new Map([[3, { x: 2.8, y: 3.8, z: 0 }], [103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refHill.advance(0.1);
+    expect(outpostTerr().fullControlProgressSeconds).toBe(0);
+
+    // 4. Free-respawn weakness persists past 30s invulnerability expiry until Supply/Base/Outpost RFID card
+    const refWeak = new RefereeEngine2027('rmuc2027_7v7');
+    refWeak.skipToStage(MATCH_STAGE.InProgress);
+    refWeak.applyRobotDamage(103, 3, 500);
+    refWeak.advance(11);
+    expect(refWeak.beginRespawn(3)).toBe(true);
+    refWeak.advance(35); // past 30s invulnerability!
+    expect(getRobot(refWeak, 3).invulnerableSeconds).toBe(0);
+    expect(getRobot(refWeak, 3).weaknessRemainingSeconds).toBeGreaterThan(0); // persists!
+    expect(refWeak.tryFire(3, 24).allowed).toBe(false);
+    refWeak.updateField(new Map([[3, { x: 12.0, y: 5.5, z: 0 }]])); // own supply clears weakness!
+    expect(getRobot(refWeak, 3).weaknessRemainingSeconds).toBe(0);
+
+    // 5. skipToStage(Preparation / SelfCheck / Countdown5s) zeroes Power Rune opportunities (0)
+    for (const preStage of [MATCH_STAGE.Preparation, MATCH_STAGE.SelfCheck, MATCH_STAGE.Countdown5s]) {
+      const refPre = new RefereeEngine2027('rmuc2027_7v7');
+      refPre.skipToStage(preStage);
+      expect(refPre.getRuneSides()[0].opportunities).toBe(0);
+      expect(refPre.triggerPowerRune(3)).toBe(false);
+    }
+
+    // 6. Sentry 7V7 +100/min supply ammo emits team-private event (targetTeam = 1 for Red, never broadcast 0!)
+    const refSentry = new RefereeEngine2027('rmuc2027_7v7');
+    refSentry.skipToStage(MATCH_STAGE.InProgress);
+    refSentry.drainEvents();
+    refSentry.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }]]));
+    refSentry.advance(60.1);
+    expect(getRobot(refSentry, 7).ammoRemaining).toBe(400);
+    const sentryEv = refSentry.drainEvents().find((e) => e.code === 'sentry_ammo');
+    expect(sentryEv).toBeDefined();
+    expect(sentryEv!.targetTeam).toBe(1);
   });
 });

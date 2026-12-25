@@ -66,9 +66,10 @@ for (const [key, value] of Object.entries(gpuEnv)) {
 const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let engineProcess = null;
+const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 18740;
 let engineEndpoint = {
-  port: cli.enginePort || desktopConfig.lastEnginePort || 18740,
-  wsUrl: `ws://127.0.0.1:${cli.enginePort || desktopConfig.lastEnginePort || 18740}`,
+  port: initialEnginePort,
+  wsUrl: `ws://127.0.0.1:${initialEnginePort}`,
   pid: null,
   running: false,
   executable: null,
@@ -320,6 +321,7 @@ function startEmbeddedEngineIfAvailable() {
     return;
   }
 
+  const { resourcesPath } = resolveBundledRoots();
   const port = engineEndpoint.port;
   const childArgs = [
     ...spec.args,
@@ -327,6 +329,27 @@ function startEmbeddedEngineIfAvailable() {
     '--config-dir', configDir,
     '--log-dir', logDir,
   ];
+  const renodeBin = process.platform === 'win32' ? 'renode.exe' : 'renode';
+  const bundledRenodeDir = path.join(resourcesPath, 'runtime', 'renode');
+  if (fs.existsSync(path.join(bundledRenodeDir, renodeBin))) {
+    childArgs.push('--renode-dir', bundledRenodeDir);
+  }
+  const bundledWebDir = path.join(resourcesPath, 'app', 'web');
+  if (fs.existsSync(path.join(bundledWebDir, 'index.html'))) {
+    childArgs.push('--web-dist-dir', bundledWebDir);
+  }
+  const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
+  if (
+    fs.existsSync(path.join(bundledAssetsDir, 'manifest.json')) ||
+    fs.existsSync(path.join(bundledAssetsDir, 'arenas'))
+  ) {
+    childArgs.push('--assets-dir', bundledAssetsDir);
+  }
+  const simRenderBin = process.platform === 'win32' ? 'SimRender.exe' : 'SimRender';
+  const bundledSimRenderPath = path.join(resourcesPath, 'runtime', 'render', simRenderBin);
+  if (fs.existsSync(bundledSimRenderPath)) {
+    childArgs.push('--simrender-path', bundledSimRenderPath);
+  }
   try {
     appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} ${childArgs.join(' ')}`);
     const child = spawn(spec.command, childArgs, {
@@ -485,6 +508,14 @@ function createMainWindow() {
     rendererReady = false;
   });
 
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    appendLog('ERROR', `Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`);
+    if (cli.headlessCheck) {
+      cleanupResources();
+      app.exit(1);
+    }
+  });
+
   win.webContents.on('did-finish-load', () => {
     flushPendingDeepLinks();
     if (cli.headlessCheck) {
@@ -501,6 +532,10 @@ function createMainWindow() {
     appendLog('INFO', `Loading renderer URL: ${entryUrl}`);
     win.loadURL(entryUrl).catch((err) => {
       appendLog('ERROR', `Failed to load renderer URL: ${err.message}`);
+      if (cli.headlessCheck) {
+        cleanupResources();
+        app.exit(1);
+      }
     });
   } else {
     appendLog('WARN', 'No bundled web index.html found; loading diagnostic page.');

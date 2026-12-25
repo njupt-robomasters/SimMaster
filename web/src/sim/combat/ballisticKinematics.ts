@@ -45,7 +45,7 @@ export interface BallisticsSettings {
 }
 
 export const DEFAULT_BALLISTICS_SETTINGS: BallisticsSettings = {
-  gravityMps2: 9.81,
+  gravityMps2: 9.7833,
   dragCoefficient: 0.0204,
   collisionRadius17mmM: 0.0084,
   collisionRadius42mmM: 0.021,
@@ -86,6 +86,7 @@ export interface CombatTarget {
   isEnemy?: boolean;
   runeMotion?: RuneMotionState;
   litMask?: number;
+  runeBlanking?: boolean;
   hitDeadlineSec?: number;
 }
 
@@ -161,7 +162,10 @@ export function sampleDispersedVelocity(
   rng: () => number = Math.random,
 ): Vec3Tuple {
   const dir = normalizeVec3(forward);
-  const speedSigma = Math.max(0, params.projectileSpeedRangeMps) / 6.0;
+  const clampedRange = Number.isFinite(params.projectileSpeedRangeMps)
+    ? clamp(params.projectileSpeedRangeMps, 0, 5.0)
+    : 0;
+  const speedSigma = clampedRange / 6.0;
   const distanceM = clamp(Math.round(params.dispersionDistanceM), 0, 20);
   const angleSigma = distanceM === 0 ? 0 : Math.atan(0.0675 / distanceM) / 3.0;
 

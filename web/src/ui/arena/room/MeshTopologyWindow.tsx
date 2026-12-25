@@ -25,13 +25,13 @@ const MIN_W = 420;
 const MIN_H = 300;
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 2.8;
-const LEGEND_ITEMS = [
-  ['LAN', TRANSPORT_STROKE_COLORS.lan, false],
-  ['IPv6', TRANSPORT_STROKE_COLORS.ipv6, false],
-  ['IPv4', TRANSPORT_STROKE_COLORS['ipv4-direct'], false],
-  ['多跳', TRANSPORT_STROKE_COLORS.multihop, true],
-  ['中继', TRANSPORT_STROKE_COLORS.turn, true],
-] as const;
+const TRANSPORT_EDGE_LABELS = {
+  lan: 'LAN',
+  ipv6: 'IPv6',
+  'ipv4-direct': 'IPv4',
+  multihop: '多跳',
+  turn: '中继',
+} as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const getViewportBounds = () =>
@@ -43,7 +43,8 @@ const getDeviceShortTag = (cls: RoomTopologyNodeView['deviceClass']) =>
 
 /**
  * Standalone, draggable, resizable, zoomable/pannable Mesh Topology Window.
- * Portaled to `document.body` at `z-[85]` so it floats independently above all HUD panels.
+ * Portaled to `document.body` at `z-[46]` so it floats above HUD overlays & room popover (`z-[45]`)
+ * while staying strictly below blocking modals (`z-50`/`z-[60]`).
  */
 export function MeshTopologyWindow({
   open, model, selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer, onClose,
@@ -69,7 +70,16 @@ export function MeshTopologyWindow({
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); onClose(); }
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(
+          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); onClose();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
@@ -99,7 +109,7 @@ export function MeshTopologyWindow({
   }, [open]);
 
   const canvasW = Math.max(360, size.w - 2);
-  const canvasH = Math.max(180, size.h - 116);
+  const canvasH = Math.max(180, size.h - 90);
   const layout = useMemo(() => computeTopologyLayout(model.nodes, canvasW, canvasH), [model.nodes, canvasW, canvasH]);
   const activePeerId = hoveredPeerId ?? selectedPeerId;
   const highlighted = useMemo(() => getHighlightedRouteElements(model.snapshot, activePeerId), [model.snapshot, activePeerId]);
@@ -112,7 +122,7 @@ export function MeshTopologyWindow({
   const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
 
   const windowNode = (
-    <div data-mesh-topology-window className="fixed z-[85] pointer-events-auto select-none" style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}>
+    <div data-mesh-topology-window className="fixed z-[46] pointer-events-auto select-none" style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}>
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor="rgba(9, 15, 26, 0.96)" borderColor="#426992" className="w-full h-full flex flex-col overflow-hidden">
         {/* Draggable Header Bar */}
         <div
@@ -153,19 +163,6 @@ export function MeshTopologyWindow({
           </div>
         </div>
 
-        {/* Transport Legend */}
-        <div className="h-[26px] px-3 flex items-center justify-between gap-2 border-b border-[#1D3048] bg-[#09121F]/90 text-[10px] text-[#95ABC6] shrink-0">
-          <div className="flex items-center gap-3">
-            {LEGEND_ITEMS.map(([label, color, dashed]) => (
-              <span key={label} className="inline-flex items-center gap-1">
-                <span className="inline-block w-3.5 h-0" style={{ borderTop: `2px ${dashed ? 'dashed' : 'solid'} ${color}` }} />
-                <span>{label}</span>
-              </span>
-            ))}
-          </div>
-          <span className="font-mono text-[#7A92AD]">滚轮缩放 · 拖拽平移 · 点击节点联动成员</span>
-        </div>
-
         {/* Interactive SVG Canvas */}
         <div
           className="relative flex-1 min-h-0 overflow-hidden bg-[#070E18] cursor-grab active:cursor-grabbing"
@@ -190,9 +187,14 @@ export function MeshTopologyWindow({
                 const isRouteEdge = highlighted.edgeKeys.has(edge.key);
                 const activeRoute = activePeerId ? model.snapshot.routes.get(activePeerId) : null;
                 const isMultiHop = Boolean(isRouteEdge && activeRoute && activeRoute.relayCount > 0);
-                const strokeColor = isMultiHop ? TRANSPORT_STROKE_COLORS.multihop : TRANSPORT_STROKE_COLORS[edge.transport];
+                const edgeKind = isMultiHop ? 'multihop' : edge.transport;
+                const strokeColor = TRANSPORT_STROKE_COLORS[edgeKind];
+                const edgeTypeLabel = TRANSPORT_EDGE_LABELS[edgeKind];
+                const edgeLabelText = `${edgeTypeLabel} ${edge.rttMs}ms`;
+                const pillW = Math.max(58, Math.round(edgeLabelText.length * 6.4 + 14));
                 const isDashed = isMultiHop || edge.transport === 'turn' || !edge.bidirectional;
                 const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+                const labelY = my - 11;
 
                 return (
                   <g key={edge.key} data-topology-edge={edge.key} data-edge-highlighted={isRouteEdge ? 'true' : 'false'}
@@ -202,10 +204,12 @@ export function MeshTopologyWindow({
                       strokeDasharray={isDashed ? '6 4' : undefined} strokeLinecap="round">
                       {isRouteEdge && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.9s" repeatCount="indefinite" />}
                     </line>
-                    <rect x={mx - 20} y={my - 9} width="40" height="16" rx="3" fill="rgba(7, 13, 24, 0.90)"
-                      stroke={isRouteEdge ? strokeColor : 'rgba(54, 83, 117, 0.7)'} strokeWidth={isRouteEdge ? 1.2 : 0.8} />
-                    <text x={mx} y={my + 2.5} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : '#BFD4EA'}
-                      fontSize="9.5" fontFamily="Consolas, Menlo, monospace" fontWeight="600">{edge.rttMs}ms</text>
+                    <rect x={mx - pillW / 2} y={labelY - 8.5} width={pillW} height="17" rx="3" fill="rgba(7, 13, 24, 0.92)"
+                      stroke={strokeColor} strokeWidth={isRouteEdge ? 1.3 : 0.85} />
+                    <text x={mx} y={labelY + 3} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : strokeColor}
+                      fontSize="9.5" fontFamily="Consolas, Menlo, monospace" fontWeight="700" data-topology-edge-label={edge.key}>
+                      {edgeLabelText}
+                    </text>
                   </g>
                 );
               })}

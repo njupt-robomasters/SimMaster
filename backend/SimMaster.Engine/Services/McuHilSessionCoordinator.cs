@@ -46,6 +46,8 @@ internal sealed class McuHilSessionCoordinator(
     private RemoteRobotObstacle[] _lastRemoteObstacles = [];
     private Process? _openOcdProcess;
     private Vt13State _lastVt13;
+    private volatile bool _disposed;
+    private int _disposeStarted;
 
     public MujocoArenaPhysicsWorld? ActiveHilWorld { get { lock (_stateGate) return _hilWorld; } }
     public McuSimulation? ActiveMcuSimulation { get { lock (_stateGate) return _mcuSimulation; } }
@@ -67,40 +69,47 @@ internal sealed class McuHilSessionCoordinator(
 
     public void ApplyPlayerAction(string action, ArenaMapId arenaMap, RobotSlotId slot)
     {
+        if (_disposed) return;
         MujocoArenaPhysicsWorld? world;
         lock (_stateGate) world = _hilWorld;
         if (world is null) return;
 
         var normalized = action.Trim().ToLowerInvariant();
-        if (normalized == "upright-robot") world.UprightInPlace();
-        else if (normalized == "return-to-spawn")
+        try
         {
-            var (pos, yaw) = MujocoArenaPhysicsWorld.GetOfficialSpawnMj(arenaMap, slot);
-            world.ResetRobotPose(pos, yaw, 0f, snapToGround: true);
+            if (normalized == "upright-robot") world.UprightInPlace();
+            else if (normalized == "return-to-spawn")
+            {
+                var (pos, yaw) = MujocoArenaPhysicsWorld.GetOfficialSpawnMj(arenaMap, slot);
+                world.ResetRobotPose(pos, yaw, 0f, snapToGround: true);
+            }
         }
+        catch (ObjectDisposedException) { }
     }
 
     public void HandlePropSync(SimPropSyncPayload? req)
     {
-        if (req is null) return;
+        if (req is null || _disposed) return;
         var sync = McuHilBridgeSupport.ToHilPropSync(req);
         MujocoArenaPhysicsWorld? world;
         lock (_stateGate) { _lastPropSync = sync; world = _hilWorld; }
-        world?.SyncProps(in sync);
+        try { world?.SyncProps(in sync); }
+        catch (ObjectDisposedException) { }
     }
 
     public void HandleRemotePoses(SimRemotePosesPayload? req)
     {
-        if (req?.Robots is null) return;
+        if (req?.Robots is null || _disposed) return;
         var obstacles = McuHilBridgeSupport.ToRemoteObstacles(req.Robots);
         MujocoArenaPhysicsWorld? world;
         lock (_stateGate) { _lastRemoteObstacles = obstacles; world = _hilWorld; }
-        world?.SyncRemotePoses(obstacles);
+        try { world?.SyncRemotePoses(obstacles); }
+        catch (ObjectDisposedException) { }
     }
 
     public void HandleVt13(McuVt13Payload? req)
     {
-        if (req is null) return;
+        if (req is null || _disposed) return;
         var vt13 = new Vt13State(req.Mode, req.LeftX, req.LeftY, req.RightX, req.RightY, req.Wheel,
             req.Pause, req.Fn1, req.Fn2, req.Trigger, req.MouseX, req.MouseY, req.MouseZ,
             req.MouseLeft, req.MouseRight, req.MouseMiddle, req.Keys, req.Disconnected);
@@ -112,6 +121,7 @@ internal sealed class McuHilSessionCoordinator(
 
     public void PushInputsSnapshot()
     {
+        if (_disposed) return;
         McuSimulation? sim;
         lock (_stateGate) sim = _mcuSimulation;
         if (sim is not null && !sim.IsCompleted) sim.Update(BuildInputs());
@@ -120,7 +130,7 @@ internal sealed class McuHilSessionCoordinator(
     public async Task HandleStartHilAsync(string clientId, McuStartHilPayload? req, string? reqId, CancellationToken ct)
     {
         req ??= new McuStartHilPayload();
-        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
             ArenaMapId? parsedMap = !string.IsNullOrWhiteSpace(req.ArenaId) && ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var m) ? m : null;
@@ -138,23 +148,24 @@ internal sealed class McuHilSessionCoordinator(
             var status = await StartOrRestartUnlockedAsync(req.BoardId, ct).ConfigureAwait(false);
             await BroadcastStatusAndTelemetryAsync(clientId, status, reqId, ct).ConfigureAwait(false);
         }
-        finally { _mcuGate.Release(); }
+        finally { ReleaseGateSafe(); }
     }
 
     public async Task HandleStopHilAsync(string clientId, McuStopHilPayload? req, string? reqId, CancellationToken ct)
     {
-        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
             await StopUnlockedAsync().ConfigureAwait(false);
             logInfo("MCU", $"MCU HIL session stopped ({req?.Reason ?? "requested"}).");
             await BroadcastStatusAndTelemetryAsync(clientId, BuildStatus(), reqId, ct).ConfigureAwait(false);
         }
-        finally { _mcuGate.Release(); }
+        finally { ReleaseGateSafe(); }
     }
 
     public async Task HandleLoadFirmwareAsync(string clientId, McuLoadFirmwarePayload? req, string? reqId, CancellationToken ct)
     {
+        if (_disposed) return;
         if (req is null || string.IsNullOrWhiteSpace(req.BoardId))
         {
             if (getMessenger() is { } messenger)
@@ -164,7 +175,7 @@ internal sealed class McuHilSessionCoordinator(
             return;
         }
 
-        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
             var boardId = req.BoardId.Trim();
@@ -185,7 +196,16 @@ internal sealed class McuHilSessionCoordinator(
                     var existing = _mcuBoards.TryGetValue(boardId, out var cur)
                         ? cur
                         : new McuBoardTelemetryDto(boardId, boardId, "mcu", "", false, 0, req.Mips ?? 45, 0, false, 0, 0, 0, 0, null);
-                    _mcuBoards[boardId] = existing with { FirmwarePath = firmwarePath, Running = false, SimSpeedRatio = 0.0, Mips = req.Mips ?? existing.Mips, FaultText = fault };
+                    _mcuBoards[boardId] = existing with
+                    {
+                        FirmwarePath = firmwarePath,
+                        Running = false,
+                        SimSpeedRatio = 0.0,
+                        CanTxRateHz = 0.0,
+                        CanRxRateHz = 0.0,
+                        Mips = req.Mips ?? existing.Mips,
+                        FaultText = fault
+                    };
                 }
             }
             else
@@ -196,14 +216,14 @@ internal sealed class McuHilSessionCoordinator(
 
             await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
         }
-        finally { _mcuGate.Release(); }
+        finally { ReleaseGateSafe(); }
     }
 
     public async Task HandleResetBoardAsync(string clientId, McuResetBoardPayload? req, string? reqId, CancellationToken ct)
     {
         if (req is null || string.IsNullOrWhiteSpace(req.BoardId)) return;
 
-        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
             McuSimulation? sim;
@@ -215,9 +235,9 @@ internal sealed class McuHilSessionCoordinator(
                 catch (Exception ex) { logWarn("MCU", $"Board '{req.BoardId}' reset failed: {ex.Message}"); }
             }
         }
-        finally { _mcuGate.Release(); }
+        finally { ReleaseGateSafe(); }
 
-        if (getMessenger() is { } messenger)
+        if (!_disposed && getMessenger() is { } messenger)
             await messenger.SendToClientAsync(clientId, "mcu.telemetry", new McuTelemetryEventPayload(GetBoardsSnapshot()), reqId, ct).ConfigureAwait(false);
     }
 
@@ -225,7 +245,7 @@ internal sealed class McuHilSessionCoordinator(
     {
         if (req is null) return;
 
-        await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
             McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
@@ -268,7 +288,7 @@ internal sealed class McuHilSessionCoordinator(
             }
             await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
         }
-        finally { _mcuGate.Release(); }
+        finally { ReleaseGateSafe(); }
     }
 
     private async Task<McuHilStatusDto> StartOrRestartUnlockedAsync(string? targetBoardId, CancellationToken ct)
@@ -308,12 +328,14 @@ internal sealed class McuHilSessionCoordinator(
     {
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0 ? (RobotSlotId)ctx.RobotId : RobotSlotId.Red3Infantry;
         var world = MujocoArenaPhysicsWorld.LoadForHil(ctx.ArenaMapId, slot, descriptor, assets, Path.Combine(paths.ConfigDir, "cache"));
+        McuSimulation? sim = null;
+        bool transferred = false;
         try
         {
             world.SyncProps(in propSync);
             if (remoteObstacles.Length > 0) world.SyncRemotePoses(remoteObstacles);
 
-            var sim = new McuSimulation(
+            sim = new McuSimulation(
                 paths, packageDir, descriptor, world, slot, BuildInputs(world),
                 line => { renodeLogs.Append(line); logger.Debug("RENODE", line); },
                 previousShutdown: null, renodeDir: renodeDir, boardOverrides: overridesCopy);
@@ -323,19 +345,70 @@ internal sealed class McuHilSessionCoordinator(
             while (!sim.IsRunning && !sim.IsCompleted && bootDeadline.ElapsedMilliseconds < 4000 && !ct.IsCancellationRequested)
                 await Task.Delay(25, ct).ConfigureAwait(false);
 
-            if (sim.Failure is { } startupError) { await sim.StopAsync().ConfigureAwait(false); world.Dispose(); return startupError.Message; }
+            ct.ThrowIfCancellationRequested();
 
-            var pubCts = new CancellationTokenSource();
-            lock (_stateGate)
+            if (sim.Failure is { } startupError)
             {
-                _hilWorld = world; _mcuSimulation = sim; _hilPublishCts = pubCts;
-                McuHilBridgeSupport.ApplyStartedBoardsLocked(_mcuBoards, ecu, overridesCopy, sim, _debugBoard);
-                _hilPublishTask = Task.Run(() => RunPublishLoopAsync(world, sim, publishHz, pubCts.Token));
+                await StopSimulationSafeAsync(sim).ConfigureAwait(false);
+                sim = null;
+                world.Dispose();
+                return startupError.Message;
             }
+
+            var startedSim = sim;
+            var pubCts = new CancellationTokenSource();
+            try
+            {
+                lock (_stateGate)
+                {
+                    McuHilBridgeSupport.ApplyStartedBoardsLocked(_mcuBoards, ecu, overridesCopy, startedSim, _debugBoard);
+                    _hilWorld = world;
+                    _mcuSimulation = startedSim;
+                    _hilPublishCts = pubCts;
+                    _hilPublishTask = Task.Run(() => RunPublishLoopAsync(world, startedSim, publishHz, pubCts.Token));
+                }
+                transferred = true;
+            }
+            catch
+            {
+                pubCts.Dispose();
+                throw;
+            }
+
             logInfo("MCU", $"Single-robot MCU HIL started: arena={world.ArenaId}, profile={ctx.ProfileId}, slot={slot}, publishHz={publishHz:F0}, props={world.PropJointCount}");
             return null;
         }
-        catch { world.Dispose(); throw; }
+        catch
+        {
+            if (!transferred)
+            {
+                if (sim is not null)
+                    await StopSimulationSafeAsync(sim).ConfigureAwait(false);
+                world.Dispose();
+            }
+            throw;
+        }
+    }
+
+    private async Task StopSimulationSafeAsync(McuSimulation sim)
+    {
+        try { await sim.StopAsync().ConfigureAwait(false); }
+        catch (Exception ex) { logWarn("MCU", $"Error stopping McuSimulation: {ex.Message}"); }
+    }
+
+    private void ResetBoardsToStoppedLocked()
+    {
+        foreach (var key in _mcuBoards.Keys.ToArray())
+        {
+            _mcuBoards[key] = _mcuBoards[key] with
+            {
+                Running = false,
+                SimSpeedRatio = 0.0,
+                GdbConnected = false,
+                CanTxRateHz = 0.0,
+                CanRxRateHz = 0.0
+            };
+        }
     }
 
     private void ApplyBoardFault(string? targetBoardId, string fault)
@@ -354,14 +427,15 @@ internal sealed class McuHilSessionCoordinator(
         {
             pubCts = _hilPublishCts; pubTask = _hilPublishTask; sim = _mcuSimulation; world = _hilWorld;
             _hilPublishCts = null; _hilPublishTask = null; _mcuSimulation = null; _hilWorld = null;
-            foreach (var key in _mcuBoards.Keys.ToArray())
-                _mcuBoards[key] = _mcuBoards[key] with { Running = false, SimSpeedRatio = 0.0, GdbConnected = false };
+            ResetBoardsToStoppedLocked();
         }
         try { pubCts?.Cancel(); } catch { }
         if (pubTask is not null) { try { await pubTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { } }
         pubCts?.Dispose();
-        if (sim is not null) { try { await sim.StopAsync().ConfigureAwait(false); } catch (Exception ex) { logWarn("MCU", $"Error stopping McuSimulation: {ex.Message}"); } }
+        if (sim is not null) await StopSimulationSafeAsync(sim).ConfigureAwait(false);
         world?.Dispose();
+        // Re-zero after the publish loop has exited so a final racing tick cannot leave stale CAN rates.
+        lock (_stateGate) ResetBoardsToStoppedLocked();
     }
 
     private async Task RunPublishLoopAsync(MujocoArenaPhysicsWorld world, McuSimulation sim, double publishHz, CancellationToken ct)
@@ -417,6 +491,7 @@ internal sealed class McuHilSessionCoordinator(
             }
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { logWarn("MCU", $"MCU HIL publish loop terminated unexpectedly: {ex.Message}"); }
     }
 
     private McuHilStatusDto BuildStatus()
@@ -454,10 +529,47 @@ internal sealed class McuHilSessionCoordinator(
         await messenger.BroadcastAsync("mcu.telemetry", payload, excludeClientId: clientId, ct).ConfigureAwait(false);
     }
 
+    private async Task<bool> TryAcquireGateAsync(CancellationToken ct)
+    {
+        if (_disposed) return false;
+        try
+        {
+            await _mcuGate.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        if (_disposed)
+        {
+            ReleaseGateSafe();
+            return false;
+        }
+        return true;
+    }
+
+    private void ReleaseGateSafe()
+    {
+        try { _mcuGate.Release(); }
+        catch (ObjectDisposedException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
-        await StopUnlockedAsync().ConfigureAwait(false);
-        _mcuGate.Dispose();
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+            return;
+
+        _disposed = true;
+        await _mcuGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
+            await StopUnlockedAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _mcuGate.Release();
+            _mcuGate.Dispose();
+        }
     }
 }

@@ -5,9 +5,13 @@ import {
   getLevelForExperience2027,
   getRemoteHealthCost2027,
   getSpeedPenalty2027,
+  HERO_42MM_QUOTA_WEIGHT,
+  HERO_42MM_SUPPLY_STEP,
+  HERO_42MM_UNIT_COST,
   INFANTRY_17MM_RAW_DAMAGE,
   RefereeBuffSource,
   RefereeTerritoryKind,
+  REMOTE_42MM_AMMO_AMOUNT,
   REMOTE_AMMO_AMOUNT,
   REMOTE_AMMO_COST,
   RuneStage,
@@ -28,6 +32,7 @@ import {
   isOutOfCombat,
   isPracticeStage,
   isRobotAlive,
+  isSentryId,
   MATCH_STAGE,
   oppositeTeam,
   teamIndex,
@@ -261,16 +266,23 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
   const robot = state.robots.get(robotId);
   if (!robot || robot.ejected) return false;
   robot.yellowCards++;
-  robot.screenBlockSeconds = 5.0;
   enterCombatState(state, robot);
-  if (robot.yellowCards >= 2) {
+  // 2027 CardPenalty.cs parity: 3 yellow cards auto-escalate to permanent red-card ejection.
+  if (robot.yellowCards >= 3) {
     return issueRedCardState(state, robotId);
   }
-  if (state.stage === MATCH_STAGE.InProgress && robot.hp > 1) {
-    const deduct = Math.round(robot.maxHp * 0.15);
+  const percent = robot.yellowWindowSeconds > 0 ? 30 : 15;
+  robot.yellowWindowSeconds = 30.0;
+  if (isSentryId(robotId)) {
+    robot.chassisCutSeconds += 2.0;
+  } else {
+    robot.screenBlockSeconds += 5.0;
+  }
+  if (robot.hp > 1) {
+    const deduct = Math.round((robot.maxHp * percent) / 100);
     robot.hp = Math.max(1, robot.hp - deduct);
   }
-  emitRefereeEvent(state, 'yellow_card', `Yellow card issued to robot ${robotId}.`, 'warn');
+  emitRefereeEvent(state, 'yellow_card', `Yellow card (${robot.yellowCards}/3) issued to robot ${robotId}.`, 'warn');
   state.sequence++;
   return true;
 }
@@ -279,6 +291,8 @@ export function issueRedCardState(state: RefereeRuntimeState, robotId: number): 
   const robot = state.robots.get(robotId);
   if (!robot || robot.ejected) return false;
   robot.ejected = true;
+  robot.yellowWindowSeconds = 0;
+  robot.screenBlockSeconds = 0;
   robot.hp = 0;
   robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
@@ -540,12 +554,13 @@ export function buyAmmoState(
   } = {},
 ): boolean {
   const robot = state.robots.get(robotId);
+  const heavy = isHeavyId(robotId);
   if (
     !robot ||
     !state.rules.allowsRespawn ||
     !isRobotAlive(robot) ||
     !robot.isOnline ||
-    !isInfantryId(robotId) ||
+    (!isInfantryId(robotId) && !heavy) ||
     state.stage === MATCH_STAGE.Paused ||
     state.stage === MATCH_STAGE.Settlement
   ) {
@@ -554,17 +569,22 @@ export function buyAmmoState(
 
   const practice = isPracticeStage(state);
   const remote = options.remote ?? false;
+  const step = heavy ? HERO_42MM_SUPPLY_STEP : SUPPLY_AMMO_STEP;
+  const remoteAmount = heavy ? REMOTE_42MM_AMMO_AMOUNT : REMOTE_AMMO_AMOUNT;
+  const unitCost = heavy ? HERO_42MM_UNIT_COST : 1;
+  const quotaWeight = heavy ? HERO_42MM_QUOTA_WEIGHT : 1;
   const amount =
     options.amount && options.amount !== 0
       ? options.amount
       : remote
-        ? REMOTE_AMMO_AMOUNT
-        : SUPPLY_AMMO_STEP;
+        ? remoteAmount
+        : step;
 
-  if (remote && amount !== REMOTE_AMMO_AMOUNT) return false;
-  if (amount <= 0 || amount % SUPPLY_AMMO_STEP !== 0) return false;
+  if (remote && amount !== remoteAmount) return false;
+  if (amount <= 0 || !Number.isInteger(amount) || amount % step !== 0) return false;
 
-  const cost = remote ? REMOTE_AMMO_COST : amount;
+  const cost = remote ? REMOTE_AMMO_COST : amount * unitCost;
+  const quotaCost = amount * quotaWeight;
   if (remote) {
     const oocAllowed = options.isOutOfCombat ?? true;
     if (
@@ -583,12 +603,12 @@ export function buyAmmoState(
   }
 
   const team = getTeamState(state, robot.team);
-  if ((!practice && team.gold < cost) || team.ammoPurchased + amount > state.rules.teamAmmoQuota) {
+  if ((!practice && team.gold < cost) || team.ammoPurchased + quotaCost > state.rules.teamAmmoQuota) {
     return false;
   }
 
   if (!practice) team.gold -= cost;
-  team.ammoPurchased += amount;
+  team.ammoPurchased += quotaCost;
   if (remote) {
     robot.pendingAmmo += amount;
     robot.pendingAmmoDelay = 6.0;
@@ -610,7 +630,7 @@ export function buyRemoteHealthState(
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     !robot ||
     !isRobotAlive(robot) ||
-    !isInfantryId(robotId) ||
+    (!isInfantryId(robotId) && !isHeavyId(robotId)) ||
     !robot.isOnline ||
     state.stage === MATCH_STAGE.Paused ||
     state.stage === MATCH_STAGE.Settlement ||

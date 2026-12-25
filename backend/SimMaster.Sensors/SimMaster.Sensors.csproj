@@ -10,4 +10,7 @@
     <ProjectReference Include="../SimMaster.Core/SimMaster.Core.csproj" />
     <ProjectReference Include="../SimMaster.Mcu/SimMaster.Mcu.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="runtime\usbip_attach.py" Link="runtime\sensors\usbip_attach.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -33,9 +33,6 @@ export interface QuickSimPopoverProps {
 /** Retains applied direct-drive tuning across popover open/close cycles within the session. */
 let sessionDirectParams: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
 
-const RIGHT_TIP_CLS =
-  'w-full [&_[data-desktop-hover-popover]]:left-auto [&_[data-desktop-hover-popover]]:right-0 [&_[data-desktop-hover-popover]]:translate-x-0';
-
 function formatKeyShort(code: string | undefined): string {
   if (!code) return '—';
   if (code.startsWith('Key')) return code.slice(3);
@@ -79,7 +76,7 @@ export function QuickSimPopover({
   const setKeyBinding = useAppStore((s) => s.setKeyBinding);
   const resetKeyBindings = useAppStore((s) => s.resetKeyBindings);
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
-  const openOverlay = useAppStore((s) => s.openOverlay);
+  const openSystemPreferences = useAppStore((s) => s.openSystemPreferences);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [capturingKey, setCapturingKey] = useState<keyof KeyBindingsConfig | null>(null);
@@ -100,7 +97,7 @@ export function QuickSimPopover({
       e.preventDefault();
       e.stopImmediatePropagation();
       e.stopPropagation();
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.code === 'Escape') {
         setCapturingKey(null);
         return;
       }
@@ -171,19 +168,16 @@ export function QuickSimPopover({
       style={maxHeightPx ? { maxHeight: `${maxHeightPx}px` } : undefined}
       className={`w-[420px] max-w-[94vw] ${maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'} flex flex-col p-3 ${className}`}
       data-quick-sim-popover
+      data-keybind-capturing={capturingKey ? 'true' : undefined}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC]">战车与操控</span>
         <div className="flex items-center gap-2">
-          {controlSource === 'mcu' && (
-            <div className="flex items-center gap-1.5 rounded-[3px] border border-[#344C68] bg-[#101C2B]/85 px-2 py-0.5 font-mono text-[10.5px]">
-              <span className="font-bold text-[#F4C461]">
-                {mcuBoards[0] ? `${mcuBoards[0].simSpeedRatio.toFixed(2)}×` : '—'}
-              </span>
-              <span className="text-[#58708C]">·</span>
-              <span className="text-[#7CE6FC]">{mcuBoards.length} 板在线</span>
-            </div>
+          {controlSource === 'mcu' && mcuBoards.length > 0 && (
+            <span className="font-mono text-[10.5px] font-semibold text-[#7CE6FC]">
+              {mcuBoards.length} 板在线
+            </span>
           )}
           <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer" aria-label="关闭战车与操控面板">
             <X className="w-3.5 h-3.5" />
@@ -196,7 +190,7 @@ export function QuickSimPopover({
         {/* SECTION 1: Active Robot */}
         <section className="space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车包</span>
+            <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车</span>
             {onOpenPlayerSettings && (
               <button
                 type="button"
@@ -240,11 +234,11 @@ export function QuickSimPopover({
             </button>
             <DesktopClientHoverTip
               disabled={!mcuUnlocked}
-              placement="bottom"
+              placement="left"
               description={DESKTOP_CLIENT_REQUIRED_TIP}
               onWakeup={handleWakeup}
               onDownload={handleDownload}
-              className={RIGHT_TIP_CLS}
+              className="w-full"
             >
               <button
                 type="button"
@@ -323,7 +317,7 @@ export function QuickSimPopover({
 
         <div className="h-px bg-[#253852]" />
 
-        {/* SECTION 3: Algorithm Peripherals */}
+        {/* SECTION 3: Algorithm Peripherals (each local-only option muted & hover-anchored individually) */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#EEF4FC]">
@@ -332,51 +326,119 @@ export function QuickSimPopover({
             </div>
             {sensorsUnlocked && <span className="text-[10.5px] text-[#36D97C] font-medium">已就绪</span>}
           </div>
-          <DesktopClientHoverTip
-            disabled={!sensorsUnlocked}
-            placement="top"
-            description={DESKTOP_CLIENT_REQUIRED_TIP}
-            onWakeup={handleWakeup}
-            onDownload={handleDownload}
-            className="w-full"
-          >
-            <div className={`w-full p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2 ${sensorsUnlocked ? '' : 'opacity-55 pointer-events-none select-none'}`}>
-              <TacticalToggleSwitch title="工业相机流（UVC / 海康 U3V）" compact disabled={!sensorsUnlocked} checked={sensorsStatus.enabled} onChange={(enabled) => updateSensors({ enabled })} />
-              <div className="grid grid-cols-2 gap-2">
-                <NativeSegmentedSelector<'uvc-mjpeg' | 'hikvision-u3v'>
-                  height={24}
-                  value={sensorsStatus.cameraMode}
-                  options={[
-                    { value: 'hikvision-u3v', label: '海康 U3V', disabled: !sensorsUnlocked },
-                    { value: 'uvc-mjpeg', label: 'UVC', disabled: !sensorsUnlocked },
-                  ]}
-                  onChange={(cameraMode) => updateSensors({ cameraMode })}
+          <div className="w-full p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
+            <DesktopClientHoverTip
+              disabled={!sensorsUnlocked}
+              placement="left"
+              featureLabel="工业相机流"
+              description={DESKTOP_CLIENT_REQUIRED_TIP}
+              onWakeup={handleWakeup}
+              onDownload={handleDownload}
+              className={`w-full ${sensorsUnlocked ? '' : 'cursor-not-allowed'}`}
+            >
+              <div className="w-full">
+                <TacticalToggleSwitch
+                  title="工业相机流（UVC / 海康 U3V）"
+                  compact
+                  disabled={!sensorsUnlocked}
+                  checked={sensorsStatus.enabled}
+                  onChange={(enabled) => updateSensors({ enabled })}
                 />
+              </div>
+            </DesktopClientHoverTip>
+
+            <div className="grid grid-cols-2 gap-2">
+              <DesktopClientHoverTip
+                disabled={!sensorsUnlocked}
+                placement="left"
+                featureLabel="工业相机协议"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className={`w-full ${sensorsUnlocked ? '' : 'cursor-not-allowed'}`}
+              >
+                <div className="w-full">
+                  <NativeSegmentedSelector<'uvc-mjpeg' | 'hikvision-u3v'>
+                    height={24}
+                    value={sensorsStatus.cameraMode}
+                    options={[
+                      { value: 'hikvision-u3v', label: '海康 U3V', disabled: !sensorsUnlocked },
+                      { value: 'uvc-mjpeg', label: 'UVC', disabled: !sensorsUnlocked },
+                    ]}
+                    onChange={(cameraMode) => updateSensors({ cameraMode })}
+                  />
+                </div>
+              </DesktopClientHoverTip>
+
+              <DesktopClientHoverTip
+                disabled={!sensorsUnlocked}
+                placement="left"
+                featureLabel="Linux 子系统挂载"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className={`w-full ${sensorsUnlocked ? '' : 'cursor-not-allowed'}`}
+              >
                 <select
                   aria-label="Linux 子系统发行版"
                   disabled={!sensorsUnlocked}
                   value={sensorsStatus.selectedWslDistro}
                   onChange={(e) => updateSensors({ selectedWslDistro: e.target.value })}
-                  className="h-[24px] px-2 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#DCE8F5] disabled:opacity-75"
+                  className={`w-full h-[24px] px-2 rounded-[3px] border text-[10.5px] ${
+                    sensorsUnlocked
+                      ? 'bg-[#142338] border-[#385371] text-[#DCE8F5] cursor-pointer'
+                      : 'pointer-events-none bg-[#0B121F]/80 border-[#283C54] text-[#95ABC6] opacity-65'
+                  }`}
                 >
                   {sensorsStatus.availableWslDistros.map((d) => <option key={d} value={d}>WSL2: {d}</option>)}
                 </select>
-              </div>
-              <div className="flex items-center justify-between text-[10.5px] font-mono text-[#95ABC6]">
-                <span>{sensorsStatus.cameraWidth}×{sensorsStatus.cameraHeight} @ <strong className="text-[#7CE6FC]">{sensorsStatus.cameraFps} FPS</strong></span>
-                <span className="text-[#36D97C]">{sensorsUnlocked && sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0 ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '--'}</span>
-              </div>
-              <div className="pt-1.5 border-t border-[#1D3048] space-y-1.5 text-[10.8px]">
-                <div className="flex items-center justify-between text-[#B4C6DA]">
+              </DesktopClientHoverTip>
+            </div>
+
+            <div className={`flex items-center justify-between text-[10.5px] font-mono ${sensorsUnlocked ? 'text-[#95ABC6]' : 'text-[#8DA5BF] opacity-65'}`}>
+              <span>{sensorsStatus.cameraWidth}×{sensorsStatus.cameraHeight} @ <strong className={sensorsUnlocked ? 'text-[#7CE6FC]' : 'text-[#95ABC6]'}>{sensorsStatus.cameraFps} FPS</strong></span>
+              <span className={sensorsUnlocked ? 'text-[#36D97C]' : 'text-[#8DA5BF]'}>{sensorsUnlocked && sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0 ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '--'}</span>
+            </div>
+
+            <div className="pt-1.5 border-t border-[#1D3048] space-y-1.5 text-[10.8px]">
+              <DesktopClientHoverTip
+                disabled={!sensorsUnlocked}
+                placement="left"
+                featureLabel="虚拟串口 CDC-ACM"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className={`w-full ${sensorsUnlocked ? '' : 'cursor-not-allowed'}`}
+              >
+                <div className={`w-full flex items-center justify-between ${sensorsUnlocked ? 'text-[#B4C6DA]' : 'text-[#95ABC6] opacity-65'}`}>
                   <span>虚拟串口 CDC-ACM</span>
-                  <span className={`font-mono ${sensorsUnlocked && sensorsStatus.cdcSerialAttached ? 'text-[#36D97C]' : 'text-[#7A92AD]'}`}>
+                  <span className={`font-mono ${sensorsUnlocked && sensorsStatus.cdcSerialAttached ? 'text-[#36D97C]' : 'text-[#8DA5BF]'}`}>
                     {sensorsUnlocked && sensorsStatus.cdcSerialAttached ? '已挂载 /dev/ttyACM0' : '未挂载'}
                   </span>
                 </div>
-                <TacticalToggleSwitch title={`MID-360 激光雷达 (${sensorsStatus.mid360TargetHost}:${sensorsStatus.mid360TargetPort})`} compact disabled={!sensorsUnlocked} checked={sensorsStatus.mid360UdpEnabled} onChange={(mid360UdpEnabled) => updateSensors({ mid360UdpEnabled })} />
-              </div>
+              </DesktopClientHoverTip>
+
+              <DesktopClientHoverTip
+                disabled={!sensorsUnlocked}
+                placement="left"
+                featureLabel="MID-360 激光雷达"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className={`w-full ${sensorsUnlocked ? '' : 'cursor-not-allowed'}`}
+              >
+                <div className="w-full">
+                  <TacticalToggleSwitch
+                    title={`MID-360 激光雷达 (${sensorsStatus.mid360TargetHost}:${sensorsStatus.mid360TargetPort})`}
+                    compact
+                    disabled={!sensorsUnlocked}
+                    checked={sensorsStatus.mid360UdpEnabled}
+                    onChange={(mid360UdpEnabled) => updateSensors({ mid360UdpEnabled })}
+                  />
+                </div>
+              </DesktopClientHoverTip>
             </div>
-          </DesktopClientHoverTip>
+          </div>
         </section>
 
         <div className="h-px bg-[#253852]" />
@@ -437,9 +499,9 @@ export function QuickSimPopover({
               variant="ghost"
               onClick={() => {
                 onClose();
-                if (typeof window !== 'undefined') window.dispatchEvent(new Event('simmaster:open-settings-expanded'));
-                else openOverlay('settings');
+                openSystemPreferences();
               }}
+              data-open-full-settings-btn
             >
               <Settings className="w-3.5 h-3.5" />
               <span>完整设置</span>

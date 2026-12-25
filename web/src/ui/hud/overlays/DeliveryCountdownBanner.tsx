@@ -20,7 +20,7 @@ export function DeliveryCountdownBanner({
     <div
       className="pointer-events-none fixed left-1/2 z-30 -translate-x-1/2"
       style={{
-        top: Math.round(146 * hudScale),
+        top: Math.round(206 * hudScale),
         transform: `translateX(-50%) scale(${hudScale})`,
         transformOrigin: 'top center',
       }}

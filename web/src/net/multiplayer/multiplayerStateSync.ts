@@ -1,9 +1,12 @@
-import type {
-  EngineCapabilities,
-  HostMigrationSnapshot,
-  LobbyRules,
-  RoomDirectoryEntry,
-  RoomMemberView,
+import {
+  DEFAULT_LOBBY_RULES,
+  type ArenaId,
+  type EngineCapabilities,
+  type HostMigrationEvent,
+  type HostMigrationSnapshot,
+  type LobbyRules,
+  type RoomDirectoryEntry,
+  type RoomMemberView,
 } from '@/contracts';
 import {
   FieldOperation,
@@ -12,7 +15,7 @@ import {
   type RobotParametersStateMsg,
   type RoomMetaMsg,
 } from '../ProtoCodec';
-import type { RemoteRobotSyncAdapter } from '../RemoteRobotSyncAdapter';
+import type { RemoteRobotSyncAdapter, RemoteRobotSyncSnapshotEntry } from '../RemoteRobotSyncAdapter';
 import type { ResolvedIceConfig } from '../TurnCredentialResolver';
 import type {
   AuthoritativeRoomCheckpoint,
@@ -20,7 +23,6 @@ import type {
   ControlRemainderSnapshot,
   HostMigrationControllerCallbacks,
 } from '../migration/migrationFrames';
-import type { HostMigrationEvent } from '@/contracts';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   encodeRoomShareCode,
@@ -32,6 +34,65 @@ import {
 } from './roomShareAndDirectory';
 
 const MAX_MATCH_TICK_ROBOTS = 64;
+
+const ARENA_ID_TO_FORMAT: Record<ArenaId, string> = {
+  lab_flat: 'LAB',
+  rmul2027_1v1: '1V1',
+  rmul2027_3v3: '3V3',
+  rmuc2027_7v7: '7V7',
+};
+
+const VALID_MATCH_FORMATS = new Set<string>(['LAB', '1V1', '3V3', '7V7']);
+
+export function resolveAuthoritativeArenaId(mapId: unknown): ArenaId | null {
+  if (typeof mapId !== 'string') return null;
+  const trimmed = mapId.trim();
+  return Object.prototype.hasOwnProperty.call(ARENA_ID_TO_FORMAT, trimmed)
+    ? (trimmed as ArenaId)
+    : null;
+}
+
+export function resolveAuthoritativeFormat(format: unknown, arenaId: ArenaId | null): string | null {
+  if (arenaId) return ARENA_ID_TO_FORMAT[arenaId];
+  if (typeof format === 'string') {
+    const upper = format.trim().toUpperCase();
+    if (VALID_MATCH_FORMATS.has(upper)) return upper;
+  }
+  return null;
+}
+
+export function sanitizeLobbyRules(
+  raw: unknown,
+  fallback: LobbyRules = DEFAULT_LOBBY_RULES,
+): LobbyRules {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...fallback };
+  }
+  const r = raw as Record<string, unknown>;
+  const minimapRaw = r.minimapVisibility;
+  const minimapVisibility =
+    typeof minimapRaw === 'number' &&
+    Number.isSafeInteger(minimapRaw) &&
+    minimapRaw >= 0 &&
+    minimapRaw <= 2
+      ? minimapRaw
+      : fallback.minimapVisibility;
+  return {
+    allowDirectControl: typeof r.allowDirectControl === 'boolean' ? r.allowDirectControl : fallback.allowDirectControl,
+    allowExtraCameras: typeof r.allowExtraCameras === 'boolean' ? r.allowExtraCameras : fallback.allowExtraCameras,
+    allowManualSentryControl:
+      typeof r.allowManualSentryControl === 'boolean' ? r.allowManualSentryControl : fallback.allowManualSentryControl,
+    allowRobotUpright: typeof r.allowRobotUpright === 'boolean' ? r.allowRobotUpright : fallback.allowRobotUpright,
+    allowDebugMode: typeof r.allowDebugMode === 'boolean' ? r.allowDebugMode : fallback.allowDebugMode,
+    minimapVisibility,
+    allowOverheadHealthBars:
+      typeof r.allowOverheadHealthBars === 'boolean' ? r.allowOverheadHealthBars : fallback.allowOverheadHealthBars,
+    showEnemyInfo: typeof r.showEnemyInfo === 'boolean' ? r.showEnemyInfo : fallback.showEnemyInfo,
+    allowReturnToSpawn: typeof r.allowReturnToSpawn === 'boolean' ? r.allowReturnToSpawn : fallback.allowReturnToSpawn,
+    followHostRobotParams:
+      typeof r.followHostRobotParams === 'boolean' ? r.followHostRobotParams : fallback.followHostRobotParams,
+  };
+}
 
 export function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchTickMsg {
   if (!tick || typeof tick !== 'object') return false;
@@ -69,9 +130,9 @@ export function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchT
 }
 
 export function sanitizeRobotParameters(
-  params: RobotParametersStateMsg | undefined,
+  params: RobotParametersStateMsg | null | undefined,
 ): RobotParametersStateMsg | null {
-  if (!params || typeof params !== 'object') return null;
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return null;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(params)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
@@ -85,18 +146,7 @@ export function sanitizeRobotParameters(
 }
 
 export function extractLobbyRulesFromMeta(rules: NonNullable<RoomMetaMsg['rules']>): LobbyRules {
-  return {
-    allowDirectControl: rules.allowDirectControl ?? true,
-    allowExtraCameras: rules.allowExtraCameras ?? true,
-    allowManualSentryControl: rules.allowManualSentryControl ?? true,
-    allowRobotUpright: rules.allowRobotUpright ?? true,
-    allowDebugMode: rules.allowDebugMode ?? false,
-    minimapVisibility: rules.minimapVisibility ?? 0,
-    allowOverheadHealthBars: rules.allowOverheadHealthBars ?? true,
-    showEnemyInfo: rules.showEnemyInfo ?? false,
-    allowReturnToSpawn: rules.allowReturnToSpawn ?? true,
-    followHostRobotParams: rules.followHostRobotParams ?? true,
-  };
+  return sanitizeLobbyRules(rules, DEFAULT_LOBBY_RULES);
 }
 
 export function applyDirectControlRuleToMembers(
@@ -341,9 +391,15 @@ export class MultiplayerStateSync {
 
   acceptInboundRoomMeta(meta: RoomMetaMsg): {
     accepted: boolean;
+    roomName?: string;
+    arenaId?: ArenaId;
+    format?: string;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
   } {
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+      return { accepted: false };
+    }
     const rev = meta.revision;
     if (typeof rev === 'number' && Number.isFinite(rev) && rev > 0 && this.roomMetaRevision > 0 && rev < this.roomMetaRevision) {
       return { accepted: false };
@@ -360,7 +416,19 @@ export class MultiplayerStateSync {
       robotParameters = { ...this.latestRobotParameters };
     }
 
-    return { accepted: true, robotParameters, rules: meta.rules ? extractLobbyRulesFromMeta(meta.rules) : undefined };
+    const arenaId = resolveAuthoritativeArenaId(meta.mapId) ?? undefined;
+    const format = resolveAuthoritativeFormat(meta.format, arenaId ?? null) ?? undefined;
+    const roomName =
+      typeof meta.roomName === 'string' && meta.roomName.trim().length > 0 ? meta.roomName.trim() : undefined;
+
+    return {
+      accepted: true,
+      roomName,
+      arenaId,
+      format,
+      robotParameters,
+      rules: meta.rules ? extractLobbyRulesFromMeta(meta.rules) : undefined,
+    };
   }
 
   captureCheckpointState(snapshot: MultiplayerSnapshot, remoteSync: RemoteRobotSyncAdapter): CheckpointCapturePayload {
@@ -383,6 +451,10 @@ export class MultiplayerStateSync {
     remoteSync: RemoteRobotSyncAdapter,
     onWorldSeq: (seq: number) => void,
   ): Partial<MultiplayerSnapshot> {
+    if (!checkpoint || typeof checkpoint !== 'object' || Array.isArray(checkpoint)) {
+      return {};
+    }
+
     if (checkpoint.matchTick && isValidMatchTick(checkpoint.matchTick)) {
       this.lastMatchResetSequence =
         typeof checkpoint.matchTick.resetSequence === 'number' ? checkpoint.matchTick.resetSequence : 0;
@@ -390,28 +462,85 @@ export class MultiplayerStateSync {
         typeof checkpoint.matchTick.sequence === 'number' ? checkpoint.matchTick.sequence : -1;
       this.recordMatchTickState(checkpoint.matchTick, onWorldSeq);
     }
+
+    const rawRemainder =
+      checkpoint.controlRemainder && typeof checkpoint.controlRemainder === 'object' && !Array.isArray(checkpoint.controlRemainder)
+        ? checkpoint.controlRemainder
+        : null;
     this.latestControlRemainder = {
-      red: Number.isFinite(checkpoint.controlRemainder?.red) ? checkpoint.controlRemainder.red : 0,
-      blue: Number.isFinite(checkpoint.controlRemainder?.blue) ? checkpoint.controlRemainder.blue : 0,
+      red: typeof rawRemainder?.red === 'number' && Number.isFinite(rawRemainder.red) ? rawRemainder.red : 0,
+      blue: typeof rawRemainder?.blue === 'number' && Number.isFinite(rawRemainder.blue) ? rawRemainder.blue : 0,
     };
-    if (checkpoint.roomMeta) {
-      this.latestRoomMeta = checkpoint.roomMeta;
-      if (typeof checkpoint.roomMeta.revision === 'number') {
-        this.roomMetaRevision = Math.max(this.roomMetaRevision, checkpoint.roomMeta.revision);
+
+    const rawRoomMeta =
+      checkpoint.roomMeta && typeof checkpoint.roomMeta === 'object' && !Array.isArray(checkpoint.roomMeta)
+        ? checkpoint.roomMeta
+        : null;
+    if (rawRoomMeta) {
+      this.latestRoomMeta = rawRoomMeta;
+      if (typeof rawRoomMeta.revision === 'number' && Number.isFinite(rawRoomMeta.revision) && rawRoomMeta.revision >= 0) {
+        this.roomMetaRevision = Math.max(this.roomMetaRevision, rawRoomMeta.revision);
       }
     }
-    if (checkpoint.robotParameters) this.latestRobotParameters = { ...checkpoint.robotParameters };
-    this.latestPropStates = checkpoint.propState.map((p) => ({ ...p }));
-    if (checkpoint.robotStates.length > 0) {
-      remoteSync.restoreSnapshotEntries(checkpoint.robotStates, Date.now(), 'webrtc');
+
+    if (checkpoint.robotParameters === null) {
+      this.latestRobotParameters = null;
+    } else if (checkpoint.robotParameters !== undefined) {
+      const sanitizedParams = sanitizeRobotParameters(checkpoint.robotParameters);
+      if (sanitizedParams) {
+        this.latestRobotParameters = { ...sanitizedParams };
+      }
     }
 
-    const rules: LobbyRules = { ...currentSnapshot.rules, ...checkpoint.lobbyRules };
+    if (Array.isArray(checkpoint.propState)) {
+      this.latestPropStates = checkpoint.propState
+        .filter((p): p is PropPoseStateMsg => Boolean(p) && typeof p === 'object' && !Array.isArray(p))
+        .map((p) => ({ ...p }));
+    }
+
+    if (Array.isArray(checkpoint.robotStates) && checkpoint.robotStates.length > 0) {
+      const validRobotStates = checkpoint.robotStates.filter(
+        (r): r is RemoteRobotSyncSnapshotEntry =>
+          Boolean(r) &&
+          typeof r === 'object' &&
+          !Array.isArray(r) &&
+          typeof r.robotId === 'number' &&
+          Number.isSafeInteger(r.robotId) &&
+          r.robotId > 0 &&
+          Boolean(r.position) &&
+          typeof r.position === 'object' &&
+          Boolean(r.orientation) &&
+          typeof r.orientation === 'object',
+      );
+      if (validRobotStates.length > 0) {
+        remoteSync.restoreSnapshotEntries(validRobotStates, Date.now(), 'webrtc');
+      }
+    }
+
+    const rules: LobbyRules = sanitizeLobbyRules(checkpoint.lobbyRules, currentSnapshot.rules);
+    const members: RoomMemberView[] = Array.isArray(checkpoint.members)
+      ? checkpoint.members
+          .filter(
+            (m): m is RoomMemberView =>
+              Boolean(m) && typeof m === 'object' && !Array.isArray(m) && typeof m.peerId === 'string' && m.peerId.length > 0,
+          )
+          .map((m) => ({ ...m }))
+      : currentSnapshot.members.map((m) => ({ ...m }));
+
+    const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
+    const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
+    const resolvedRoomName =
+      typeof rawRoomMeta?.roomName === 'string' && rawRoomMeta.roomName.trim().length > 0
+        ? rawRoomMeta.roomName.trim()
+        : currentSnapshot.roomName;
+
     return {
-      roomName: checkpoint.roomMeta?.roomName || currentSnapshot.roomName,
+      roomName: resolvedRoomName,
+      ...(resolvedArenaId ? { arenaId: resolvedArenaId } : {}),
+      ...(resolvedFormat ? { format: resolvedFormat } : {}),
       rules,
       seatEligibility: evaluateSeatEligibility(rules, capabilities),
-      members: checkpoint.members.map((m) => ({ ...m })),
+      members,
       robotParameters: this.getRobotParametersCopy(),
     };
   }

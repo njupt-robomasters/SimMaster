@@ -27,6 +27,9 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     isOnline: r.isOnline,
     participated: r.participated,
     ejected: r.ejected,
+    yellowCards: r.yellowCards,
+    yellowWindowSeconds: r.yellowWindowSeconds,
+    screenBlockSeconds: r.screenBlockSeconds,
     chassisPriority: r.chassisPriority,
     weaponPriority: r.weaponPriority,
   }));
@@ -38,6 +41,10 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.isOnline = old.isOnline;
     r.participated = old.participated;
     r.ejected = old.ejected;
+    r.yellowCards = old.yellowCards;
+    r.yellowWindowSeconds = old.yellowWindowSeconds;
+    r.screenBlockSeconds = old.ejected ? 0 : old.screenBlockSeconds;
+    r.matchLockActive = old.ejected;
     if (isInfantryId(r.id)) {
       r.chassisPriority = old.chassisPriority;
       r.weaponPriority = old.weaponPriority;

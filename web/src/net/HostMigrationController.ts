@@ -15,7 +15,7 @@ import {
   electNextHost, ingestMeshReachability,
   type AuthorityOps, type HostElectionResult, type StoredGossipRecord,
 } from './migration/hostElection';
-import { OwnerReturnVerifier, applyInboundHostClaim } from './migration/ownerReturnVerifier';
+import { OwnerReturnVerifier, applyInboundHostClaim, isValidCheckpointShape } from './migration/ownerReturnVerifier';
 
 export {
   DEFAULT_CHECKPOINT_INTERVAL_MS, DEFAULT_ELECTION_CLAIM_GRACE_MS,
@@ -132,6 +132,7 @@ export class HostMigrationController {
   }
 
   stop(): void {
+    this.state.active = false;
     this.clearTimers();
     this.ownerReturn.clear();
     this.gossipByPeerId.clear();
@@ -238,6 +239,7 @@ export class HostMigrationController {
     this.ownerReturn.deletePeer(peerId);
     for (const rec of this.gossipByPeerId.values()) delete rec.msg.reachablePeers[peerId];
     if (s.ownerReturnRequestedToPeerId === peerId) s.ownerReturnRequestedToPeerId = null;
+    if (s.originalHostPeerId === peerId && peerId !== s.selfPeerId) s.originalHostPeerId = null;
 
     if (peerId === s.actingHostPeerId && !this.isLocalActingHost()) {
       s.excludedElectionPeerIds.add(peerId);
@@ -343,7 +345,7 @@ export class HostMigrationController {
       case 'host_checkpoint':
         return this.handleHostCheckpoint(fromPeerId, msg);
       case 'host_claim':
-        return applyInboundHostClaim(this.identityService, s, fromPeerId, msg, this.authorityOps());
+        return applyInboundHostClaim(this.identityService, s, fromPeerId, msg, this.authorityOps(), this.ownerReturn);
       case 'owner_return_hello':
         return this.ownerReturn.handleHello(s, fromPeerId, msg, this.authorityOps());
       case 'owner_return_challenge':
@@ -361,28 +363,31 @@ export class HostMigrationController {
   private handleHostCheckpoint(fromPeerId: string, msg: HostCheckpointMessage): void {
     const s = this.state;
     const cp = msg.checkpoint;
-    if (!cp || !isValidEpoch(cp.authorityEpoch) || typeof cp.seq !== 'number' || !Number.isFinite(cp.seq) || cp.seq < 0) {
-      return;
-    }
-    if (cp.authorityEpoch < s.authorityEpoch) return;
-    if (cp.authorityEpoch === s.authorityEpoch && ((s.actingHostPeerId !== null && fromPeerId !== s.actingHostPeerId) || cp.seq <= s.checkpointSeq)) {
-      return;
-    }
+    if (!fromPeerId || this.isLocalActingHost()) return;
+    if (s.actingHostPeerId === null || fromPeerId !== s.actingHostPeerId) return;
+    if (!isValidCheckpointShape(cp)) return;
+    if (cp.authorityEpoch !== s.authorityEpoch || cp.seq <= s.checkpointSeq) return;
 
-    const epochAdvanced = cp.authorityEpoch > s.authorityEpoch;
-    s.authorityEpoch = cp.authorityEpoch;
     if (!s.originalHostPublicId && cp.originalHostPublicId) s.originalHostPublicId = cp.originalHostPublicId;
-    if (s.actingHostPeerId === null) s.actingHostPeerId = fromPeerId;
+    if (
+      typeof cp.roomId === 'string' &&
+      cp.roomId.trim().length > 0 &&
+      (!s.roomId || s.roomId === `room_${s.roomCode}`) &&
+      (!s.roomCode || cp.roomCode === s.roomCode)
+    ) {
+      s.roomId = cp.roomId.trim();
+    }
     s.lastHostHeartbeatMs = this.nowFn();
-    s.checkpointSeq = epochAdvanced ? cp.seq : Math.max(s.checkpointSeq, cp.seq);
+    s.checkpointSeq = cp.seq;
     s.latestCheckpoint = cloneCheckpoint(cp);
-    if (!this.isLocalActingHost()) this.callbacks.applyCheckpointState(cloneCheckpoint(cp));
+    this.callbacks.applyCheckpointState(cloneCheckpoint(cp));
   }
 
   private authorityOps(): AuthorityOps {
     return {
       callbacks: this.callbacks,
       nowFn: this.nowFn,
+      hostTimeoutMs: this.hostTimeoutMs,
       sendControl: (ch, msg, target) => this.sendControl(ch, msg, target),
       emitEvent: (kind, message) => this.emitEvent(kind, message),
       broadcastHeartbeat: (target) => this.broadcastHostHeartbeat(target),

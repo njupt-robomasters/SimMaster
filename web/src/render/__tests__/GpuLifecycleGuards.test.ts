@@ -1,0 +1,972 @@
+import * as THREE from 'three';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_RENDER_QUALITY,
+  RobotLedState,
+  type IIndustrialCameraSource,
+  type IRenderBackend,
+  type IndustrialCameraConfig,
+  type RenderFrameState,
+} from '@/contracts';
+import {
+  ArenaViewportController,
+  applyVideoOrientationToFrame,
+} from '@/app/ArenaViewportController';
+import type { SimMasterRuntime } from '@/app/SimMasterRuntime';
+import type { InputAdapter } from '@/input';
+import { useAppStore } from '@/store';
+import {
+  ArenaSceneManager,
+  suppressLegacyFloorMarkingsForPatches,
+  type FloorPrintManifestJson,
+} from '../ArenaSceneManager';
+import { AssetModelLoader } from '../AssetModelLoader';
+import { mujocoCameraToThree } from '../CoordinateTransform';
+import { RobotVisualRigManager } from '../RobotVisualRig';
+import { ThreeJsRenderBackend } from '../ThreeJsRenderBackend';
+
+// Controllable hooks for mocking Three.js WebGLRenderer & WebGPURenderer in headless Vitest
+const webglRendererInstances: Array<{
+  dispose: ReturnType<typeof vi.fn>;
+  forceContextLoss: ReturnType<typeof vi.fn>;
+}> = [];
+
+const webgpuMockControl: {
+  initImpl: (() => Promise<void>) | null;
+  instances: Array<{
+    dispose: ReturnType<typeof vi.fn>;
+    unconfigure: ReturnType<typeof vi.fn>;
+    deviceDestroy: ReturnType<typeof vi.fn>;
+    onDeviceLost: ((info: unknown) => void) | null;
+  }>;
+} = {
+  initImpl: null,
+  instances: [],
+};
+
+vi.mock('three', async () => {
+  const actual = await vi.importActual<typeof import('three')>('three');
+
+  class MockWebGLRenderer {
+    domElement: HTMLCanvasElement;
+    toneMapping: THREE.ToneMapping = actual.ACESFilmicToneMapping;
+    toneMappingExposure = 1;
+    outputColorSpace = actual.SRGBColorSpace;
+    shadowMap = {
+      enabled: true,
+      type: actual.PCFSoftShadowMap,
+      autoUpdate: true,
+      needsUpdate: false,
+    };
+    capabilities = {
+      isWebGL2: true,
+      getMaxAnisotropy: () => 16,
+    };
+    info = { render: { calls: 0, triangles: 0 } };
+    private pixelRatio = 1;
+    private width = 1280;
+    private height = 720;
+    private renderTarget: THREE.RenderTarget | null = null;
+
+    dispose = vi.fn();
+    forceContextLoss = vi.fn();
+    setPixelRatio = vi.fn((r: number) => {
+      this.pixelRatio = r;
+    });
+    getPixelRatio = vi.fn(() => this.pixelRatio);
+    setSize = vi.fn((w: number, h: number) => {
+      this.width = w;
+      this.height = h;
+    });
+    getSize = vi.fn((target: THREE.Vector2) => target.set(this.width, this.height));
+    getDrawingBufferSize = vi.fn((target: THREE.Vector2) =>
+      target.set(Math.floor(this.width * this.pixelRatio), Math.floor(this.height * this.pixelRatio)),
+    );
+    getRenderTarget = vi.fn(() => this.renderTarget);
+    setRenderTarget = vi.fn((t: THREE.RenderTarget | null) => {
+      this.renderTarget = t;
+    });
+    clear = vi.fn();
+    render = vi.fn();
+    getContext = vi.fn(() => ({
+      getExtension: () => null,
+      getParameter: () => 'Mock WebGL2 GPU',
+      RENDERER: 0x1f01,
+    }));
+
+    constructor(params?: { canvas?: HTMLCanvasElement }) {
+      this.domElement = params?.canvas ?? ({} as HTMLCanvasElement);
+      webglRendererInstances.push({
+        dispose: this.dispose,
+        forceContextLoss: this.forceContextLoss,
+      });
+    }
+  }
+
+  class MockPMREMGenerator {
+    fromScene = vi.fn(() => ({ texture: new actual.Texture(), dispose: vi.fn() }));
+    fromEquirectangular = vi.fn(() => ({ texture: new actual.Texture(), dispose: vi.fn() }));
+    dispose = vi.fn();
+  }
+
+  return {
+    ...actual,
+    WebGLRenderer: MockWebGLRenderer,
+    PMREMGenerator: MockPMREMGenerator,
+  };
+});
+
+vi.mock('three/webgpu', async () => {
+  const actualThree = await vi.importActual<typeof import('three')>('three');
+
+  class MockWebGPURenderer {
+    domElement: HTMLCanvasElement;
+    outputColorSpace = actualThree.SRGBColorSpace;
+    toneMapping = actualThree.ACESFilmicToneMapping;
+    toneMappingExposure = 1;
+    shadowMap = { enabled: true, type: actualThree.PCFSoftShadowMap };
+    onDeviceLost: ((info: unknown) => void) | null = vi.fn();
+    dispose = vi.fn();
+    setPixelRatio = vi.fn();
+    setSize = vi.fn();
+    render = vi.fn();
+    backend: {
+      isWebGPUBackend: boolean;
+      context: { unconfigure: ReturnType<typeof vi.fn> };
+      device: {
+        adapterInfo: { description: string };
+        destroy: ReturnType<typeof vi.fn>;
+      };
+    };
+
+    constructor(params?: { canvas?: HTMLCanvasElement }) {
+      this.domElement = params?.canvas ?? ({} as HTMLCanvasElement);
+      const unconfigure = vi.fn();
+      const deviceDestroy = vi.fn();
+      this.backend = {
+        isWebGPUBackend: true,
+        context: { unconfigure },
+        device: {
+          adapterInfo: { description: 'Mock WebGPU Adapter' },
+          destroy: deviceDestroy,
+        },
+      };
+      webgpuMockControl.instances.push({
+        dispose: this.dispose,
+        unconfigure,
+        deviceDestroy,
+        onDeviceLost: this.onDeviceLost,
+      });
+    }
+
+    async init(): Promise<void> {
+      if (webgpuMockControl.initImpl) {
+        await webgpuMockControl.initImpl();
+      }
+    }
+  }
+
+  return {
+    WebGPURenderer: MockWebGPURenderer,
+  };
+});
+
+function createMockCanvas() {
+  const listeners = new Map<string, Set<EventListener>>();
+  const canvas = {
+    width: 1280,
+    height: 720,
+    style: { filter: '' },
+    getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+    addEventListener: vi.fn((type: string, fn: EventListener) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    }),
+    removeEventListener: vi.fn((type: string, fn: EventListener) => {
+      listeners.get(type)?.delete(fn);
+    }),
+    getContext: () => null,
+  } as unknown as HTMLCanvasElement;
+  return { canvas, listeners };
+}
+
+function buildMinimalGlbBuffer(): ArrayBuffer {
+  const gltfJsonStr = JSON.stringify({ asset: { version: '2.0' }, scenes: [{}], scene: 0 });
+  const gltfJsonRaw = new TextEncoder().encode(gltfJsonStr);
+  const pad = (4 - (gltfJsonRaw.byteLength % 4)) % 4;
+  const gltfJsonPadded = new Uint8Array(gltfJsonRaw.byteLength + pad);
+  gltfJsonPadded.set(gltfJsonRaw);
+  gltfJsonPadded.fill(0x20, gltfJsonRaw.byteLength);
+  const validGlb = new ArrayBuffer(12 + 8 + gltfJsonPadded.byteLength);
+  const dv = new DataView(validGlb);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, validGlb.byteLength, true);
+  dv.setUint32(12, gltfJsonPadded.byteLength, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  new Uint8Array(validGlb, 20).set(gltfJsonPadded);
+  return validGlb;
+}
+
+function makeSampleFrame(overrides: Partial<RenderFrameState> = {}): RenderFrameState {
+  return {
+    timestampMs: 1000,
+    arenaId: 'rmuc2027_7v7',
+    venueId: 'default_studio',
+    cameraMode: 1,
+    mainCamera: {
+      position: { x: 0, y: 0, z: 0.6 },
+      target: { x: 4, y: 0, z: 0.6 },
+      up: { x: 0, y: 0, z: 1 },
+      fovDeg: 68,
+      nearM: 0.04,
+      farM: 140,
+    },
+    industrialCamera: {
+      position: { x: 0.1, y: 0, z: 0.65 },
+      target: { x: 4.1, y: 0, z: 0.65 },
+      up: { x: 0, y: 0, z: 1 },
+      fovDeg: 52,
+      nearM: 0.04,
+      farM: 120,
+    },
+    robots: [],
+    projectiles: [],
+    props: {
+      redBaseOpening: 0,
+      blueBaseOpening: 0,
+      redBaseHp: 5000,
+      blueBaseHp: 5000,
+      redOutpostAngleRad: 0,
+      blueOutpostAngleRad: 0,
+      redOutpostHp: 1500,
+      blueOutpostHp: 1500,
+      redOutpostOwner: 'red',
+      blueOutpostOwner: 'blue',
+      powerRuneAngleRad: 0,
+      powerRuneLitMask: 0,
+      powerRuneLockedMask: 0,
+      powerRuneTeam: 'none',
+      stationDoorOpenRed: 0,
+      stationDoorOpenBlue: 0,
+    },
+    quality: { ...DEFAULT_RENDER_QUALITY },
+    ...overrides,
+  };
+}
+
+describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
+  const origNavigatorGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+
+  beforeEach(() => {
+    webglRendererInstances.length = 0;
+    webgpuMockControl.initImpl = null;
+    webgpuMockControl.instances.length = 0;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (origNavigatorGpuDescriptor) {
+      Object.defineProperty(navigator, 'gpu', origNavigatorGpuDescriptor);
+    } else {
+      delete (navigator as unknown as Record<string, unknown>).gpu;
+    }
+  });
+
+  it('GPU-1: mid-init dispose() aborts ThreeJsRenderBackend.init() cleanly, destroys partial WebGPU device, and leaks 0 canvas listeners', async () => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: vi.fn() },
+    });
+
+    let resolveWebGpuInit!: () => void;
+    webgpuMockControl.initImpl = () =>
+      new Promise<void>((resolve) => {
+        resolveWebGpuInit = resolve;
+      });
+
+    const { canvas, listeners } = createMockCanvas();
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+
+    const initPromise = backend.init(canvas, DEFAULT_RENDER_QUALITY);
+
+    // Wait until MockWebGPURenderer.init() is in-flight
+    await vi.waitFor(() => {
+      expect(webgpuMockControl.instances.length).toBe(1);
+    });
+
+    // Dispose mid-init (e.g. rapid backend switch or fast unmount)
+    backend.dispose();
+    resolveWebGpuInit();
+    await initPromise;
+
+    const webgpuInst = webgpuMockControl.instances[0];
+    expect(webgpuInst.dispose).toHaveBeenCalledTimes(1);
+    expect(webgpuInst.unconfigure).toHaveBeenCalledTimes(1);
+    expect(webgpuInst.deviceDestroy).toHaveBeenCalledTimes(1);
+    // Must never fall back to WebGL2 or attach canvas listeners after mid-init abort
+    expect(webglRendererInstances.length).toBe(0);
+    expect(canvas.addEventListener).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+
+    // Calling dispose() again (like ArenaViewportController.stale()) is completely safe & idempotent
+    expect(() => backend.dispose()).not.toThrow();
+    expect(webgpuInst.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('GPU-1: ArenaViewportController stale() teardown disposes backend and aborts boot when disposed mid-init', async () => {
+    let resolveInit!: () => void;
+    const backendDispose = vi.fn();
+    const loadArena = vi.fn(async () => {});
+    const prewarmSceneAsync = vi.fn(async () => {});
+    const render = vi.fn();
+
+    const mockBackend: IRenderBackend & { prewarmSceneAsync: typeof prewarmSceneAsync } = {
+      id: 'three-webgpu',
+      init: () =>
+        new Promise<void>((resolve) => {
+          resolveInit = resolve;
+        }),
+      loadArena,
+      ensureRobotModel: vi.fn(async () => {}),
+      setQuality: vi.fn(),
+      resize: vi.fn(),
+      render,
+      getIndustrialCameraSource: () => null,
+      getStats: () => ({
+        backendId: 'three-webgpu',
+        backendBadge: 'Three.js · WebGPU',
+        gpuName: 'Mock GPU',
+        fps: 60,
+        frameTimeMs: 16.6,
+        drawCalls: 0,
+        triangles: 0,
+        activeArenaId: '',
+      }),
+      dispose: backendDispose,
+      prewarmSceneAsync,
+    };
+
+    const mockRuntime = {
+      attachViewportBootDriver: vi.fn(() => () => {}),
+      subscribeArenaAssetsReady: vi.fn(() => () => {}),
+      resolveAssetUrl: vi.fn(async (rel: string) => rel),
+      reportRestoreProgress: vi.fn(),
+      waitForBootAssetsReady: vi.fn(async () => {}),
+      notifyArenaVisualReady: vi.fn(),
+      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
+    } as unknown as SimMasterRuntime;
+
+    const { canvas } = createMockCanvas();
+    const ctrl = new ArenaViewportController(
+      {},
+      {
+        runtime: mockRuntime,
+        backendFactory: () => mockBackend,
+      },
+    );
+
+    ctrl.mount(canvas, 'three-webgpu', {} as InputAdapter);
+    ctrl.dispose();
+    resolveInit();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(backendDispose).toHaveBeenCalled();
+    expect(loadArena).not.toHaveBeenCalled();
+    expect(prewarmSceneAsync).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it('GPU-2 & GPU-5c: WebGL2 UnrealBloomPass & OutputPass are disposed on MSAA toggle and backend dispose (with forceContextLoss)', async () => {
+    const bloomDisposeSpy = vi.spyOn(UnrealBloomPass.prototype, 'dispose');
+    const outputDisposeSpy = vi.spyOn(OutputPass.prototype, 'dispose');
+    const rcasDisposeSpy = vi.spyOn(ShaderPass.prototype, 'dispose');
+
+    const { canvas } = createMockCanvas();
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    await backend.init(canvas, { ...DEFAULT_RENDER_QUALITY, msaa: true });
+
+    expect(webglRendererInstances.length).toBe(1);
+    expect(bloomDisposeSpy).toHaveBeenCalledTimes(0);
+    expect(outputDisposeSpy).toHaveBeenCalledTimes(0);
+
+    // Toggle MSAA -> rebuilds WebGL2 bloom pipeline and MUST dispose previous bloom/output/rcas passes
+    // (ShaderPass.dispose is called twice: once for EffectComposer.copyPass + once for webglRcasPass)
+    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, msaa: false });
+    expect(bloomDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(outputDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rcasDisposeSpy).toHaveBeenCalledTimes(2);
+
+    // Dispose backend -> MUST dispose active bloom/output/rcas passes and force WebGL context loss
+    backend.dispose();
+    expect(bloomDisposeSpy).toHaveBeenCalledTimes(2);
+    expect(outputDisposeSpy).toHaveBeenCalledTimes(2);
+    expect(rcasDisposeSpy).toHaveBeenCalledTimes(4);
+    expect(webglRendererInstances[0].dispose).toHaveBeenCalledTimes(1);
+    expect(webglRendererInstances[0].forceContextLoss).toHaveBeenCalledTimes(1);
+  });
+
+  it('GPU-3 & GPU-5a: cloned Floor markings geometries are tracked for disposal and procedural PMREM scene is disposed immediately', async () => {
+    // 1. GPU-3: suppressLegacyFloorMarkingsForPatches pushes cloned geometry into disposableSink
+    const manifest: FloorPrintManifestJson = {
+      version: 1,
+      pixelsPerMetre: 128,
+      patches: [
+        {
+          material: 'Matte PVC court',
+          plane: [0, 0, 0],
+          offset: [0, 0],
+          vertices: [
+            [-5, -5],
+            [5, -5],
+            [5, 5],
+            [-5, -5],
+            [5, 5],
+            [-5, 5],
+          ],
+        },
+      ],
+    };
+
+    const root = new THREE.Group();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [
+          // Tri 0: coplanar floor marking inside patch (removed)
+          0, 0.001, 0, 1, 0.001, 0, 0.5, 0.001, 1,
+          // Tri 1: elevated barrier marking (kept)
+          0, 0.6, 0, 1, 0.6, 0, 0.5, 0.6, 1,
+        ],
+        3,
+      ),
+    );
+    geo.setIndex([0, 1, 2, 3, 4, 5]);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ name: 'Floor markings red' }));
+    root.add(mesh);
+
+    const sink: Array<{ dispose(): void }> = [];
+    const clonedGeos = suppressLegacyFloorMarkingsForPatches(root, manifest, sink);
+    expect(clonedGeos.length).toBe(1);
+    expect(sink).toContain(clonedGeos[0]);
+    expect(mesh.geometry).toBe(clonedGeos[0]);
+
+    let clonedDisposed = false;
+    clonedGeos[0].addEventListener('dispose', () => {
+      clonedDisposed = true;
+    });
+    for (const res of sink) res.dispose();
+    expect(clonedDisposed).toBe(true);
+    geo.dispose();
+    (mesh.material as THREE.Material).dispose();
+
+    // 2. GPU-5a: ArenaSceneManager.initEnvironment() disposes envSceneProcedural immediately and guards post-dispose HDR callback
+    const envGeometries = new Set<THREE.BufferGeometry>();
+    const envMaterials = new Set<THREE.Material>();
+    let disposedGeoCount = 0;
+    let disposedMatCount = 0;
+
+    let resolveHdr!: (tex: THREE.DataTexture | null) => void;
+    const mockLoader = {
+      loadHdr: vi.fn(
+        () =>
+          new Promise<THREE.DataTexture | null>((resolve) => {
+            resolveHdr = resolve;
+          }),
+      ),
+      dispose: vi.fn(),
+    } as unknown as AssetModelLoader;
+
+    const fromEquirectangular = vi.fn(() => ({
+      texture: new THREE.Texture(),
+      dispose: vi.fn(),
+    }));
+    const pmremGen = {
+      fromScene: vi.fn((envScene: THREE.Scene) => {
+        envScene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (!envGeometries.has(obj.geometry)) {
+              envGeometries.add(obj.geometry);
+              obj.geometry.addEventListener('dispose', () => {
+                disposedGeoCount += 1;
+              });
+            }
+            const mat = obj.material as THREE.Material;
+            if (!envMaterials.has(mat)) {
+              envMaterials.add(mat);
+              mat.addEventListener('dispose', () => {
+                disposedMatCount += 1;
+              });
+            }
+          }
+        });
+        return { texture: new THREE.Texture(), dispose: vi.fn() };
+      }),
+      fromEquirectangular,
+      dispose: vi.fn(),
+    };
+
+    const scene = new THREE.Scene();
+    const mgr = new ArenaSceneManager(scene, mockLoader, false, 4);
+    mgr.initEnvironment(pmremGen);
+
+    expect(envGeometries.size).toBeGreaterThanOrEqual(3);
+    expect(envMaterials.size).toBeGreaterThanOrEqual(5);
+    expect(disposedGeoCount).toBe(envGeometries.size);
+    expect(disposedMatCount).toBe(envMaterials.size);
+
+    // Dispose manager before HDR finishes -> callback must NOT call fromEquirectangular
+    mgr.dispose();
+    const lateHdr = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    resolveHdr(lateHdr);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fromEquirectangular).not.toHaveBeenCalled();
+    lateHdr.dispose();
+  });
+
+  it('GPU-4: RobotVisualRigManager disposes cloned sticker atlasSlice textures on dedicated swap, re-slice, and despawn', async () => {
+    const templateAtlasTex = new THREE.Texture();
+    const stickerMat = new THREE.MeshStandardMaterial({
+      name: 'robot.sticker',
+      map: templateAtlasTex,
+    });
+    const stickerMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), stickerMat);
+    const gltfScene = new THREE.Group();
+    gltfScene.add(stickerMesh);
+
+    let resolveSticker4!: (tex: THREE.Texture) => void;
+    const mockLoader = {
+      loadJson: vi.fn(async (rel: string) => {
+        if (rel.endsWith('robot.json')) {
+          return { profileId: 'test_bot', standingPose: { bodyHeightM: 0.5 } };
+        }
+        return {
+          materials: { 'robot.sticker': { partId: 'sticker', materialGroup: 'sticker' } },
+          links: {},
+        };
+      }),
+      loadGlb: vi.fn(async () => ({ scene: gltfScene }) as unknown as GLTF),
+      loadText: vi.fn(async () => ''),
+      loadTexture: vi.fn(
+        (rel: string) =>
+          new Promise<THREE.Texture>((resolve) => {
+            if (rel.endsWith('/4.png')) {
+              resolveSticker4 = resolve;
+            }
+            // Leave /3.png pending forever so initial spawn uses atlasSlice fallback
+          }),
+      ),
+    } as unknown as AssetModelLoader;
+
+    const scene = new THREE.Scene();
+    const rig = new RobotVisualRigManager(mockLoader, scene, false, 4);
+    await rig.ensureRobotModel('test_bot');
+
+    const baseRobot = {
+      robotId: 3,
+      team: 'red' as const,
+      profileId: 'test_bot',
+      stickerNumber: 3,
+      position: { x: 0, y: 0, z: 0 },
+      orientation: { x: 0, y: 0, z: 0, w: 1 },
+      joints: {},
+      gimbalYawRad: 0,
+      gimbalPitchRad: 0,
+      hp: 200,
+      maxHp: 200,
+      hpRatio: 1,
+      respawnProgress: 0,
+      ledState: RobotLedState.Normal,
+      isLocalPlayer: false,
+      isAlive: true,
+    };
+
+    // Frame 1: dedicated texture #3 not loaded yet -> creates cloned atlasSlice #1
+    rig.syncRobots([baseRobot], 100, false, 3, false);
+    const spawnedMat = (scene.getObjectByName('Robot_3')?.children[0].children[0].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
+    const slice1 = spawnedMat.map!;
+    expect(slice1).not.toBe(templateAtlasTex);
+    let slice1Disposed = false;
+    slice1.addEventListener('dispose', () => {
+      slice1Disposed = true;
+    });
+
+    // Frame 2: change stickerNumber to 4 while #4 still pending -> re-slices & disposes slice1
+    rig.syncRobots([{ ...baseRobot, stickerNumber: 4 }], 200, false, 3, false);
+    expect(slice1Disposed).toBe(true);
+    const slice2 = spawnedMat.map!;
+    expect(slice2).not.toBe(slice1);
+    let slice2Disposed = false;
+    slice2.addEventListener('dispose', () => {
+      slice2Disposed = true;
+    });
+
+    // Dedicated texture #4 resolves -> Frame 3 swaps to dedicatedTex4 & disposes slice2
+    const dedicatedTex4 = new THREE.Texture();
+    resolveSticker4(dedicatedTex4);
+    await new Promise((r) => setTimeout(r, 10));
+    rig.syncRobots([{ ...baseRobot, stickerNumber: 4 }], 300, false, 3, false);
+    expect(spawnedMat.map).toBe(dedicatedTex4);
+    expect(slice2Disposed).toBe(true);
+
+    // Spawn a second robot (#5, pending forever) and despawn it -> slice MUST be disposed on despawn
+    rig.syncRobots([{ ...baseRobot, robotId: 5, stickerNumber: 5 }], 400, false, 3, false);
+    const bot5Mat = (scene.getObjectByName('Robot_5')?.children[0].children[0].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
+    const slice5 = bot5Mat.map!;
+    let slice5Disposed = false;
+    slice5.addEventListener('dispose', () => {
+      slice5Disposed = true;
+    });
+    rig.syncRobots([], 500, false, 3, false);
+    expect(slice5Disposed).toBe(true);
+
+    rig.dispose();
+    dedicatedTex4.dispose();
+    templateAtlasTex.dispose();
+    stickerMesh.geometry.dispose();
+    stickerMat.dispose();
+  });
+
+  it('GPU-5b: AssetModelLoader.dispose() disposes cached GLB geometries/materials/textures AND post-dispose in-flight textures/HDR/GLBs', async () => {
+    const validGlbBuf = buildMinimalGlbBuffer();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response(validGlbBuf, { status: 200 })) as typeof fetch;
+
+    try {
+      // 1. Cached GLB resource cleanup on dispose()
+      const embeddedTex = new THREE.Texture();
+      const glbMat = new THREE.MeshStandardMaterial({ map: embeddedTex });
+      const glbGeo = new THREE.BoxGeometry(1, 1, 1);
+      const glbScene = new THREE.Group();
+      glbScene.add(new THREE.Mesh(glbGeo, glbMat));
+
+      let texDisposed = false;
+      let matDisposed = false;
+      let geoDisposed = false;
+      embeddedTex.addEventListener('dispose', () => {
+        texDisposed = true;
+      });
+      glbMat.addEventListener('dispose', () => {
+        matDisposed = true;
+      });
+      glbGeo.addEventListener('dispose', () => {
+        geoDisposed = true;
+      });
+
+      let resolveDeferredGlb!: (gltf: GLTF) => void;
+      let parseCallCount = 0;
+      vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockImplementation(() => {
+        parseCallCount += 1;
+        if (parseCallCount === 1) {
+          return Promise.resolve({ scene: glbScene, scenes: [glbScene] } as unknown as GLTF);
+        }
+        return new Promise<GLTF>((resolve) => {
+          resolveDeferredGlb = resolve;
+        });
+      });
+
+      let resolveLateTex!: (tex: THREE.Texture) => void;
+      vi.spyOn(THREE.TextureLoader.prototype, 'loadAsync').mockImplementation(
+        () =>
+          new Promise<THREE.Texture>((resolve) => {
+            resolveLateTex = resolve;
+          }),
+      );
+
+      let resolveLateHdr!: (hdr: THREE.DataTexture) => void;
+      vi.spyOn(RGBELoader.prototype, 'loadAsync').mockImplementation(
+        () =>
+          new Promise<THREE.DataTexture>((resolve) => {
+            resolveLateHdr = resolve;
+          }),
+      );
+
+      const loader = new AssetModelLoader({ assetBaseUrl: './assets', corruptAssetRecovery: null });
+      await loader.loadGlb('arenas/test/cached.glb');
+
+      // Kick off in-flight GLB, Texture, and HDR before dispose()
+      const lateGlbPromise = loader.loadGlb('arenas/test/inflight.glb');
+      const lateTexPromise = loader.loadTexture('arenas/test/late.png');
+      const lateHdrPromise = loader.loadHdr('venues/default_studio/env.hdr');
+
+      await vi.waitFor(() => {
+        expect(resolveDeferredGlb).toBeTypeOf('function');
+        expect(resolveLateTex).toBeTypeOf('function');
+        expect(resolveLateHdr).toBeTypeOf('function');
+      });
+
+      // Dispose loader -> cached GLB resources MUST be disposed synchronously
+      loader.dispose();
+      expect(texDisposed).toBe(true);
+      expect(matDisposed).toBe(true);
+      expect(geoDisposed).toBe(true);
+
+      // Now settle all 3 in-flight promises AFTER dispose() -> each MUST immediately dispose its GPU resources
+      const lateGlbTex = new THREE.Texture();
+      const lateGlbMat = new THREE.MeshStandardMaterial({ map: lateGlbTex });
+      const lateGlbGeo = new THREE.BoxGeometry(1, 1, 1);
+      const lateGlbScene = new THREE.Group();
+      lateGlbScene.add(new THREE.Mesh(lateGlbGeo, lateGlbMat));
+      let lateGlbTexDisposed = false;
+      let lateGlbMatDisposed = false;
+      let lateGlbGeoDisposed = false;
+      lateGlbTex.addEventListener('dispose', () => {
+        lateGlbTexDisposed = true;
+      });
+      lateGlbMat.addEventListener('dispose', () => {
+        lateGlbMatDisposed = true;
+      });
+      lateGlbGeo.addEventListener('dispose', () => {
+        lateGlbGeoDisposed = true;
+      });
+
+      const lateTex = new THREE.Texture();
+      let lateTexDisposed = false;
+      lateTex.addEventListener('dispose', () => {
+        lateTexDisposed = true;
+      });
+
+      const lateHdr = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+      let lateHdrDisposed = false;
+      lateHdr.addEventListener('dispose', () => {
+        lateHdrDisposed = true;
+      });
+
+      resolveDeferredGlb({ scene: lateGlbScene, scenes: [lateGlbScene] } as unknown as GLTF);
+      resolveLateTex(lateTex);
+      resolveLateHdr(lateHdr);
+
+      await lateGlbPromise;
+      await lateTexPromise;
+      const hdrResult = await lateHdrPromise;
+
+      expect(lateGlbTexDisposed).toBe(true);
+      expect(lateGlbMatDisposed).toBe(true);
+      expect(lateGlbGeoDisposed).toBe(true);
+      expect(lateTexDisposed).toBe(true);
+      expect(lateHdrDisposed).toBe(true);
+      expect(hdrResult).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('GPU-6: ArenaViewportController re-applies active industrial camera config after backend init / WebGPU<->WebGL2 switch', async () => {
+    const prevState = useAppStore.getState();
+    useAppStore.setState({
+      capabilities: { ...prevState.capabilities, localEngineConnected: true },
+      sensorsStatus: {
+        ...prevState.sensorsStatus,
+        enabled: true,
+        cameraWidth: 1280,
+        cameraHeight: 720,
+        cameraFps: 45,
+      },
+      renderQuality: {
+        ...prevState.renderQuality,
+        aimbotImaging: { ...prevState.renderQuality.aimbotImaging, exposureEv: -3.5 },
+      },
+    });
+
+    const configuredCalls: IndustrialCameraConfig[] = [];
+    const subscribeCalls = vi.fn(() => () => {});
+    const mockCamSource: IIndustrialCameraSource = {
+      configure: vi.fn((cfg) => configuredCalls.push(cfg)),
+      subscribe: subscribeCalls,
+      getBandwidthMbps: () => 0,
+    };
+
+    const mockBackend: IRenderBackend = {
+      id: 'three-webgl2',
+      init: vi.fn(async () => {}),
+      loadArena: vi.fn(async () => {}),
+      ensureRobotModel: vi.fn(async () => {}),
+      setQuality: vi.fn(),
+      resize: vi.fn(),
+      render: vi.fn(),
+      getIndustrialCameraSource: () => mockCamSource,
+      getStats: () => ({
+        backendId: 'three-webgl2',
+        backendBadge: 'Three.js · WebGL2',
+        gpuName: 'Mock WebGL2 GPU',
+        fps: 60,
+        frameTimeMs: 16.6,
+        drawCalls: 10,
+        triangles: 1000,
+        activeArenaId: 'rmuc2027_7v7',
+      }),
+      dispose: vi.fn(),
+    };
+
+    const mockRuntime = {
+      attachViewportBootDriver: vi.fn(() => () => {}),
+      subscribeArenaAssetsReady: vi.fn(() => () => {}),
+      resolveAssetUrl: vi.fn(async (rel: string) => rel),
+      reportRestoreProgress: vi.fn(),
+      waitForBootAssetsReady: vi.fn(async () => {}),
+      notifyArenaVisualReady: vi.fn(),
+      localEngine: { isConnected: () => true, sendSmicFrame: vi.fn() },
+    } as unknown as SimMasterRuntime;
+
+    try {
+      const { canvas } = createMockCanvas();
+      const ctrl = new ArenaViewportController(
+        {},
+        {
+          runtime: mockRuntime,
+          backendFactory: () => mockBackend,
+        },
+      );
+
+      ctrl.mount(canvas, 'three-webgl2', {} as InputAdapter);
+      await vi.waitFor(() => {
+        expect(subscribeCalls).toHaveBeenCalledTimes(1);
+      });
+
+      expect(configuredCalls.length).toBeGreaterThanOrEqual(1);
+      const lastCfg = configuredCalls[configuredCalls.length - 1];
+      expect(lastCfg.enabled).toBe(true);
+      expect(lastCfg.width).toBe(1280);
+      expect(lastCfg.height).toBe(720);
+      expect(lastCfg.targetFps).toBe(45);
+      expect(lastCfg.exposureEv).toBeCloseTo(-3.5, 4);
+
+      ctrl.dispose();
+    } finally {
+      useAppStore.setState({
+        capabilities: prevState.capabilities,
+        sensorsStatus: prevState.sensorsStatus,
+        renderQuality: prevState.renderQuality,
+      });
+    }
+  });
+
+  it('UI-1 (videoOrientation): reversed orientation applies a genuine 180-degree camera roll in FPV/aimbot preview and propagates through ArenaViewportController', async () => {
+    const fpvFrame = makeSampleFrame({ cameraMode: 1 });
+    const broadcastFrame = makeSampleFrame({ cameraMode: 3 });
+    const aimbotPreviewFrame = makeSampleFrame({
+      cameraMode: 3,
+      quality: { ...DEFAULT_RENDER_QUALITY, previewAimbotCamera: true },
+    });
+
+    // 1. Pure transform helper checks
+    expect(applyVideoOrientationToFrame(fpvFrame, 'normal').mainCamera.up).toEqual({ x: 0, y: 0, z: 1 });
+
+    const reversedFpv = applyVideoOrientationToFrame(fpvFrame, 'reversed');
+    expect(reversedFpv.mainCamera.up).toEqual({ x: -0, y: -0, z: -1 });
+    // Input frame must not be mutated in place
+    expect(fpvFrame.mainCamera.up).toEqual({ x: 0, y: 0, z: 1 });
+
+    // Non-FPV spectator camera stays upright when aimbot preview is off
+    expect(applyVideoOrientationToFrame(broadcastFrame, 'reversed').mainCamera.up).toEqual({
+      x: 0,
+      y: 0,
+      z: 1,
+    });
+
+    // Aimbot preview flips industrialCamera.up 180 degrees
+    const reversedAimbot = applyVideoOrientationToFrame(aimbotPreviewFrame, 'reversed');
+    expect(reversedAimbot.industrialCamera?.up).toEqual({ x: -0, y: -0, z: -1 });
+
+    // 2. Verify Three.js PerspectiveCamera undergoes a true 180-degree roll around viewing axis
+    const camNormal = new THREE.PerspectiveCamera(68, 16 / 9, 0.04, 140);
+    const camReversed = new THREE.PerspectiveCamera(68, 16 / 9, 0.04, 140);
+    mujocoCameraToThree(fpvFrame.mainCamera, camNormal);
+    mujocoCameraToThree(reversedFpv.mainCamera, camReversed);
+    camNormal.updateMatrixWorld(true);
+    camReversed.updateMatrixWorld(true);
+
+    const normalUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camNormal.quaternion);
+    const reversedUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camReversed.quaternion);
+    const normalFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camNormal.quaternion);
+    const reversedFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camReversed.quaternion);
+    expect(normalUp.dot(reversedUp)).toBeCloseTo(-1, 5);
+    expect(normalFwd.dot(reversedFwd)).toBeCloseTo(1, 5);
+
+    // 3. End-to-end propagation through ArenaViewportController.stepFrameTick()
+    const prevState = useAppStore.getState();
+    useAppStore.setState({ screen: 'arena' });
+
+    const renderedFrames: RenderFrameState[] = [];
+    const mockBackend: IRenderBackend = {
+      id: 'three-webgl2',
+      init: vi.fn(async () => {}),
+      loadArena: vi.fn(async () => {}),
+      ensureRobotModel: vi.fn(async () => {}),
+      setQuality: vi.fn(),
+      resize: vi.fn(),
+      render: vi.fn((f) => renderedFrames.push(f)),
+      getIndustrialCameraSource: () => null,
+      getStats: () => ({
+        backendId: 'three-webgl2',
+        backendBadge: 'Three.js · WebGL2',
+        gpuName: 'Mock GPU',
+        fps: 60,
+        frameTimeMs: 16.6,
+        drawCalls: 0,
+        triangles: 0,
+        activeArenaId: 'rmuc2027_7v7',
+      }),
+      dispose: vi.fn(),
+    };
+
+    const mockRuntime = {
+      attachViewportBootDriver: vi.fn(() => () => {}),
+      subscribeArenaAssetsReady: vi.fn(() => () => {}),
+      resolveAssetUrl: vi.fn(async (rel: string) => rel),
+      reportRestoreProgress: vi.fn(),
+      waitForBootAssetsReady: vi.fn(async () => {}),
+      notifyArenaVisualReady: vi.fn(),
+      isTestSlowdownEnabled: () => false,
+      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn(), sendSimInput: vi.fn() },
+      session: {
+        pushInput: vi.fn(),
+        stepFrame: vi.fn(),
+        getLatestRenderFrame: () => makeSampleFrame({ cameraMode: 1 }),
+        getLatestMatchSnapshot: () => ({ elapsedSeconds: 0, robots: [] }),
+        getPerformanceStats: () => ({ localRobotTimeScale: 1 }),
+      },
+    } as unknown as SimMasterRuntime;
+
+    try {
+      const { canvas } = createMockCanvas();
+      const ctrl = new ArenaViewportController(
+        {},
+        {
+          runtime: mockRuntime,
+          backendFactory: () => mockBackend,
+          now: () => 1000,
+        },
+      );
+      ctrl.mount(canvas, 'three-webgl2', { poll: () => null } as unknown as InputAdapter);
+
+      ctrl.setVideoOrientation('reversed');
+      expect(ctrl.getVideoOrientation()).toBe('reversed');
+      ctrl.stepFrameTick(1050);
+
+      expect(renderedFrames.length).toBe(1);
+      expect(renderedFrames[0].mainCamera.up.z).toBe(-1);
+
+      ctrl.setVideoOrientation('normal');
+      ctrl.stepFrameTick(1100);
+      expect(renderedFrames.length).toBe(2);
+      expect(renderedFrames[1].mainCamera.up.z).toBe(1);
+
+      ctrl.dispose();
+    } finally {
+      useAppStore.setState({ screen: prevState.screen });
+    }
+  });
+});

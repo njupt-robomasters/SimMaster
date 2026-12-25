@@ -20,7 +20,7 @@ export interface OfficialRobotRosterCardItemProps {
   onRightClick?: (rect: DOMRect) => void;
 }
 
-/** Single red/blue robot roster card (`104×72` or `104×84` with ammo readout). */
+/** Single red/blue robot roster card (`104×72` or `104×91` with official slanted ammo bar). */
 export function OfficialRobotRosterCardItem({
   meta,
   unit,
@@ -41,6 +41,20 @@ export function OfficialRobotRosterCardItem({
 
   const showSpectatorSelection = isSelected && !isLocalPlayer;
 
+  const hasEverJoined = Boolean(
+    isLocalPlayer ||
+      member ||
+      (unit &&
+        (unit.isOnline ||
+          unit.damageDealt > 0 ||
+          unit.kills > 0 ||
+          unit.experience > 0 ||
+          unit.yellowCards > 0 ||
+          unit.isRedCardEjected ||
+          unit.buffs.length > 0 ||
+          unit.hp < unit.maxHp)),
+  );
+
   const isStandbyPlaceholder = Boolean(
     unit &&
       !member &&
@@ -60,29 +74,41 @@ export function OfficialRobotRosterCardItem({
       unit.chassisPowerWatts < 0.5,
   );
 
-  const hasJoined = Boolean((unit && !isStandbyPlaceholder) || member);
-  const isOccupied = Boolean(hasJoined && (unit ? unit.isOnline : member?.isOnline));
+  const hasJoined = hasEverJoined && !isStandbyPlaceholder;
+  const isOccupied = Boolean(hasJoined && (isLocalPlayer || (unit ? unit.isOnline : member?.isOnline)));
   const isAlive = Boolean(hasJoined && unit && unit.isAlive && !unit.isRedCardEjected && unit.hp > 0);
-  const notJoined = !hasJoined;
+  const notJoined = !isOccupied && !hasJoined;
   const offlineMidMatch = !isOccupied && hasJoined && isAlive;
   const dead = !notJoined && !isAlive;
 
   const factionHex = meta.team === 'red' ? '#EE3026' : '#18A6E8';
   const hpRatio =
-    hasJoined && unit && unit.maxHp > 0 ? Math.max(0, Math.min(1, unit.hp / unit.maxHp)) : 0;
+    isOccupied && unit && unit.maxHp > 0 ? Math.max(0, Math.min(1, unit.hp / unit.maxHp)) : 0;
 
-  const showHpBar = hasJoined;
-  const ammoText =
-    canSeeTeamInfo && hasJoined && unit
-      ? matchStage === MatchStage.Settlement
-        ? '0'
-        : String(unit.ammoRemaining)
-      : '';
-  const showAmmo = showHpBar && ammoText.length > 0;
+  const showHpBar = canSeeTeamInfo;
+  const isEngineer = meta.slotNumber === 2;
+  const isHero = meta.slotNumber === 1;
+  const showAmmo = Boolean(
+    showHpBar && hasJoined && unit && !notJoined && !offlineMidMatch && !isEngineer,
+  );
+  const ammoNum = showAmmo && unit ? (matchStage === MatchStage.Settlement ? 0 : unit.ammoRemaining) : 0;
+  const ammoText = showAmmo ? String(ammoNum) : '';
+
+  const unitWithShooterPower = unit as (MatchRobotSnapshot & { shooterPowered?: boolean }) | undefined;
+  const shooterUnpowered = Boolean(
+    unitWithShooterPower &&
+      (unitWithShooterPower.shooterPowered === false ||
+        unitWithShooterPower.isDisabled ||
+        unitWithShooterPower.isHeatLocked ||
+        unitWithShooterPower.fireLockRemainingSeconds > 0.05 ||
+        dead),
+  );
+  const showNoFire = showAmmo && (shooterUnpowered || ammoNum <= 0);
 
   const statusBadge = resolveStatusBadge(notJoined, offlineMidMatch, dead, unit);
 
-  const vbH = showAmmo ? 79 : 66;
+  const vbH = showAmmo ? 84 : 66;
+  const svgH = showAmmo ? 91 : 72;
   const padX = 4;
   const padTop = 4;
   const padBot = 4.5;
@@ -94,10 +120,10 @@ export function OfficialRobotRosterCardItem({
   const centerBodyX = (bodyX0 + bodyX1) * 0.5 + slant * 0.5;
   const plateY0 = padTop + 29.5;
 
-  const slantPoly = (x0: number, x1: number, y0: number, y1: number) =>
+  const slantPoly = (x0: number, x1: number, y0: number, y1: number, s = slant) =>
     !mirrorRight
-      ? `${x0},${y0} ${x1},${y0} ${x1 + slant},${y1} ${x0 + slant},${y1}`
-      : `${x0 + slant},${y0} ${x1 + slant},${y0} ${x1},${y1} ${x0},${y1}`;
+      ? `${x0},${y0} ${x1},${y0} ${x1 + s},${y1} ${x0 + s},${y1}`
+      : `${x0 + s},${y0} ${x1 + s},${y0} ${x1},${y1} ${x0},${y1}`;
 
   const borderCol = notJoined
     ? 'rgba(88,104,120,0.32)'
@@ -137,8 +163,19 @@ export function OfficialRobotRosterCardItem({
   const iconH = 29;
   const iconX = (bodyX0 + bodyX1 + slant) * 0.5 - iconW * 0.5;
 
-  const ammoNum = Number(ammoText);
-  const ammoColor = Number.isFinite(ammoNum) && ammoNum > 0 ? '#FFFFFF' : '#E64A50';
+  // Full-width slanted official ammo bar geometry (`~72×21` proportioned inside 96-wide viewBox)
+  const ammoY0 = 63.0;
+  const ammoY1 = 81.2;
+  const ammoMidY = (ammoY0 + ammoY1) * 0.5;
+  const ammoSlant = 5.0;
+  const ammoX0 = !mirrorRight ? bodyX0 + 3.0 : 4.0;
+  const ammoX1 = ammoX0 + 66.0;
+  const ammoInnerLeft = ammoX0 + ammoSlant * 0.5;
+  const ammoAccentLine = !mirrorRight
+    ? { x1: ammoX0 + ammoSlant, y1: ammoY1, x2: ammoX1 + ammoSlant, y2: ammoY1 }
+    : { x1: ammoX0, y1: ammoY1, x2: ammoX1, y2: ammoY1 };
+  const ammoAccentColor = meta.team === 'red' ? '#C83A3A' : '#1C9AD8';
+  const ammoColor = ammoNum < 0 ? '#FF6B70' : showNoFire ? '#C6CFD9' : '#F2F6FA';
 
   const cardOpacity =
     showSpectatorSelection || isLocalPlayer ? 1 : notJoined ? (hovered ? 0.84 : 0.48) : hovered ? 1 : 0.88;
@@ -161,14 +198,14 @@ export function OfficialRobotRosterCardItem({
         onRightClick(e.currentTarget.getBoundingClientRect());
       }}
       className="pointer-events-auto relative shrink-0 cursor-pointer border-0 bg-transparent p-0 transition-opacity duration-150 focus:outline-none"
-      style={{ width: 104, height: showAmmo ? 84 : 72, opacity: cardOpacity }}
+      style={{ width: 104, height: svgH, opacity: cardOpacity }}
       data-roster-card={meta.robotId}
       data-spectator-selected={showSpectatorSelection ? 'true' : undefined}
       aria-label={`${meta.fullLabel} ${lblText}`}
     >
       <svg
         width="104"
-        height={showAmmo ? 84 : 72}
+        height={svgH}
         viewBox={`0 0 96 ${vbH}`}
         className="block overflow-visible"
       >
@@ -269,14 +306,14 @@ export function OfficialRobotRosterCardItem({
           fill={notJoined ? 'rgba(11,14,20,0.80)' : 'rgba(16,21,30,0.90)'}
         />
 
-        {/* Bottom slanted HP bar */}
+        {/* Bottom slanted HP bar (Native 1:1: empty dark track when notJoined; colored fill ONLY when isOccupied && !dead) */}
         {showHpBar && (
           <>
             <polygon
               points={slantPoly(bodyX0 + 1.8, bodyX1 + 1.8, barY0, barY1)}
-              fill={notJoined ? 'rgba(20,24,31,0.4)' : dead ? 'rgba(21,25,32,0.53)' : 'rgba(23,28,38,0.67)'}
+              fill={notJoined ? 'rgba(20,24,31,0.40)' : dead ? 'rgba(21,25,32,0.53)' : 'rgba(23,28,38,0.67)'}
             />
-            {!dead && hpRatio > 0.01 && (
+            {isOccupied && !dead && hpRatio > 0.01 && (
               <polygon
                 points={slantPoly(bx0, bx1, barY0, barY1)}
                 fill={factionHex}
@@ -315,23 +352,88 @@ export function OfficialRobotRosterCardItem({
           {lblText}
         </text>
 
-        {/* Optional ammo counter pill below HP bar */}
+        {/* Official full-width slanted ammo bar with 17mm / 42mm logo & optional red ⊘ no-fire indicator */}
         {showAmmo && (
-          <>
-            <rect x={centerBodyX - 23} y="62" width="46" height="14" rx="2" fill="rgba(16,23,33,0.86)" />
+          <g data-roster-ammo-bar={meta.robotId}>
+            <polygon
+              points={slantPoly(ammoX0, ammoX1, ammoY0, ammoY1, ammoSlant)}
+              fill="rgba(15,21,30,0.84)"
+              stroke="rgba(130,152,176,0.28)"
+              strokeWidth="0.7"
+            />
+            <line
+              x1={ammoAccentLine.x1}
+              y1={ammoAccentLine.y1}
+              x2={ammoAccentLine.x2}
+              y2={ammoAccentLine.y2}
+              stroke={ammoAccentColor}
+              strokeWidth="1.25"
+            />
+
+            {showNoFire && (
+              <g
+                transform={`translate(${ammoInnerLeft + 8.5}, ${ammoMidY})`}
+                data-ammo-nofire="true"
+              >
+                <circle cx="0" cy="0" r="4.6" fill="rgba(217,69,69,0.16)" stroke="#D94545" strokeWidth="1.35" />
+                <line x1="-3.1" y1="-3.1" x2="3.1" y2="3.1" stroke="#D94545" strokeWidth="1.4" strokeLinecap="round" />
+              </g>
+            )}
+
+            {isHero ? (
+              <g
+                transform={`translate(${ammoInnerLeft + (showNoFire ? 21.5 : 13.5)}, ${ammoMidY})`}
+                data-ammo-icon="42mm"
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="5.3"
+                  fill="rgba(230,211,163,0.15)"
+                  stroke="#E6D3A3"
+                  strokeWidth="1.2"
+                />
+                <text
+                  x="0"
+                  y="0.4"
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fill="#F3E2B8"
+                  fontSize="7.4"
+                  fontWeight="900"
+                  fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
+                >
+                  R
+                </text>
+              </g>
+            ) : (
+              <g
+                transform={`translate(${ammoInnerLeft + (showNoFire ? 15.8 : 7.8)}, ${ammoMidY - 5.5})`}
+                data-ammo-icon="17mm"
+              >
+                {[0, 4, 8].map((dy) => (
+                  <g key={dy} transform={`translate(0, ${dy})`}>
+                    <rect x="0" y="0.4" width="2.2" height="2.4" rx="0.3" fill="#CBD4DE" />
+                    <path d="M 3 0.4 H 8.8 L 11.6 1.6 L 8.8 2.8 H 3 Z" fill="#E8EDF2" />
+                  </g>
+                ))}
+              </g>
+            )}
+
             <text
-              x={centerBodyX}
-              y="69.2"
+              x={showNoFire ? ammoInnerLeft + 47 : ammoInnerLeft + 43.5}
+              y={ammoMidY + 0.3}
               textAnchor="middle"
               dominantBaseline="central"
               fill={ammoColor}
-              fontSize="11.5"
+              fontSize="11.4"
               fontWeight="700"
-              fontFamily='"Consolas", "Cascadia Mono", monospace'
+              fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
+              style={{ fontVariantNumeric: 'tabular-nums' }}
             >
               {ammoText}
             </text>
-          </>
+          </g>
         )}
 
         {/* Top mini badge: standby status or level */}

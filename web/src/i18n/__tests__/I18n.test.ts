@@ -48,13 +48,11 @@ describe('builtin bilingual fallback dictionaries', () => {
     expect(zhKeys).toEqual(enKeys);
   });
 
-  it('covers new Web/Electron capability and panel keys', () => {
+  it('covers live Web/Electron capability and panel keys', () => {
     const required = [
-      'web.settings.renderBackend',
-      'web.settings.previewAimbot',
-      'web.identity.codeLabel',
-      'web.controls.touchEditorBtn',
-      'web.system.exportZip',
+      'web.solo.arena',
+      'web.lobby.createRoom',
+      'web.identity.tabCreate',
       'web.room.lanWebServerTitle',
       'web.lease.takeover',
       'web.capability.wakeupEngine',
@@ -111,7 +109,7 @@ describe('I18nProvider runtime loading and switching', () => {
     expect(captured.dictionarySize).toBeGreaterThanOrEqual(1416);
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe('100 发 · 150 金币');
     expect(captured.t('arena.rmuc2027_7v7.label')).toBe('RMUC 2027 7V7');
-    expect(captured.t('web.settings.previewAimbot')).toBe('预览自瞄画面（海康视角）');
+    expect(captured.t('web.lobby.createRoom')).toBe('创建房间');
 
     await act(async () => {
       captured.toggleLanguage();
@@ -123,7 +121,7 @@ describe('I18nProvider runtime loading and switching', () => {
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe(
       formatTemplate(enAsset['app.RoundsCoins'], [100, 150])
     );
-    expect(captured.t('web.settings.previewAimbot')).toBe('Preview Aimbot View (Hikvision)');
+    expect(captured.t('web.lobby.createRoom')).toBe('Create Room');
 
     await act(async () => {
       root.unmount();

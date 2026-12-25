@@ -296,6 +296,187 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(suspendedFrame.firePrimary).toBe(false);
   });
 
+  it('enforces A/D and W/S last-key-wins opposing-key resolution (zero deadlock) and defaults wheel-leg stance to low', () => {
+    const adapter = new InputAdapter();
+    expect(adapter.getLegStance()).toBe('low');
+
+    // Hold A (-1), press D while holding A -> +1 (no deadlock!), release D -> immediately reverts to -1
+    adapter.injectKeyDown('KeyA', 0);
+    expect(adapter.poll(1 / 60, 16).moveRight).toBe(-1);
+    adapter.injectKeyDown('KeyD', 20);
+    expect(adapter.poll(1 / 60, 32).moveRight).toBe(1);
+    adapter.injectKeyDown('KeyA', 35, true); // OS key repeat on older key must NOT steal priority
+    expect(adapter.poll(1 / 60, 48).moveRight).toBe(1);
+    adapter.injectKeyUp('KeyD');
+    expect(adapter.poll(1 / 60, 64).moveRight).toBe(-1);
+    adapter.injectKeyUp('KeyA');
+    expect(adapter.poll(1 / 60, 80).moveRight).toBe(0);
+
+    // Hold W (+1), press S -> -1, release S -> reverts to +1; diagonal W+D still gives (+1, +1)
+    adapter.injectKeyDown('KeyW', 100);
+    adapter.injectKeyDown('KeyS', 110);
+    expect(adapter.poll(1 / 60, 120).moveForward).toBe(-1);
+    adapter.injectKeyUp('KeyS');
+    adapter.injectKeyDown('KeyD', 125);
+    const diag = adapter.poll(1 / 60, 136);
+    expect(diag.moveForward).toBe(1);
+    expect(diag.moveRight).toBe(1);
+  });
+
+  it('syncs multi-button pointer mask at top of pointerdown/pointermove/mousemove/pointerup/pointercancel, allows RMB direct capture without swallowing first LMB, dual-dispatches KeyF VT13 bit 9, and clears all state on blur/visibilitychange', () => {
+    const lockChanges: boolean[] = [];
+    const vt13Masks: number[] = [];
+    const actions: PlayerActionKind[] = [];
+    const runeProgress: number[] = [];
+
+    const adapter = new InputAdapter({
+      callbacks: {
+        onPointerLockChange: (locked) => lockChanges.push(locked),
+        onVt13KeysChange: (mask) => vt13Masks.push(mask),
+        onAction: (a) => actions.push(a),
+        onRuneHoldProgress: (p) => runeProgress.push(p),
+      },
+    });
+
+    // Build minimal DOM event target stubs (works cleanly in node vitest environment)
+    const winListeners = new Map<string, Set<EventListener>>();
+    const docListeners = new Map<string, Set<EventListener>>();
+    const targetListeners = new Map<string, Set<EventListener>>();
+    const makeEmitter = (map: Map<string, Set<EventListener>>) => ({
+      addEventListener: (type: string, fn: EventListener) => {
+        if (!map.has(type)) map.set(type, new Set());
+        map.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        map.get(type)?.delete(fn);
+      },
+      dispatch: (type: string, ev: Record<string, unknown>) => {
+        for (const fn of map.get(type) ?? []) fn(ev as unknown as Event);
+      },
+    });
+    const winStub = makeEmitter(winListeners);
+    const docStub = {
+      ...makeEmitter(docListeners),
+      hidden: false,
+      pointerLockElement: null as unknown,
+      exitPointerLock: vi.fn(() => {
+        docStub.pointerLockElement = null;
+      }),
+      documentElement: null as unknown,
+    };
+    const canvasStub = {
+      ...makeEmitter(targetListeners),
+      requestPointerLock: vi.fn(() => {
+        docStub.pointerLockElement = canvasStub;
+        docStub.dispatch('pointerlockchange', {});
+      }),
+    };
+    docStub.documentElement = canvasStub;
+
+    adapter.attach(
+      canvasStub as unknown as HTMLElement,
+      winStub as unknown as Window,
+      docStub as unknown as Document,
+    );
+
+    // 1. Uncaptured RMB click enters capture directly into auto-aim WITHOUT swallowing first LMB shot!
+    canvasStub.dispatch('pointerdown', {
+      pointerType: 'mouse',
+      button: 2,
+      buttons: 2,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+      target: canvasStub,
+    });
+    expect(adapter.isPointerLocked()).toBe(true);
+    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: true });
+
+    // 2. While RMB is held, LMB press arrives via pointermove with dx=0, dy=0 (UWP/Chromium multi-button model)
+    canvasStub.dispatch('pointermove', {
+      pointerType: 'mouse',
+      buttons: 3,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    const firstShot = adapter.poll(1 / 60, 16);
+    expect(firstShot.fireSecondary).toBe(true);
+    expect(firstShot.firePrimary).toBe(true); // First LMB shot NEVER swallowed!
+
+    // 3. Releasing LMB while holding RMB arrives via mousemove with movementX=0, movementY=0 during pointer lock
+    winStub.dispatch('mousemove', { buttons: 2, movementX: 0, movementY: 0 });
+    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: true });
+    const afterReleaseLmb = adapter.poll(1 / 60, 32);
+    expect(afterReleaseLmb.firePrimary).toBe(false);
+    expect(afterReleaseLmb.fireSecondary).toBe(true);
+
+    // 4. pointercancel with button=-1 clears all pressed mouse buttons cleanly
+    winStub.dispatch('pointercancel', { pointerType: 'mouse', button: -1, buttons: 0, pointerId: 1 });
+    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
+
+    // 5. KeyF dual-dispatches VT13 bit 9 (0x0200) AND drives 1.0s Power Rune hold without swallowing KeyF
+    adapter.injectKeyDown('KeyF', 100);
+    expect(adapter.getVt13KeyboardMask() & 0x0200).toBe(0x0200);
+    expect(vt13Masks.at(-1)! & 0x0200).toBe(0x0200);
+    adapter.poll(1 / 60, 600);
+    expect(adapter.getRuneHoldProgress(600)).toBeCloseTo(0.5, 2);
+    expect(actions).toEqual([]);
+
+    // 6. Window blur clears ALL held keys, VT13 mask (0), rune hold, mouse buttons, AND releases pointer capture!
+    adapter.injectKeyDown('KeyW', 610);
+    canvasStub.dispatch('pointerdown', {
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      pointerId: 2,
+      clientX: 100,
+      clientY: 100,
+      target: canvasStub,
+    });
+    winStub.dispatch('blur', {});
+    expect(adapter.isPointerLocked()).toBe(false);
+    expect(docStub.exitPointerLock).toHaveBeenCalled();
+    expect(lockChanges.at(-1)).toBe(false);
+    expect(adapter.getVt13KeyboardMask()).toBe(0);
+    expect(adapter.getRuneHoldProgress(1200)).toBe(0);
+    expect(runeProgress.at(-1)).toBe(0);
+    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
+    const afterBlur = adapter.poll(1 / 60, 1200);
+    expect(afterBlur.moveForward).toBe(0);
+    expect(afterBlur.firePrimary).toBe(false);
+
+    // 7. visibilitychange (document.hidden = true) also releases capture & clears keys
+    adapter.requestPointerLock();
+    adapter.injectKeyDown('KeyD', 1300);
+    expect(adapter.isPointerLocked()).toBe(true);
+    docStub.hidden = true;
+    docStub.dispatch('visibilitychange', {});
+    expect(adapter.isPointerLocked()).toBe(false);
+    expect(adapter.poll(1 / 60, 1320).moveRight).toBe(0);
+
+    // 8. AutoAimMode 'off' ignores RMB capture & press while NEVER blocking LMB firing
+    docStub.hidden = false;
+    adapter.setDriverContext({ autoAimMode: 'off' });
+    canvasStub.dispatch('pointerdown', {
+      pointerType: 'mouse',
+      button: 2,
+      buttons: 2,
+      pointerId: 3,
+      clientX: 100,
+      clientY: 100,
+      target: canvasStub,
+    });
+    expect(adapter.isPointerLocked()).toBe(false);
+    expect(adapter.getMouseButtons().right).toBe(false);
+    adapter.injectMouseButton(0, true);
+    const offModeShot = adapter.poll(1 / 60, 1340);
+    expect(offModeShot.firePrimary).toBe(true);
+    expect(offModeShot.fireSecondary).toBe(false);
+
+    adapter.detach();
+  });
+
   it('maps standard dual-stick gamepad input with deadzone filtering', () => {
     const origNavigator = globalThis.navigator;
     const mockGamepad = {

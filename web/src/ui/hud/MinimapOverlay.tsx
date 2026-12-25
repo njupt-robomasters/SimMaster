@@ -7,8 +7,8 @@ import {
   RMUC_7V7_STRUCTURES, RMUL_3V3_CONTROL_ZONES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad,
 } from './hudUtils';
+import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import { ControlZoneStrip } from './ControlZoneStrip';
-import { OfficialMouseInputStrip } from './OfficialMinimapCanvas';
 
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
 export const OFFICIAL_MINIMAP_WIDTH = 400;
@@ -201,7 +201,7 @@ export function MinimapOverlay({
       drawBaseHex(bb.x, bb.y, snapshot.blueBaseHp, TACTICAL_COLORS.blue);
 
       for (const [team, pt] of [['red', rf], ['blue', bf]] as const) {
-        const ft = snapshot.territories.find((t) => t.team === team && t.kind === 0);
+        const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
         if (ft && (ft.captureProgressSeconds > 0 || ft.temporaryOwner !== 'none')) {
           drawRegularPoly(ctx, pt.x, pt.y, 1.15 * rect.scale, 6, 0, '#F4C461', 'rgba(244,196,97,0.22)', 1.5);
         }
@@ -252,11 +252,6 @@ export function MinimapOverlay({
         ctx.lineTo(pt.x + Math.cos(angle + 0.44) * 24, pt.y + Math.sin(angle + 0.44) * 24);
         ctx.closePath(); ctx.fillStyle = 'rgba(168,253,45,0.28)'; ctx.fill();
       }
-      const refUnit = snapshot.robots.find((u) => u.robotId === r.robotId);
-      if (refUnit && (refUnit.rfidMask1 !== 0 || refUnit.rfidMask2 !== 0)) {
-        ctx.beginPath(); ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(74,245,232,0.78)'; ctx.lineWidth = 1.3; ctx.stroke();
-      }
       ctx.beginPath(); ctx.arc(pt.x, pt.y, isSelf ? 5.6 : 4.8, 0, Math.PI * 2);
       ctx.fillStyle = r.isAlive ? teamCol : 'rgba(100,116,139,0.72)'; ctx.fill();
       ctx.strokeStyle = isSelf ? '#A8FD2D' : 'rgba(255,255,255,0.88)'; ctx.lineWidth = isSelf ? 1.8 : 1.0; ctx.stroke();
@@ -294,7 +289,7 @@ export function MinimapOverlay({
   }, [
     arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility, observerPose,
     allPings, resolved3v3Zones, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
-    snapshot.redBaseHp, snapshot.redOutpostHp, snapshot.robots, snapshot.territories, spottedRobotIds, viewerTeam,
+    snapshot.redBaseHp, snapshot.redOutpostHp, snapshot.territories, spottedRobotIds, viewerTeam,
   ]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -335,7 +330,19 @@ export function MinimapOverlay({
           <button type="button" onClick={() => setCollapsed(true)} title="收起小地图" aria-label="收起小地图" className="absolute right-1 top-1 flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-55 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer">▾</button>
         </div>
       )}
-      {bottomDockSlot ? <div className="pointer-events-auto">{bottomDockSlot}</div> : !embedded && showMouseStrip ? <OfficialMouseInputStrip mouseInput={mouseInput} width={canvasWidth} height={44} /> : null}
+      {bottomDockSlot ? (
+        <div className="pointer-events-auto">{bottomDockSlot}</div>
+      ) : !embedded && showMouseStrip ? (
+        <OfficialMouseInputStrip
+          leftHeld={Boolean(mouseInput?.left)}
+          rightHeld={Boolean(mouseInput?.right)}
+          middleHeld={Boolean(mouseInput?.middle)}
+          connected={mouseInput?.connected !== false}
+          triggerText={mouseInput?.triggerLabel}
+          controlText={mouseInput?.controlLabel}
+          width={canvasWidth}
+        />
+      ) : null}
     </div>
   );
 

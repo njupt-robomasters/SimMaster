@@ -36,7 +36,7 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
     zhTitle: 'RMUC 2027 7V7 赛场',
     enTitle: 'RMUC 2027 7V7 Arena',
     zhRoster: '1重装、3/4步兵、6无人机、7哨兵、飞镖、雷达',
-    enRoster: '1 Hero, 3/4 Infantry, 6 Aerial, 7 Sentry, Dart, Radar',
+    enRoster: '1 Heavy, 3/4 Infantry, 6 Aerial, 7 Sentry, Dart, Radar',
     hasMinimapImage: true,
   },
   {
@@ -46,7 +46,7 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
     zhTitle: 'RMUL 2027 3V3 赛场',
     enTitle: 'RMUL 2027 3V3 Arena',
     zhRoster: '1重装、3步兵、7哨兵',
-    enRoster: '1 Hero, 3 Infantry, 7 Sentry',
+    enRoster: '1 Heavy, 3 Infantry, 7 Sentry',
     hasMinimapImage: true,
   },
   {
@@ -66,7 +66,7 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
     zhTitle: '实验平地',
     enTitle: 'Flat Calibration Lab',
     zhRoster: '1重装、3/4步兵、6无人机、7哨兵、飞镖、雷达',
-    enRoster: '1 Hero, 3/4 Infantry, 6 Aerial, 7 Sentry, Dart, Radar',
+    enRoster: '1 Heavy, 3/4 Infantry, 6 Aerial, 7 Sentry, Dart, Radar',
     hasMinimapImage: false,
   },
 ];
@@ -191,16 +191,16 @@ export function SoloSetupPanel() {
     >
       <GlobalTopChromeView showRobotPill={false} />
 
-      <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-5 pb-3 max-w-[1200px] w-full mx-auto">
+      <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
           breadcrumbTrail={isEn ? 'SIMMASTER  /  START MATCH' : 'SimMaster  /  开始比赛'}
           pageTitle={isEn ? 'Start Match' : '开始比赛'}
           showBackButton={false}
           onBack={() => setScreen('menu')}
-          className="mb-4 shrink-0"
+          className="mb-2.5 shrink-0"
         />
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-6 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[0.95fr_1.2fr] gap-5 overflow-hidden">
           {/* LEFT COLUMN: Clean 4-Arena Selector (1:1 Native Layout) */}
           <div className="min-h-0 overflow-y-auto sm-scroll pr-1.5 space-y-2.5">
             <div className="flex items-center justify-between pb-0.5">
@@ -259,19 +259,19 @@ export function SoloSetupPanel() {
             surfaceColor="rgba(15, 22, 34, 0.86)"
             borderColor="#334964"
             className="min-h-0 flex flex-col"
-            bodyClassName="flex-1 min-h-0 flex flex-col p-5 overflow-y-auto sm-scroll space-y-3"
+            bodyClassName="flex-1 min-h-0 flex flex-col px-4 py-3 overflow-y-auto sm-scroll space-y-2"
           >
             {/* Arena Title + Tactical Minimap Preview */}
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_208px] gap-3.5 items-center">
-              <div className="space-y-1 min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_196px] gap-3 items-center">
+              <div className="space-y-0.5 min-w-0">
                 <div className="sm-eyebrow">{isEn ? 'MATCH OPTIONS' : '房间选项'}</div>
-                <div className="text-[19px] font-bold text-[#F1F6FC] leading-snug truncate">
+                <div className="text-[17px] font-bold text-[#F1F6FC] leading-snug truncate">
                   {isEn ? activeMeta.enTitle : activeMeta.zhTitle}
                 </div>
-                <div className="text-[12px] font-semibold text-[#F4A261]">
+                <div className="text-[11.5px] font-semibold text-[#F4A261]">
                   {isEn ? activeMeta.enRoster : activeMeta.zhRoster}
                 </div>
-                <div className="text-[11px] sm-mono text-[#88A2BF] pt-0.5">
+                <div className="text-[10.5px] sm-mono text-[#88A2BF]">
                   {dims.widthM}m × {dims.depthM}m ·{' '}
                   {isEn ? 'Spectator entry (press P to join a seat)' : '默认观众入场，按 P 登录战车'}
                 </div>
@@ -279,7 +279,7 @@ export function SoloSetupPanel() {
 
               <div
                 data-start-match-minimap-preview={arenaId}
-                className="relative w-full h-[112px] rounded-[4px] overflow-hidden border border-[#2C4461] bg-[#070D17] flex items-center justify-center shrink-0"
+                className="relative w-full h-[84px] rounded-[4px] overflow-hidden border border-[#2C4461] bg-[#070D17] flex items-center justify-center shrink-0"
               >
                 {activeMeta.hasMinimapImage ? (
                   <img
@@ -311,12 +311,12 @@ export function SoloSetupPanel() {
             <div className="h-[1px] bg-[#253852]" />
 
             {/* Network Mode (Unified: Off vs Open Multiplayer) */}
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-[12.5px] font-medium text-[#B4C6DA] shrink-0">
+                <span className="text-[12px] font-medium text-[#B4C6DA] shrink-0">
                   {isEn ? 'Multiplayer' : '联机模式'}
                 </span>
-                <div className="w-[260px] max-w-full">
+                <div className="w-[248px] max-w-full">
                   <SegmentedControl<MatchNetworkMode>
                     fullWidth
                     size="xs"
@@ -370,13 +370,13 @@ export function SoloSetupPanel() {
             </div>
 
             {/* Fairness Settings (1:1 Native Grouping) */}
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#9BB0C9] pt-0.5">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#9BB0C9]">
               <Shield className="w-3.5 h-3.5 text-[#00B4D8]" />
               <span>{isEn ? 'Fairness Settings' : '公平性设置'}</span>
             </div>
 
-            <div className="rounded-[4px] bg-[#101824]/70 border border-[#283C54] px-3 py-1.5">
-              <div className="text-[12px] font-semibold text-[#EEF4FC] px-1.5 pb-1">
+            <div className="rounded-[4px] bg-[#101824]/70 border border-[#283C54] px-3 py-1">
+              <div className="text-[11.5px] font-semibold text-[#EEF4FC] px-1.5 pb-0.5">
                 {isEn ? 'Match & Control Rules' : '对战与控制规则'}
               </div>
               {CONTROL_RULES.map((rule, idx) => (
@@ -386,15 +386,16 @@ export function SoloSetupPanel() {
                   checked={Boolean(lobbyRules[rule.key])}
                   onChange={(v) => patchLobbyRules({ [rule.key]: v })}
                   showBottomDivider={idx < CONTROL_RULES.length - 1}
+                  className="!h-[26px]"
                 />
               ))}
             </div>
 
-            <div className="rounded-[4px] bg-[#101824]/70 border border-[#283C54] px-3 py-1.5">
-              <div className="text-[12px] font-semibold text-[#EEF4FC] px-1.5 pb-1">
+            <div className="rounded-[4px] bg-[#101824]/70 border border-[#283C54] px-3 py-1">
+              <div className="text-[11.5px] font-semibold text-[#EEF4FC] px-1.5 pb-0.5">
                 {isEn ? 'Vision Assist' : '视野增强'}
               </div>
-              <div className="flex items-center justify-between gap-3 px-1.5 py-1.5 border-b border-[#1C2A3D]">
+              <div className="flex items-center justify-between gap-3 px-1.5 py-1 border-b border-[#1C2A3D]">
                 <span className="text-[12px] text-[#B4C6DA] shrink-0">
                   {isEn ? 'Minimap' : '小地图'}
                 </span>
@@ -416,13 +417,14 @@ export function SoloSetupPanel() {
                   checked={Boolean(lobbyRules[rule.key])}
                   onChange={(v) => patchLobbyRules({ [rule.key]: v })}
                   showBottomDivider={idx < VISION_RULES.length - 1}
+                  className="!h-[26px]"
                 />
               ))}
             </div>
           </ChamferPanel>
         </div>
 
-        <div className="shrink-0 flex items-center justify-end gap-3 pt-3.5">
+        <div className="shrink-0 flex items-center justify-end gap-3 pt-2.5">
           <TacticalButton
             variant="ghost"
             size="md"

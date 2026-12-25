@@ -80,7 +80,8 @@ export function deriveHostMigrationStatus(
 
 /**
  * Top-left native-parity Room, Fairness, Admin Management & Mesh Topology control hub.
- * Popover portals to `document.body` at `z-[70]`; standalone `MeshTopologyWindow` portals at `z-[85]`.
+ * Popover portals to `document.body` at `z-[45]`; standalone `MeshTopologyWindow` portals at `z-[46]`,
+ * staying above HUD overlays (`z-20`/`z-30`) and strictly below blocking modals (`z-50`/`z-[60]`).
  */
 export function HudRoomPanel({
   hostMigration: hostMigrationProp,
@@ -110,6 +111,9 @@ export function HudRoomPanel({
   const commands = useAppStore((s) => s.commands), setArenaId = useAppStore((s) => s.setArenaId);
   const setCurrentRoom = useAppStore((s) => s.setCurrentRoom), setRoomMembers = useAppStore((s) => s.setRoomMembers);
   const patchLobbyRules = useAppStore((s) => s.patchLobbyRules), pushToast = useAppStore((s) => s.pushToast);
+  const blockingModalOpen = useAppStore(
+    (s) => s.openOverlays.playerSettings || s.openOverlays.settings || s.openOverlays.identityModal
+  );
 
   const [expanded, setExpanded] = useState(defaultExpanded), [activeTab, setActiveTab] = useState<'members' | 'settings'>(defaultTab);
   const [topologyOpen, setTopologyOpen] = useState(defaultTopologyOpen), [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -144,6 +148,12 @@ export function HudRoomPanel({
   }, [expanded, updateAnchorPos]);
 
   useEffect(() => {
+    if (blockingModalOpen && expanded) {
+      setExpanded(false);
+    }
+  }, [blockingModalOpen, expanded]);
+
+  useEffect(() => {
     if (!expanded) return;
     const onPointerDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
@@ -152,14 +162,21 @@ export function HudRoomPanel({
       setExpanded(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !topologyOpen) {
-        e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); setExpanded(false);
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || topologyOpen || blockingModalOpen) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(
+          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window]'
+        )
+      ) {
+        return;
       }
+      e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); setExpanded(false);
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown, true);
     return () => { window.removeEventListener('pointerdown', onPointerDown); window.removeEventListener('keydown', onKeyDown, true); };
-  }, [expanded, topologyOpen]);
+  }, [expanded, topologyOpen, blockingModalOpen]);
 
   const effectiveMembers = useMemo<RoomMemberView[]>(() => {
     if (roomMembers.length > 0) return roomMembers;
@@ -357,97 +374,98 @@ export function HudRoomPanel({
     <div
       ref={popoverRef}
       data-room-popover
-      className="fixed z-[70] pointer-events-auto select-none"
+      className="fixed z-[45] pointer-events-auto select-none"
       style={{ top: anchorPos.top, left: anchorPos.left, width: 432, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}
     >
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={migration.isMigrated ? SM_THEME.amber : SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#253852] shrink-0">
-          <div className="min-w-0 flex flex-col gap-0.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[13.5px] font-bold text-[#F1F6FC] shrink-0">房间与网络</span>
-              <span className="text-[11px] text-[#9EB8D4] truncate">{currentRoom ? currentRoom.roomName : '本地房间'}</span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {roomCode ? (
-                <>
-                  <button type="button" onClick={() => void copyValue(roomCode, 'code', '房间号')} title="复制 6 位房间号"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] bg-[#102033] border border-[#2F4D70] font-mono text-[10.2px] text-[#F4C461] hover:border-[#00D4FF] cursor-pointer">
-                    <span>#{roomCode}</span>
-                    {copiedKey === 'code' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
-                  </button>
-                  <button type="button" onClick={() => void handleCopyShareCode()} title="复制房间分享码"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] bg-[#10253A] border border-[#2C5B7C] text-[10.2px] font-semibold text-[#7CE6FC] hover:border-[#00D4FF] cursor-pointer">
-                    <Share2 className="w-2.5 h-2.5" />
-                    <span>{copiedKey === 'share' ? '已复制分享码' : '复制分享码'}</span>
-                  </button>
-                </>
-              ) : (
-                <span className="text-[10.2px] text-[#7CE6FC]">本机房主 · 全公平性规则可即时调试</span>
-              )}
-            </div>
+        <div className="flex items-center justify-between gap-1.5 pb-2 mb-2 border-b border-[#253852] shrink-0" data-room-header-row>
+          <div className={`flex items-center gap-1.5 ${currentRoom ? 'shrink-0' : 'flex-1 grid grid-cols-2'}`}>
+            {([['members', '房间成员'], ['settings', '房间设置']] as const).map(([tabId, label]) => (
+              <button
+                key={tabId}
+                type="button"
+                onClick={() => setActiveTab(tabId)}
+                data-room-tab={tabId}
+                className={`h-[28px] ${currentRoom ? 'px-2.5' : 'w-full'} rounded-[3px] text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  activeTab === tabId ? 'bg-[#1D6F8A] border border-[#38C8E8] text-white' : 'bg-[#1A2434] border border-[#334864] text-[#C4D1E0] hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <button type="button" onClick={() => setExpanded(false)} className="p-1 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" aria-label="关闭房间面板">
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {currentRoom && roomCode && (
+              <>
+                <button type="button" onClick={() => void copyValue(roomCode, 'code', '房间号')} title="复制 6 位房间号"
+                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-[3px] bg-[#102033] border border-[#2F4D70] font-mono text-[10.2px] text-[#F4C461] hover:border-[#00D4FF] whitespace-nowrap cursor-pointer">
+                  <span>#{roomCode}</span>
+                  {copiedKey === 'code' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
+                </button>
+                <button type="button" onClick={() => void handleCopyShareCode()} title="复制房间分享码"
+                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-[3px] bg-[#10253A] border border-[#2C5B7C] text-[10.2px] font-semibold text-[#7CE6FC] hover:border-[#00D4FF] whitespace-nowrap cursor-pointer">
+                  <Share2 className="w-2.5 h-2.5" />
+                  <span>{copiedKey === 'share' ? '已复制' : '复制分享码'}</span>
+                </button>
+              </>
+            )}
+            <button type="button" onClick={() => setExpanded(false)} className="p-1 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" aria-label="关闭房间面板">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {migration.isMigrated && (
-          <div className="mt-2 px-2.5 py-1.5 rounded-[3px] bg-[#3B2613]/90 border border-[#F4A261]/70 flex items-start gap-2 text-[10.6px] text-[#FFE0B5] shrink-0">
+          <div className="mb-2 px-2.5 py-1.5 rounded-[3px] bg-[#3B2613]/90 border border-[#F4A261]/70 flex items-start gap-2 text-[10.6px] text-[#FFE0B5] shrink-0">
             <AlertTriangle className="w-3.5 h-3.5 text-[#F4A261] shrink-0 mt-0.5" />
             <div className="space-y-0.5 min-w-0">
               <div className="font-semibold">代理房主已接管：{migration.actingHostName ?? '选举中'}</div>
-              <div className="text-[10px] text-[#F4C461]/90">原房主 {migration.originalHostName ?? '未知'} 当前离线；重连后将自动恢复原房主身份。</div>
+              <div className="text-[10px] text-[#F4C461]/90">原房主 {migration.originalHostName ?? '未知'} 离线，重连后自动恢复。</div>
             </div>
           </div>
         )}
 
-      {/* Mesh Network Status Card */}
-      <div className="mt-2 p-2 rounded-[4px] bg-[#0B1525]/95 border border-[#2A4768] flex items-center justify-between gap-2 shrink-0" data-mesh-status-card>
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <Network className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
-            <span className="text-[11.2px] font-bold text-[#EEF5FC]">组网连接状态</span>
-            <span className="px-1.5 py-[0.5px] rounded-[2px] bg-[#13293F] border border-[#2F5B84] text-[9.6px] font-semibold text-[#7CE6FC]">{topologyModel.summary.modeLabel}</span>
-          </div>
-          <div className="flex items-center gap-2 font-mono text-[10px] text-[#A9C2DC] flex-wrap">
-            <span>节点 {topologyModel.summary.onlineNodes}/{topologyModel.summary.totalNodes}</span>
-            <span>直连 {topologyModel.summary.directCount}</span>
-            <span>多跳 {topologyModel.summary.multiHopCount}</span>
-            <span>中继 {topologyModel.summary.relayCount}</span>
-            {topologyModel.summary.avgRttMs !== null && <span className="text-[#34D399]">均 {topologyModel.summary.avgRttMs}ms</span>}
-          </div>
-        </div>
-        <button type="button" onClick={() => setTopologyOpen((v) => !v)} data-toggle-topology-btn
-          className={`px-2.5 py-1.5 rounded-[3px] text-[10.8px] font-bold border transition-colors cursor-pointer shrink-0 ${
-            topologyOpen ? 'bg-[#17465E] border-[#38D6FF] text-white' : 'bg-[#132A40] border-[#2E6B92] text-[#7CE6FC] hover:bg-[#193B57] hover:text-white'
-          }`}>
-          {topologyOpen ? '收起拓扑图' : '展开拓扑图'}
-        </button>
-      </div>
-
-        <div className="grid grid-cols-2 gap-1.5 my-2 shrink-0">
-          {([['members', '房间成员'], ['settings', '房间设置']] as const).map(([tabId, label]) => (
-            <button key={tabId} type="button" onClick={() => setActiveTab(tabId)} data-room-tab={tabId}
-              className={`h-[29px] rounded-[3px] text-[11.8px] font-bold cursor-pointer transition-colors ${
-                activeTab === tabId ? 'bg-[#1D6F8A] border border-[#38C8E8] text-white' : 'bg-[#1A2434] border border-[#334864] text-[#C4D1E0] hover:text-white'
-              }`}>
-              {label}
-            </button>
-          ))}
-        </div>
-
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
           {activeTab === 'members' ? (
-            <RoomMembersAndAdminsSection
-              members={effectiveMembers} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
-              isLocalHost={isLocalHost || isLocalActingHost} isLocalAdmin={isLocalAdmin}
-              linkBadges={topologyModel.linkBadges} remarkDraft={remarkDraft}
-              onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
-              selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}
-              onSelectPeer={setSelectedPeerId} onHoverPeer={setHoveredPeerId}
-              onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
-              onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
-            />
+            <div className="space-y-2">
+              <RoomMembersAndAdminsSection
+                members={effectiveMembers} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
+                isLocalHost={isLocalHost || isLocalActingHost} isLocalAdmin={isLocalAdmin}
+                showAuthoritySection={Boolean(currentRoom)}
+                linkBadges={topologyModel.linkBadges} remarkDraft={remarkDraft}
+                onRemarkDraftChange={setRemarkDraft} onSaveRemark={handleSaveRemark}
+                selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}
+                onSelectPeer={setSelectedPeerId} onHoverPeer={setHoveredPeerId}
+                onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
+                onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
+              />
+
+              {/* Mesh Network Status & Topology Drawer — multiplayer ONLY, placed cleanly under members */}
+              {currentRoom && (
+                <div className="p-2 rounded-[4px] bg-[#0B1525]/95 border border-[#2A4768] flex items-center justify-between gap-2" data-mesh-status-card>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <Network className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
+                      <span className="text-[11.2px] font-bold text-[#EEF5FC]">组网拓扑</span>
+                      <span className="px-1.5 py-[0.5px] rounded-[2px] bg-[#13293F] border border-[#2F5B84] text-[9.6px] font-semibold text-[#7CE6FC]">{topologyModel.summary.modeLabel}</span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[10px] text-[#A9C2DC] flex-wrap">
+                      <span>节点 {topologyModel.summary.onlineNodes}/{topologyModel.summary.totalNodes}</span>
+                      <span>直连 {topologyModel.summary.directCount}</span>
+                      {topologyModel.summary.multiHopCount > 0 && <span>多跳 {topologyModel.summary.multiHopCount}</span>}
+                      {topologyModel.summary.relayCount > 0 && <span>中继 {topologyModel.summary.relayCount}</span>}
+                      {topologyModel.summary.avgRttMs !== null && <span className="text-[#34D399]">均 {topologyModel.summary.avgRttMs}ms</span>}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setTopologyOpen((v) => !v)} data-toggle-topology-btn
+                    className={`px-2.5 py-1.5 rounded-[3px] text-[10.8px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                      topologyOpen ? 'bg-[#17465E] border-[#38D6FF] text-white' : 'bg-[#132A40] border-[#2E6B92] text-[#7CE6FC] hover:bg-[#193B57] hover:text-white'
+                    }`}>
+                    {topologyOpen ? '收起拓扑图' : '展开拓扑图'}
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-2.5">
               <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={setArenaId} onRulePatch={applyRulePatch} />

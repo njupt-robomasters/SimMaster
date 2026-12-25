@@ -602,8 +602,20 @@ export function SettlementOverlay({
   const [skippedToStage2, setSkippedToStage2] = useState(false);
   const [emblemErr, setEmblemErr] = useState(false);
   const startMsRef = useRef<number | null>(null);
+  const lastLive1v1AmmoRef = useRef<Map<number, number>>(new Map());
+  const trackedResetSeqRef = useRef<number>(snapshot.resetSequence);
 
   const isSettled = snapshot.stage === MatchStage.Settlement;
+
+  if (trackedResetSeqRef.current !== snapshot.resetSequence) {
+    trackedResetSeqRef.current = snapshot.resetSequence;
+    lastLive1v1AmmoRef.current.clear();
+  }
+  if (snapshot.arenaId === 'rmul2027_1v1' && snapshot.stage === MatchStage.InProgress) {
+    for (const r of snapshot.robots) {
+      lastLive1v1AmmoRef.current.set(r.robotId, r.ammoRemaining);
+    }
+  }
 
   useEffect(() => {
     setDismissed(false);
@@ -671,8 +683,54 @@ export function SettlementOverlay({
   const blueKills = blueRobots.reduce((s, r) => s + r.kills, 0);
   const redLivingHp = redRobots.filter((r) => r.isAlive).reduce((s, r) => s + Math.max(0, r.hp), 0);
   const blueLivingHp = blueRobots.filter((r) => r.isAlive).reduce((s, r) => s + Math.max(0, r.hp), 0);
-  const redShots = redRobots.reduce((s, r) => s + Math.max(0, r.ammoReserve), 0);
-  const blueShots = blueRobots.reduce((s, r) => s + Math.max(0, r.ammoReserve), 0);
+
+  const extSnapshot = snapshot as MatchSnapshot & {
+    redAmmoFired?: number;
+    blueAmmoFired?: number;
+    redShotsFired?: number;
+    blueShotsFired?: number;
+  };
+  const resolveTeamShotsFired = (
+    teamExplicit: number | undefined,
+    teamRobots: readonly MatchRobotSnapshot[],
+  ): number => {
+    if (typeof teamExplicit === 'number' && Number.isFinite(teamExplicit)) {
+      return Math.max(0, Math.round(teamExplicit));
+    }
+    let hasRobotField = false;
+    let robotFieldSum = 0;
+    for (const r of teamRobots) {
+      const extR = r as MatchRobotSnapshot & { shotsFired?: number; ammoFired?: number };
+      const val = extR.shotsFired ?? extR.ammoFired;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        hasRobotField = true;
+        robotFieldSum += Math.max(0, Math.round(val));
+      }
+    }
+    if (hasRobotField) return robotFieldSum;
+
+    // 1V1 initial magazine is 200 rounds (RuleSet2027.ts): prefer live-tracked ammo delta
+    // before settlement zeroes ammoRemaining, else infer from non-zero pre-settlement ammo or hits.
+    const RMUL_1V1_INITIAL_AMMO = 200;
+    return teamRobots.reduce((sum, r) => {
+      const tracked = lastLive1v1AmmoRef.current.get(r.robotId);
+      if (tracked !== undefined) {
+        return sum + Math.max(0, RMUL_1V1_INITIAL_AMMO - tracked);
+      }
+      if (r.ammoRemaining > 0 && r.ammoRemaining <= RMUL_1V1_INITIAL_AMMO) {
+        return sum + Math.max(0, RMUL_1V1_INITIAL_AMMO - r.ammoRemaining);
+      }
+      return sum + Math.max(r.kills, Math.round(r.damageDealt / 20));
+    }, 0);
+  };
+  const redShots = resolveTeamShotsFired(
+    extSnapshot.redAmmoFired ?? extSnapshot.redShotsFired,
+    redRobots,
+  );
+  const blueShots = resolveTeamShotsFired(
+    extSnapshot.blueAmmoFired ?? extSnapshot.blueShotsFired,
+    blueRobots,
+  );
 
   const rows: Array<{ label: string; iconPath: string; red: number; blue: number }> = [];
   if (hasOfficial7v7Props(snapshot.arenaId)) {

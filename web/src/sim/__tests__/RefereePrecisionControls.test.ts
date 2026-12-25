@@ -306,7 +306,8 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(playerHtml).not.toContain('stroke="#36EEFF"');
     expect(playerHtml).not.toContain('data-spectator-selected="true"');
     expect(playerHtml).toContain('data-center-economy-strip');
-    expect(playerHtml).toContain('pt-[12px]');
+    expect(playerHtml).toContain('items-center');
+    expect(playerHtml).toContain('self-center');
 
     // Spectator viewing Red 3: cyan selection box IS drawn strictly on the selected target
     const spectatorHtml = renderToStaticMarkup(

@@ -17,7 +17,6 @@ import {
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
   formatDetectedGpuName,
-  formatRenderBackendLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
@@ -48,9 +47,6 @@ export interface QuickGraphicsPopoverProps {
   maxHeightPx?: number;
   className?: string;
 }
-
-const RIGHT_TIP_CLS =
-  'flex-1 [&_[data-desktop-hover-popover]]:left-auto [&_[data-desktop-hover-popover]]:right-0 [&_[data-desktop-hover-popover]]:translate-x-0';
 
 function CapabilitySegmentedBar<T extends string>({
   value,
@@ -115,11 +111,11 @@ function CapabilitySegmentedBar<T extends string>({
             <DesktopClientHoverTip
               key={opt.value}
               disabled
-              placement={tipPlacement}
+              placement="left"
               description={DESKTOP_CLIENT_REQUIRED_TIP}
               onWakeup={onWakeup}
               onDownload={onDownload}
-              className={RIGHT_TIP_CLS}
+              className="flex-1 flex"
             >
               {btn}
             </DesktopClientHoverTip>
@@ -162,11 +158,10 @@ export function QuickGraphicsPopover({
   const [rtDetailsOpen, setRtDetailsOpen] = useState(false);
   const [imagingDetailsOpen, setImagingDetailsOpen] = useState(false);
 
-  const fpsRounded = renderStats.fps > 0 ? Math.round(renderStats.fps) : 60;
   const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
-  const shortBackend = formatRenderBackendLabel(activeRenderBackendId);
   const hasHardwareRt = capabilities.canUseNativeSimRender;
-  const hasNativeGpuPicker = availableGpus.length > 0;
+  const nativeGpus = availableGpus.filter((g) => !g.id.startsWith('pref:'));
+  const hasNativeGpuPicker = capabilities.canUseNativeSimRender && nativeGpus.length > 0;
   const detectedGpuLabel = formatDetectedGpuName(renderStats.gpuName);
   const rtMode = getRayTracingMode(renderQuality);
   const aimbotMs = resolveAimbotExposureMs(renderQuality);
@@ -184,17 +179,15 @@ export function QuickGraphicsPopover({
       className={`w-[468px] max-w-[94vw] ${maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'} flex flex-col p-3 ${className}`}
       data-quick-graphics-popover
     >
-      {/* Header Row + Live Telemetry Pill */}
+      {/* Header Row */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-[3px] border border-[#344C68] bg-[#101C2B]/85 px-2 py-0.5 font-mono text-[10.5px]">
-            <span className="font-bold text-[#F4C461]">{fpsRounded} FPS</span>
-            <span className="text-[#58708C]">·</span>
-            <span className="font-semibold text-[#7CE6FC]">{shortBackend}</span>
-            <span className="text-[#58708C]">·</span>
-            <span className="font-semibold text-[#7CE6FC]">{frameMs} ms</span>
-          </div>
+          {frameMs !== '--' && (
+            <span className="font-mono text-[10.5px] font-semibold text-[#7CE6FC] sm-tabular">
+              {frameMs} ms
+            </span>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -238,7 +231,7 @@ export function QuickGraphicsPopover({
                 className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
               >
                 <option value="">自动选择显卡</option>
-                {availableGpus.map((gpu) => (
+                {nativeGpus.map((gpu) => (
                   <option key={gpu.id} value={gpu.id}>
                     {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
                   </option>
@@ -247,7 +240,7 @@ export function QuickGraphicsPopover({
             ) : (
               <DesktopClientHoverTip
                 disabled
-                placement="bottom"
+                placement="left"
                 description={DESKTOP_CLIENT_REQUIRED_TIP}
                 onWakeup={handleWakeup}
                 onDownload={handleDownload}

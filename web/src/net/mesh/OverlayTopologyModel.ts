@@ -2,9 +2,19 @@ export type MeshNodeId = string;
 export type LinkTransportKind = 'lan' | 'ipv6' | 'ipv4-direct' | 'turn';
 export type DeviceRelayClass = 'desktop' | 'browser-pc' | 'mobile';
 export type LinkLossTier = 0 | 1 | 2 | 3;
+export type MeshNodeRole = 'host' | 'admin' | 'player' | 'spectator';
 
-export const MAX_MESH_NODES = 16;
-export const MAX_LSA_NEIGHBORS = MAX_MESH_NODES - 1;
+export const MESH_NODE_ROLES: readonly MeshNodeRole[] = ['host', 'admin', 'player', 'spectator'];
+export const DEFAULT_MESH_NODE_ROLE: MeshNodeRole = 'player';
+export const DEFAULT_INITIAL_NODE_CAPACITY = 16;
+
+/**
+ * @deprecated Core Mesh scales dynamically with no fixed 16/32 node cap.
+ * Retained as Infinity for backward compatibility with legacy imports.
+ */
+export const MAX_MESH_NODES = Number.POSITIVE_INFINITY;
+/** Wire limit of the uint8 neighbor-count field in compact SMO1 binary LSAs. */
+export const MAX_LSA_NEIGHBORS = 255;
 export const MAX_FORWARD_TTL = 4;
 export const DEFAULT_NEIGHBOR_TIMEOUT_MS = 1500;
 export const DEFAULT_LSA_EXPIRE_MS = 6500;
@@ -35,6 +45,8 @@ export interface LinkStateAdvertisement {
   originId: MeshNodeId;
   originTag: number;
   seq: number;
+  /** Optional for legacy callers; defaults to `'player'` when omitted. */
+  role?: MeshNodeRole;
   deviceClass: DeviceRelayClass;
   activeRelayFlows: number;
   isDualStack: boolean;
@@ -67,7 +79,13 @@ export interface ForwardPacketHeader {
   hops?: number;
 }
 
-export type ForwardDropReason = 'ttl-expired' | 'invalid-ttl' | 'duplicate' | 'no-route' | 'split-horizon-loop';
+export type ForwardDropReason =
+  | 'ttl-expired'
+  | 'invalid-ttl'
+  | 'duplicate'
+  | 'no-route'
+  | 'split-horizon-loop'
+  | 'spectator-relay-forbidden';
 
 export type ForwardDecision =
   | { action: 'deliver'; header: ForwardPacketHeader }
@@ -78,6 +96,8 @@ export interface TopologySnapshotNode {
   nodeId: MeshNodeId;
   nodeTag: number;
   displayName: string;
+  role: MeshNodeRole;
+  canRelayCoreTraffic: boolean;
   deviceClass: DeviceRelayClass;
   activeRelayFlows: number;
   isDualStack: boolean;
@@ -122,11 +142,16 @@ export interface RouterCostWeights {
 }
 
 export interface LinkStateRouterOptions {
+  /** Trust/role tier of this node; defaults to `'player'` for backward compatibility. */
+  role?: MeshNodeRole;
   deviceClass?: DeviceRelayClass;
   isDualStack?: boolean;
   isBackgroundTab?: boolean;
   nowMs?: number;
+  /** Optional upper bound on LSDB nodes; omitted or non-finite means unbounded dynamic scaling. */
   maxNodes?: number;
+  /** Optional initial typed-array buffer capacity (grows dynamically as needed). */
+  initialCapacity?: number;
   maxTtl?: number;
   neighborTimeoutMs?: number;
   lsaExpireMs?: number;
@@ -156,6 +181,7 @@ export interface RouterForwardStats {
   droppedDuplicate: number;
   droppedNoRoute: number;
   droppedSplitHorizon: number;
+  droppedRoleForbidden: number;
 }
 
 export const DEFAULT_ROUTER_WEIGHTS: Readonly<RouterCostWeights> = Object.freeze({
@@ -175,6 +201,28 @@ export const TRANSPORT_KINDS: readonly LinkTransportKind[] = ['lan', 'ipv6', 'ip
 const TRANSPORT_TO_CODE: Readonly<Record<LinkTransportKind, number>> = { lan: 0, ipv6: 1, 'ipv4-direct': 2, turn: 3 };
 const DEVICE_CLASSES: readonly DeviceRelayClass[] = ['desktop', 'browser-pc', 'mobile'];
 const DEVICE_TO_CODE: Readonly<Record<DeviceRelayClass, number>> = { desktop: 0, 'browser-pc': 1, mobile: 2 };
+
+// Code 0 = 'player' so legacy SMO1 binary frames (with bits 5..6 = 0) default safely to 'player'.
+const CODE_TO_ROLE: readonly MeshNodeRole[] = ['player', 'host', 'admin', 'spectator'];
+const ROLE_TO_CODE: Readonly<Record<MeshNodeRole, number>> = { player: 0, host: 1, admin: 2, spectator: 3 };
+
+/** Returns true iff the role belongs to the Trusted Core Mesh (`host | admin | player`). */
+export function isTrustedCoreRole(role?: MeshNodeRole): boolean {
+  return (role ?? DEFAULT_MESH_NODE_ROLE) !== 'spectator';
+}
+
+/**
+ * Only Trusted Core Mesh roles (`host`, `admin`, `player`) may act as intermediate multi-hop
+ * relays for Core Mesh traffic. Regular `spectator` nodes are strictly excluded.
+ */
+export function canRelayCoreTraffic(role?: MeshNodeRole): boolean {
+  return isTrustedCoreRole(role);
+}
+
+/** Returns true iff the role is permitted to anchor the outer read-only spectator tree (`host | admin`). */
+export function isSpectatorAnchorRole(role?: MeshNodeRole): boolean {
+  return role === 'host' || role === 'admin';
+}
 
 /** Deterministic 16-bit FNV-1a node tag excluding 0x0000 and 0xFFFF. */
 export function computeNodeTag16(nodeId: MeshNodeId, salt = 0): number {
@@ -223,11 +271,12 @@ export function computeTransitPenaltyMs(
   return pen + w.relayLoadKneeFlows * w.relayLoadPerFlowMs + extra * extra * w.relayLoadQuadScaleMs;
 }
 
-/** Packs an LSA into compact binary (`12 + 4 * N` bytes; <= 64 B typical, 72 B at max 15 neighbors). */
+/** Packs an LSA into compact binary (`12 + 4 * N` bytes; up to 255 neighbors, role packed in flag bits 5..6). */
 export function packLsaBinary(lsa: LinkStateAdvertisement): Uint8Array {
   const count = Math.min(lsa.neighbors.length, MAX_LSA_NEIGHBORS);
   const out = new Uint8Array(LSA_HEADER_BYTES + count * LSA_NEIGHBOR_ENTRY_BYTES);
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  const roleCode = ROLE_TO_CODE[lsa.role ?? DEFAULT_MESH_NODE_ROLE] ?? 0;
 
   out.set(LSA_MAGIC, 0);
   out[4] = (LSA_FRAME_TYPE << 4) | (Math.min(15, Math.max(0, lsa.lsaTtl)) & 0x0f);
@@ -235,7 +284,8 @@ export function packLsaBinary(lsa: LinkStateAdvertisement): Uint8Array {
     (DEVICE_TO_CODE[lsa.deviceClass] & 0x03) |
     (lsa.isDualStack ? 0x04 : 0) |
     (lsa.isBackgroundTab ? 0x08 : 0) |
-    (lsa.urgent ? 0x10 : 0);
+    (lsa.urgent ? 0x10 : 0) |
+    ((roleCode & 0x03) << 5);
   view.setUint16(6, lsa.originTag & 0xffff, true);
   view.setUint16(8, lsa.seq & 0xffff, true);
   out[10] = Math.min(255, Math.max(0, Math.round(lsa.activeRelayFlows)));
@@ -293,6 +343,7 @@ export function unpackLsaBinary(
     originId: resolveTag(originTag),
     originTag,
     seq: view.getUint16(8, true),
+    role: CODE_TO_ROLE[(flags >>> 5) & 0x03] ?? DEFAULT_MESH_NODE_ROLE,
     deviceClass: DEVICE_CLASSES[flags & 0x03] ?? 'browser-pc',
     activeRelayFlows: bytes[10],
     isDualStack: (flags & 0x04) !== 0,

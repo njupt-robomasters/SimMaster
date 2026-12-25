@@ -38,7 +38,12 @@ import {
   type TurnConfig,
   type VenueId,
 } from '@/contracts';
-import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import {
+  DEFAULT_SESSION_MAX_AGE_MS,
+  fromPersistedScreen,
+  loadPersistedSession,
+  type BootRestoreDecision,
+} from '@/app/SessionPersistence';
 import {
   clearAllWebCachesPreservingIdentity,
   type ClearWebCachesOptions,
@@ -68,6 +73,7 @@ import type {
   AudioConfig,
   OverlayId,
   RobotCatalogEntry,
+  SettingsOverlayMode,
   SettingsTabId,
   ToastItem,
   ToastKind,
@@ -150,6 +156,7 @@ export interface AppStoreState {
   screen: AppScreen;
   openOverlays: OpenOverlaysState;
   settingsTab: SettingsTabId;
+  settingsOverlayMode: SettingsOverlayMode;
   pendingMultiplayerEntry: boolean;
   pendingIdentityAction: PendingIdentityAction | null;
   desktopSystemUsername: string | null;
@@ -220,6 +227,9 @@ export interface AppStoreState {
   toggleOverlay: (overlay: OverlayId) => void;
   closeAllOverlays: () => void;
   setSettingsTab: (tab: SettingsTabId) => void;
+  setSettingsOverlayMode: (mode: SettingsOverlayMode) => void;
+  openSystemPreferences: () => void;
+  openArenaEscModal: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
   setHostMigration: (migration: HostMigrationSnapshot | null) => void;
@@ -330,15 +340,37 @@ function cloneDefaultRenderQuality(): RenderQualityConfig {
   };
 }
 
-function createInitialDataState() {
+function readHydratedSessionInitials() {
+  if (typeof window === 'undefined') return null;
+  const persisted = loadPersistedSession();
+  if (!persisted) return null;
+  const ageMs = Date.now() - persisted.savedAtMs;
+  if (!Number.isFinite(ageMs) || ageMs > DEFAULT_SESSION_MAX_AGE_MS) return null;
+  const screen = fromPersistedScreen(persisted.screen);
   return {
-    screen: 'menu' as AppScreen,
+    // Only restore valid non-room routes synchronously so F5 never flashes MainMenuPanel
+    screen: screen === 'room' ? ('lobby' as AppScreen) : screen,
+    arenaId: persisted.arenaId,
+    venueId: persisted.venueId,
+    selectedProfileId: persisted.selectedProfileId,
+    selectedTeam: persisted.selectedTeam,
+    selectedRobotId: persisted.selectedRobotId,
+    controlSource: persisted.controlSource,
+    cameraMode: persisted.cameraMode,
+  };
+}
+
+function createInitialDataState(hydrateFromStorage = false) {
+  const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
+  return {
+    screen: (hydrated?.screen ?? 'menu') as AppScreen,
     openOverlays: { ...INITIAL_OVERLAYS },
     settingsTab: 'graphics' as SettingsTabId,
+    settingsOverlayMode: 'system-preferences' as SettingsOverlayMode,
     pendingMultiplayerEntry: false,
     pendingIdentityAction: null as PendingIdentityAction | null,
     desktopSystemUsername: null as string | null,
-    cameraMode: 3 as CameraMode,
+    cameraMode: (hydrated?.cameraMode ?? 3) as CameraMode,
     bootDecision: null as BootRestoreDecision | null,
     language: detectInitialLanguagePreference(),
     capabilities: {
@@ -354,12 +386,12 @@ function createInitialDataState() {
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
-    arenaId: 'rmuc2027_7v7' as ArenaId,
-    venueId: 'default_studio' as VenueId,
-    selectedProfileId: 'wheel_leg',
-    selectedTeam: 'red' as TeamSide,
-    selectedRobotId: 3,
-    controlSource: 'direct' as ControlSource,
+    arenaId: (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId,
+    venueId: (hydrated?.venueId ?? 'default_studio') as VenueId,
+    selectedProfileId: hydrated?.selectedProfileId ?? 'wheel_leg',
+    selectedTeam: (hydrated?.selectedTeam ?? 'red') as TeamSide,
+    selectedRobotId: hydrated?.selectedRobotId ?? 3,
+    controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
     matchSnapshot: null as MatchSnapshot | null,
     perfStats: { ...INITIAL_PERF_STATS },
     mcuBoards: [] as McuBoardTelemetry[],
@@ -412,13 +444,16 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
-  ...createInitialDataState(),
+  ...createInitialDataState(true),
 
   setScreen: (screen) => set({ screen }),
 
   openOverlay: (overlay) =>
     set((s) => ({
       openOverlays: { ...s.openOverlays, [overlay]: true },
+      ...(overlay === 'settings'
+        ? { settingsOverlayMode: s.screen === 'arena' ? 'esc-confirm' : 'system-preferences' }
+        : {}),
     })),
 
   closeOverlay: (overlay) =>
@@ -429,9 +464,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
 
   toggleOverlay: (overlay) =>
-    set((s) => ({
-      openOverlays: { ...s.openOverlays, [overlay]: !s.openOverlays[overlay] },
-    })),
+    set((s) => {
+      const nextOpen = !s.openOverlays[overlay];
+      return {
+        openOverlays: { ...s.openOverlays, [overlay]: nextOpen },
+        ...(overlay === 'settings' && nextOpen
+          ? { settingsOverlayMode: s.screen === 'arena' ? 'esc-confirm' : 'system-preferences' }
+          : {}),
+      };
+    }),
 
   closeAllOverlays: () =>
     set({
@@ -441,6 +482,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }),
 
   setSettingsTab: (settingsTab) => set({ settingsTab }),
+  setSettingsOverlayMode: (settingsOverlayMode) => set({ settingsOverlayMode }),
+  openSystemPreferences: () =>
+    set((s) => ({
+      settingsTab: 'system',
+      settingsOverlayMode: 'system-preferences',
+      openOverlays: { ...s.openOverlays, settings: true },
+    })),
+  openArenaEscModal: () =>
+    set((s) => ({
+      settingsOverlayMode: 'esc-confirm',
+      openOverlays: { ...s.openOverlays, settings: true },
+    })),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setBootDecision: (bootDecision) => set({ bootDecision }),
   setHostMigration: (hostMigration) => set({ hostMigration }),
@@ -914,5 +967,5 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   clearCommands: () => set({ commands: {} }),
 
-  resetStore: () => set(createInitialDataState()),
+  resetStore: () => set(createInitialDataState(false)),
 }));

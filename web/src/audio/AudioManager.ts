@@ -248,6 +248,9 @@ export class AudioManager {
       }
       this.unlocked = ctx.state === 'running';
       this.applyGains();
+      if (this.unlocked && this.activeBgm && this.bgmElement && this.bgmElement.paused) {
+        void this.bgmElement.play().catch(() => {});
+      }
       this.emitState();
       return this.unlocked;
     } catch {

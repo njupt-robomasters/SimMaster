@@ -209,6 +209,8 @@ export interface ArenaHudRootProps {
   previewAimbotCamera?: boolean;
   /** Aimbot camera exposure compensation readout (EV) */
   aimbotExposureEv?: number;
+  /** Optional explicit aimbot industrial camera exposure time in milliseconds */
+  aimbotExposureMs?: number;
   /** Auto-aim target lock visualization state */
   autoAimLock?: AutoAimLockState;
   /** Recent hitmarker confirmation / damage indicator */
@@ -247,7 +249,7 @@ export interface ArenaHudRootProps {
   isLocalController?: boolean;
   /** Whether the local user has Host/Admin referee & scoreboard-edit privileges (defaults to true in solo/local) */
   canManageRoom?: boolean;
-  /** Whether to render the bottom-right OfficialMinimapCanvas (default true; set false if composed externally) */
+  /** Whether to render the bottom-right MinimapOverlay (default true; set false if composed externally) */
   showMinimap?: boolean;
   /** Whether to render OfficialMouseInputStrip beneath minimap when no rightDockBottomSlot is given (default true) */
   showMouseStrip?: boolean;

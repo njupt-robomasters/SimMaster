@@ -66,6 +66,7 @@ export interface StoredGossipRecord {
 export interface AuthorityOps {
   callbacks: HostMigrationControllerCallbacks;
   nowFn: () => number;
+  hostTimeoutMs: number;
   sendControl: (channel: DataChannelIndex, msg: MigrationControlMessage, targetPeerId?: string) => void;
   emitEvent: (kind: HostMigrationEvent['kind'], message: string) => void;
   broadcastHeartbeat: (targetPeerId?: string) => void;
@@ -285,14 +286,43 @@ export function applyInboundHeartbeat(
   if (msg.authorityEpoch < state.authorityEpoch) return;
 
   const isLocalActing = () => state.active && state.actingHostPeerId === state.selfPeerId;
-  if (
-    isLocalActing() && fromPeerId !== state.selfPeerId &&
-    state.originalHostPublicId !== null && msg.hostPublicId === state.originalHostPublicId &&
-    fromPeerId !== state.originalHostPeerId
-  ) return;
-
   const now = ops.nowFn();
   const wasLocalActing = isLocalActing();
+
+  // An unauthenticated host_heartbeat claiming originalHostPublicId from an unverified peer
+  // must NEVER hijack authority or update originalHostPeerId.
+  // Allow only the initial room-attach heartbeat when no acting host has been established yet.
+  const isInitialUnattached = state.actingHostPeerId === null && state.authorityEpoch === 0;
+  if (
+    !isInitialUnattached &&
+    fromPeerId !== state.actingHostPeerId &&
+    state.originalHostPublicId !== null &&
+    msg.hostPublicId === state.originalHostPublicId &&
+    fromPeerId !== state.originalHostPeerId
+  ) {
+    return;
+  }
+
+  // A healthy acting host must NEVER be dethroned by an unauthenticated higher-epoch heartbeat.
+  if (wasLocalActing && fromPeerId !== state.selfPeerId && msg.authorityEpoch > state.authorityEpoch) {
+    return;
+  }
+
+  // Non-acting peers must NOT abandon a healthy current acting host on an unauthenticated higher-epoch heartbeat.
+  const isCurrentHostHealthy =
+    state.actingHostPeerId !== null &&
+    state.status !== 'electing' &&
+    now - state.lastHostHeartbeatMs < ops.hostTimeoutMs;
+  if (
+    !wasLocalActing &&
+    state.actingHostPeerId !== null &&
+    fromPeerId !== state.actingHostPeerId &&
+    msg.authorityEpoch > state.authorityEpoch &&
+    isCurrentHostHealthy
+  ) {
+    return;
+  }
+
   let shouldAccept =
     msg.authorityEpoch > state.authorityEpoch || state.actingHostPeerId === null || state.actingHostPeerId === fromPeerId;
 
@@ -317,7 +347,7 @@ export function applyInboundHeartbeat(
     state.actingHostPeerId = fromPeerId;
     state.actingHostPublicId = msg.hostPublicId;
     if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
-    if (state.originalHostPublicId && msg.hostPublicId === state.originalHostPublicId) state.originalHostPeerId = fromPeerId;
+    // SECURITY (SEC-2): NEVER set state.originalHostPeerId from an unverified host_heartbeat.
     state.lastHostHeartbeatMs = now;
     if (state.status === 'electing' && fromPeerId !== state.selfPeerId) {
       state.status = msg.status;

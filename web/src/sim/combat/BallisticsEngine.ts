@@ -38,12 +38,16 @@ import {
   predictArmorPlateFrame,
 } from './combatTargetBuilders';
 import {
+  DEFAULT_AUTO_AIM_FOV_DEG,
+  DEFAULT_AUTO_AIM_HALF_FOV_RAD,
   computeAutoAimSolution,
   type AutoAimRequest,
   type AutoAimSolution,
 } from './AutoAimSolver';
 
 export {
+  DEFAULT_AUTO_AIM_FOV_DEG,
+  DEFAULT_AUTO_AIM_HALF_FOV_RAD,
   DEFAULT_BALLISTICS_SETTINGS,
   FIXED_BALLISTIC_STEP_SEC,
   RUNE_AXIS,
@@ -306,30 +310,54 @@ export class BallisticsEngine {
         const frame = predictArmorPlateFrame(target, plate, targetOffsetSec);
         const d0 = dotVec3(subVec3(start, frame.center), frame.normal);
         const d1 = dotVec3(subVec3(end, frame.center), frame.normal);
-        if (d0 < -radius - 0.02 || d1 > radius) continue;
         const denom = d0 - d1;
-        if (denom <= 1e-7) continue;
-        const frac = clamp((d0 - radius) / denom, 0, 1);
+        if (Math.abs(denom) <= 1e-7) continue;
+
+        const frontFace = denom > 0;
+        let frac: number;
+        if (frontFace) {
+          if (d0 < -radius - 0.02 || d1 > radius) continue;
+          frac = clamp((d0 - radius) / denom, 0, 1);
+        } else {
+          // Projectile crossing armor plate from behind -> non-damaging hull bounce (never penetrates back face)
+          if (d0 > radius + 0.02 || d1 < -radius) continue;
+          frac = clamp((d0 + radius) / denom, 0, 1);
+        }
         if (best && frac >= best.fraction) continue;
 
         const hitPos = lerpVec3(start, end, frac);
         const rel = subVec3(hitPos, frame.center);
         const localX = dotVec3(rel, frame.right);
         const localY = dotVec3(rel, frame.up);
+        if (
+          target.kind === 'power-rune-blade' &&
+          localX * localX + localY * localY > 0.155 * 0.155
+        ) {
+          continue;
+        }
         const halfW = plate.widthM * 0.5 + radius;
         const halfH = plate.heightM * 0.5 + radius;
         if (Math.abs(localX) > halfW || Math.abs(localY) > halfH) continue;
 
+        // 2027 0x0206: bottom-left origin mm for robot/outpost/base armor; center-origin signed mm for Power Rune rings.
+        const isRune = target.kind === 'power-rune-blade';
+        const localXMm = isRune
+          ? Math.round(localX * 1000)
+          : clamp(Math.round((localX + plate.widthM * 0.5) * 1000), 0, Math.round(plate.widthM * 1000));
+        const localYMm = isRune
+          ? Math.round(localY * 1000)
+          : clamp(Math.round((localY + plate.heightM * 0.5) * 1000), 0, Math.round(plate.heightM * 1000));
+
         best = {
           fraction: frac,
           position: hitPos,
-          normal: frame.normal,
-          material: 'armor',
-          kind: target.kind,
+          normal: frontFace ? frame.normal : scaleVec3(frame.normal, -1),
+          material: frontFace ? 'armor' : 'hull',
+          kind: frontFace ? target.kind : 'robot-hull',
           targetId: target.targetId,
           armorId: plate.armorId,
-          localXMm: Math.round(localX * 1000),
-          localYMm: Math.round(localY * 1000),
+          localXMm,
+          localYMm,
         };
       }
 

@@ -77,6 +77,10 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
       robot.overpowerRemainingSeconds = Math.max(0, robot.overpowerRemainingSeconds - dt);
       if (robot.overpowerRemainingSeconds < 1e-8) robot.overpowerRemainingSeconds = 0;
     }
+    if (robot.yellowWindowSeconds > 0) {
+      robot.yellowWindowSeconds = Math.max(0, robot.yellowWindowSeconds - dt);
+      if (robot.yellowWindowSeconds < 1e-8) robot.yellowWindowSeconds = 0;
+    }
     if (robot.screenBlockSeconds > 0) {
       robot.screenBlockSeconds = Math.max(0, robot.screenBlockSeconds - dt);
       if (robot.screenBlockSeconds < 1e-8) robot.screenBlockSeconds = 0;

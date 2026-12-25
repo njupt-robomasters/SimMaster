@@ -2,7 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREVIEW_URL="http://localhost:18080"
+PREVIEW_DEFAULT_PORT=8080
+PREVIEW_URL="http://localhost:${PREVIEW_DEFAULT_PORT}"
 
 resolve_desktop_bin() {
     local arch rid cand
@@ -69,8 +70,16 @@ open_browser() {
     fi
 }
 
-preview_running() {
-    command -v curl >/dev/null 2>&1 && curl -fsS --max-time 2 "http://127.0.0.1:18080/__health" >/dev/null 2>&1
+find_running_preview_url() {
+    command -v curl >/dev/null 2>&1 || return 1
+    local p
+    for p in $(seq "$PREVIEW_DEFAULT_PORT" $((PREVIEW_DEFAULT_PORT + 9))); do
+        if curl -fsS --max-time 1 "http://127.0.0.1:${p}/__health" >/dev/null 2>&1; then
+            printf 'http://localhost:%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
 }
 
 ensure_preview_ready() {
@@ -84,8 +93,8 @@ ensure_preview_ready() {
 
 if [[ $# -eq 0 ]]; then
     [[ -x "$DESKTOP_BIN" ]] && exec "$DESKTOP_BIN"
-    if preview_running; then
-        echo "SimMaster web preview is running at $PREVIEW_URL"; open_browser "$PREVIEW_URL"; exit 0
+    if running_url="$(find_running_preview_url)"; then
+        echo "SimMaster web preview is running at $running_url"; open_browser "$running_url"; exit 0
     fi
     ensure_preview_ready; require_tool node; open_browser "$PREVIEW_URL"
     cd "$REPO_ROOT" && exec node scripts/preview-server.mjs
@@ -126,7 +135,10 @@ case "$cmd" in
     package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
     clean)
         for rel in web/dist desktop/dist desktop/out backend/.artifacts release tmp/preview; do
-            [[ -e "$REPO_ROOT/$rel" ]] && { rm -rf "${REPO_ROOT:?}/$rel"; echo "Removed $rel"; }
+            if [[ -e "$REPO_ROOT/$rel" ]]; then
+                rm -rf "${REPO_ROOT:?}/$rel"
+                echo "Removed $rel"
+            fi
         done
         ;;
     install-deps)

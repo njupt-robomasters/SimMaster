@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { ExtendedDirectControlInput } from '@/contracts';
 import {
   BallisticsEngine,
+  buildBaseTarget,
+  buildOutpostTarget,
   buildPowerRuneTarget,
   CameraStateMachine,
   computeAutoAimSolution,
   computeMenuOrbitPose,
   computeRobotMountPosesWorld,
   crossVec3,
+  DEFAULT_AUTO_AIM_FOV_DEG,
   DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG,
   DEG_TO_RAD,
   directionFromYawPitch,
@@ -139,9 +142,16 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     expect(m4Pan.mainCamera.target.y).toBeLessThan(0); // W pans toward screen top (-Y)
     expect(m4Pan.mainCamera.target.x).toBeLessThan(0); // D pans toward screen right (-X)
 
-    // Mode 5 = FreeFly (inherits previous camera position, Shift Up / Ctrl Down, wheel speed)
+    // Mode 5 = FreeFly (inherits exact previous camera pose & orientation; repeating 5 MUST NOT reset!)
     const m5Start = cam.update(0.016, idleInput(5), robot, manifest);
-    expect(m5Start.mainCamera.position.z).toBeCloseTo(m4Pan.mainCamera.position.z, 2);
+    expect(m5Start.mainCamera.position.x).toBeCloseTo(m4Pan.mainCamera.position.x, 3);
+    expect(m5Start.mainCamera.position.y).toBeCloseTo(m4Pan.mainCamera.position.y, 3);
+    expect(m5Start.mainCamera.position.z).toBeCloseTo(m4Pan.mainCamera.position.z, 3);
+    const m4Dir = normalizeVec3(subVec3(m4Pan.mainCamera.target, m4Pan.mainCamera.position));
+    const m5Dir = normalizeVec3(subVec3(m5Start.mainCamera.target, m5Start.mainCamera.position));
+    // Exact pitch inheritance from -85° TopDown with zero snap!
+    expect(m5Dir.z).toBeCloseTo(m4Dir.z, 3);
+
     const speedBefore = cam.freeFlySpeedMps;
     const m5Moved = cam.update(
       0.2,
@@ -151,6 +161,26 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     );
     expect(cam.freeFlySpeedMps).toBeGreaterThan(speedBefore);
     expect(m5Moved.mainCamera.position.z).toBeGreaterThan(m5Start.mainCamera.position.z);
+
+    // Repeating Mode 5 while already in FreeFly MUST NOT reset camera position or orientation!
+    cam.setMode(5);
+    const m5AfterRepeat = cam.update(0.016, idleInput(5), robot, manifest);
+    expect(m5AfterRepeat.mainCamera.position.x).toBeCloseTo(m5Moved.mainCamera.position.x, 4);
+    expect(m5AfterRepeat.mainCamera.position.y).toBeCloseTo(m5Moved.mainCamera.position.y, 4);
+    expect(m5AfterRepeat.mainCamera.position.z).toBeCloseTo(m5Moved.mainCamera.position.z, 4);
+    expect(m5AfterRepeat.mainCamera.target.z).toBeCloseTo(m5Moved.mainCamera.target.z, 4);
+
+    // Switching to Broadcast / TopDown / FreeFly clears CameraStateMachine attachedRobotId cleanly
+    cam.attachToRobot(3);
+    expect(cam.currentAttachedRobotId).toBe(3);
+    cam.setMode(3);
+    expect(cam.currentAttachedRobotId).toBeNull();
+    cam.attachToRobot(3);
+    cam.setMode(4);
+    expect(cam.currentAttachedRobotId).toBeNull();
+    cam.attachToRobot(3);
+    cam.setMode(5);
+    expect(cam.currentAttachedRobotId).toBeNull();
   });
 
   it('computes live elliptical OrbitMenu background pose and manifest fold camera drop', () => {
@@ -190,8 +220,29 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
 
     // Record TPV attachment on Blue 101, switch to Broadcast, press Tab -> restores Blue 101 in TPV
     spec.recordAttachment(false, 101, 2);
+    const toBroadcast = spec.resolveModeChange(false, 3, 2, 101, alive);
+    expect(toBroadcast).toEqual({
+      allowed: true,
+      targetMode: 3,
+      targetObservedRobotId: 0,
+      clearCardSelection: true,
+      resetTpvOrbit: false,
+    });
+    const toTopDown = spec.resolveModeChange(false, 4, 2, 101, alive);
+    expect(toTopDown.targetObservedRobotId).toBe(0);
+    expect(toTopDown.clearCardSelection).toBe(true);
+    const toFreeFly = spec.resolveModeChange(false, 5, 2, 101, alive);
+    expect(toFreeFly.targetObservedRobotId).toBe(0);
+    expect(toFreeFly.clearCardSelection).toBe(true);
+
+    // Tab from Broadcast still remembers Blue 101 in TPV!
     const r3 = spec.handleTabPressed(false, 3, 0, alive);
     expect(r3).toEqual({ handled: true, targetMode: 2, targetRobotId: 101, preserveTpvOrbit: true });
+
+    // No alive online robots -> spectator 1/2/Tab are cleanly rejected
+    expect(spec.resolveModeChange(false, 1, 3, 0, []).allowed).toBe(false);
+    expect(spec.resolveModeChange(false, 2, 3, 0, []).allowed).toBe(false);
+    expect(spec.handleTabPressed(false, 3, 0, []).handled).toBe(false);
   });
 });
 
@@ -576,5 +627,51 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(aim.currentLockedTargetId).toBe(12);
     expect(blankRes.solution).toBeNull();
     expect(blankRes.telemetry.firePermitted).toBe(false);
+
+    // Direct computeAutoAimSolution ALSO enforces 45° default 4:3 FOV, Off mode, parabolic LOS, and 150ms rune blanking hold (never jumps onto Base/Outpost!)
+    expect(DEFAULT_AUTO_AIM_FOV_DEG).toBe(45.0);
+    expect(WEB_AUTO_AIM_DEFAULT_FOV_DEG).toBe(45.0);
+    expect(
+      computeAutoAimSolution({
+        shooterId: 3,
+        muzzlePosition: shooterOrigin,
+        cameraForward: camFwd,
+        projectileSpeedMps: 24.0,
+        targets: [litRune],
+        mode: 'off',
+      }),
+    ).toBeNull();
+
+    const blueBase = buildBaseTarget('blue', 1, true);
+    const blueOutpost = buildOutpostTarget('blue', 0, 0, true);
+    expect(
+      computeAutoAimSolution({
+        shooterId: 3,
+        muzzlePosition: shooterOrigin,
+        cameraPosition: shooterOrigin,
+        cameraForward: camFwd,
+        projectileSpeedMps: 24.0,
+        halfFovRad: 45 * DEG_TO_RAD,
+        preferredTargetId: 12,
+        targets: [blankingRune, blueBase, blueOutpost, nearbyEnemy],
+        mode: 'enemy',
+      }),
+    ).toBeNull();
+
+    // Parabolic LOS check rejects occluded target and selects visible target instead
+    const blockedEnemy = makeEnemyRobot(103, vec3(6.0, 0.0, 0.35));
+    const visibleEnemy = makeEnemyRobot(104, vec3(6.0, 0.5, 0.35));
+    const losSol = computeAutoAimSolution({
+      shooterId: 3,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      projectileSpeedMps: 24.0,
+      targets: [blockedEnemy, visibleEnemy],
+      mode: 'enemy',
+      hasClearLineOfSight: (_from, _to, targetId) => targetId !== 103,
+    });
+    expect(losSol).not.toBeNull();
+    expect(losSol!.targetId).toBe(104);
   });
 });

@@ -81,17 +81,50 @@ export function GlobalTopChromeView({
   const controlSource = useAppStore((s) => s.controlSource);
   const mcuBoards = useAppStore((s) => s.mcuBoards);
   const audioConfig = useAppStore((s) => s.audioConfig);
+  const blockingModalOpen = useAppStore(
+    (s) =>
+      s.openOverlays.identityModal ||
+      s.openOverlays.playerSettings ||
+      (s.openOverlays.settings && s.settingsOverlayMode === 'esc-confirm')
+  );
+  const systemPreferencesOpen = useAppStore(
+    (s) => s.openOverlays.settings && s.settingsOverlayMode === 'system-preferences'
+  );
+
+  useEffect(() => {
+    if (activePopover === 'none') return;
+    if (blockingModalOpen) {
+      setPopover('none');
+      return;
+    }
+    if (systemPreferencesOpen && !rootRef.current?.closest('[data-system-preferences-page]')) {
+      setPopover('none');
+    }
+  }, [activePopover, blockingModalOpen, systemPreferencesOpen]);
 
   useEffect(() => {
     if (activePopover === 'none') return;
     const onPointerDown = (e: PointerEvent) => {
-      const target = e.target instanceof Node ? e.target : null;
-      if (rootRef.current && (!target || !rootRef.current.contains(target))) {
+      const target = e.target;
+      const targetEl =
+        target instanceof Element
+          ? target
+          : target instanceof Node
+            ? target.parentElement
+            : null;
+      if (targetEl?.closest('[data-desktop-hover-popover]')) {
+        return;
+      }
+      const targetNode = target instanceof Node ? target : null;
+      if (rootRef.current && (!targetNode || !rootRef.current.contains(targetNode))) {
         setPopover('none');
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.code === 'Escape') {
+        if (typeof document !== 'undefined' && document.querySelector('[data-keybind-capturing="true"]')) {
+          return;
+        }
         e.preventDefault();
         setPopover('none');
         e.stopImmediatePropagation();
@@ -231,12 +264,6 @@ export function GlobalTopChromeView({
           aria-expanded={activePopover === 'audio'}
           data-top-chrome-audio-btn
         >
-          <span
-            className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
-            style={{
-              backgroundColor: audioConfig.enabled ? SM_THEME.greenBright : SM_THEME.red,
-            }}
-          />
           {audioConfig.enabled ? (
             <Volume2 className="w-3.5 h-3.5 text-[#7CE6FC]" />
           ) : (

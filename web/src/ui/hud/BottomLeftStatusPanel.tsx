@@ -20,6 +20,8 @@ export interface BottomLeftStatusPanelProps {
   outOfCombatSeconds?: number;
   bufferEnergyJ?: number;
   superCapCapacityJ?: number;
+  superCapEnabled?: boolean;
+  powerLimitEnabled?: boolean;
   activeKeys?: ReadonlySet<string> | Readonly<Record<string, boolean>>;
   mouseInput?: MouseInputDisplayState;
   moduleLinks?: Partial<HudTelemetryLinks>;
@@ -28,24 +30,61 @@ export interface BottomLeftStatusPanelProps {
   hudScale?: number;
 }
 
-const BUFF_ICON_STYLE: Record<OfficialBuffIconKind, { color: string; path: string; stroked?: boolean }> = {
-  defense: { color: '#F4C461', path: 'M8 0 L15 2.5 V7 Q15 12.5 8 16 Q1 12.5 1 7 V2.5 Z M8 2.3 L13 4 V7 Q13 11 8 13.6 Q3 11 3 7 V4 Z' },
-  invincible: { color: '#FFE27A', path: 'M8 0 L15 2.5 V7 Q15 12.5 8 16 Q1 12.5 1 7 V2.5 Z M8 2 L9.3 6 L13 7.3 L9.3 8.6 L8 13 L6.7 8.6 L3 7.3 L6.7 6 Z' },
-  vulnerability: { color: '#EE7D75', path: 'M8 0 L15 2.5 V7 Q15 12.5 8 16 Q1 12.5 1 7 V2.5 Z M6.5 3 H9.5 L9 9 H7 Z M7 10.5 H9 V12.5 H7 Z' },
-  healing: { color: '#A7E68A', path: 'M5.5 1 H10.5 V5.5 H15 V10.5 H10.5 V15 H5.5 V10.5 H1 V5.5 H5.5 Z' },
-  cooling: { color: '#F4A261', path: 'M8 0 V16 M5 1.5 L8 4 L11 1.5 M5 14.5 L8 12 L11 14.5 M1 4 L15 12 M1 12 L15 4', stroked: true },
-  reserve: { color: '#68F078', path: 'M1 1 H3 V5 H1 Z M4 1 H11 L15 3 L11 5 H4 Z M1 6 H3 V10 H1 Z M4 6 H11 L15 8 L11 10 H4 Z M1 11 H3 V15 H1 Z M4 11 H11 L15 13 L11 15 H4 Z' },
-  attack: { color: '#45D795', path: 'M2 12 V5 L4.5 1 L7 5 V12 Z M9 12 V5 L11.5 1 L14 5 V12 Z M2 13 H7 V15 H2 Z M9 13 H14 V15 H9 Z' },
-  power: { color: '#7CE6FC', path: 'M7 0 H14 L9 6 H15 L4 16 L6 9 H1 Z' },
-  rfid: { color: '#52E8FF', path: 'M8 2 A6 6 0 0 1 14 8 M8 5 A3 3 0 0 1 11 8 M8 14 A6 6 0 0 1 2 8 M8 11 A3 3 0 0 1 5 8 M7 7 H9 V9 H7 Z', stroked: true },
+const BUFF_ICON_STYLE: Record<
+  OfficialBuffIconKind,
+  { color: string; path: string; extraPath?: string; stroked?: boolean }
+> = {
+  // Official 2026 1:1 circular buff icons (D6):
+  // Defense: solid golden shield with inner lightning bolt cutout (evenodd)
+  defense: {
+    color: '#F4C461',
+    path: 'M8 0.5 L14.5 2.8 V7.2 Q14.5 12.2 8 15.6 Q1.5 12.2 1.5 7.2 V2.8 Z M8.9 3.0 L5.4 8.3 H8.0 L7.1 12.6 L10.8 7.2 H8.2 Z',
+  },
+  invincible: {
+    color: '#FFE27A',
+    path: 'M8 0 L15 2.5 V7 Q15 12.5 8 16 Q1 12.5 1 7 V2.5 Z M8 2 L9.3 6 L13 7.3 L9.3 8.6 L8 13 L6.7 8.6 L3 7.3 L6.7 6 Z',
+  },
+  // Vulnerability: circular target crosshair with 4 outer ticks + center `!`
+  vulnerability: {
+    color: '#EE7D75',
+    path: 'M8 2.4 A5.6 5.6 0 1 0 8 13.6 A5.6 5.6 0 1 0 8 2.4 Z M8 3.9 A4.1 4.1 0 1 1 8 12.1 A4.1 4.1 0 1 1 8 3.9 Z',
+    extraPath:
+      'M7.2 0.2 H8.8 V3.0 H7.2 Z M7.2 13.0 H8.8 V15.8 H7.2 Z M0.2 7.2 H3.0 V8.8 H0.2 Z M13.0 7.2 H15.8 V8.8 H13.0 Z M7.1 4.9 H8.9 L8.6 9.1 H7.4 Z M7.2 10.0 H8.8 V11.5 H7.2 Z',
+  },
+  healing: {
+    color: '#A7E68A',
+    path: 'M5.5 1 H10.5 V5.5 H15 V10.5 H10.5 V15 H5.5 V10.5 H1 V5.5 H5.5 Z',
+  },
+  // Cooling: orange 3-horizontal-bullet + cooling/heat-dissipation trails
+  cooling: {
+    color: '#F4A261',
+    path: 'M1 2.6 H4.2 V4.0 H1 Z M5.6 2.0 H11.4 L14.8 3.3 L11.4 4.6 H5.6 Z M0 7.2 H4.8 V8.6 H0 Z M6.2 6.6 H12.0 L15.4 7.9 L12.0 9.2 H6.2 Z M1.8 11.8 H4.6 V13.2 H1.8 Z M6.0 11.2 H11.4 L14.6 12.5 L11.4 13.8 H6.0 Z',
+  },
+  reserve: {
+    color: '#68F078',
+    path: 'M1 1 H3 V5 H1 Z M4 1 H11 L15 3 L11 5 H4 Z M1 6 H3 V10 H1 Z M4 6 H11 L15 8 L11 10 H4 Z M1 11 H3 V15 H1 Z M4 11 H11 L15 13 L11 15 H4 Z',
+  },
+  attack: {
+    color: '#45D795',
+    path: 'M2 12 V5 L4.5 1 L7 5 V12 Z M9 12 V5 L11.5 1 L14 5 V12 Z M2 13 H7 V15 H2 Z M9 13 H14 V15 H9 Z',
+  },
+  power: {
+    color: '#7CE6FC',
+    path: 'M7 0 H14 L9 6 H15 L4 16 L6 9 H1 Z',
+  },
+  rfid: {
+    color: '#52E8FF',
+    path: 'M8 2 A6 6 0 0 1 14 8 M8 5 A3 3 0 0 1 11 8 M8 14 A6 6 0 0 1 2 8 M8 11 A3 3 0 0 1 5 8 M7 7 H9 V9 H7 Z',
+    stroked: true,
+  },
 };
 
-/** Exact official `BattleMessage` hexes from `GameAssembly.dll` `.rdata`. */
+/** Exact native SimMaster `OfficialArenaHudView.axaml.cs` log palette (`BrushLog*`). */
 function battleMessageColor(tone: HudNoticeEntry['tone']): string {
-  if (tone === 'success') return '#A8FD2D';
-  if (tone === 'warning') return '#FFEE45';
-  if (tone === 'error') return '#FF4545';
-  return '#FFFFFF';
+  if (tone === 'success') return '#77F1AE';
+  if (tone === 'warning') return '#FFDA65';
+  if (tone === 'error') return '#FF808A';
+  return '#F5F8FD';
 }
 
 function formatLogClock(raw: string): string {
@@ -65,7 +104,10 @@ function OfficialBuffStripSvg({ items }: { items: readonly OfficialBuffDisplayIt
             <circle cx="23" cy="24" r="18" fill="rgba(12,19,29,0.86)" stroke="rgba(140,160,184,0.40)" strokeWidth="1.1" />
             <circle cx="23" cy="24" r="21" fill="none" stroke="rgba(122,140,160,0.27)" strokeWidth="2.4" />
             {frac > 0.005 && <circle cx="23" cy="24" r="21" fill="none" stroke={s.color} strokeWidth="2.6" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - frac)} transform="rotate(-90 23 24)" />}
-            <g transform="translate(15,10)"><path d={s.path} fill={s.stroked ? 'none' : s.color} fillRule="evenodd" stroke={s.stroked ? s.color : 'none'} strokeWidth={s.stroked ? 1.6 : 0} strokeLinejoin="round" /></g>
+            <g transform="translate(15,10)">
+              <path d={s.path} fill={s.stroked ? 'none' : s.color} fillRule="evenodd" stroke={s.stroked ? s.color : 'none'} strokeWidth={s.stroked ? 1.6 : 0} strokeLinejoin="round" />
+              {s.extraPath && <path d={s.extraPath} fill={s.color} />}
+            </g>
             <text x="23" y="32.5" textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize="10.2" fontWeight="700" fontFamily='"Microsoft YaHei UI", sans-serif'>{item.valueText}</text>
           </svg>
         );
@@ -147,53 +189,96 @@ function OfficialMyRobotBadgeSvg({
   );
 }
 
-function OfficialCombatStateBadge({ text, color }: { text: string; color: string }) {
+function OfficialCombatStateBadge({
+  text,
+  color,
+  inCombat = false,
+}: {
+  text: string;
+  color: string;
+  inCombat?: boolean;
+}) {
   return (
     <div className="ml-[14px] flex shrink-0 items-center gap-[7px]">
-      <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 overflow-visible">
-        <polygon points="10,2.6 17.4,10 10,17.4 2.6,10" fill={color} fillOpacity="0.20" stroke={color} strokeOpacity="0.30" strokeWidth="3.2" />
-        <polygon points="10,2.6 17.4,10 10,17.4 2.6,10" fill="none" stroke={color} strokeWidth="1.7" />
-        <circle cx="10.4" cy="10" r="2.1" fill={color} />
-      </svg>
+      {inCombat ? (
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 20 20"
+          className="shrink-0 overflow-visible"
+          aria-hidden="true"
+          data-combat-crossed-swords
+          style={{ filter: 'drop-shadow(0 0 4px rgba(255, 224, 78, 0.55))' }}
+        >
+          <path
+            d="M3.8 3.2 L5.8 3.2 L13.4 10.8 L11.4 12.8 L3.8 5.2 Z"
+            fill={color}
+          />
+          <path
+            d="M10.4 13.8 L14.4 9.8 M12.6 12.0 L15.8 15.2"
+            fill="none"
+            stroke={color}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+          <path
+            d="M16.2 3.2 L14.2 3.2 L6.6 10.8 L8.6 12.8 L16.2 5.2 Z"
+            fill={color}
+          />
+          <path
+            d="M9.6 13.8 L5.6 9.8 M7.4 12.0 L4.2 15.2"
+            fill="none"
+            stroke={color}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : (
+        <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 overflow-visible">
+          <polygon points="10,2.6 17.4,10 10,17.4 2.6,10" fill={color} fillOpacity="0.20" stroke={color} strokeOpacity="0.30" strokeWidth="3.2" />
+          <polygon points="10,2.6 17.4,10 10,17.4 2.6,10" fill="none" stroke={color} strokeWidth="1.7" />
+          <circle cx="10.4" cy="10" r="2.1" fill={color} />
+        </svg>
+      )}
       <span className="text-[15px] font-bold leading-none whitespace-nowrap" style={{ color, textShadow: '0.8px 1.1px 2px rgba(5,8,14,0.85)' }}>{text}</span>
     </div>
   );
 }
 
-/** Official 460px Vertical-Tab Log Box (`32×80` tab + `428×124` body, `QueueSize = 4`, M:SS clock). */
+/** Native SimMaster 1:1 Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body). */
 function OfficialBattleLogBox({
-  tabChars, entries, testAttr, neutralOnly = false,
+  tabChars, entries, testAttr, bodyHeight = 90, neutralOnly = false,
 }: {
-  tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; neutralOnly?: boolean;
+  tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean;
 }) {
   return (
-    <div className="grid w-[460px] grid-cols-[32px_428px]">
+    <div className="grid w-[456px] grid-cols-[26px_1fr] gap-[2px]">
       <div
-        className="flex h-[80px] flex-col items-center justify-center self-start rounded-l-[6px] text-[14px] font-semibold leading-[19px] text-[#E6EFF8] backdrop-blur-[4px]"
+        className="flex flex-col items-center justify-center self-start rounded-[3px] px-[2px] py-[6px] text-[12.5px] font-semibold leading-[16px] text-[#EEF4FA]"
         style={{
-          background: 'linear-gradient(180deg, rgba(9,69,118,0.78) 0%, rgba(20,36,46,0.82) 100%)',
-          border: '1px solid rgba(175,188,200,0.65)', borderRight: 'none',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12)',
+          background: 'rgba(20, 29, 41, 0.62)',
+          border: '1px solid rgba(176, 192, 206, 0.53)',
         }}
       >
         {tabChars.map((ch, idx) => <span key={idx}>{ch}</span>)}
       </div>
       <div
-        className="flex h-[124px] flex-col justify-start gap-[3px] overflow-hidden rounded-r-[3px] rounded-bl-[3px] px-[10px] py-[8px] backdrop-blur-[4px]"
+        className="flex flex-col justify-start gap-[2.5px] overflow-hidden rounded-[3px] px-[10px] py-[6px]"
         style={{
-          background: 'rgba(14,18,24,0.52)', border: '1px solid rgba(165,175,185,0.58)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)',
+          height: `${bodyHeight}px`,
+          background: 'rgba(15, 22, 32, 0.55)',
+          border: '1px solid rgba(168, 184, 198, 0.50)',
         }}
         {...{ [testAttr]: true }}
       >
         {entries.slice(-4).map((entry) => (
           <div
             key={entry.id}
-            className="flex items-baseline gap-[8px] text-[15px] font-medium leading-[25px]"
-            style={{ color: neutralOnly ? '#FFFFFF' : battleMessageColor(entry.tone), textShadow: '0 1px 2px rgba(0,0,0,0.85)' }}
+            className="grid grid-cols-[62px_1fr] items-center leading-[18.5px]"
+            style={{ color: neutralOnly ? '#F5F8FD' : battleMessageColor(entry.tone) }}
           >
-            <span className="shrink-0 font-mono text-[14px] opacity-90">{formatLogClock(entry.timestamp24h)}</span>
-            <span className="min-w-0 truncate">{entry.message}</span>
+            <span className="font-mono text-[12.8px]">{formatLogClock(entry.timestamp24h)}</span>
+            <span className="min-w-0 truncate text-[13px]">{entry.message}</span>
           </div>
         ))}
       </div>
@@ -203,25 +288,28 @@ function OfficialBattleLogBox({
 
 /**
  * Official 2-Row Borderless Module Status Strip (`Signallamp` spec):
- * ~20° bold `/` glowing slashes (`#BEF47E`/`#A8FD2D` steady green online; `#EA3B36`/`#FF4545` pulsing red offline),
- * crisp `16px` medium `#F2F6FA` text with drop shadow, explicitly labeling Row 1 Item 3 as `自定义客户端`.
+ * ~20° bold `/` glowing slashes (`#BEF47E`/`#A8FD2D` steady green online; `#FFEE45` pulsing yellow warning;
+ * `#EA3B36`/`#FF4545` pulsing red offline), crisp `16px` medium `#F2F6FA` text with drop shadow,
+ * strictly green/red for RFID, explicitly labeling Row 1 Item 3 as `自定义客户端`.
  */
 function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatusItem11[] }) {
   const renderItem = (item: ModuleStatusItem11) => {
-    const isActiveRfid = item.state === 'active';
-    const isOffline = !item.online || item.state === 'fault';
-    const slashBg = isActiveRfid
-      ? 'linear-gradient(180deg, #7CFFF5 0%, #3AF0E2 100%)'
-      : item.online
+    const isWarning = (item.state as string) === 'warning';
+    const isOffline = !isWarning && (!item.online || item.state === 'fault');
+    const slashBg = isWarning
+      ? 'linear-gradient(180deg, #FFF68A 0%, #FFEE45 100%)'
+      : item.online && !isOffline
         ? 'linear-gradient(180deg, #BEF47E 0%, #A8FD2D 100%)'
         : 'linear-gradient(180deg, #FF5A56 0%, #EA3B36 100%)';
-    const glow = isActiveRfid
-      ? '0 0 8px rgba(82,255,240,0.72)'
-      : item.online ? '0 0 8px rgba(168,253,45,0.56)' : '0 0 8px rgba(234,59,54,0.62)';
+    const glow = isWarning
+      ? '0 0 8px rgba(255,238,69,0.62)'
+      : item.online && !isOffline
+        ? '0 0 8px rgba(168,253,45,0.56)'
+        : '0 0 8px rgba(234,59,54,0.62)';
     return (
       <div key={item.key} className="flex items-center gap-[8px]" data-module-item={item.key} data-module-state={item.state}>
-        <span className={`inline-block h-[16px] w-[5px] shrink-0 rounded-[0.5px] ${isOffline ? 'animate-pulse' : ''}`} style={{ background: slashBg, transform: 'skewX(-20deg)', boxShadow: glow }} />
-        <span className="text-[16px] font-medium leading-none tracking-[0.01em] whitespace-nowrap" style={{ color: isActiveRfid ? '#D8FFF9' : '#F2F6FA', textShadow: '0 1px 2.5px rgba(0,0,0,0.92)' }}>
+        <span className={`inline-block h-[16px] w-[5px] shrink-0 rounded-[0.5px] ${isOffline || isWarning ? 'animate-pulse' : ''}`} style={{ background: slashBg, transform: 'skewX(-20deg)', boxShadow: glow }} />
+        <span className="text-[16px] font-medium leading-none tracking-[0.01em] whitespace-nowrap" style={{ color: '#F2F6FA', textShadow: '0 1px 2.5px rgba(0,0,0,0.92)' }}>
           {item.label}
         </span>
       </div>
@@ -235,9 +323,22 @@ function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatus
   );
 }
 
+interface SnapshotLocalChassisEnergy {
+  robotId: number;
+  powerW: number;
+  bufferJ: number;
+  capacitorJ: number;
+  capacityJ: number;
+  capacitorRatio: number;
+  cutSeconds: number;
+  capacitorEnabled: boolean;
+  limitEnabled: boolean;
+  limitW: number;
+}
+
 export function BottomLeftStatusPanel({
   robot, snapshot, isSpectator, attachedRobotId = null, notices = [], robotNotices = [],
-  outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ = DEFAULT_SUPERCAP_CAPACITY_J,
+  outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   moduleLinks, onOpenLoginPanel, hudScale = 1,
 }: BottomLeftStatusPanelProps) {
   const spectatorMode = isSpectator ?? !robot;
@@ -245,28 +346,81 @@ export function BottomLeftStatusPanel({
   const factionHex = isBlue ? '#199EEE' : '#F03C32';
   const factionGlow = isBlue ? 'rgba(25,158,238,0.48)' : 'rgba(240,60,50,0.50)';
 
+  const snapshotEnergyRaw = (
+    snapshot as MatchSnapshot & { localChassisEnergy?: SnapshotLocalChassisEnergy }
+  ).localChassisEnergy;
+  const localEnergy =
+    robot && snapshotEnergyRaw && snapshotEnergyRaw.robotId === robot.robotId
+      ? snapshotEnergyRaw
+      : undefined;
+
   const hpMax = Math.max(1, robot?.maxHp ?? 200);
   const hpVal = Math.max(0, Math.min(hpMax, robot?.hp ?? 0));
   const hpRatio = hpVal / hpMax;
-  const powerLimit = Math.max(1, robot?.chassisPowerLimitWatts || 45);
-  const powerVal = Math.max(0, robot?.chassisPowerWatts || 0);
-  const isOverPower = powerVal > powerLimit + 0.05;
+  const resolvedLimitEnabled = powerLimitEnabled ?? localEnergy?.limitEnabled ?? true;
+  const powerLimit = Math.max(
+    1,
+    (localEnergy && localEnergy.limitW > 0 ? localEnergy.limitW : undefined) ??
+      robot?.chassisPowerLimitWatts ??
+      45,
+  );
+  const powerVal = Math.max(0, localEnergy?.powerW ?? robot?.chassisPowerWatts ?? 0);
+  const isOverPower = resolvedLimitEnabled && powerLimit > 0 && powerVal > powerLimit + 0.01;
 
   const resolvedBufferJ =
     bufferEnergyJ !== undefined
       ? Math.max(0, Math.min(CHASSIS_BUFFER_CAPACITY_J, bufferEnergyJ))
-      : robot
-        ? Math.max(0, Math.min(CHASSIS_BUFFER_CAPACITY_J, CHASSIS_BUFFER_CAPACITY_J * (robot.chassisCutSeconds > 0 ? 0 : isOverPower ? Math.max(0.15, 1 - (powerVal - powerLimit) / Math.max(20, powerLimit)) : 1)))
-        : CHASSIS_BUFFER_CAPACITY_J;
+      : localEnergy !== undefined
+        ? Math.max(0, Math.min(CHASSIS_BUFFER_CAPACITY_J, localEnergy.bufferJ))
+        : robot
+          ? Math.max(
+              0,
+              Math.min(
+                CHASSIS_BUFFER_CAPACITY_J,
+                CHASSIS_BUFFER_CAPACITY_J *
+                  (robot.chassisCutSeconds > 0
+                    ? 0
+                    : isOverPower
+                      ? Math.max(0.15, 1 - (powerVal - powerLimit) / Math.max(20, powerLimit))
+                      : 1),
+              ),
+            )
+          : CHASSIS_BUFFER_CAPACITY_J;
   const bufferRatio = resolvedBufferJ / CHASSIS_BUFFER_CAPACITY_J;
-  const bufferColor = bufferRatio <= 0.2 ? '#FF4545' : bufferRatio <= 0.5 ? '#FFEE45' : '#DBF8F4';
+  // Exact native ChassisEnergyBars.axaml.cs thresholds & colors:
+  // <= 0.2 -> #FF5454, <= 0.5 -> #FFDA61, > 0.5 -> #CAFCF8
+  const bufferColor =
+    bufferRatio <= 0.2 ? '#FF5454' : bufferRatio <= 0.5 ? '#FFDA61' : '#CAFCF8';
 
-  const superCapRatio = Math.max(0, Math.min(1, robot?.superCapEnergyRatio ?? 1));
-  const superCapJ = Math.round(superCapRatio * Math.max(1, superCapCapacityJ));
-  const superCapDischarging = isOverPower && superCapRatio > 0.02;
-  const activeCutSec = Math.max(0, robot?.chassisCutSeconds ?? 0, robot?.overpowerRemainingSeconds ?? 0);
+  const resolvedCapacityJ = Math.max(
+    0,
+    superCapCapacityJ ?? localEnergy?.capacityJ ?? DEFAULT_SUPERCAP_CAPACITY_J,
+  );
+  const resolvedSuperCapEnabled = superCapEnabled ?? localEnergy?.capacitorEnabled ?? true;
+  const showSuperCap = resolvedSuperCapEnabled && resolvedCapacityJ > 0;
+  const resolvedSuperCapJ =
+    localEnergy !== undefined
+      ? Math.max(0, Math.min(resolvedCapacityJ, localEnergy.capacitorJ))
+      : Math.max(0, Math.min(1, robot?.superCapEnergyRatio ?? 1)) * resolvedCapacityJ;
+  const superCapRatio =
+    resolvedCapacityJ > 0 ? Math.max(0, Math.min(1, resolvedSuperCapJ / resolvedCapacityJ)) : 0;
+  const superCapJ = Math.round(resolvedSuperCapJ);
+  const activeCutSec = Math.max(
+    0,
+    robot?.chassisCutSeconds ?? 0,
+    robot?.overpowerRemainingSeconds ?? 0,
+    localEnergy?.cutSeconds ?? 0,
+  );
 
   const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#00F68C' };
+  const isInCombat = Boolean(
+    robot &&
+      robot.isAlive &&
+      robot.isOnline &&
+      !robot.isRedCardEjected &&
+      robot.weaknessRemainingSeconds <= 0.05 &&
+      (outOfCombatSeconds > 0.05 || statusMeta.text === '未脱战' || statusMeta.text.includes('后脱战')),
+  );
   const showLevel = Boolean(robot && snapshot.arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robot.robotId));
   const expInfo = robot ? computeExpProgress(robot.level, robot.experience) : null;
   const buffItems = formatOfficialBuffItems(robot);
@@ -292,24 +446,12 @@ export function BottomLeftStatusPanel({
         }}
         data-bottom-left-status-panel
       >
-        <div className="flex flex-col gap-[9px]">
-          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" />
-          <OfficialBattleLogBox tabChars={['机', '器', '人']} entries={robotNotices} testAttr="data-bot-ticker" neutralOnly />
+        <div className="flex flex-col gap-[6px]">
+          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={90} />
+          <OfficialBattleLogBox tabChars={['机', '器', '人']} entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
         </div>
 
-        {spectatorMode ? (
-          <div className="pointer-events-auto inline-flex w-fit items-center gap-3 rounded-[4px] border border-[#00DBFF]/45 bg-[#0C131E]/84 px-4 py-2 backdrop-blur-[6px] shadow-[0_6px_20px_rgba(0,0,0,0.45)]" data-spectator-login-prompt>
-            <span className="h-2.5 w-2.5 rounded-full bg-[#00DBFF] shadow-[0_0_8px_rgba(0,219,255,0.85)]" />
-            <span className="text-[14px] font-semibold text-[#E8F3FC]">
-              {attachedRobotId ? `观战跟随 · #${attachedRobotId}` : '观众视角 · 自由导播'}
-            </span>
-            <span className="h-3.5 w-px bg-[#364B63]" />
-            <button type="button" onClick={onOpenLoginPanel} className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#00DBFF]/70 bg-[#0E3142]/90 px-2.5 py-0.5 text-[13px] font-semibold text-[#9AF2FF] hover:bg-[#14475E] hover:text-white transition cursor-pointer">
-              <kbd className="font-mono text-[12px] font-bold text-white">[P]</kbd>
-              <span>登录战车</span>
-            </button>
-          </div>
-        ) : robot ? (
+        {!spectatorMode && robot ? (
           <div className="flex w-[660px] flex-col gap-[10px]" data-my-robot-panel>
             <div className="relative min-h-[166px] w-[660px]">
               {buffItems.length > 0 && <div className="absolute left-[114px] top-[4px] z-[2]"><OfficialBuffStripSvg items={buffItems} /></div>}
@@ -322,12 +464,42 @@ export function BottomLeftStatusPanel({
                     {hpVal} / {hpMax}
                   </div>
                 </div>
-                <OfficialCombatStateBadge text={statusMeta.text} color={statusMeta.color} />
+                <OfficialCombatStateBadge text={statusMeta.text} color={statusMeta.color} inCombat={isInCombat} />
               </div>
 
               <div className="absolute left-[-3px] top-[14px] z-[3]">
                 <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo?.ratio ?? 0} level={robot.level} showLevel={showLevel} />
               </div>
+
+              {robot.yellowCards > 0 && (
+                <div
+                  className="pointer-events-none absolute left-[-4px] top-[101px] z-[4] flex items-center gap-[3px]"
+                  data-portrait-yellow-card-badge
+                  aria-label={`黄牌 ${robot.yellowCards} 张`}
+                >
+                  <svg
+                    width="15"
+                    height="19"
+                    viewBox="0 0 15 19"
+                    className="shrink-0 overflow-visible"
+                    style={{
+                      transform: 'skewX(-10deg)',
+                      filter: 'drop-shadow(0 0 4px rgba(255, 224, 78, 0.55))',
+                    }}
+                    aria-hidden="true"
+                  >
+                    <rect x="0.5" y="0.5" width="14" height="18" rx="1.5" fill="#F7E36D" stroke="#FFF4AE" strokeWidth="0.8" />
+                    <rect x="6.5" y="4" width="2" height="7" rx="0.6" fill="#181C22" />
+                    <circle cx="7.5" cy="13.8" r="1.25" fill="#181C22" />
+                  </svg>
+                  <span
+                    className="font-mono text-[13px] font-black leading-none text-[#F7FAFF]"
+                    style={{ textShadow: '0 1px 2.5px rgba(0, 0, 0, 0.92)' }}
+                  >
+                    X{robot.yellowCards}
+                  </span>
+                </div>
+              )}
 
               <div className="absolute left-[108px] top-[97px] z-[2] flex w-[320px] flex-col">
                 {activeCutSec > 0.02 && (
@@ -337,29 +509,33 @@ export function BottomLeftStatusPanel({
                   </div>
                 )}
 
-                <div className="grid grid-cols-[1fr_76px] items-center">
-                  <div className="flex h-[21px] items-center">
-                    <div className="h-[11px] w-full overflow-hidden" style={{ background: 'rgba(25,58,66,0.78)', clipPath: computeSlantedPolygon(6) }}>
-                      <div className="h-full transition-[width] duration-100" style={{ width: `${(bufferRatio * 100).toFixed(1)}%`, background: bufferColor }} />
+                <div className="grid grid-cols-[1fr_74px] items-center">
+                  <div className="flex h-[22px] items-center">
+                    <div className="h-[12px] w-full overflow-hidden" style={{ background: 'rgba(25,58,66,0.78)', clipPath: computeSlantedPolygon(6) }} data-chassis-buffer-bar>
+                      <div className="h-full transition-[width] duration-100" style={{ width: `${(bufferRatio * 100).toFixed(1)}%`, background: bufferColor }} data-chassis-buffer-fill />
                     </div>
                   </div>
-                  <div className="ml-[7px] font-mono text-[15.5px] font-bold leading-none whitespace-nowrap" style={{ color: isOverPower ? '#FF4545' : '#E2FFF9', textShadow: '1px 1.1px 2px rgba(5,8,15,0.88)' }}>
+                  <div className="ml-[7px] font-mono text-[16px] font-bold leading-none whitespace-nowrap" style={{ color: isOverPower ? '#FF5454' : '#E2FFF9', textShadow: '1px 1.1px 2px rgba(5,8,15,0.88)' }} data-chassis-power-value>
                     {Math.round(powerVal)} W
                   </div>
-                  <div className="flex h-[21px] items-center">
-                    <div className={`h-[11px] w-full overflow-hidden ${superCapDischarging ? 'animate-pulse' : ''}`} style={{ background: 'rgba(23,44,50,0.76)', clipPath: computeSlantedPolygon(6), boxShadow: superCapDischarging ? '0 0 8px rgba(72,229,170,0.75)' : undefined }}>
-                      <div className="h-full transition-[width] duration-100" style={{ width: `${(superCapRatio * 100).toFixed(1)}%`, background: superCapDischarging ? '#7CFFE0' : '#48E5AA' }} />
-                    </div>
-                  </div>
-                  <div className="ml-[7px] font-mono text-[15.5px] font-bold leading-none whitespace-nowrap" style={{ color: '#82F7C5', textShadow: '1px 1.1px 2px rgba(5,8,15,0.88)' }}>
-                    {superCapJ} J
-                  </div>
+                  {showSuperCap && (
+                    <>
+                      <div className="flex h-[22px] items-center">
+                        <div className="h-[12px] w-full overflow-hidden" style={{ background: 'rgba(23,44,50,0.76)', clipPath: computeSlantedPolygon(6) }} data-supercap-bar>
+                          <div className="h-full transition-[width] duration-100" style={{ width: `${(superCapRatio * 100).toFixed(1)}%`, background: '#48E5AA' }} data-supercap-fill />
+                        </div>
+                      </div>
+                      <div className="ml-[7px] font-mono text-[16px] font-bold leading-none whitespace-nowrap" style={{ color: '#82F7C5', textShadow: '1px 1.1px 2px rgba(5,8,15,0.88)' }} data-supercap-value>
+                        {superCapJ} J
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex h-[25px] items-center gap-[14px]">
                   {showLevel && expInfo && <span className="text-[14px] font-bold leading-none whitespace-nowrap text-[#FFDB87]" style={{ textShadow: '1px 1.1px 2px rgba(5,8,15,0.90)' }}>{expInfo.label}</span>}
                   <span className="text-[14px] font-semibold leading-none whitespace-nowrap text-[#C2E6FA]" style={{ textShadow: '1px 1.1px 2px rgba(5,8,15,0.90)' }}>
-                    底盘功率上限 {Math.round(powerLimit)} W
+                    {resolvedLimitEnabled ? `底盘功率上限 ${Math.round(powerLimit)} W` : '底盘功率上限 ∞'}
                   </span>
                 </div>
               </div>

@@ -818,12 +818,12 @@ export class LocalEngineClient {
       }
       if (env.type === 'engine.welcome') {
         this.applyWelcome(env.payload as EngineWelcomePayload, port);
-      } else if (env.type === 'engine.statePush' || env.type === 'engine.state') {
+      } else if (env.type === 'engine.statePush') {
         this.applyStatePush(env.payload as EngineStatePushPayload);
       } else if (env.type === 'mcu.hilStatus') {
         this.applyMcuHilStatus(env.payload as McuHilStatusPayload);
       } else if (
-        (env.type === 'control.lease' || env.type === 'control.leaseChanged') &&
+        env.type === 'control.leaseChanged' &&
         env.payload &&
         typeof env.payload === 'object'
       ) {
@@ -836,14 +836,12 @@ export class LocalEngineClient {
       case 'engine.welcome':
         this.applyWelcome(env.payload as EngineWelcomePayload, port);
         break;
-      case 'control.lease':
       case 'control.leaseChanged':
         if (env.payload && typeof env.payload === 'object') {
           this.updateSnapshot({ lease: env.payload as ControlLeaseState });
         }
         break;
       case 'engine.statePush':
-      case 'engine.state':
         this.applyStatePush(env.payload as EngineStatePushPayload);
         break;
       case 'mcu.hilStatus':
@@ -877,7 +875,6 @@ export class LocalEngineClient {
         }
         break;
       }
-      case 'lan.discover':
       case 'lan.rooms': {
         const discover = env.payload as EngineLanDiscoverPayload;
         const rooms = Array.isArray(discover?.rooms) ? discover.rooms : [];
@@ -887,8 +884,7 @@ export class LocalEngineClient {
         }
         break;
       }
-      case 'net.relayFrame':
-      case 'net.relay': {
+      case 'net.relayFrame': {
         const relay = env.payload as EngineNetRelayPayload;
         if (
           relay &&

@@ -356,12 +356,19 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const pPanelHtml = renderWithI18n(
       React.createElement(PlayerSettingsPanelView, { isOpen: true, onClose: () => {} })
     );
-    expect(pPanelHtml).toContain('阵营与席位');
-    expect(pPanelHtml).toContain('战车机型');
-    expect(pPanelHtml).toContain('操控与自瞄');
-    expect(pPanelHtml).toContain('战车参数');
-    expect(pPanelHtml).toContain('登录战车 / 应用设置');
-    expect(pPanelHtml).toContain('唤醒本地引擎');
+    expect(pPanelHtml).toContain('设置面板');
+    expect(pPanelHtml).toContain('一键重置');
+    expect(pPanelHtml).toContain('P键关闭面板');
+    expect(pPanelHtml).toContain('data-login-seat-select');
+    expect(pPanelHtml).toContain('data-login-logout-btn');
+    expect(pPanelHtml).toContain('性能设置');
+    expect(pPanelHtml).toContain('图传解码方式');
+    expect(pPanelHtml).toContain('硬件设置/图形设置');
+    expect(pPanelHtml).toContain('UI 设置/操作设置');
+    expect(pPanelHtml).toContain('键鼠控制指令来源');
+    expect(pPanelHtml).toContain('图传USB口');
+    expect(pPanelHtml).not.toContain('阵营与席位');
+    expect(pPanelHtml).not.toContain('战车机型');
     expect(pPanelHtml).not.toContain('simmaster://');
   });
 
@@ -800,13 +807,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(wheelPopoverHtml).toContain('>跳跃<');
     expect(wheelPopoverHtml).not.toContain('折叠/展开');
 
-    // PlayerSettingsPanelView shows 可折叠 tag for tunnel_sentry and NO fake 24.0 Mbps when idle
+    // PlayerSettingsPanelView matches native 1:1 (no misplaced vehicle-type cards) and NO fake 24.0 Mbps when idle
     const pPanelIdleHtml = renderWithI18n(
       React.createElement(PlayerSettingsPanelView, { isOpen: true, onClose: () => {} }),
     );
-    expect(pPanelIdleHtml).toContain('可折叠');
+    expect(pPanelIdleHtml).toContain('data-login-seat-select');
     expect(pPanelIdleHtml).not.toContain('24.0 Mbps');
-    expect(pPanelIdleHtml).toContain('>--<');
+    expect(pPanelIdleHtml).toContain('>-<');
 
     const liveSensors = {
       ...useAppStore.getState().sensorsStatus,

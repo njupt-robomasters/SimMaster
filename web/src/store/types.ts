@@ -52,6 +52,8 @@ export type OverlayId =
 
 export type SettingsTabId = 'graphics' | 'robot' | 'controls' | 'system';
 
+export type SettingsOverlayMode = 'esc-confirm' | 'system-preferences';
+
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
 export interface ToastItem {

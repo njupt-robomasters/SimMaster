@@ -8,8 +8,6 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
-  type RobotCncFinish,
-  type RobotPlateFinish,
   type VenueId,
 } from '@/contracts';
 
@@ -48,24 +46,6 @@ export const GPU_PREFERENCE_OPTIONS: Array<{ value: GpuPreference; label: string
   { value: 'auto', label: '自动' },
   { value: 'high-performance', label: '独显优先' },
   { value: 'low-power', label: '核显优先' },
-];
-
-export const PLATE_FINISH_OPTIONS: Array<{ value: RobotPlateFinish; label: string }> = [
-  { value: 'carbon', label: '黑 3K 碳纤维' },
-  { value: 'matte', label: '黑色玻纤' },
-  { value: 'green', label: '绿色 FR-4' },
-  { value: 'amber', label: '黄色 3240' },
-];
-
-export const CNC_FINISH_OPTIONS: Array<{ value: RobotCncFinish; label: string }> = [
-  { value: 'anodized', label: '黑色阳极氧化' },
-  { value: 'raw', label: '本色拉丝铝' },
-];
-
-export const ISP_PROFILE_OPTIONS_FULL: Array<{ value: IspProfile; label: string }> = [
-  { value: 'clean', label: '直播' },
-  { value: 'fpv-link', label: '图传' },
-  { value: 'hikvision-low-exp', label: '海康' },
 ];
 
 export const ISP_PROFILE_OPTIONS_COMPACT: Array<{ value: IspProfile; label: string }> = [
@@ -184,13 +164,6 @@ export function applyQualityPreset(
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
 ): void {
   patchRenderQuality(QUALITY_PRESET_PATCHES[preset]);
-}
-
-export function applyMainIsp(
-  ispProfile: IspProfile,
-  patchMainImaging: (patch: Partial<CameraImagingPreset>) => void
-): void {
-  patchMainImaging(MAIN_ISP_PATCHES[ispProfile]);
 }
 
 export function applyImagingPreset(

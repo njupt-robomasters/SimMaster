@@ -39,6 +39,9 @@ const RID_SPECS = {
     platformDir: 'windows',
     koffiAbi: 'win32_x64',
     exeName: 'SimMaster.exe',
+    engineBin: 'SimMaster.Engine.exe',
+    hostfxrLib: 'hostfxr.dll',
+    renodeBin: 'renode.exe',
     electronBin: 'electron.exe',
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
@@ -51,6 +54,9 @@ const RID_SPECS = {
     platformDir: 'windows',
     koffiAbi: 'win32_arm64',
     exeName: 'SimMaster.exe',
+    engineBin: 'SimMaster.Engine.exe',
+    hostfxrLib: 'hostfxr.dll',
+    renodeBin: 'renode.exe',
     electronBin: 'electron.exe',
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
@@ -63,6 +69,9 @@ const RID_SPECS = {
     platformDir: 'linux',
     koffiAbi: 'linux_x64',
     exeName: 'SimMaster',
+    engineBin: 'SimMaster.Engine',
+    hostfxrLib: 'libhostfxr.so',
+    renodeBin: 'renode',
     electronBin: 'electron',
     mujocoLib: 'libmujoco.so',
     archiveExt: 'zip',
@@ -75,6 +84,9 @@ const RID_SPECS = {
     platformDir: 'linux',
     koffiAbi: 'linux_arm64',
     exeName: 'SimMaster',
+    engineBin: 'SimMaster.Engine',
+    hostfxrLib: 'libhostfxr.so',
+    renodeBin: 'renode',
     electronBin: 'electron',
     mujocoLib: 'libmujoco.so',
     archiveExt: 'zip',
@@ -87,6 +99,9 @@ const RID_SPECS = {
     platformDir: 'macos',
     koffiAbi: 'darwin_arm64',
     exeName: 'SimMaster',
+    engineBin: 'SimMaster.Engine',
+    hostfxrLib: 'libhostfxr.dylib',
+    renodeBin: 'renode',
     electronBin: 'Electron.app',
     mujocoLib: 'libmujoco.dylib',
     archiveExt: 'zip',
@@ -99,6 +114,9 @@ const RID_SPECS = {
     platformDir: 'macos',
     koffiAbi: 'darwin_x64',
     exeName: 'SimMaster',
+    engineBin: 'SimMaster.Engine',
+    hostfxrLib: 'libhostfxr.dylib',
+    renodeBin: 'renode',
     electronBin: 'Electron.app',
     mujocoLib: 'libmujoco.dylib',
     archiveExt: 'zip',
@@ -286,7 +304,90 @@ function resolveElectronBuilderBin() {
   ]);
 }
 
+function isSelfContainedEngineDir(engineDir, spec) {
+  if (!engineDir || !exists(engineDir)) return false;
+  const required = [
+    spec.engineBin,
+    spec.hostfxrLib,
+    'SimMaster.Engine.dll',
+    'SimMaster.Engine.runtimeconfig.json',
+  ];
+  for (const name of required) {
+    const full = path.join(engineDir, name);
+    if (!exists(full) || fsSync.statSync(full).size === 0) return false;
+  }
+  try {
+    const rt = JSON.parse(fsSync.readFileSync(path.join(engineDir, 'SimMaster.Engine.runtimeconfig.json'), 'utf8'));
+    return Array.isArray(rt?.runtimeOptions?.includedFrameworks) && rt.runtimeOptions.includedFrameworks.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function isCompleteRenodeRuntimeDir(renodeDir, spec) {
+  if (!renodeDir || !exists(renodeDir)) return false;
+  const required = [
+    spec.renodeBin,
+    'SimMaster.RenodePlugins.dll',
+    'f407.repl',
+    'h723.repl',
+    path.join('scripts', 'monitor.py'),
+  ];
+  return required.every((rel) => {
+    const full = path.join(renodeDir, rel);
+    return exists(full) && fsSync.statSync(full).size > 0;
+  });
+}
+
+function isInsideEngineRenodeSubdir(engineRoot, fullPath) {
+  const renodeSubdir = path.join(engineRoot, 'runtime', 'renode');
+  return fullPath === renodeSubdir || fullPath.startsWith(`${renodeSubdir}${path.sep}`);
+}
+
+function ensureSelfContainedEngineAndRuntimes(opts, sources) {
+  const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
+  const renodeReady = !sources.portableRenodeDir || isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
+  if (engineReady && renodeReady) {
+    return sources;
+  }
+
+  const reasons = [];
+  if (!engineReady) reasons.push('self-contained .NET 8 engine');
+  if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
+  console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
+
+  const buildScript = path.join(REPO_ROOT, 'scripts', 'build-engine.mjs');
+  const res = spawnSync(
+    process.execPath,
+    [buildScript, '--rid', opts.rid, '--configuration', 'Release', '--self-contained'],
+    { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
+  );
+  if (res.status !== 0) {
+    throw new Error(`scripts/build-engine.mjs --rid ${opts.rid} --self-contained failed (exit=${res.status}).`);
+  }
+
+  const refreshed = resolveSources(opts.rid, opts.spec);
+  if (!isSelfContainedEngineDir(refreshed.engineSource, opts.spec)) {
+    throw new Error(
+      `Published engine at ${refreshed.engineSource || '(missing)'} is still not self-contained (missing ${opts.spec.hostfxrLib} or includedFrameworks).`,
+    );
+  }
+  if (refreshed.portableRenodeDir && !isCompleteRenodeRuntimeDir(refreshed.renodeDir, opts.spec)) {
+    throw new Error(
+      `Staged Renode runtime at ${refreshed.renodeDir || '(missing)'} is missing SimMaster.RenodePlugins.dll, f407.repl, or h723.repl.`,
+    );
+  }
+  return refreshed;
+}
+
 function resolveSources(rid, spec) {
+  const stagedRenodeCandidate = path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', rid, 'runtime', 'renode');
+  const portableRenodeDir = firstExistingDir([
+    path.join(REPO_ROOT, 'tools', spec.platformDir, 'renode'),
+    path.join(REF_SIMMASTER_ROOT, 'tools', spec.platformDir, 'renode'),
+  ]);
+  const stagedRenodeDir = isCompleteRenodeRuntimeDir(stagedRenodeCandidate, spec) ? stagedRenodeCandidate : null;
+
   return {
     electronDist: path.join(DESKTOP_ROOT, 'node_modules', 'electron', 'dist'),
     desktopSrc: path.join(DESKTOP_ROOT, 'src'),
@@ -314,9 +415,10 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', 'SimRender', 'build', 'out', rid),
       path.join(REF_SIMMASTER_ROOT, 'build', spec.platformDir, 'out', 'runtime', 'render'),
     ]),
-    renodeDir: firstExistingDir([
-      path.join(REPO_ROOT, 'tools', spec.platformDir, 'renode'),
-      path.join(REF_SIMMASTER_ROOT, 'tools', spec.platformDir, 'renode'),
+    portableRenodeDir,
+    renodeDir: stagedRenodeDir || portableRenodeDir,
+    usbipAttachScript: firstExistingFile([
+      path.join(REPO_ROOT, 'backend', 'SimMaster.Sensors', 'runtime', 'usbip_attach.py'),
     ]),
     mujocoDir: firstExistingDir([
       path.join(REPO_ROOT, 'tools', spec.platformDir, 'mujoco'),
@@ -700,6 +802,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     '    "SimMaster", "SimMaster.Engine", "SimRender",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
+    '    "usbip_attach.py",',
     '}',
     'BIN_MAGICS = (b"\\x7fELF", b"\\xfe\\xed\\xfa\\xce", b"\\xfe\\xed\\xfa\\xcf", b"\\xce\\xfa\\xed\\xfe", b"\\xcf\\xfa\\xed\\xfe", b"\\xca\\xfe\\xba\\xbe")',
     'def is_exec_entry(full_path, rel_posix, st):',
@@ -1110,9 +1213,23 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
     stampWindowsPeResources(exePath, sources.iconIco, appVersion);
   }
 
-  // 4. Strict build-script exclusion check
+  // 4. Strict build-script exclusion & standalone runtime completeness checks
   await verifyNoRepoScriptsBundled(stageDir);
-  console.log('[package-desktop] Verified zero repo scripts bundled.');
+  const stagedEngineDir = path.join(stageDir, 'resources', 'runtime', 'engine');
+  if (exists(stagedEngineDir) && !isSelfContainedEngineDir(stagedEngineDir, spec)) {
+    throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
+  }
+  const stagedRenodeDir = path.join(stageDir, 'resources', 'runtime', 'renode');
+  if (exists(stagedRenodeDir) && !isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
+    throw new Error(
+      `Standalone verification failed: ${stagedRenodeDir} is missing SimMaster.RenodePlugins.dll, f407.repl, h723.repl, or scripts/monitor.py.`,
+    );
+  }
+  const stagedAttachPy = path.join(stageDir, 'resources', 'runtime', 'sensors', 'usbip_attach.py');
+  if (!exists(stagedAttachPy)) {
+    throw new Error(`Standalone verification failed: missing ${stagedAttachPy}`);
+  }
+  console.log('[package-desktop] Verified standalone engine, Renode plugins/.repl, usbip_attach.py, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into release/dist/ before syncing unpacked folders
   if (!skipZip) {
@@ -1148,13 +1265,24 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     extraResources.push({ from: sources.sharedAssets, to: 'app/web/assets', filter: ['**/*'] });
   }
   if (sources.engineSource) {
-    extraResources.push({ from: sources.engineSource, to: 'runtime/engine', filter: ['**/*'] });
+    extraResources.push({
+      from: sources.engineSource,
+      to: 'runtime/engine',
+      filter: ['**/*', '!runtime/renode', '!runtime/renode/**'],
+    });
   }
   if (sources.simRenderDir) {
     extraResources.push({ from: sources.simRenderDir, to: 'runtime/render', filter: ['**/*'] });
   }
   if (sources.renodeDir) {
     extraResources.push({ from: sources.renodeDir, to: 'runtime/renode', filter: ['**/*'] });
+  }
+  if (sources.usbipAttachScript) {
+    extraResources.push({
+      from: path.dirname(sources.usbipAttachScript),
+      to: 'runtime/sensors',
+      filter: ['usbip_attach.py'],
+    });
   }
   if (sources.mujocoDir) {
     extraResources.push({
@@ -1279,16 +1407,21 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       await copyDir(sources.sharedAssets, path.join(webDst, 'assets'));
     }
 
-    // 4. Runtime components (engine, render, renode, mujoco)
+    // 4. Runtime components (engine, render, renode, sensors, mujoco)
     const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
     const engineDst = path.join(runtimeRoot, 'engine');
     const simRenderDst = path.join(runtimeRoot, 'render');
     const renodeDst = path.join(runtimeRoot, 'renode');
+    const sensorsDst = path.join(runtimeRoot, 'sensors');
     const mujocoDst = path.join(runtimeRoot, 'mujoco');
 
     let engineBundled = false;
     if (sources.engineSource) {
-      await copyDir(sources.engineSource, engineDst);
+      await copyDir(
+        sources.engineSource,
+        engineDst,
+        (src) => !isInsideEngineRenodeSubdir(sources.engineSource, src),
+      );
       engineBundled = true;
     }
     if (sources.simRenderDir) {
@@ -1296,6 +1429,10 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     }
     if (sources.renodeDir) {
       await copyDir(sources.renodeDir, renodeDst);
+    }
+    if (sources.usbipAttachScript) {
+      await fs.mkdir(sensorsDst, { recursive: true });
+      await fs.copyFile(sources.usbipAttachScript, path.join(sensorsDst, 'usbip_attach.py'));
     }
     await copyMujocoFiles(sources.mujocoDir, mujocoDst, engineDst, spec, engineBundled);
 
@@ -1330,6 +1467,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const engineTotal = await measureDir(engineDst);
     const renderTotal = await measureDir(simRenderDst);
     const renodeTotal = await measureDir(renodeDst);
+    const sensorsTotal = await measureDir(sensorsDst);
     const mujocoTotal = await measureDir(mujocoDst);
     const licensesDirTotal = await measureDir(licensesDst);
     const licensesTotal = {
@@ -1345,6 +1483,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           engineTotal.bytes -
           renderTotal.bytes -
           renodeTotal.bytes -
+          sensorsTotal.bytes -
           mujocoTotal.bytes -
           licensesTotal.bytes,
       ),
@@ -1355,6 +1494,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           engineTotal.files -
           renderTotal.files -
           renodeTotal.files -
+          sensorsTotal.files -
           mujocoTotal.files -
           licensesTotal.files,
       ),
@@ -1368,6 +1508,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'SimMaster.Engine', bytes: engineTotal.bytes, zipEst: Math.round(engineTotal.bytes * 0.44), files: engineTotal.files },
       { name: 'SimRender', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
       { name: 'Portable Renode', bytes: renodeTotal.bytes, zipEst: Math.round(renodeTotal.bytes * 0.38), files: renodeTotal.files },
+      { name: 'Sensor Runtime Helpers', bytes: sensorsTotal.bytes, zipEst: Math.round(sensorsTotal.bytes * 0.35), files: sensorsTotal.files },
       { name: 'Portable MuJoCo', bytes: mujocoTotal.bytes, zipEst: Math.round(mujocoTotal.bytes * 0.42), files: mujocoTotal.files },
       { name: 'Licenses & Launcher', bytes: licensesTotal.bytes, zipEst: Math.round(licensesTotal.bytes * 0.30), files: licensesTotal.files },
     ];
@@ -1432,12 +1573,17 @@ async function main() {
   const pkgJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const appVersion = pkgJson.version || '0.13.0';
   const releaseVer = resolveReleaseVersion(appVersion);
-  const sources = resolveSources(opts.rid, opts.spec);
+  let sources = resolveSources(opts.rid, opts.spec);
+  if (!opts.webOnly && !opts.dryRun) {
+    sources = ensureSelfContainedEngineAndRuntimes(opts, sources);
+  }
   const ebBin = opts.noElectronBuilder ? null : resolveElectronBuilderBin();
   const distDir = path.join(opts.releaseDir, 'dist');
 
   const webZipName = `SimMaster-${releaseVer}-web.zip`;
   const desktopArchiveName = `SimMaster-${releaseVer}-${opts.rid}.zip`;
+  const engineSelfContained = isSelfContainedEngineDir(sources.engineSource, opts.spec);
+  const renodeComplete = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
 
   console.log(`[package-desktop] Version:   ${appVersion} (release: ${releaseVer})`);
   console.log(`[package-desktop] RID:       ${opts.rid}`);
@@ -1445,9 +1591,14 @@ async function main() {
   console.log(`[package-desktop] Release:   ${opts.releaseDir}`);
   console.log(`[package-desktop] Icons:     ico=${sources.iconIco || '(missing)'}, png=${sources.iconPng || '(missing)'}`);
   console.log(`[package-desktop] Web src:   ${sources.webSource || '(missing)'}`);
-  console.log(`[package-desktop] Engine:    ${sources.engineSource || '(not built; skipped)'}`);
+  console.log(
+    `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : '(not built -> will build self-contained)'}`,
+  );
   console.log(`[package-desktop] SimRender: ${sources.simRenderDir || '(not built; skipped)'}`);
-  console.log(`[package-desktop] Renode:    ${sources.renodeDir || '(not found; skipped)'}`);
+  console.log(
+    `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
+  );
+  console.log(`[package-desktop] Sensors:   ${sources.usbipAttachScript || '(missing usbip_attach.py)'}`);
   console.log(`[package-desktop] MuJoCo:    ${sources.mujocoDir || '(not found; skipped)'}`);
 
   if (opts.dryRun) {
@@ -1491,9 +1642,14 @@ async function main() {
     const kSize = await measureDir(path.join(sources.koffiDir, 'build', 'koffi', opts.spec.koffiAbi));
     const wSize = sources.webSource ? await measureDir(sources.webSource) : { bytes: 0, files: 0 };
     const aSize = sources.sharedAssets ? await measureDir(sources.sharedAssets) : { bytes: 0, files: 0 };
-    const engSize = sources.engineSource ? await measureDir(sources.engineSource) : { bytes: 0, files: 0 };
+    const engSize = sources.engineSource
+      ? await measureDir(sources.engineSource, (full) => !isInsideEngineRenodeSubdir(sources.engineSource, full))
+      : { bytes: 0, files: 0 };
     const rSize = sources.simRenderDir ? await measureDir(sources.simRenderDir) : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
+    const sensorSize = sources.usbipAttachScript
+      ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
+      : { bytes: 0, files: 0 };
     const mjLib = sources.mujocoDir ? path.join(sources.mujocoDir, opts.spec.mujocoLib) : null;
     const mjSize = mjLib && exists(mjLib)
       ? { bytes: (await fs.stat(mjLib)).size, files: 1 }
@@ -1507,6 +1663,7 @@ async function main() {
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
       { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
       { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
+      { name: 'Sensor Runtime Helpers', bytes: sensorSize.bytes, zipEst: Math.round(sensorSize.bytes * 0.35), files: sensorSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },
     ]);
     console.log('[package-desktop] Dry run complete.');

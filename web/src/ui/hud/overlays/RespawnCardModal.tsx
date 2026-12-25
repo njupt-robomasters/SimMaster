@@ -110,7 +110,8 @@ export function RespawnCardModal({
                 }}
                 className="h-[40px] rounded-[4px] border border-[#D8A73C] bg-[#36280E] px-3 text-[13.5px] font-bold text-[#FFE599] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-42"
               >
-                {respawnCost} 金币 · 立即复活 (F1)
+                <span>买活[ F1 ]</span>
+                <span className="ml-1.5 font-mono text-[11.5px] opacity-85">({respawnCost} 金币)</span>
               </button>
             )}
             <button
@@ -123,7 +124,7 @@ export function RespawnCardModal({
               }}
               className={`h-[40px] rounded-[4px] border border-[#3AD684] bg-[#18382C] px-3 text-[13.5px] font-bold text-[#E8FFF4] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-42 ${is7v7 ? '' : 'col-span-2'}`}
             >
-              {timedRespawn ? '免费复活 (Y)' : '确认复活 (Y)'}
+              {timedRespawn ? '免费复活[ Y ]' : '确认复活[ Y ]'}
             </button>
           </div>
 

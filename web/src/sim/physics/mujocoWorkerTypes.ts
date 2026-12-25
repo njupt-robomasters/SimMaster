@@ -40,6 +40,11 @@ export interface WorkerStepRequest {
   spinRateRadS?: number;
   moveAccelMps2?: number;
   spinAccelRadS2?: number;
+  powerLimitEnabled?: boolean;
+  powerLimitW?: number;
+  superCapEnabled?: boolean;
+  powerTripEnabled?: boolean;
+  drivePowered?: boolean;
   props?: RenderPropState;
 }
 
@@ -80,6 +85,16 @@ export interface WorkerStateResponse {
   isFolded: boolean;
   legHeightM: number;
   pitchPivotWorld?: Vec3Tuple;
+  chassisPowerWatts: number;
+  bufferEnergyJ: number;
+  superCapEnergyJ: number;
+  superCapCapacityJ: number;
+  superCapEnergyRatio: number;
+  chassisCutSeconds: number;
+  superCapEnabled: boolean;
+  powerLimitEnabled: boolean;
+  powerLimitW: number;
+  overpowerTripped: boolean;
   stepDurationMs: number;
   simTimeSec: number;
   circuitBreakerTrips: number;

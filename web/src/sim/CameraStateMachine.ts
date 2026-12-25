@@ -215,6 +215,14 @@ export interface SpectatorTabResult {
   preserveTpvOrbit: boolean;
 }
 
+export interface SpectatorModeChangeResult {
+  allowed: boolean;
+  targetMode: CameraMode;
+  targetObservedRobotId: number;
+  clearCardSelection: boolean;
+  resetTpvOrbit: boolean;
+}
+
 export interface ArenaSwitchCameraResult {
   targetMode: CameraMode;
   targetObservedRobotId: number;
@@ -325,6 +333,66 @@ export class SpectatorCameraStateMachine {
     };
   }
 
+  /**
+   * Resolves a mode switch (`1..5`) for players and spectators:
+   * - Switching to Broadcast (3) / TopDown (4) / FreeFly (5) clears active spectator target
+   *   selection (`targetObservedRobotId = 0`, `clearCardSelection = true`) while preserving
+   *   `lastAttached` memory so `Tab` can return to the previous robot.
+   * - Spectators pressing 1/2 when 0 alive online robots exist is a no-op (`allowed: false`).
+   */
+  resolveModeChange(
+    isPlayer: boolean,
+    nextMode: CameraMode,
+    currentMode: CameraMode,
+    currentObservedRobotId: number,
+    aliveOnlineRobotIdsOrdered: readonly number[],
+  ): SpectatorModeChangeResult {
+    if (isPlayer) {
+      return {
+        allowed: true,
+        targetMode: nextMode,
+        targetObservedRobotId: currentObservedRobotId,
+        clearCardSelection: true,
+        resetTpvOrbit: false,
+      };
+    }
+
+    if (nextMode === 3 || nextMode === 4 || nextMode === 5) {
+      return {
+        allowed: true,
+        targetMode: nextMode,
+        targetObservedRobotId: 0,
+        clearCardSelection: true,
+        resetTpvOrbit: false,
+      };
+    }
+
+    if (aliveOnlineRobotIdsOrdered.length === 0) {
+      return {
+        allowed: false,
+        targetMode: currentMode,
+        targetObservedRobotId: 0,
+        clearCardSelection: true,
+        resetTpvOrbit: false,
+      };
+    }
+
+    const chosen =
+      currentObservedRobotId > 0 && aliveOnlineRobotIdsOrdered.includes(currentObservedRobotId)
+        ? currentObservedRobotId
+        : this.lastAttachedRobotId !== null && aliveOnlineRobotIdsOrdered.includes(this.lastAttachedRobotId)
+          ? this.lastAttachedRobotId
+          : aliveOnlineRobotIdsOrdered[0];
+    this.recordAttachment(false, chosen, nextMode);
+    return {
+      allowed: true,
+      targetMode: nextMode,
+      targetObservedRobotId: chosen,
+      clearCardSelection: false,
+      resetTpvOrbit: nextMode === 2,
+    };
+  }
+
   resolveAfterArenaSwitch(
     wasPlayer: boolean,
     nextLocalRobotId: number,
@@ -418,7 +486,10 @@ export class CameraStateMachine {
   // Mode 2: TPV
   private tpvDistanceM: number | null = null;
   private spectatorTpvYawRad = -Math.PI * 0.5;
-  private spectatorTpvPitchRad = -0.32;
+  private spectatorTpvPitchRad = -0.28;
+  private spectatorOrbitInitialized = false;
+  private lastSpectatorRobotId: number | null = null;
+  private attachedRobotId: number | null = null;
 
   // Mode 3: Broadcast (eye at +Y_mj looking -Y_mj => Red +X LEFT, Blue -X RIGHT!)
   private broadcastTarget: Vec3Tuple = vec3(0, 0, 0.35);
@@ -464,8 +535,34 @@ export class CameraStateMachine {
     return this.broadcastDistanceM;
   }
 
+  get currentAttachedRobotId(): number | null {
+    return this.attachedRobotId;
+  }
+
+  attachToRobot(robotId: number): void {
+    this.attachedRobotId = robotId > 0 ? robotId : null;
+  }
+
+  releaseAttachment(): boolean {
+    if (this.attachedRobotId === null) return false;
+    this.attachedRobotId = null;
+    return true;
+  }
+
+  resetSpectatorTpvOrbit(robotYawRad?: number): void {
+    this.tpvDistanceM = null;
+    this.spectatorTpvPitchRad = -0.28;
+    if (robotYawRad !== undefined && Number.isFinite(robotYawRad)) {
+      this.spectatorTpvYawRad = wrapAngleRad(robotYawRad);
+      this.spectatorOrbitInitialized = true;
+    } else {
+      this.spectatorOrbitInitialized = false;
+    }
+  }
+
   setOrbitMenuActive(active: boolean, resetTime = false): void {
     this.orbitMenuActive = active;
+    if (active) this.attachedRobotId = null;
     if (resetTime) this.orbitMenuTimeSec = 0;
   }
 
@@ -473,6 +570,9 @@ export class CameraStateMachine {
     this.arenaId = arenaId;
     this.mode = initialMode;
     this.tpvDistanceM = null;
+    this.spectatorOrbitInitialized = false;
+    this.lastSpectatorRobotId = null;
+    this.attachedRobotId = null;
 
     const { widthX, depthY } = getArenaDimensions(arenaId);
     const span = Math.max(widthX, depthY);
@@ -499,16 +599,32 @@ export class CameraStateMachine {
   }
 
   setMode(nextMode: CameraMode): void {
-    if (nextMode === this.mode && !this.orbitMenuActive) return;
+    if (nextMode === this.mode && !this.orbitMenuActive) {
+      // Repeating Mode 5 (FreeFly) MUST NOT reset the camera!
+      // Re-pressing Mode 2 (TPV) resets spectator orbit & chase distance cleanly (ArenaCameraRig.cs:250).
+      if (nextMode === 2) {
+        this.tpvDistanceM = null;
+        this.spectatorOrbitInitialized = false;
+      }
+      return;
+    }
     const wasOrbitMenu = this.orbitMenuActive;
     this.orbitMenuActive = false;
 
-    // Smoothly inherit previous rendered camera eye & orientation when entering FreeFly (Mode 5)
+    if (nextMode === 3 || nextMode === 4 || nextMode === 5) {
+      this.attachedRobotId = null;
+    }
+
+    // Smoothly inherit exact previous rendered camera eye & orientation when entering FreeFly (Mode 5)
     if (nextMode === 5 && !wasOrbitMenu) {
       this.freePos = { ...this.lastMainPose.position };
       const dir = normalizeVec3(subVec3(this.lastMainPose.target, this.lastMainPose.position));
-      this.freeYawRad = Math.atan2(dir.y, dir.x);
-      this.freePitchRad = clamp(Math.asin(clamp(dir.z, -0.99, 0.99)), -1.52, 1.52);
+      const horizLen = Math.hypot(dir.x, dir.y);
+      this.freeYawRad =
+        horizLen > 1e-4
+          ? Math.atan2(dir.y, dir.x)
+          : Math.atan2(this.lastMainPose.up.y, this.lastMainPose.up.x);
+      this.freePitchRad = clamp(Math.asin(clamp(dir.z, -0.9998, 0.9998)), -1.5533, 1.5533);
     }
 
     this.mode = nextMode;
@@ -581,6 +697,12 @@ export class CameraStateMachine {
         const dist = clamp(this.tpvDistanceM, 1.05, options.isSpectator ? 12.0 : 5.5);
 
         if (options.isSpectator) {
+          if (!this.spectatorOrbitInitialized || this.lastSpectatorRobotId !== robot.robotId) {
+            this.spectatorTpvYawRad = wrapAngleRad(robot.gimbalWorldYawRad);
+            this.spectatorTpvPitchRad = -0.28;
+            this.spectatorOrbitInitialized = true;
+            this.lastSpectatorRobotId = robot.robotId;
+          }
           if (Math.abs(input.gimbalYawDeltaRad) > 1e-6 || Math.abs(input.gimbalPitchDeltaRad) > 1e-6) {
             this.spectatorTpvYawRad = wrapAngleRad(this.spectatorTpvYawRad - input.gimbalYawDeltaRad);
             this.spectatorTpvPitchRad = clamp(
@@ -711,7 +833,7 @@ export class CameraStateMachine {
     } else {
       // Mode 5: FreeFly (WASD horizontal + Shift Up / Ctrl Down + Space boost + mouse look + wheel speed)
       this.freeYawRad = wrapAngleRad(this.freeYawRad - input.gimbalYawDeltaRad);
-      this.freePitchRad = clamp(this.freePitchRad + input.gimbalPitchDeltaRad, -1.52, 1.52);
+      this.freePitchRad = clamp(this.freePitchRad + input.gimbalPitchDeltaRad, -1.5533, 1.5533);
 
       const fwd = directionFromYawPitch(this.freeYawRad, this.freePitchRad);
       const flatFwd = normalizeVec3(vec3(Math.cos(this.freeYawRad), Math.sin(this.freeYawRad), 0));

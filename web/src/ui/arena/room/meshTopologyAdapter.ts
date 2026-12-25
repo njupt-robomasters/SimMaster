@@ -98,7 +98,7 @@ export interface RoomTopologyBuildInput {
 
 export interface NodeLayoutPoint { x: number; y: number; }
 
-const SEAT_ROLE_LABELS: Readonly<Record<number, string>> = { 1: '英雄', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵' };
+const SEAT_ROLE_LABELS: Readonly<Record<number, string>> = { 1: '重装', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵' };
 
 const BADGE_STYLES: Readonly<Record<PeerLinkBadgeTone, { color: string; bg: string; border: string }>> = {
   self: { color: '#34D399', bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(52, 211, 153, 0.48)' },

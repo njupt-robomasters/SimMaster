@@ -249,12 +249,15 @@ export class RefereeEngine2027 {
       updateRuneOpportunitiesState(this.state);
     } else if (target === MATCH_STAGE.Preparation) {
       this.state.stage = MATCH_STAGE.Preparation;
+      resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.preparationSeconds;
     } else if (target === MATCH_STAGE.SelfCheck) {
       this.state.stage = MATCH_STAGE.SelfCheck;
+      resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.selfCheckSeconds;
     } else if (target === MATCH_STAGE.Countdown5s) {
       this.state.stage = MATCH_STAGE.Countdown5s;
+      resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.countdownSeconds;
     } else if (target === MATCH_STAGE.NotStarted) {
       this.resetMatch();

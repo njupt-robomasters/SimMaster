@@ -7,6 +7,7 @@ import type {
 import { base64UrlToBytes, bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { IdentityService, derivePublicPlayerId } from '@/identity/IdentityService';
 import {
+  DEFAULT_OWNER_CHALLENGE_TTL_MS,
   MAX_PENDING_OWNER_CHALLENGES,
   buildCheckpointSnapshot,
   cloneCheckpoint,
@@ -14,6 +15,7 @@ import {
   rewriteMembersForAuthority,
   sanitizeNonceSegment,
   snapshotFromState,
+  type AuthoritativeRoomCheckpoint,
   type HostClaimMessage,
   type HostHandoverSnapshotMessage,
   type HostMigrationControllerCallbacks,
@@ -30,6 +32,46 @@ import {
   reassertCurrentAuthority,
   type AuthorityOps,
 } from './hostElection';
+
+const MAX_USED_OWNER_PROOF_NONCES = 128;
+const MAX_CLOCK_SKEW_FUTURE_MS = 5_000;
+const HEX_64_RE = /^[0-9a-f]{64}$/i;
+
+export function sanitizeRoomNonceSegment(roomId: string): string {
+  return roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'room';
+}
+
+export function isValidCheckpointShape(cp: unknown): cp is AuthoritativeRoomCheckpoint {
+  if (!cp || typeof cp !== 'object' || Array.isArray(cp)) return false;
+  const candidate = cp as Partial<AuthoritativeRoomCheckpoint>;
+  if (!isValidEpoch(candidate.authorityEpoch)) return false;
+  if (typeof candidate.seq !== 'number' || !Number.isSafeInteger(candidate.seq) || candidate.seq < 0) return false;
+  if (!Array.isArray(candidate.propState)) return false;
+  if (!Array.isArray(candidate.robotStates)) return false;
+  if (!Array.isArray(candidate.members)) return false;
+  if (
+    candidate.lobbyRules !== undefined &&
+    (candidate.lobbyRules === null || typeof candidate.lobbyRules !== 'object' || Array.isArray(candidate.lobbyRules))
+  ) {
+    return false;
+  }
+  if (
+    candidate.controlRemainder !== undefined &&
+    (candidate.controlRemainder === null ||
+      typeof candidate.controlRemainder !== 'object' ||
+      Array.isArray(candidate.controlRemainder))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface VerifyClaimOwnerProofOptions {
+  currentRoomId: string;
+  nowMs?: number;
+  maxAgeMs?: number;
+  usedProofNonces?: Map<string, number>;
+}
 
 export interface PendingOwnerReturnChallenge {
   peerId: string;
@@ -48,7 +90,9 @@ export interface OwnerReturnOps {
 
 /**
  * Verifies a forwarded `ownerProof` carried on an incoming `host_claim` so non-acting peers
- * independently authenticate original-host return against forged claims.
+ * independently authenticate original-host return against forged or replayed claims.
+ * Strictly binds roomId (`parts[0]`), exact predecessor epoch (`claimEpoch - 1`), peerId,
+ * challenge freshness, and single-use replay protection.
  */
 export async function verifyClaimOwnerProof(
   identityService: IdentityService,
@@ -56,31 +100,67 @@ export async function verifyClaimOwnerProof(
   claimedPeerId: string,
   claimEpoch: number,
   ownerProof: SignedIdentityResponse | undefined,
+  options: VerifyClaimOwnerProofOptions,
 ): Promise<boolean> {
-  if (!ownerProof || !originalHostPublicId) return false;
+  if (!ownerProof || !originalHostPublicId || !options.currentRoomId) return false;
+  if (!isValidEpoch(claimEpoch) || claimEpoch < 2) return false;
   if (ownerProof.proof?.publicPlayerId !== originalHostPublicId) return false;
+
   const nonce = ownerProof.nonce;
-  if (typeof nonce !== 'string' || !nonce.includes(':owner-return:')) return false;
-  if (!nonce.includes(`:${sanitizeNonceSegment(claimedPeerId)}:`)) return false;
+  if (typeof nonce !== 'string' || nonce.length === 0) return false;
 
   const parts = nonce.split(':');
-  const markerIdx = parts.indexOf('owner-return');
-  if (markerIdx < 0 || markerIdx + 1 >= parts.length) return false;
-  const nonceEpoch = Number(parts[markerIdx + 1]);
-  if (!Number.isSafeInteger(nonceEpoch) || nonceEpoch < 1 || nonceEpoch >= claimEpoch) return false;
+  // Canonical format: `${safeRoom}:owner-return:${authorityEpoch}:${peerSeg}:${issuedAtMs}:${hex64}`
+  if (parts.length !== 6) return false;
+  const expectedRoomSeg = sanitizeRoomNonceSegment(options.currentRoomId);
+  if (parts[0] !== expectedRoomSeg) return false;
+  if (parts[1] !== 'owner-return') return false;
+
+  const nonceEpoch = Number(parts[2]);
+  if (!Number.isSafeInteger(nonceEpoch) || nonceEpoch < 1 || nonceEpoch !== claimEpoch - 1) return false;
+
+  if (parts[3] !== sanitizeNonceSegment(claimedPeerId)) return false;
+
+  const issuedAtMs = Number(parts[4]);
+  const nowMs = options.nowMs ?? Date.now();
+  const maxAgeMs = Math.max(1000, options.maxAgeMs ?? DEFAULT_OWNER_CHALLENGE_TTL_MS);
+  if (!Number.isSafeInteger(issuedAtMs) || issuedAtMs <= 0) return false;
+  if (nowMs - issuedAtMs > maxAgeMs) return false;
+  if (issuedAtMs - nowMs > Math.min(MAX_CLOCK_SKEW_FUTURE_MS, maxAgeMs)) return false;
+
+  if (!HEX_64_RE.test(parts[5])) return false;
+
+  if (options.usedProofNonces?.has(nonce)) return false;
 
   try {
     const verifyRes = await identityService.verifyChallengeSignatureDetailed(ownerProof, nonce);
     if (!verifyRes.valid) return false;
     const derived = await derivePublicPlayerId(base64UrlToBytes(ownerProof.proof.publicKeyB64));
-    return derived === originalHostPublicId;
+    if (derived !== originalHostPublicId) return false;
   } catch {
     return false;
   }
+
+  if (options.usedProofNonces) {
+    if (options.usedProofNonces.size >= MAX_USED_OWNER_PROOF_NONCES) {
+      for (const [k, ts] of options.usedProofNonces.entries()) {
+        if (nowMs - ts > maxAgeMs * 2) options.usedProofNonces.delete(k);
+      }
+      while (options.usedProofNonces.size >= MAX_USED_OWNER_PROOF_NONCES) {
+        const oldestKey = options.usedProofNonces.keys().next().value;
+        if (!oldestKey) break;
+        options.usedProofNonces.delete(oldestKey);
+      }
+    }
+    options.usedProofNonces.set(nonce, nowMs);
+  }
+
+  return true;
 }
 
 /**
  * Guards inbound `host_claim` messages asserting `originalHostPublicId` against forged claims.
+ * Always requires cryptographic `ownerProof` unless `fromPeerId` was already cryptographically verified.
  * Returns `{ allowed, verifiedOwnerClaim }`.
  */
 export async function verifyInboundOwnerClaim(
@@ -90,36 +170,34 @@ export async function verifyInboundOwnerClaim(
   msg: HostClaimMessage,
   isLocalActingHost: boolean,
   emitEvent: (kind: HostMigrationEvent['kind'], message: string) => void,
+  proofOptions: VerifyClaimOwnerProofOptions,
 ): Promise<{ allowed: boolean; verifiedOwnerClaim: boolean }> {
-  if (
-    state.originalHostPublicId === null ||
-    msg.claimedByPublicId !== state.originalHostPublicId ||
-    fromPeerId === state.originalHostPeerId
-  ) {
+  if (state.originalHostPublicId === null || msg.claimedByPublicId !== state.originalHostPublicId) {
     return { allowed: true, verifiedOwnerClaim: false };
+  }
+  if (state.originalHostPeerId !== null && fromPeerId === state.originalHostPeerId) {
+    return { allowed: true, verifiedOwnerClaim: true };
   }
   if (isLocalActingHost) {
     emitEvent('owner-return-rejected', `Rejected unverified host_claim claiming original host from ${fromPeerId}.`);
     return { allowed: false, verifiedOwnerClaim: false };
   }
-  if (msg.status === 'normal' || state.status !== 'electing' || msg.ownerProof !== undefined) {
-    const valid = await verifyClaimOwnerProof(
-      identityService,
-      state.originalHostPublicId,
-      fromPeerId,
-      msg.authorityEpoch,
-      msg.ownerProof,
+  const valid = await verifyClaimOwnerProof(
+    identityService,
+    state.originalHostPublicId,
+    fromPeerId,
+    msg.authorityEpoch,
+    msg.ownerProof,
+    proofOptions,
+  );
+  if (!valid) {
+    emitEvent(
+      'owner-return-rejected',
+      `Rejected forged original-host host_claim from ${fromPeerId}: invalid cryptographic proof.`,
     );
-    if (!valid) {
-      emitEvent(
-        'owner-return-rejected',
-        `Rejected forged original-host host_claim from ${fromPeerId}: invalid cryptographic proof.`,
-      );
-      return { allowed: false, verifiedOwnerClaim: false };
-    }
-    return { allowed: true, verifiedOwnerClaim: true };
+    return { allowed: false, verifiedOwnerClaim: false };
   }
-  return { allowed: true, verifiedOwnerClaim: false };
+  return { allowed: true, verifiedOwnerClaim: true };
 }
 
 export async function applyInboundHostClaim(
@@ -128,9 +206,11 @@ export async function applyInboundHostClaim(
   fromPeerId: string,
   msg: HostClaimMessage,
   ops: AuthorityOps,
+  verifier?: OwnerReturnVerifier,
 ): Promise<void> {
   if (!fromPeerId || !isValidEpoch(msg.authorityEpoch) || (msg.claimedByPeerId && msg.claimedByPeerId !== fromPeerId)) return;
   if (msg.authorityEpoch < state.authorityEpoch) return;
+  if (msg.checkpoint !== undefined && !isValidCheckpointShape(msg.checkpoint)) return;
 
   const isLocalActing = () => state.active && state.actingHostPeerId === state.selfPeerId;
   const remoteUnreachable = Array.isArray(msg.unreachablePeerIds)
@@ -144,8 +224,33 @@ export async function applyInboundHostClaim(
     msg,
     isLocalActing(),
     ops.emitEvent,
+    {
+      currentRoomId: state.roomId,
+      nowMs: ops.nowFn(),
+      maxAgeMs: verifier?.getChallengeTtlMs() ?? DEFAULT_OWNER_CHALLENGE_TTL_MS,
+      usedProofNonces: verifier?.getUsedProofNonces(),
+    },
   );
   if (!ownerCheck.allowed || !state.active || msg.authorityEpoch < state.authorityEpoch) return;
+
+  const now = ops.nowFn();
+  const localActingNow = isLocalActing();
+
+  if (msg.authorityEpoch > state.authorityEpoch && fromPeerId !== state.actingHostPeerId) {
+    // Healthy local acting host can NEVER be dethroned by an unauthenticated higher-epoch host_claim.
+    if (localActingNow && !ownerCheck.verifiedOwnerClaim) {
+      return;
+    }
+    // Non-acting peers must reject unauthenticated higher-epoch claims while the current acting host
+    // heartbeat is still fresh and no election is underway (unless this is a cryptographically verified owner return).
+    const isCurrentHostHealthy =
+      state.actingHostPeerId !== null &&
+      state.status !== 'electing' &&
+      now - state.lastHostHeartbeatMs < ops.hostTimeoutMs;
+    if (!localActingNow && isCurrentHostHealthy && !ownerCheck.verifiedOwnerClaim) {
+      return;
+    }
+  }
 
   if (msg.authorityEpoch === state.authorityEpoch && state.actingHostPeerId !== null && state.actingHostPeerId !== fromPeerId) {
     const cmp = compareAuthorityPreference(
@@ -160,12 +265,11 @@ export async function applyInboundHostClaim(
       currentAuthorityCandidate(state),
     );
     if (cmp >= 0) {
-      if (isLocalActing()) reassertCurrentAuthority(state, fromPeerId, ops);
+      if (localActingNow) reassertCurrentAuthority(state, fromPeerId, ops);
       return;
     }
   }
 
-  const now = ops.nowFn();
   const epochAdvanced = msg.authorityEpoch > state.authorityEpoch;
   Object.assign(state, {
     authorityEpoch: msg.authorityEpoch, actingHostPeerId: fromPeerId, actingHostPublicId: msg.claimedByPublicId,
@@ -174,8 +278,9 @@ export async function applyInboundHostClaim(
   });
   if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
   if (
-    state.originalHostPublicId && msg.claimedByPublicId === state.originalHostPublicId &&
-    (ownerCheck.verifiedOwnerClaim || state.originalHostPeerId === null || state.originalHostPeerId === fromPeerId)
+    state.originalHostPublicId &&
+    msg.claimedByPublicId === state.originalHostPublicId &&
+    ownerCheck.verifiedOwnerClaim
   ) {
     state.originalHostPeerId = fromPeerId;
   }
@@ -183,6 +288,14 @@ export async function applyInboundHostClaim(
   state.departedPeerIds.clear();
 
   if (msg.checkpoint) {
+    if (
+      typeof msg.checkpoint.roomId === 'string' &&
+      msg.checkpoint.roomId.trim().length > 0 &&
+      (!state.roomId || state.roomId === `room_${state.roomCode}`) &&
+      (!state.roomCode || msg.checkpoint.roomCode === state.roomCode)
+    ) {
+      state.roomId = msg.checkpoint.roomId.trim();
+    }
     state.checkpointSeq = epochAdvanced ? msg.checkpoint.seq : Math.max(state.checkpointSeq, msg.checkpoint.seq);
     state.latestCheckpoint = cloneCheckpoint(msg.checkpoint);
     ops.callbacks.applyCheckpointState(cloneCheckpoint(msg.checkpoint));
@@ -201,6 +314,7 @@ export async function applyInboundHostClaim(
  */
 export class OwnerReturnVerifier {
   private readonly pendingChallenges = new Map<string, PendingOwnerReturnChallenge>();
+  private readonly usedProofNonces = new Map<string, number>();
 
   constructor(
     private readonly identityService: IdentityService,
@@ -208,8 +322,17 @@ export class OwnerReturnVerifier {
     private readonly nowFn: () => number,
   ) {}
 
+  getChallengeTtlMs(): number {
+    return this.challengeTtlMs;
+  }
+
+  getUsedProofNonces(): Map<string, number> {
+    return this.usedProofNonces;
+  }
+
   clear(): void {
     this.pendingChallenges.clear();
+    this.usedProofNonces.clear();
   }
 
   deletePeer(peerId: string): void {
@@ -269,10 +392,10 @@ export class OwnerReturnVerifier {
       if (oldestKey) this.pendingChallenges.delete(oldestKey);
     }
 
-    const safeRoom = state.roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'room';
+    const safeRoom = sanitizeRoomNonceSegment(state.roomId);
     const challenge: IdentityChallenge = {
       roomId: safeRoom,
-      nonce: `${safeRoom}:owner-return:${state.authorityEpoch}:${sanitizeNonceSegment(fromPeerId)}:${bytesToHex(getRandomBytes(32))}`,
+      nonce: `${safeRoom}:owner-return:${state.authorityEpoch}:${sanitizeNonceSegment(fromPeerId)}:${now}:${bytesToHex(getRandomBytes(32))}`,
       issuedAtMs: now,
     };
 
@@ -302,12 +425,26 @@ export class OwnerReturnVerifier {
     if (isActing || !isOrig || !msg.challenge || typeof msg.challenge.nonce !== 'string') return;
     if (fromPeerId !== state.actingHostPeerId && fromPeerId !== state.ownerReturnRequestedToPeerId) return;
 
-    const expectedPeerSeg = `:${sanitizeNonceSegment(state.selfPeerId)}:`;
-    if (!msg.challenge.nonce.includes(':owner-return:') || !msg.challenge.nonce.includes(expectedPeerSeg)) return;
+    const parts = msg.challenge.nonce.split(':');
+    if (parts.length !== 6 || parts[1] !== 'owner-return' || parts[3] !== sanitizeNonceSegment(state.selfPeerId)) return;
+    if (!HEX_64_RE.test(parts[5])) return;
+    const expectedRoomSeg = sanitizeRoomNonceSegment(state.roomId);
+    const isSyntheticRoomId = Boolean(state.roomCode) && state.roomId === `room_${state.roomCode}`;
+    const roomMatches =
+      parts[0] === expectedRoomSeg || (isSyntheticRoomId && parts[0].startsWith(`${expectedRoomSeg}_`));
+    if (!roomMatches) return;
+
     const identity = ops.callbacks.getLocalIdentity();
     if (!identity) return;
 
     const response = await this.identityService.signChallenge(identity, msg.challenge);
+    if (
+      !state.active ||
+      state.actingHostPeerId === state.selfPeerId ||
+      state.originalHostPublicId !== state.selfPublicId
+    ) {
+      return;
+    }
     ops.sendControl(3, { type: 'owner_return_proof', response, authorityEpoch: msg.authorityEpoch }, fromPeerId);
   }
 
@@ -322,6 +459,7 @@ export class OwnerReturnVerifier {
     const pending = this.pendingChallenges.get(fromPeerId);
     this.pendingChallenges.delete(fromPeerId);
     const reject = (reason: string) => {
+      if (!state.active || state.actingHostPeerId !== state.selfPeerId) return;
       ops.emitEvent('owner-return-rejected', `Rejected owner return proof from ${fromPeerId}: ${reason}`);
       ops.sendControl(3, { type: 'owner_return_rejected', reason, authorityEpoch: state.authorityEpoch }, fromPeerId);
     };
@@ -334,12 +472,21 @@ export class OwnerReturnVerifier {
     if (!state.originalHostPublicId) return reject('MISSING_ORIGINAL_HOST_ID');
     if (msg.response?.proof?.publicPlayerId !== state.originalHostPublicId) return reject('OWNER_PUBLIC_ID_MISMATCH');
 
+    const expectedEpoch = msg.authorityEpoch;
+    const expectedOriginalHostPublicId = state.originalHostPublicId;
+    const isStillAuthoritative = (): boolean =>
+      state.active &&
+      state.actingHostPeerId === state.selfPeerId &&
+      state.authorityEpoch === expectedEpoch &&
+      state.originalHostPublicId === expectedOriginalHostPublicId;
+
     let verifyRes: { valid: boolean; reason?: string };
     try {
       verifyRes = await this.identityService.verifyChallengeSignatureDetailed(msg.response, pending.challenge.nonce);
     } catch {
       return reject('VERIFICATION_ERROR');
     }
+    if (!isStillAuthoritative()) return;
     if (!verifyRes.valid) return reject(verifyRes.reason ?? 'INVALID_SIGNATURE');
 
     let derivedPublicId = '';
@@ -348,9 +495,12 @@ export class OwnerReturnVerifier {
     } catch {
       return reject('INVALID_PUBLIC_KEY');
     }
-    if (derivedPublicId !== state.originalHostPublicId) return reject('DERIVED_PUBLIC_ID_MISMATCH');
+    if (!isStillAuthoritative()) return;
+    if (this.nowFn() > pending.expiresAtMs) return reject('CHALLENGE_EXPIRED');
+    if (derivedPublicId !== expectedOriginalHostPublicId) return reject('DERIVED_PUBLIC_ID_MISMATCH');
 
     const now = this.nowFn();
+    this.usedProofNonces.set(pending.challenge.nonce, now);
     state.status = 'returning-to-owner';
     state.mutationFrozen = true;
     state.lastTransitionAtMs = now;
@@ -409,13 +559,20 @@ export class OwnerReturnVerifier {
     ops: OwnerReturnOps,
   ): void {
     const identity = ops.callbacks.getLocalIdentity();
-    if (!identity || !isValidEpoch(msg.authorityEpoch) || !msg.checkpoint) return;
+    if (!identity || !isValidEpoch(msg.authorityEpoch) || !isValidCheckpointShape(msg.checkpoint)) return;
     if (state.actingHostPeerId !== null && fromPeerId !== state.actingHostPeerId) return;
     if (msg.targetOwnerPublicId !== identity.publicPlayerId) return;
     if (msg.authorityEpoch <= state.authorityEpoch && state.authorityEpoch > 0) return;
 
     const now = this.nowFn();
     const restored = cloneCheckpoint(msg.checkpoint);
+    if (
+      typeof restored.roomId === 'string' &&
+      restored.roomId.trim().length > 0 &&
+      (!state.roomId || state.roomId === `room_${state.roomCode}`)
+    ) {
+      state.roomId = restored.roomId.trim();
+    }
     restored.authorityEpoch = msg.authorityEpoch;
     restored.originalHostPublicId = identity.publicPlayerId;
     restored.members = rewriteMembersForAuthority({

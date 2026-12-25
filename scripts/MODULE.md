@@ -4,10 +4,10 @@
 
 ## 关键入口文件
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
-- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `nir905` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/asset-manifest.json`）。
+- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `nir905` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `backend/.artifacts/<rid>/` 与 `backend/.artifacts/publish/<rid>/`。
-- `publish-preview.mjs` & `preview-server.mjs`：将 `web/dist/` 原子发布至 `tmp/preview/web/` 并提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `18080`，`/__health` 探针）。
-- `package-desktop.mjs`：统一发布打包器，生成 `release/SimMaster-<ver>-web.zip`、`release/<rid>/`、`release/SimMaster-<ver>-<rid>.{zip,tar.gz}` 与 `release/SHA256SUMS.txt`，内置构建脚本零泄漏强校验。
+- `publish-preview.mjs` & `preview-server.mjs`：将 `web/dist/` 原子发布至 `tmp/preview/web/` 并提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，`/__health` 探针）。
+- `package-desktop.mjs`：统一发布打包器，生成 `release/web/`、`release/<rid>/`、`release/dist/<rid>/`、`release/dist/SimMaster-<ver>-*.zip` 与 `release/dist/SHA256SUMS.txt`，内置真 ZIP 校验与构建脚本零泄漏强校验。
 - `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：随机端口 `0` 端到端 Chrome CDP + 实时 `.NET 8 Engine` 验收与视觉对比拼图脚本。
 
 ## 契约与不变量

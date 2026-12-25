@@ -7,11 +7,9 @@ import type {
 } from '@/contracts';
 import type { PendingDeliveryState, SupplyModalMode } from '../hudTypes';
 import {
-  computeSupplyStepper,
-  REMOTE_AMMO_AMOUNT,
-  REMOTE_AMMO_COST,
-} from '../hudUtils';
-import { deriveSupplyModalsState } from './supplyModalState';
+  computeSupplyAmountStepper,
+  deriveSupplyModalsState,
+} from './supplyModalState';
 import { RespawnCardModal, TacticalChamferModal } from './RespawnCardModal';
 
 export interface SupplyExchangeModalsProps {
@@ -27,10 +25,14 @@ export interface SupplyExchangeModalsProps {
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
 }
 
-const STEPPER_NEG = [-100, -50, -20, -10] as const;
-const STEPPER_POS = [10, 20, 50, 100] as const;
+const STEPPER_17MM_NEG = [-100, -50, -20, -10] as const;
+const STEPPER_17MM_POS = [10, 20, 50, 100] as const;
+const STEPPER_42MM_NEG = [-10, -5, -2, -1] as const;
+const STEPPER_42MM_POS = [1, 2, 5, 10] as const;
 
-/** O-key supply ammo modal, H-key remote exchange modal, and death/respawn card with official keybindings. */
+type RemoteOrderKind = 'hp' | 'ammo17' | 'ammo42';
+
+/** O/I-key supply ammo modal, H-key 3-card remote exchange modal, and death/respawn card with official keybindings. */
 export function SupplyExchangeModals({
   snapshot,
   robot,
@@ -43,14 +45,16 @@ export function SupplyExchangeModals({
   outOfCombatSeconds = 0,
   onPlayerAction,
 }: SupplyExchangeModalsProps) {
-  const [supplyAmount, setSupplyAmount] = useState(50);
+  const isHeavySeat = Boolean(robot && robot.robotId % 100 === 1);
+  const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
   const [supplyStep2, setSupplyStep2] = useState(false);
-  const [remotePending, setRemotePending] = useState<'hp' | 'ammo' | null>(null);
+  const [remotePending, setRemotePending] = useState<RemoteOrderKind | null>(null);
 
   useEffect(() => {
+    setSupplyAmount(isHeavySeat ? 5 : 50);
     setSupplyStep2(false);
     setRemotePending(null);
-  }, [activeModal]);
+  }, [activeModal, isHeavySeat]);
 
   const derived = deriveSupplyModalsState({
     snapshot,
@@ -64,8 +68,15 @@ export function SupplyExchangeModals({
     outOfCombatSeconds,
   });
 
+  const stepperNeg = derived.isHero ? STEPPER_42MM_NEG : STEPPER_17MM_NEG;
+  const stepperPos = derived.isHero ? STEPPER_42MM_POS : STEPPER_17MM_POS;
+  const supplyPanelTitle = derived.isHero ? '42mm弹丸补给面板' : '17mm弹丸补给面板';
+  const supplyCloseHint = derived.isHero ? 'I键关闭面板' : 'O键关闭面板';
+
   const adjustStepper = (deltaOrAction: number | 'max' | 'clear') => {
-    setSupplyAmount((cur) => computeSupplyStepper(cur, deltaOrAction, derived.maxPurchasable));
+    setSupplyAmount((cur) =>
+      computeSupplyAmountStepper(cur, deltaOrAction, derived.maxPurchasable, derived.supplyStep),
+    );
     setSupplyStep2(false);
   };
 
@@ -79,21 +90,24 @@ export function SupplyExchangeModals({
     onModalChange?.('none');
   };
 
-  const confirmRemoteOrder = (order: 'hp' | 'ammo') => {
+  const confirmRemoteOrder = (order: RemoteOrderKind) => {
     if (order === 'hp') {
       if (derived.remoteHpError) return;
       onPlayerAction?.('buy-hp', derived.remoteHpRestoreAmount);
+    } else if (order === 'ammo17') {
+      if (derived.remoteAmmo17Error) return;
+      onPlayerAction?.('remote-ammo', derived.remoteAmmo17Amount);
     } else {
-      if (derived.remoteAmmoError) return;
-      onPlayerAction?.('remote-ammo', REMOTE_AMMO_AMOUNT);
+      if (derived.remoteAmmo42Error) return;
+      onPlayerAction?.('remote-ammo', derived.remoteAmmo42Amount);
     }
     setRemotePending(null);
     onModalChange?.('none');
   };
 
   // Official keyboard shortcuts:
-  // - O-key Supply: Enter -> Step 2, Y/Enter -> Confirm, N -> Back, Esc -> Close
-  // - H-key Remote: Ctrl+1 -> HP, Ctrl+2 -> 17mm/42mm Ammo, Y/Enter -> Confirm, N -> Back, Esc -> Close
+  // - O/I-key Supply: Enter -> Step 2, Y/Enter -> Confirm, N -> Back, O/I/Esc -> Close
+  // - H-key Remote: Ctrl+1 -> HP, Ctrl+2 -> 17mm (100), Ctrl+3 -> 42mm (10), Y/Enter -> Confirm, N -> Back, H/Esc -> Close
   // - RespawnCard: Y -> Free Respawn, F1 -> Buy Respawn, N/Esc -> Dismiss (when manual modal)
   // Keep a stable listener across 25Hz matchSnapshot ticks so sibling listeners cannot
   // flush React effects and tear down this listener mid-dispatch (React 18 SyncLane race).
@@ -109,6 +123,17 @@ export function SupplyExchangeModals({
     }
 
     if (activeModal === 'ammo') {
+      if (
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        (e.code === 'KeyO' || (derived.isHero && e.code === 'KeyI'))
+      ) {
+        e.preventDefault();
+        onModalChange?.('none');
+        return;
+      }
       if (supplyStep2) {
         if (e.code === 'KeyY' || e.code === 'Enter') {
           e.preventDefault();
@@ -125,6 +150,11 @@ export function SupplyExchangeModals({
     }
 
     if (activeModal === 'hp') {
+      if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyH') {
+        e.preventDefault();
+        onModalChange?.('none');
+        return;
+      }
       if (remotePending) {
         if (e.code === 'KeyY' || e.code === 'Enter') {
           e.preventDefault();
@@ -138,7 +168,10 @@ export function SupplyExchangeModals({
         if (!derived.remoteHpError) setRemotePending('hp');
       } else if (e.ctrlKey && (e.code === 'Digit2' || e.code === 'Numpad2')) {
         e.preventDefault();
-        if (!derived.remoteAmmoError) setRemotePending('ammo');
+        if (!derived.remoteAmmo17Error) setRemotePending('ammo17');
+      } else if (e.ctrlKey && (e.code === 'Digit3' || e.code === 'Numpad3')) {
+        e.preventDefault();
+        if (!derived.remoteAmmo42Error) setRemotePending('ammo42');
       }
       return;
     }
@@ -173,27 +206,27 @@ export function SupplyExchangeModals({
 
   return (
     <>
-      {/* O-Key: Supply Ammo Modal */}
+      {/* O/I-Key: Official 17mm / 42mm Supply Ammo Modal */}
       {activeModal === 'ammo' && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]">
           <TacticalChamferModal
             width={516}
-            accentColor="#3CC8E8"
+            accentColor={derived.isHero ? '#F4A261' : '#3CC8E8'}
             borderColor="rgba(138, 168, 196, 0.44)"
-            ariaLabel={`${derived.caliberLabel} 补给兑换`}
+            ariaLabel={supplyPanelTitle}
             dataAttr="supply-ammo"
           >
             <div className="flex flex-col gap-[12px]">
               <div className="flex items-center justify-between">
                 <h2 className="text-[17px] font-bold text-[#F4F8FC]">
-                  {derived.caliberLabel} 补给兑换
+                  {supplyPanelTitle}
                 </h2>
                 <button
                   type="button"
                   onClick={() => onModalChange?.('none')}
-                  className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white"
+                  className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
                 >
-                  O键关闭面板
+                  {supplyCloseHint}
                 </button>
               </div>
 
@@ -202,7 +235,7 @@ export function SupplyExchangeModals({
               <div className="flex flex-col items-center gap-[5px]">
                 <div className="flex items-center gap-[10px]">
                   <span className="h-px w-[42px] bg-[#465D78]" />
-                  <span className="text-[12.2px] text-[#A2B8CE]">允许发弹量 · 已有 / 可兑换</span>
+                  <span className="text-[12.2px] text-[#A2B8CE]">已有/可兑换允许发弹量</span>
                   <span className="h-px w-[42px] bg-[#465D78]" />
                 </div>
                 <div className="font-mono text-[26px] font-black leading-tight text-white">
@@ -210,20 +243,21 @@ export function SupplyExchangeModals({
                 </div>
                 <div
                   className="text-[12.5px] font-semibold"
-                  style={{ color: derived.localSupplyError ? '#FFDA65' : '#7CE6FC' }}
+                  style={{ color: derived.localSupplyError ? '#FF6B6B' : '#7CE6FC' }}
                 >
                   {derived.localSupplyError ?? '确认后立即发放允许发弹量'}
                 </div>
               </div>
 
-              {/* 9-column stepper row */}
+              {/* 9-column stepper row (17mm ±10/20/50/100 or 42mm ±1/2/5/10) */}
               <div className="grid grid-cols-[auto_auto_auto_auto_1fr_auto_auto_auto_auto] items-center gap-[3px]">
-                {STEPPER_NEG.map((delta) => (
+                {stepperNeg.map((delta) => (
                   <button
                     key={delta}
                     type="button"
+                    disabled={Boolean(derived.localSupplyError)}
                     onClick={() => adjustStepper(delta)}
-                    className="h-[36px] rounded-[3px] border border-[#3B5068] bg-[#1B2636] px-2 font-mono text-[12px] font-bold text-[#DCE6F2] transition hover:border-sky-400/70 hover:text-white"
+                    className="h-[36px] rounded-[3px] border border-[#3B5068] bg-[#1B2636] px-2 font-mono text-[12px] font-bold text-[#DCE6F2] transition hover:border-sky-400/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {delta}
                   </button>
@@ -233,12 +267,13 @@ export function SupplyExchangeModals({
                     {derived.clampedSupplyAmount} 发
                   </span>
                 </div>
-                {STEPPER_POS.map((delta) => (
+                {stepperPos.map((delta) => (
                   <button
                     key={delta}
                     type="button"
+                    disabled={Boolean(derived.localSupplyError)}
                     onClick={() => adjustStepper(delta)}
-                    className="h-[36px] rounded-[3px] border border-[#3B5068] bg-[#1B2636] px-2 font-mono text-[12px] font-bold text-[#DCE6F2] transition hover:border-sky-400/70 hover:text-white"
+                    className="h-[36px] rounded-[3px] border border-[#3B5068] bg-[#1B2636] px-2 font-mono text-[12px] font-bold text-[#DCE6F2] transition hover:border-sky-400/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     +{delta}
                   </button>
@@ -249,10 +284,10 @@ export function SupplyExchangeModals({
                 <div className="flex items-center justify-between gap-3 pt-1">
                   <div className="flex flex-col">
                     <span className="text-[15px] font-bold leading-tight text-[#F6C84C]">
-                      消耗 {derived.clampedSupplyAmount} 金币
+                      消耗 {derived.localSupplyCost} 金币
                     </span>
                     <span className="mt-0.5 font-mono text-[10.8px] text-[#7E96B2]">
-                      金币 {derived.teamGold} · 剩余配额 {derived.quota.remaining}/{derived.quota.total}
+                      金币 {derived.teamGold} · 单价 {derived.unitCost} 金币/发 · 剩余配额 {derived.quota.remaining}/{derived.quota.total}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -283,7 +318,7 @@ export function SupplyExchangeModals({
                   data-supply-step2
                 >
                   <div className="text-center text-[13.5px] font-bold text-[#F2F7FC]">
-                    此次兑换将消耗 {derived.clampedSupplyAmount} 金币，请确认是否兑换 {derived.clampedSupplyAmount} 发 {derived.caliberCompact} 弹丸？
+                    此次兑换将消耗 {derived.localSupplyCost} 金币，请确认是否兑换 {derived.clampedSupplyAmount} 发 {derived.caliberCompact} 弹丸？
                   </div>
                   <div className="flex items-center gap-3.5">
                     <button
@@ -308,11 +343,11 @@ export function SupplyExchangeModals({
         </div>
       )}
 
-      {/* H-Key: 2-Card Remote Exchange Modal */}
+      {/* H-Key: Official 3-Card Remote Exchange Modal (CTRL+1 HP, CTRL+2 17mm, CTRL+3 42mm) */}
       {activeModal === 'hp' && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]">
           <TacticalChamferModal
-            width={472}
+            width={560}
             accentColor="#38C8E8"
             borderColor="rgba(138, 168, 196, 0.48)"
             ariaLabel="远程兑换"
@@ -325,7 +360,7 @@ export function SupplyExchangeModals({
                   <button
                     type="button"
                     onClick={() => onModalChange?.('none')}
-                    className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white"
+                    className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
                   >
                     H键关闭面板
                   </button>
@@ -341,44 +376,102 @@ export function SupplyExchangeModals({
               <div className="h-px bg-[#324860]" />
 
               {!remotePending ? (
-                <div className="grid grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-3 gap-3">
+                  {/* CTRL + 1: 60% HP */}
                   <button
                     type="button"
+                    data-remote-card="hp"
                     disabled={Boolean(derived.remoteHpError)}
+                    title={derived.remoteHpError ?? undefined}
                     onClick={() => setRemotePending('hp')}
-                    className="flex flex-col items-center gap-[7px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3.5 py-3.5 transition hover:border-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="flex flex-col items-center gap-[7px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-3.5 transition hover:border-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-38"
                   >
-                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border border-[#36D97C]/65 bg-[#36D97C]/16 text-[24px] font-black text-[#66F09A]">
-                      +
+                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border border-[#DCE6F2]/50 bg-[#EBF5FF]/12">
+                      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          d="M12 2.5 C12 2.5 5.5 9.8 5.5 14.5 A6.5 6.5 0 0 0 18.5 14.5 C18.5 9.8 12 2.5 12 2.5 Z"
+                          fill="#F2F7FC"
+                        />
+                        <path
+                          d="M12 10.6 V17.4 M8.6 14 H15.4"
+                          stroke="#14202E"
+                          strokeWidth="2.3"
+                          strokeLinecap="round"
+                        />
+                      </svg>
                     </span>
-                    <span className="text-[14.5px] font-bold text-[#F0F6FC]">
+                    <span className="text-[14px] font-bold text-[#F0F6FC]">
                       60%血量 (+{derived.remoteHpRestoreAmount})
                     </span>
-                    <span className="font-mono text-[12.5px] font-semibold text-[#F6C84C]">
+                    <span className="font-mono text-[12px] font-semibold text-[#F6C84C]">
                       {derived.remoteHpCost} 金币
                     </span>
-                    <span className="rounded-[3px] border border-[#52789A] bg-[#121A26]/70 px-2.5 py-0.5 font-mono text-[11.2px] font-bold text-[#6AF09E]">
+                    <span
+                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
+                        derived.remoteHpError
+                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
+                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
+                      }`}
+                    >
                       CTRL + 1
                     </span>
                   </button>
 
+                  {/* CTRL + 2: 100 rounds 17mm */}
                   <button
                     type="button"
-                    disabled={Boolean(derived.remoteAmmoError)}
-                    onClick={() => setRemotePending('ammo')}
-                    className="flex flex-col items-center gap-[7px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3.5 py-3.5 transition hover:border-sky-400/70 disabled:cursor-not-allowed disabled:opacity-45"
+                    data-remote-card="ammo17"
+                    disabled={Boolean(derived.remoteAmmo17Error)}
+                    title={derived.remoteAmmo17Error ?? undefined}
+                    onClick={() => setRemotePending('ammo17')}
+                    className="flex flex-col items-center gap-[7px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-3.5 transition hover:border-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-38"
                   >
-                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border border-[#38C8E8]/65 bg-[#38C8E8]/16 font-mono text-[16px] font-black text-[#7CE6FC]">
-                      {derived.isHero ? '42' : '17'}
+                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-2 border-[#45D795]/75 bg-[#45D795]/16 font-mono text-[16px] font-black text-[#6BF0AA]">
+                      17
                     </span>
-                    <span className="text-[14.5px] font-bold text-[#F0F6FC]">
-                      {derived.caliberCompact}弹丸
+                    <span className="text-[14px] font-bold text-[#F0F6FC]">
+                      17mm弹丸
                     </span>
-                    <span className="font-mono text-[12.5px] font-semibold text-[#F6C84C]">
-                      {REMOTE_AMMO_AMOUNT} 发 · {REMOTE_AMMO_COST} 金币
+                    <span className="font-mono text-[12px] font-semibold text-[#F6C84C]">
+                      {derived.remoteAmmo17Amount} 发 · {derived.remoteAmmo17Cost} 金币
                     </span>
-                    <span className="rounded-[3px] border border-[#52789A] bg-[#121A26]/70 px-2.5 py-0.5 font-mono text-[11.2px] font-bold text-[#6AF09E]">
+                    <span
+                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
+                        derived.remoteAmmo17Error
+                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
+                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
+                      }`}
+                    >
                       CTRL + 2
+                    </span>
+                  </button>
+
+                  {/* CTRL + 3: 10 rounds 42mm */}
+                  <button
+                    type="button"
+                    data-remote-card="ammo42"
+                    disabled={Boolean(derived.remoteAmmo42Error)}
+                    title={derived.remoteAmmo42Error ?? undefined}
+                    onClick={() => setRemotePending('ammo42')}
+                    className="flex flex-col items-center gap-[7px] rounded-[4px] border border-[#4C6D8A] bg-[#182230]/85 px-3 py-3.5 transition hover:border-amber-400/70 disabled:cursor-not-allowed disabled:opacity-38"
+                  >
+                    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-2 border-[#F4A261]/80 bg-[#F4A261]/18 font-mono text-[16px] font-black text-[#FFC07A]">
+                      42
+                    </span>
+                    <span className="text-[14px] font-bold text-[#F0F6FC]">
+                      42mm弹丸
+                    </span>
+                    <span className="font-mono text-[12px] font-semibold text-[#F6C84C]">
+                      {derived.remoteAmmo42Amount} 发 · {derived.remoteAmmo42Cost} 金币
+                    </span>
+                    <span
+                      className={`rounded-[3px] border px-2.5 py-0.5 font-mono text-[11.2px] font-bold ${
+                        derived.remoteAmmo42Error
+                          ? 'border-[#3E4B5B] bg-[#121820]/60 text-[#7A8899]'
+                          : 'border-[#52789A] bg-[#121A26]/70 text-[#6AF09E]'
+                      }`}
+                    >
+                      CTRL + 3
                     </span>
                   </button>
                 </div>
@@ -390,7 +483,9 @@ export function SupplyExchangeModals({
                   <div className="text-center text-[14px] font-bold text-[#F4F8FC]">
                     {remotePending === 'hp'
                       ? `是否消耗 ${derived.remoteHpCost} 金币，远程兑换 60% 血量回复？`
-                      : `是否消耗 ${REMOTE_AMMO_COST} 金币，远程兑换 ${REMOTE_AMMO_AMOUNT} 发 ${derived.caliberCompact} 弹丸？`}
+                      : remotePending === 'ammo17'
+                        ? `是否消耗 ${derived.remoteAmmo17Cost} 金币，远程兑换 ${derived.remoteAmmo17Amount} 发 17mm 弹丸？`
+                        : `是否消耗 ${derived.remoteAmmo42Cost} 金币，远程兑换 ${derived.remoteAmmo42Amount} 发 42mm 弹丸？`}
                   </div>
                   <div className="flex items-center gap-4">
                     <button

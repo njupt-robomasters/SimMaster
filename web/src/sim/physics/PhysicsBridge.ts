@@ -9,6 +9,7 @@ import type {
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
 import { DEFAULT_ROBOT_PARAMETERS } from '../types';
 import { yawFromQuat } from '../math3d';
+import { ChassisEnergy2027 } from '../referee/ChassisEnergy2027';
 import {
   getDefaultSpawnPose,
   KinematicFallbackWorld,
@@ -69,6 +70,18 @@ export interface PhysicsStepOutput {
   physicsError: PhysicsErrorInfo | null;
 }
 
+export interface LocalChassisEnergySnapshot {
+  powerW: number;
+  bufferJ: number;
+  capacitorJ: number;
+  capacityJ: number;
+  capacitorRatio: number;
+  cutSeconds: number;
+  capacitorEnabled: boolean;
+  limitEnabled: boolean;
+  limitW: number;
+}
+
 /**
  * Authoritative MuJoCo WASM Physics Bridge:
  * - Production mode (`enableWasmWorker: true`, `allowKinematicFallback: false`) NEVER silently
@@ -93,8 +106,14 @@ export class PhysicsBridge {
   private workerBusy = false;
   private lastWorkerStepMs = 0;
   private latestWorkerState: WorkerStateResponse | null = null;
+  private pendingWorkerOverpowerTripped = false;
   private latestProps: RenderPropState | undefined;
   private parameters: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
+  private localRobotId = 0;
+  private localPowerLimitW = 80;
+  private localExternalCutSeconds = 0;
+  private localDrivePowered = true;
+  private lastPowerLimitEnabled = true;
   private requestCounter = 0;
   private activeLoadRequestId = 0;
   private activeArenaId: ArenaId | undefined;
@@ -148,11 +167,56 @@ export class PhysicsBridge {
 
   setRobotParameters(params: Partial<RobotParameters>): void {
     this.parameters = { ...this.parameters, ...params };
+    this.lastPowerLimitEnabled = !this.parameters.chassisUnlimitedPower;
     this.fallback.setRobotParameters(params);
   }
 
-  setChassisPowerLimit(robotId: number, limitW: number, cutSeconds = 0): void {
+  setChassisPowerLimit(
+    robotId: number,
+    limitW: number,
+    cutSeconds = 0,
+    drivePowered?: boolean,
+  ): void {
     this.fallback.setChassisPowerLimit(robotId, limitW, cutSeconds);
+    if (robotId === this.localRobotId || this.localRobotId === 0) {
+      this.localPowerLimitW = Math.max(1, limitW);
+      this.localExternalCutSeconds = Math.max(0, cutSeconds);
+      if (drivePowered !== undefined) {
+        this.localDrivePowered = drivePowered;
+      }
+    }
+  }
+
+  getLocalEnergyTelemetry(robotId: number): LocalChassisEnergySnapshot | null {
+    if (this.wasmReady && this.latestWorkerState && robotId === this.localRobotId) {
+      const ws = this.latestWorkerState;
+      const limitEnabled = !this.parameters.chassisUnlimitedPower && this.lastPowerLimitEnabled;
+      return {
+        powerW: ws.chassisPowerWatts,
+        bufferJ: ws.bufferEnergyJ,
+        capacitorJ: ws.superCapEnergyJ,
+        capacityJ: ws.superCapCapacityJ,
+        capacitorRatio: ws.superCapEnergyRatio,
+        cutSeconds: Math.max(this.localExternalCutSeconds, ws.chassisCutSeconds),
+        capacitorEnabled: this.parameters.superCapEnabled,
+        limitEnabled,
+        limitW: ws.powerLimitW > 0 ? ws.powerLimitW : this.localPowerLimitW,
+      };
+    }
+    const state = this.fallback.getRobotState(robotId);
+    if (!state) return null;
+    const capacityJ = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
+    return {
+      powerW: state.chassisPowerWatts,
+      bufferJ: state.bufferEnergyJ,
+      capacitorJ: state.superCapEnergyRatio * capacityJ,
+      capacityJ,
+      capacitorRatio: state.superCapEnergyRatio,
+      cutSeconds: Math.max(this.localExternalCutSeconds, state.chassisCutSeconds),
+      capacitorEnabled: this.parameters.superCapEnabled,
+      limitEnabled: this.lastPowerLimitEnabled && !this.parameters.chassisUnlimitedPower,
+      limitW: this.localPowerLimitW,
+    };
   }
 
   uprightRobot(robotId: number): void {
@@ -206,10 +270,16 @@ export class PhysicsBridge {
     },
   ): Promise<void> {
     this.activeArenaId = arenaId;
+    this.localRobotId = localRobotId;
+    this.localPowerLimitW = localManifest.directDrive.powerLimit?.maxPowerW ?? 80;
+    this.localExternalCutSeconds = 0;
+    this.localDrivePowered = true;
+    this.lastPowerLimitEnabled = !this.parameters.chassisUnlimitedPower;
     this.wasmReady = false;
     this.wasmLoading = false;
     this.workerBusy = false;
     this.latestWorkerState = null;
+    this.pendingWorkerOverpowerTripped = false;
     this.lastError = null;
     this.pendingUpgradePromise = null;
 
@@ -262,6 +332,10 @@ export class PhysicsBridge {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const ext = input as ExtendedDirectControlInput;
     let localOverpowerTripped = false;
+    if (localRobotId > 0) this.localRobotId = localRobotId;
+    const effectivePowerLimitEnabled =
+      powerLimitEnabled && !this.parameters.chassisUnlimitedPower;
+    this.lastPowerLimitEnabled = effectivePowerLimitEnabled;
 
     if (this.wasmReady && this.worker) {
       // WASM IS AUTHORITATIVE FOR THE LOCAL ROBOT — NEVER dual-step fallback chassis!
@@ -291,24 +365,28 @@ export class PhysicsBridge {
         }
       }
 
-      // 2. Update local gimbal aim & power telemetry ONLY (never moves local chassis!)
-      const gimbalRes = this.fallback.applyLocalGimbalOnly(
+      // 2. Update local gimbal aim & stance ONLY (localDtSec=0 skips fake fallback energy!)
+      this.fallback.applyLocalGimbalOnly(
         localRobotId,
-        localDtSec,
+        0,
         input,
-        powerLimitEnabled,
+        effectivePowerLimitEnabled,
         tripEnabled,
       );
-      localOverpowerTripped = gimbalRes.localOverpowerTripped;
+      localOverpowerTripped = this.pendingWorkerOverpowerTripped;
+      this.pendingWorkerOverpowerTripped = false;
 
       // 3. Step ONLY remote/AI robots in KinematicFallbackWorld at 1.0x world clock
       this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
 
-      // 4. Dispatch next authoritative MuJoCo WASM step
+      // 4. Dispatch next authoritative MuJoCo WASM step with real ChassisEnergy2027 power policy
       if (!this.workerBusy && localDtSec > 0) {
         const localState = this.fallback.getRobotState(localRobotId);
         if (localState) {
           const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
+          const workerCutSeconds = this.latestWorkerState?.chassisCutSeconds ?? 0;
+          const drivePowered = this.localDrivePowered && this.localExternalCutSeconds <= 0;
+          const driveCutActive = !drivePowered || workerCutSeconds > 0;
           this.workerBusy = true;
           const stepMsg: WorkerStepRequest = {
             type: 'step',
@@ -323,13 +401,18 @@ export class PhysicsBridge {
             wantFold: ext.wantFold,
             gimbalWorldYawRad: localState.gimbalWorldYawRad,
             gimbalPitchRad: localState.gimbalPitchRad,
-            driveCutActive: localState.chassisCutSeconds > 0,
+            driveCutActive,
             jumpHeightM: this.parameters.jumpHeightM,
             wheelFriction: this.parameters.wheelFriction,
             maxSpeedMps: this.parameters.directControlMoveSpeedMps,
             spinRateRadS: this.parameters.directControlSpinRateRadS,
             moveAccelMps2: this.parameters.directControlMoveAccelMps2,
             spinAccelRadS2: this.parameters.directControlSpinAccelRadS2,
+            powerLimitEnabled: effectivePowerLimitEnabled,
+            powerLimitW: this.localPowerLimitW,
+            superCapEnabled: this.parameters.superCapEnabled,
+            powerTripEnabled: tripEnabled && effectivePowerLimitEnabled,
+            drivePowered,
             props: this.latestProps,
           };
           try {
@@ -375,11 +458,29 @@ export class PhysicsBridge {
   }
 
   getRobotState(robotId: number): PhysicsRobotState | null {
-    return this.fallback.getRobotState(robotId);
+    const state = this.fallback.getRobotState(robotId);
+    if (!state) return null;
+    return this.applyAuthoritativeEnergyOverlay(state);
   }
 
   getAllRobotStates(): PhysicsRobotState[] {
-    return this.fallback.getAllRobotStates();
+    return this.fallback
+      .getAllRobotStates()
+      .map((s) => this.applyAuthoritativeEnergyOverlay(s));
+  }
+
+  private applyAuthoritativeEnergyOverlay(state: PhysicsRobotState): PhysicsRobotState {
+    if (!this.wasmReady || !this.latestWorkerState || state.robotId !== this.localRobotId) {
+      return state;
+    }
+    const ws = this.latestWorkerState;
+    return {
+      ...state,
+      chassisPowerWatts: ws.chassisPowerWatts,
+      superCapEnergyRatio: ws.superCapEnergyRatio,
+      bufferEnergyJ: ws.bufferEnergyJ,
+      chassisCutSeconds: Math.max(this.localExternalCutSeconds, ws.chassisCutSeconds),
+    };
   }
 
   getRobotPositionsMap(): Map<number, Vec3Tuple> {
@@ -395,6 +496,7 @@ export class PhysicsBridge {
     this.wasmLoading = false;
     this.workerBusy = false;
     this.latestWorkerState = null;
+    this.pendingWorkerOverpowerTripped = false;
     this.pendingUpgradePromise = null;
     if (this.worker) {
       try {
@@ -456,6 +558,9 @@ export class PhysicsBridge {
           this.workerBusy = false;
           this.lastWorkerStepMs = msg.stepDurationMs;
           this.latestWorkerState = msg;
+          if (msg.overpowerTripped) {
+            this.pendingWorkerOverpowerTripped = true;
+          }
         }
       };
       worker.onerror = (ev: ErrorEvent) => {

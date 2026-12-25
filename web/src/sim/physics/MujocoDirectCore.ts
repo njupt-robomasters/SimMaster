@@ -3,6 +3,7 @@ import type { ArenaId, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD, mujocoQuatToTuple, wrapAngleRad } from '../math3d';
 import { getArenaPlayableBounds, type ArenaPlayableBounds } from '../referee/RuleSet2027';
+import { ChassisEnergy2027, type ChassisEnergySnapshot } from '../referee/ChassisEnergy2027';
 import {
   MAX_ANGULAR_SPEED_RAD_S,
   MAX_DEPENETRATION_SPEED_MPS,
@@ -74,6 +75,7 @@ export class MujocoDirectEngine {
   private bindings: RobotModelBindings = createEmptyModelBindings();
   private guard: ContactGuardState = createInitialContactGuardState();
   private controller: DirectControllerState = createInitialDirectControllerState();
+  private energy: ChassisEnergy2027 = new ChassisEnergy2027();
 
   async ensureLoaded(): Promise<MainModule> {
     if (this.mujoco) return this.mujoco;
@@ -101,6 +103,10 @@ export class MujocoDirectEngine {
 
   getCircuitBreakerTrips(): number {
     return this.guard.circuitBreakerTrips;
+  }
+
+  getEnergySnapshot(): ChassisEnergySnapshot {
+    return this.energy.snapshot;
   }
 
   /** Diagnostic accessor for headless stability verification tests. */
@@ -149,6 +155,7 @@ export class MujocoDirectEngine {
     this.model = null;
     this.activeManifest = null;
     this.bindings = createEmptyModelBindings();
+    this.energy.reset();
     this.guard.safeQposSnapshot = [];
     this.guard.hasSafeSnapshot = false;
   }
@@ -176,6 +183,7 @@ export class MujocoDirectEngine {
       this.playableBounds = getArenaPlayableBounds(this.activeArenaId);
       this.guard = createInitialContactGuardState();
       this.controller = createInitialDirectControllerState();
+      this.energy = new ChassisEnergy2027();
       this.bindings = bindRobotModelMetadata(mj, loadedModel, req.robotManifest);
 
       restorePropJoints(this.bindings.propJoints, loadedData.qpos, loadedData.qvel);
@@ -246,6 +254,7 @@ export class MujocoDirectEngine {
       req.gimbalPitchRad ?? 0,
       req.gimbalWorldYawRad,
     );
+    this.energy.reset();
     restorePropJoints(this.bindings.propJoints, this.data.qpos, this.data.qvel);
     this.mujoco.mj_forward(this.model, this.data);
     captureSafeSnapshot(this.data.qpos, this.bindings, this.guard);
@@ -270,12 +279,14 @@ export class MujocoDirectEngine {
     const jumpEdge = Boolean(req.jumpJustPressed) || (req.jump && !this.controller.prevJumpHeld);
     this.controller.prevJumpHeld = req.jump;
 
+    let trippedInStep = false;
     for (let s = 0; s < substeps; s++) {
       this.stepSingleSubstep(stepDt, req, s === 0 && jumpEdge);
+      if (this.energy.snapshot.trippedNow) trippedInStep = true;
     }
 
     const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-    return this.buildStateResponse(durationMs);
+    return this.buildStateResponse(durationMs, trippedInStep);
   }
 
   getCurrentState(): WorkerStateResponse | null {
@@ -382,6 +393,7 @@ export class MujocoDirectEngine {
         bindings: this.bindings,
         guard: this.guard,
         state: this.controller,
+        energy: this.energy,
       },
       dt,
       req,
@@ -401,10 +413,14 @@ export class MujocoDirectEngine {
     );
   }
 
-  private buildStateResponse(stepDurationMs: number): WorkerStateResponse {
+  private buildStateResponse(
+    stepDurationMs: number,
+    overpowerTripped = false,
+  ): WorkerStateResponse {
     const data = this.data!;
     const { qpos, qvel } = data;
     const b = this.bindings;
+    const energySnap = this.energy.snapshot;
 
     const joints: Record<string, number> = {};
     for (const jm of b.jointMappings) {
@@ -447,6 +463,16 @@ export class MujocoDirectEngine {
       isFolded: this.controller.foldState.folded,
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
+      chassisPowerWatts: energySnap.powerW,
+      bufferEnergyJ: energySnap.bufferJ,
+      superCapEnergyJ: energySnap.capacitorJ,
+      superCapCapacityJ: energySnap.capacityJ,
+      superCapEnergyRatio: energySnap.capacitorRatio,
+      chassisCutSeconds: energySnap.cutSeconds,
+      superCapEnabled: energySnap.capacitorEnabled,
+      powerLimitEnabled: energySnap.limitEnabled,
+      powerLimitW: energySnap.limitW,
+      overpowerTripped,
       stepDurationMs,
       simTimeSec: data.time,
       circuitBreakerTrips: this.guard.circuitBreakerTrips,

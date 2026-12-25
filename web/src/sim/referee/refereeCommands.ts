@@ -224,13 +224,27 @@ export function forceLoginRobotState(
 
 function reviveSingleRobot(state: RefereeRuntimeState, robotId: number): void {
   const robot = state.robots.get(robotId);
-  if (!robot || robot.ejected) return;
+  if (!robot) return;
+  // Official MatchStateMachine.Revive parity: referee single-robot revive & revive-all
+  // MUST revive red-card ejected robots and clear yellow cards, locks, screen block, and power cuts.
+  robot.yellowCards = 0;
+  robot.yellowWindowSeconds = 0;
+  robot.ejected = false;
   robot.hp = robot.maxHp;
   robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
-  robot.heat = 0;
-  robot.heatLockActive = false;
+  robot.screenBlockSeconds = 0;
+  robot.chassisCutSeconds = 0;
+  robot.overpowerRemainingSeconds = 0;
   robot.weaknessRemaining = 0;
+  robot.weaknessTotal = 0;
+  robot.invulnerableFromReadBarRespawn = false;
+  robot.heat = 0;
+  robot.heatAtLock = 0;
+  robot.heatLockActive = false;
+  robot.matchLockActive = false;
+  robot.fireLockRemaining = 0;
+  robot.fireLockTotal = 0;
   state.sequence++;
 }
 

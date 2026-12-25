@@ -52,7 +52,9 @@ export interface RefereeActionResult {
 }
 
 export interface RefereeEvent {
+  seq: number;
   timestampMs: number;
+  timestampSec: number;
   code: string;
   message: string;
   severity: 'info' | 'success' | 'warn' | 'error';
@@ -121,6 +123,7 @@ export interface RobotInternalState {
   rfidMask: bigint;
   ejected: boolean;
   yellowCards: number;
+  yellowWindowSeconds: number;
   screenBlockSeconds: number;
   damageDealt: number;
   kills: number;
@@ -194,6 +197,8 @@ export interface RefereeRuntimeState {
   readonly controlZones: ControlZoneInternal[];
   readonly territories: TerritoryInternal[];
   readonly pendingEvents: RefereeEvent[];
+  readonly recentEvents: RefereeEvent[];
+  eventSequence: number;
   readonly customUiGraphics: SightGraphicPrimitive[];
   readonly baseShields: [boolean, boolean];
   readonly rebuildCounts: [number, number];
@@ -389,13 +394,23 @@ export function emitRefereeEvent(
   severity: 'info' | 'success' | 'warn' | 'error' = 'info',
   targetTeam: 0 | 1 | 2 = 0,
 ): void {
-  state.pendingEvents.push({
+  const evt: RefereeEvent = {
+    seq: ++state.eventSequence,
     timestampMs: Date.now(),
+    timestampSec: state.stage === MATCH_STAGE.InProgress ? state.matchRemaining : state.phaseRemaining,
     code,
     message,
     severity,
     targetTeam,
-  });
+  };
+  state.pendingEvents.push(evt);
+  if (state.pendingEvents.length > 64) {
+    state.pendingEvents.splice(0, state.pendingEvents.length - 64);
+  }
+  state.recentEvents.push(evt);
+  if (state.recentEvents.length > 16) {
+    state.recentEvents.splice(0, state.recentEvents.length - 16);
+  }
 }
 
 export function applyRobotAttributes(

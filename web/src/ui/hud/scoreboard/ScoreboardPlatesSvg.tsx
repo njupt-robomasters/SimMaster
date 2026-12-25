@@ -9,6 +9,9 @@ export interface SlantedGlossBarProps {
   fillFromRight?: boolean;
   slantOffset?: number;
   height?: number;
+  widthPx?: number;
+  invincible?: boolean;
+  lowHpPulse?: boolean;
   children?: React.ReactNode;
 }
 
@@ -50,36 +53,96 @@ export function SlantedGlossBar({
   fillFromRight = false,
   slantOffset = 11,
   height = 30,
+  widthPx = 340,
+  invincible = false,
+  lowHpPulse = false,
   children,
 }: SlantedGlossBarProps) {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
   const pct = `${(clamped * 100).toFixed(2)}%`;
   const clip = computeSlantedPolygon(slantOffset);
+  const s = Math.abs(slantOffset);
+  const w = Math.max(s * 2 + 10, widthPx);
+  const h = Math.max(8, height);
+  const borderPts =
+    slantOffset >= 0
+      ? `${s + 1},1 ${w - 1},1 ${w - s - 1},${h - 1} 1,${h - 1}`
+      : `1,1 ${w - s - 1},1 ${w - 1},${h - 1} ${s + 1},${h - 1}`;
+
+  const outerFilter = invincible
+    ? 'drop-shadow(0 0 7px rgba(255, 214, 88, 0.78)) drop-shadow(0 0 2px rgba(255, 240, 178, 0.85))'
+    : lowHpPulse
+      ? 'drop-shadow(0 0 7px rgba(255, 52, 62, 0.68))'
+      : undefined;
 
   return (
     <div
-      className="relative w-full overflow-hidden"
-      style={{
-        height,
-        background: trackColor,
-        clipPath: clip,
-        boxShadow: 'inset 0 0 0 1px rgba(74, 86, 102, 0.65)',
-      }}
+      className="relative w-full"
+      style={{ height, filter: outerFilter }}
+      data-bar-invincible={invincible ? 'true' : undefined}
+      data-bar-low-hp={lowHpPulse && !invincible ? 'true' : undefined}
     >
       <div
-        className="absolute top-0 bottom-0 transition-[width] duration-150"
+        className={`relative h-full w-full overflow-hidden ${lowHpPulse && !invincible ? 'animate-pulse' : ''}`}
         style={{
-          width: pct,
-          [fillFromRight ? 'right' : 'left']: 0,
-          background: `linear-gradient(180deg, color-mix(in srgb, ${barColor} 78%, white) 0%, ${barColor} 45%, color-mix(in srgb, ${barColor} 74%, black) 100%)`,
+          background: trackColor,
+          clipPath: clip,
+          boxShadow: invincible
+            ? 'inset 0 0 12px rgba(255, 214, 92, 0.36)'
+            : 'inset 0 0 0 1px rgba(74, 86, 102, 0.65)',
         }}
-      />
-      <div className="relative z-10 flex h-full w-full items-center">{children}</div>
+      >
+        <div
+          className="absolute top-0 bottom-0 transition-[width] duration-150"
+          style={{
+            width: pct,
+            [fillFromRight ? 'right' : 'left']: 0,
+            background: `linear-gradient(180deg, color-mix(in srgb, ${barColor} 78%, white) 0%, ${barColor} 45%, color-mix(in srgb, ${barColor} 74%, black) 100%)`,
+          }}
+        />
+        {invincible && (
+          <div
+            className="pointer-events-none absolute inset-0 z-10 animate-pulse"
+            style={{
+              background:
+                'linear-gradient(112deg, rgba(255,232,140,0.06) 0%, rgba(255,238,168,0.26) 48%, rgba(255,232,140,0.06) 100%)',
+            }}
+          />
+        )}
+        <div className="relative z-10 flex h-full w-full items-center">{children}</div>
+      </div>
+
+      {(invincible || lowHpPulse) && (
+        <svg
+          className={`pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible ${invincible ? 'animate-pulse' : ''}`}
+          viewBox={`0 0 ${w} ${h}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <polygon
+            points={borderPts}
+            fill="none"
+            stroke={invincible ? '#FFD866' : '#FF525A'}
+            strokeWidth={invincible ? 2.6 : 1.8}
+            vectorEffect="non-scaling-stroke"
+          />
+          {invincible && (
+            <polygon
+              points={borderPts}
+              fill="none"
+              stroke="#FFF4C2"
+              strokeWidth={1.0}
+              strokeOpacity="0.88"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </svg>
+      )}
     </div>
   );
 }
 
-/** Outpost rebuild indicator ring (`56×54`). */
+/** Outpost rebuild indicator ring (`70×46`) with official `剩余重建次数:N` label. */
 export function OfficialOutpostRing({
   rebuildCount,
   factionColor,
@@ -89,42 +152,42 @@ export function OfficialOutpostRing({
   const outerStroke = temporaryColor ?? 'rgba(110, 124, 142, 0.45)';
   return (
     <svg
-      width="56"
-      height="54"
-      viewBox="0 0 48 44"
-      className="shrink-0"
-      aria-label={`前哨站重建 ${rebuildCount} HP ${hp}`}
+      width="70"
+      height="46"
+      viewBox="0 0 64 44"
+      className="shrink-0 overflow-visible"
+      aria-label={`前哨站 剩余重建次数:${rebuildCount} HP ${hp}`}
     >
-      <circle cx="24" cy="15" r="12" fill="rgba(24,28,35,0.68)" stroke={outerStroke} strokeWidth="2.4" />
-      <circle cx="24" cy="15" r="8.2" fill="none" stroke={factionColor} strokeOpacity="0.55" strokeWidth="1.3" />
+      <circle cx="32" cy="14" r="11.5" fill="rgba(24,28,35,0.68)" stroke={outerStroke} strokeWidth="2.4" />
+      <circle cx="32" cy="14" r="7.8" fill="none" stroke={factionColor} strokeOpacity="0.55" strokeWidth="1.3" />
       <text
-        x="24"
-        y="15.4"
+        x="32"
+        y="14.4"
         textAnchor="middle"
         dominantBaseline="central"
         fill="#DCE4EE"
-        fontSize="11"
+        fontSize="10.8"
         fontWeight="900"
         fontFamily='"Microsoft YaHei UI", sans-serif'
       >
         A
       </text>
       <text
-        x="24"
-        y="36.5"
+        x="32"
+        y="36"
         textAnchor="middle"
         dominantBaseline="central"
         fill="#9AA7B8"
         fontSize="8.2"
         fontFamily='"Microsoft YaHei UI", sans-serif'
       >
-        重建:{rebuildCount}
+        剩余重建次数:{rebuildCount}
       </text>
     </svg>
   );
 }
 
-/** Three-compartment brushed-metal scoreboard plate (`280×68`). */
+/** Three-compartment brushed-metal scoreboard plate (`316×78`). */
 export function OfficialScoreboardPlateSvg({
   redScore,
   blueScore,
@@ -148,8 +211,8 @@ export function OfficialScoreboardPlateSvg({
 
   return (
     <svg
-      width="280"
-      height="68"
+      width="316"
+      height="78"
       viewBox="0 0 224 50"
       className={`pointer-events-auto shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={handleContextMenu}
@@ -248,9 +311,11 @@ export function OfficialScoreboardPlateSvg({
         textAnchor="middle"
         dominantBaseline="central"
         fill={isUrgent ? '#FF4E50' : '#F5F8FC'}
+        className={isUrgent ? 'animate-pulse' : undefined}
         fontSize="18"
         fontWeight="800"
-        fontFamily='"Consolas", "Cascadia Mono", monospace'
+        fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
+        style={{ fontVariantNumeric: 'tabular-nums' }}
       >
         {clockText}
       </text>
@@ -361,32 +426,59 @@ export function OfficialEconomyFortressBarSvg({
         R
       </text>
 
-      {/* Red & blue economy readouts */}
-      <text
-        x="68.25"
-        y="15.2"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={showRed ? (isBlueViewer ? '#D6DEE8' : '#FFFFFF') : '#8B9AAC'}
-        fontSize="12.2"
-        fontWeight="700"
-        fontFamily='"Consolas", "Cascadia Mono", monospace'
-      >
-        {showRed ? redGold : '—'}
-      </text>
-      <text
-        x="155.75"
-        y="15.2"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={showBlue ? (isBlueViewer ? '#FFFFFF' : '#D6DEE8') : '#8B9AAC'}
-        fontSize="12.2"
-        fontWeight="700"
-        fontFamily='"Consolas", "Cascadia Mono", monospace'
-      >
-        {showBlue ? blueGold : '—'}
-      </text>
+      {/* Red & blue economy readouts (sleek blue crossed-eye glyph when hidden) */}
+      {showRed ? (
+        <text
+          x="68.25"
+          y="15.2"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={isBlueViewer ? '#D6DEE8' : '#FFFFFF'}
+          fontSize="12.2"
+          fontWeight="700"
+          fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {redGold}
+        </text>
+      ) : (
+        <HiddenGoldEyeGlyph cx={68.25} cy={15} side="red" />
+      )}
+      {showBlue ? (
+        <text
+          x="155.75"
+          y="15.2"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={isBlueViewer ? '#FFFFFF' : '#D6DEE8'}
+          fontSize="12.2"
+          fontWeight="700"
+          fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {blueGold}
+        </text>
+      ) : (
+        <HiddenGoldEyeGlyph cx={155.75} cy={15} side="blue" />
+      )}
     </svg>
+  );
+}
+
+function HiddenGoldEyeGlyph({ cx, cy, side }: { cx: number; cy: number; side: 'red' | 'blue' }) {
+  return (
+    <g transform={`translate(${cx}, ${cy})`} data-hidden-gold-eye={side} aria-label="敌方经济隐藏">
+      <path
+        d="M -8.4 0 C -5.7 -4.3 -2.5 -5.3 0 -5.3 C 2.5 -5.3 5.7 -4.3 8.4 0 C 5.7 4.3 2.5 5.3 0 5.3 C -2.5 5.3 -5.7 4.3 -8.4 0 Z"
+        fill="rgba(24, 166, 232, 0.14)"
+        stroke="#3AB8F5"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <circle cx="0" cy="0" r="2.2" fill="none" stroke="#62CEFF" strokeWidth="1.25" />
+      <line x1="-6.7" y1="-5.1" x2="6.7" y2="5.1" stroke="#18202A" strokeWidth="2.8" strokeLinecap="round" />
+      <line x1="-6.4" y1="-4.9" x2="6.4" y2="4.9" stroke="#3AB8F5" strokeWidth="1.45" strokeLinecap="round" />
+    </g>
   );
 }
 

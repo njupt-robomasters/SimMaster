@@ -1,6 +1,6 @@
 import type {
   ArenaId, CameraMode, ControlSource, HostMigrationSnapshot, IRenderBackend, MatchRobotSnapshot,
-  RenderBackendId, RenderFrameState, RenderQualityConfig, RoomDirectoryEntry, RoomMemberView, TeamSide, VenueId,
+  RenderBackendId, RenderCameraPose, RenderFrameState, RenderQualityConfig, RoomDirectoryEntry, RoomMemberView, TeamSide, VenueId,
 } from '@/contracts';
 import { audioManager } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
@@ -119,10 +119,116 @@ export function deriveCanManageRoom(params: {
   return Boolean(selfMember?.isActingHost || selfMember?.isOwner);
 }
 
+export type ViewportVideoOrientation = 'normal' | 'reversed';
+
+export interface ViewportIndustrialCameraConfig {
+  enabled: boolean;
+  width: number;
+  height: number;
+  targetFps: number;
+  exposureEv: number;
+}
+
+function invertCameraPoseUp(pose: RenderCameraPose): RenderCameraPose {
+  const ux = Number.isFinite(pose.up?.x) ? pose.up.x : 0;
+  const uy = Number.isFinite(pose.up?.y) ? pose.up.y : 0;
+  const uz = Number.isFinite(pose.up?.z) ? pose.up.z : 1;
+  const lenSq = ux * ux + uy * uy + uz * uz;
+  const up = lenSq > 1e-8 ? { x: -ux, y: -uy, z: -uz } : { x: 0, y: 0, z: -1 };
+  return { ...pose, up };
+}
+
+/**
+ * Applies operator VTX `videoOrientation` (`'normal' | 'reversed'`) via a true 180° camera roll
+ * (negating camera `up` in Z-up space) when viewing through the robot's onboard FPV (`cameraMode === 1`)
+ * or industrial aimbot preview camera, leaving HUD overlays and external spectator cameras upright.
+ */
+export function applyVideoOrientationToFrame(
+  frame: RenderFrameState,
+  videoOrientation: ViewportVideoOrientation,
+): RenderFrameState {
+  if (videoOrientation !== 'reversed') return frame;
+  const isFpv = frame.cameraMode === 1;
+  const isAimbotPreview = Boolean(frame.quality?.previewAimbotCamera);
+  if (!isFpv && !isAimbotPreview) return frame;
+
+  return {
+    ...frame,
+    mainCamera: isFpv ? invertCameraPoseUp(frame.mainCamera) : frame.mainCamera,
+    ...(isAimbotPreview && frame.industrialCamera
+      ? { industrialCamera: invertCameraPoseUp(frame.industrialCamera) }
+      : {}),
+  };
+}
+
 /** Real frame-rate pacer honoring configured `maxFps` caps (`30 / 60 / 120 / 0=unlimited`). */
 export function shouldRenderFrameForFpsCap(nowMs: number, lastRenderMs: number, maxFps: number): boolean {
   const minRenderIntervalMs = maxFps > 0 ? 1000 / maxFps : 0;
   return minRenderIntervalMs <= 0 || lastRenderMs === 0 || nowMs - lastRenderMs >= minRenderIntervalMs - 1.2;
+}
+
+/**
+ * VSync-aware phase-accumulator FPS pacer.
+ * - `maxFps <= 0` (unlimited): renders every rAF tick.
+ * - When `maxFps` matches or exceeds the live display refresh cadence (within 6% tolerance),
+ *   renders every VSync without double-throttling.
+ * - When `maxFps < displayHz` (e.g. 60 FPS on 75/120/144/165 Hz or 30 FPS on 75 Hz),
+ *   preserves remainder budget across ticks (`budgetMs -= minIntervalMs`) so average FPS
+ *   converges cleanly to `maxFps` instead of dropping a full VSync notch (60→38 / 30→25).
+ */
+export class FpsCapPacer {
+  private lastTickMs = 0;
+  private smoothedDisplayIntervalMs = 0;
+  private budgetMs = 0;
+  private lastCap = -1;
+  private hasRendered = false;
+
+  reset(): void {
+    this.lastTickMs = 0;
+    this.smoothedDisplayIntervalMs = 0;
+    this.budgetMs = 0;
+    this.lastCap = -1;
+    this.hasRendered = false;
+  }
+
+  shouldRender(nowMs: number, maxFps: number): boolean {
+    const dtMs = this.lastTickMs > 0 ? Math.max(0, nowMs - this.lastTickMs) : 0;
+    this.lastTickMs = nowMs;
+
+    if (dtMs >= 2.5 && dtMs <= 45) {
+      this.smoothedDisplayIntervalMs =
+        this.smoothedDisplayIntervalMs > 0
+          ? this.smoothedDisplayIntervalMs * 0.85 + dtMs * 0.15
+          : dtMs;
+    }
+
+    if (maxFps <= 0) {
+      this.lastCap = 0;
+      this.hasRendered = true;
+      return true;
+    }
+
+    const minIntervalMs = 1000 / maxFps;
+    if (!this.hasRendered || this.lastCap !== maxFps) {
+      this.lastCap = maxFps;
+      this.budgetMs = 0;
+      this.hasRendered = true;
+      return true;
+    }
+
+    if (this.smoothedDisplayIntervalMs > 0 && minIntervalMs <= this.smoothedDisplayIntervalMs * 1.06) {
+      this.budgetMs = 0;
+      return true;
+    }
+
+    const clampedDt = Math.min(minIntervalMs * 2, dtMs);
+    this.budgetMs = Math.min(minIntervalMs * 2, this.budgetMs + clampedDt);
+    if (this.budgetMs >= minIntervalMs - 0.05) {
+      this.budgetMs -= minIntervalMs;
+      return true;
+    }
+    return false;
+  }
 }
 
 /** Builds native menu-background elliptical `OrbitMenu` frame (`powerRuneLitMask: 0`, zero robots). */
@@ -164,23 +270,25 @@ export class ArenaViewportController {
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
   private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
   private lastWorkingBackendId: RenderBackendId | null = lastConfirmedWorkingBackendId;
-  private orbitStartPerfMs: number;
+  private orbitElapsedSec = 0;
   private rafId = 0;
   private lastTickMs = 0;
-  private lastRenderMs = 0;
+  private readonly fpsPacer = new FpsCapPacer();
   private lastUiSyncMs = 0;
   private inputSeq = 0;
   private resizeObserver: ResizeObserver | null = null;
   private unsubIndustrial: (() => void) | null = null;
   private unsubArenaReady: (() => void) | null = null;
   private unsubViewportDriver: (() => void) | null = null;
+  private onVisibilityChange: (() => void) | null = null;
+  private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
+  private videoOrientation: ViewportVideoOrientation = 'normal';
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
     this.runtime = deps.runtime ?? simMasterRuntime;
     this.backendFactory = deps.backendFactory ?? createRenderBackend;
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
-    this.orbitStartPerfMs = this.nowFn();
     const { arenaId, venueId } = useAppStore.getState();
     this.renderedArena = { arenaId, venueId };
   }
@@ -198,12 +306,22 @@ export class ArenaViewportController {
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
+    if (typeof document !== 'undefined') {
+      this.onVisibilityChange = () => {
+        if (!document.hidden && !this.disposed) {
+          this.lastTickMs = this.nowFn();
+          this.fpsPacer.reset();
+        }
+      };
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
         if (!entry || !this.backend) return;
         const { width, height } = entry.contentRect;
-        this.backend.resize(Math.max(1, width), Math.max(1, height), window.devicePixelRatio || 1);
+        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+        this.backend.resize(Math.max(1, width), Math.max(1, height), dpr);
       });
       this.resizeObserver.observe(canvas);
     }
@@ -220,6 +338,10 @@ export class ArenaViewportController {
     this.unsubIndustrial?.(); this.unsubIndustrial = null;
     this.unsubArenaReady?.(); this.unsubArenaReady = null;
     this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
+    if (this.onVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    this.onVisibilityChange = null;
     this.backend?.dispose(); this.backend = null;
     this.mountedCanvas = null;
   }
@@ -286,13 +408,34 @@ export class ArenaViewportController {
     this.backend?.setQuality(quality);
   }
 
-  configureIndustrialCamera(cfg: { enabled: boolean; width: number; height: number; targetFps: number; exposureEv: number }): void {
+  configureIndustrialCamera(cfg: ViewportIndustrialCameraConfig): void {
+    this.lastIndustrialCameraCfg = { ...cfg };
     const src = this.backend?.getIndustrialCameraSource?.();
     if (!src) return;
     src.configure({
       enabled: cfg.enabled, width: cfg.width || 640, height: cfg.height || 480,
       targetFps: Math.min(60, cfg.targetFps || 30), codec: 'mjpeg', jpegQuality: 0.78, exposureEv: cfg.exposureEv,
     });
+  }
+
+  setVideoOrientation(orientation: ViewportVideoOrientation): void {
+    this.videoOrientation = orientation === 'reversed' ? 'reversed' : 'normal';
+  }
+
+  getVideoOrientation(): ViewportVideoOrientation {
+    return this.videoOrientation;
+  }
+
+  private resolveCurrentIndustrialCameraConfig(): ViewportIndustrialCameraConfig {
+    if (this.lastIndustrialCameraCfg) return this.lastIndustrialCameraCfg;
+    const st = useAppStore.getState();
+    return {
+      enabled: Boolean(st.capabilities.localEngineConnected && st.sensorsStatus.enabled),
+      width: st.sensorsStatus.cameraWidth || 640,
+      height: st.sensorsStatus.cameraHeight || 480,
+      targetFps: Math.min(60, st.sensorsStatus.cameraFps || 30),
+      exposureEv: st.renderQuality.aimbotImaging.exposureEv,
+    };
   }
 
   syncOrbitMenuMode(isArenaScreen: boolean): void {
@@ -339,13 +482,13 @@ export class ArenaViewportController {
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTickMs) / 1000));
     this.lastTickMs = nowMs;
     const st = useAppStore.getState();
-    const shouldRender = shouldRenderFrameForFpsCap(nowMs, this.lastRenderMs, st.renderQuality.maxFps);
+    const shouldRender = this.fpsPacer.shouldRender(nowMs, st.renderQuality.maxFps);
 
     if (st.screen !== 'arena') {
+      this.orbitElapsedSec += dtSec;
       if (shouldRender) {
-        this.lastRenderMs = nowMs;
         const { arenaId, venueId } = this.renderedArena;
-        backend.render(buildMenuOrbitFrame(arenaId, venueId, (nowMs - this.orbitStartPerfMs) / 1000, nowMs, st.renderQuality));
+        backend.render(buildMenuOrbitFrame(arenaId, venueId, this.orbitElapsedSec, nowMs, st.renderQuality));
         const p = this.pendingVisualNotify;
         if (p && p.arenaId === arenaId && p.venueId === venueId) {
           p.framesRemaining -= 1;
@@ -370,9 +513,11 @@ export class ArenaViewportController {
 
     const frame = this.runtime.session.getLatestRenderFrame();
     if (shouldRender) {
-      this.lastRenderMs = nowMs;
-      frame.quality = st.renderQuality;
-      backend.render(frame);
+      const frameToRender = applyVideoOrientationToFrame(
+        { ...frame, quality: st.renderQuality },
+        this.videoOrientation,
+      );
+      backend.render(frameToRender);
       const p = this.pendingVisualNotify;
       if (p && this.loadedArenaKey === `${p.arenaId}|${p.venueId}`) {
         p.framesRemaining -= 1;
@@ -445,18 +590,34 @@ export class ArenaViewportController {
       assetUrlResolver: (rel) => this.runtime.resolveAssetUrl(rel),
     });
     this.backend = backend;
-    const stale = () => { if (!this.disposed && token === this.mountToken) return false; backend.dispose(); return true; };
+    const stale = () => {
+      if (!this.disposed && token === this.mountToken && this.backend === backend) return false;
+      try {
+        backend.dispose();
+      } catch {
+        // ignore repeated/partial teardown errors
+      }
+      if (this.backend === backend) {
+        this.backend = null;
+      }
+      return true;
+    };
 
     try {
       await backend.init(canvas, useAppStore.getState().renderQuality);
       if (stale()) return;
+
+      // Re-apply active industrial camera config right after backend init succeeds so
+      // WebGPU <-> WebGL2 switches never drop an active camera stream.
+      this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
 
       this.lastWorkingBackendId = backend.id;
       lastConfirmedWorkingBackendId = backend.id;
       failedBackendsSinceSuccess.clear();
 
       const rect = canvas.getBoundingClientRect();
-      backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), window.devicePixelRatio || 1);
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
 
       const initStats = backend.getStats();
       this.runtime.reportRestoreProgress({
@@ -539,6 +700,9 @@ export class ArenaViewportController {
 
       const camSrc = backend.getIndustrialCameraSource();
       if (camSrc) {
+        this.unsubIndustrial?.();
+        this.unsubIndustrial = null;
+        this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
         this.unsubIndustrial = camSrc.subscribe((pkt) => {
           if (this.runtime.localEngine.isConnected()) this.runtime.localEngine.sendSmicFrame(packSmicFrame(pkt));
         });
@@ -553,9 +717,9 @@ export class ArenaViewportController {
       }
       if (this.backend === backend) this.backend = null;
       this.backendReady = false;
-      failedBackendsSinceSuccess.add(backendId);
 
       if (!this.disposed && token === this.mountToken) {
+        failedBackendsSinceSuccess.add(backendId);
         const rollbackTarget = this.resolveRollbackBackendId(backendId);
         const st = useAppStore.getState();
         if (rollbackTarget) {
@@ -570,18 +734,23 @@ export class ArenaViewportController {
       return;
     }
 
-    this.lastTickMs = this.nowFn(); this.lastRenderMs = 0; this.lastUiSyncMs = 0; this.inputSeq = 0;
+    if (stale()) return;
+    this.lastTickMs = this.nowFn(); this.fpsPacer.reset(); this.lastUiSyncMs = 0; this.inputSeq = 0;
     const loop = (nowMs: number) => {
-      if (this.disposed || token !== this.mountToken) return;
+      if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
       this.stepFrameTick(nowMs);
-      this.rafId = requestAnimationFrame(loop);
+      if (typeof requestAnimationFrame === 'function') {
+        this.rafId = requestAnimationFrame(loop);
+      }
     };
-    this.rafId = requestAnimationFrame(loop);
+    if (typeof requestAnimationFrame === 'function') {
+      this.rafId = requestAnimationFrame(loop);
+    }
   }
 
   private async loadAndCommitArena(nextArenaId: ArenaId, nextVenueId: VenueId): Promise<void> {
     const backend = this.backend;
-    if (!backend || !this.backendReady) return;
+    if (this.disposed || !backend || !this.backendReady) return;
     const targetKey = `${nextArenaId}|${nextVenueId}`;
     if (this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
       this.commitVisualReady(nextArenaId, nextVenueId);
@@ -590,7 +759,7 @@ export class ArenaViewportController {
     const epoch = ++this.arenaLoadEpoch;
     try {
       await backend.loadArena(nextArenaId, nextVenueId);
-      if (epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
       this.loadedArenaKey = targetKey;
       this.renderedArena = { arenaId: nextArenaId, venueId: nextVenueId };
       this.pendingVisualNotify = {
