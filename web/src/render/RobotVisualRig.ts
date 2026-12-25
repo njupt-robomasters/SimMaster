@@ -242,7 +242,7 @@ function createOverheadBar(): OverheadBarHandle {
     toneMapped: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(0.68, 0.148, 1);
+  sprite.scale.set(0.46, 0.10, 1);
   sprite.renderOrder = 20;
 
   return { sprite, canvas, ctx, texture, lastKey: '' };
@@ -651,8 +651,8 @@ export class RobotVisualRigManager {
         this.updateRobotLeds(inst, r, timeSec);
       }
 
-      // 3D overhead billboard health/respawn bar
-      const showBar = showOverheadHealthBars && !hideEntireSelf && !hideFpvMount;
+      // 3D overhead billboard health/respawn bar (hidden on local player's own chassis to keep TPV clean)
+      const showBar = showOverheadHealthBars && !hideEntireSelf && !hideFpvMount && !r.isLocalPlayer;
       inst.overheadBar.sprite.visible = showBar;
       if (showBar) {
         inst.overheadBar.sprite.position.set(0, inst.bodyHeightM + 0.24, 0);

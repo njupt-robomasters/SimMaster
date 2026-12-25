@@ -405,20 +405,24 @@ public sealed class EngineSessionHost : IAsyncDisposable
                     break;
 
                 case "net.relayFrame":
+                case "net.relay":
                     await HandleNetRelayFrameAsync(connectionClientId, envelope.Payload, ct).ConfigureAwait(false);
                     break;
 
                 case "render.simRenderConfigure":
+                case "simrender.configure":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await HandleSimRenderConfigureAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "lan.webServerToggle":
+                case "lan.webserver.toggle":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await HandleLanWebServerToggleAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "logs.bundleRequest":
+                case "logs.bundle":
                     await HandleLogsBundleRequestAsync(connectionClientId, reqId, ct).ConfigureAwait(false);
                     break;
 

@@ -69,13 +69,13 @@ export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpa
 
   if (arenaId === 'rmuc2027_7v7') {
     const offsets: Record<number, [number, number]> = {
-      1: [9.6, 0.8],
-      3: [9.5, -0.9],
-      4: [8.8, 1.6],
-      6: [9.8, -2.7],
-      7: [8.8, -1.8],
+      1: [6.8, 1.4],
+      3: [6.2, -1.4],
+      4: [7.2, 0.2],
+      6: [8.0, -3.2],
+      7: [5.95, -2.2],
     };
-    const [ox, oy] = offsets[num] ?? [9.2, 0];
+    const [ox, oy] = offsets[num] ?? [6.5, 0];
     return { position: vec3(sign * ox, sign * oy, 0), yawRad };
   }
   if (arenaId === 'rmul2027_3v3') {

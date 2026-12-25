@@ -6,6 +6,7 @@ desktop/dist/
 desktop/out/
 backend/**/bin/
 backend/**/obj/
+backend/build/
 backend/SimRender/build/
 
 # Preview & temporary outputs

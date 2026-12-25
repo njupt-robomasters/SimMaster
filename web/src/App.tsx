@@ -1,18 +1,74 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import type { AssetLoadProgress } from '@/contracts';
+import { I18nProvider } from '@/i18n';
+import { AssetLoadingOverlay } from '@/assets';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { useAppStore } from '@/store';
+import { ControlLeaseBanner, ToastStack } from '@/ui/common';
+import {
+  IdentityModal,
+  MainMenuPanel,
+  OscilloscopeOverlay,
+  SettingsOverlay,
+  SoloSetupPanel,
+  UnifiedMultiplayerLobby,
+  Vt13Overlay,
+} from '@/ui/panels';
+import { TouchLayoutEditor } from '@/ui/mobile';
+import { ArenaViewport } from '@/ui/ArenaViewport';
+
+function SimMasterShell() {
+  const screen = useAppStore((s) => s.screen);
+  const openOverlays = useAppStore((s) => s.openOverlays);
+  const closeOverlay = useAppStore((s) => s.closeOverlay);
+  const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(null);
+
+  useEffect(() => {
+    const unsub = simMasterRuntime.subscribeLoadProgress(setLoadProgress);
+    void simMasterRuntime.bootstrap();
+    return unsub;
+  }, []);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#070B12] text-slate-100">
+      {/* Active Screen */}
+      {screen === 'menu' && <MainMenuPanel />}
+      {screen === 'solo-setup' && <SoloSetupPanel />}
+      {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
+      {screen === 'arena' && <ArenaViewport />}
+
+      {/* Seamless Single-Controller Lease Takeover Banner */}
+      <ControlLeaseBanner />
+
+      {/* Global Overlays & Debug Tools */}
+      {openOverlays.settings && <SettingsOverlay />}
+      {openOverlays.identityModal && <IdentityModal />}
+      {openOverlays.vt13 && <Vt13Overlay />}
+      {openOverlays.oscilloscope && <OscilloscopeOverlay />}
+      <TouchLayoutEditor
+        open={openOverlays.touchEditor}
+        onClose={() => closeOverlay('touchEditor')}
+      />
+
+      {/* Stage 0 Launch Animation & Stage 2 Non-Blocking Hot-Switch Asset Progress */}
+      <AssetLoadingOverlay
+        progress={loadProgress}
+        onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
+      />
+
+      {/* Global Toast Notifications */}
+      <ToastStack />
+    </div>
+  );
+}
 
 export function App() {
+  const language = useAppStore((s) => s.language);
+  const setLanguage = useAppStore((s) => s.setLanguage);
+
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center sm-tactical-grid text-slate-100 p-6">
-      <div className="sm-glass rounded-xl p-8 max-w-lg w-full text-center space-y-4">
-        <img src="./assets/images/brand/emblem.png" alt="SimMaster" className="w-16 h-16 mx-auto" />
-        <h1 className="text-2xl font-bold tracking-wider">SIMMASTER 2027</h1>
-        <p className="text-sm text-slate-400">
-          Web / Electron 跨平台仿真平台环境已就绪，核心模块正在持续部署中……
-        </p>
-        <div className="text-xs font-mono text-sky-400 bg-slate-950/70 rounded px-3 py-2 border border-sky-500/20">
-          Wave 0 Bootstrap · Asset Manifest &amp; Preview Server Online
-        </div>
-      </div>
-    </div>
+    <I18nProvider language={language} onLanguageChange={setLanguage}>
+      <SimMasterShell />
+    </I18nProvider>
   );
 }

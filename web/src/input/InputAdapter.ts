@@ -111,8 +111,12 @@ export function isTouchEnvironment(): boolean {
   const coarse = typeof window.matchMedia === 'function'
     ? window.matchMedia('(pointer: coarse)').matches
     : false;
+  const fineHover = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(hover: hover) and (pointer: fine)').matches
+    : false;
+  if (fineHover && window.innerWidth >= 1024) return false;
   const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
-  return coarse || maxTouchPoints > 0 || 'ontouchstart' in window;
+  return coarse && (maxTouchPoints > 0 || window.innerWidth <= 1024);
 }
 
 function clampAxis(value: number): number {

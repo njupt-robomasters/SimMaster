@@ -11,10 +11,17 @@ import {
 export interface SimRenderShmFrame {
   width: number;
   height: number;
+  stride?: number;
+  frameSeq?: string;
+  timestampNs?: string;
   /** Raw tightly packed pixel buffer (length === width * height * 4) */
-  data: Uint8Array | ArrayBuffer;
+  data?: Uint8Array | ArrayBuffer;
+  /** Alias emitted by Electron preload (`desktop/src/preload.cjs`) */
+  pixels?: Uint8Array | ArrayBuffer;
   /** Default 'bgra' (SimRender DXGI/Vulkan swapchain format) */
-  pixelFormat?: 'bgra' | 'rgba';
+  pixelFormat?: 'bgra' | 'rgba' | 'bgra8' | 'rgba8';
+  /** Alias emitted by Electron preload (`desktop/src/preload.cjs`) */
+  format?: 'bgra' | 'rgba' | 'bgra8' | 'rgba8';
   /** Optional native API label, e.g. "SimRender · D3D12" or "SimRender · Vulkan" */
   backendName?: string;
   gpuName?: string;
@@ -24,6 +31,25 @@ export interface SimRenderShmFrame {
 }
 
 export interface SimMasterDesktopBridge {
+  readonly isElectron?: boolean;
+  readonly platform?: string;
+  readonly versions?: { electron: string; chrome: string; node: string };
+  getGpuList?: () => Promise<{
+    adapters: import('@/contracts').GpuAdapterInfo[];
+    currentPreference: import('@/contracts').GpuPreference;
+    selectedAdapterId: string | null;
+  }>;
+  setGpuPreferenceAndRestart?: (
+    preference: import('@/contracts').GpuPreference,
+    adapterId?: string | null
+  ) => Promise<{ ok: boolean; relaunching?: boolean }>;
+  openSimRenderShm?: (
+    shmName: string,
+    width: number,
+    height: number,
+    slotBytes: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  closeSimRenderShm?: () => Promise<{ ok: boolean }>;
   onSimRenderFrame?: (cb: (frame: SimRenderShmFrame) => void) => (() => void) | void;
   sendSimRenderFrameState?: (frame: RenderFrameState) => void;
   configureSimRender?: (opts: {
@@ -33,6 +59,12 @@ export interface SimMasterDesktopBridge {
     arenaId?: string;
     venueId?: string;
   }) => void;
+  toggleFullscreen?: () => Promise<{ fullscreen: boolean }>;
+  registerProtocolStatus?: () => Promise<{ scheme: string; registered: boolean }>;
+  onDeepLink?: (
+    cb: (payload: { url: string; action: string; params: Record<string, string> }) => void
+  ) => () => void;
+  getEngineEndpoint?: () => Promise<{ host: string; port: number; wsUrl: string; healthUrl: string }>;
 }
 
 declare global {
@@ -213,7 +245,9 @@ export class SimRenderShmBackend implements IRenderBackend {
   pushFrame(frame: SimRenderShmFrame): void {
     if (this.disposed) return;
 
-    const bytes = frame.data instanceof Uint8Array ? frame.data : new Uint8Array(frame.data);
+    const rawBuf = frame.data ?? frame.pixels;
+    if (!rawBuf) return;
+    const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
     const expectedLen = frame.width * frame.height * 4;
     if (frame.width <= 0 || frame.height <= 0 || bytes.byteLength < expectedLen) {
       return;
@@ -237,7 +271,8 @@ export class SimRenderShmBackend implements IRenderBackend {
     if (typeof frame.drawCalls === 'number') this.lastDrawCalls = frame.drawCalls;
     if (typeof frame.triangles === 'number') this.lastTriangles = frame.triangles;
 
-    const isBgra = (frame.pixelFormat ?? 'bgra') === 'bgra';
+    const fmt = frame.pixelFormat ?? frame.format ?? 'bgra';
+    const isBgra = fmt === 'bgra' || fmt === 'bgra8';
 
     if (this.gl && this.glProgram && this.glVao && this.glTexture) {
       this.presentWebGl2(bytes, frame.width, frame.height, isBgra);

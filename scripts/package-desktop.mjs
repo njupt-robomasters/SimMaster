@@ -39,6 +39,7 @@ const SOURCES = {
   sharedAssets: path.join(REPO_ROOT, 'assets'),
   engineCandidates: [
     path.join(REPO_ROOT, 'dist-preview', 'runtime', 'engine'),
+    path.join(REPO_ROOT, 'backend', 'build', 'windows', 'intermediate', 'dotnet', 'bin', 'SimMaster.Engine', 'release'),
     path.join(REPO_ROOT, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'win-x64', 'publish'),
     path.join(REPO_ROOT, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'publish'),
     path.join(REPO_ROOT, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0'),
