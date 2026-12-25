@@ -357,20 +357,29 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             </div>
           </nav>
 
-          {/* Bottom-Left Diagnostics Stamp (Version · Build Date · Compact Browser) */}
+          {/* Bottom-Left Diagnostics Stamp (Version · Build Time · Browser) */}
           <div
-            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 sm-mono text-[11px] leading-tight text-[#7D95B2]"
+            className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-0.5 sm-mono text-[11px] leading-tight text-[#7D95B2]"
             data-app-version
           >
-            <span className="font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
+            <span>
+              <span className="text-[#6F88A6] mr-1">{isEn ? 'Version' : '软件版本'}</span>
+              <span className="font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
+            </span>
             {APP_BUILD_DATE && (
               <>
                 <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                <span className="text-[#95ABC6]" data-app-build-date>{APP_BUILD_DATE}</span>
+                <span data-app-build-date>
+                  <span className="text-[#6F88A6] mr-1">{isEn ? 'Built' : '编译时间'}</span>
+                  <span className="text-[#95ABC6]">{APP_BUILD_DATE}</span>
+                </span>
               </>
             )}
             <span aria-hidden="true" className="text-[#3C5675]">·</span>
-            <span className="text-[#8DA6C2]" data-app-browser>{formatCompactBrowserVersion()}</span>
+            <span data-app-browser>
+              <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
+              <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
+            </span>
           </div>
         </aside>
 

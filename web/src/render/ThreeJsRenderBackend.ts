@@ -758,26 +758,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       return;
     }
 
-    // Bind WebGPU PassNode's HalfFloat MSAA RenderTarget during compileAsync so every compiled
-    // RenderPipeline matches PostProcessing's exact attachment format & sample count (0 Frame-1 misses).
-    const prevTarget = this.renderer.getRenderTarget?.() ?? null;
-    const scenePass = this.webGpuBloom?.scenePass as
-      | {
-          renderTarget?: THREE.RenderTarget;
-          setPixelRatio?: (dpr: number) => void;
-          setSize?: (w: number, h: number) => void;
-        }
-      | undefined;
-    let boundPassTarget = false;
-    if (this.isWebGpuActive && scenePass?.renderTarget && this.renderer.setRenderTarget) {
-      const effectiveScale = THREE.MathUtils.clamp(this.quality.renderScale || 1.0, 0.5, 1.5);
-      const effectiveRatio = Math.min(2.25, this.viewportDpr * effectiveScale);
-      scenePass.setPixelRatio?.(effectiveRatio);
-      scenePass.setSize?.(this.viewportWidth, this.viewportHeight);
-      this.renderer.setRenderTarget(scenePass.renderTarget);
-      boundPassTarget = true;
-    }
-
     try {
       await waitAnimationFrame();
       for (let i = 0; i < batches.length; i += 1) {
@@ -797,10 +777,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         options.onStage?.(1, '渲染管线预热完成');
         await waitAnimationFrame();
       }
-    } finally {
-      if (boundPassTarget && this.renderer && !this.disposed) {
-        this.renderer.setRenderTarget?.(prevTarget);
-      }
+    } catch {
+      // ignore prewarm cancellation
     }
   }
 

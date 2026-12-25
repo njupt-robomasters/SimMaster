@@ -10,7 +10,8 @@ export const FLYING_EMISSIVE_PEAK_17MM = 7.8, FLYING_EMISSIVE_PEAK_42MM = 8.6;
 export const RESTING_EMISSIVE_PEAK = 0.85;
 export const STREAK_EMISSIVE_PEAK_17MM = 7.2, STREAK_EMISSIVE_PEAK_42MM = 8.0;
 
-const MAX_ACTIVE = 1024, MAX_RESTING = 2048, MAX_FLASHES = 64, PREWARMED_POOL = 256;
+// Strictly <= 768 instances per InstancedMesh (768 * 64B = 49,152B << 65,536B WebGPU maxUniformBufferBindingSize!)
+const MAX_ACTIVE = 512, MAX_RESTING = 768, MAX_FLASHES = 64, PREWARMED_POOL = 256;
 const CAMERA_NEAR_MARGIN_M = 0.055, GLOW_SETTLE_RATE = 8.0, BOUNCE_DOT_THRESHOLD = 0.72;
 // Linear UV-charged fluorescent chartreuse-green (#D2FF4C family -> electric green bloom halo under ACES)
 const UV17_RGB = [0.48, 1.0, 0.18] as const;
@@ -96,7 +97,7 @@ function createStreakGradientTexture(): THREE.DataTexture {
 }
 function makeInstancedMesh(geo: THREE.BufferGeometry, mat: THREE.Material, maxCount: number, name: string, withColor: boolean, renderOrder: number): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
-  mesh.name = name; mesh.count = 0; mesh.frustumCulled = false;
+  mesh.name = name; mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false;
   mesh.castShadow = false; mesh.receiveShadow = false; mesh.renderOrder = renderOrder;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   if (withColor) {
@@ -107,6 +108,7 @@ function makeInstancedMesh(geo: THREE.BufferGeometry, mat: THREE.Material, maxCo
 }
 function flushMesh(mesh: THREE.InstancedMesh, count: number): void {
   mesh.count = count;
+  mesh.visible = count > 0;
   if (count > 0) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
 }
 
