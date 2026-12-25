@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package simmaster;
+
+option csharp_namespace = "SimMaster.Proto";
+
+// ============================================================================
+// SimMaster Unified Communication Protocol (Proto3)
+//
+// 版本与演进铁律（零兼容包袱）：
+//   - 握手只强制校验 app_version 完全一致，不引入协议/资源双版本门禁；
+//   - 破坏性更改同步发布新的应用版本。
+//
+// 单线权威房主联机架构（3V3 / 7V7 / 1V1 / 平地共用）：
+//   - 房主为唯一权威持有方，全员仅与房主单线连接，房主离线即直接终止房间；
+//   - 单端口复用：默认单 UDP 端口 7777 (LiteNetLib)，局域网 mDNS 使用 _simmaster._udp.local.；
+//   - Channel 0 (Unreliable Sequenced)：30 Hz 紧缩底盘/装甲板姿态 (22B/车) +
+//     10 Hz 搭便车 URDF 电机关节（不含车轮/滚子）+ 活跃矿石；
+//   - Channel 1 (Sequenced)：MatchTick、Ping/Pong、RestingShots；
+//   - Channel 2 (Reliable Unordered)：开火、命中；
+//   - Channel 3 (Reliable Ordered)：房管、元数据、增量事件、道具和入房热力格。
+//
+// 坐标系（RoboMaster 2027 V1.0.0）：
+//   - 右手 Z-up（+X 红->蓝，+Y 正北，+Z 向上），SI 单位（m, rad, s, N·m），四元数 (x,y,z,w)
+// ============================================================================
+
+message Vec3 {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+}
+
+message Quat {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+  float w = 4;
+}
+
+message OrePoseState {
+  uint32 ore_id = 1;
+  uint32 ore_level = 2;
+  Vec3 position = 3;
+  Quat orientation = 4;
+  uint32 holder_robot_id = 5;
+}

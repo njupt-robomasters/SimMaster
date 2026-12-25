@@ -1,0 +1,210 @@
+syntax = "proto3";
+
+package simmaster;
+
+option csharp_namespace = "SimMaster.Proto";
+
+import "common.proto";
+
+// ----------------------------------------------------------------------------
+// 1. 局内高频统一状态流（Channel 0: Unreliable Sequenced，30 Hz）
+// ----------------------------------------------------------------------------
+
+enum AmmoType {
+  AMMO_17MM = 0;
+  AMMO_42MM = 1;
+}
+
+message FireShot {
+  uint32 shot_id = 1;
+  uint32 shooter_id = 2;
+  uint32 delay_ms = 3;
+  Vec3 muzzle_pos = 4;
+  Vec3 muzzle_vel = 5;
+  AmmoType ammo_type = 6;
+  uint64 server_time_ms = 7;
+  bool protect_heat = 8;
+  bool measured_discharge = 9; // A physical launcher event, including residual motion after power-off.
+}
+
+message ClientFrame {
+  uint32 client_tick = 1;
+  bytes packed_robot = 2;
+  // World sight yaw and pitch (rad), then robot.json syncJoints in declared order
+  // (hinge radians, slide metres). Sent every third tick for this seat's vehicle.
+  repeated float joints = 5;
+  string profile_id = 6;
+  reserved 3;
+  repeated OrePoseState ores = 4;
+}
+
+// Same layout as ClientFrame.joints, keyed by robot ID.
+message JointFrame { uint32 robot_id = 1; repeated float angles = 2; string profile_id = 3; }
+
+message WorldFrame {
+  uint64 server_time_us = 1;
+  bytes packed_robots = 2;
+  reserved 3;
+  repeated JointFrame joints = 6;
+  uint32 map_id = 7;
+  repeated OrePoseState ores = 4;
+  uint32 manual_override_mask = 8;
+  uint32 base_open_mask = 9;
+  reserved 5;
+}
+
+enum HitTargetType {
+  HIT_TARGET_ARMOR = 0;
+  HIT_TARGET_RUNE = 1;
+}
+
+message HitReport {
+  uint32 shot_id = 1;
+  uint32 attacker_id = 2;
+  HitTargetType target_type = 3;
+  uint32 victim_id = 4;
+  uint32 armor_id = 5;
+  float impact_speed = 6;
+  int32 hit_pos_x_mm = 7;
+  int32 hit_pos_y_mm = 8;
+  Vec3 hit_world_pos = 9;
+  float flight_time_s = 10;
+  AmmoType ammo_type = 11;
+}
+
+enum FieldDevice {
+  FIELD_DEVICE_BASE = 0;
+  FIELD_DEVICE_STATION = 1;
+  FIELD_DEVICE_ENERGY = 2;
+  FIELD_DEVICE_OUTPOST = 3;
+  FIELD_DEVICE_CORE = 4;
+}
+
+enum FieldOperation {
+  FIELD_OPERATION_EDIT = 0;
+  FIELD_OPERATION_RESET_DEVICE = 1;
+  FIELD_OPERATION_RESET_ALL = 2;
+  FIELD_OPERATION_INTERACT_STEP = 3;
+  FIELD_OPERATION_NEXT_STEP = 4;
+  FIELD_OPERATION_INTERACT_AUTO = 5;
+  FIELD_OPERATION_RESUME_AUTO = 6;
+  // Transient display only. Omitting the device HP ends the preview.
+  FIELD_OPERATION_PREVIEW_HP = 7;
+}
+
+message PropPoseState {
+  uint32 team = 1;
+  FieldDevice device = 2;
+  FieldOperation operation = 3;
+  uint32 revision = 4;
+  optional int32 base_hp = 5;
+  optional double base_opening = 6;
+  optional double base_offset_mm = 7;
+  optional double station_door = 8;
+  optional int32 energy_spec = 9;
+  optional int32 energy_motion = 10;
+  optional int32 outpost_hp = 11;
+  optional int32 outpost_spin = 12;
+  optional int32 outpost_color = 13;
+  optional int32 difficulty = 14;
+  optional double core_target = 15;
+  optional int32 core_pose_index = 16;
+  optional double core_pose_value = 17;
+}
+
+message PropOverrideCommand { PropPoseState state = 2; }
+
+message RestingShot {
+  uint32 shooter_id = 1;
+  uint32 shot_id = 2;
+  Vec3 position = 3;
+  uint64 fired_at_ms = 4;
+}
+
+message RestingShots {
+  repeated RestingShot contacts = 1;
+  int64 reset_sequence = 2;
+  uint32 map_id = 3;
+}
+
+// Ch3, player -> host -> spectators. An empty graphics list clears the previous MCU overlay.
+message SightState {
+  uint32 robot_id = 1;
+  uint32 map_id = 2;
+  int64 reset_sequence = 3;
+  string room_id = 4;
+  uint64 join_seq = 5;
+  optional float muzzle_speed = 6;
+  repeated SightGraphic graphics = 7;
+}
+
+message SightGraphic {
+  uint32 name = 1;
+  uint32 type = 2;
+  uint32 layer = 3;
+  uint32 color = 4;
+  uint32 width = 5;
+  uint32 x = 6;
+  uint32 y = 7;
+  uint32 end_x = 8;
+  uint32 end_y = 9;
+  uint32 radius = 10;
+  uint32 start_angle = 11;
+  uint32 end_angle = 12;
+  uint32 font_size = 13;
+  string text = 14;
+}
+
+message FloorAmmoHeatmap {
+  repeated RestingShot contacts = 2;
+  bytes cells = 1;
+}
+
+enum PlayerActionType {
+  PLAYER_ACTION_NONE = 0;
+  PLAYER_ACTION_BUY_AMMO = 1;
+  PLAYER_ACTION_BUY_HP = 2;
+  PLAYER_ACTION_CONFIRM_RESPAWN = 3;
+  PLAYER_ACTION_BUY_RESPAWN = 4;
+  PLAYER_ACTION_SELECT_PERFORMANCE = 5;
+  PLAYER_ACTION_REMOTE_AMMO = 6;
+  PLAYER_ACTION_TRIGGER_POWER_RUNE = 7;
+  PLAYER_ACTION_SELECT_PRACTICE_RUNE = 8; // amount: 0 small, 1 large
+  PLAYER_ACTION_CHASSIS_OVERPOWER = 9; // Rising edge of the local 10 Hz chassis protection circuit.
+}
+
+// Match identity for a delayed trip. Only the host decides the penalty and duration.
+message ChassisOverpower {
+  uint32 map_id = 1;
+  int64 reset_sequence = 2;
+}
+
+message PlayerActionReq {
+  uint32 req_id = 1;
+  uint32 robot_id = 2;
+  PlayerActionType action = 3;
+  int32 amount = 4;
+  uint32 chassis_priority = 5;
+  uint32 weapon_priority = 6;
+  ChassisOverpower overpower = 7;
+}
+
+message RefereeCommand {
+  uint32 action = 1;
+  optional uint32 target_id = 2;
+  optional int32 value = 3;
+}
+
+message PlayerFeedback {
+  enum Kind {
+    REJECTED = 0;
+    ACCEPTED = 1;
+    DELIVERED = 2;
+    ADMIN_GRANTED = 3;
+    ADMIN_REVOKED = 4;
+    QUOTA_EXCEEDED = 5;
+  }
+  Kind kind = 1;
+  PlayerActionType action = 2;
+  int32 amount = 3;
+}

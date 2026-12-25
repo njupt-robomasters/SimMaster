@@ -1,0 +1,25 @@
+{
+  "name": "simmaster-web-monorepo",
+  "version": "0.13.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets:build": "node scripts/assets/build-assets.mjs",
+    "proto:gen": "node scripts/gen-proto.mjs",
+    "web:dev": "pnpm --filter @simmaster/web dev",
+    "web:build": "pnpm --filter @simmaster/web build",
+    "web:test": "pnpm --filter @simmaster/web test",
+    "preview:publish": "node scripts/publish-preview.mjs",
+    "preview:serve": "node scripts/preview-server.mjs",
+    "desktop:dev": "pnpm --filter @simmaster/desktop dev",
+    "desktop:package": "node scripts/package-desktop.mjs",
+    "engine:build": "node scripts/build-engine.mjs"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "meshoptimizer": "^0.22.0",
+    "sharp": "^0.34.1"
+  }
+}

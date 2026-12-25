@@ -1,0 +1,229 @@
+syntax = "proto3";
+
+package simmaster;
+
+option csharp_namespace = "SimMaster.Proto";
+
+enum MatchWinReasonCode {
+  MATCH_WIN_REASON_NONE = 0;
+  MATCH_WIN_REASON_BASE_DESTROYED = 1;
+  MATCH_WIN_REASON_ALL_ANNIHILATED = 2;
+  MATCH_WIN_REASON_VP_ZERO = 3;
+  MATCH_WIN_REASON_HIGHER_VP = 4;
+  MATCH_WIN_REASON_HIGHER_BASE_HP = 5;
+  MATCH_WIN_REASON_HIGHER_OUTPOST_HP = 6;
+  MATCH_WIN_REASON_HIGHER_DAMAGE = 7;
+  MATCH_WIN_REASON_HIGHER_LIVING_HP = 8;
+  MATCH_WIN_REASON_EARLIER_FIRST_DAMAGE = 9;
+  MATCH_WIN_REASON_HIGHER_AMMO_FIRED = 10;
+  MATCH_WIN_REASON_EARLIER_FIRST_SHOT = 11;
+  MATCH_WIN_REASON_DRAW = 12;
+  MATCH_WIN_REASON_ABORTED = 13;
+  MATCH_WIN_REASON_MANUAL_DECISION = 14;
+  MATCH_WIN_REASON_HIGHER_CONTROL = 15;
+}
+
+// ----------------------------------------------------------------------------
+// 2. 权威裁判数字快照（Channel 1: Sequenced）
+// ----------------------------------------------------------------------------
+
+message RobotMatchStatus {
+  uint32 robot_id = 1;
+  int32 hp = 2;
+  int32 max_hp = 3;
+  reserved 4;
+  int32 heat_limit = 5;
+  int32 ammo_remaining = 6;
+  uint32 level = 7;
+  reserved 8, 9;
+  double current_heat = 12;
+  double cooling = 13;
+  int32 reserve = 14;
+  int32 experience = 15;
+  bool online = 16;
+  bool locked = 17;
+  bool disabled = 18;
+  double combat = 19;
+  double respawn = 20;
+  double invulnerable = 21;
+  int32 chassis = 22;
+  int32 weapon = 23;
+  int64 damage = 24;
+  int32 kills = 25;
+  bool supply = 26;
+  double delivery = 27;
+  uint32 chassis_power_watts = 28;
+  uint32 experience_tenths = 29;
+  bool is_weak = 30;
+  double invulnerable_elapsed = 31;
+  double respawn_power_boost = 32;
+  bool is_fortress_active = 33;
+  double weakness_remaining = 34;
+  double weakness_total = 35;
+  double invulnerable_total = 36;
+  double pending_ammo_delay = 37;
+  double pending_heal_delay = 38;
+  double respawn_total = 39;
+  int32 pending_ammo = 40;
+  int32 pending_heal_amount = 41;
+  bool read_bar_respawn = 42;
+  bool red_card_ejected = 43;
+  uint32 yellow_cards = 44;
+  bool has_ever_joined = 45;
+  double yellow_window_seconds = 46;
+  double screen_block_seconds = 47;
+  double chassis_cut_seconds = 48;
+  int32 sentry_minutes_collected = 49;
+  int32 penalty_percent = 50;
+  uint32 penalty_offender_id = 51; // 0 = both teams
+  double fire_lock_remaining_seconds = 52;
+  double fire_lock_total_seconds = 53;
+  bool is_match_fire_locked = 54;
+  bool is_heat_locked = 55;
+  bool is_logged_out = 56;
+  double heat_at_lock = 57;
+  uint32 last_accepted_shot = 58;
+  double capture_seconds = 59;
+  double capture_hold_seconds = 60;
+  double overpower_remaining_seconds = 61; // Independent from yellow-card cuts.
+  uint32 rfid_mask_1 = 10;
+  uint32 rfid_mask_2 = 11;
+}
+
+message TeamStats {
+  int32 control = 1;
+  int64 damage = 2;
+  int64 shots = 3;
+  int32 hp = 4;
+  optional double first_damage = 5;
+  optional double first_shot = 6;
+  double logistics = 7;
+  bool shield = 8;
+  int32 ammo_purchased = 9;
+  optional double dart_window_seconds = 10; // Absent while closed, zero when the open gate's window has elapsed.
+  optional int32 minimum_base_hp = 11; // Lowest HP this round. An absent value falls back to the current HP.
+  double control_remainder = 12; // Fraction not included in the integer scoreboard, retained across host migration.
+}
+
+message ZoneState {
+  int32 id = 1;
+  int32 owner = 2;
+  double red = 3;
+  double blue = 4;
+  bool red_active = 5;
+  bool blue_active = 6;
+}
+
+message MatchTick {
+  MatchWinReasonCode win_reason_code = 20;
+  double elapsed = 21;
+  reserved 22;
+  TeamStats red = 23;
+  TeamStats blue = 24;
+  repeated ZoneState zones = 25;
+  int32 format = 26;
+  int32 stopped_outposts = 27;
+  int32 red_rebuilds = 28;
+  int32 blue_rebuilds = 29;
+  int32 open_base_mask = 30;
+  uint32 red_outpost_owner = 31;
+  uint32 blue_outpost_owner = 32;
+  uint32 stage = 1;
+  double phase_remaining_seconds = 2;
+  int32 red_gold = 3;
+  int32 blue_gold = 4;
+  int32 red_base_hp = 5;
+  int32 blue_base_hp = 6;
+  int32 red_outpost_hp = 7;
+  int32 blue_outpost_hp = 8;
+  reserved 9, 10, 12 to 14;
+  int32 winner_team = 11;
+  repeated RobotMatchStatus robots = 15;
+  repeated RobotBuffSnapshot robot_buffs = 16;
+  repeated TerritoryControlState territories = 17;
+  reserved 18;
+  reserved 19;
+  double total_seconds = 33;
+  uint32 paused_from_phase = 34;
+  int32 red_score = 35;
+  int32 blue_score = 36;
+  reserved 37, 44;
+  int64 server_unix_ms = 47;
+  uint64 meta_revision = 48;
+  repeated uint32 member_rtt_ms = 49; // Same order as RoomMeta.members
+  int64 sequence = 38;
+  int64 event_sequence = 39;
+  int32 current_round = 40;
+  int32 total_rounds = 41;
+  uint32 last_event_severity = 42;
+  int64 reset_sequence = 43;
+  // Seconds accumulated by attackers on each defending half.
+  double red_fortress_seconds = 45;
+  double blue_fortress_seconds = 46;
+  int32 red_fortress_spent = 50;
+  int32 blue_fortress_spent = 51;
+  PowerRuneTick rune = 52;
+}
+
+message PowerRuneTick {
+  double angle = 1;
+  sint32 direction = 2;
+  double time = 3;
+  double amplitude = 4;
+  double frequency = 5;
+  RuneSideTick red = 6;
+  RuneSideTick blue = 7;
+  int32 granted = 8;
+  bool practice_large = 9;
+  bool stopped = 10;
+}
+
+message RuneSideTick {
+  int32 stage = 1;
+  bool large = 2;
+  bool no_timeout = 3;
+  int32 opportunities = 4;
+  int32 completed_large = 5;
+  int32 lit = 6;
+  int32 locked = 7;
+  int32 groups = 8;
+  double remaining = 9;
+  double arm_time = 10;
+  double blanking = 11;
+  double bonus_experience = 12;
+  repeated sint32 rings = 13;
+  double average = 14;
+  bool in_step_mode = 15;
+  double auto_step_remaining = 16;
+}
+
+message RobotBuffSnapshot {
+  uint32 robot_id = 1;
+  uint32 buff_kind = 2;
+  float value = 3;
+  float remaining_seconds = 4;
+  uint32 source_code = 5;
+  float total_duration_seconds = 6;
+  bool sustained_active = 7;
+  uint32 outpost_side = 8; // 0 unspecified, 1 red half, 2 blue half. Identifies which tower grants healing during RFID grace.
+}
+
+message TerritoryControlState {
+  uint32 team = 1;
+  uint32 territory_kind = 2;
+  uint32 full_owner = 3; // Last full owner (0 red, 1 blue), also the physical tower's owner until rebuilt.
+  uint32 temporary_owner = 4; // 0 none, 1 red, 2 blue. Same as last full owner while a destroyed tower awaits rebuilding.
+  float capture_progress_seconds = 5;
+  float full_control_progress_seconds = 6;
+  bool red_active = 7;
+  bool blue_active = 8;
+  uint32 high_ground_holder = 9; // 0 unoccupied, 1 red, 2 blue
+}
+
+// Only used if a full roster with buffs exceeds one sequenced datagram.
+message TickPart {
+  uint64 frame_id = 1;
+  uint32 index = 2;
+  uint32 count = 3;
+  bytes data = 4;
+}

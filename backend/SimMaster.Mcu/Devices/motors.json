@@ -1,0 +1,11 @@
+{
+  "M3508":      { "protocol": "DJI_CURRENT", "maxTorqueNm": 6,     "maxCurrentA": 20,   "resistanceOhm": 0.09, "rawCurrent": 16384 },
+  "M2006":      { "protocol": "DJI_CURRENT", "maxTorqueNm": 1.8,   "maxCurrentA": 10,   "resistanceOhm": 0.16, "rawCurrent": 10000 },
+  "GM6020":     { "protocol": "DJI_CURRENT", "maxTorqueNm": 2.223, "maxCurrentA": 3,    "resistanceOhm": 0.8,  "rawCurrent": 16384,
+                  "voltage": { "commandIds": [511, 767], "fullScale": 25000, "backEmfPerRadS": 0.02964 } },
+  "DM8009":     { "protocol": "DM_MIT", "maxTorqueNm": 40, "maxCurrentA": 40, "resistanceOhm": 0.04, "speedRange": 45, "torqueRange": 54 },
+  "DM4310":     { "protocol": "DM_MIT", "maxTorqueNm": 7, "maxCurrentA": 7.5, "resistanceOhm": 0.12, "speedRange": 30, "torqueRange": 10 },
+  "RMD-L-7025": { "protocol": "RMD", "maxTorqueNm": 4.1, "maxCurrentA": 8.5, "resistanceOhm": 0.2 },
+  "VESC":       { "protocol": "VESC", "maxTorqueNm": 0.5, "maxCurrentA": 20, "resistanceOhm": 0.06, "inertia": 0.00008, "viscosity": 0.00002 },
+  "EL05":       { "protocol": "EL05", "maxTorqueNm": 6, "maxCurrentA": 11, "resistanceOhm": 0.2, "angleRange": 12.57, "speedRange": 50, "torqueRange": 6 }
+}

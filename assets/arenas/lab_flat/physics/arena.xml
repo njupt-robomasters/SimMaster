@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="simmaster_lab_flat">
+  <compiler angle="radian" autolimits="true" />
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" />
+  <worldbody>
+    <geom name="lab_floor" type="plane" pos="0 0 0" size="0 0 0.1" contype="1" conaffinity="2" friction="1.0 0.01 0.002" solref="0.008 1.2" solimp="0.9 0.95 0.002" rgba="0.22 0.25 0.29 1" />
+  </worldbody>
+</mujoco>

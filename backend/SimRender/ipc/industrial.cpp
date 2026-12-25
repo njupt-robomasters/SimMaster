@@ -1,0 +1,121 @@
+#include "industrial.hpp"
+#include "payload.hpp"
+
+#include <charconv>
+#include <stdexcept>
+
+using namespace Diligent;
+
+namespace simrender {
+namespace {
+const json::Value &required(const json::Value &params, const char *key) {
+    const auto *value = params.find(key);
+    if (!value) throw std::invalid_argument(std::string("Missing industrial camera parameter: ") + key);
+    return *value;
+}
+
+std::array<float, 3> vectorParam(const json::Value &params, const char *key) {
+    const auto &values = required(params, key).asArray();
+    if (values.size() != 3) throw std::invalid_argument("Expected three camera coordinates");
+    std::array<float, 3> result{};
+    for (size_t i = 0; i < result.size(); ++i) {
+        result[i] = static_cast<float>(values[i].asDouble());
+        if (!std::isfinite(result[i])) throw std::invalid_argument("Invalid camera coordinates");
+    }
+    return result;
+}
+} // namespace
+
+json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json::Value &params) {
+    if (!required(params, "enabled").asBool()) {
+        releaseDevice();
+        pixels.destroy();
+        fps = 0;
+        return json::Object{{"enabled", false}};
+    }
+    const int w = required(params, "width").asInt(), h = required(params, "height").asInt();
+    const int rate = required(params, "fps").asInt();
+    const double exposure = required(params, "exposureUs").asDouble();
+    const double gain = required(params, "gainDb").asDouble();
+    const auto &owner = required(params, "owner").asString();
+    const auto &arenaId = required(params, "arenaId").asString();
+    if (w < 64 || w > 1440 || h < 64 || h > 1080 || ((w | h) & 1) || rate < 10 || rate > 240 ||
+        exposure < 10 || exposure > 1000000 || gain < 0 || gain > 48 || owner.empty() || arenaId.empty())
+        throw std::invalid_argument("Invalid industrial camera parameters");
+
+    auto next = std::make_unique<OffscreenTargets>();
+    next->ensure(g, static_cast<unsigned>(w), static_cast<unsigned>(h), true);
+    const auto name = "simmaster_cam_" + std::to_string(platform::processId()) + "_" + std::to_string(++revision);
+    if (!pixels.create(name, next->width, next->height)) throw std::runtime_error("Camera framebuffer allocation failed");
+    targets = std::move(next);
+    view.owner = owner;
+    arena = arenaId;
+    profile.imaging = Imaging::preset(2);
+    profile.imaging.gainDb = static_cast<float>(gain);
+    profile.exposureMs = static_cast<float>(exposure * .001);
+    camera.setFovDeg(profile.imaging.fovDeg);
+    fps = rate;
+    pending = false;
+    return json::Object{{"enabled", true}, {"sharedMemory", shmDescriptor(pixels, revision)}};
+}
+
+void IndustrialCamera::pose(const json::Value &params) {
+    if (!fps) return;
+    const auto &ns = required(params, "timestampNs").asString();
+    const auto parsed = std::from_chars(ns.data(), ns.data() + ns.size(), timestamp);
+    if (parsed.ec != std::errc{} || parsed.ptr != ns.data() + ns.size())
+        throw std::invalid_argument("Invalid camera timestamp");
+    view.eye = vectorParam(params, "eye");
+    view.forward = vectorParam(params, "forward");
+    view.right = vectorParam(params, "right");
+    view.up = vectorParam(params, "up");
+    pending = true;
+    lastPose = Clock::now();
+}
+
+void IndustrialCamera::releaseDevice() {
+    targets.reset();
+    pending = false;
+    lastPose = {};
+}
+
+int IndustrialCamera::cadence(int viewportFps) const {
+    if (fps <= viewportFps || Clock::now() - lastPose > std::chrono::milliseconds(250)) return viewportFps;
+    return ((fps + viewportFps - 1) / viewportFps) * viewportFps;
+}
+
+void IndustrialCamera::tick(platform::GraphicsContext &g, Scene &scene, const PanelState &state, const PropState &props) {
+    if (!fps || !pixels.isValid()) return;
+    if (!targets) {
+        if (!pending) return;
+        targets = std::make_unique<OffscreenTargets>();
+        targets->ensure(g, pixels.width(), pixels.height(), true);
+    }
+    auto &t = *targets;
+    // Poll the older slot first. Never wait on the sensor GPU fence in the viewport loop.
+    for (const auto slot : {t.writeSlot, 1 - t.writeSlot}) {
+        if (!t.slotPending[slot]) continue;
+        if (t.fence[slot]->GetCompletedValue() < t.fenceValue[slot]) break;
+        MappedTextureSubresource map{};
+        g.context->MapTextureSubresource(t.staging[slot], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
+        if (!map.pData) break;
+        pixels.publishFrame(static_cast<const uint8_t *>(map.pData), static_cast<uint32_t>(map.Stride), false, slotTimes[slot]);
+        g.context->UnmapTextureSubresource(t.staging[slot], 0, 0);
+        t.slotPending[slot] = false;
+    }
+    const int slot = t.writeSlot;
+    if (!pending || t.slotPending[slot] || scene.arenaId() != arena) return;
+    profile.stadium = state.venue == 0;
+    profile.plateMaterial = state.plateMaterial;
+    profile.cncMaterial = state.cncMaterial;
+    scene.draw(t.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET), t.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL),
+               t.width, t.height, camera, 1, profile, props, &view);
+    g.context->CopyTexture(CopyTextureAttribs{t.color, kSessionTransition, t.staging[slot], kSessionTransition});
+    g.context->EnqueueSignal(t.fence[slot], ++t.fenceValue[slot]);
+    t.slotPending[slot] = true;
+    slotTimes[slot] = timestamp;
+    t.writeSlot = 1 - slot;
+    pending = false;
+}
+
+} // namespace simrender

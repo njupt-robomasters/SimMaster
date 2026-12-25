@@ -1,0 +1,198 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="wheel_legged_robot">
+  <compiler angle="radian" autolimits="true" />
+  <option>
+    <!-- Use a single contact for adjacent mesh faces along a wheel cylinder. -->
+    <flag multiccd="disable" />
+  </option>
+  <asset>
+    <material name="collision_debug" rgba="0.10 0.85 0.35 0.25" />
+    <mesh name="base_link_col" file="collision/base_link_col.stl" inertia="convex" />
+    <mesh name="left_thigh_link_col" file="collision/left_thigh_link_col.stl" inertia="convex" />
+    <mesh name="left_calf_link_col" file="collision/left_calf_link_col.stl" inertia="convex" />
+    <mesh name="right_thigh_link_col" file="collision/right_thigh_link_col.stl" inertia="convex" />
+    <mesh name="right_calf_link_col" file="collision/right_calf_link_col.stl" inertia="convex" />
+    <mesh name="gimbal_yaw_link_col" file="collision/gimbal_yaw_link_col.stl" inertia="convex" />
+    <mesh name="gimbal_pitch_link_col" file="collision/gimbal_pitch_link_col.stl" inertia="convex" />
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0">
+      <freejoint name="root_free" />
+      <site name="imu_site" pos="0 0 0" size="0.01" rgba="1 0 0 0" />
+      <camera name="chase_cam" mode="trackcom" pos="-1.15 0 0.48" xyaxes="0 -1 0 0.35 0 0.94" fovy="55" />
+      <inertial pos="0.010156 -0.001096 -0.030342" mass="14.365653" fullinertia="0.268457159 0.277736846 0.470705920 0.000443239 0.006157483 0.000057720" />
+      <geom name="base_link_col_geom" type="mesh" mesh="base_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      <geom name="chassis_guard" type="cylinder" size="0.317 0.045" pos="0 0 -0.035" contype="2" conaffinity="1" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="2" mass="0" />
+      <body name="left_thigh_link" pos="0.000000 0.179516 0.000000">
+        <joint name="left_hip_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.001" damping="0.05" frictionloss="0.02" />
+        <site name="left_gas_rod_site" pos="-0.013766 0.002500 -0.049107" size="0.004" rgba="0 0 0 0" />
+        <inertial pos="-0.078164 0.003329 -0.001060" mass="0.484603" fullinertia="0.000252104 0.003391545 0.003297054 -0.000021553 -0.000029234 -0.000005518" />
+        <geom name="left_thigh_link_col_geom" type="mesh" mesh="left_thigh_link_col" contype="2" conaffinity="1" friction="0.18 0.005 0.001" solref="0.004 1" solimp="0.96 0.99 0.001" material="collision_debug" group="3" mass="0" />
+        <body name="left_calf_link" pos="-0.209853 0.018500 -0.007843">
+          <joint name="left_knee_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="true" range="-0.2 1.2" armature="0.005" damping="0.7" frictionloss="0.02" solreflimit="0.006 1" />
+          <site name="left_gas_cyl_site" pos="0.036432 -0.016000 -0.032214" size="0.004" rgba="0 0 0 0" />
+          <inertial pos="0.121837 0.003379 -0.077621" mass="0.651792" fullinertia="0.002609137 0.008395766 0.006069245 -0.000531747 0.003671769 0.000332656" />
+          <geom name="left_calf_link_col_geom" type="mesh" mesh="left_calf_link_col" contype="2" conaffinity="1" friction="0.18 0.005 0.001" solref="0.004 1" solimp="0.96 0.99 0.001" material="collision_debug" group="3" mass="0" />
+          <body name="left_wheel_link" pos="0.209853 0.031500 -0.132157">
+            <joint name="left_wheel_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.002" damping="0.01" frictionloss="0.01" />
+            <inertial pos="-0.000002 0.000860 0.000015" mass="0.337926" fullinertia="0.000331149 0.000622309 0.000331406 -0.000000000 -0.000000028 0.000000004" />
+            <geom name="left_wheel_link_col_cyl" type="cylinder" size="0.060000 0.012500" euler="1.5707963 0 0" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" margin="0.0006" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="left_gas_spring_cyl_link" pos="0.036432 -0.016000 -0.032214">
+            <joint name="left_gas_spring_cyl_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="0.031297 -0.000275 -0.001777" mass="0.030144" fullinertia="0.000001240 0.000032326 0.000032251 -0.000000255 0.000001767 0.000000014" />
+          </body>
+        </body>
+        <body name="left_mid_rocker_link" pos="-0.113321 0.015000 -0.004235">
+          <joint name="left_mid_rocker_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="0.026399 -0.001193 -0.012721" mass="0.057550" fullinertia="0.000092841 0.000244638 0.000154348 -0.000001343 0.000114800 0.000000716" />
+          <body name="left_calf_rod_link" pos="-0.045696 -0.010100 0.048999">
+            <joint name="left_calf_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="-0.048266 0.000257 -0.001804" mass="0.053475" fullinertia="0.000002140 0.000097130 0.000095799 0.000000000 -0.000003505 0.000000000" />
+          </body>
+        </body>
+        <body name="left_calf_drive_crank_link" pos="0.000000 0.013500 0.000000">
+          <joint name="left_calf_drive_crank_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="0.017275 -0.013455 -0.000231" mass="0.212878" fullinertia="0.000104620 0.000353465 0.000361399 -0.000057715 0.000003432 0.000000771" />
+          <body name="left_thigh_rod_link" pos="0.113390 -0.008600 -0.001515">
+            <joint name="left_thigh_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="-0.054159 0.000335 -0.040462" mass="0.065157" fullinertia="0.000067176 0.000214113 0.000147874 -0.000000054 -0.000095759 0.000000082" />
+          </body>
+        </body>
+        <body name="left_gas_spring_rod_link" pos="-0.013766 0.002500 -0.049107">
+          <joint name="left_gas_spring_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="-0.014398 0.001415 -0.000777" mass="0.013974" fullinertia="0.000000426 0.000006405 0.000006202 -0.000000170 0.000000317 0.000000015" />
+        </body>
+      </body>
+      <body name="right_thigh_link" pos="0.000000 -0.179484 0.000000">
+        <joint name="right_hip_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.001" damping="0.05" frictionloss="0.02" />
+        <site name="right_gas_rod_site" pos="-0.013766 -0.002500 -0.049107" size="0.004" rgba="0 0 0 0" />
+        <inertial pos="-0.076437 -0.003873 -0.000841" mass="0.495615" fullinertia="0.000263982 0.003463903 0.003371259 0.000042071 -0.000037352 0.000007563" />
+        <geom name="right_thigh_link_col_geom" type="mesh" mesh="right_thigh_link_col" contype="2" conaffinity="1" friction="0.18 0.005 0.001" solref="0.004 1" solimp="0.96 0.99 0.001" material="collision_debug" group="3" mass="0" />
+        <body name="right_calf_link" pos="-0.209853 -0.018500 -0.007843">
+          <joint name="right_knee_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="true" range="-0.2 1.2" armature="0.005" damping="0.7" frictionloss="0.02" solreflimit="0.006 1" />
+          <site name="right_gas_cyl_site" pos="0.036432 0.016000 -0.032214" size="0.004" rgba="0 0 0 0" />
+          <inertial pos="0.120078 -0.003457 -0.076457" mass="0.692992" fullinertia="0.002713995 0.008674399 0.006252198 0.000553923 0.003802943 -0.000349968" />
+          <geom name="right_calf_link_col_geom" type="mesh" mesh="right_calf_link_col" contype="2" conaffinity="1" friction="0.18 0.005 0.001" solref="0.004 1" solimp="0.96 0.99 0.001" material="collision_debug" group="3" mass="0" />
+          <body name="right_wheel_link" pos="0.209853 -0.032000 -0.132157">
+            <joint name="right_wheel_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.002" damping="0.01" frictionloss="0.01" />
+            <inertial pos="0.000009 -0.000635 0.000012" mass="0.337926" fullinertia="0.000331103 0.000622309 0.000331175 -0.000000002 0.000000127 -0.000000003" />
+            <geom name="right_wheel_link_col_cyl" type="cylinder" size="0.060000 0.012500" euler="1.5707963 0 0" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" margin="0.0006" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="right_gas_spring_cyl_link" pos="0.036432 0.016000 -0.032214">
+            <joint name="right_gas_spring_cyl_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="0.029615 -0.001670 -0.001682" mass="0.032465" fullinertia="0.000001719 0.000036042 0.000036385 -0.000001601 0.000001975 0.000000091" />
+          </body>
+        </body>
+        <body name="right_mid_rocker_link" pos="-0.113321 -0.015000 -0.004235">
+          <joint name="right_mid_rocker_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="0.027794 0.003690 -0.012500" mass="0.069949" fullinertia="0.000140527 0.000370032 0.000236597 0.000000212 0.000174656 -0.000000896" />
+          <body name="right_calf_rod_link" pos="-0.045696 0.010100 0.048999">
+            <joint name="right_calf_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="-0.048266 -0.000257 -0.001804" mass="0.053475" fullinertia="0.000002140 0.000097130 0.000095799 0.000000000 -0.000003505 0.000000000" />
+          </body>
+        </body>
+        <body name="right_calf_drive_crank_link" pos="0.000000 -0.013500 0.000000">
+          <joint name="right_calf_drive_crank_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="0.018727 0.012934 -0.000250" mass="0.233918" fullinertia="0.000108395 0.000419352 0.000426370 0.000055203 0.000004250 -0.000000738" />
+          <body name="right_thigh_rod_link" pos="0.113390 0.008600 -0.001515">
+            <joint name="right_thigh_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+            <inertial pos="-0.054159 -0.000335 -0.040462" mass="0.065157" fullinertia="0.000067176 0.000214113 0.000147874 0.000000054 -0.000095759 -0.000000082" />
+          </body>
+        </body>
+        <body name="right_gas_spring_rod_link" pos="-0.013766 -0.002500 -0.049107">
+          <joint name="right_gas_spring_rod_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="false" armature="0.0005" damping="0.005" />
+          <inertial pos="-0.012794 -0.001260 0.000640" mass="0.015865" fullinertia="0.000000424 0.000006739 0.000006606 0.000000138 0.000000350 -0.000000002" />
+        </body>
+      </body>
+      <body name="gimbal_yaw_link" pos="0.000026 0.000000 0.062500">
+        <joint name="gimbal_yaw_joint" type="hinge" axis="0.000000 0.000000 1.000000" limited="false" armature="0.003" damping="0.02" frictionloss="0.01" />
+        <inertial pos="-0.052453 -0.026359 0.091274" mass="1.540902" fullinertia="0.010640828 0.010280533 0.008234520 0.000032341 0.002964218 -0.001517693" />
+        <geom name="gimbal_yaw_link_col_geom" type="mesh" mesh="gimbal_yaw_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+        <body name="gimbal_pitch_link" pos="0.003000 0.000000 0.142600">
+          <joint name="gimbal_pitch_joint" type="hinge" axis="0.000000 1.000000 0.000000" limited="true" range="-0.6 0.6" armature="0.01" damping="0.02" frictionloss="0.17" solreffriction="0.002 1" />
+          <camera name="fpv" pos="0.165 0 0.078" xyaxes="0 -1 0 0 0 1" fovy="65" />
+          <inertial pos="-0.007109 -0.000958 0.044166" mass="2.002482" fullinertia="0.004295719 0.014605484 0.012615152 -0.000156958 0.001583327 -0.000058731" />
+          <geom name="gimbal_pitch_link_col_geom" type="mesh" mesh="gimbal_pitch_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="base_link" body2="left_thigh_link" />
+    <exclude body1="base_link" body2="right_thigh_link" />
+    <exclude body1="base_link" body2="left_calf_link" />
+    <exclude body1="base_link" body2="right_calf_link" />
+    <exclude body1="base_link" body2="left_wheel_link" />
+    <exclude body1="base_link" body2="right_wheel_link" />
+    <exclude body1="base_link" body2="gimbal_yaw_link" />
+    <exclude body1="base_link" body2="gimbal_pitch_link" />
+    <exclude body1="left_thigh_link" body2="left_calf_link" />
+    <exclude body1="left_thigh_link" body2="left_wheel_link" />
+    <exclude body1="left_calf_link" body2="left_wheel_link" />
+    <exclude body1="right_thigh_link" body2="right_calf_link" />
+    <exclude body1="right_thigh_link" body2="right_wheel_link" />
+    <exclude body1="right_calf_link" body2="right_wheel_link" />
+    <exclude body1="gimbal_yaw_link" body2="gimbal_pitch_link" />
+    <exclude body1="left_thigh_link" body2="right_thigh_link" />
+    <exclude body1="left_calf_link" body2="right_calf_link" />
+    <exclude body1="left_wheel_link" body2="right_wheel_link" />
+    <exclude body1="left_thigh_link" body2="gimbal_yaw_link" />
+    <exclude body1="right_thigh_link" body2="gimbal_yaw_link" />
+  </contact>
+  <equality>
+    <joint name="mimic_left_gas_spring_cyl_joint" joint1="left_gas_spring_cyl_joint" joint2="left_knee_joint" polycoef="0.000000 -1.160000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_left_mid_rocker_joint" joint1="left_mid_rocker_joint" joint2="left_knee_joint" polycoef="0.000000 1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_left_calf_rod_joint" joint1="left_calf_rod_joint" joint2="left_knee_joint" polycoef="0.000000 -1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_left_calf_drive_crank_joint" joint1="left_calf_drive_crank_joint" joint2="left_knee_joint" polycoef="0.000000 1.600000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_left_thigh_rod_joint" joint1="left_thigh_rod_joint" joint2="left_knee_joint" polycoef="0.000000 -1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_left_gas_spring_rod_joint" joint1="left_gas_spring_rod_joint" joint2="left_knee_joint" polycoef="0.000000 -0.160000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_gas_spring_cyl_joint" joint1="right_gas_spring_cyl_joint" joint2="right_knee_joint" polycoef="0.000000 -1.160000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_mid_rocker_joint" joint1="right_mid_rocker_joint" joint2="right_knee_joint" polycoef="0.000000 1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_calf_rod_joint" joint1="right_calf_rod_joint" joint2="right_knee_joint" polycoef="0.000000 -1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_calf_drive_crank_joint" joint1="right_calf_drive_crank_joint" joint2="right_knee_joint" polycoef="0.000000 1.600000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_thigh_rod_joint" joint1="right_thigh_rod_joint" joint2="right_knee_joint" polycoef="0.000000 -1.000000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+    <joint name="mimic_right_gas_spring_rod_joint" joint1="right_gas_spring_rod_joint" joint2="right_knee_joint" polycoef="0.000000 -0.160000 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+  </equality>
+  <tendon>
+    <spatial name="left_gas_spring" stiffness="1600" springlength="0.47765" damping="25" width="0.002" rgba="0 0 0 0">
+      <site site="left_gas_rod_site" />
+      <site site="left_gas_cyl_site" />
+    </spatial>
+    <spatial name="right_gas_spring" stiffness="1600" springlength="0.47765" damping="25" width="0.002" rgba="0 0 0 0">
+      <site site="right_gas_rod_site" />
+      <site site="right_gas_cyl_site" />
+    </spatial>
+  </tendon>
+  <actuator>
+    <motor name="left_hip_motor" joint="left_hip_joint" gear="1" ctrllimited="true" ctrlrange="-40 40" />
+    <motor name="left_knee_motor" joint="left_knee_joint" gear="1" ctrllimited="true" ctrlrange="-40 40" />
+    <motor name="left_wheel_motor" joint="left_wheel_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="right_hip_motor" joint="right_hip_joint" gear="1" ctrllimited="true" ctrlrange="-40 40" />
+    <motor name="right_knee_motor" joint="right_knee_joint" gear="1" ctrllimited="true" ctrlrange="-40 40" />
+    <motor name="right_wheel_motor" joint="right_wheel_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="gimbal_yaw_motor" joint="gimbal_yaw_joint" gear="1" ctrllimited="true" ctrlrange="-6 6" />
+    <motor name="gimbal_pitch_motor" joint="gimbal_pitch_joint" gear="1" ctrllimited="true" ctrlrange="-6 6" />
+  </actuator>
+  <sensor>
+    <framequat name="imu_quat" objtype="site" objname="imu_site" />
+    <gyro name="imu_gyro" site="imu_site" />
+    <accelerometer name="imu_acc" site="imu_site" />
+    <jointpos name="left_hip_pos" joint="left_hip_joint" />
+    <jointvel name="left_hip_vel" joint="left_hip_joint" />
+    <jointpos name="left_knee_pos" joint="left_knee_joint" />
+    <jointvel name="left_knee_vel" joint="left_knee_joint" />
+    <jointpos name="left_wheel_pos" joint="left_wheel_joint" />
+    <jointvel name="left_wheel_vel" joint="left_wheel_joint" />
+    <jointpos name="right_hip_pos" joint="right_hip_joint" />
+    <jointvel name="right_hip_vel" joint="right_hip_joint" />
+    <jointpos name="right_knee_pos" joint="right_knee_joint" />
+    <jointvel name="right_knee_vel" joint="right_knee_joint" />
+    <jointpos name="right_wheel_pos" joint="right_wheel_joint" />
+    <jointvel name="right_wheel_vel" joint="right_wheel_joint" />
+    <jointpos name="gimbal_yaw_pos" joint="gimbal_yaw_joint" />
+    <jointvel name="gimbal_yaw_vel" joint="gimbal_yaw_joint" />
+    <jointpos name="gimbal_pitch_pos" joint="gimbal_pitch_joint" />
+    <jointvel name="gimbal_pitch_vel" joint="gimbal_pitch_joint" />
+  </sensor>
+</mujoco>

@@ -1,0 +1,479 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="tunnel_sentry">
+  <compiler angle="radian" autolimits="true" />
+  <asset>
+    <material name="collision_debug" rgba="0.10 0.85 0.35 0.25" />
+    <mesh name="base_link_col" file="collision/base_link_col.stl" inertia="convex" />
+    <mesh name="yaw1_link_col" file="collision/yaw1_link_col.stl" inertia="convex" />
+    <mesh name="pitch2_link_col" file="collision/pitch2_link_col.stl" inertia="convex" />
+    <mesh name="yaw2_link_col" file="collision/yaw2_link_col.stl" inertia="convex" />
+    <mesh name="pitch1_link_col" file="collision/pitch1_link_col.stl" inertia="convex" />
+    <mesh name="uwb_link_col" file="collision/uwb_link_col.stl" inertia="convex" />
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0">
+      <freejoint name="root_free" />
+      <site name="imu_site" pos="0 0 0.05" size="0.01" rgba="1 0 0 0" />
+      <camera name="chase_cam" mode="trackcom" pos="-1.25 0 0.55" xyaxes="0 -1 0 0.35 0 0.94" fovy="55" />
+      <inertial pos="0.00000 -0.00000 0.02708" mass="14.4800" diaginertia="0.458148 0.458148 0.851511" />
+      <geom name="base_link_col_geom" type="mesh" mesh="base_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+      <body name="guide_fx_fl" pos="0.08500 0.05500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fx_fl_jnt" type="hinge" axis="0 1 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fx_fl_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fx_fr" pos="0.08500 -0.05500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fx_fr_jnt" type="hinge" axis="0 1 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fx_fr_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fx_rl" pos="-0.08500 0.05500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fx_rl_jnt" type="hinge" axis="0 1 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fx_rl_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fx_rr" pos="-0.08500 -0.05500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fx_rr_jnt" type="hinge" axis="0 1 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fx_rr_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fy_fl" pos="0.05500 0.08500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fy_fl_jnt" type="hinge" axis="1 0 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fy_fl_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fy_fr" pos="0.05500 -0.08500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fy_fr_jnt" type="hinge" axis="1 0 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fy_fr_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fy_rl" pos="-0.05500 0.08500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fy_rl_jnt" type="hinge" axis="1 0 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fy_rl_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="guide_fy_rr" pos="-0.05500 -0.08500 -0.01950">
+        <inertial pos="0 0 0" mass="0.015" diaginertia="2e-6 2e-6 2e-6" />
+        <joint name="guide_fy_rr_jnt" type="hinge" axis="1 0 0" limited="false" damping="0.0003" armature="0.0001" />
+        <geom name="guide_fy_rr_col" type="sphere" size="0.0090" contype="2" conaffinity="1" condim="3" friction="0.10 0.005 0.001" solref="0.004 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+      </body>
+      <body name="susp_fl" pos="0.21979 0.21979 0.01000">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="5e-5 5e-5 5e-5" />
+        <joint name="susp_fl_joint" type="slide" axis="0 0 1" limited="true" range="-0.022 0.024" stiffness="4600" damping="175" springref="0.0" armature="0.01" />
+        <body name="wheel_fl" pos="0 0 0">
+          <joint name="wheel_fl_joint" type="hinge" axis="0.707107 0.707107 0" limited="false" armature="0.004" damping="0.004" frictionloss="0.005" />
+          <inertial pos="0.00000 0.00000 0.00000" mass="0.5220" diaginertia="0.001284 0.001276 0.001087" />
+          <body name="wheel_fl_r0_0" pos="0.03186 -0.04741 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_0_jnt" type="hinge" axis="0.000000 0.000000 1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 0.000000 1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_1" pos="0.02025 -0.03580 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_1_jnt" type="hinge" axis="-0.500000 0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_1_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_2" pos="-0.00778 -0.00778 0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_2_jnt" type="hinge" axis="-0.707107 0.707107 0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_2_col" type="capsule" size="0.00900 0.0075" zaxis="-0.707107 0.707107 0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_3" pos="-0.03580 0.02025 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_3_jnt" type="hinge" axis="-0.500000 0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_3_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_4" pos="-0.04741 0.03186 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_4_jnt" type="hinge" axis="-0.000000 0.000000 -1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_4_col" type="capsule" size="0.00900 0.0075" zaxis="-0.000000 0.000000 -1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_5" pos="-0.03580 0.02025 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_5_jnt" type="hinge" axis="0.500000 -0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_5_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 -0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_6" pos="-0.00778 -0.00778 -0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_6_jnt" type="hinge" axis="0.707107 -0.707107 -0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_6_col" type="capsule" size="0.00900 0.0075" zaxis="0.707107 -0.707107 -0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r0_7" pos="0.02025 -0.03580 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r0_7_jnt" type="hinge" axis="0.500000 -0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r0_7_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 -0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_0" pos="0.04440 -0.02884 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_0_jnt" type="hinge" axis="-0.270598 0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_0_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_1" pos="0.02295 -0.00739 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_1_jnt" type="hinge" axis="-0.653281 0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_1_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_2" pos="-0.00739 0.02295 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_2_jnt" type="hinge" axis="-0.653281 0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_2_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_3" pos="-0.02884 0.04440 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_3_jnt" type="hinge" axis="-0.270598 0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_3_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_4" pos="-0.02884 0.04440 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_4_jnt" type="hinge" axis="0.270598 -0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_4_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 -0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_5" pos="-0.00739 0.02295 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_5_jnt" type="hinge" axis="0.653281 -0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_5_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 -0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_6" pos="0.02295 -0.00739 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_6_jnt" type="hinge" axis="0.653281 -0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_6_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 -0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fl_r1_7" pos="0.04440 -0.02884 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fl_r1_7_jnt" type="hinge" axis="0.270598 -0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fl_r1_7_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 -0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+        </body>
+      </body>
+      <body name="susp_fr" pos="0.21979 -0.21979 0.01000">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="5e-5 5e-5 5e-5" />
+        <joint name="susp_fr_joint" type="slide" axis="0 0 1" limited="true" range="-0.022 0.024" stiffness="4600" damping="175" springref="0.0" armature="0.01" />
+        <body name="wheel_fr" pos="0 0 0">
+          <joint name="wheel_fr_joint" type="hinge" axis="0.707107 -0.707107 0" limited="false" armature="0.004" damping="0.004" frictionloss="0.005" />
+          <inertial pos="0.00000 -0.00000 0.00000" mass="0.5220" diaginertia="0.001276 0.001284 0.001087" />
+          <body name="wheel_fr_r0_0" pos="-0.04741 -0.03186 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_0_jnt" type="hinge" axis="0.000000 0.000000 1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 0.000000 1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_1" pos="-0.03580 -0.02025 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_1_jnt" type="hinge" axis="0.500000 0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_1_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_2" pos="-0.00778 0.00778 0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_2_jnt" type="hinge" axis="0.707107 0.707107 0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_2_col" type="capsule" size="0.00900 0.0075" zaxis="0.707107 0.707107 0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_3" pos="0.02025 0.03580 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_3_jnt" type="hinge" axis="0.500000 0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_3_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_4" pos="0.03186 0.04741 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_4_jnt" type="hinge" axis="0.000000 0.000000 -1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_4_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 0.000000 -1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_5" pos="0.02025 0.03580 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_5_jnt" type="hinge" axis="-0.500000 -0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_5_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 -0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_6" pos="-0.00778 0.00778 -0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_6_jnt" type="hinge" axis="-0.707107 -0.707107 -0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_6_col" type="capsule" size="0.00900 0.0075" zaxis="-0.707107 -0.707107 -0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r0_7" pos="-0.03580 -0.02025 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r0_7_jnt" type="hinge" axis="-0.500000 -0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r0_7_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 -0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_0" pos="-0.02884 -0.04440 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_0_jnt" type="hinge" axis="0.270598 0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_1" pos="-0.00739 -0.02295 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_1_jnt" type="hinge" axis="0.653281 0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_1_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_2" pos="0.02295 0.00739 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_2_jnt" type="hinge" axis="0.653281 0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_2_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_3" pos="0.04440 0.02884 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_3_jnt" type="hinge" axis="0.270598 0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_3_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_4" pos="0.04440 0.02884 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_4_jnt" type="hinge" axis="-0.270598 -0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_4_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 -0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_5" pos="0.02295 0.00739 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_5_jnt" type="hinge" axis="-0.653281 -0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_5_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 -0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_6" pos="-0.00739 -0.02295 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_6_jnt" type="hinge" axis="-0.653281 -0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_6_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 -0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_fr_r1_7" pos="-0.02884 -0.04440 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_fr_r1_7_jnt" type="hinge" axis="-0.270598 -0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_fr_r1_7_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 -0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+        </body>
+      </body>
+      <body name="susp_rl" pos="-0.21979 0.21979 0.01000">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="5e-5 5e-5 5e-5" />
+        <joint name="susp_rl_joint" type="slide" axis="0 0 1" limited="true" range="-0.022 0.024" stiffness="4600" damping="175" springref="0.0" armature="0.01" />
+        <body name="wheel_rl" pos="0 0 0">
+          <joint name="wheel_rl_joint" type="hinge" axis="-0.707107 0.707107 0" limited="false" armature="0.004" damping="0.004" frictionloss="0.005" />
+          <inertial pos="-0.00000 0.00000 0.00000" mass="0.5220" diaginertia="0.001276 0.001284 0.001087" />
+          <body name="wheel_rl_r0_0" pos="0.04741 0.03186 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_0_jnt" type="hinge" axis="0.000000 0.000000 1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 0.000000 1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_1" pos="0.03580 0.02025 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_1_jnt" type="hinge" axis="-0.500000 -0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_1_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 -0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_2" pos="0.00778 -0.00778 0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_2_jnt" type="hinge" axis="-0.707107 -0.707107 0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_2_col" type="capsule" size="0.00900 0.0075" zaxis="-0.707107 -0.707107 0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_3" pos="-0.02025 -0.03580 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_3_jnt" type="hinge" axis="-0.500000 -0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_3_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 -0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_4" pos="-0.03186 -0.04741 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_4_jnt" type="hinge" axis="-0.000000 -0.000000 -1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_4_col" type="capsule" size="0.00900 0.0075" zaxis="-0.000000 -0.000000 -1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_5" pos="-0.02025 -0.03580 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_5_jnt" type="hinge" axis="0.500000 0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_5_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_6" pos="0.00778 -0.00778 -0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_6_jnt" type="hinge" axis="0.707107 0.707107 -0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_6_col" type="capsule" size="0.00900 0.0075" zaxis="0.707107 0.707107 -0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r0_7" pos="0.03580 0.02025 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r0_7_jnt" type="hinge" axis="0.500000 0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r0_7_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_0" pos="0.02884 0.04440 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_0_jnt" type="hinge" axis="-0.270598 -0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_0_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 -0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_1" pos="0.00739 0.02295 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_1_jnt" type="hinge" axis="-0.653281 -0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_1_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 -0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_2" pos="-0.02295 -0.00739 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_2_jnt" type="hinge" axis="-0.653281 -0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_2_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 -0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_3" pos="-0.04440 -0.02884 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_3_jnt" type="hinge" axis="-0.270598 -0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_3_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 -0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_4" pos="-0.04440 -0.02884 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_4_jnt" type="hinge" axis="0.270598 0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_4_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_5" pos="-0.02295 -0.00739 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_5_jnt" type="hinge" axis="0.653281 0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_5_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_6" pos="0.00739 0.02295 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_6_jnt" type="hinge" axis="0.653281 0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_6_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rl_r1_7" pos="0.02884 0.04440 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rl_r1_7_jnt" type="hinge" axis="0.270598 0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rl_r1_7_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+        </body>
+      </body>
+      <body name="susp_rr" pos="-0.21979 -0.21979 0.01000">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="5e-5 5e-5 5e-5" />
+        <joint name="susp_rr_joint" type="slide" axis="0 0 1" limited="true" range="-0.022 0.024" stiffness="4600" damping="175" springref="0.0" armature="0.01" />
+        <body name="wheel_rr" pos="0 0 0">
+          <joint name="wheel_rr_joint" type="hinge" axis="-0.707107 -0.707107 0" limited="false" armature="0.004" damping="0.004" frictionloss="0.005" />
+          <inertial pos="-0.00000 -0.00000 0.00000" mass="0.5220" diaginertia="0.001284 0.001276 0.001087" />
+          <body name="wheel_rr_r0_0" pos="-0.03186 0.04741 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_0_jnt" type="hinge" axis="0.000000 0.000000 1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 0.000000 1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_1" pos="-0.02025 0.03580 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_1_jnt" type="hinge" axis="0.500000 -0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_1_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 -0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_2" pos="0.00778 0.00778 0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_2_jnt" type="hinge" axis="0.707107 -0.707107 0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_2_col" type="capsule" size="0.00900 0.0075" zaxis="0.707107 -0.707107 0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_3" pos="0.03580 -0.02025 0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_3_jnt" type="hinge" axis="0.500000 -0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_3_col" type="capsule" size="0.00900 0.0075" zaxis="0.500000 -0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_4" pos="0.04741 -0.03186 0.00000">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_4_jnt" type="hinge" axis="0.000000 -0.000000 -1.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_4_col" type="capsule" size="0.00900 0.0075" zaxis="0.000000 -0.000000 -1.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_5" pos="0.03580 -0.02025 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_5_jnt" type="hinge" axis="-0.500000 0.500000 -0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_5_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 0.500000 -0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_6" pos="0.00778 0.00778 -0.05605">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_6_jnt" type="hinge" axis="-0.707107 0.707107 -0.000000" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_6_col" type="capsule" size="0.00900 0.0075" zaxis="-0.707107 0.707107 -0.000000" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r0_7" pos="-0.02025 0.03580 -0.03963">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r0_7_jnt" type="hinge" axis="-0.500000 0.500000 0.707107" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r0_7_col" type="capsule" size="0.00900 0.0075" zaxis="-0.500000 0.500000 0.707107" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_0" pos="-0.04440 0.02884 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_0_jnt" type="hinge" axis="0.270598 -0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_0_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 -0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_1" pos="-0.02295 0.00739 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_1_jnt" type="hinge" axis="0.653281 -0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_1_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 -0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_2" pos="0.00739 -0.02295 0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_2_jnt" type="hinge" axis="0.653281 -0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_2_col" type="capsule" size="0.00900 0.0075" zaxis="0.653281 -0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_3" pos="0.02884 -0.04440 0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_3_jnt" type="hinge" axis="0.270598 -0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_3_col" type="capsule" size="0.00900 0.0075" zaxis="0.270598 -0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_4" pos="0.02884 -0.04440 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_4_jnt" type="hinge" axis="-0.270598 0.270598 -0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_4_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 0.270598 -0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_5" pos="0.00739 -0.02295 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_5_jnt" type="hinge" axis="-0.653281 0.653281 -0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_5_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 0.653281 -0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_6" pos="-0.02295 0.00739 -0.05178">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_6_jnt" type="hinge" axis="-0.653281 0.653281 0.382683" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_6_col" type="capsule" size="0.00900 0.0075" zaxis="-0.653281 0.653281 0.382683" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+          <body name="wheel_rr_r1_7" pos="-0.04440 0.02884 -0.02145">
+            <inertial pos="0 0 0" mass="0.008" diaginertia="2e-6 2e-6 2e-6" />
+            <joint name="wheel_rr_r1_7_jnt" type="hinge" axis="-0.270598 0.270598 0.923880" limited="false" damping="0.00035" armature="0" />
+            <geom name="wheel_rr_r1_7_col" type="capsule" size="0.00900 0.0075" zaxis="-0.270598 0.270598 0.923880" contype="2" conaffinity="1" condim="3" friction="0.52 0.005 0.001" solref="0.005 1" solimp="0.97 0.995 0.001" material="collision_debug" group="3" mass="0" />
+          </body>
+        </body>
+      </body>
+      <body name="yaw1_link" pos="0.00000 0.00000 0.02300">
+        <joint name="yaw1_joint" type="hinge" axis="0 0 1" limited="false" armature="0.01" damping="0.08" />
+        <inertial pos="-0.05688 -0.00662 0.05446" mass="3.2000" diaginertia="0.073273 0.056962 0.107620" />
+        <geom name="yaw1_link_col_geom" type="mesh" mesh="yaw1_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+        <geom name="rear_deck" type="box" pos="-0.091 0.012 0.143" size="0.068 0.143 0.007" contype="2" conaffinity="1" group="3" mass="0" />
+        <body name="yaw2_link" pos="0.08400 -0.02400 0.05650">
+          <joint name="yaw2_joint" type="hinge" axis="0 0 1" limited="true" range="-0.15 3.30" armature="0.005" damping="0.05" />
+          <inertial pos="-0.00456 0.06250 0.02673" mass="1.4000" diaginertia="0.015903 0.004885 0.016275" />
+          <geom name="yaw2_link_col_geom" type="mesh" mesh="yaw2_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+          <body name="pitch1_link" pos="-0.04500 0.00090 0.03350">
+            <joint name="pitch1_joint" type="hinge" axis="1 0 0" limited="true" range="-0.05 1.145" armature="0.01" damping="0.75" stiffness="2.3" springref="1.93" solreflimit="0.004 1" solimplimit="0.97 0.995 0.001" />
+            <inertial pos="0.07146 0.09690 0.01828" mass="0.6000" diaginertia="0.003941 0.001469 0.004695" />
+            <geom name="pitch1_link_col_geom" type="mesh" mesh="pitch1_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+            <body name="pitch2_link" pos="0.10492 0.20042 0.03207">
+              <joint name="pitch2_joint" type="hinge" axis="1 0 0" limited="true" range="-1.85 0.50" armature="0.005" damping="0.06" frictionloss="1.05" solreffriction="0.002 1" />
+              <camera name="fpv" pos="0 -0.14 0.0262" xyaxes="-1 0 0 0 0 1" fovy="62" />
+              <inertial pos="0.05627 -0.07952 -0.00515" mass="1.2000" diaginertia="0.008262 0.012571 0.019833" />
+              <geom name="pitch2_link_col_geom" type="mesh" mesh="pitch2_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+            </body>
+            <body name="uwb_link" pos="0.01230 0.16970 0.00590">
+              <joint name="uwb_joint" type="hinge" axis="1 0 0" limited="false" armature="0.001" damping="0.01" />
+              <inertial pos="-0.01496 0.04232 0.00067" mass="0.2000" diaginertia="0.000827 0.000068 0.000830" />
+              <geom name="uwb_link_col_geom" type="mesh" mesh="uwb_link_col" contype="2" conaffinity="1" friction="0.10 0.005 0.001" material="collision_debug" group="3" mass="0" solref="0.004 1" solimp="0.97 0.995 0.001" />
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <pair geom1="rear_deck" geom2="pitch1_link_col_geom" condim="1" solref="0.004 1" solimp="0.97 0.995 0.001" />
+    <pair geom1="rear_deck" geom2="pitch2_link_col_geom" condim="1" solref="0.004 1" solimp="0.97 0.995 0.001" />
+  </contact>
+  <equality>
+    <joint name="mimic_uwb" joint1="uwb_joint" joint2="pitch1_joint" polycoef="0 -1.0 0 0 0" solref="0.004 1" solimp="0.95 0.99 0.001" />
+  </equality>
+  <actuator>
+    <motor name="wheel_fl_motor" joint="wheel_fl_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="wheel_fr_motor" joint="wheel_fr_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="wheel_rl_motor" joint="wheel_rl_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="wheel_rr_motor" joint="wheel_rr_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="yaw1_motor" joint="yaw1_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="pitch1_motor" joint="pitch1_joint" gear="1" ctrllimited="true" ctrlrange="-16 16" />
+    <motor name="yaw2_motor" joint="yaw2_joint" gear="1" ctrllimited="true" ctrlrange="-8 8" />
+    <motor name="pitch2_motor" joint="pitch2_joint" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+  </actuator>
+  <sensor>
+    <framequat name="imu_quat" objtype="site" objname="imu_site" />
+    <gyro name="imu_gyro" site="imu_site" />
+    <accelerometer name="imu_acc" site="imu_site" />
+    <jointpos name="wheel_fl_pos" joint="wheel_fl_joint" />
+    <jointvel name="wheel_fl_vel" joint="wheel_fl_joint" />
+    <jointpos name="wheel_fr_pos" joint="wheel_fr_joint" />
+    <jointvel name="wheel_fr_vel" joint="wheel_fr_joint" />
+    <jointpos name="wheel_rl_pos" joint="wheel_rl_joint" />
+    <jointvel name="wheel_rl_vel" joint="wheel_rl_joint" />
+    <jointpos name="wheel_rr_pos" joint="wheel_rr_joint" />
+    <jointvel name="wheel_rr_vel" joint="wheel_rr_joint" />
+    <jointpos name="yaw1_pos" joint="yaw1_joint" />
+    <jointvel name="yaw1_vel" joint="yaw1_joint" />
+    <jointpos name="pitch1_pos" joint="pitch1_joint" />
+    <jointvel name="pitch1_vel" joint="pitch1_joint" />
+    <jointpos name="yaw2_pos" joint="yaw2_joint" />
+    <jointvel name="yaw2_vel" joint="yaw2_joint" />
+    <jointpos name="pitch2_pos" joint="pitch2_joint" />
+    <jointvel name="pitch2_vel" joint="pitch2_joint" />
+  </sensor>
+</mujoco>

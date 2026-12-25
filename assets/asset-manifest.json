@@ -1,0 +1,1060 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "0.13.0",
+  "generatedAtIso": "2026-12-25T17:32:49.677Z",
+  "maxSingleFileBytes": 15017680,
+  "totalBytes": 69837084,
+  "bundles": {
+    "core": {
+      "id": "core",
+      "labelKey": "assetBundle.core",
+      "stage": 0,
+      "kind": "core",
+      "totalBytes": 1027956,
+      "fileCount": 26,
+      "dependencies": []
+    },
+    "shared_arena_textures": {
+      "id": "shared_arena_textures",
+      "labelKey": "assetBundle.sharedArenaTextures",
+      "stage": 1,
+      "kind": "arena",
+      "totalBytes": 1511718,
+      "fileCount": 19,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "arena_lab_flat": {
+      "id": "arena_lab_flat",
+      "labelKey": "arena.lab_flat.label",
+      "stage": 1,
+      "kind": "arena",
+      "totalBytes": 39339,
+      "fileCount": 4,
+      "dependencies": [
+        "core",
+        "shared_arena_textures"
+      ]
+    },
+    "arena_rmul2027_1v1": {
+      "id": "arena_rmul2027_1v1",
+      "labelKey": "arena.rmul2027_1v1.label",
+      "stage": 1,
+      "kind": "arena",
+      "totalBytes": 296286,
+      "fileCount": 4,
+      "dependencies": [
+        "core",
+        "shared_arena_textures"
+      ]
+    },
+    "arena_rmul2027_3v3": {
+      "id": "arena_rmul2027_3v3",
+      "labelKey": "arena.rmul2027_3v3.label",
+      "stage": 1,
+      "kind": "arena",
+      "totalBytes": 511116,
+      "fileCount": 4,
+      "dependencies": [
+        "core",
+        "shared_arena_textures"
+      ]
+    },
+    "arena_rmuc2027_7v7": {
+      "id": "arena_rmuc2027_7v7",
+      "labelKey": "arena.rmuc2027_7v7.label",
+      "stage": 1,
+      "kind": "arena",
+      "totalBytes": 28121100,
+      "fileCount": 16,
+      "dependencies": [
+        "core",
+        "shared_arena_textures",
+        "venue_default_studio"
+      ]
+    },
+    "venue_default_studio": {
+      "id": "venue_default_studio",
+      "labelKey": "venue.default_studio.label",
+      "stage": 1,
+      "kind": "venue",
+      "totalBytes": 3136094,
+      "fileCount": 2,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "robot_wheel_leg": {
+      "id": "robot_wheel_leg",
+      "labelKey": "robotPackage.WheelLeggedInfantry",
+      "stage": 1,
+      "kind": "robot",
+      "totalBytes": 12934474,
+      "fileCount": 14,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "robot_tunnel_sentry": {
+      "id": "robot_tunnel_sentry",
+      "labelKey": "robotPackage.TunnelSentry",
+      "stage": 1,
+      "kind": "robot",
+      "totalBytes": 8953352,
+      "fileCount": 12,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "audio_bgm": {
+      "id": "audio_bgm",
+      "labelKey": "assetBundle.audioBgm",
+      "stage": 3,
+      "kind": "audio",
+      "totalBytes": 13305649,
+      "fileCount": 3,
+      "dependencies": [
+        "core"
+      ]
+    }
+  },
+  "files": [
+    {
+      "path": "arenas/lab_flat/field.glb",
+      "sizeBytes": 27432,
+      "sha256": "7e1ca179d61da46c6a0d0bbd6fec928343f39e6a8fc748c8aa65efc4180a5ea1",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_lab_flat",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/lab_flat/grid-color.png",
+      "sizeBytes": 7894,
+      "sha256": "60076ef54939bde0c8c419cffe82e59cebde1b52b0d2908f198256ff9abb76dd",
+      "contentType": "image/png",
+      "bundleId": "arena_lab_flat",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/lab_flat/minimap.png",
+      "sizeBytes": 3585,
+      "sha256": "3f9381333d9102a96c4651cc707493c9d3e723e031bed93b1e18a432adaa6278",
+      "contentType": "image/png",
+      "bundleId": "arena_lab_flat",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/lab_flat/physics/arena.xml",
+      "sizeBytes": 428,
+      "sha256": "5d417ee8bd4c8efdc60c65026602ddc45baa9cb99ca03bd3193e0b86402335e6",
+      "contentType": "application/xml",
+      "bundleId": "arena_lab_flat",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/manifest.json",
+      "sizeBytes": 957,
+      "sha256": "0467c532521246c78d3fcf43f9c3383227f921c513dc0f786fed4f54a5cae73e",
+      "contentType": "application/json",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/field.glb",
+      "sizeBytes": 15017680,
+      "sha256": "d1cb5b4a10ede33e4895e5a96fbc9739b30d5f4b31c65bcf73a4a0e0591c54b5",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "meshopt+webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/floor-print.json",
+      "sizeBytes": 46451,
+      "sha256": "11496c638136e1ab22f48ef3fe8ea0c6ba2f5ca9273a07e4bcfc16175d1c0434",
+      "contentType": "application/json",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/floor-print.webp",
+      "sizeBytes": 72930,
+      "sha256": "dc80e534fe0845cb8d592e8c2dbe2779d579ee19349e21384996c5f927143b30",
+      "contentType": "image/webp",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/minimap.png",
+      "sizeBytes": 176459,
+      "sha256": "73cc942135161e20cd53cb95b9187bb6a5112f80a8d1b33ae1e0586d145fd8c4",
+      "contentType": "image/png",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/perimeter.glb",
+      "sizeBytes": 173164,
+      "sha256": "bd83c03c539caeecfbd95725036235fe3c841f006f05189f09b57cf2042cf122",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/physics/arena.xml",
+      "sizeBytes": 532990,
+      "sha256": "10f69b02ce920c29262d338ddada55ec28a606eeed4973292ceb1640ad021383",
+      "contentType": "application/xml",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/physics/props.xml",
+      "sizeBytes": 166612,
+      "sha256": "072c4ef1f4a025e52a4cd30e80eff073ed6ccf56fa465867f88a1029672eae71",
+      "contentType": "application/xml",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/props/base.glb",
+      "sizeBytes": 2976032,
+      "sha256": "bb46c8a4116651d654c764228bd174a8de38eff73d0a73ea95fabf248dc55009",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 2,
+      "compression": "meshopt+webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/props/core.glb",
+      "sizeBytes": 1642576,
+      "sha256": "fdec8e2aaede636941ca8957759ead25133eadd26fa0723c42df5bc8ff235b6f",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 2,
+      "compression": "meshopt"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/props/energy.glb",
+      "sizeBytes": 2363184,
+      "sha256": "32bc8bae96e2dc01238562d49fcbc193886dcdbf0cb9a1f7c36b0695c5390f40",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 2,
+      "compression": "meshopt"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/props/outpost.glb",
+      "sizeBytes": 1398392,
+      "sha256": "9365748cb916a075794e95c236fa4f956534ecc4788619b2e5b737795f5277b1",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 2,
+      "compression": "meshopt"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/props/station.glb",
+      "sizeBytes": 3458104,
+      "sha256": "4b80709f745c8c320295337b3adabbea849f0fb84f7293d9fb087cb7b82bc491",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 2,
+      "compression": "meshopt+webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/stickers/base_armor_sticker.png",
+      "sizeBytes": 39495,
+      "sha256": "abb44b57217b1e749f07d4fe74fa6f88ee579c08f560f953b6e655257334c030",
+      "contentType": "image/png",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/stickers/base_dart_sticker.png",
+      "sizeBytes": 14535,
+      "sha256": "4834aaa277e1cebeffeb7c92c0a54b0bbe7e195532e2311ac7fe2f9f9f57acfa",
+      "contentType": "image/png",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/stickers/outpost_armor_sticker.png",
+      "sizeBytes": 29866,
+      "sha256": "0a28956fb535c590c4f02854e51f4d7fa5093d979a859c089599dfbb2e5c5198",
+      "contentType": "image/png",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/stickers/outpost_dart_sticker.png",
+      "sizeBytes": 12630,
+      "sha256": "47437856c30cdf463f9ac17c17f62a991705456022b5bb328fc0c0129bf9eccc",
+      "contentType": "image/png",
+      "bundleId": "arena_rmuc2027_7v7",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/cad-mr.webp",
+      "sizeBytes": 4680,
+      "sha256": "8a04ec82651d1a59dfd7f8f0e34ad7e34347eda3bc700a149540fe85276fc4d4",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/concrete-color.webp",
+      "sizeBytes": 297602,
+      "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/concrete-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/concrete-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/court-color.webp",
+      "sizeBytes": 134086,
+      "sha256": "ffaaf618b36585cbe0f84842bf9f8d803f094ed93cf77f26bfbf207019f546d8",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/court-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/court-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/deck-color.webp",
+      "sizeBytes": 215472,
+      "sha256": "5d9d6cb77b919cccffb4e789fa5de2af608d1e65761ffed5ab15565df8220da6",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/deck-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/deck-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/flat-normal.png",
+      "sizeBytes": 69,
+      "sha256": "b1ba25ca729a28c798a99a1a0bcf9310d0994a55b4f9d1a36f163fb31676cecf",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/led-emission.png",
+      "sizeBytes": 76,
+      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/metal-color.webp",
+      "sizeBytes": 33914,
+      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/metal-mr.webp",
+      "sizeBytes": 47550,
+      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/metal-normal.webp",
+      "sizeBytes": 17250,
+      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/perimeter-net.png",
+      "sizeBytes": 457,
+      "sha256": "30222c80981d99c49a648e2f360fac4c7440dd32fc319a7182bb2ea1e9eb7618",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/rubber-color.webp",
+      "sizeBytes": 5248,
+      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/rubber-mr.webp",
+      "sizeBytes": 4306,
+      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmuc2027_7v7/textures/rubber-normal.webp",
+      "sizeBytes": 333384,
+      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "arenas/rmul2027_1v1/field.glb",
+      "sizeBytes": 242276,
+      "sha256": "3024f5522d3eea365e3abbdc131ed5fb97f15af21ccc93667bc61987e2c7f509",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmul2027_1v1",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_1v1/minimap.png",
+      "sizeBytes": 4787,
+      "sha256": "220e611d71d78a1872275e50fcdc0e12e61f413adefe63ba597f598a48c87d18",
+      "contentType": "image/png",
+      "bundleId": "arena_rmul2027_1v1",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_1v1/perimeter.glb",
+      "sizeBytes": 47296,
+      "sha256": "8446dc52bbe4bf7fff49a65675527def0f55f5bb2ea69109749fbcadf9543cc1",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmul2027_1v1",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_1v1/physics/arena.xml",
+      "sizeBytes": 1927,
+      "sha256": "b1fc5cc0705e7ad60fd4e534358700e4bb4f0b8367abdbd20daf600d9418e326",
+      "contentType": "application/xml",
+      "bundleId": "arena_rmul2027_1v1",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_3v3/field.glb",
+      "sizeBytes": 398928,
+      "sha256": "f0ee6414353fa358db6c5cf4bc2cc09a7cf8c78e31b88948a1acae0e06dd836d",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmul2027_3v3",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_3v3/minimap.png",
+      "sizeBytes": 17194,
+      "sha256": "5a172132e985d7a5c28fb78f887fd91080578456ac9db27e84ca137916a4e609",
+      "contentType": "image/png",
+      "bundleId": "arena_rmul2027_3v3",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_3v3/perimeter.glb",
+      "sizeBytes": 85604,
+      "sha256": "f59c178af975e77f599555ab084197a288270ca3b34192f8af2da57199bf7cc4",
+      "contentType": "model/gltf-binary",
+      "bundleId": "arena_rmul2027_3v3",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "arenas/rmul2027_3v3/physics/arena.xml",
+      "sizeBytes": 9390,
+      "sha256": "ab46a69719f15a0010ab07f37f45789e5cc8ee73422ac8639cf739fe5b7a12cb",
+      "contentType": "application/xml",
+      "bundleId": "arena_rmul2027_3v3",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "audio/countdown_5s.mp3",
+      "sizeBytes": 166181,
+      "sha256": "3a0af22471bcb715c3e15450e98773880c2660573786eb75f1e5d9c7e5567795",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/match_end.mp3",
+      "sizeBytes": 461470,
+      "sha256": "cdb7279f07e65a23f12e6046cafe4e9d2b883ee24a0e164943f30bad78118da1",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/match_loop.mp3",
+      "sizeBytes": 2670802,
+      "sha256": "29645c5082d4f9eaaac10e7e5c4c0114c514233072915284c273c1f041c3316f",
+      "contentType": "audio/mpeg",
+      "bundleId": "audio_bgm",
+      "stage": 3,
+      "compression": "none"
+    },
+    {
+      "path": "audio/prep_3min.mp3",
+      "sizeBytes": 6793551,
+      "sha256": "abec0ec0e42ca7c9e68d822b040cbc04a404f51d8a883533e4b7a04fb72175ca",
+      "contentType": "audio/mpeg",
+      "bundleId": "audio_bgm",
+      "stage": 3,
+      "compression": "none"
+    },
+    {
+      "path": "audio/robot_heart.mp3",
+      "sizeBytes": 3841296,
+      "sha256": "649ab00ca7dbfa95a2e5c584a26062af0f03c882017cc0b10f84d6bb86026f1e",
+      "contentType": "audio/mpeg",
+      "bundleId": "audio_bgm",
+      "stage": 3,
+      "compression": "none"
+    },
+    {
+      "path": "i18n/en-US.json",
+      "sizeBytes": 73133,
+      "sha256": "d308b6615724343e7abb1c760b65b29aac5f2d8dc283b789ad7c708d0363e2b9",
+      "contentType": "application/json",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "i18n/zh-CN.json",
+      "sizeBytes": 77953,
+      "sha256": "af5225d32e658344a8eea44a41154eaf4a1ab4035372a281a06a482814ebb1be",
+      "contentType": "application/json",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/emblem.png",
+      "sizeBytes": 26857,
+      "sha256": "3cffe89d7ce119b1feb5aabafe7f306a4e54f126e4e406a9d94f7a7aac4a9dc6",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/wordmark.png",
+      "sizeBytes": 76643,
+      "sha256": "e66151553a7701a5e19879776571b9804355e7bf380d077856acf586456a6912",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/blue_drone.png",
+      "sizeBytes": 3404,
+      "sha256": "2b24d027fc15ea129a5bbe9fa52ecf6ad9e88e69157ee23c32ecc899d7be1a21",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/blue_engineer.png",
+      "sizeBytes": 4893,
+      "sha256": "da66806345b1673e1f5fc545f1a72559537a8dac627bd564bc443a59c908a08b",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/blue_hero.png",
+      "sizeBytes": 3851,
+      "sha256": "3ce1c603bb83da7d4f330d76d2a1654c0993b6324ac6575658b99667caf0e782",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/blue_infantry.png",
+      "sizeBytes": 4020,
+      "sha256": "99cc811ea8469d3599c631052656546f87a5f7c27fea9899cd72ecf52dd0d02e",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/blue_sentry.png",
+      "sizeBytes": 4207,
+      "sha256": "0422a3b1382cb5ec16281cd9556547ce6d72f04df35176e04165f5a915e7a666",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/my_robot_portrait.png",
+      "sizeBytes": 17416,
+      "sha256": "3ee47281414b365c8dd97c97a0da85358e0e3047550aba172cac14dcf3057794",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/red_drone.png",
+      "sizeBytes": 3519,
+      "sha256": "4e65ef546cc5d2754f6c6b29ba672d12f2f959cabb15f5a947bf0f151b9f8a36",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/red_engineer.png",
+      "sizeBytes": 4703,
+      "sha256": "a8932254829a26bbef900668db6736f2db9affd74c23668e467426525a13b0cf",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/red_hero.png",
+      "sizeBytes": 3917,
+      "sha256": "7dd46027bfe3f5605645b45f054b50002f831991cbd53107523cb4798d3d365f",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/red_infantry.png",
+      "sizeBytes": 4035,
+      "sha256": "73f24ca50f79dffdb839175e56d9fa94d18f0eb2c40480f0179a0b6a40007723",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/icons/red_sentry.png",
+      "sizeBytes": 4119,
+      "sha256": "50a1024f12a5a99e9a0227862d9c73fd2b5d6aceb1e232daa2b74ccbab40bd9b",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/ui/vt13.svg",
+      "sizeBytes": 8200,
+      "sha256": "c5050c4978c73d73f61b73752aa97c00503bd7da92b6844db460deec7e5259cb",
+      "contentType": "image/svg+xml",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/1.png",
+      "sizeBytes": 2563,
+      "sha256": "ef455ce01be492f8ec4e5fcec08746315b2a24e6ef066c893d1033bdc7a7a016",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/2.png",
+      "sizeBytes": 7429,
+      "sha256": "8d7c042ca3b290917a3451a96d13a82436e55c8290243ae698907a59afdb61e9",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/3.png",
+      "sizeBytes": 8846,
+      "sha256": "453b0b73d52a98f1d7a410fbe744fe8d5290643d1b5615249e263d71329f2230",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/4.png",
+      "sizeBytes": 4210,
+      "sha256": "dd7e606ebd40ebedef52aa876a4cde875f891ee2a6857ad612161fa387db01ef",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/5.png",
+      "sizeBytes": 7148,
+      "sha256": "466cb74890541a7c6037c8405675b7cd377be540965353693626c8839e6f7658",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/7.png",
+      "sizeBytes": 9824,
+      "sha256": "0e8adc9ee02582d0a1c12a4d81d6d174d5890c3b5633b7df83e14afda8876a70",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/common/stickers/atlas.png",
+      "sizeBytes": 38458,
+      "sha256": "38e832ed890bc07cb35e41ca917b4dcca143206fe40f50f3650dd237a384e223",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/ecu.json",
+      "sizeBytes": 6291,
+      "sha256": "5ffac12e1cac35cb236bfc57ae8e477840705bb20813fe7451febaac735046a8",
+      "contentType": "application/json",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/firmware/main.elf",
+      "sizeBytes": 157968,
+      "sha256": "548b740419f568abf4d9eb7355dfa4f09579b4e76455105fb4f45ae43ad140c8",
+      "contentType": "application/octet-stream",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/model/materials.json",
+      "sizeBytes": 5528,
+      "sha256": "a4001bf3f7ff733a1866edeff7a5bd98ce7a09eda868e06ebb01302dcc0e52af",
+      "contentType": "application/json",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/model/robot.glb",
+      "sizeBytes": 8629688,
+      "sha256": "f4497ff0fa2744285dd8e076ae6a2e84401dc5fe9829e76edd4274d8cd06a412",
+      "contentType": "model/gltf-binary",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "meshopt+webp"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/base_link_col.stl",
+      "sizeBytes": 13784,
+      "sha256": "6e31aa8c96f581d8aaed243b102fb029f4599fd29561187f8f69857476b14b6b",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/pitch1_link_col.stl",
+      "sizeBytes": 22484,
+      "sha256": "ab37304a24d29272dd824d41857e939f3d2a1623cf3e6b06a5c995e5a21e36b0",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/pitch2_link_col.stl",
+      "sizeBytes": 16284,
+      "sha256": "a0f95e32079a1a556f092d869ea0a5dd2ed5303dd11efa1c4ef8422fe17e98b5",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/uwb_link_col.stl",
+      "sizeBytes": 20584,
+      "sha256": "14fbde4a2e8114b86a625a0e1215f31215b59be6c401d8c934331a225fba8f84",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/yaw1_link_col.stl",
+      "sizeBytes": 12184,
+      "sha256": "80c9b4345fe32139b288e771b97c804d9148dd5859bc3a516c2b229cdb11f9ba",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/collision/yaw2_link_col.stl",
+      "sizeBytes": 12584,
+      "sha256": "44a9f22e8b67ae433fdf6135bc51e8a0c483f83a9cea26a5e892811fce09871c",
+      "contentType": "model/stl",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/physics/robot.xml",
+      "sizeBytes": 50692,
+      "sha256": "10ac488ac84f9735bfc059da82b57823fb0d50c87e155f09884d9a368ca65c0b",
+      "contentType": "application/xml",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/tunnel_sentry/robot.json",
+      "sizeBytes": 5281,
+      "sha256": "604dbf265bd9919542aac5fba4f21dcb01b3531bc1c27682849bc299433adeef",
+      "contentType": "application/json",
+      "bundleId": "robot_tunnel_sentry",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/ecu.json",
+      "sizeBytes": 8253,
+      "sha256": "e1987b9f325733e76f583118f993ec38dcc196f02e7386fc9eb705e3bebbcbb3",
+      "contentType": "application/json",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/firmware/down.elf",
+      "sizeBytes": 98988,
+      "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
+      "contentType": "application/octet-stream",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/firmware/up.elf",
+      "sizeBytes": 115444,
+      "sha256": "844a4e3a60725cdf78fbe691f337b85ec27bdbccf159f828bdc7625623cd7933",
+      "contentType": "application/octet-stream",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/model/materials.json",
+      "sizeBytes": 8057,
+      "sha256": "bdbc8731afaf1e52ad1f65732eb735da3f1473ec0b5f2eaedc956efbb6bb6793",
+      "contentType": "application/json",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/model/robot.glb",
+      "sizeBytes": 12455560,
+      "sha256": "e633bca2fbe39f5a60d123bb7502b67eaac50ed363de1150847d33d4c7c38a9f",
+      "contentType": "model/gltf-binary",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "meshopt+webp"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/base_link_col.stl",
+      "sizeBytes": 29884,
+      "sha256": "e4aba141929f072ee19267bd53a54b011bf65d31b28677dbc5b629bd292183e9",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/gimbal_pitch_link_col.stl",
+      "sizeBytes": 25884,
+      "sha256": "a8ddeb4057447f42699c155bf5963f30dda9d41185cb5ef52c7c21cb0ada7720",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/gimbal_yaw_link_col.stl",
+      "sizeBytes": 23284,
+      "sha256": "0fb03c5053f9248a448361f5c300025396434feab09f973b51d121f435d7d29e",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/left_calf_link_col.stl",
+      "sizeBytes": 46484,
+      "sha256": "248730da24ab71df2c8f50a014b16fb4c06404037ab02fb7dec0c317e5c30de7",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/left_thigh_link_col.stl",
+      "sizeBytes": 25884,
+      "sha256": "c128d9e0a143cafdf9a6f674852ce4c914a8b9122df90b8f2c524c8aae667610",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/right_calf_link_col.stl",
+      "sizeBytes": 46884,
+      "sha256": "d6b1af9ae7e9267830809c018b5f6e1f72093c5f5ca5a43b8590f571f09a8013",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/collision/right_thigh_link_col.stl",
+      "sizeBytes": 25284,
+      "sha256": "865b8972f831502edd6e007b40ac592b7cfaf4131c53d97358b4fb176a3fc329",
+      "contentType": "model/stl",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/physics/robot.xml",
+      "sizeBytes": 18830,
+      "sha256": "718d337c20daf6f03d1ea281e9080f5a5b6a9fe1b6a876c7b71d5dfc2cc83af5",
+      "contentType": "application/xml",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "robots/wheel_leg/robot.json",
+      "sizeBytes": 5754,
+      "sha256": "c2f52799cc02ce7695a7c4fb9854c2e0a079680dbac0bc88ade4c2905bab65ed",
+      "contentType": "application/json",
+      "bundleId": "robot_wheel_leg",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "venues/default_studio/env.hdr",
+      "sizeBytes": 2115634,
+      "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
+      "contentType": "image/vnd.radiance",
+      "bundleId": "venue_default_studio",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "venues/default_studio/venue.glb",
+      "sizeBytes": 1020460,
+      "sha256": "1493a7305c04211f50c419b58c576068bcf3f677d5e18498353fadd18c2a46a9",
+      "contentType": "model/gltf-binary",
+      "bundleId": "venue_default_studio",
+      "stage": 1,
+      "compression": "none"
+    }
+  ]
+}

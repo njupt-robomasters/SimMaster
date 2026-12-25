@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 4,
+  "sortOrder": 10,
+  "chassisSummaryKey": "roomModels.TunnelMc02",
+  "armorClearanceM": 0.0016,
+  "profileId": "tunnel_sentry",
+  "displayNameKey": "robotPackage.TunnelSentry",
+  "roles": [
+    "Sentry",
+    "Infantry"
+  ],
+  "capabilitySlots": [
+    "Chassis",
+    "Gimbal",
+    "Launcher17mm",
+    "Armor",
+    "Camera"
+  ],
+  "visualPath": "model/robot.glb",
+  "materialsPath": "model/materials.json",
+  "physicsPath": "physics/robot.xml",
+  "coordinateConvention": "mujoco_z_up",
+  "standingPose": {
+    "baseHeightM": 0.04965083,
+    "wheelRadiusM": 0.06505083,
+    "collisionRadiusM": 0.323,
+    "collisionHeightM": 0.383,
+    "bodyHeightM": 0.383,
+    "jointAnglesRad": {
+      "yaw1_joint": 0,
+      "pitch1_joint": 1.145,
+      "yaw2_joint": 1.57079633,
+      "pitch2_joint": -1.145
+    }
+  },
+  "joints": {
+    "gimbalYaw": {
+      "link": "yaw1_link",
+      "joint": "yaw1_joint",
+      "axisMj": [
+        0,
+        0,
+        1
+      ],
+      "offsetMj": [
+        0,
+        0,
+        0.023
+      ],
+      "limited": false
+    },
+    "gimbalPitch": {
+      "link": "pitch2_link",
+      "joint": "pitch2_joint",
+      "axisMj": [
+        1,
+        0,
+        0
+      ],
+      "offsetMj": [
+        0.029524,
+        0.03592,
+        0.285771
+      ],
+      "limited": true,
+      "minDeg": -28,
+      "maxDeg": 28
+    }
+  },
+  "directDrive": {
+    "maxSpeedMps": 4.2,
+    "accelMps2": 24.0,
+    "reverseBrakeMps2": 34.0,
+    "stopDecelMps2": 22.0,
+    "airAccelMps2": 5.0,
+    "airDrag": 0.45,
+    "chassisFollowGain": 9.5,
+    "chassisFollowMaxRateRadS": 7.2,
+    "spinTopRateRadS": 9.0,
+    "spinTopAccelRadS2": 100.0,
+    "jumpVelocityMps": 0,
+    "gravityMps2": 14.0,
+    "maxStepHeightM": 0.13,
+    "maxSlopeDeg": 35.0,
+    "powerLimit": {
+      "enabled": false,
+      "maxPowerW": 80.0,
+      "maxAccelScale": 1.0,
+      "maxSpeedScale": 1.0
+    }
+  },
+  "syncJoints": [
+    "wheel_fl_joint",
+    "wheel_fr_joint",
+    "wheel_rl_joint",
+    "wheel_rr_joint",
+    "yaw1_joint",
+    "pitch1_joint",
+    "yaw2_joint",
+    "pitch2_joint",
+    "susp_fl_joint",
+    "susp_fr_joint",
+    "susp_rl_joint",
+    "susp_rr_joint"
+  ],
+  "kinematics": {
+    "canStrafe": true,
+    "canJump": false,
+    "selfCollision": false,
+    "wheelJoints": [
+      "wheel_fl_joint",
+      "wheel_fr_joint",
+      "wheel_rl_joint",
+      "wheel_rr_joint"
+    ],
+    "fold": {
+      "smallYawJoint": "yaw2_joint",
+      "pitchJoint": "pitch1_joint",
+      "followerJoint": "uwb_joint",
+      "foldedHeightM": 0.24,
+      "standingHeightM": 0.383,
+      "yawSafeRad": 0,
+      "pitchFoldRad": 0.1,
+      "yawRateRadS": 5,
+      "pitchRateRadS": 3,
+      "pitchStandingRad": 1.145,
+      "yawStandingRad": 1.57079633
+    }
+  },
+  "mounts": {
+    "armor": [
+      {
+        "id": 0,
+        "side": "front",
+        "parentLink": "base_link",
+        "localPosMj": [
+          0.27688,
+          0.045,
+          0.04015
+        ],
+        "outwardNormalMj": [
+          0.9659258,
+          0.0,
+          0.258819
+        ]
+      },
+      {
+        "id": 1,
+        "side": "left",
+        "parentLink": "base_link",
+        "localPosMj": [
+          -0.045,
+          0.27688,
+          0.04015
+        ],
+        "outwardNormalMj": [
+          0.0,
+          0.9659258,
+          0.258819
+        ]
+      },
+      {
+        "id": 2,
+        "side": "back",
+        "parentLink": "base_link",
+        "localPosMj": [
+          -0.27688,
+          0.045,
+          0.04015
+        ],
+        "outwardNormalMj": [
+          -0.9659258,
+          0.0,
+          0.258819
+        ]
+      },
+      {
+        "id": 3,
+        "side": "right",
+        "parentLink": "base_link",
+        "localPosMj": [
+          -0.045,
+          -0.27688,
+          0.04015
+        ],
+        "outwardNormalMj": [
+          -0.0,
+          -0.9659258,
+          0.258819
+        ]
+      }
+    ],
+    "rearLed": {
+      "mountLink": "yaw1_link",
+      "localPosMm": [-248.112, 0, 109.409],
+      "inverted": false,
+      "tilt": -1,
+      "clearanceM": 0
+    },
+    "muzzle": {
+      "mountLink": "pitch2_link",
+      "localPose": {
+        "xyz": [
+          0,
+          -0.21,
+          0
+        ]
+      }
+    },
+    "fpv": {
+      "mountLink": "pitch2_link",
+      "cameraName": "fpv",
+      "localPose": {
+        "xyz": [
+          0,
+          -0.14,
+          0.0262
+        ],
+        "rpyDeg": [
+          0,
+          0,
+          -90
+        ]
+      },
+      "fovDeg": 62,
+      "nearPlaneM": 0.04
+    },
+    "tpv": {
+      "mountLink": "base_link",
+      "distanceM": 1.7,
+      "heightOffsetM": 0.54,
+      "lookAheadHeightM": 0.31,
+      "fovDeg": 60
+    },
+    "industrialCameras": [
+      {
+        "id": "aim",
+        "mountLink": "pitch2_link",
+        "localPose": {
+          "xyz": [
+            0,
+            -0.14,
+            0.0262
+          ],
+          "rpyDeg": [
+            0,
+            0,
+            -90
+          ]
+        }
+      }
+    ],
+    "lidars": [
+      {
+        "id": "lidar",
+        "mountLink": "yaw1_link",
+        "localPose": {
+          "xyz": [
+            0.0558,
+            -0.1691,
+            0.127
+          ],
+          "rpyDeg": [
+            15,
+            0,
+            0
+          ]
+        }
+      }
+    ]
+  }
+}

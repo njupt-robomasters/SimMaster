@@ -1,0 +1,253 @@
+syntax = "proto3";
+
+package simmaster;
+
+option csharp_namespace = "SimMaster.Proto";
+
+// ----------------------------------------------------------------------------
+// 0. 握手鉴权与单线房主管理（Channel 3: Reliable Ordered）
+// ----------------------------------------------------------------------------
+
+enum HelloRejectCode {
+  HELLO_REJECT_NONE = 0;
+  HELLO_REJECT_APP_VERSION_MISMATCH = 1;
+  HELLO_REJECT_DUPLICATE_IDENTITY = 2;
+  HELLO_REJECT_ROOM_CODE_MISMATCH = 3;
+}
+
+enum JoinRejectCode {
+  JOIN_REJECT_NONE = 0;
+  JOIN_REJECT_ROOM_LOCKED = 1;
+  JOIN_REJECT_WRONG_PASSWORD = 2;
+  JOIN_REJECT_MEMBERSHIP_ENDED = 3;
+  JOIN_REJECT_MISSING_ROBOT = 4;
+}
+
+enum SeatRejectCode {
+  SEAT_REJECT_NONE = 0;
+  SEAT_REJECT_UNAVAILABLE = 1;
+  SEAT_REJECT_OCCUPIED = 2;
+  SEAT_REJECT_MISSING_ROBOT = 3;
+}
+
+enum MembershipEndCode {
+  MEMBERSHIP_END_UNKNOWN = 0;
+  MEMBERSHIP_END_HOST_CLOSED = 1;
+  MEMBERSHIP_END_KICKED = 2;
+  MEMBERSHIP_END_KICKED_SPECTATOR = 3;
+}
+
+message HelloReq {
+  string app_version = 1;        // 唯一强版本门禁
+  string account_id = 2;
+  string display_name = 3;
+  string auth_token = 4;
+  string platform_kind = 5;
+  string platform_id = 6;
+  string room_code = 7;
+}
+
+message HelloResp {
+  bool accepted = 1;
+  string server_app_version = 2;
+  HelloRejectCode reject_code = 3;
+  string assigned_peer_id = 4;
+  reserved 5;
+}
+
+message RoomMember {
+  string peer_id = 1;
+  string account_id = 2;
+  string display_name = 3;
+  uint32 role = 4;
+  uint32 robot_id = 5;
+  bool is_ready = 6;
+  bool is_owner = 7;
+  string platform_kind = 8;
+  string platform_id = 9;
+  uint64 join_seq = 10;
+  bool is_admin = 11;
+  int32 process_id = 12;
+  reserved 13;
+  bool is_online = 14;
+  string address = 15;
+}
+
+message LobbyRulesState {
+  bool allow_extra_cameras = 1;
+  bool allow_manual_sentry_control = 2;
+  bool allow_direct_control = 3;
+  bool allow_robot_upright = 4;
+  bool allow_debug_mode = 5;
+  uint32 minimap_visibility = 6;
+  bool allow_overhead_health_bars = 7;
+  bool show_enemy_info = 8;
+  uint32 manual_rules = 9;
+  reserved 10;
+  reserved "unlock_all_controls";
+  bool allow_return_to_spawn = 11;
+  reserved 12 to 20;
+  reserved "allow_auto_aim", "allow_all_strafe", "allow_all_jump", "allow_all_tunnel",
+           "enforce_shooting_params", "forced_speed_range_mps", "forced_dispersion_meters",
+           "enforce_chassis_power_limit", "super_cap_rule";
+  bool follow_host_robot_params = 21;
+}
+
+// Full snapshot in RoomMeta. UpdateConfig includes only the fields edited by a manager.
+message RobotParametersState {
+  optional float direct_control_move_speed_mps = 1;
+  optional float direct_control_spin_rate_rad_s = 2;
+  optional float jump_height_m = 3;
+  optional double wheel_friction = 4;
+  reserved 5 to 7;
+  reserved "allow_all_strafe", "allow_all_jump", "allow_all_tunnel";
+  optional bool super_cap_enabled = 8;
+  optional bool chassis_unlimited_power = 9;
+  optional float projectile_muzzle_speed_mps = 10;
+  optional float direct_control_fire_rate_hz = 11;
+  optional float projectile_speed_range_mps = 12;
+  optional int32 dispersion_distance_m = 13;
+  optional bool direct_control_heat_protection_enabled = 14;
+  optional int32 auto_aim_mode = 15;
+  optional float auto_aim_fov_deg = 16;
+  optional double supply_voltage = 17;
+  optional double battery_resistance_milli_ohm = 18;
+  optional float direct_control_move_accel_mps2 = 19;
+  optional float direct_control_spin_accel_rad_s2 = 20;
+}
+
+message SimulationConfigState {
+  uint32 control_source = 1;
+  reserved 2; // The vehicle ECU manifest owns its boards.
+  string firmware_path = 3;
+  int32 renode_mips = 4;
+  bool enable_gdb_debug = 5;
+  int32 gdb_port = 6;
+  uint32 vision_nav = 7;
+  string selected_wsl_distro = 8;
+  string selected_docker_target = 9;
+  string docker_tar_import_path = 10;
+  string virtual_video_device = 11;
+  string virtual_serial_device = 12;
+  string selected_vehicle_package_id = 13;
+  double target_sim_speed = 14;
+  string open_ocd_board_id = 15;
+  map<uint32, string> slot_vehicles = 16; // Per-seat overrides. Unassigned seats use selected_vehicle_package_id.
+}
+
+message RoomMeta {
+  reserved 19, 22, 23, 24, 25;
+  string room_id = 1;
+  string room_name = 2;
+  string host_address = 3;
+  uint32 host_port = 4;
+  string map_id = 5;
+  string format = 6;
+  LobbyRulesState rules = 7;
+  SimulationConfigState sim_config = 8;
+  bool in_arena = 9;
+  repeated RoomMember members = 10;
+  reserved 11, 12, 26;
+  uint64 revision = 28;
+  string room_password = 13;
+  bool allow_lan_join = 14;
+  bool allow_wan_join = 15;
+  bool has_password = 16;
+  uint32 network_mode = 17;
+  bool accepts_new_connections = 18;
+  string room_code = 20;
+  bool broadcast_in_lobby = 21;
+  int64 bgm_epoch_unix_ms = 27;
+  RobotParametersState robot_parameters = 29;
+}
+
+message RoomEvent {
+  uint64 id = 6;
+  int64 unix_ms = 1;
+  string text = 2;
+  string text_en = 5;
+  uint32 severity = 3;   // 0=Info, 1=Warn, 2=Error, 3=Success
+  uint32 target_team = 4; // 0=Global, 1=Red, 2=Blue, 3=Both teams
+}
+
+message ProbeRoom {
+}
+
+message ProbeResult {
+  string server_name = 1;
+  int32 member_count = 2;
+  bool has_password = 3;
+}
+
+message JoinRoomReq {
+  reserved 6;
+  string local_owner_token = 5;
+  string resume_room_id = 7; // Existing membership only, never silently join another room.
+  int64 resume_reset_sequence = 8;
+  uint32 resume_map = 9;
+  uint64 last_event_id = 10;
+  repeated string robot_profiles = 11; // Validated local assets. Profiles are never fetched from a peer.
+  string display_name = 1;
+  uint32 robot_id = 2;
+  string room_password = 3;
+  int32 process_id = 4;
+}
+
+message JoinRejected {
+  JoinRejectCode code = 1;
+}
+
+message RoomCommand {
+  enum Kind {
+    NONE = 0;
+    SEAT_UPDATE = 1;
+    RENAME_MEMBER = 2;
+    SET_READY = 3;
+    STAGE_CHANGE = 4;
+    KICK_MEMBER = 5;
+    KICK_ALL_MEMBERS = 6;
+    KICK_ALL_SPECTATORS = 7;
+    SET_ADMIN = 8;
+    REVOKE_ADMINS = 9;
+    SELECT_VEHICLE = 10; // value: slot, text: profileId. Seat zero sets the room default.
+  }
+  Kind kind = 1;
+  string target_peer_id = 2;
+  uint32 value = 3;
+  bool flag = 4;
+  string text = 5;
+}
+
+message SeatRejected {
+  uint32 robot_id = 1;
+  SeatRejectCode code = 2;
+}
+
+message UpdateConfig {
+  uint32 map_id = 1;
+  LobbyRulesState rules = 2;
+  SimulationConfigState sim_config = 3;
+  optional string room_name = 4;
+  optional string room_password = 5;
+  optional uint32 network_mode = 6;
+  optional bool accepts_new_connections = 7;
+  optional bool broadcast_in_lobby = 8;
+  optional bool allow_lan_join = 9;
+  optional bool allow_wan_join = 10;
+  RobotParametersState robot_parameters = 11;
+}
+
+message MembershipEnded {
+  MembershipEndCode code = 1;
+}
+
+message RoomPing {
+  int64 timestamp_ms = 1;
+  int64 ping_seq = 2;
+  double last_rtt_ms = 3;
+}
+
+message RoomPong {
+  int64 timestamp_ms = 1;
+  int64 ping_seq = 2;
+}

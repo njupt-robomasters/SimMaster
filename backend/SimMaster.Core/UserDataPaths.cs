@@ -1,0 +1,151 @@
+using SimMaster.Core.Platform;
+namespace SimMaster.Core;
+
+/// <summary>
+/// Resolves green sibling-directory paths for SimMaster (zero OS AppData/XDG pollution, read-only assets/).
+/// Layout under publish root: <root>/SimMaster(.exe), <root>/runtime/app/, <root>/runtime/render/, <root>/assets/,
+/// <root>/settings.json, <root>/logs/, <root>/cache/.
+/// CLI overrides:
+/// - --config-dir redirects settings.json (and defaults logs/ and cache/ under config-dir for clean test isolation)
+/// - --log-dir overrides logs/ independently
+/// - --cache-dir overrides derived cache/ independently (shaders/ PSO cache, physics/ .mjb cache, manifest.json)
+/// </summary>
+public sealed record UserDataPaths(
+    string AppRootDir,
+    string ConfigDir,
+    string SettingsFilePath,
+    string LogsDir,
+    string? SimRenderExecutablePath,
+    bool IsCustomConfigOverride,
+    bool IsCustomLogOverride,
+    string CacheDir = "",
+    bool IsCustomCacheOverride = false)
+{
+    public string ShaderCacheDir => Path.Combine(EffectiveCacheDir, "shaders");
+    public string PhysicsCacheDir => Path.Combine(EffectiveCacheDir, "physics");
+    public string CacheManifestPath => Path.Combine(EffectiveCacheDir, "manifest.json");
+
+    private string EffectiveCacheDir => string.IsNullOrWhiteSpace(CacheDir)
+        ? Path.Combine(ConfigDir, "cache")
+        : CacheDir;
+
+    public static UserDataPaths Resolve(
+        string? cliConfigDir = null,
+        string? appBaseDir = null,
+        string? cliLogDir = null,
+        string? cliCacheDir = null)
+    {
+        var baseDir = Path.GetFullPath(string.IsNullOrWhiteSpace(appBaseDir) ? AppContext.BaseDirectory : appBaseDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        var appRoot = ResolvePublishRoot(baseDir);
+
+        var hasCustomConfig = !string.IsNullOrWhiteSpace(cliConfigDir);
+        var configDir = hasCustomConfig
+            ? Path.GetFullPath(cliConfigDir!.Trim())
+            : appRoot;
+
+        var hasCustomLog = !string.IsNullOrWhiteSpace(cliLogDir);
+        var logsDir = hasCustomLog
+            ? Path.GetFullPath(cliLogDir!.Trim())
+            : Path.Combine(configDir, "logs");
+
+        var hasCustomCache = !string.IsNullOrWhiteSpace(cliCacheDir);
+        var cacheDir = hasCustomCache
+            ? Path.GetFullPath(cliCacheDir!.Trim())
+            : Path.Combine(configDir, "cache");
+
+        var simRenderPath = FindSimRenderExecutable(appRoot, baseDir);
+
+        return new UserDataPaths(
+            AppRootDir: appRoot,
+            ConfigDir: configDir,
+            SettingsFilePath: Path.Combine(configDir, "settings.json"),
+            LogsDir: logsDir,
+            SimRenderExecutablePath: simRenderPath,
+            IsCustomConfigOverride: hasCustomConfig,
+            IsCustomLogOverride: hasCustomLog,
+            CacheDir: cacheDir,
+            IsCustomCacheOverride: hasCustomCache);
+    }
+
+    public static string ResolvePublishRoot(string baseDir)
+    {
+        try
+        {
+            var di = new DirectoryInfo(baseDir);
+            if (string.Equals(di.Name, "app", StringComparison.OrdinalIgnoreCase)
+                && di.Parent is not null)
+            {
+                if (string.Equals(di.Parent.Name, "runtime", StringComparison.OrdinalIgnoreCase)
+                    && di.Parent.Parent is not null)
+                {
+                    var grandParent = di.Parent.Parent.FullName;
+                    if (Directory.Exists(Path.Combine(grandParent, "runtime", "render"))
+                        || Directory.Exists(Path.Combine(grandParent, "assets"))
+                        || File.Exists(Path.Combine(grandParent, PlatformServices.Executable("SimMaster"))))
+                    {
+                        return grandParent;
+                    }
+                }
+
+                var parent = di.Parent.FullName;
+                if (Directory.Exists(Path.Combine(parent, "SimRender"))
+                    || Directory.Exists(Path.Combine(parent, "assets"))
+                    || File.Exists(Path.Combine(parent, PlatformServices.Executable("SimMaster"))))
+                {
+                    return parent;
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Console.Error.WriteLine($"[Warn][Paths] {error.Message}");
+        }
+        return baseDir;
+    }
+
+    public static string? FindSimRenderExecutable(string appRoot, string baseDir)
+    {
+        var exeName = PlatformServices.Executable("SimRender");
+        var candidates = new List<string>
+        {
+            Path.Combine(appRoot, "runtime", "render", exeName),
+            Path.Combine(appRoot, "SimRender", exeName),
+            Path.Combine(baseDir, "SimRender", exeName),
+            Path.Combine(appRoot, exeName)
+        };
+
+        var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
+        if (!string.IsNullOrWhiteSpace(repoRoot))
+        {
+            var plat = PlatformServices.Name;
+            candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "runtime", "render", exeName));
+            candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "SimRender", exeName));
+            candidates.Add(Path.Combine(repoRoot, "build", plat, "intermediate", "cmake", exeName));
+        }
+
+        foreach (var c in candidates)
+        {
+            if (File.Exists(c)) return c;
+        }
+        return null;
+    }
+
+    public bool ClearSettingsFile()
+    {
+        try
+        {
+            if (File.Exists(SettingsFilePath))
+            {
+                File.Delete(SettingsFilePath);
+                return true;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Console.Error.WriteLine($"[Warn][Paths] {error.Message}");
+        }
+        return false;
+    }
+}

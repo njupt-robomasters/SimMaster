@@ -1,0 +1,284 @@
+cmake_minimum_required(VERSION 3.24)
+project(SimRender LANGUAGES C CXX)
+include(FetchContent)
+
+if(MSVC AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "[^ -~]")
+    # CMake's AUTO decoding can convert UTF-8 /showIncludes through the system
+    # codepage. Ninja compares raw bytes. A mismatch silently loses all header deps.
+    set(probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/SimRenderIncludes")
+    file(MAKE_DIRECTORY "${probe_dir}")
+    file(WRITE "${probe_dir}/probe.h" "\n")
+    file(WRITE "${probe_dir}/probe.c" "#include \"probe.h\"\nint probe;\n")
+    execute_process(COMMAND "${CMAKE_C_COMPILER}" /nologo /showIncludes /c probe.c
+        WORKING_DIRECTORY "${probe_dir}" OUTPUT_VARIABLE includes ENCODING NONE COMMAND_ERROR_IS_FATAL ANY)
+    if(includes MATCHES "\n([^\n]+: +)[A-Za-z]:")
+        set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_1}")
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(compiler_cache ccache NO_CACHE)
+    if(compiler_cache)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${compiler_cache}")
+        message(STATUS "C++ compiler cache: ${compiler_cache}")
+    endif()
+endif()
+
+foreach(component IN ITEMS OPENGL DIRECT3D11 WEBGPU ARCHIVER)
+    set(DILIGENT_NO_${component} ON CACHE BOOL "Unused by SimRender")
+endforeach()
+
+if(WIN32)
+    set(DILIGENT_NO_VULKAN ON CACHE BOOL "Use D3D12 on Windows")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(DILIGENT_NO_METAL ON CACHE BOOL "Use Vulkan on Linux")
+elseif(APPLE)
+    set(DILIGENT_NO_VULKAN ON CACHE BOOL "Metal interface reserved on macOS")
+else()
+    message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
+endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.31)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+    set(CMAKE_POLICY_DEFAULT_CMP0177 NEW)
+endif()
+
+# Both entry points share these sources with standalone CMake builds.
+get_filename_component(SIMMASTER_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(SIMRENDER_CACHE_ROOT "${SIMMASTER_REPO_ROOT}/tools/cache" CACHE PATH "Portable source cache")
+
+# Drop stale paths after moving dependencies out of the old simrender/ directory.
+foreach(entry IN ITEMS FETCHCONTENT_SOURCE_DIR_DILIGENTCORE FETCHCONTENT_SOURCE_DIR_IMGUI SIMRENDER_HEADERS)
+    if("${${entry}}" MATCHES "/tools/cache/simrender/" AND NOT EXISTS "${${entry}}")
+        unset(${entry} CACHE)
+    endif()
+endforeach()
+if(NOT EXISTS "${SIMRENDER_CACHE_ROOT}/DiligentCore" AND EXISTS "${SIMRENDER_CACHE_ROOT}/simrender/DiligentCore")
+    message(STATUS "Move DiligentCore, headers and imgui-1.91.9b from tools/cache/simrender to tools/cache")
+    set(SIMRENDER_CACHE_ROOT "${SIMRENDER_CACHE_ROOT}/simrender")
+endif()
+
+if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_DILIGENTCORE)
+    if(EXISTS "${SIMRENDER_CACHE_ROOT}/DiligentCore/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_DILIGENTCORE "${SIMRENDER_CACHE_ROOT}/DiligentCore" CACHE PATH "Cached DiligentCore")
+    endif()
+endif()
+if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_IMGUI)
+    if(EXISTS "${SIMRENDER_CACHE_ROOT}/imgui-1.91.9b/imgui.cpp")
+        set(FETCHCONTENT_SOURCE_DIR_IMGUI "${SIMRENDER_CACHE_ROOT}/imgui-1.91.9b" CACHE PATH "Cached Dear ImGui")
+    endif()
+endif()
+
+FetchContent_Declare(DiligentCore
+    BINARY_DIR "${CMAKE_BINARY_DIR}/dc"
+    GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git
+    GIT_TAG b036337d68be2353c9950a85929acf796b9a6d50)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED CMAKE_PROJECT_SPIRV-Cross_INCLUDE)
+    set(CMAKE_PROJECT_SPIRV-Cross_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv-cross.cmake")
+endif()
+FetchContent_MakeAvailable(DiligentCore)
+
+FetchContent_Declare(imgui
+    URL https://codeload.github.com/ocornut/imgui/tar.gz/v1.91.9b
+    URL_HASH SHA256=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb)
+FetchContent_MakeAvailable(imgui)
+
+# Header-only loaders (cgltf.h & stb_image.h). Reuse tools/cache/headers when present.
+if(EXISTS "${SIMRENDER_CACHE_ROOT}/headers/cgltf.h" AND EXISTS "${SIMRENDER_CACHE_ROOT}/headers/stb_image.h")
+    set(SIMRENDER_HEADERS "${SIMRENDER_CACHE_ROOT}/headers" CACHE PATH "cgltf and stb_image headers")
+else()
+    set(SIMRENDER_HEADERS "${CMAKE_BINARY_DIR}/simrender-headers" CACHE PATH "cgltf and stb_image headers")
+    file(MAKE_DIRECTORY "${SIMRENDER_HEADERS}")
+    function(fetch_header file url sha)
+        set(path "${SIMRENDER_HEADERS}/${file}")
+        if(NOT EXISTS "${path}")
+            file(DOWNLOAD "${url}" "${path}" EXPECTED_HASH SHA256=${sha} TLS_VERIFY ON)
+        endif()
+        file(SHA256 "${path}" actual)
+        if(NOT actual STREQUAL sha)
+            message(FATAL_ERROR "Unexpected SHA256 digest for ${file}")
+        endif()
+    endfunction()
+    fetch_header(cgltf.h https://raw.githubusercontent.com/jkuhlmann/cgltf/v1.15/cgltf.h e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec)
+    fetch_header(stb_image.h https://raw.githubusercontent.com/nothings/stb/f0569113c93ad095470c54bf34a17b36646bbbb5/stb_image.h 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3)
+endif()
+
+# Native implementations share the framebuffer and lifetime logic in platform/common.cpp.
+if(WIN32)
+    set(SIMRENDER_PLATFORM_SRC platform/win.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(SIMRENDER_PLATFORM_SRC platform/linux.cpp platform/posix.cpp)
+elseif(APPLE)
+    set(SIMRENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp)
+endif()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+file(GLOB shader_files CONFIGURE_DEPENDS shaders/*.hlsl shaders/*.hlsli)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.py" "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
+    DEPENDS shaders/embed.py ${shader_files}
+    VERBATIM)
+
+set(render_schema "${SIMMASTER_REPO_ROOT}/src/SimMaster.Core/render_settings.json")
+set(schema_embedder "${SIMMASTER_REPO_ROOT}/scripts/embed_render_settings.py")
+set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
+add_custom_command(OUTPUT "${schema_header}"
+    COMMAND Python3::Interpreter "${schema_embedder}" "${render_schema}" "${schema_header}"
+    DEPENDS "${render_schema}" "${schema_embedder}"
+    VERBATIM)
+set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
+
+set(render_sources
+    main.cpp
+    assets/asset.cpp
+    assets/asset_io.cpp
+    assets/floor_print.cpp
+    assets/resident.cpp
+    assets/stickers.cpp
+    core/logger.cpp
+    core/options.cpp
+    core/props.cpp
+    core/props_mjcf.cpp
+    ipc/hosted_session.cpp
+    ipc/industrial.cpp
+    ipc/payload.cpp
+    ipc/rpc.cpp
+    ipc/session_common.cpp
+    ipc/telemetry.cpp
+    pipeline/acceleration.cpp
+    pipeline/bindings.cpp
+    pipeline/frame.cpp
+    pipeline/overlay.cpp
+    pipeline/panel.cpp
+    pipeline/prop_panel.cpp
+    pipeline/reflection.cpp
+    pipeline/scene.cpp
+    pipeline/scene_passes.cpp
+    pipeline/scene_robots.cpp
+    pipeline/surface_noise.cpp
+    platform/cache.cpp
+    platform/common.cpp
+    pipeline/shader_cache.cpp
+    pipeline/targets.cpp
+    pipeline/transforms.cpp)
+add_executable(SimRender
+    "${schema_header}"
+    ${render_sources}
+    "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
+    ${SIMRENDER_PLATFORM_SRC}
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp)
+
+add_custom_target(SimRenderVersion
+    COMMAND Python3::Interpreter "${SIMMASTER_REPO_ROOT}/scripts/build_version.py" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
+    VERBATIM)
+add_dependencies(SimRender SimRenderVersion)
+set_property(SOURCE core/logger.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp")
+target_compile_features(SimRender PRIVATE cxx_std_17)
+target_compile_definitions(SimRender PRIVATE SIMRENDER_OS="${CMAKE_SYSTEM_NAME}")
+target_include_directories(SimRender PRIVATE
+    core ipc assets pipeline
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+    "${imgui_SOURCE_DIR}"
+    "${SIMRENDER_HEADERS}"
+    "${diligentcore_SOURCE_DIR}")
+
+# Ninja tracks the per-translation-unit includes. Generated headers also need
+# explicit edges for the first build, before any dependency records exist.
+set_property(SOURCE pipeline/scene.cpp pipeline/scene_passes.cpp APPEND PROPERTY
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp")
+
+if(WIN32)
+    if(NOT TARGET Diligent-GraphicsEngineD3D12-static)
+        message(FATAL_ERROR "Install MSVC x64, C++ ATL and Windows SDK with DX12 headers")
+    endif()
+    include(cmake/dxgi.cmake)
+    target_precompile_headers(Diligent-GraphicsEngineD3D12-static PRIVATE "${dx_dir}/include/pch.h")
+    target_precompile_headers(SimRender PRIVATE <algorithm> <array> <chrono> <filesystem> <fstream>
+        <functional> <map> <memory> <sstream> <string> <vector>
+        <Graphics/GraphicsEngine/interface/DeviceContext.h> <Graphics/GraphicsEngine/interface/RenderDevice.h>)
+    target_sources(SimRender PRIVATE platform/utf8.manifest)
+    target_link_libraries(SimRender PRIVATE
+        Diligent-GraphicsEngineD3D12-static
+        ws2_32 user32 shell32 imm32 gdi32 pdh dxgi d3d12 dxguid)
+    get_filename_component(sdk_bin "${CMAKE_RC_COMPILER}" DIRECTORY)
+    find_file(DXC_RUNTIME dxcompiler.dll HINTS "${sdk_bin}" ENV PATH REQUIRED)
+    get_filename_component(dxc_dir "${DXC_RUNTIME}" DIRECTORY)
+    foreach(lib IN ITEMS dxcompiler dxil)
+        set(staged_dll "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${lib}.dll")
+        if(NOT CMAKE_CONFIGURATION_TYPES)
+            set(staged_dll "${CMAKE_CURRENT_BINARY_DIR}/${lib}.dll")
+        endif()
+        add_custom_command(OUTPUT "${staged_dll}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dxc_dir}/${lib}.dll" "${staged_dll}"
+            DEPENDS "${dxc_dir}/${lib}.dll" VERBATIM)
+        list(APPEND staged_dlls "${staged_dll}")
+    endforeach()
+    add_custom_target(SimRenderDxc DEPENDS ${staged_dlls})
+    add_dependencies(SimRender SimRenderDxc)
+    target_compile_options(SimRender PRIVATE /utf-8)
+    target_compile_definitions(SimRender PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Vulkan REQUIRED)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+    target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -UVK_USE_PLATFORM_XLIB_KHR)
+    target_link_libraries(SimRender PRIVATE Diligent-GraphicsEngineVk-static Vulkan::Vulkan PkgConfig::XCB rt pthread)
+    find_program(llvm_linker ld.lld NO_CACHE)
+    if(llvm_linker AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_link_options(SimRender PRIVATE "-fuse-ld=${llvm_linker}")
+    endif()
+endif()
+
+# Deterministic motion checks independent of GPU and display availability.
+add_executable(PropMotionTests EXCLUDE_FROM_ALL
+    "${SIMMASTER_REPO_ROOT}/tests/SimRender.Tests/props_motion.cpp" core/props.cpp core/props_mjcf.cpp)
+target_include_directories(PropMotionTests PRIVATE core)
+target_compile_features(PropMotionTests PRIVATE cxx_std_17)
+
+# Native top-level SimMaster launcher stub (~20 KB, zero %TEMP% extraction).
+if(EXISTS "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_win.cpp")
+    if(WIN32)
+        add_executable(SimMasterLauncher WIN32
+            "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_win.cpp"
+            "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/SimMaster.rc")
+        target_compile_options(SimMasterLauncher PRIVATE /utf-8)
+        target_link_options(SimMasterLauncher PRIVATE /MANIFEST:NO)
+        target_compile_definitions(SimMasterLauncher PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        target_link_libraries(SimMasterLauncher PRIVATE user32 shell32)
+        set_target_properties(SimMasterLauncher PROPERTIES OUTPUT_NAME "SimMaster")
+    else()
+        add_executable(SimMasterLauncher
+            "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_unix.cpp")
+        target_link_libraries(SimMasterLauncher PRIVATE ${CMAKE_DL_LIBS})
+        set_target_properties(SimMasterLauncher PROPERTIES OUTPUT_NAME "SimMaster")
+    endif()
+    target_compile_features(SimMasterLauncher PRIVATE cxx_std_17)
+    # The debugger has its own CLI and shares hostfxr with the application.
+    if(WIN32)
+        add_executable(SimMasterOpenOcd "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_win.cpp")
+        target_compile_options(SimMasterOpenOcd PRIVATE /utf-8)
+        target_compile_definitions(SimMasterOpenOcd PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        target_link_libraries(SimMasterOpenOcd PRIVATE user32 shell32)
+    else()
+        add_executable(SimMasterOpenOcd "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_unix.cpp")
+        target_link_libraries(SimMasterOpenOcd PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    target_compile_definitions(SimMasterOpenOcd PRIVATE SIMMASTER_OPENOCD)
+    target_compile_features(SimMasterOpenOcd PRIVATE cxx_std_17)
+    set_target_properties(SimMasterOpenOcd PROPERTIES OUTPUT_NAME "simmaster-openocd")
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(sim-child "${SIMMASTER_REPO_ROOT}/src/SimMaster.Core/Platform/child_linux.cpp")
+    target_compile_features(sim-child PRIVATE cxx_std_17)
+    add_dependencies(SimMasterLauncher sim-child)
+    add_dependencies(SimMasterOpenOcd sim-child)
+endif()
+foreach(target IN ITEMS SimRender PropMotionTests SimMasterLauncher SimMasterOpenOcd sim-child)
+    if(TARGET ${target})
+        set_property(TARGET ${target} PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    endif()
+endforeach()

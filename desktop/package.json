@@ -1,0 +1,16 @@
+{
+  "name": "@simmaster/desktop",
+  "version": "0.13.0",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "build": "node scripts/build-desktop.cjs"
+  },
+  "dependencies": {
+    "koffi": "^2.10.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

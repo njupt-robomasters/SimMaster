@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 2,
+  "profileId": "tunnel_sentry",
+  "materials": {
+    "base_link.armor_body": {
+      "partId": "base_link",
+      "materialGroup": "armor_body"
+    },
+    "base_link.motor": {
+      "partId": "base_link",
+      "materialGroup": "motor"
+    },
+    "base_link.plate": {
+      "partId": "base_link",
+      "materialGroup": "plate"
+    },
+    "base_link.cnc": {
+      "partId": "base_link",
+      "materialGroup": "cnc"
+    },
+    "base_link.sticker": {
+      "partId": "base_link",
+      "materialGroup": "sticker"
+    },
+    "base_link.armor_led": {
+      "partId": "base_link",
+      "materialGroup": "armor_led"
+    },
+    "wheel_fl.motor": {
+      "partId": "wheel_fl",
+      "materialGroup": "motor"
+    },
+    "wheel_fl.rubber": {
+      "partId": "wheel_fl",
+      "materialGroup": "rubber"
+    },
+    "wheel_fl.cnc": {
+      "partId": "wheel_fl",
+      "materialGroup": "cnc"
+    },
+    "wheel_fr.motor": {
+      "partId": "wheel_fr",
+      "materialGroup": "motor"
+    },
+    "wheel_fr.rubber": {
+      "partId": "wheel_fr",
+      "materialGroup": "rubber"
+    },
+    "wheel_fr.cnc": {
+      "partId": "wheel_fr",
+      "materialGroup": "cnc"
+    },
+    "wheel_rl.motor": {
+      "partId": "wheel_rl",
+      "materialGroup": "motor"
+    },
+    "wheel_rl.rubber": {
+      "partId": "wheel_rl",
+      "materialGroup": "rubber"
+    },
+    "wheel_rl.cnc": {
+      "partId": "wheel_rl",
+      "materialGroup": "cnc"
+    },
+    "wheel_rr.motor": {
+      "partId": "wheel_rr",
+      "materialGroup": "motor"
+    },
+    "wheel_rr.rubber": {
+      "partId": "wheel_rr",
+      "materialGroup": "rubber"
+    },
+    "wheel_rr.cnc": {
+      "partId": "wheel_rr",
+      "materialGroup": "cnc"
+    },
+    "yaw1_link.armor_body": {
+      "partId": "yaw1_link",
+      "materialGroup": "armor_body"
+    },
+    "yaw1_link.cnc": {
+      "partId": "yaw1_link",
+      "materialGroup": "cnc"
+    },
+    "yaw1_link.plate": {
+      "partId": "yaw1_link",
+      "materialGroup": "plate"
+    },
+    "yaw1_link.motor": {
+      "partId": "yaw1_link",
+      "materialGroup": "motor"
+    },
+    "yaw1_link.health_bar": {
+      "partId": "yaw1_link",
+      "materialGroup": "health_bar"
+    },
+    "yaw1_link.aux_led": {
+      "partId": "yaw1_link",
+      "materialGroup": "aux_led"
+    },
+    "yaw2_link.cnc": {
+      "partId": "yaw2_link",
+      "materialGroup": "cnc"
+    },
+    "yaw2_link.motor": {
+      "partId": "yaw2_link",
+      "materialGroup": "motor"
+    },
+    "pitch1_link.cnc": {
+      "partId": "pitch1_link",
+      "materialGroup": "cnc"
+    },
+    "pitch1_link.plate": {
+      "partId": "pitch1_link",
+      "materialGroup": "plate"
+    },
+    "pitch1_link.motor": {
+      "partId": "pitch1_link",
+      "materialGroup": "motor"
+    },
+    "pitch2_link.cnc": {
+      "partId": "pitch2_link",
+      "materialGroup": "cnc"
+    },
+    "pitch2_link.motor": {
+      "partId": "pitch2_link",
+      "materialGroup": "motor"
+    },
+    "pitch2_link.plate": {
+      "partId": "pitch2_link",
+      "materialGroup": "plate"
+    },
+    "uwb_link.cnc": {
+      "partId": "uwb_link",
+      "materialGroup": "cnc"
+    }
+  },
+  "links": {
+    "susp_fl": {
+      "joint": "susp_fl_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": true,
+      "rest": 0
+    },
+    "wheel_fl": {
+      "joint": "wheel_fl_joint",
+      "axis": [
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "susp_fr": {
+      "joint": "susp_fr_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": true,
+      "rest": 0
+    },
+    "wheel_fr": {
+      "joint": "wheel_fr_joint",
+      "axis": [
+        0.707107,
+        0.0,
+        0.707107
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "susp_rl": {
+      "joint": "susp_rl_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": true,
+      "rest": 0
+    },
+    "wheel_rl": {
+      "joint": "wheel_rl_joint",
+      "axis": [
+        -0.707107,
+        0.0,
+        -0.707107
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "susp_rr": {
+      "joint": "susp_rr_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": true,
+      "rest": 0
+    },
+    "wheel_rr": {
+      "joint": "wheel_rr_joint",
+      "axis": [
+        -0.707107,
+        0.0,
+        0.707107
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "yaw1_link": {
+      "joint": "yaw1_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "yaw2_link": {
+      "joint": "yaw2_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 1.57079633
+    },
+    "pitch1_link": {
+      "joint": "pitch1_joint",
+      "axis": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 1.145
+    },
+    "pitch2_link": {
+      "joint": "pitch2_joint",
+      "axis": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": -1.145
+    },
+    "uwb_link": {
+      "joint": "pitch1_joint",
+      "axis": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "scale": -1.0,
+      "slide": false,
+      "rest": 1.145
+    }
+  }
+}

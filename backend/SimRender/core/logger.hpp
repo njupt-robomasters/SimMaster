@@ -1,0 +1,74 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+
+namespace simrender {
+
+// Unified 4-level model aligned with SimMaster.Core.LogLevel.
+enum class LogLevel : int {
+    Debug,
+    Info,
+    Warn,
+    Error
+};
+
+bool parseLogLevel(const std::string &text, LogLevel &out);
+const char *logLevelName(LogLevel level);
+
+class RollingLogger {
+  public:
+    static constexpr uint64_t kDefaultMaxFileBytes = 10ull * 1024ull * 1024ull;
+    static constexpr uint64_t kDefaultMaxTotalBytes = 100ull * 1024ull * 1024ull;
+
+    void configure(const std::filesystem::path &logDir, LogLevel level,
+                   uint64_t maxTotalBytes = kDefaultMaxTotalBytes,
+                   uint64_t maxFileBytes = kDefaultMaxFileBytes,
+                   int retentionDays = 0);
+    void setGraphicsInfo(const std::string &name, const std::string &driver);
+    void setLevel(LogLevel level);
+    LogLevel level() const { return static_cast<LogLevel>(minLevel_.load(std::memory_order_relaxed)); }
+    void setMaxTotalBytes(uint64_t bytes);
+    void setRetentionDays(int days);
+    void write(LogLevel level, const std::string &message);
+    void writeCrashSync(const char *message) noexcept;
+    void pruneOldFiles();
+    void shutdown();
+
+  private:
+    void ensureWriterLocked(size_t incomingBytes);
+    void closeWriterLocked();
+    void pruneLocked();
+
+    std::mutex mutex_;
+    std::filesystem::path logDir_;
+    std::filesystem::path activeFile_;
+    std::filesystem::path crashFallbackPath_;
+    std::ofstream stream_;
+    uint64_t currentBytes_ = 0;
+    uint64_t maxFileBytes_ = kDefaultMaxFileBytes;
+    uint64_t maxTotalBytes_ = kDefaultMaxTotalBytes;
+    int retentionDays_ = 0;
+    int sequence_ = 0;
+    std::string sessionStamp_;
+    std::string graphics_ = "gpu=pending driver=pending";
+    std::streamoff graphicsOffset_ = 0;
+    std::atomic<int> minLevel_{static_cast<int>(LogLevel::Info)};
+    bool configured_ = false;
+};
+
+RollingLogger &logger();
+
+template <class... Args>
+void logMsg(LogLevel level, Args &&...args) {
+    if (static_cast<int>(level) < static_cast<int>(logger().level())) return;
+    std::ostringstream oss;
+    (oss << ... << std::forward<Args>(args));
+    logger().write(level, oss.str());
+}
+
+} // namespace simrender

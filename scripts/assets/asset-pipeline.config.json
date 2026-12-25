@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "0.13.0",
+  "maxSingleFileBytes": 26214400,
+  "defaultSourceDir": "../SimMaster/assets",
+  "outputDir": "assets",
+  "calibrationDir": "scripts/assets/calibration",
+  "glbCompression": {
+    "quantizePositionBits": 14,
+    "quantizeNormalBits": 10,
+    "quantizeTexcoordBits": 12,
+    "meshoptLevel": "medium",
+    "embeddedTextureFormat": "webp",
+    "embeddedTextureQuality": 84,
+    "maxTextureSize": 2048,
+    "aggressiveSizeThresholdBytes": 22000000
+  },
+  "standaloneTextureWebp": {
+    "enabled": true,
+    "minBytesToConvert": 262144,
+    "quality": 85,
+    "includePrefixes": [
+      "arenas/rmuc2027_7v7/textures/",
+      "arenas/rmuc2027_7v7/floor-print.png"
+    ]
+  },
+  "bundles": {
+    "core": {
+      "labelKey": "assetBundle.core",
+      "stage": 0,
+      "kind": "core",
+      "dependencies": []
+    },
+    "shared_arena_textures": {
+      "labelKey": "assetBundle.sharedArenaTextures",
+      "stage": 1,
+      "kind": "arena",
+      "dependencies": ["core"]
+    },
+    "arena_lab_flat": {
+      "labelKey": "arena.lab_flat.label",
+      "stage": 1,
+      "kind": "arena",
+      "dependencies": ["core", "shared_arena_textures"]
+    },
+    "arena_rmul2027_1v1": {
+      "labelKey": "arena.rmul2027_1v1.label",
+      "stage": 1,
+      "kind": "arena",
+      "dependencies": ["core", "shared_arena_textures"]
+    },
+    "arena_rmul2027_3v3": {
+      "labelKey": "arena.rmul2027_3v3.label",
+      "stage": 1,
+      "kind": "arena",
+      "dependencies": ["core", "shared_arena_textures"]
+    },
+    "arena_rmuc2027_7v7": {
+      "labelKey": "arena.rmuc2027_7v7.label",
+      "stage": 1,
+      "kind": "arena",
+      "dependencies": ["core", "shared_arena_textures", "venue_default_studio"]
+    },
+    "venue_default_studio": {
+      "labelKey": "venue.default_studio.label",
+      "stage": 1,
+      "kind": "venue",
+      "dependencies": ["core"]
+    },
+    "robot_wheel_leg": {
+      "labelKey": "robotPackage.WheelLeggedInfantry",
+      "stage": 1,
+      "kind": "robot",
+      "dependencies": ["core"]
+    },
+    "robot_tunnel_sentry": {
+      "labelKey": "robotPackage.TunnelSentry",
+      "stage": 1,
+      "kind": "robot",
+      "dependencies": ["core"]
+    },
+    "audio_bgm": {
+      "labelKey": "assetBundle.audioBgm",
+      "stage": 3,
+      "kind": "audio",
+      "dependencies": ["core"]
+    }
+  }
+}

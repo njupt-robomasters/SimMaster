@@ -1,0 +1,2684 @@
+{
+  "nested": {
+    "simmaster": {
+      "options": {
+        "csharp_namespace": "SimMaster.Proto"
+      },
+      "nested": {
+        "MatchWinReasonCode": {
+          "values": {
+            "MATCH_WIN_REASON_NONE": 0,
+            "MATCH_WIN_REASON_BASE_DESTROYED": 1,
+            "MATCH_WIN_REASON_ALL_ANNIHILATED": 2,
+            "MATCH_WIN_REASON_VP_ZERO": 3,
+            "MATCH_WIN_REASON_HIGHER_VP": 4,
+            "MATCH_WIN_REASON_HIGHER_BASE_HP": 5,
+            "MATCH_WIN_REASON_HIGHER_OUTPOST_HP": 6,
+            "MATCH_WIN_REASON_HIGHER_DAMAGE": 7,
+            "MATCH_WIN_REASON_HIGHER_LIVING_HP": 8,
+            "MATCH_WIN_REASON_EARLIER_FIRST_DAMAGE": 9,
+            "MATCH_WIN_REASON_HIGHER_AMMO_FIRED": 10,
+            "MATCH_WIN_REASON_EARLIER_FIRST_SHOT": 11,
+            "MATCH_WIN_REASON_DRAW": 12,
+            "MATCH_WIN_REASON_ABORTED": 13,
+            "MATCH_WIN_REASON_MANUAL_DECISION": 14,
+            "MATCH_WIN_REASON_HIGHER_CONTROL": 15
+          }
+        },
+        "RobotMatchStatus": {
+          "fields": {
+            "robotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "hp": {
+              "type": "int32",
+              "id": 2
+            },
+            "maxHp": {
+              "type": "int32",
+              "id": 3
+            },
+            "heatLimit": {
+              "type": "int32",
+              "id": 5
+            },
+            "ammoRemaining": {
+              "type": "int32",
+              "id": 6
+            },
+            "level": {
+              "type": "uint32",
+              "id": 7
+            },
+            "currentHeat": {
+              "type": "double",
+              "id": 12
+            },
+            "cooling": {
+              "type": "double",
+              "id": 13
+            },
+            "reserve": {
+              "type": "int32",
+              "id": 14
+            },
+            "experience": {
+              "type": "int32",
+              "id": 15
+            },
+            "online": {
+              "type": "bool",
+              "id": 16
+            },
+            "locked": {
+              "type": "bool",
+              "id": 17
+            },
+            "disabled": {
+              "type": "bool",
+              "id": 18
+            },
+            "combat": {
+              "type": "double",
+              "id": 19
+            },
+            "respawn": {
+              "type": "double",
+              "id": 20
+            },
+            "invulnerable": {
+              "type": "double",
+              "id": 21
+            },
+            "chassis": {
+              "type": "int32",
+              "id": 22
+            },
+            "weapon": {
+              "type": "int32",
+              "id": 23
+            },
+            "damage": {
+              "type": "int64",
+              "id": 24
+            },
+            "kills": {
+              "type": "int32",
+              "id": 25
+            },
+            "supply": {
+              "type": "bool",
+              "id": 26
+            },
+            "delivery": {
+              "type": "double",
+              "id": 27
+            },
+            "chassisPowerWatts": {
+              "type": "uint32",
+              "id": 28
+            },
+            "experienceTenths": {
+              "type": "uint32",
+              "id": 29
+            },
+            "isWeak": {
+              "type": "bool",
+              "id": 30
+            },
+            "invulnerableElapsed": {
+              "type": "double",
+              "id": 31
+            },
+            "respawnPowerBoost": {
+              "type": "double",
+              "id": 32
+            },
+            "isFortressActive": {
+              "type": "bool",
+              "id": 33
+            },
+            "weaknessRemaining": {
+              "type": "double",
+              "id": 34
+            },
+            "weaknessTotal": {
+              "type": "double",
+              "id": 35
+            },
+            "invulnerableTotal": {
+              "type": "double",
+              "id": 36
+            },
+            "pendingAmmoDelay": {
+              "type": "double",
+              "id": 37
+            },
+            "pendingHealDelay": {
+              "type": "double",
+              "id": 38
+            },
+            "respawnTotal": {
+              "type": "double",
+              "id": 39
+            },
+            "pendingAmmo": {
+              "type": "int32",
+              "id": 40
+            },
+            "pendingHealAmount": {
+              "type": "int32",
+              "id": 41
+            },
+            "readBarRespawn": {
+              "type": "bool",
+              "id": 42
+            },
+            "redCardEjected": {
+              "type": "bool",
+              "id": 43
+            },
+            "yellowCards": {
+              "type": "uint32",
+              "id": 44
+            },
+            "hasEverJoined": {
+              "type": "bool",
+              "id": 45
+            },
+            "yellowWindowSeconds": {
+              "type": "double",
+              "id": 46
+            },
+            "screenBlockSeconds": {
+              "type": "double",
+              "id": 47
+            },
+            "chassisCutSeconds": {
+              "type": "double",
+              "id": 48
+            },
+            "sentryMinutesCollected": {
+              "type": "int32",
+              "id": 49
+            },
+            "penaltyPercent": {
+              "type": "int32",
+              "id": 50
+            },
+            "penaltyOffenderId": {
+              "type": "uint32",
+              "id": 51
+            },
+            "fireLockRemainingSeconds": {
+              "type": "double",
+              "id": 52
+            },
+            "fireLockTotalSeconds": {
+              "type": "double",
+              "id": 53
+            },
+            "isMatchFireLocked": {
+              "type": "bool",
+              "id": 54
+            },
+            "isHeatLocked": {
+              "type": "bool",
+              "id": 55
+            },
+            "isLoggedOut": {
+              "type": "bool",
+              "id": 56
+            },
+            "heatAtLock": {
+              "type": "double",
+              "id": 57
+            },
+            "lastAcceptedShot": {
+              "type": "uint32",
+              "id": 58
+            },
+            "captureSeconds": {
+              "type": "double",
+              "id": 59
+            },
+            "captureHoldSeconds": {
+              "type": "double",
+              "id": 60
+            },
+            "overpowerRemainingSeconds": {
+              "type": "double",
+              "id": 61
+            },
+            "rfidMask_1": {
+              "type": "uint32",
+              "id": 10
+            },
+            "rfidMask_2": {
+              "type": "uint32",
+              "id": 11
+            }
+          },
+          "reserved": [
+            [
+              4,
+              4
+            ],
+            [
+              8,
+              8
+            ],
+            [
+              9,
+              9
+            ]
+          ]
+        },
+        "TeamStats": {
+          "oneofs": {
+            "_firstDamage": {
+              "oneof": [
+                "firstDamage"
+              ]
+            },
+            "_firstShot": {
+              "oneof": [
+                "firstShot"
+              ]
+            },
+            "_dartWindowSeconds": {
+              "oneof": [
+                "dartWindowSeconds"
+              ]
+            },
+            "_minimumBaseHp": {
+              "oneof": [
+                "minimumBaseHp"
+              ]
+            }
+          },
+          "fields": {
+            "control": {
+              "type": "int32",
+              "id": 1
+            },
+            "damage": {
+              "type": "int64",
+              "id": 2
+            },
+            "shots": {
+              "type": "int64",
+              "id": 3
+            },
+            "hp": {
+              "type": "int32",
+              "id": 4
+            },
+            "firstDamage": {
+              "type": "double",
+              "id": 5,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "firstShot": {
+              "type": "double",
+              "id": 6,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "logistics": {
+              "type": "double",
+              "id": 7
+            },
+            "shield": {
+              "type": "bool",
+              "id": 8
+            },
+            "ammoPurchased": {
+              "type": "int32",
+              "id": 9
+            },
+            "dartWindowSeconds": {
+              "type": "double",
+              "id": 10,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "minimumBaseHp": {
+              "type": "int32",
+              "id": 11,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "controlRemainder": {
+              "type": "double",
+              "id": 12
+            }
+          }
+        },
+        "ZoneState": {
+          "fields": {
+            "id": {
+              "type": "int32",
+              "id": 1
+            },
+            "owner": {
+              "type": "int32",
+              "id": 2
+            },
+            "red": {
+              "type": "double",
+              "id": 3
+            },
+            "blue": {
+              "type": "double",
+              "id": 4
+            },
+            "redActive": {
+              "type": "bool",
+              "id": 5
+            },
+            "blueActive": {
+              "type": "bool",
+              "id": 6
+            }
+          }
+        },
+        "MatchTick": {
+          "fields": {
+            "winReasonCode": {
+              "type": "MatchWinReasonCode",
+              "id": 20
+            },
+            "elapsed": {
+              "type": "double",
+              "id": 21
+            },
+            "red": {
+              "type": "TeamStats",
+              "id": 23
+            },
+            "blue": {
+              "type": "TeamStats",
+              "id": 24
+            },
+            "zones": {
+              "rule": "repeated",
+              "type": "ZoneState",
+              "id": 25
+            },
+            "format": {
+              "type": "int32",
+              "id": 26
+            },
+            "stoppedOutposts": {
+              "type": "int32",
+              "id": 27
+            },
+            "redRebuilds": {
+              "type": "int32",
+              "id": 28
+            },
+            "blueRebuilds": {
+              "type": "int32",
+              "id": 29
+            },
+            "openBaseMask": {
+              "type": "int32",
+              "id": 30
+            },
+            "redOutpostOwner": {
+              "type": "uint32",
+              "id": 31
+            },
+            "blueOutpostOwner": {
+              "type": "uint32",
+              "id": 32
+            },
+            "stage": {
+              "type": "uint32",
+              "id": 1
+            },
+            "phaseRemainingSeconds": {
+              "type": "double",
+              "id": 2
+            },
+            "redGold": {
+              "type": "int32",
+              "id": 3
+            },
+            "blueGold": {
+              "type": "int32",
+              "id": 4
+            },
+            "redBaseHp": {
+              "type": "int32",
+              "id": 5
+            },
+            "blueBaseHp": {
+              "type": "int32",
+              "id": 6
+            },
+            "redOutpostHp": {
+              "type": "int32",
+              "id": 7
+            },
+            "blueOutpostHp": {
+              "type": "int32",
+              "id": 8
+            },
+            "winnerTeam": {
+              "type": "int32",
+              "id": 11
+            },
+            "robots": {
+              "rule": "repeated",
+              "type": "RobotMatchStatus",
+              "id": 15
+            },
+            "robotBuffs": {
+              "rule": "repeated",
+              "type": "RobotBuffSnapshot",
+              "id": 16
+            },
+            "territories": {
+              "rule": "repeated",
+              "type": "TerritoryControlState",
+              "id": 17
+            },
+            "totalSeconds": {
+              "type": "double",
+              "id": 33
+            },
+            "pausedFromPhase": {
+              "type": "uint32",
+              "id": 34
+            },
+            "redScore": {
+              "type": "int32",
+              "id": 35
+            },
+            "blueScore": {
+              "type": "int32",
+              "id": 36
+            },
+            "serverUnixMs": {
+              "type": "int64",
+              "id": 47
+            },
+            "metaRevision": {
+              "type": "uint64",
+              "id": 48
+            },
+            "memberRttMs": {
+              "rule": "repeated",
+              "type": "uint32",
+              "id": 49
+            },
+            "sequence": {
+              "type": "int64",
+              "id": 38
+            },
+            "eventSequence": {
+              "type": "int64",
+              "id": 39
+            },
+            "currentRound": {
+              "type": "int32",
+              "id": 40
+            },
+            "totalRounds": {
+              "type": "int32",
+              "id": 41
+            },
+            "lastEventSeverity": {
+              "type": "uint32",
+              "id": 42
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 43
+            },
+            "redFortressSeconds": {
+              "type": "double",
+              "id": 45
+            },
+            "blueFortressSeconds": {
+              "type": "double",
+              "id": 46
+            },
+            "redFortressSpent": {
+              "type": "int32",
+              "id": 50
+            },
+            "blueFortressSpent": {
+              "type": "int32",
+              "id": 51
+            },
+            "rune": {
+              "type": "PowerRuneTick",
+              "id": 52
+            }
+          },
+          "reserved": [
+            [
+              22,
+              22
+            ],
+            [
+              9,
+              9
+            ],
+            [
+              10,
+              10
+            ],
+            [
+              12,
+              14
+            ],
+            [
+              18,
+              18
+            ],
+            [
+              19,
+              19
+            ],
+            [
+              37,
+              37
+            ],
+            [
+              44,
+              44
+            ]
+          ]
+        },
+        "PowerRuneTick": {
+          "fields": {
+            "angle": {
+              "type": "double",
+              "id": 1
+            },
+            "direction": {
+              "type": "sint32",
+              "id": 2
+            },
+            "time": {
+              "type": "double",
+              "id": 3
+            },
+            "amplitude": {
+              "type": "double",
+              "id": 4
+            },
+            "frequency": {
+              "type": "double",
+              "id": 5
+            },
+            "red": {
+              "type": "RuneSideTick",
+              "id": 6
+            },
+            "blue": {
+              "type": "RuneSideTick",
+              "id": 7
+            },
+            "granted": {
+              "type": "int32",
+              "id": 8
+            },
+            "practiceLarge": {
+              "type": "bool",
+              "id": 9
+            },
+            "stopped": {
+              "type": "bool",
+              "id": 10
+            }
+          }
+        },
+        "RuneSideTick": {
+          "fields": {
+            "stage": {
+              "type": "int32",
+              "id": 1
+            },
+            "large": {
+              "type": "bool",
+              "id": 2
+            },
+            "noTimeout": {
+              "type": "bool",
+              "id": 3
+            },
+            "opportunities": {
+              "type": "int32",
+              "id": 4
+            },
+            "completedLarge": {
+              "type": "int32",
+              "id": 5
+            },
+            "lit": {
+              "type": "int32",
+              "id": 6
+            },
+            "locked": {
+              "type": "int32",
+              "id": 7
+            },
+            "groups": {
+              "type": "int32",
+              "id": 8
+            },
+            "remaining": {
+              "type": "double",
+              "id": 9
+            },
+            "armTime": {
+              "type": "double",
+              "id": 10
+            },
+            "blanking": {
+              "type": "double",
+              "id": 11
+            },
+            "bonusExperience": {
+              "type": "double",
+              "id": 12
+            },
+            "rings": {
+              "rule": "repeated",
+              "type": "sint32",
+              "id": 13
+            },
+            "average": {
+              "type": "double",
+              "id": 14
+            },
+            "inStepMode": {
+              "type": "bool",
+              "id": 15
+            },
+            "autoStepRemaining": {
+              "type": "double",
+              "id": 16
+            }
+          }
+        },
+        "RobotBuffSnapshot": {
+          "fields": {
+            "robotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "buffKind": {
+              "type": "uint32",
+              "id": 2
+            },
+            "value": {
+              "type": "float",
+              "id": 3
+            },
+            "remainingSeconds": {
+              "type": "float",
+              "id": 4
+            },
+            "sourceCode": {
+              "type": "uint32",
+              "id": 5
+            },
+            "totalDurationSeconds": {
+              "type": "float",
+              "id": 6
+            },
+            "sustainedActive": {
+              "type": "bool",
+              "id": 7
+            },
+            "outpostSide": {
+              "type": "uint32",
+              "id": 8
+            }
+          }
+        },
+        "TerritoryControlState": {
+          "fields": {
+            "team": {
+              "type": "uint32",
+              "id": 1
+            },
+            "territoryKind": {
+              "type": "uint32",
+              "id": 2
+            },
+            "fullOwner": {
+              "type": "uint32",
+              "id": 3
+            },
+            "temporaryOwner": {
+              "type": "uint32",
+              "id": 4
+            },
+            "captureProgressSeconds": {
+              "type": "float",
+              "id": 5
+            },
+            "fullControlProgressSeconds": {
+              "type": "float",
+              "id": 6
+            },
+            "redActive": {
+              "type": "bool",
+              "id": 7
+            },
+            "blueActive": {
+              "type": "bool",
+              "id": 8
+            },
+            "highGroundHolder": {
+              "type": "uint32",
+              "id": 9
+            }
+          }
+        },
+        "TickPart": {
+          "fields": {
+            "frameId": {
+              "type": "uint64",
+              "id": 1
+            },
+            "index": {
+              "type": "uint32",
+              "id": 2
+            },
+            "count": {
+              "type": "uint32",
+              "id": 3
+            },
+            "data": {
+              "type": "bytes",
+              "id": 4
+            }
+          }
+        },
+        "AmmoType": {
+          "values": {
+            "AMMO_17MM": 0,
+            "AMMO_42MM": 1
+          }
+        },
+        "FireShot": {
+          "fields": {
+            "shotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "shooterId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "delayMs": {
+              "type": "uint32",
+              "id": 3
+            },
+            "muzzlePos": {
+              "type": "Vec3",
+              "id": 4
+            },
+            "muzzleVel": {
+              "type": "Vec3",
+              "id": 5
+            },
+            "ammoType": {
+              "type": "AmmoType",
+              "id": 6
+            },
+            "serverTimeMs": {
+              "type": "uint64",
+              "id": 7
+            },
+            "protectHeat": {
+              "type": "bool",
+              "id": 8
+            },
+            "measuredDischarge": {
+              "type": "bool",
+              "id": 9
+            }
+          }
+        },
+        "ClientFrame": {
+          "fields": {
+            "clientTick": {
+              "type": "uint32",
+              "id": 1
+            },
+            "packedRobot": {
+              "type": "bytes",
+              "id": 2
+            },
+            "joints": {
+              "rule": "repeated",
+              "type": "float",
+              "id": 5
+            },
+            "profileId": {
+              "type": "string",
+              "id": 6
+            },
+            "ores": {
+              "rule": "repeated",
+              "type": "OrePoseState",
+              "id": 4
+            }
+          },
+          "reserved": [
+            [
+              3,
+              3
+            ]
+          ]
+        },
+        "JointFrame": {
+          "fields": {
+            "robotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "angles": {
+              "rule": "repeated",
+              "type": "float",
+              "id": 2
+            },
+            "profileId": {
+              "type": "string",
+              "id": 3
+            }
+          }
+        },
+        "WorldFrame": {
+          "fields": {
+            "serverTimeUs": {
+              "type": "uint64",
+              "id": 1
+            },
+            "packedRobots": {
+              "type": "bytes",
+              "id": 2
+            },
+            "joints": {
+              "rule": "repeated",
+              "type": "JointFrame",
+              "id": 6
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 7
+            },
+            "ores": {
+              "rule": "repeated",
+              "type": "OrePoseState",
+              "id": 4
+            },
+            "manualOverrideMask": {
+              "type": "uint32",
+              "id": 8
+            },
+            "baseOpenMask": {
+              "type": "uint32",
+              "id": 9
+            }
+          },
+          "reserved": [
+            [
+              3,
+              3
+            ],
+            [
+              5,
+              5
+            ]
+          ]
+        },
+        "HitTargetType": {
+          "values": {
+            "HIT_TARGET_ARMOR": 0,
+            "HIT_TARGET_RUNE": 1
+          }
+        },
+        "HitReport": {
+          "fields": {
+            "shotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "attackerId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "targetType": {
+              "type": "HitTargetType",
+              "id": 3
+            },
+            "victimId": {
+              "type": "uint32",
+              "id": 4
+            },
+            "armorId": {
+              "type": "uint32",
+              "id": 5
+            },
+            "impactSpeed": {
+              "type": "float",
+              "id": 6
+            },
+            "hitPosXMm": {
+              "type": "int32",
+              "id": 7
+            },
+            "hitPosYMm": {
+              "type": "int32",
+              "id": 8
+            },
+            "hitWorldPos": {
+              "type": "Vec3",
+              "id": 9
+            },
+            "flightTimeS": {
+              "type": "float",
+              "id": 10
+            },
+            "ammoType": {
+              "type": "AmmoType",
+              "id": 11
+            }
+          }
+        },
+        "FieldDevice": {
+          "values": {
+            "FIELD_DEVICE_BASE": 0,
+            "FIELD_DEVICE_STATION": 1,
+            "FIELD_DEVICE_ENERGY": 2,
+            "FIELD_DEVICE_OUTPOST": 3,
+            "FIELD_DEVICE_CORE": 4
+          }
+        },
+        "FieldOperation": {
+          "values": {
+            "FIELD_OPERATION_EDIT": 0,
+            "FIELD_OPERATION_RESET_DEVICE": 1,
+            "FIELD_OPERATION_RESET_ALL": 2,
+            "FIELD_OPERATION_INTERACT_STEP": 3,
+            "FIELD_OPERATION_NEXT_STEP": 4,
+            "FIELD_OPERATION_INTERACT_AUTO": 5,
+            "FIELD_OPERATION_RESUME_AUTO": 6,
+            "FIELD_OPERATION_PREVIEW_HP": 7
+          }
+        },
+        "PropPoseState": {
+          "oneofs": {
+            "_baseHp": {
+              "oneof": [
+                "baseHp"
+              ]
+            },
+            "_baseOpening": {
+              "oneof": [
+                "baseOpening"
+              ]
+            },
+            "_baseOffsetMm": {
+              "oneof": [
+                "baseOffsetMm"
+              ]
+            },
+            "_stationDoor": {
+              "oneof": [
+                "stationDoor"
+              ]
+            },
+            "_energySpec": {
+              "oneof": [
+                "energySpec"
+              ]
+            },
+            "_energyMotion": {
+              "oneof": [
+                "energyMotion"
+              ]
+            },
+            "_outpostHp": {
+              "oneof": [
+                "outpostHp"
+              ]
+            },
+            "_outpostSpin": {
+              "oneof": [
+                "outpostSpin"
+              ]
+            },
+            "_outpostColor": {
+              "oneof": [
+                "outpostColor"
+              ]
+            },
+            "_difficulty": {
+              "oneof": [
+                "difficulty"
+              ]
+            },
+            "_coreTarget": {
+              "oneof": [
+                "coreTarget"
+              ]
+            },
+            "_corePoseIndex": {
+              "oneof": [
+                "corePoseIndex"
+              ]
+            },
+            "_corePoseValue": {
+              "oneof": [
+                "corePoseValue"
+              ]
+            }
+          },
+          "fields": {
+            "team": {
+              "type": "uint32",
+              "id": 1
+            },
+            "device": {
+              "type": "FieldDevice",
+              "id": 2
+            },
+            "operation": {
+              "type": "FieldOperation",
+              "id": 3
+            },
+            "revision": {
+              "type": "uint32",
+              "id": 4
+            },
+            "baseHp": {
+              "type": "int32",
+              "id": 5,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "baseOpening": {
+              "type": "double",
+              "id": 6,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "baseOffsetMm": {
+              "type": "double",
+              "id": 7,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "stationDoor": {
+              "type": "double",
+              "id": 8,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energySpec": {
+              "type": "int32",
+              "id": 9,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "energyMotion": {
+              "type": "int32",
+              "id": 10,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostHp": {
+              "type": "int32",
+              "id": 11,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostSpin": {
+              "type": "int32",
+              "id": 12,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "outpostColor": {
+              "type": "int32",
+              "id": 13,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "difficulty": {
+              "type": "int32",
+              "id": 14,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "coreTarget": {
+              "type": "double",
+              "id": 15,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "corePoseIndex": {
+              "type": "int32",
+              "id": 16,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "corePoseValue": {
+              "type": "double",
+              "id": 17,
+              "options": {
+                "proto3_optional": true
+              }
+            }
+          }
+        },
+        "PropOverrideCommand": {
+          "fields": {
+            "state": {
+              "type": "PropPoseState",
+              "id": 2
+            }
+          }
+        },
+        "RestingShot": {
+          "fields": {
+            "shooterId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "shotId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "position": {
+              "type": "Vec3",
+              "id": 3
+            },
+            "firedAtMs": {
+              "type": "uint64",
+              "id": 4
+            }
+          }
+        },
+        "RestingShots": {
+          "fields": {
+            "contacts": {
+              "rule": "repeated",
+              "type": "RestingShot",
+              "id": 1
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 2
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 3
+            }
+          }
+        },
+        "SightState": {
+          "oneofs": {
+            "_muzzleSpeed": {
+              "oneof": [
+                "muzzleSpeed"
+              ]
+            }
+          },
+          "fields": {
+            "robotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "mapId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 3
+            },
+            "roomId": {
+              "type": "string",
+              "id": 4
+            },
+            "joinSeq": {
+              "type": "uint64",
+              "id": 5
+            },
+            "muzzleSpeed": {
+              "type": "float",
+              "id": 6,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "graphics": {
+              "rule": "repeated",
+              "type": "SightGraphic",
+              "id": 7
+            }
+          }
+        },
+        "SightGraphic": {
+          "fields": {
+            "name": {
+              "type": "uint32",
+              "id": 1
+            },
+            "type": {
+              "type": "uint32",
+              "id": 2
+            },
+            "layer": {
+              "type": "uint32",
+              "id": 3
+            },
+            "color": {
+              "type": "uint32",
+              "id": 4
+            },
+            "width": {
+              "type": "uint32",
+              "id": 5
+            },
+            "x": {
+              "type": "uint32",
+              "id": 6
+            },
+            "y": {
+              "type": "uint32",
+              "id": 7
+            },
+            "endX": {
+              "type": "uint32",
+              "id": 8
+            },
+            "endY": {
+              "type": "uint32",
+              "id": 9
+            },
+            "radius": {
+              "type": "uint32",
+              "id": 10
+            },
+            "startAngle": {
+              "type": "uint32",
+              "id": 11
+            },
+            "endAngle": {
+              "type": "uint32",
+              "id": 12
+            },
+            "fontSize": {
+              "type": "uint32",
+              "id": 13
+            },
+            "text": {
+              "type": "string",
+              "id": 14
+            }
+          }
+        },
+        "FloorAmmoHeatmap": {
+          "fields": {
+            "contacts": {
+              "rule": "repeated",
+              "type": "RestingShot",
+              "id": 2
+            },
+            "cells": {
+              "type": "bytes",
+              "id": 1
+            }
+          }
+        },
+        "PlayerActionType": {
+          "values": {
+            "PLAYER_ACTION_NONE": 0,
+            "PLAYER_ACTION_BUY_AMMO": 1,
+            "PLAYER_ACTION_BUY_HP": 2,
+            "PLAYER_ACTION_CONFIRM_RESPAWN": 3,
+            "PLAYER_ACTION_BUY_RESPAWN": 4,
+            "PLAYER_ACTION_SELECT_PERFORMANCE": 5,
+            "PLAYER_ACTION_REMOTE_AMMO": 6,
+            "PLAYER_ACTION_TRIGGER_POWER_RUNE": 7,
+            "PLAYER_ACTION_SELECT_PRACTICE_RUNE": 8,
+            "PLAYER_ACTION_CHASSIS_OVERPOWER": 9
+          }
+        },
+        "ChassisOverpower": {
+          "fields": {
+            "mapId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "resetSequence": {
+              "type": "int64",
+              "id": 2
+            }
+          }
+        },
+        "PlayerActionReq": {
+          "fields": {
+            "reqId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "robotId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "action": {
+              "type": "PlayerActionType",
+              "id": 3
+            },
+            "amount": {
+              "type": "int32",
+              "id": 4
+            },
+            "chassisPriority": {
+              "type": "uint32",
+              "id": 5
+            },
+            "weaponPriority": {
+              "type": "uint32",
+              "id": 6
+            },
+            "overpower": {
+              "type": "ChassisOverpower",
+              "id": 7
+            }
+          }
+        },
+        "RefereeCommand": {
+          "oneofs": {
+            "_targetId": {
+              "oneof": [
+                "targetId"
+              ]
+            },
+            "_value": {
+              "oneof": [
+                "value"
+              ]
+            }
+          },
+          "fields": {
+            "action": {
+              "type": "uint32",
+              "id": 1
+            },
+            "targetId": {
+              "type": "uint32",
+              "id": 2,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "value": {
+              "type": "int32",
+              "id": 3,
+              "options": {
+                "proto3_optional": true
+              }
+            }
+          }
+        },
+        "PlayerFeedback": {
+          "fields": {
+            "kind": {
+              "type": "Kind",
+              "id": 1
+            },
+            "action": {
+              "type": "PlayerActionType",
+              "id": 2
+            },
+            "amount": {
+              "type": "int32",
+              "id": 3
+            }
+          },
+          "nested": {
+            "Kind": {
+              "values": {
+                "REJECTED": 0,
+                "ACCEPTED": 1,
+                "DELIVERED": 2,
+                "ADMIN_GRANTED": 3,
+                "ADMIN_REVOKED": 4,
+                "QUOTA_EXCEEDED": 5
+              }
+            }
+          }
+        },
+        "HelloRejectCode": {
+          "values": {
+            "HELLO_REJECT_NONE": 0,
+            "HELLO_REJECT_APP_VERSION_MISMATCH": 1,
+            "HELLO_REJECT_DUPLICATE_IDENTITY": 2,
+            "HELLO_REJECT_ROOM_CODE_MISMATCH": 3
+          }
+        },
+        "JoinRejectCode": {
+          "values": {
+            "JOIN_REJECT_NONE": 0,
+            "JOIN_REJECT_ROOM_LOCKED": 1,
+            "JOIN_REJECT_WRONG_PASSWORD": 2,
+            "JOIN_REJECT_MEMBERSHIP_ENDED": 3,
+            "JOIN_REJECT_MISSING_ROBOT": 4
+          }
+        },
+        "SeatRejectCode": {
+          "values": {
+            "SEAT_REJECT_NONE": 0,
+            "SEAT_REJECT_UNAVAILABLE": 1,
+            "SEAT_REJECT_OCCUPIED": 2,
+            "SEAT_REJECT_MISSING_ROBOT": 3
+          }
+        },
+        "MembershipEndCode": {
+          "values": {
+            "MEMBERSHIP_END_UNKNOWN": 0,
+            "MEMBERSHIP_END_HOST_CLOSED": 1,
+            "MEMBERSHIP_END_KICKED": 2,
+            "MEMBERSHIP_END_KICKED_SPECTATOR": 3
+          }
+        },
+        "HelloReq": {
+          "fields": {
+            "appVersion": {
+              "type": "string",
+              "id": 1
+            },
+            "accountId": {
+              "type": "string",
+              "id": 2
+            },
+            "displayName": {
+              "type": "string",
+              "id": 3
+            },
+            "authToken": {
+              "type": "string",
+              "id": 4
+            },
+            "platformKind": {
+              "type": "string",
+              "id": 5
+            },
+            "platformId": {
+              "type": "string",
+              "id": 6
+            },
+            "roomCode": {
+              "type": "string",
+              "id": 7
+            }
+          }
+        },
+        "HelloResp": {
+          "fields": {
+            "accepted": {
+              "type": "bool",
+              "id": 1
+            },
+            "serverAppVersion": {
+              "type": "string",
+              "id": 2
+            },
+            "rejectCode": {
+              "type": "HelloRejectCode",
+              "id": 3
+            },
+            "assignedPeerId": {
+              "type": "string",
+              "id": 4
+            }
+          },
+          "reserved": [
+            [
+              5,
+              5
+            ]
+          ]
+        },
+        "RoomMember": {
+          "fields": {
+            "peerId": {
+              "type": "string",
+              "id": 1
+            },
+            "accountId": {
+              "type": "string",
+              "id": 2
+            },
+            "displayName": {
+              "type": "string",
+              "id": 3
+            },
+            "role": {
+              "type": "uint32",
+              "id": 4
+            },
+            "robotId": {
+              "type": "uint32",
+              "id": 5
+            },
+            "isReady": {
+              "type": "bool",
+              "id": 6
+            },
+            "isOwner": {
+              "type": "bool",
+              "id": 7
+            },
+            "platformKind": {
+              "type": "string",
+              "id": 8
+            },
+            "platformId": {
+              "type": "string",
+              "id": 9
+            },
+            "joinSeq": {
+              "type": "uint64",
+              "id": 10
+            },
+            "isAdmin": {
+              "type": "bool",
+              "id": 11
+            },
+            "processId": {
+              "type": "int32",
+              "id": 12
+            },
+            "isOnline": {
+              "type": "bool",
+              "id": 14
+            },
+            "address": {
+              "type": "string",
+              "id": 15
+            }
+          },
+          "reserved": [
+            [
+              13,
+              13
+            ]
+          ]
+        },
+        "LobbyRulesState": {
+          "fields": {
+            "allowExtraCameras": {
+              "type": "bool",
+              "id": 1
+            },
+            "allowManualSentryControl": {
+              "type": "bool",
+              "id": 2
+            },
+            "allowDirectControl": {
+              "type": "bool",
+              "id": 3
+            },
+            "allowRobotUpright": {
+              "type": "bool",
+              "id": 4
+            },
+            "allowDebugMode": {
+              "type": "bool",
+              "id": 5
+            },
+            "minimapVisibility": {
+              "type": "uint32",
+              "id": 6
+            },
+            "allowOverheadHealthBars": {
+              "type": "bool",
+              "id": 7
+            },
+            "showEnemyInfo": {
+              "type": "bool",
+              "id": 8
+            },
+            "manualRules": {
+              "type": "uint32",
+              "id": 9
+            },
+            "allowReturnToSpawn": {
+              "type": "bool",
+              "id": 11
+            },
+            "followHostRobotParams": {
+              "type": "bool",
+              "id": 21
+            }
+          },
+          "reserved": [
+            [
+              10,
+              10
+            ],
+            "unlock_all_controls",
+            [
+              12,
+              20
+            ],
+            "allow_auto_aim",
+            "allow_all_strafe",
+            "allow_all_jump",
+            "allow_all_tunnel",
+            "enforce_shooting_params",
+            "forced_speed_range_mps",
+            "forced_dispersion_meters",
+            "enforce_chassis_power_limit",
+            "super_cap_rule"
+          ]
+        },
+        "RobotParametersState": {
+          "oneofs": {
+            "_directControlMoveSpeedMps": {
+              "oneof": [
+                "directControlMoveSpeedMps"
+              ]
+            },
+            "_directControlSpinRateRadS": {
+              "oneof": [
+                "directControlSpinRateRadS"
+              ]
+            },
+            "_jumpHeightM": {
+              "oneof": [
+                "jumpHeightM"
+              ]
+            },
+            "_wheelFriction": {
+              "oneof": [
+                "wheelFriction"
+              ]
+            },
+            "_superCapEnabled": {
+              "oneof": [
+                "superCapEnabled"
+              ]
+            },
+            "_chassisUnlimitedPower": {
+              "oneof": [
+                "chassisUnlimitedPower"
+              ]
+            },
+            "_projectileMuzzleSpeedMps": {
+              "oneof": [
+                "projectileMuzzleSpeedMps"
+              ]
+            },
+            "_directControlFireRateHz": {
+              "oneof": [
+                "directControlFireRateHz"
+              ]
+            },
+            "_projectileSpeedRangeMps": {
+              "oneof": [
+                "projectileSpeedRangeMps"
+              ]
+            },
+            "_dispersionDistanceM": {
+              "oneof": [
+                "dispersionDistanceM"
+              ]
+            },
+            "_directControlHeatProtectionEnabled": {
+              "oneof": [
+                "directControlHeatProtectionEnabled"
+              ]
+            },
+            "_autoAimMode": {
+              "oneof": [
+                "autoAimMode"
+              ]
+            },
+            "_autoAimFovDeg": {
+              "oneof": [
+                "autoAimFovDeg"
+              ]
+            },
+            "_supplyVoltage": {
+              "oneof": [
+                "supplyVoltage"
+              ]
+            },
+            "_batteryResistanceMilliOhm": {
+              "oneof": [
+                "batteryResistanceMilliOhm"
+              ]
+            },
+            "_directControlMoveAccelMps2": {
+              "oneof": [
+                "directControlMoveAccelMps2"
+              ]
+            },
+            "_directControlSpinAccelRadS2": {
+              "oneof": [
+                "directControlSpinAccelRadS2"
+              ]
+            }
+          },
+          "fields": {
+            "directControlMoveSpeedMps": {
+              "type": "float",
+              "id": 1,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "directControlSpinRateRadS": {
+              "type": "float",
+              "id": 2,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "jumpHeightM": {
+              "type": "float",
+              "id": 3,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "wheelFriction": {
+              "type": "double",
+              "id": 4,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "superCapEnabled": {
+              "type": "bool",
+              "id": 8,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "chassisUnlimitedPower": {
+              "type": "bool",
+              "id": 9,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "projectileMuzzleSpeedMps": {
+              "type": "float",
+              "id": 10,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "directControlFireRateHz": {
+              "type": "float",
+              "id": 11,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "projectileSpeedRangeMps": {
+              "type": "float",
+              "id": 12,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "dispersionDistanceM": {
+              "type": "int32",
+              "id": 13,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "directControlHeatProtectionEnabled": {
+              "type": "bool",
+              "id": 14,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "autoAimMode": {
+              "type": "int32",
+              "id": 15,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "autoAimFovDeg": {
+              "type": "float",
+              "id": 16,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "supplyVoltage": {
+              "type": "double",
+              "id": 17,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "batteryResistanceMilliOhm": {
+              "type": "double",
+              "id": 18,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "directControlMoveAccelMps2": {
+              "type": "float",
+              "id": 19,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "directControlSpinAccelRadS2": {
+              "type": "float",
+              "id": 20,
+              "options": {
+                "proto3_optional": true
+              }
+            }
+          },
+          "reserved": [
+            [
+              5,
+              7
+            ],
+            "allow_all_strafe",
+            "allow_all_jump",
+            "allow_all_tunnel"
+          ]
+        },
+        "SimulationConfigState": {
+          "fields": {
+            "controlSource": {
+              "type": "uint32",
+              "id": 1
+            },
+            "firmwarePath": {
+              "type": "string",
+              "id": 3
+            },
+            "renodeMips": {
+              "type": "int32",
+              "id": 4
+            },
+            "enableGdbDebug": {
+              "type": "bool",
+              "id": 5
+            },
+            "gdbPort": {
+              "type": "int32",
+              "id": 6
+            },
+            "visionNav": {
+              "type": "uint32",
+              "id": 7
+            },
+            "selectedWslDistro": {
+              "type": "string",
+              "id": 8
+            },
+            "selectedDockerTarget": {
+              "type": "string",
+              "id": 9
+            },
+            "dockerTarImportPath": {
+              "type": "string",
+              "id": 10
+            },
+            "virtualVideoDevice": {
+              "type": "string",
+              "id": 11
+            },
+            "virtualSerialDevice": {
+              "type": "string",
+              "id": 12
+            },
+            "selectedVehiclePackageId": {
+              "type": "string",
+              "id": 13
+            },
+            "targetSimSpeed": {
+              "type": "double",
+              "id": 14
+            },
+            "openOcdBoardId": {
+              "type": "string",
+              "id": 15
+            },
+            "slotVehicles": {
+              "keyType": "uint32",
+              "type": "string",
+              "id": 16
+            }
+          },
+          "reserved": [
+            [
+              2,
+              2
+            ]
+          ]
+        },
+        "RoomMeta": {
+          "fields": {
+            "roomId": {
+              "type": "string",
+              "id": 1
+            },
+            "roomName": {
+              "type": "string",
+              "id": 2
+            },
+            "hostAddress": {
+              "type": "string",
+              "id": 3
+            },
+            "hostPort": {
+              "type": "uint32",
+              "id": 4
+            },
+            "mapId": {
+              "type": "string",
+              "id": 5
+            },
+            "format": {
+              "type": "string",
+              "id": 6
+            },
+            "rules": {
+              "type": "LobbyRulesState",
+              "id": 7
+            },
+            "simConfig": {
+              "type": "SimulationConfigState",
+              "id": 8
+            },
+            "inArena": {
+              "type": "bool",
+              "id": 9
+            },
+            "members": {
+              "rule": "repeated",
+              "type": "RoomMember",
+              "id": 10
+            },
+            "revision": {
+              "type": "uint64",
+              "id": 28
+            },
+            "roomPassword": {
+              "type": "string",
+              "id": 13
+            },
+            "allowLanJoin": {
+              "type": "bool",
+              "id": 14
+            },
+            "allowWanJoin": {
+              "type": "bool",
+              "id": 15
+            },
+            "hasPassword": {
+              "type": "bool",
+              "id": 16
+            },
+            "networkMode": {
+              "type": "uint32",
+              "id": 17
+            },
+            "acceptsNewConnections": {
+              "type": "bool",
+              "id": 18
+            },
+            "roomCode": {
+              "type": "string",
+              "id": 20
+            },
+            "broadcastInLobby": {
+              "type": "bool",
+              "id": 21
+            },
+            "bgmEpochUnixMs": {
+              "type": "int64",
+              "id": 27
+            },
+            "robotParameters": {
+              "type": "RobotParametersState",
+              "id": 29
+            }
+          },
+          "reserved": [
+            [
+              19,
+              19
+            ],
+            [
+              22,
+              22
+            ],
+            [
+              23,
+              23
+            ],
+            [
+              24,
+              24
+            ],
+            [
+              25,
+              25
+            ],
+            [
+              11,
+              11
+            ],
+            [
+              12,
+              12
+            ],
+            [
+              26,
+              26
+            ]
+          ]
+        },
+        "RoomEvent": {
+          "fields": {
+            "id": {
+              "type": "uint64",
+              "id": 6
+            },
+            "unixMs": {
+              "type": "int64",
+              "id": 1
+            },
+            "text": {
+              "type": "string",
+              "id": 2
+            },
+            "textEn": {
+              "type": "string",
+              "id": 5
+            },
+            "severity": {
+              "type": "uint32",
+              "id": 3
+            },
+            "targetTeam": {
+              "type": "uint32",
+              "id": 4
+            }
+          }
+        },
+        "ProbeRoom": {
+          "fields": {}
+        },
+        "ProbeResult": {
+          "fields": {
+            "serverName": {
+              "type": "string",
+              "id": 1
+            },
+            "memberCount": {
+              "type": "int32",
+              "id": 2
+            },
+            "hasPassword": {
+              "type": "bool",
+              "id": 3
+            }
+          }
+        },
+        "JoinRoomReq": {
+          "fields": {
+            "localOwnerToken": {
+              "type": "string",
+              "id": 5
+            },
+            "resumeRoomId": {
+              "type": "string",
+              "id": 7
+            },
+            "resumeResetSequence": {
+              "type": "int64",
+              "id": 8
+            },
+            "resumeMap": {
+              "type": "uint32",
+              "id": 9
+            },
+            "lastEventId": {
+              "type": "uint64",
+              "id": 10
+            },
+            "robotProfiles": {
+              "rule": "repeated",
+              "type": "string",
+              "id": 11
+            },
+            "displayName": {
+              "type": "string",
+              "id": 1
+            },
+            "robotId": {
+              "type": "uint32",
+              "id": 2
+            },
+            "roomPassword": {
+              "type": "string",
+              "id": 3
+            },
+            "processId": {
+              "type": "int32",
+              "id": 4
+            }
+          },
+          "reserved": [
+            [
+              6,
+              6
+            ]
+          ]
+        },
+        "JoinRejected": {
+          "fields": {
+            "code": {
+              "type": "JoinRejectCode",
+              "id": 1
+            }
+          }
+        },
+        "RoomCommand": {
+          "fields": {
+            "kind": {
+              "type": "Kind",
+              "id": 1
+            },
+            "targetPeerId": {
+              "type": "string",
+              "id": 2
+            },
+            "value": {
+              "type": "uint32",
+              "id": 3
+            },
+            "flag": {
+              "type": "bool",
+              "id": 4
+            },
+            "text": {
+              "type": "string",
+              "id": 5
+            }
+          },
+          "nested": {
+            "Kind": {
+              "values": {
+                "NONE": 0,
+                "SEAT_UPDATE": 1,
+                "RENAME_MEMBER": 2,
+                "SET_READY": 3,
+                "STAGE_CHANGE": 4,
+                "KICK_MEMBER": 5,
+                "KICK_ALL_MEMBERS": 6,
+                "KICK_ALL_SPECTATORS": 7,
+                "SET_ADMIN": 8,
+                "REVOKE_ADMINS": 9,
+                "SELECT_VEHICLE": 10
+              }
+            }
+          }
+        },
+        "SeatRejected": {
+          "fields": {
+            "robotId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "code": {
+              "type": "SeatRejectCode",
+              "id": 2
+            }
+          }
+        },
+        "UpdateConfig": {
+          "oneofs": {
+            "_roomName": {
+              "oneof": [
+                "roomName"
+              ]
+            },
+            "_roomPassword": {
+              "oneof": [
+                "roomPassword"
+              ]
+            },
+            "_networkMode": {
+              "oneof": [
+                "networkMode"
+              ]
+            },
+            "_acceptsNewConnections": {
+              "oneof": [
+                "acceptsNewConnections"
+              ]
+            },
+            "_broadcastInLobby": {
+              "oneof": [
+                "broadcastInLobby"
+              ]
+            },
+            "_allowLanJoin": {
+              "oneof": [
+                "allowLanJoin"
+              ]
+            },
+            "_allowWanJoin": {
+              "oneof": [
+                "allowWanJoin"
+              ]
+            }
+          },
+          "fields": {
+            "mapId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "rules": {
+              "type": "LobbyRulesState",
+              "id": 2
+            },
+            "simConfig": {
+              "type": "SimulationConfigState",
+              "id": 3
+            },
+            "roomName": {
+              "type": "string",
+              "id": 4,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "roomPassword": {
+              "type": "string",
+              "id": 5,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "networkMode": {
+              "type": "uint32",
+              "id": 6,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "acceptsNewConnections": {
+              "type": "bool",
+              "id": 7,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "broadcastInLobby": {
+              "type": "bool",
+              "id": 8,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "allowLanJoin": {
+              "type": "bool",
+              "id": 9,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "allowWanJoin": {
+              "type": "bool",
+              "id": 10,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "robotParameters": {
+              "type": "RobotParametersState",
+              "id": 11
+            }
+          }
+        },
+        "MembershipEnded": {
+          "fields": {
+            "code": {
+              "type": "MembershipEndCode",
+              "id": 1
+            }
+          }
+        },
+        "RoomPing": {
+          "fields": {
+            "timestampMs": {
+              "type": "int64",
+              "id": 1
+            },
+            "pingSeq": {
+              "type": "int64",
+              "id": 2
+            },
+            "lastRttMs": {
+              "type": "double",
+              "id": 3
+            }
+          }
+        },
+        "RoomPong": {
+          "fields": {
+            "timestampMs": {
+              "type": "int64",
+              "id": 1
+            },
+            "pingSeq": {
+              "type": "int64",
+              "id": 2
+            }
+          }
+        },
+        "Vec3": {
+          "fields": {
+            "x": {
+              "type": "float",
+              "id": 1
+            },
+            "y": {
+              "type": "float",
+              "id": 2
+            },
+            "z": {
+              "type": "float",
+              "id": 3
+            }
+          }
+        },
+        "Quat": {
+          "fields": {
+            "x": {
+              "type": "float",
+              "id": 1
+            },
+            "y": {
+              "type": "float",
+              "id": 2
+            },
+            "z": {
+              "type": "float",
+              "id": 3
+            },
+            "w": {
+              "type": "float",
+              "id": 4
+            }
+          }
+        },
+        "OrePoseState": {
+          "fields": {
+            "oreId": {
+              "type": "uint32",
+              "id": 1
+            },
+            "oreLevel": {
+              "type": "uint32",
+              "id": 2
+            },
+            "position": {
+              "type": "Vec3",
+              "id": 3
+            },
+            "orientation": {
+              "type": "Quat",
+              "id": 4
+            },
+            "holderRobotId": {
+              "type": "uint32",
+              "id": 5
+            }
+          }
+        },
+        "NetEnvelope": {
+          "oneofs": {
+            "payload": {
+              "oneof": [
+                "helloReq",
+                "helloResp",
+                "roomMeta",
+                "matchTick",
+                "roomEvent",
+                "tickPart",
+                "sightState",
+                "clientFrame",
+                "worldFrame",
+                "hitReport",
+                "playerAction",
+                "refereeCmd",
+                "fireShot",
+                "propOverride",
+                "floorAmmoHeatmap",
+                "probeRoom",
+                "probeResult",
+                "joinRoomReq",
+                "joinRejected",
+                "roomCommand",
+                "seatRejected",
+                "updateConfig",
+                "membershipEnded",
+                "roomPing",
+                "roomPong",
+                "reliableBatch",
+                "restingShots",
+                "playerFeedback"
+              ]
+            }
+          },
+          "fields": {
+            "helloReq": {
+              "type": "HelloReq",
+              "id": 1
+            },
+            "helloResp": {
+              "type": "HelloResp",
+              "id": 2
+            },
+            "roomMeta": {
+              "type": "RoomMeta",
+              "id": 11
+            },
+            "matchTick": {
+              "type": "MatchTick",
+              "id": 51
+            },
+            "roomEvent": {
+              "type": "RoomEvent",
+              "id": 52
+            },
+            "tickPart": {
+              "type": "TickPart",
+              "id": 53
+            },
+            "sightState": {
+              "type": "SightState",
+              "id": 54
+            },
+            "clientFrame": {
+              "type": "ClientFrame",
+              "id": 12
+            },
+            "worldFrame": {
+              "type": "WorldFrame",
+              "id": 13
+            },
+            "hitReport": {
+              "type": "HitReport",
+              "id": 15
+            },
+            "playerAction": {
+              "type": "PlayerActionReq",
+              "id": 17
+            },
+            "refereeCmd": {
+              "type": "RefereeCommand",
+              "id": 18
+            },
+            "fireShot": {
+              "type": "FireShot",
+              "id": 23
+            },
+            "propOverride": {
+              "type": "PropOverrideCommand",
+              "id": 24
+            },
+            "floorAmmoHeatmap": {
+              "type": "FloorAmmoHeatmap",
+              "id": 25
+            },
+            "probeRoom": {
+              "type": "ProbeRoom",
+              "id": 31
+            },
+            "probeResult": {
+              "type": "ProbeResult",
+              "id": 32
+            },
+            "joinRoomReq": {
+              "type": "JoinRoomReq",
+              "id": 33
+            },
+            "joinRejected": {
+              "type": "JoinRejected",
+              "id": 34
+            },
+            "roomCommand": {
+              "type": "RoomCommand",
+              "id": 35
+            },
+            "seatRejected": {
+              "type": "SeatRejected",
+              "id": 36
+            },
+            "updateConfig": {
+              "type": "UpdateConfig",
+              "id": 39
+            },
+            "membershipEnded": {
+              "type": "MembershipEnded",
+              "id": 46
+            },
+            "roomPing": {
+              "type": "RoomPing",
+              "id": 47
+            },
+            "roomPong": {
+              "type": "RoomPong",
+              "id": 48
+            },
+            "reliableBatch": {
+              "type": "ReliableEnvelopeBatch",
+              "id": 29
+            },
+            "restingShots": {
+              "type": "RestingShots",
+              "id": 30
+            },
+            "playerFeedback": {
+              "type": "PlayerFeedback",
+              "id": 50
+            }
+          },
+          "reserved": [
+            [
+              14,
+              14
+            ],
+            [
+              16,
+              16
+            ],
+            [
+              19,
+              22
+            ],
+            [
+              26,
+              26
+            ],
+            [
+              27,
+              27
+            ],
+            [
+              37,
+              37
+            ],
+            [
+              38,
+              38
+            ],
+            [
+              40,
+              45
+            ],
+            [
+              49,
+              49
+            ]
+          ]
+        },
+        "ReliableEnvelopeBatch": {
+          "fields": {
+            "envelopes": {
+              "rule": "repeated",
+              "type": "NetEnvelope",
+              "id": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

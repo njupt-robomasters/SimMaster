@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package simmaster;
+
+option csharp_namespace = "SimMaster.Proto";
+
+import "room.proto";
+import "match.proto";
+import "combat.proto";
+
+message NetEnvelope {
+  reserved 14, 16, 19 to 22, 26, 27, 37, 38, 40 to 45, 49;
+  oneof payload {
+    HelloReq hello_req = 1;
+    HelloResp hello_resp = 2;
+    RoomMeta room_meta = 11;
+    MatchTick match_tick = 51;
+    RoomEvent room_event = 52;
+    TickPart tick_part = 53;
+    SightState sight_state = 54;
+
+    ClientFrame client_frame = 12;
+    WorldFrame world_frame = 13;
+
+    HitReport hit_report = 15;
+    PlayerActionReq player_action = 17;
+    RefereeCommand referee_cmd = 18;
+
+    FireShot fire_shot = 23;
+    PropOverrideCommand prop_override = 24;
+    FloorAmmoHeatmap floor_ammo_heatmap = 25;
+    ProbeRoom probe_room = 31;
+    ProbeResult probe_result = 32;
+    JoinRoomReq join_room_req = 33;
+    JoinRejected join_rejected = 34;
+    RoomCommand room_command = 35;
+    SeatRejected seat_rejected = 36;
+    UpdateConfig update_config = 39;
+    MembershipEnded membership_ended = 46;
+    RoomPing room_ping = 47;
+    RoomPong room_pong = 48;
+    ReliableEnvelopeBatch reliable_batch = 29;
+    RestingShots resting_shots = 30;
+    PlayerFeedback player_feedback = 50;
+  }
+}
+
+message ReliableEnvelopeBatch {
+  repeated NetEnvelope envelopes = 1;
+}

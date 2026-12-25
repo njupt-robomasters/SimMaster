@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Product>SimMaster</Product>
+    <AssemblyTitle>SimMaster</AssemblyTitle>
+    <Company>SimMaster Contributors</Company>
+    <Version>0.1.7</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../assets/robots/wheel_leg/robot.json" LogicalName="SimMaster.defaultRobot.json" />
+    <EmbeddedResource Include="render_settings.json" LogicalName="SimMaster.render_settings.json" />
+    <EmbeddedResource Include="../../assets/i18n/*.json" LogicalName="SimMaster.i18n.%(Filename).json" WithCulture="false" />
+  </ItemGroup>
+  <Target Name="GenerateDisplayVersion" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <BuildPython Condition="'$(OS)' == 'Windows_NT'">python</BuildPython>
+      <BuildPython Condition="'$(BuildPython)' == ''">python3</BuildPython>
+      <VersionSource>$(IntermediateOutputPath)AppVersionInfo.g.cs</VersionSource>
+    </PropertyGroup>
+    <Exec Command="$(BuildPython) ../../scripts/build_version.py &quot;$(VersionSource)&quot;" />
+    <ItemGroup>
+      <Compile Include="$(VersionSource)" />
+    </ItemGroup>
+  </Target>
+</Project>

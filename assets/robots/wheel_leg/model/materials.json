@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 2,
+  "profileId": "wheel_leg",
+  "materials": {
+    "base_link.cnc": {
+      "partId": "base_link",
+      "materialGroup": "cnc"
+    },
+    "base_link.armor_body": {
+      "partId": "base_link",
+      "materialGroup": "armor_body"
+    },
+    "base_link.plate": {
+      "partId": "base_link",
+      "materialGroup": "plate"
+    },
+    "base_link.sticker": {
+      "partId": "base_link",
+      "materialGroup": "sticker"
+    },
+    "base_link.armor_led": {
+      "partId": "base_link",
+      "materialGroup": "armor_led"
+    },
+    "base_link.health_bar": {
+      "partId": "base_link",
+      "materialGroup": "health_bar"
+    },
+    "base_link.aux_led": {
+      "partId": "base_link",
+      "materialGroup": "aux_led"
+    },
+    "left_thigh_link.cnc": {
+      "partId": "left_thigh_link",
+      "materialGroup": "cnc"
+    },
+    "left_thigh_link.plate": {
+      "partId": "left_thigh_link",
+      "materialGroup": "plate"
+    },
+    "left_calf_link.cnc": {
+      "partId": "left_calf_link",
+      "materialGroup": "cnc"
+    },
+    "left_calf_link.plate": {
+      "partId": "left_calf_link",
+      "materialGroup": "plate"
+    },
+    "left_wheel_link.motor": {
+      "partId": "left_wheel_link",
+      "materialGroup": "motor"
+    },
+    "left_wheel_link.rubber": {
+      "partId": "left_wheel_link",
+      "materialGroup": "rubber"
+    },
+    "left_wheel_link.plate": {
+      "partId": "left_wheel_link",
+      "materialGroup": "plate"
+    },
+    "left_gas_spring_cyl_link.cnc": {
+      "partId": "left_gas_spring_cyl_link",
+      "materialGroup": "cnc"
+    },
+    "left_mid_rocker_link.cnc": {
+      "partId": "left_mid_rocker_link",
+      "materialGroup": "cnc"
+    },
+    "left_calf_rod_link.cnc": {
+      "partId": "left_calf_rod_link",
+      "materialGroup": "cnc"
+    },
+    "left_calf_drive_crank_link.motor": {
+      "partId": "left_calf_drive_crank_link",
+      "materialGroup": "motor"
+    },
+    "left_thigh_rod_link.cnc": {
+      "partId": "left_thigh_rod_link",
+      "materialGroup": "cnc"
+    },
+    "left_gas_spring_rod_link.cnc": {
+      "partId": "left_gas_spring_rod_link",
+      "materialGroup": "cnc"
+    },
+    "right_thigh_link.cnc": {
+      "partId": "right_thigh_link",
+      "materialGroup": "cnc"
+    },
+    "right_thigh_link.plate": {
+      "partId": "right_thigh_link",
+      "materialGroup": "plate"
+    },
+    "right_calf_link.cnc": {
+      "partId": "right_calf_link",
+      "materialGroup": "cnc"
+    },
+    "right_calf_link.plate": {
+      "partId": "right_calf_link",
+      "materialGroup": "plate"
+    },
+    "right_wheel_link.motor": {
+      "partId": "right_wheel_link",
+      "materialGroup": "motor"
+    },
+    "right_wheel_link.rubber": {
+      "partId": "right_wheel_link",
+      "materialGroup": "rubber"
+    },
+    "right_wheel_link.plate": {
+      "partId": "right_wheel_link",
+      "materialGroup": "plate"
+    },
+    "right_gas_spring_cyl_link.cnc": {
+      "partId": "right_gas_spring_cyl_link",
+      "materialGroup": "cnc"
+    },
+    "right_mid_rocker_link.cnc": {
+      "partId": "right_mid_rocker_link",
+      "materialGroup": "cnc"
+    },
+    "right_calf_rod_link.cnc": {
+      "partId": "right_calf_rod_link",
+      "materialGroup": "cnc"
+    },
+    "right_calf_drive_crank_link.motor": {
+      "partId": "right_calf_drive_crank_link",
+      "materialGroup": "motor"
+    },
+    "right_calf_drive_crank_link.plate": {
+      "partId": "right_calf_drive_crank_link",
+      "materialGroup": "plate"
+    },
+    "right_thigh_rod_link.cnc": {
+      "partId": "right_thigh_rod_link",
+      "materialGroup": "cnc"
+    },
+    "right_gas_spring_rod_link.cnc": {
+      "partId": "right_gas_spring_rod_link",
+      "materialGroup": "cnc"
+    },
+    "gimbal_yaw_link.cnc": {
+      "partId": "gimbal_yaw_link",
+      "materialGroup": "cnc"
+    },
+    "gimbal_yaw_link.plate": {
+      "partId": "gimbal_yaw_link",
+      "materialGroup": "plate"
+    },
+    "gimbal_pitch_link.cnc": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "cnc"
+    },
+    "gimbal_pitch_link.plate": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "plate"
+    }
+  },
+  "links": {
+    "left_thigh_link": {
+      "joint": "left_hip_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_calf_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_wheel_link": {
+      "joint": "left_wheel_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "left_gas_spring_cyl_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.16,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_mid_rocker_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_calf_rod_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_calf_drive_crank_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.6,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_thigh_rod_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "left_gas_spring_rod_link": {
+      "joint": "left_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -0.16,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_thigh_link": {
+      "joint": "right_hip_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_calf_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_wheel_link": {
+      "joint": "right_wheel_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0
+    },
+    "right_gas_spring_cyl_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.16,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_mid_rocker_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_calf_rod_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_calf_drive_crank_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.6,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_thigh_rod_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "right_gas_spring_rod_link": {
+      "joint": "right_knee_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": -0.16,
+      "slide": false,
+      "rest": 0.0
+    },
+    "gimbal_yaw_link": {
+      "joint": "gimbal_yaw_joint",
+      "axis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    },
+    "gimbal_pitch_link": {
+      "joint": "gimbal_pitch_joint",
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 1.0,
+      "slide": false,
+      "rest": 0.0
+    }
+  }
+}

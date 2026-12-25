@@ -1,0 +1,27 @@
+# Build & dependencies
+node_modules/
+**/node_modules/
+web/dist/
+desktop/dist/
+desktop/out/
+backend/**/bin/
+backend/**/obj/
+backend/SimRender/build/
+
+# Preview & temporary outputs
+dist-preview/
+tmp/
+*.log
+*.zip
+
+# Local settings & secrets
+settings.json
+.env
+.env.local
+.dev.vars
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
