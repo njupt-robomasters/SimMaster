@@ -8,6 +8,7 @@ export interface DesktopGpuAdapterInfo {
 
 export interface DesktopGpuListResponse {
   preference: 'auto' | 'high-performance' | 'low-power';
+  currentPreference: 'auto' | 'high-performance' | 'low-power';
   selectedAdapterId: string | null;
   adapters: DesktopGpuAdapterInfo[];
 }
@@ -37,6 +38,7 @@ export interface DesktopShmStatus {
 }
 
 export interface DesktopDeepLinkPayload {
+  url: string;
   raw: string;
   action: string;
   code: string | null;
@@ -55,16 +57,21 @@ export interface DesktopProtocolStatus {
 }
 
 export interface DesktopEngineEndpoint {
+  host: string;
   port: number;
   wsUrl: string;
+  healthUrl: string;
   pid: number | null;
   running: boolean;
+  ready: boolean;
   executable: string | null;
 }
 
 export interface SimMasterDesktopBridge {
   readonly isElectron: true;
   readonly platform: string;
+  readonly systemUsername: string;
+  getSystemUsername(): Promise<string>;
   getGpuList(): Promise<DesktopGpuListResponse>;
   setGpuPreferenceAndRestart(
     pref: 'auto' | 'high-performance' | 'low-power',
@@ -85,6 +92,7 @@ export interface SimMasterDesktopBridge {
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;
   onKeyIntercept(cb: (payload: { key: string; fullscreen?: boolean; blocked?: boolean }) => void): () => void;
   getEngineEndpoint(): Promise<DesktopEngineEndpoint>;
+  onEngineEndpoint(cb: (endpoint: DesktopEngineEndpoint) => void): () => void;
   notifyRendererReady(): void;
 }
 

@@ -232,7 +232,6 @@ export interface RefereeRuntimeState {
   readonly runes: [RuneSideState, RuneSideState];
   runeMotion: RuneMotionState;
   runeGranted: number;
-  runePracticeLarge: boolean;
   runeStopped: boolean;
   onSupplyDelivered?: (robotId: number, ammo: number, healHp: number) => void;
 }

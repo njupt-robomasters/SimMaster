@@ -16,6 +16,7 @@ public sealed record EngineCliOptions
     public string? ConfigDir { get; init; }
     public string? LogDir { get; init; }
     public bool LoopbackOnly { get; init; }
+    public bool ExitOnStdinEof { get; init; }
     public bool ShowHelp { get; init; }
     public bool ShowVersion { get; init; }
 
@@ -31,6 +32,7 @@ public sealed record EngineCliOptions
         string? configDir = null;
         string? logDir = null;
         bool loopbackOnly = false;
+        bool exitOnStdinEof = false;
         bool showHelp = false;
         bool showVersion = false;
 
@@ -49,6 +51,9 @@ public sealed record EngineCliOptions
                     break;
                 case "--loopback-only":
                     loopbackOnly = true;
+                    break;
+                case "--exit-on-stdin-eof":
+                    exitOnStdinEof = true;
                     break;
                 case "--port":
                     if (TryReadNext(args, ref i, out var portText) && int.TryParse(portText, out var parsedPort)
@@ -108,6 +113,7 @@ public sealed record EngineCliOptions
             ConfigDir = configDir,
             LogDir = logDir,
             LoopbackOnly = loopbackOnly,
+            ExitOnStdinEof = exitOnStdinEof,
             ShowHelp = showHelp,
             ShowVersion = showVersion
         };
@@ -140,6 +146,7 @@ public sealed record EngineCliOptions
           --config-dir <path>       Directory for persisted configuration and runtime state
           --log-dir <path>          Directory for rolling engine and subsystem log files
           --loopback-only           Restrict LAN discovery and sensor routing to loopback interfaces
+          --exit-on-stdin-eof       Exit cleanly when redirected stdin closes (used by desktop shell)
           --version, -v             Print engine version and exit
           --help, -h                Show this help message and exit
         """;

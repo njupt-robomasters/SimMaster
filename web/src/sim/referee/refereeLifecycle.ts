@@ -26,6 +26,7 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     profileId: r.profileId,
     isOnline: r.isOnline,
     participated: r.participated,
+    forcedLogin: r.forcedLogin,
     ejected: r.ejected,
     yellowCards: r.yellowCards,
     yellowWindowSeconds: r.yellowWindowSeconds,
@@ -40,6 +41,8 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.profileId = old.profileId;
     r.isOnline = old.isOnline;
     r.participated = old.participated;
+    r.forcedLogin = old.forcedLogin;
+    if (old.forcedLogin) r.measuredPowerWatts = Math.max(r.measuredPowerWatts, 5.0);
     r.ejected = old.ejected;
     r.yellowCards = old.yellowCards;
     r.yellowWindowSeconds = old.yellowWindowSeconds;
@@ -138,20 +141,20 @@ export function advanceRefereeState(state: RefereeRuntimeState, elapsedSeconds: 
   if (
     elapsedSeconds <= 0 ||
     !Number.isFinite(elapsedSeconds) ||
-    state.stage === MATCH_STAGE.Paused
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement
   ) {
     return;
   }
 
   const callbacks = createCombatCallbacks(state);
   let remaining = elapsedSeconds;
-  while (remaining > 1e-9) {
+  while (remaining > 1e-9 && state.stage !== MATCH_STAGE.Settlement) {
     const timed =
       !state.rules.isFreeRoam &&
-      state.stage !== MATCH_STAGE.NotStarted &&
-      state.stage !== MATCH_STAGE.Settlement;
-    let step = state.stage === MATCH_STAGE.Settlement ? remaining : Math.min(remaining, 0.05);
-    if (state.rules.arenaId === 'rmuc2027_7v7' && state.stage !== MATCH_STAGE.Settlement) {
+      state.stage !== MATCH_STAGE.NotStarted;
+    let step = Math.min(remaining, 0.05);
+    if (state.rules.arenaId === 'rmuc2027_7v7') {
       step = splitAtFieldBoundary(state, step);
     }
     if (timed) {

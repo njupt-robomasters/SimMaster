@@ -217,7 +217,21 @@ export class AssetStorage {
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            // Ignore close error.
+          }
+          if (this.db === db) {
+            this.db = null;
+            this.initPromise = null;
+          }
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
       request.onblocked = () => reject(new Error('IndexedDB open blocked'));
     });
@@ -257,19 +271,33 @@ export class AssetStorage {
         const req = tx.objectStore(STORE_ASSETS).get(path);
         req.onsuccess = () => resolve((req.result as CachedAssetRecord | undefined) ?? null);
         req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error ?? new Error('IDB read transaction aborted'));
       });
-      if (!record) return null;
+      if (!record) {
+        const mem = this.memRecords.get(path) ?? null;
+        if (!mem) return null;
+        if (mem.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
+          this.memRecords.delete(path);
+          return null;
+        }
+        return isValidBlobLike(mem.blob, mem.sizeBytes) ? mem : null;
+      }
       if (record.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
         await this.clearStoreOnly();
         return null;
       }
       if (!isValidBlobLike(record.blob, record.sizeBytes)) {
+        void this.deletePath(path);
         return null;
       }
       return record;
     } catch {
       const mem = this.memRecords.get(path) ?? null;
-      return mem && mem.schemaVersion === ASSET_CACHE_SCHEMA_VERSION ? mem : null;
+      return mem &&
+        mem.schemaVersion === ASSET_CACHE_SCHEMA_VERSION &&
+        isValidBlobLike(mem.blob, mem.sizeBytes)
+        ? mem
+        : null;
     }
   }
 
@@ -300,16 +328,28 @@ export class AssetStorage {
         const req = tx.objectStore(STORE_ASSETS).getAll();
         req.onsuccess = () => resolve((req.result as CachedAssetRecord[]) ?? []);
         req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error ?? new Error('IDB getAll transaction aborted'));
       });
 
       const metas: CachedAssetMeta[] = [];
+      const seenPaths = new Set<string>();
       for (const rec of records) {
         if (!rec || rec.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
           await this.clearStoreOnly();
           return [];
         }
         if (isValidBlobLike(rec.blob, rec.sizeBytes)) {
+          seenPaths.add(rec.path);
           metas.push(toMeta(rec));
+        }
+      }
+      for (const mem of this.memRecords.values()) {
+        if (
+          !seenPaths.has(mem.path) &&
+          mem.schemaVersion === ASSET_CACHE_SCHEMA_VERSION &&
+          isValidBlobLike(mem.blob, mem.sizeBytes)
+        ) {
+          metas.push(toMeta(mem));
         }
       }
       return metas;
@@ -357,6 +397,7 @@ export class AssetStorage {
           tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error ?? new Error('IDB transaction aborted'));
         });
+        this.memRecords.delete(record.path);
         return;
       } catch {
         // Fall through to in-memory cache when IndexedDB write fails (e.g. quota exceeded).

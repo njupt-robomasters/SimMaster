@@ -23,6 +23,8 @@ import {
   computeAutoAimSolution,
   DEFAULT_BALLISTICS_SETTINGS,
   FIXED_BALLISTIC_STEP_SEC,
+  hasClearParabolicPath,
+  intersectRaySphere,
   predictArmorPlateFrame,
   stepBallisticKinematics,
   type AutoAimSolution,
@@ -161,65 +163,6 @@ function isTargetEligible(target: CombatTarget, shooterId: number, mode: AutoAim
   return false;
 }
 
-function intersectSegmentSphereFraction(
-  start: Vec3Tuple,
-  seg: Vec3Tuple,
-  center: Vec3Tuple,
-  radius: number,
-): number | null {
-  const a = dotVec3(seg, seg);
-  if (a < 1e-12) return null;
-  const oc = subVec3(start, center);
-  const b = 2 * dotVec3(oc, seg);
-  const c = dotVec3(oc, oc) - radius * radius;
-  const disc = b * b - 4 * a * c;
-  if (disc < 0) return null;
-  const sqrtD = Math.sqrt(disc);
-  const t1 = (-b - sqrtD) / (2 * a);
-  if (t1 >= 0 && t1 <= 1) return t1;
-  const t2 = (-b + sqrtD) / (2 * a);
-  if (t2 >= 0 && t2 <= 1) return t2;
-  return null;
-}
-
-function hasClearBallisticPath(
-  muzzlePosition: Vec3Tuple,
-  initialVelocity: Vec3Tuple,
-  flightTimeSec: number,
-  hitPosition: Vec3Tuple,
-  targetId: number,
-  armorId: number,
-  settings: BallisticsSettings,
-  query?: ClearLineOfSightQuery,
-): boolean {
-  if (!query) return true;
-  if (flightTimeSec <= 0.05 || distanceSqVec3(muzzlePosition, hitPosition) < 1.0) {
-    return query(muzzlePosition, hitPosition, targetId, armorId);
-  }
-  const segmentCount = flightTimeSec >= 0.2 ? 3 : 2;
-  let pos = muzzlePosition;
-  let vel = initialVelocity;
-  let elapsed = 0;
-  let segStart = muzzlePosition;
-
-  for (let seg = 1; seg < segmentCount; seg++) {
-    const sampleTime = (flightTimeSec * seg) / segmentCount;
-    while (elapsed + FIXED_BALLISTIC_STEP_SEC <= sampleTime) {
-      const next = stepBallisticKinematics(pos, vel, FIXED_BALLISTIC_STEP_SEC, settings);
-      pos = next.position;
-      vel = next.velocity;
-      elapsed += FIXED_BALLISTIC_STEP_SEC;
-    }
-    const rem = sampleTime - elapsed;
-    const waypoint =
-      rem > 1e-5 ? stepBallisticKinematics(pos, vel, rem, settings).position : pos;
-    if (!query(segStart, waypoint, 0, 0)) return false;
-    segStart = waypoint;
-  }
-
-  return query(segStart, hitPosition, targetId, armorId);
-}
-
 /**
  * 1:1 TypeScript port of native `IdealAutoAimer.WillBallisticShotHit`:
  * Simulates the exact fixed-step (1 ms) gravity + quadratic drag trajectory from the actual
@@ -303,7 +246,7 @@ export function willBallisticShotHit(
       const hullCenter = vec3(bPos.x, bPos.y, bPos.z + blocker.hullHeightM * 0.35);
       const cullR = blocker.hullRadiusM + stepLen + 0.05;
       if (distanceSqVec3(midPos, hullCenter) > cullR * cullR) continue;
-      const frac = intersectSegmentSphereFraction(prevPos, seg, hullCenter, blocker.hullRadiusM);
+      const frac = intersectRaySphere(prevPos, seg, hullCenter, blocker.hullRadiusM);
       if (frac !== null && frac < earliestHullFrac) {
         earliestHullFrac = frac;
         earliestHullTargetId = blocker.targetId;
@@ -365,7 +308,8 @@ export function willBallisticShotHit(
         }
 
         if (
-          !hasClearBallisticPath(
+          params.hasClearLineOfSight &&
+          !hasClearParabolicPath(
             params.muzzlePosition,
             initialVelocity,
             tHit,
@@ -572,7 +516,7 @@ export class WebSimpleAutoAim {
       if (!isTargetEligible(target, params.shooterId, mode)) continue;
 
       const coarseDist = distanceVec3(params.cameraPosition, target.position);
-      if (coarseDist > maxRangeM + Math.max(1.2, target.hullRadiusM + 0.8)) {
+      if (coarseDist > maxRangeM + Math.max(1.2, target.hullRadiusM + 0.8, target.hullHeightM + 0.35)) {
         continue;
       }
 

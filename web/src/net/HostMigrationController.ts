@@ -196,11 +196,14 @@ export class HostMigrationController {
   broadcastReachabilityGossip(): MeshReachabilityMessage | null {
     const s = this.state;
     if (!s.active) return null;
+    const knownMembers = s.latestCheckpoint?.members ?? this.callbacks.captureCheckpointState().members ?? [];
+    const selfMember = knownMembers.find((m) => m.peerId === s.selfPeerId);
     const msg: MeshReachabilityMessage = {
       type: 'mesh_reachability',
       peerId: s.selfPeerId,
       publicPlayerId: s.selfPublicId,
       hasLocalEngine: this.callbacks.getLocalHasEngine(),
+      ...(selfMember ? { role: selfMember.role } : {}),
       reachablePeers: { ...this.callbacks.getDirectReachablePeers() },
       lastWorldSeq: s.lastWorldSeq,
       authorityEpoch: s.authorityEpoch,

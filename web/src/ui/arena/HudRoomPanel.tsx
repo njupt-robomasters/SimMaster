@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Copy, Network, Share2, X } from 'lucide-react';
 import type {
+  ArenaId,
   FormationSlotKey,
   FormationTeam,
+  HostMigrationSnapshot,
   LobbyRules,
   MatchStartingFormations,
   PeerConnectionPath,
@@ -56,19 +58,39 @@ export interface HudRoomPanelProps {
   className?: string;
 }
 
-/** Pure helper deriving Original-Host vs Acting-Host migration state from room members. */
+/** Pure helper deriving Original-Host vs Acting-Host migration state from room members and migration snapshot. */
 export function deriveHostMigrationStatus(
   members: readonly RoomMemberView[],
-  currentRoom: RoomDirectoryEntry | null
+  currentRoom: RoomDirectoryEntry | null,
+  hostMigrationSnap?: HostMigrationSnapshot | null,
 ): HostMigrationStatus {
   if (!currentRoom || members.length === 0) {
     return { isMigrated: false, originalHostName: currentRoom?.hostName ?? null, originalHostOnline: true, actingHostName: null };
   }
-  const owner = members.find((m) => m.isOwner);
+  if (
+    hostMigrationSnap &&
+    (hostMigrationSnap.status === 'migrated' ||
+      hostMigrationSnap.status === 'degraded-partial-mesh' ||
+      hostMigrationSnap.status === 'returning-to-owner') &&
+    hostMigrationSnap.originalHostPublicId &&
+    hostMigrationSnap.actingHostPublicId &&
+    hostMigrationSnap.originalHostPublicId !== hostMigrationSnap.actingHostPublicId
+  ) {
+    const orig = members.find((m) => m.publicPlayerId === hostMigrationSnap.originalHostPublicId || m.isOriginalOwner);
+    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId || m.isActingHost) ?? null;
+    return {
+      isMigrated: true,
+      originalHostName: orig?.displayName ?? currentRoom.hostName,
+      originalHostOnline: Boolean(orig?.isOnline),
+      actingHostName: acting?.displayName ?? hostMigrationSnap.actingHostPublicId,
+      reason: hostMigrationSnap.lastEventMessage ?? '原房主暂时离线，已自动选举代理房主持有房间控制权',
+    };
+  }
+  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner);
   if (owner && owner.isOnline) {
     return { isMigrated: false, originalHostName: owner.displayName, originalHostOnline: true, actingHostName: null };
   }
-  const acting = members.find((m) => m.isOnline && m.isAdmin) ?? members.find((m) => m.isOnline) ?? null;
+  const acting = members.find((m) => m.isOnline && m.isActingHost) ?? members.find((m) => m.isOnline && m.isAdmin) ?? members.find((m) => m.isOnline) ?? null;
   return {
     isMigrated: Boolean(owner && !owner.isOnline) || (!owner && Boolean(acting)),
     originalHostName: owner?.displayName ?? currentRoom.hostName,
@@ -154,6 +176,12 @@ export function HudRoomPanel({
   }, [blockingModalOpen, expanded]);
 
   useEffect(() => {
+    if (!currentRoom && topologyOpen) {
+      setTopologyOpen(false);
+    }
+  }, [currentRoom, topologyOpen]);
+
+  useEffect(() => {
     if (!expanded) return;
     const onPointerDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
@@ -206,8 +234,8 @@ export function HudRoomPanel({
   const selfPeerId = selfMember?.peerId ?? 'local-self';
 
   const migration = useMemo(
-    () => hostMigrationProp ?? deriveHostMigrationStatus(effectiveMembers, currentRoom),
-    [hostMigrationProp, effectiveMembers, currentRoom]
+    () => hostMigrationProp ?? deriveHostMigrationStatus(effectiveMembers, currentRoom, hostMigrationSnap),
+    [hostMigrationProp, effectiveMembers, currentRoom, hostMigrationSnap]
   );
 
   const actingHostPeerId = useMemo(() => {
@@ -228,11 +256,15 @@ export function HudRoomPanel({
 
   const playerCount = effectiveMembers.filter((m) => m.role === 0).length;
   const specCount = effectiveMembers.filter((m) => m.role !== 0).length;
-  const isLocalHost = Boolean(!currentRoom || selfMember?.isOwner);
-  const isLocalActingHost = Boolean(actingHostPeerId === selfPeerId && !selfMember?.isOwner);
+  const isLocalActingHost = Boolean(
+    currentRoom &&
+    actingHostPeerId === selfPeerId &&
+    (migration.isMigrated || !selfMember?.isOwner)
+  );
+  const isLocalHost = Boolean(!currentRoom || (selfMember?.isOwner && !isLocalActingHost));
   const isLocalAdmin = Boolean(selfMember?.isAdmin);
   const canManageRoom = isLocalHost || isLocalActingHost || isLocalAdmin;
-  const roleBadgeText = !currentRoom ? '单机' : isLocalHost ? '房主' : isLocalActingHost ? '代理房主' : isLocalAdmin ? '管理员' : '成员';
+  const roleBadgeText = !currentRoom ? '单机' : isLocalActingHost ? '代理房主' : isLocalHost ? '房主' : isLocalAdmin ? '管理员' : '成员';
   const viewerTeam: TeamSide = currentRoom
     ? (selfMember && selfMember.role === 0 && selfMember.robotId > 0
       ? (selfMember.robotId >= 100 ? 'blue' : 'red')
@@ -265,6 +297,17 @@ export function HudRoomPanel({
     const nextRules: LobbyRules = { ...lobbyRules, ...patch };
     patchLobbyRules(patch);
     syncRulesToCommands(nextRules);
+  };
+
+  const handleArenaChange = (nextArenaId: ArenaId) => {
+    if (!canManageRoom) return;
+    setArenaId(nextArenaId);
+    if (currentRoom) {
+      const nextFormat =
+        nextArenaId === 'rmuc2027_7v7' ? '7V7' : nextArenaId === 'rmul2027_3v3' ? '3V3' : nextArenaId === 'rmul2027_1v1' ? '1V1' : 'LAB';
+      setCurrentRoom({ ...currentRoom, arenaId: nextArenaId, format: nextFormat });
+      simMasterRuntime.multiplayer.updateArena(nextArenaId);
+    }
   };
 
   const syncFormationsToRoom = (nextAll: MatchStartingFormations) => {
@@ -321,7 +364,8 @@ export function HudRoomPanel({
 
   const handleKickMember = (peerId: string) => {
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    if (!target || target.isOwner || target.peerId === selfPeerId) return;
+    const targetIsHostOrActing = Boolean(target && (target.isOwner || target.isActingHost || target.peerId === actingHostPeerId));
+    if (!target || targetIsHostOrActing || target.peerId === selfPeerId) return;
     if (!(isLocalHost || isLocalActingHost) && (!isLocalAdmin || target.isAdmin)) return;
     void commands.kickMember?.(peerId);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.filter((m) => m.peerId !== peerId));
@@ -330,7 +374,10 @@ export function HudRoomPanel({
   };
 
   const handleKickBatch = (spectatorsOnly: boolean) => {
-    const targets = effectiveMembers.filter((m) => !m.isOwner && !m.isAdmin && m.peerId !== selfPeerId && (!spectatorsOnly || m.role !== 0));
+    if (!canManageRoom) return;
+    const targets = effectiveMembers.filter(
+      (m) => !m.isOwner && !m.isActingHost && m.peerId !== actingHostPeerId && !m.isAdmin && m.peerId !== selfPeerId && (!spectatorsOnly || m.role !== 0),
+    );
     if (targets.length === 0) return;
     for (const t of targets) void commands.kickMember?.(t.peerId);
     const ids = new Set(targets.map((t) => t.peerId));
@@ -340,9 +387,10 @@ export function HudRoomPanel({
 
   const handleRevokeAllAdmins = () => {
     if (!(isLocalHost || isLocalActingHost)) return;
-    const admins = effectiveMembers.filter((m) => m.isAdmin && !m.isOwner);
+    const isProtected = (m: RoomMemberView) => m.isOwner || m.peerId === selfPeerId || m.peerId === actingHostPeerId;
+    const admins = effectiveMembers.filter((m) => m.isAdmin && !isProtected(m));
     if (admins.length === 0) return;
-    if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.isOwner ? m : { ...m, isAdmin: false })));
+    if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (isProtected(m) ? m : { ...m, isAdmin: false })));
     for (const adm of admins) onToggleAdmin?.(adm.peerId, false);
     syncRulesToCommands({ ...lobbyRules });
     pushToast('info', `已撤销 ${admins.length} 名管理员权限`);
@@ -468,7 +516,7 @@ export function HudRoomPanel({
             </div>
           ) : (
             <div className="space-y-2.5">
-              <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={setArenaId} onRulePatch={applyRulePatch} />
+              <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
               <RoomFormationSection
                 formations={formations}
                 canManageRoom={canManageRoom}
@@ -521,7 +569,7 @@ export function HudRoomPanel({
       {popoverContent && (typeof document !== 'undefined' && document.body ? createPortal(popoverContent, document.body) : popoverContent)}
 
       <MeshTopologyWindow
-        open={topologyOpen} model={topologyModel}
+        open={Boolean(currentRoom) && topologyOpen} model={topologyModel}
         selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}
         onSelectPeer={setSelectedPeerId} onHoverPeer={setHoveredPeerId}
         onClose={() => setTopologyOpen(false)}

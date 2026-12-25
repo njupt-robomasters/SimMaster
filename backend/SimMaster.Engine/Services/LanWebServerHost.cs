@@ -48,6 +48,22 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
     [GeneratedRegex(@"\.[a-f0-9]{8,}\.(js|css)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HashedChunkRegex();
 
+    private static readonly int[] DefaultPortCandidates =
+    [
+        EngineProtocolConstants.DefaultLanWebServerPort,
+        EngineProtocolConstants.DefaultLanWebServerPort + 1,
+        EngineProtocolConstants.DefaultLanWebServerPort + 2,
+        EngineProtocolConstants.DefaultLanWebServerPort + 3,
+        EngineProtocolConstants.DefaultLanWebServerPort + 4
+    ];
+
+    private static readonly string[] VirtualAdapterMarkers =
+    [
+        "vmware", "vmnet", "virtualbox", "vbox", "hyper-v", "vethernet", "wsl", "docker", "br-", "veth",
+        "zerotier", "tailscale", "wireguard", "openvpn", "clash", "mihomo", "wintun", "tap", "tun", "npcap",
+        "hamachi", "radmin", "bluetooth", "蓝牙", "vpn", "loopback", "pseudo"
+    ];
+
     private readonly string? _webDistDir;
     private readonly string? _assetsDir;
     private readonly Func<WebSocket, HttpContext, CancellationToken, Task> _wsHandler;
@@ -56,6 +72,7 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private WebApplication? _app;
+    private CancellationTokenSource? _serverStopCts;
     private int _boundPort;
     private IReadOnlyList<string> _urls = [];
     private int _connectedClients;
@@ -98,17 +115,16 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
                 return off;
             }
 
-            int targetPort = requestedPort.HasValue
-                ? Math.Clamp(requestedPort.Value, 0, 65535)
-                : EngineProtocolConstants.DefaultLanWebServerPort;
-
             if (_app is not null && (!requestedPort.HasValue || requestedPort.Value == _boundPort))
             {
                 return GetStatus();
             }
 
             await StopUnlockedAsync().ConfigureAwait(false);
-            await StartUnlockedAsync(targetPort, ct).ConfigureAwait(false);
+            int[] candidates = requestedPort.HasValue
+                ? [Math.Clamp(requestedPort.Value, 0, 65535)]
+                : DefaultPortCandidates;
+            await StartWithFallbackUnlockedAsync(candidates, ct).ConfigureAwait(false);
             var on = GetStatus();
             StatusChanged?.Invoke(on);
             return on;
@@ -119,8 +135,29 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
         }
     }
 
+    private async Task StartWithFallbackUnlockedAsync(int[] candidates, CancellationToken ct)
+    {
+        Exception? lastBindError = null;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                await StartUnlockedAsync(candidate, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (candidates.Length > 1 && IsAddressInUse(ex))
+            {
+                lastBindError = ex;
+                _logger.Warn("LAN-WEB", $"LAN Web Server port {candidate} is busy, trying next fallback port.");
+            }
+        }
+
+        throw new IOException($"Failed to bind LAN Web Server on candidate ports [{string.Join(", ", candidates)}].", lastBindError);
+    }
+
     private async Task StartUnlockedAsync(int port, CancellationToken ct)
     {
+        var stopCts = new CancellationTokenSource();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
@@ -166,11 +203,12 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
             }
 
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, stopCts.Token);
             Interlocked.Increment(ref _connectedClients);
             StatusChanged?.Invoke(GetStatus());
             try
             {
-                await _wsHandler(ws, ctx, ctx.RequestAborted).ConfigureAwait(false);
+                await _wsHandler(ws, ctx, linkedCts.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -181,7 +219,16 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
 
         app.MapFallback("{**path}", ServeStaticAsync);
 
-        await app.StartAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await app.StartAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            stopCts.Dispose();
+            await app.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
 
         var addressesFeature = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
         var actualPort = port;
@@ -197,6 +244,7 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
             }
         }
 
+        _serverStopCts = stopCts;
         _app = app;
         _boundPort = actualPort;
         _urls = EnumerateLanUrls(actualPort);
@@ -314,10 +362,17 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
 
     private async Task StopUnlockedAsync()
     {
+        var stopCts = _serverStopCts;
+        _serverStopCts = null;
         var app = _app;
         _app = null;
         _boundPort = 0;
         _urls = [];
+
+        if (stopCts is not null)
+        {
+            try { stopCts.Cancel(); } catch { }
+        }
 
         if (app is not null)
         {
@@ -335,36 +390,81 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
             _logger.Info("LAN-WEB", "LAN Web Server stopped.");
             _engineLogs.AppendFormatted("INFO", "LAN-WEB", "LAN Web Server stopped.");
         }
+
+        stopCts?.Dispose();
+    }
+
+    internal static bool IsVirtualInterface(string? name, string? description)
+    {
+        foreach (var marker in VirtualAdapterMarkers)
+        {
+            if ((!string.IsNullOrEmpty(name) && name.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(description) && description.Contains(marker, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool IsNonLanIpv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address))
+            return true;
+        var b = address.GetAddressBytes();
+        if (b[0] == 0) return true;
+        if (b[0] == 169 && b[1] == 254) return true; // APIPA link-local
+        if (b[0] == 198 && (b[1] is 18 or 19)) return true; // RFC 2544 benchmark / Clash fake-IP
+        return false;
     }
 
     public static IReadOnlyList<string> EnumerateLanUrls(int port)
     {
-        var urls = new List<string>();
+        var physical = new List<(string Url, bool HasGateway)>();
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up) continue;
                 if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                if (IsVirtualInterface(nic.Name, nic.Description)) continue;
 
-                foreach (var uni in nic.GetIPProperties().UnicastAddresses)
+                var ipProps = nic.GetIPProperties();
+                var hasGateway = ipProps.GatewayAddresses.Any(g =>
+                    g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+
+                foreach (var uni in ipProps.UnicastAddresses)
                 {
-                    if (uni.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-                    if (IPAddress.IsLoopback(uni.Address)) continue;
-                    var bytes = uni.Address.GetAddressBytes();
-                    if (bytes[0] == 169 && bytes[1] == 254) continue; // skip APIPA link-local
+                    if (IsNonLanIpv4(uni.Address)) continue;
                     var url = $"http://{uni.Address}:{port}";
-                    if (!urls.Contains(url, StringComparer.OrdinalIgnoreCase))
-                        urls.Add(url);
+                    if (!physical.Any(p => string.Equals(p.Url, url, StringComparison.OrdinalIgnoreCase)))
+                        physical.Add((url, hasGateway));
                 }
             }
         }
         catch { }
 
+        var urls = physical
+            .OrderByDescending(p => p.HasGateway)
+            .Select(p => p.Url)
+            .ToList();
+
         if (urls.Count == 0 && port > 0)
             urls.Add($"http://127.0.0.1:{port}");
 
         return urls;
+    }
+
+    private static bool IsAddressInUse(Exception ex)
+    {
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SocketException se && se.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+                return true;
+            if (cur is IOException && cur.Message.Contains("address already in use", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     internal static void ApplyCorsAndPnaHeaders(HttpResponse response)

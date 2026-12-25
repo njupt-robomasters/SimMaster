@@ -551,6 +551,156 @@ describe('LocalEngineClient & SMIC framing', () => {
     client.disconnect();
     expect(client.getLatestMcuHilPose()).toBeNull();
     expect(client.getSnapshot().mcuHilStatus).toBeNull();
+    expect(client.getSnapshot().lanWebServer).toBeNull();
+    expect(client.getSnapshot().mcuBoards).toEqual([]);
+  });
+
+  it('rejects correlated requests on control.rejected without corrupting snapshot and applies correlated sensors/mcu replies to caller state', async () => {
+    class FakeFollowerAndSyncWs implements EngineWebSocketLike {
+      readyState = 0;
+      binaryType = 'arraybuffer';
+      onopen: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        });
+      }
+
+      send(data: string | Uint8Array | ArrayBuffer): void {
+        if (typeof data !== 'string') return;
+        const req = JSON.parse(data) as { id?: string; type: string };
+        if (req.type === 'engine.hello') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: req.id,
+                type: 'engine.welcome',
+                payload: {
+                  protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineVersion: APP_VERSION,
+                  enginePid: 777,
+                  osPlatform: 'windows',
+                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true },
+                  lease: {
+                    activeControllerClientId: 'other-tab',
+                    activeControllerKind: 'browser',
+                    activeControllerLabel: 'Other',
+                    isSelfActiveController: false,
+                    connectedClientsCount: 2,
+                    leaseEpoch: 1,
+                  },
+                  gpus: [],
+                  lanWebServer: { enabled: false, port: 0, urls: [], connectedClients: 0 },
+                  simRender: {
+                    available: false,
+                    running: false,
+                    shmName: '',
+                    width: 0,
+                    height: 0,
+                    backendName: 'SimRender',
+                    activeGpu: '',
+                  },
+                  sensors: {
+                    enabled: false,
+                    usbipPort: 0,
+                    usbipListening: false,
+                    cameraMode: 'uvc-mjpeg',
+                    cameraWidth: 1280,
+                    cameraHeight: 720,
+                    cameraFps: 60,
+                    cameraSource: 'threejs-stream',
+                    cameraBandwidthMbps: 0,
+                    cdcSerialAttached: false,
+                    mid360UdpEnabled: false,
+                    mid360TargetHost: '127.0.0.1',
+                    mid360TargetPort: 56301,
+                    mid360PointsPerSec: 0,
+                    selectedWslDistro: '',
+                    availableWslDistros: [],
+                    lastError: null,
+                  },
+                  mcuBoards: [],
+                } satisfies EngineWelcomePayload,
+              }),
+            });
+          });
+        } else if (req.type === 'lan.webServerToggle') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: req.id,
+                type: 'control.rejected',
+                payload: {
+                  requestType: 'lan.webServerToggle',
+                  reason: 'Client is in read-only follower mode.',
+                  activeControllerClientId: 'other-tab',
+                  leaseEpoch: 1,
+                },
+              }),
+            });
+          });
+        } else if (req.type === 'sensors.configure') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: req.id,
+                type: 'sensors.status',
+                payload: {
+                  enabled: true,
+                  usbipPort: 3241,
+                  usbipListening: true,
+                  cameraMode: 'uvc-mjpeg',
+                  cameraWidth: 640,
+                  cameraHeight: 480,
+                  cameraFps: 60,
+                  cameraSource: 'threejs-stream',
+                  cameraBandwidthMbps: 0,
+                  cdcSerialAttached: false,
+                  mid360UdpEnabled: false,
+                  mid360TargetHost: '127.0.0.1',
+                  mid360TargetPort: 56301,
+                  mid360PointsPerSec: 0,
+                  selectedWslDistro: 'Ubuntu',
+                  availableWslDistros: ['Ubuntu'],
+                  lastError: null,
+                },
+              }),
+            });
+          });
+        }
+      }
+
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+
+    const client = new LocalEngineClient({
+      clientId: 'follower-1',
+      WebSocketImpl: FakeFollowerAndSyncWs,
+    });
+    const pushedSensors: boolean[] = [];
+    client.onStatePush((push) => {
+      if (push.sensors) pushedSensors.push(push.sensors.enabled);
+    });
+
+    await client.connectToPort(18740);
+    await expect(client.toggleLanWebServer(true)).rejects.toThrow(/read-only follower/i);
+    // Snapshot lanWebServer must remain intact (NOT overwritten by control.rejected payload)
+    expect(client.getSnapshot().lanWebServer?.enabled).toBe(false);
+
+    // Correlated sensors.status reply updates both snapshot and statePushListeners on caller!
+    await client.sendRequest('sensors.configure', { enabled: true });
+    expect(client.getSnapshot().sensors?.enabled).toBe(true);
+    expect(client.getSnapshot().sensors?.usbipPort).toBe(3241);
+    expect(pushedSensors).toEqual([true]);
+
+    client.disconnect();
   });
 });
 

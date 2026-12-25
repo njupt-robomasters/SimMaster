@@ -41,6 +41,7 @@ import {
   DEFAULT_AUTO_AIM_FOV_DEG,
   DEFAULT_AUTO_AIM_HALF_FOV_RAD,
   computeAutoAimSolution,
+  hasClearParabolicPath,
   type AutoAimRequest,
   type AutoAimSolution,
 } from './AutoAimSolver';
@@ -55,6 +56,8 @@ export {
   buildOutpostTarget,
   buildPowerRuneTarget,
   computeAutoAimSolution,
+  hasClearParabolicPath,
+  intersectRaySphere,
   predictArmorPlateFrame,
   sampleDispersedVelocity,
   stepBallisticKinematics,
@@ -303,7 +306,7 @@ export class BallisticsEngine {
     for (const target of targets) {
       if (target.targetId === shooterId || !target.isAlive) continue;
       const targetPos = addVec3(target.position, scaleVec3(target.linearVelocity, targetOffsetSec));
-      const cullR = Math.max(1.2, target.hullRadiusM + 0.8) + segLen;
+      const cullR = Math.max(1.2, target.hullRadiusM + 0.8, target.hullHeightM + 0.35) + segLen;
       if (distanceSqVec3(mid, targetPos) > cullR * cullR) continue;
 
       for (const plate of target.armorPlates) {

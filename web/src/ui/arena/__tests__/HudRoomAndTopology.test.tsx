@@ -4,8 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import { useAppStore } from '@/store';
-import { HudRoomPanel, buildRoomTopologyModel } from '../HudRoomPanel';
-import type { MeshEdgeHint } from '../room/meshTopologyAdapter';
+import { HudRoomPanel, buildRoomTopologyModel, deriveHostMigrationStatus } from '../HudRoomPanel';
+import { computeEdgeLabelPositions, computeTopologyLayout, type MeshEdgeHint } from '../room/meshTopologyAdapter';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -271,5 +271,109 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
+  });
+
+  it('hides topology window in solo mode, avoids edge label overlap on 2-node and 6-node meshes, and blocks admins from kicking host/acting-host/admins', () => {
+    // 1. Solo mode: even with defaultTopologyOpen, MeshTopologyWindow stays hidden
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTopologyOpen />);
+    expect(document.body.querySelector('[data-mesh-status-card]')).toBeNull();
+    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
+
+    // 2. 2-node and 6-node full-mesh label placements have ZERO label-label and label-node overlaps
+    const makeFullMesh = (n: number) => {
+      const members: RoomMemberView[] = Array.from({ length: n }, (_, i) => ({
+        peerId: `p-${i}`, publicPlayerId: `1000-0000-000${i}`, displayName: `Node${i}`,
+        role: 0, robotId: i + 1, profileId: 'wheel_leg', isReady: true,
+        isOwner: i === 0, isAdmin: i === 0, isOnline: true, isVerifiedIdentity: true,
+        connectionPath: i === 0 ? 'local-host' : 'lan-direct', rttMs: i === 0 ? 0 : 10 + i * 3, hasLocalEngine: true,
+      }));
+      const links: MeshEdgeHint[] = [];
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          links.push({ fromId: `p-${i}`, toId: `p-${j}`, rttMs: 12 + i + j, transport: j % 2 === 0 ? 'ipv6' : 'lan' });
+        }
+      }
+      const model = buildRoomTopologyModel({ members, selfPeerId: 'p-0', meshLinks: links });
+      const layout = computeTopologyLayout(model.nodes, 640, 380);
+      const placements = computeEdgeLabelPositions(
+        model.edges.map((e) => ({ key: e.key, fromId: e.fromId, toId: e.toId, labelWidth: 64 })),
+        layout, 640, 380,
+      );
+      const rects = Array.from(placements.values()).map((p) => ({
+        x1: p.x - p.width / 2, y1: p.y - p.height / 2, x2: p.x + p.width / 2, y2: p.y + p.height / 2,
+      }));
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const overlapX = Math.min(rects[i].x2, rects[j].x2) - Math.max(rects[i].x1, rects[j].x1);
+          const overlapY = Math.min(rects[i].y2, rects[j].y2) - Math.max(rects[i].y1, rects[j].y1);
+          expect(overlapX > 0 && overlapY > 0).toBe(false);
+        }
+      }
+      for (const pt of layout.values()) {
+        for (const r of rects) {
+          const overlapX = Math.min(r.x2, pt.x + 22) - Math.max(r.x1, pt.x - 22);
+          const overlapY = Math.min(r.y2, pt.y + 22) - Math.max(r.y1, pt.y - 22);
+          expect(overlapX > 0 && overlapY > 0).toBe(false);
+        }
+      }
+    };
+    makeFullMesh(2);
+    makeFullMesh(6);
+
+    // 3. deriveHostMigrationStatus recognizes real HostMigrationSnapshot where acting host holds isOwner=true
+    const migratedMembers: RoomMemberView[] = [
+      {
+        peerId: 'p-acting', publicPlayerId: '1000-0000-0002', displayName: 'ActingBravo',
+        role: 0, robotId: 4, profileId: 'wheel_leg', isReady: true,
+        isOwner: true, isActingHost: true, isOriginalOwner: false, isAdmin: true, isOnline: true,
+        isVerifiedIdentity: true, connectionPath: 'local-host', rttMs: 0, hasLocalEngine: true,
+      },
+      {
+        peerId: 'p-admin-1', publicPlayerId: '1000-0000-0003', displayName: 'AdminOne',
+        role: 0, robotId: 3, profileId: 'wheel_leg', isReady: true,
+        isOwner: false, isAdmin: true, isOnline: true, isVerifiedIdentity: true,
+        connectionPath: 'lan-direct', rttMs: 8, hasLocalEngine: false,
+      },
+      {
+        peerId: 'p-admin-2', publicPlayerId: '1000-0000-0004', displayName: 'AdminTwo',
+        role: 0, robotId: 103, profileId: 'wheel_leg', isReady: true,
+        isOwner: false, isAdmin: true, isOnline: true, isVerifiedIdentity: true,
+        connectionPath: 'lan-direct', rttMs: 12, hasLocalEngine: false,
+      },
+      {
+        peerId: 'p-guest', publicPlayerId: '1000-0000-0005', displayName: 'RegularPeer',
+        role: 1, robotId: 0, profileId: 'wheel_leg', isReady: false,
+        isOwner: false, isAdmin: false, isOnline: true, isVerifiedIdentity: true,
+        connectionPath: 'ipv4-stun', rttMs: 25, hasLocalEngine: false,
+      },
+    ];
+    const migStatus = deriveHostMigrationStatus(migratedMembers, SAMPLE_ROOM, {
+      originalHostPublicId: '1000-0000-0001',
+      originalHostPeerId: null,
+      actingHostPeerId: 'p-acting',
+      actingHostPublicId: '1000-0000-0002',
+      authorityEpoch: 2,
+      status: 'migrated',
+      unreachablePeerIds: [],
+      lastEventMessage: 'Migrated',
+      lastTransitionAtMs: 1000,
+    });
+    expect(migStatus.isMigrated).toBe(true);
+    expect(migStatus.actingHostName).toBe('ActingBravo');
+
+    // 4. Admin can kick regular peer, but NEVER sees kick/revoke controls for Host, Acting Host, or other Admins
+    act(() => {
+      useAppStore.getState().setIdentity({
+        version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0003', displayName: 'AdminOne',
+        publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+      });
+      useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+      useAppStore.getState().setRoomMembers(migratedMembers);
+    });
+    const popover = document.body.querySelector('[data-room-popover]')!;
+    expect(popover.querySelector('[data-member-row="p-acting"] button[title="移出房间"]')).toBeNull();
+    expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="移出房间"]')).toBeNull();
+    expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="撤销管理员"]')).toBeNull();
+    expect(popover.querySelector('[data-member-row="p-guest"] button[title="移出房间"]')).not.toBeNull();
   });
 });

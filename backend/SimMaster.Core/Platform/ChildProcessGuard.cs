@@ -37,9 +37,15 @@ public static class ChildProcessGuard
         if (OperatingSystem.IsLinux())
         {
             var helper = Path.Combine(AppContext.BaseDirectory, "sim-child");
-            // Test hosts run outside runtime/app. Renode and SimRender are its siblings.
+            // Test hosts run outside runtime/app or runtime/engine. Renode and SimRender are siblings.
             if (!File.Exists(helper) && Path.IsPathFullyQualified(info.FileName))
-                helper = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(info.FileName)!, "../app/sim-child"));
+            {
+                var dir = Path.GetDirectoryName(info.FileName)!;
+                var engineSibling = Path.GetFullPath(Path.Combine(dir, "../engine/sim-child"));
+                helper = File.Exists(engineSibling)
+                    ? engineSibling
+                    : Path.GetFullPath(Path.Combine(dir, "../app/sim-child"));
+            }
             if (!File.Exists(helper)) throw new FileNotFoundException("Missing Linux child launcher.", helper);
             info.ArgumentList.Insert(0, info.FileName);
             info.ArgumentList.Insert(0, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));

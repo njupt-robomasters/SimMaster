@@ -4,6 +4,7 @@ import { Maximize2, Minus, Network, Plus, X } from 'lucide-react';
 import { ArenaChamferFrame, SM_THEME } from '../arenaTheme';
 import {
   TRANSPORT_STROKE_COLORS,
+  computeEdgeLabelPositions,
   computeTopologyLayout,
   formatDeviceClassLabel,
   getHighlightedRouteElements,
@@ -60,6 +61,7 @@ export function MeshTopologyWindow({
   }));
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<
     | { mode: 'drag'; sx: number; sy: number; ox: number; oy: number }
     | { mode: 'resize'; sx: number; sy: number; ow: number; oh: number }
@@ -105,7 +107,24 @@ export function MeshTopologyWindow({
     const onUp = () => { dragRef.current = null; };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoom((z) => Number(clamp(z + (e.deltaY < 0 ? 0.14 : -0.14), MIN_ZOOM, MAX_ZOOM).toFixed(2)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
   }, [open]);
 
   const canvasW = Math.max(360, size.w - 2);
@@ -114,6 +133,24 @@ export function MeshTopologyWindow({
   const activePeerId = hoveredPeerId ?? selectedPeerId;
   const highlighted = useMemo(() => getHighlightedRouteElements(model.snapshot, activePeerId), [model.snapshot, activePeerId]);
   const hasFocus = Boolean(activePeerId);
+  const edgeMeta = useMemo(() => {
+    const activeRoute = activePeerId ? model.snapshot.routes.get(activePeerId) : null;
+    const entries = model.edges.map((edge) => {
+      const isRouteEdge = highlighted.edgeKeys.has(edge.key);
+      const isMultiHop = Boolean(isRouteEdge && activeRoute && activeRoute.relayCount > 0);
+      const edgeKind: keyof typeof TRANSPORT_EDGE_LABELS = isMultiHop ? 'multihop' : edge.transport;
+      const edgeLabelText = `${TRANSPORT_EDGE_LABELS[edgeKind]} ${edge.rttMs}ms`;
+      const pillW = Math.max(58, Math.round(edgeLabelText.length * 6.4 + 14));
+      return { edge, isRouteEdge, isMultiHop, edgeKind, edgeLabelText, pillW };
+    });
+    const labelPositions = computeEdgeLabelPositions(
+      entries.map((e) => ({ key: e.edge.key, fromId: e.edge.fromId, toId: e.edge.toId, labelWidth: e.pillW })),
+      layout,
+      canvasW,
+      canvasH,
+    );
+    return { entries, labelPositions };
+  }, [model.edges, model.snapshot.routes, activePeerId, highlighted.edgeKeys, layout, canvasW, canvasH]);
   const detailNode = model.nodes.find((n) => n.nodeId === activePeerId) ?? model.nodes.find((n) => n.isSelf) ?? model.nodes[0] ?? null;
 
   if (!open) return null;
@@ -165,8 +202,8 @@ export function MeshTopologyWindow({
 
         {/* Interactive SVG Canvas */}
         <div
+          ref={canvasWrapRef}
           className="relative flex-1 min-h-0 overflow-hidden bg-[#070E18] cursor-grab active:cursor-grabbing"
-          onWheel={(e) => { e.preventDefault(); stepZoom(e.deltaY < 0 ? 0.14 : -0.14); }}
           onPointerDown={(e) => {
             if ((e.target as Element).closest('[data-topology-node]')) return;
             dragRef.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
@@ -181,20 +218,17 @@ export function MeshTopologyWindow({
             <rect width={canvasW} height={canvasH} fill="url(#sm-topo-grid)" />
 
             <g transform={`translate(${canvasW / 2 + pan.x}, ${canvasH / 2 + pan.y}) scale(${zoom}) translate(${-canvasW / 2}, ${-canvasH / 2})`}>
-              {model.edges.map((edge) => {
+              {edgeMeta.entries.map(({ edge, isRouteEdge, isMultiHop, edgeKind, edgeLabelText, pillW }) => {
                 const a = layout.get(edge.fromId), b = layout.get(edge.toId);
                 if (!a || !b) return null;
-                const isRouteEdge = highlighted.edgeKeys.has(edge.key);
-                const activeRoute = activePeerId ? model.snapshot.routes.get(activePeerId) : null;
-                const isMultiHop = Boolean(isRouteEdge && activeRoute && activeRoute.relayCount > 0);
-                const edgeKind = isMultiHop ? 'multihop' : edge.transport;
                 const strokeColor = TRANSPORT_STROKE_COLORS[edgeKind];
-                const edgeTypeLabel = TRANSPORT_EDGE_LABELS[edgeKind];
-                const edgeLabelText = `${edgeTypeLabel} ${edge.rttMs}ms`;
-                const pillW = Math.max(58, Math.round(edgeLabelText.length * 6.4 + 14));
                 const isDashed = isMultiHop || edge.transport === 'turn' || !edge.bidirectional;
-                const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-                const labelY = my - 11;
+                const labelPos = edgeMeta.labelPositions.get(edge.key) ?? {
+                  x: (a.x + b.x) / 2,
+                  y: (a.y + b.y) / 2 - 11,
+                  width: pillW,
+                  height: 17,
+                };
 
                 return (
                   <g key={edge.key} data-topology-edge={edge.key} data-edge-highlighted={isRouteEdge ? 'true' : 'false'}
@@ -204,9 +238,9 @@ export function MeshTopologyWindow({
                       strokeDasharray={isDashed ? '6 4' : undefined} strokeLinecap="round">
                       {isRouteEdge && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.9s" repeatCount="indefinite" />}
                     </line>
-                    <rect x={mx - pillW / 2} y={labelY - 8.5} width={pillW} height="17" rx="3" fill="rgba(7, 13, 24, 0.92)"
+                    <rect x={labelPos.x - labelPos.width / 2} y={labelPos.y - labelPos.height / 2} width={labelPos.width} height={labelPos.height} rx="3" fill="rgba(7, 13, 24, 0.92)"
                       stroke={strokeColor} strokeWidth={isRouteEdge ? 1.3 : 0.85} />
-                    <text x={mx} y={labelY + 3} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : strokeColor}
+                    <text x={labelPos.x} y={labelPos.y + 3} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : strokeColor}
                       fontSize="9.5" fontFamily="Consolas, Menlo, monospace" fontWeight="700" data-topology-edge-label={edge.key}>
                       {edgeLabelText}
                     </text>

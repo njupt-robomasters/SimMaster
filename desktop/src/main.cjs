@@ -10,6 +10,8 @@ const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const {
   parseCliArgs,
   parseDeepLinkUrl,
+  buildRelaunchArgs,
+  parseEngineListeningPort,
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
   buildGpuEnv,
@@ -63,17 +65,25 @@ for (const [key, value] of Object.entries(gpuEnv)) {
   }
 }
 
+function makeEngineEndpoint(port, overrides = {}) {
+  return {
+    host: '127.0.0.1',
+    port,
+    wsUrl: `ws://127.0.0.1:${port}/ws`,
+    healthUrl: `http://127.0.0.1:${port}/health`,
+    pid: null,
+    running: false,
+    ready: false,
+    executable: null,
+    ...overrides,
+  };
+}
+
 const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let engineProcess = null;
 const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 18740;
-let engineEndpoint = {
-  port: initialEnginePort,
-  wsUrl: `ws://127.0.0.1:${initialEnginePort}`,
-  pid: null,
-  running: false,
-  executable: null,
-};
+let engineEndpoint = makeEngineEndpoint(initialEnginePort);
 let rendererReady = false;
 const pendingDeepLinks = [];
 const shmReader = new NativeSharedFramebufferReader();
@@ -85,6 +95,8 @@ let protocolStatus = {
   error: null,
 };
 let isShuttingDown = false;
+let isQuitting = false;
+let launchedSilentBg = false;
 
 // Collect initial deep links passed via CLI
 for (const rawLink of cli.deepLinks) {
@@ -107,8 +119,8 @@ if (!hasInstanceLock) {
         enqueueDeepLink(parsed);
       }
     }
+    startEmbeddedEngineIfAvailable();
     if (silentBg) {
-      startEmbeddedEngineIfAvailable();
       return;
     }
     focusMainWindow();
@@ -322,13 +334,17 @@ function startEmbeddedEngineIfAvailable() {
   }
 
   const { resourcesPath } = resolveBundledRoots();
-  const port = engineEndpoint.port;
   const childArgs = [
     ...spec.args,
-    '--port', String(port),
+    '--exit-on-stdin-eof',
     '--config-dir', configDir,
     '--log-dir', logDir,
   ];
+  // Only pass --port when explicitly requested on CLI; otherwise allow SimMaster.Engine
+  // to bind 18740 with automatic 18740..18744 fallback if the default port is busy.
+  if (cli.enginePort !== null) {
+    childArgs.push('--port', String(cli.enginePort));
+  }
   const renodeBin = process.platform === 'win32' ? 'renode.exe' : 'renode';
   const bundledRenodeDir = path.join(resourcesPath, 'runtime', 'renode');
   if (fs.existsSync(path.join(bundledRenodeDir, renodeBin))) {
@@ -359,32 +375,88 @@ function startEmbeddedEngineIfAvailable() {
       windowsHide: true,
     });
     engineProcess = child;
-    engineEndpoint = {
-      port,
-      wsUrl: `ws://127.0.0.1:${port}`,
+    engineEndpoint = makeEngineEndpoint(cli.enginePort ?? initialEnginePort, {
       pid: child.pid || null,
       running: true,
+      ready: false,
       executable: spec.command,
-    };
+    });
 
+    let stdoutBuffer = '';
     child.stdout?.on('data', (chunk) => {
-      appendLog('INFO', `[Engine] ${String(chunk).trimEnd()}`);
+      const text = String(chunk);
+      stdoutBuffer += text;
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        appendLog('INFO', `[Engine] ${line}`);
+        const boundPort = parseEngineListeningPort(line);
+        if (boundPort !== null && engineProcess === child) {
+          engineEndpoint = makeEngineEndpoint(boundPort, {
+            pid: child.pid || null,
+            running: true,
+            ready: true,
+            executable: spec.command,
+          });
+          desktopConfig.lastEnginePort = boundPort;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
+          }
+        }
+      }
     });
     child.stderr?.on('data', (chunk) => {
       appendLog('WARN', `[Engine] ${String(chunk).trimEnd()}`);
     });
     child.on('exit', (code, signal) => {
       appendLog('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
-      engineProcess = null;
-      engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+      if (engineProcess === child) {
+        engineProcess = null;
+        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+      }
     });
     child.on('error', (err) => {
       appendLog('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
-      engineProcess = null;
-      engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+      if (engineProcess === child) {
+        engineProcess = null;
+        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+      }
     });
   } catch (err) {
     appendLog('ERROR', `Failed to launch SimMaster.Engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function killEngineProcessSync(proc) {
+  if (!proc) return;
+  const pid = proc.pid;
+  try {
+    proc.stdin?.end();
+  } catch {
+    // Ignore closed pipe
+  }
+  if (!pid || proc.exitCode !== null) return;
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 3000,
+      });
+    } else {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        return;
+      }
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already exited
+      }
+    }
+  } catch (err) {
+    appendLog('WARN', `Engine cleanup error: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -392,36 +464,44 @@ function stopEmbeddedEngineSync() {
   if (!engineProcess) return;
   const proc = engineProcess;
   engineProcess = null;
-  const pid = proc.pid;
-  try {
-    proc.stdin?.end();
-  } catch {
-    // Ignore closed pipe
-  }
-  try {
-    if (process.platform === 'win32' && pid) {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 3000,
-      });
-    } else if (pid) {
+  killEngineProcessSync(proc);
+  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+}
+
+async function stopEmbeddedEngineGracefully(timeoutMs = 800) {
+  const proc = engineProcess;
+  if (!proc) return;
+  engineProcess = null;
+
+  if (proc.exitCode === null) {
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        killEngineProcessSync(proc);
+        finish();
+      }, timeoutMs);
+      proc.once('exit', finish);
       try {
-        process.kill(pid, 'SIGTERM');
+        proc.stdin?.end();
       } catch {
-        // Already exited
+        // Ignore closed pipe
       }
-      setTimeout(() => {
+      if (process.platform !== 'win32' && proc.pid) {
         try {
-          process.kill(pid, 'SIGKILL');
+          process.kill(proc.pid, 'SIGTERM');
         } catch {
-          // Already exited
+          finish();
         }
-      }, 400).unref();
-    }
-  } catch (err) {
-    appendLog('WARN', `Engine cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
   }
-  engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
 }
 
 function cleanupResources() {
@@ -429,6 +509,13 @@ function cleanupResources() {
   isShuttingDown = true;
   shmReader.close();
   stopEmbeddedEngineSync();
+}
+
+async function cleanupResourcesAsync(timeoutMs = 800) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  shmReader.close();
+  await stopEmbeddedEngineGracefully(timeoutMs);
 }
 
 function getTargetRefreshRate() {
@@ -516,8 +603,11 @@ function createMainWindow() {
     }
   });
 
+  win.webContents.on('did-start-loading', () => {
+    rendererReady = false;
+  });
+
   win.webContents.on('did-finish-load', () => {
-    flushPendingDeepLinks();
     if (cli.headlessCheck) {
       appendLog('INFO', 'Headless desktop check passed; exiting cleanly.');
       setTimeout(() => {
@@ -554,6 +644,7 @@ function registerIpcHandlers() {
       const info = await app.getGPUInfo('complete');
       return {
         preference: desktopConfig.gpuPreference,
+        currentPreference: desktopConfig.gpuPreference,
         selectedAdapterId: desktopConfig.selectedAdapterId,
         adapters: normalizeGpuAdapters(info),
       };
@@ -561,6 +652,7 @@ function registerIpcHandlers() {
       appendLog('WARN', `getGPUInfo failed: ${err instanceof Error ? err.message : String(err)}`);
       return {
         preference: desktopConfig.gpuPreference,
+        currentPreference: desktopConfig.gpuPreference,
         selectedAdapterId: desktopConfig.selectedAdapterId,
         adapters: [],
       };
@@ -579,10 +671,11 @@ function registerIpcHandlers() {
     appendLog('INFO', `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'}; relaunching.`);
 
     setTimeout(() => {
-      cleanupResources();
-      app.relaunch({ args: process.argv.slice(1) });
-      app.exit(0);
-    }, 100);
+      void cleanupResourcesAsync(600).finally(() => {
+        app.relaunch({ args: buildRelaunchArgs(process.argv.slice(1)) });
+        app.exit(0);
+      });
+    }, 80);
     return { ok: true, relaunching: true, gpuPreference: nextPref, selectedAdapterId: nextAdapter };
   });
 
@@ -641,6 +734,7 @@ if (hasInstanceLock) {
 
     const triggeredSilent =
       cli.backgroundEngine || pendingDeepLinks.some((d) => d.backgroundEngine);
+    launchedSilentBg = triggeredSilent;
     if (!triggeredSilent || cli.headlessCheck) {
       createMainWindow();
     } else {
@@ -654,14 +748,21 @@ if (hasInstanceLock) {
     });
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     saveDesktopConfig(configDir, desktopConfig);
+    if (engineProcess && !isQuitting) {
+      event.preventDefault();
+      isQuitting = true;
+      void cleanupResourcesAsync(800).finally(() => {
+        app.quit();
+      });
+      return;
+    }
     cleanupResources();
   });
 
   app.on('window-all-closed', () => {
-    if (!isMac && !cli.backgroundEngine) {
-      cleanupResources();
+    if (!isMac && !launchedSilentBg) {
       app.quit();
     }
   });

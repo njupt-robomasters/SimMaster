@@ -700,12 +700,13 @@ export class MobileTouchLayoutStore {
         presets?: unknown;
       };
 
-      const isLegacyV1Key = migratedFromLegacyKey === 'simmaster.touchLayouts.v1';
       const hasSchemaVersion = typeof obj.schemaVersion === 'number';
       const hasVersion = typeof obj.version === 'number';
       const effectiveVersion = hasSchemaVersion ? obj.schemaVersion : obj.version;
+      const isUpgradeFromV1 =
+        migratedFromLegacyKey === 'simmaster.touchLayouts.v1' || effectiveVersion === 1;
 
-      if (isLegacyV1Key) {
+      if (isUpgradeFromV1) {
         if (effectiveVersion !== 1 && effectiveVersion !== MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION) {
           return createInitialMobileLayoutState();
         }
@@ -732,7 +733,7 @@ export class MobileTouchLayoutStore {
       const fallbackWidgets = builtins[0].widgets;
 
       const mapLegacyPresetId = (rawId: string): string => {
-        if (!isLegacyV1Key) return rawId;
+        if (!isUpgradeFromV1) return rawId;
         if (rawId === 'default-landscape') return BUILTIN_CLASSIC_PRESET_ID;
         if (rawId === 'claw-four-finger') return BUILTIN_FOUR_FINGER_PRESET_ID;
         return rawId;
@@ -788,13 +789,28 @@ export class MobileTouchLayoutStore {
         presets: finalPresets,
       };
 
-      // Silent 1-time migration from legacy keys into unified `simmaster.touchLayout`
-      if (migratedFromLegacyKey) {
+      // Silent 1-time migration from legacy keys or v1 schema into unified `simmaster.touchLayout`
+      // and cleanup of any stale duplicate legacy keys.
+      if (migratedFromLegacyKey || isUpgradeFromV1) {
         try {
           this.storage.setItem(this.storageKey, JSON.stringify(loaded));
-          this.storage.removeItem?.(migratedFromLegacyKey);
+          if (this.storageKey === MOBILE_TOUCH_LAYOUT_STORAGE_KEY) {
+            for (const legacyKey of LEGACY_MOBILE_TOUCH_LAYOUT_STORAGE_KEYS) {
+              this.storage.removeItem?.(legacyKey);
+            }
+          }
         } catch {
           // Ignore storage write errors during silent migration
+        }
+      } else if (this.storageKey === MOBILE_TOUCH_LAYOUT_STORAGE_KEY) {
+        try {
+          for (const legacyKey of LEGACY_MOBILE_TOUCH_LAYOUT_STORAGE_KEYS) {
+            if (this.storage.getItem(legacyKey) !== null) {
+              this.storage.removeItem?.(legacyKey);
+            }
+          }
+        } catch {
+          // Ignore legacy key cleanup errors
         }
       }
 

@@ -842,6 +842,17 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
     expect(res.winner?.peerId).toBe('peer-mcu');
     expect(res.status).toBe('migrated');
 
+    // Combat player is strictly prioritized over spectator even when spectator has lower RTT
+    const rolePriorityRes = electNextHost({
+      candidates: [
+        { peerId: 'peer-spec', publicPlayerId: '1000-0000-0001', hasLocalEngine: true, role: 1, reachablePeers: { 'peer-player': 5, 'peer-other': 5 } },
+        { peerId: 'peer-player', publicPlayerId: '1000-0000-0002', hasLocalEngine: false, role: 0, reachablePeers: { 'peer-spec': 5, 'peer-other': 22 } },
+        { peerId: 'peer-other', publicPlayerId: '1000-0000-0003', hasLocalEngine: false, role: 1, reachablePeers: { 'peer-spec': 5, 'peer-player': 22 } },
+      ],
+    });
+    expect(rolePriorityRes.winner?.peerId).toBe('peer-player');
+    expect(rolePriorityRes.winner?.isSpectator).toBe(false);
+
     const encoded = encodeMigrationFrame({
       type: 'mesh_reachability',
       peerId: 'p1',

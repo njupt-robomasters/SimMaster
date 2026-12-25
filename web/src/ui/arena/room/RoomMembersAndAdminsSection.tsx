@@ -68,8 +68,9 @@ export function RoomMembersAndAdminsSection({
   }, [orderedMembers, searchQuery]);
 
   const canManageBatch = (isLocalHost || isLocalAdmin) && members.length > 1;
-  const hasRegularTargets = members.some((m) => !m.isOwner && !m.isAdmin && m.peerId !== selfPeerId);
-  const hasSpecTargets = members.some((m) => !m.isOwner && !m.isAdmin && m.role !== 0 && m.peerId !== selfPeerId);
+  const isProtectedAuthority = (m: RoomMemberView) => m.isOwner || Boolean(m.isActingHost) || m.peerId === actingHostPeerId;
+  const hasRegularTargets = members.some((m) => !isProtectedAuthority(m) && !m.isAdmin && m.peerId !== selfPeerId);
+  const hasSpecTargets = members.some((m) => !isProtectedAuthority(m) && !m.isAdmin && m.role !== 0 && m.peerId !== selfPeerId);
 
   const renderAuthorityChip = (member: RoomMemberView, kind: 'host' | 'acting' | 'admin') => {
     const seat = formatSeatBadge(member.robotId, member.role);
@@ -181,13 +182,14 @@ export function RoomMembersAndAdminsSection({
           filteredMembers.map((m) => {
             const seat = formatSeatBadge(m.robotId, m.role);
             const isSelf = m.peerId === selfPeerId;
-            const isActing = Boolean(actingHostPeerId === m.peerId && !m.isOwner);
+            const isActing = Boolean((actingHostPeerId === m.peerId || m.isActingHost) && !m.isOwner);
+            const isAuthorityTarget = isProtectedAuthority(m);
             const badge = linkBadges[m.peerId];
             const isSelected = selectedPeerId === m.peerId;
             const isHovered = hoveredPeerId === m.peerId;
-            const canToggleAdmin = isLocalHost && !m.isOwner && !isSelf;
-            const canTransfer = isLocalHost && !m.isOwner && !isSelf && m.isOnline;
-            const canKick = (isLocalHost || isLocalAdmin) && !m.isOwner && !isSelf && (isLocalHost || !m.isAdmin);
+            const canToggleAdmin = isLocalHost && !isAuthorityTarget && !isSelf;
+            const canTransfer = isLocalHost && !isAuthorityTarget && !isSelf && m.isOnline;
+            const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
 
             return (
               <div

@@ -1,59 +1,37 @@
+import { normalizeRelayUrl, probeRelay } from './RelayPool';
+
 export interface RelayProbeResult {
   ok: boolean;
   latencyMs: number | null;
 }
 
 /**
- * Validates that a custom relay endpoint uses a WebSocket scheme (`wss://` or `ws://`).
+ * Validates that a custom relay endpoint is a well-formed WebSocket URL (`wss://` or `ws://`).
  */
 export function isValidRelayWebSocketUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return trimmed.startsWith('wss://') || trimmed.startsWith('ws://');
+  try {
+    normalizeRelayUrl(url);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Probes a WebSocket relay endpoint and measures handshake latency in milliseconds.
- * Isolated from React views so network probing stays headless-testable (Gate 3).
+ * Delegates to `RelayPool.probeRelay` for unified URL normalization, MQTT subprotocol
+ * negotiation, and clean `onclose`/`onerror`/timeout teardown.
  */
-export function probeRelayWebSocket(
+export async function probeRelayWebSocket(
   url: string,
   timeoutMs = 4000,
 ): Promise<RelayProbeResult> {
-  return new Promise((resolve) => {
-    const start =
-      typeof performance !== 'undefined' && typeof performance.now === 'function'
-        ? performance.now()
-        : Date.now();
-    let settled = false;
-    let ws: WebSocket | null = null;
-
-    const finish = (ok: boolean, latencyMs: number | null) => {
-      if (settled) return;
-      settled = true;
-      globalThis.clearTimeout(timer);
-      try {
-        ws?.close();
-      } catch {
-        // Ignore socket teardown errors
-      }
-      resolve({ ok, latencyMs });
-    };
-
-    const timer = globalThis.setTimeout(() => finish(false, null), timeoutMs);
-    try {
-      ws = new WebSocket(url);
-      ws.onopen = () => {
-        const now =
-          typeof performance !== 'undefined' && typeof performance.now === 'function'
-            ? performance.now()
-            : Date.now();
-        finish(true, Math.max(1, Math.round(now - start)));
-      };
-      ws.onerror = () => finish(false, null);
-    } catch {
-      finish(false, null);
-    }
-  });
+  const kind = url.toLowerCase().includes('mqtt') ? 'mqtt' : 'nostr';
+  const result = await probeRelay(
+    { id: 'ad-hoc-probe', kind, url, enabled: true, latencyMs: null, status: 'checking' },
+    { timeoutMs },
+  );
+  return { ok: result.status === 'online', latencyMs: result.latencyMs };
 }
 
 export const defaultProbeWebSocket = probeRelayWebSocket;

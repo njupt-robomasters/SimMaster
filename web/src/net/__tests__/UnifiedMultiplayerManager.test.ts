@@ -307,4 +307,135 @@ describe('UnifiedMultiplayerManager helpers', () => {
     await clientMgr.dispose();
     await hostMgr.dispose();
   });
+
+  it('enforces allowJoin=false (preserving online members & cascading publicVisible off), rejects duplicate login, syncs/restores followHostRobotParams, and handles kick vs transient disconnect', async () => {
+    type Receiver = (data: unknown, peerId: string) => void;
+    interface PeerBusEndpoint {
+      selfId: string;
+      roomId: string;
+      receivers: Map<string, Receiver>;
+      joinListeners: Array<(peerId: string) => void>;
+      leaveListeners: Array<(peerId: string) => void>;
+    }
+    const roomsByTopic = new Map<string, PeerBusEndpoint[]>();
+    const makeLoader = (selfId: string) => async (kind: 'mqtt' | 'nostr') => {
+      if (kind !== 'mqtt') return null;
+      return {
+        kind,
+        selfId,
+        joinRoom: (_cfg: unknown, roomId: string) => {
+          const ep: PeerBusEndpoint = { selfId, roomId, receivers: new Map(), joinListeners: [], leaveListeners: [] };
+          const list = roomsByTopic.get(roomId) ?? [];
+          list.push(ep);
+          roomsByTopic.set(roomId, list);
+          return {
+            makeAction: (ns: string) => {
+              const send = async (data: unknown, target?: string | string[] | null) => {
+                queueMicrotask(() => {
+                  for (const other of roomsByTopic.get(roomId) ?? []) {
+                    if (other.selfId === selfId) continue;
+                    if (typeof target === 'string' && other.selfId !== target) continue;
+                    other.receivers.get(ns)?.(data, selfId);
+                  }
+                });
+                return [];
+              };
+              return [send, (cb: Receiver) => { ep.receivers.set(ns, cb); }, () => {}];
+            },
+            onPeerJoin: (cb: (peerId: string) => void) => {
+              ep.joinListeners.push(cb);
+              queueMicrotask(() => {
+                for (const other of roomsByTopic.get(roomId) ?? []) {
+                  if (other.selfId === selfId) continue;
+                  cb(other.selfId);
+                  for (const otherCb of other.joinListeners) otherCb(selfId);
+                }
+              });
+            },
+            onPeerLeave: (cb: (peerId: string) => void) => { ep.leaveListeners.push(cb); },
+            getPeers: () => ({}),
+            leave: async () => {
+              roomsByTopic.set(roomId, (roomsByTopic.get(roomId) ?? []).filter((p) => p.selfId !== selfId));
+            },
+          } as unknown as import('trystero').Room;
+        },
+      };
+    };
+
+    const hostId = new IdentityService({ storage: new MemoryStorage() });
+    await hostId.createIdentity('HostOne');
+    const guestId = new IdentityService({ storage: new MemoryStorage() });
+    await guestId.createIdentity('GuestOne');
+    const lateId = new IdentityService({ storage: new MemoryStorage() });
+    await lateId.createIdentity('LateComer');
+
+    const hostMgr = new UnifiedMultiplayerManager({
+      identityService: hostId, localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: makeLoader('peer-host'), hostMigrationConfig: { enableTimers: false },
+    });
+    const guestMgr = new UnifiedMultiplayerManager({
+      identityService: guestId, localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: makeLoader('peer-guest'), hostMigrationConfig: { enableTimers: false },
+    });
+
+    // Guest saves local robot params before joining
+    guestMgr.updateRobotParameters({ directControlMoveSpeedMps: 3.1 });
+
+    await hostMgr.hostRoom({
+      roomName: 'Governance Room', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
+      roomCode: '515151', broadcastInLobby: false,
+      robotParameters: { directControlMoveSpeedMps: 4.8 },
+    });
+    await guestMgr.joinRoomByCode('515151');
+    await new Promise((r) => setTimeout(r, 80));
+
+    // followHostRobotParams=true syncs host params; toggling off restores guest's local params
+    expect(guestMgr.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBe(4.8);
+    hostMgr.applyLobbyRules({ followHostRobotParams: false });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(guestMgr.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBe(3.1);
+
+    // Mid-room arena update propagates to guest
+    hostMgr.updateArena('rmuc2027_7v7');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(guestMgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+    expect(guestMgr.getSnapshot().format).toBe('7V7');
+
+    // Duplicate login with GuestOne's identity is rejected and client receives the handshake error immediately
+    const dupMgr = new UnifiedMultiplayerManager({
+      identityService: guestId, localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: makeLoader('peer-dup'), hostMigrationConfig: { enableTimers: false },
+    });
+    await dupMgr.joinRoomByCode('515151');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(dupMgr.getSnapshot().status).toBe('error');
+    expect(dupMgr.getSnapshot().lastError).toBe('Handshake rejected (code=2)');
+    expect(hostMgr.getSnapshot().members.filter((m) => m.isVerifiedIdentity)).toHaveLength(2);
+    await dupMgr.dispose();
+
+    // Toggling allowJoin=false cascades publicVisible=false, preserves online guest, and blocks new joiners
+    const access = hostMgr.setRoomAccess({ allowJoin: false, publicVisible: true });
+    expect(access).toEqual({ allowJoin: false, publicVisible: false });
+    expect(hostMgr.getSnapshot().members.some((m) => m.peerId === 'peer-guest')).toBe(true);
+
+    const lateMgr = new UnifiedMultiplayerManager({
+      identityService: lateId, localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: makeLoader('peer-late'), hostMigrationConfig: { enableTimers: false },
+    });
+    await lateMgr.joinRoomByCode('515151');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(lateMgr.getSnapshot().status).toBe('error');
+    expect(lateMgr.getSnapshot().lastError).toBe('JOIN_REJECTED_ROOM_LOCKED');
+    await lateMgr.dispose();
+
+    // Explicit kick sends MembershipEnded and cleanly exits the kicked guest (restoring local params)
+    expect(hostMgr.kickPeer('peer-guest')).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(guestMgr.getSnapshot().status).toBe('idle');
+    expect(guestMgr.getSnapshot().lastError).toBe('MEMBERSHIP_ENDED_KICKED');
+    expect(guestMgr.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBe(3.1);
+
+    await guestMgr.dispose();
+    await hostMgr.dispose();
+  });
 });

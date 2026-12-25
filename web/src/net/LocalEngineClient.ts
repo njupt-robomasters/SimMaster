@@ -596,7 +596,9 @@ export class LocalEngineClient {
         helloPayload,
         timeoutMs
       );
-      this.applyWelcome(welcome, port);
+      if (this.snapshot.status !== 'connected') {
+        this.applyWelcome(welcome, port);
+      }
       return welcome;
     } catch (err) {
       this.disconnect();
@@ -636,6 +638,11 @@ export class LocalEngineClient {
       systemUserName: null,
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
+      gpus: [],
+      lanWebServer: null,
+      simRender: null,
+      sensors: null,
+      mcuBoards: [],
       mcuHilStatus: null,
       lanRooms: [],
     });
@@ -813,70 +820,69 @@ export class LocalEngineClient {
       if (env.type === 'engine.error') {
         const errPayload = env.payload as { message?: string; code?: string } | null;
         pending.reject(new Error(errPayload?.message || errPayload?.code || 'Engine error'));
-      } else {
-        pending.resolve(env.payload);
+        return;
       }
-      if (env.type === 'engine.welcome') {
-        this.applyWelcome(env.payload as EngineWelcomePayload, port);
-      } else if (env.type === 'engine.statePush') {
-        this.applyStatePush(env.payload as EngineStatePushPayload);
-      } else if (env.type === 'mcu.hilStatus') {
-        this.applyMcuHilStatus(env.payload as McuHilStatusPayload);
-      } else if (
-        env.type === 'control.leaseChanged' &&
-        env.payload &&
-        typeof env.payload === 'object'
-      ) {
-        this.updateSnapshot({ lease: env.payload as ControlLeaseState });
+      if (env.type === 'control.rejected') {
+        const rejPayload = env.payload as { reason?: string; requestType?: string } | null;
+        pending.reject(
+          new Error(rejPayload?.reason || `Control rejected for ${rejPayload?.requestType ?? 'request'}`),
+        );
+        return;
       }
+      this.applyTypedEnvelope(env.type, env.payload, port);
+      pending.resolve(env.payload);
       return;
     }
 
-    switch (env.type) {
+    this.applyTypedEnvelope(env.type, env.payload, port);
+  }
+
+  private applyTypedEnvelope(type: string, payload: unknown, port: number): void {
+    switch (type) {
       case 'engine.welcome':
-        this.applyWelcome(env.payload as EngineWelcomePayload, port);
+        this.applyWelcome(payload as EngineWelcomePayload, port);
         break;
       case 'control.leaseChanged':
-        if (env.payload && typeof env.payload === 'object') {
-          this.updateSnapshot({ lease: env.payload as ControlLeaseState });
+        if (payload && typeof payload === 'object') {
+          this.updateSnapshot({ lease: payload as ControlLeaseState });
         }
         break;
       case 'engine.statePush':
-        this.applyStatePush(env.payload as EngineStatePushPayload);
+        this.applyStatePush(payload as EngineStatePushPayload);
         break;
       case 'mcu.hilStatus':
-        this.applyMcuHilStatus(env.payload as McuHilStatusPayload);
+        this.applyMcuHilStatus(payload as McuHilStatusPayload);
         break;
       case 'mcu.hilPose':
-        this.applyMcuHilPose(env.payload as McuHilPosePayload);
+        this.applyMcuHilPose(payload as McuHilPosePayload);
         break;
       case 'mcu.telemetry': {
-        const telemetry = env.payload as { boards?: McuBoardTelemetry[] } | null;
+        const telemetry = payload as { boards?: McuBoardTelemetry[] } | null;
         if (telemetry && Array.isArray(telemetry.boards)) {
           this.applyStatePush({ mcuBoards: telemetry.boards });
         }
         break;
       }
       case 'sensors.status': {
-        if (env.payload && typeof env.payload === 'object') {
-          this.applyStatePush({ sensors: env.payload as SensorsBridgeStatus });
+        if (payload && typeof payload === 'object') {
+          this.applyStatePush({ sensors: payload as SensorsBridgeStatus });
         }
         break;
       }
       case 'lan.webServerStatus': {
-        if (env.payload && typeof env.payload === 'object') {
-          this.applyStatePush({ lanWebServer: env.payload as LanWebServerStatus });
+        if (payload && typeof payload === 'object') {
+          this.applyStatePush({ lanWebServer: payload as LanWebServerStatus });
         }
         break;
       }
       case 'render.simRenderStatus': {
-        if (env.payload && typeof env.payload === 'object') {
-          this.applyStatePush({ simRender: env.payload as SimRenderStatus });
+        if (payload && typeof payload === 'object') {
+          this.applyStatePush({ simRender: payload as SimRenderStatus });
         }
         break;
       }
       case 'lan.rooms': {
-        const discover = env.payload as EngineLanDiscoverPayload;
+        const discover = payload as EngineLanDiscoverPayload;
         const rooms = Array.isArray(discover?.rooms) ? discover.rooms : [];
         this.updateSnapshot({ lanRooms: rooms });
         for (const listener of this.lanRoomsListeners) {
@@ -885,7 +891,7 @@ export class LocalEngineClient {
         break;
       }
       case 'net.relayFrame': {
-        const relay = env.payload as EngineNetRelayPayload;
+        const relay = payload as EngineNetRelayPayload;
         if (
           relay &&
           typeof relay.peerId === 'string' &&

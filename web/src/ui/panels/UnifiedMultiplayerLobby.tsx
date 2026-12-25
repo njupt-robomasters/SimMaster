@@ -27,9 +27,9 @@ export function UnifiedMultiplayerLobby() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
       const overlays = useAppStore.getState().openOverlays;
-      if (overlays.settings || overlays.identityModal) return;
+      if (overlays.settings || overlays.identityModal || overlays.playerSettings) return;
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
         return;
       }
@@ -54,7 +54,7 @@ export function UnifiedMultiplayerLobby() {
           await navigator.clipboard.writeText(text);
           setCopiedKey(key);
           pushToast('success', t('web.common.copied'));
-          window.setTimeout(() => setCopiedKey(null), 1500);
+          window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
         } catch {
           pushToast('info', text);
         }

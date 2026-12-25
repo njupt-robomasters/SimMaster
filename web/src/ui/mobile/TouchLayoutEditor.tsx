@@ -168,6 +168,9 @@ export function TouchLayoutEditor({
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    if (dragRef.current !== null && dragRef.current.pointerId !== e.pointerId) {
+      return;
+    }
     setSelectedId(widget.id);
 
     const { left, top } = readStageBox();
@@ -233,6 +236,7 @@ export function TouchLayoutEditor({
       style={SAFE_AREA_STYLE}
       data-testid="touch-layout-editor"
       data-active-preset={activePreset.id}
+      onContextMenu={(e) => e.preventDefault()}
     >
       {/* Interactive Drag Canvas */}
       <div
@@ -294,6 +298,7 @@ export function TouchLayoutEditor({
               onPointerMove={handleWidgetPointerMove}
               onPointerUp={handleWidgetPointerUp}
               onPointerCancel={handleWidgetPointerUp}
+              onLostPointerCapture={handleWidgetPointerUp}
               style={{
                 left: `${rect.left.toFixed(1)}px`,
                 top: `${rect.top.toFixed(1)}px`,

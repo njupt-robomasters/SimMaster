@@ -536,7 +536,7 @@ export class WebLocalSession implements ISimulationSession {
       for (const [id, prof] of savedProfiles) {
         this.referee.setRobotProfile(id, prof);
       }
-      this.ballistics.clear();
+      this.resetTransientFieldRuntime(true);
       const fallback = this.physics.getFallbackWorld();
       for (const phys of this.physics.getAllRobotStates()) {
         if (!this.referee.getRobotInternal(phys.robotId)?.isOnline) {
@@ -550,7 +550,11 @@ export class WebLocalSession implements ISimulationSession {
       }
       this.referee.updateField(this.getOnlineRobotPositionsMap());
     } else {
+      const prevStage = this.referee.currentStage;
       this.referee.applyCommand(action, resolvedTarget, value);
+      if (prevStage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
+        this.resetTransientFieldRuntime(false);
+      }
     }
     const snap = this.referee.getSnapshot();
     for (const r of snap.robots) {
@@ -563,6 +567,24 @@ export class WebLocalSession implements ISimulationSession {
     }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
+  private resetTransientFieldRuntime(clearPropOverrides: boolean): void {
+    this.ballistics.clear();
+    this.autoAimer.release();
+    this.lastAutoAim = null;
+    this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    this.lastArmorHits = [];
+    this.fireCooldownSec = 0;
+    this.fireTriggerBufferSec = 0;
+    this.powerRuneKeyHeld = false;
+    this.redOutpostAngleRad = 0;
+    this.blueOutpostAngleRad = 0;
+    this.redBaseOpening = 0;
+    this.blueBaseOpening = 0;
+    if (clearPropOverrides) {
+      this.propOverride = {};
+    }
   }
 
   private placeRobotAtSpawn(robotId: number, avoidOverlap: boolean): void {
@@ -860,6 +882,32 @@ export class WebLocalSession implements ISimulationSession {
     this.pendingInput.firePrimary = false;
     this.pendingInput.topDownPanDeltaPx = undefined;
 
+    // Official Match Pause freezes simulation (physics, referee, ballistics, props, firing)
+    // while keeping camera navigation responsive for Broadcast / TopDown / FreeFly inspection.
+    if (this.referee.currentStage === MATCH_STAGE.Paused) {
+      this.autoAimer.release();
+      this.lastAutoAim = null;
+      this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+      this.lastArmorHits = [];
+      const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
+      const viewedState = viewedRobotId > 0 ? this.physics.getRobotState(viewedRobotId) : null;
+      const viewedManifest = viewedState ? this.registry.getSync(viewedState.profileId) : null;
+      const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : 0;
+      const pitchPivotOverride =
+        viewedRobotId === activePhysicsId ? this.physics.getLatestPitchPivotWorld() : undefined;
+      const camOut = this.camera.update(realDtSec, rawInput, viewedState, viewedManifest, {
+        isSpectator: this.isSpectator,
+        pitchPivotWorldOverride: pitchPivotOverride,
+      });
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+      this.latestRenderFrame = this.buildRenderFrame(
+        Math.round(this.clockIsolator.worldClockSec * 1000),
+        camOut.mainCamera,
+        camOut.industrialCamera,
+      );
+      return;
+    }
+
     // 1. Authoritative world clock vs slow-host isolated local robot dt
     const tick = this.clockIsolator.tick(realDtSec, options?.measuredStepMs);
     const { worldDtSec, localRobotDtSec } = tick;
@@ -948,6 +996,9 @@ export class WebLocalSession implements ISimulationSession {
       this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec);
     }
     this.referee.advance(worldDtSec);
+    if (stage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
+      this.resetTransientFieldRuntime(false);
+    }
 
     // 6. Update 7V7 rotating outpost & base petals at 1.0x `worldDtSec`
     if (this.arenaId === 'rmuc2027_7v7') {
@@ -986,8 +1037,13 @@ export class WebLocalSession implements ISimulationSession {
     });
 
     // 8. Web Simple Auto-Aim (RMB hold or Auto-Aim toggle) & Primary Launcher Firing — Driving Modes ONLY!
+    const localAlive =
+      this.localRobotId > 0
+        ? Boolean(matchSnap.robots.find((r) => r.robotId === this.localRobotId)?.isAlive)
+        : false;
     const autoAimActive =
       canDriveRobot &&
+      localAlive &&
       Boolean(localState && camOut.mounts) &&
       (rawInput.fireSecondary || this.autoAimToggled);
 
@@ -1056,7 +1112,7 @@ export class WebLocalSession implements ISimulationSession {
       camOut.mounts &&
       this.fireCooldownSec <= 1e-8
     ) {
-      const autoAimAllows = !rawInput.fireSecondary || (this.lastAutoAim?.firePermitted ?? true);
+      const autoAimAllows = !autoAimActive || (this.lastAutoAim?.firePermitted ?? true);
       if (autoAimAllows) {
         const isHeavy = this.localRobotId % 100 === 1;
         const speed = this.resolveMuzzleSpeedMps(isHeavy);
@@ -1236,12 +1292,14 @@ export class WebLocalSession implements ISimulationSession {
           this.redOutpostAngleRad,
           this.referee.isOutpostRotationStopped('red') ? 0 : OUTPOST_ANGULAR_SPEED_RAD_S,
           matchSnap.redOutpostHp > 0,
+          this.referee.getOutpostOwner('red'),
         ),
         buildOutpostTarget(
           'blue',
           this.blueOutpostAngleRad,
           this.referee.isOutpostRotationStopped('blue') ? 0 : OUTPOST_ANGULAR_SPEED_RAD_S,
           matchSnap.blueOutpostHp > 0,
+          this.referee.getOutpostOwner('blue'),
         ),
         buildBaseTarget('red', this.redBaseOpening, matchSnap.redBaseHp > 0),
         buildBaseTarget('blue', this.blueBaseOpening, matchSnap.blueBaseHp > 0),

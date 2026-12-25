@@ -168,7 +168,6 @@ export function createRefereeRuntimeState(
     runes: [createEmptyRuneSide(1), createEmptyRuneSide(1)],
     runeMotion: { angle: 0, direction: 1, time: 0, amplitude: 0, frequency: 0 },
     runeGranted: 0,
-    runePracticeLarge: false,
     runeStopped: false,
   };
   resetRoundRuntimeState(state, defaultRobotsOffline);
@@ -187,7 +186,6 @@ export function resetRoundRuntimeState(
     frequency: 0,
   };
   state.runeGranted = 0;
-  state.runePracticeLarge = false;
   state.runeStopped = false;
   state.runes[0] = createEmptyRuneSide(1);
   state.runes[1] = createEmptyRuneSide(1);
@@ -199,6 +197,7 @@ export function resetRoundRuntimeState(
   state.lastCard.clear();
   state.roadCooldown.clear();
   state.terrainAwards.clear();
+  state.customUiGraphics.length = 0;
   state.fortressQueue.length = 0;
   state.fortressOwner[0] = state.fortressOwner[1] = null;
   state.fortressSpent[0] = state.fortressSpent[1] = 0;

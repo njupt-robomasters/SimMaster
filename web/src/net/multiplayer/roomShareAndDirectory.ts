@@ -54,6 +54,9 @@ export interface MultiplayerSnapshot {
   arenaId: ArenaId;
   venueId: VenueId;
   format: string;
+  maxMembers: number;
+  allowJoin: boolean;
+  publicVisible: boolean;
   rules: LobbyRules;
   seatEligibility: SeatEligibility;
   members: RoomMemberView[];
@@ -72,6 +75,7 @@ export interface HostRoomOptions {
   format?: string;
   maxMembers?: number;
   password?: string;
+  allowJoin?: boolean;
   rules?: Partial<LobbyRules>;
   robotParameters?: RobotParametersStateMsg;
   broadcastInLobby?: boolean;
@@ -83,6 +87,13 @@ export interface JoinRoomOptions {
   password?: string;
   preferredRobotId?: number;
   profileId?: string;
+  initialRoomMeta?: {
+    roomName?: string;
+    arenaId?: ArenaId;
+    venueId?: VenueId;
+    format?: string;
+    rules?: LobbyRules;
+  };
 }
 
 export interface UnifiedMultiplayerOptions {
@@ -352,6 +363,9 @@ export function createInitialMultiplayerSnapshot(
     arenaId: 'rmul2027_3v3',
     venueId: 'default_studio',
     format: '3V3',
+    maxMembers: 6,
+    allowJoin: true,
+    publicVisible: false,
     rules,
     seatEligibility: evaluateSeatEligibility(rules, caps),
     members: [],

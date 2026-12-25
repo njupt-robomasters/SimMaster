@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BallisticsEngine,
+  buildOutpostTarget,
   computeAutoAimSolution,
   LocalClockIsolator,
   MATCH_STAGE,
@@ -298,6 +299,63 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
       expect(Number.isFinite(frame.industrialCamera!.position.z)).toBe(true);
     }
 
+    session.dispose();
+  });
+
+  it('hits upper Outpost armor plate (#2 at z=1.21m), freezes simulation on Pause, and clears warmup projectiles/props on InProgress & reset_match', async () => {
+    // 1. Outpost upper armor plate (#2) MUST NOT be culled by broad-phase sphere
+    const outpost = buildOutpostTarget('blue', 0, 0, true);
+    const upperPlate = outpost.armorPlates.find((p) => p.armorId === 2)!;
+    const plateFrame = predictArmorPlateFrame(outpost, upperPlate, 0);
+    const engine = new BallisticsEngine();
+    const origin = vec3(
+      plateFrame.center.x + plateFrame.normal.x * 1.5,
+      plateFrame.center.y + plateFrame.normal.y * 1.5,
+      plateFrame.center.z + plateFrame.normal.z * 1.5 + 0.02,
+    );
+    const dir = vec3(-plateFrame.normal.x, -plateFrame.normal.y, -plateFrame.normal.z);
+    engine.spawnProjectile(3, origin, dir, 24.0, '17mm');
+    const hits = [];
+    for (let i = 0; i < 15; i++) {
+      hits.push(...engine.step(0.01, [outpost], { halfWidthX: 20, halfDepthY: 20 }));
+    }
+    expect(hits.some((h) => h.targetId === 111 && h.armorId === 2)).toBe(true);
+
+    // 2. WebLocalSession: Pause freezes robot motion & projectiles; skip-to-match & reset_match clear warmup projectiles & base opening
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    session.applyPropOverride({ redBaseOpening: 1, blueBaseOpening: 1 });
+    session.getBallisticsEngine().spawnProjectile(3, vec3(0, 0, 1), vec3(-1, 0, 0), 24, '17mm');
+    expect(session.getBallisticsEngine().activeProjectiles.length).toBe(1);
+
+    session.sendRefereeCommand('skip-to-match');
+    expect(session.getBallisticsEngine().activeProjectiles.length).toBe(0);
+
+    session.sendRefereeCommand('pause');
+    const fb = session.getPhysicsBridge().getFallbackWorld();
+    const posBeforePause = { ...fb.getRobotState(3)!.position };
+    session.pushInput({
+      moveForward: 1,
+      moveRight: 0,
+      gimbalYawDeltaRad: 0.2,
+      gimbalPitchDeltaRad: 0,
+      firePrimary: true,
+      fireSecondary: false,
+      spinTop: false,
+      jump: false,
+      crouchOrFold: false,
+      boostCap: false,
+      cameraMode: 1,
+      freeFlyUp: 0,
+      freeFlyFast: false,
+    });
+    session.stepFrame(0.1);
+    expect(fb.getRobotState(3)!.position).toEqual(posBeforePause);
+    expect(session.getBallisticsEngine().activeProjectiles.length).toBe(0);
+
+    session.sendRefereeCommand('reset_match');
+    expect(session.getLatestRenderFrame().props.redBaseOpening).toBe(0);
+    expect(session.getLatestRenderFrame().props.blueBaseOpening).toBe(0);
     session.dispose();
   });
 });

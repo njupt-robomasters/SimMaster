@@ -642,4 +642,105 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(sentryEv).toBeDefined();
     expect(sentryEv!.targetTeam).toBe(1);
   });
+
+  it('guards fortressQueue zombie refs on reset_robot, preserves forcedLogin across warmup, freezes Paused/Settlement, prevents lab_flat permanent weakness, and wires scoreboard editor commands', () => {
+    // 1. reset_robot while occupying active Fortress MUST purge fortressQueue so teammate can claim & reset robot gets 0 buffs
+    const refFort = new RefereeEngine2027('rmuc2027_7v7');
+    refFort.skipToStage(MATCH_STAGE.InProgress);
+    refFort.applyOutpostDamage('red', 1000, 103);
+    refFort.advance(5.0);
+    refFort.updateField(new Map([[3, { x: 7.45, y: 0, z: 0 }]]));
+    expect(getRobot(refFort, 3).ammoReserve).toBe(100);
+    refFort.resetRobot(3);
+    refFort.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }], [4, { x: 7.45, y: 0, z: 0 }]]));
+    expect(getRobot(refFort, 3).ammoReserve).toBe(0);
+    expect(getRobot(refFort, 3).buffs.some((b) => b.kind === RefereeBuffKind.Defense)).toBe(false);
+    expect(getRobot(refFort, 4).ammoReserve).toBe(100);
+
+    // 2. clearWarmupFieldState preserves forcedLogin flag; force_login_robot clears prior yellow cards
+    const refForce = new RefereeEngine2027('rmuc2027_7v7', undefined, { defaultRobotsOffline: true });
+    refForce.issueYellowCard(103);
+    refForce.executeRefereeCommand('force_login_robot', 103);
+    expect(getRobot(refForce, 103).yellowCards).toBe(0);
+    expect(refForce.getRobotInternal(103)?.forcedLogin).toBe(true);
+    refForce.skipToStage(MATCH_STAGE.InProgress);
+    expect(refForce.getRobotInternal(103)?.forcedLogin).toBe(true);
+    refForce.resetRobot(103);
+    expect(getRobot(refForce, 103).isOnline).toBe(false);
+
+    // 3. Paused & Settlement block fire, damage, respawn, and post-settlement deliveries; abortMatch never double-scores
+    const refFreeze = new RefereeEngine2027('rmuc2027_7v7');
+    refFreeze.skipToStage(MATCH_STAGE.InProgress);
+    refFreeze.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    refFreeze.buyAmmo(3, { amount: 20 });
+    refFreeze.pause();
+    expect(refFreeze.tryFire(3, 24).allowed).toBe(false);
+    expect(refFreeze.applyRobotDamage(3, 103, 50)).toBe(0);
+    expect(refFreeze.applyOutpostDamage('blue', 100, 3)).toBe(0);
+    refFreeze.resume();
+
+    // Queue remote ammo then abort to Settlement -> advance must NOT deliver ammo post-settlement
+    refFreeze.advance(6.1);
+    expect(refFreeze.buyAmmo(3, { remote: true })).toBe(true);
+    refFreeze.abortMatch('red');
+    expect(refFreeze.getSnapshot().redScore).toBe(1);
+    refFreeze.abortMatch('red'); // repeat verdict must NOT double-score
+    expect(refFreeze.getSnapshot().redScore).toBe(1);
+    refFreeze.abortMatch('blue'); // overturn transfers score cleanly
+    expect(refFreeze.getSnapshot().redScore).toBe(0);
+    expect(refFreeze.getSnapshot().blueScore).toBe(1);
+    refFreeze.advance(10);
+    expect(refFreeze.getRobotInternal(3)?.ammoRemaining).toBe(20); // pending remote +100 frozen in Settlement
+    expect(refFreeze.applyRobotDamage(3, 103, 50)).toBe(0);
+
+    // 4. Practice mode never accumulates negative ammo or consumes RMUC 1000-round quota; lab_flat never traps in read-bar weakness
+    const refPrac = new RefereeEngine2027('rmuc2027_7v7');
+    expect(refPrac.tryFire(3, 24).allowed).toBe(true);
+    expect(getRobot(refPrac, 3).ammoRemaining).toBe(0);
+    expect(refPrac.buyAmmo(3, { amount: 1000 })).toBe(true);
+    expect(refPrac.buyAmmo(3, { amount: 100 })).toBe(true); // quota not exhausted in practice
+
+    const refLab = new RefereeEngine2027('lab_flat');
+    refLab.applyRobotDamage(103, 3, 500);
+    refLab.advance(15);
+    expect(refLab.beginRespawn(3)).toBe(false); // free-roam rejects permanent-weakness read-bar respawn
+    expect(refLab.respawnOutsideMatch(3)).toBe(true);
+    expect(getRobot(refLab, 3).weaknessRemainingSeconds).toBe(0);
+    expect(getRobot(refLab, 3).hp).toBe(getRobot(refLab, 3).maxHp);
+
+    // 5. Enemy Fortress captureSeconds clears immediately on death
+    const refCap = new RefereeEngine2027('rmuc2027_7v7');
+    refCap.skipToStage(MATCH_STAGE.InProgress);
+    refCap.advance(180);
+    refCap.recordOutpostDestroyed('blue');
+    refCap.advance(5.0);
+    for (let i = 0; i < 40; i++) {
+      refCap.updateField(new Map([[3, { x: -7.3, y: 0, z: 0 }]]));
+      refCap.advance(0.1);
+    }
+    expect(getRobot(refCap, 3).captureSeconds).toBeGreaterThan(3.5);
+    refCap.applyRobotDamage(103, 3, 500);
+    expect(getRobot(refCap, 3).captureSeconds).toBe(0);
+    expect(getRobot(refCap, 3).captureHoldSeconds).toBe(0);
+
+    // 6. TopScoreboardBar inline editor commands & Blue robot ID team resolution
+    const refEdit = new RefereeEngine2027('rmuc2027_7v7');
+    refEdit.executeRefereeCommand('set-red-score', undefined, 2);
+    refEdit.executeRefereeCommand('set-blue-score', undefined, 1);
+    refEdit.executeRefereeCommand('set-rounds', 2, 5);
+    refEdit.executeRefereeCommand('set-red-base-hp', undefined, 6400);
+    refEdit.executeRefereeCommand('set-blue-outpost-hp', undefined, 0);
+    refEdit.executeRefereeCommand('set-red-control', undefined, 123);
+    const blueGoldBefore = refEdit.getSnapshot().blueGold;
+    refEdit.executeRefereeCommand('add-gold', 103, 300); // Blue robot ID resolves to Blue team
+    const editSnap = refEdit.getSnapshot();
+    expect(editSnap.redScore).toBe(2);
+    expect(editSnap.blueScore).toBe(1);
+    expect(editSnap.currentRound).toBe(2);
+    expect(editSnap.totalRounds).toBe(5);
+    expect(editSnap.redBaseHp).toBe(6400);
+    expect(editSnap.blueOutpostHp).toBe(0);
+    expect(editSnap.redControl).toBe(123);
+    expect(editSnap.blueGold).toBe(blueGoldBefore + 300);
+  });
 });

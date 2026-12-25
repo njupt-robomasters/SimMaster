@@ -17,13 +17,28 @@
 
 ## 一、当前发布快照
 
-- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`）→ **Wave 3 干净版本已上线（铁律 #7 全 51 项 100% 闭环、满帧 `60 FPS`、五大道具与收敛泛光、官方 HUD D1–D13 + 占领进度条 + 音频顶栏去重 + 首页挂起防突变）**
-- **本地免安装桌面端**：`release/win-x64/SimMaster.exe` 与独立防锁副本 `release/dist/win-x64/SimMaster.exe`（内置完整 `.NET 8` + `Renode` + `RenodePlugins` + 算法桥附件自包含版）
-- **五态图例**：`✅ 已上线`（`:8080` 已可验）｜`📦 已编码待上线`（已改好待本轮统一验收发版）｜`🔄 正在进行`（施工/实测中）｜`❓ 待确认`（需您拍板）｜`⏳ 未完成`（待排期/远期项）
+- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs`，新会话若端口未起需重启常驻服务）→ **Wave 4 预检收口版（含 26 项潜伏 Bug 提前清零 + D13 `M` 键战术大地图）**
+- **本地免安装桌面端**：`release/win-x64/SimMaster.exe` 与防锁副本 `release/dist/win-x64/SimMaster.exe`（`9559149` 已通过 5/5 离线验收；本轮新增的 11 项桌面/引擎修复已编入 `.NET 8` 自包含产物，新会话可直接重跑一次 `package-desktop.mjs` 刷新最新桌面包）
+- **E 盘空间**：已彻底清空旧仓 `SimMaster\tmp`（释放 `41.1 GB`，当前可用约 `42.9 GB`）
+- **五态图例**：`✅ 已上线`（`:8080` 已可验）｜`📦 已编码待上线`（已改好待发版）｜`🔄 正在进行`（施工/实测中）｜`❓ 待确认`（需您拍板）｜`⏳ 未完成`（待排期/远期项）
 
 ---
 
 ## 二、当前最关切：正在进行 · 待上线 · 待确认
+
+### ⏳ 新对话优先推进队列（每项均控在 <10 分钟零冲突粒度）
+1. **WebGPU IBL / PMREM 金属与水晶高光对齐 WebGL2**（根因已精准定位：`ThreeJsRenderBackend.ts` 把 `initEnvironment` 移到 `resize()` 后 + 处理 `three@0.175.0` `EnvironmentNode._envNodeCache` 同步 `prev.dispose()` 问题，并做同构建 WebGPU vs WebGL2 底座对比图）
+2. **Batch 2 资产单路径缓存、CDN 哈希防死缓存、离线日志、手游触控与双语 0 差集加固**（`web/src/{assets,logging,i18n,ui/mobile}/*` + `functions/_headers`，去掉 HTTPS `CacheStorage` 分支、游戏资产 URL 拼 `?v=<sha8>`、坏文件自动重下、合并触控布局存储键）
+3. **远期预研：Livox MID-360 905 nm 物理反射率前向模型 + 实拍标定构建钩子**（`web/src/sim/sensors/Mid360ReflectivityModel.ts` + `scripts/assets/nir905-materials.json` + `agents/future/notes/mid360-905nm-calibration.md`，为后期实拍战场与真机点云标定铺路）
+4. **刷新打包最新桌面端并复测 5 项离线验收**（将本轮 11 项桌面/引擎修复合入 `release/win-x64/SimMaster.exe` 与 `release/dist/*.zip`，复跑 `node tmp/verify-standalone-desktop/verify-packaged-desktop.mjs`）
+5. **AI 可维护性持续卫生清理**（拆解 `BigMapOverlay.tsx` >500 行、按需优化过长文件与冗余防御代码）
+6. **远期演进（见 `agents/review/FUTURE-ROADMAP.md`）**：多跳覆盖网二期合入联机主线、万弹按需同步与平滑滚动收敛、车轮碾压踢弹与踩弹真实打滑、正式发布签名（GitHub Releases Cosign/GPG `.sig`）与桌面端正式下载外链
+
+### ✅ 本轮最新落地（26 项潜伏 Bug 预检清零 + D13 二期 `M` 键战术大地图）
+- **桌面端、`.NET 8` 引擎与 Renode/WSL 桥提前清零 11 项真实 Bug**（30/30 `.NET` Release 零警告 + 9/9 桌面 + 6/6 WS）：修复默认端口占满不自动回退 `18740..18744`、Electron 冷启竞态永不重连、`simmaster://` 深度链接抢跑丢包、桌面显卡下拉切换与重启、OpenOCD 孤儿进程与管道死锁、LAN 共享服过滤虚拟网卡与关服立即断 WS、打包目录 `resources/runtime/engine/` 含中文空格路径解析、`control.rejected` 误判成功污染快照、`sensors.status` 发起方漏收
+- **比赛交互逻辑与 2027 裁判提前清零 8 项潜伏 Bug**（33/33 绿灯）：修复 7V7 前哨顶装甲被弹道粗筛吞弹、`reset_robot` 残留 `fortressQueue` 僵尸引用、`Paused`/`Settlement` 漏放射击/移动/送达倒计时、顶部计分板内联编辑命令接线、练习负弹锁死与 `lab_flat` 永久虚弱陷阱、重建前哨自瞄归属与死亡清堡垒占领计时
+- **联机协议、WebRTC/LAN、拓扑图与身份流提前清零 7 项潜伏 Bug**（36/36 绿灯）：修复首包 `HelloResp` 拒入丢弃、重复身份双登拦截、`allowJoin` 关闭级联隐藏大厅并保留在线成员、`followHostRobotParams` 断连还原本地参数、换房主严格选手优先于观众、代理房主横幅与管理员三级越权防线、拓扑图多节点连线标签防重叠与非被动滚轮缩放
+- **官方 D13 二期 `M` 键战术大地图已上线**（[BigMapOverlay.tsx](web/src/ui/hud/overlays/BigMapOverlay.tsx)，10/10 绿灯）：复用自研精绘 2027 赛场底图，支持 `M` 开关/`ESC` 关闭、遵循小地图公平视野规则与点击标点/战术指令
 
 ### 📦 已编码待上线（远期/可选预研）
 - **多跳覆盖网二期原型（独立预研）**：去掉固定节点上限动态扩容、严禁普通观众充当中继、新增外环只读观战分发树与三段式断链预警降级（15/15 单测绿灯）

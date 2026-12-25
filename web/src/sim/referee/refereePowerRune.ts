@@ -74,7 +74,6 @@ export function initializeRuneState(state: RefereeRuntimeState, opportunities = 
     frequency: 0,
   };
   state.runeGranted = 0;
-  state.runePracticeLarge = false;
   state.runeStopped = false;
   state.runes[0] = createEmptyRuneSide(opportunities);
   state.runes[1] = createEmptyRuneSide(opportunities);
@@ -273,7 +272,9 @@ export function updatePowerRuneHoldState(
   dt: number,
 ): boolean {
   const robot = state.robots.get(robotId);
-  if (!robot) return false;
+  if (!robot || state.stage === MATCH_STAGE.Paused || state.stage === MATCH_STAGE.Settlement) {
+    return false;
+  }
   if (!holdingFKey || dt <= 0) {
     robot.runeHoldSeconds = 0;
     return false;

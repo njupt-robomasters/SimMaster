@@ -113,6 +113,7 @@ function parseDeepLinkUrl(rawUrl) {
   if (action === 'join') {
     const code = typeof params.code === 'string' ? params.code.trim().toUpperCase() : '';
     return {
+      url: trimmed,
       raw: trimmed,
       action: 'join',
       code: code || null,
@@ -125,6 +126,7 @@ function parseDeepLinkUrl(rawUrl) {
 
   if (action === 'launch' || action === '') {
     return {
+      url: trimmed,
       raw: trimmed,
       action: 'launch',
       code: null,
@@ -136,6 +138,7 @@ function parseDeepLinkUrl(rawUrl) {
   }
 
   return {
+    url: trimmed,
     raw: trimmed,
     action,
     code: params.code ? params.code.trim().toUpperCase() : null,
@@ -144,6 +147,32 @@ function parseDeepLinkUrl(rawUrl) {
     params,
     backgroundEngine: params.bg === '1' || params.background === '1',
   };
+}
+
+/**
+ * Strips one-shot deep-link URIs and background-only flags when relaunching Electron
+ * (e.g., after changing GPU preference) so old actions do not replay.
+ */
+function buildRelaunchArgs(argv) {
+  if (!Array.isArray(argv)) return [];
+  return argv.filter((raw) => {
+    const arg = String(raw || '').trim();
+    if (!arg) return false;
+    if (arg.toLowerCase().startsWith('simmaster://')) return false;
+    if (arg === '--background-engine') return false;
+    return true;
+  });
+}
+
+/**
+ * Extracts the actual bound loopback port from SimMaster.Engine's startup stdout line.
+ */
+function parseEngineListeningPort(line) {
+  if (typeof line !== 'string') return null;
+  const match = line.match(/listening\s+on\s+https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i);
+  if (!match) return null;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 }
 
 function normalizeGpuPreference(value) {
@@ -301,6 +330,8 @@ module.exports = {
   DEFAULT_DESKTOP_CONFIG,
   parseCliArgs,
   parseDeepLinkUrl,
+  buildRelaunchArgs,
+  parseEngineListeningPort,
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
   buildGpuEnv,

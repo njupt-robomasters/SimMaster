@@ -341,6 +341,13 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
   };
 }
 
+export interface EdgeLabelPlacement {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function computeTopologyLayout(
   nodes: readonly RoomTopologyNodeView[],
   width: number,
@@ -354,8 +361,16 @@ export function computeTopologyLayout(
   const selfNode = nodes.find((n) => n.isSelf) ?? nodes[0];
   const rank = (n: RoomTopologyNodeView) => (n.isOwner || n.isActingHost ? 0 : n.isAdmin ? 1 : 2);
   const others = nodes.filter((n) => n.nodeId !== selfNode.nodeId).sort((a, b) => rank(a) - rank(b) || a.nodeId.localeCompare(b.nodeId));
-  pos.set(selfNode.nodeId, { x: cx, y: cy });
 
+  // 2-node layout: place horizontally symmetric so the connecting edge and its label have clean clearance.
+  if (others.length === 1) {
+    const dx = Math.max(84, Math.min(width * 0.28, 170));
+    pos.set(selfNode.nodeId, { x: cx - dx, y: cy });
+    pos.set(others[0].nodeId, { x: cx + dx, y: cy });
+    return pos;
+  }
+
+  pos.set(selfNode.nodeId, { x: cx, y: cy });
   const rx = Math.max(96, Math.min(width * 0.36, 230));
   const ry = Math.max(76, Math.min(height * 0.34, 155));
   const step = (Math.PI * 2) / others.length;
@@ -364,6 +379,87 @@ export function computeTopologyLayout(
     pos.set(node.nodeId, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
   });
   return pos;
+}
+
+interface Box2D { x: number; y: number; w: number; h: number; }
+
+function boxOverlapArea(a: Box2D, b: Box2D, pad = 0): number {
+  const ox = Math.min(a.x + a.w + pad, b.x + b.w) - Math.max(a.x - pad, b.x);
+  const oy = Math.min(a.y + a.h + pad, b.y + b.h) - Math.max(a.y - pad, b.y);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+/**
+ * Computes collision-free edge label centers for any graph topology (2-node, 6-node full mesh, etc.),
+ * avoiding both node circles/nameplates and previously placed edge label pills.
+ */
+export function computeEdgeLabelPositions(
+  edges: ReadonlyArray<{ key: string; fromId: MeshNodeId; toId: MeshNodeId; labelWidth: number }>,
+  layout: ReadonlyMap<MeshNodeId, NodeLayoutPoint>,
+  canvasW: number,
+  canvasH: number,
+  labelHeight = 17,
+): Map<string, EdgeLabelPlacement> {
+  const placements = new Map<string, EdgeLabelPlacement>();
+  const placedBoxes: Box2D[] = [];
+  const nodeBoxes: Box2D[] = Array.from(layout.values(), (pt) => ({
+    x: pt.x - 28,
+    y: pt.y - 26,
+    w: 56,
+    h: 66,
+  }));
+  const cx = canvasW / 2;
+  const cy = canvasH / 2;
+  const tCandidates = [0.5, 0.36, 0.64, 0.27, 0.73, 0.43, 0.57, 0.21, 0.79];
+  const perpCandidates = [13, -13, 24, -24, 0, 35, -35];
+
+  for (const edge of edges) {
+    const a = layout.get(edge.fromId);
+    const b = layout.get(edge.toId);
+    if (!a || !b) continue;
+    const w = edge.labelWidth;
+    const h = labelHeight;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len;
+    let ny = dx / len;
+
+    // Orient normal consistently: upward for near-horizontal edges, outward from center for chords.
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const distCenter = Math.hypot(mx - cx, my - cy);
+    if (distCenter > 10) {
+      if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
+    } else if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) {
+      nx = -nx; ny = -ny;
+    }
+
+    let best: { x: number; y: number; box: Box2D; penalty: number } | null = null;
+    outer: for (const t of tCandidates) {
+      for (const perp of perpCandidates) {
+        const rawX = a.x + dx * t + nx * perp;
+        const rawY = a.y + dy * t + ny * perp;
+        const x = Math.max(w / 2 + 4, Math.min(canvasW - w / 2 - 4, rawX));
+        const y = Math.max(h / 2 + 4, Math.min(canvasH - h / 2 - 4, rawY));
+        const box: Box2D = { x: x - w / 2, y: y - h / 2, w, h };
+
+        let overlap = 0;
+        for (const nb of nodeBoxes) overlap += boxOverlapArea(box, nb, 3) * 4;
+        for (const pb of placedBoxes) overlap += boxOverlapArea(box, pb, 4) * 3;
+        const deviation = Math.abs(t - 0.5) * 40 + Math.abs(perp - 13) * 0.4;
+        const penalty = overlap + deviation;
+
+        if (!best || penalty < best.penalty) best = { x, y, box, penalty };
+        if (overlap === 0) break outer;
+      }
+    }
+
+    const chosen = best!;
+    placedBoxes.push(chosen.box);
+    placements.set(edge.key, { x: chosen.x, y: chosen.y, width: w, height: h });
+  }
+  return placements;
 }
 
 export function getHighlightedRouteElements(

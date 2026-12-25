@@ -1,6 +1,7 @@
 import {
   DEFAULT_WEB_CAPABILITIES,
   type EngineCapabilities,
+  type GpuPreference,
   type RenderBackendId,
   type RenderQualityConfig,
   type SensorsBridgeStatus,
@@ -11,6 +12,15 @@ import { defaultRenderBackendRegistry } from '@/render';
 import { useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+
+type ExtendedDesktopBridge = {
+  notifyRendererReady?: () => void;
+  getEngineEndpoint?: () => Promise<{ port?: number; ready?: boolean; running?: boolean }>;
+  onEngineEndpoint?: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => () => void;
+};
+
+const ELECTRON_BOOT_RETRY_DELAYS_MS = [250, 500, 1000, 1500, 2000, 2500] as const;
+const WAKEUP_RETRY_DELAYS_MS = [1500, 2000, 2500] as const;
 
 export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
@@ -27,7 +37,12 @@ export class LocalEngineBridge {
   private readonly shell: PlatformShellAdapter;
   private readonly onDeepLinkJoinCode?: (roomCode: string) => void;
   private cleanupFns: Array<() => void> = [];
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private gpuInfoSynced = false;
+  private appliedElectronGpuPref: GpuPreference | null = null;
+  private appliedElectronAdapterId: string | null = null;
   private bound = false;
+  private disposed = false;
 
   constructor(options: LocalEngineBridgeOptions) {
     this.localEngine = options.localEngine;
@@ -57,6 +72,7 @@ export class LocalEngineBridge {
   bind(): void {
     if (this.bound) return;
     this.bound = true;
+    this.disposed = false;
 
     const store = useAppStore.getState();
 
@@ -71,18 +87,45 @@ export class LocalEngineBridge {
       });
 
       const unsubDeepLink = this.shell.subscribeDeepLinks((dl) => {
-        offlineLogger.info('DESKTOP', `Deep link received: ${dl.url}`);
-        if (dl.action === 'join' && dl.params.code) {
+        const rawUrl = dl.url ?? (dl as unknown as { raw?: string }).raw ?? '';
+        offlineLogger.info('DESKTOP', `Deep link received: ${rawUrl}`);
+        const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
+        const normalizedCode = rawCode.trim().toUpperCase();
+        if (dl.action === 'join' && normalizedCode) {
           useAppStore.getState().requestMultiplayerEntry();
-          this.onDeepLinkJoinCode?.(dl.params.code);
+          this.onDeepLinkJoinCode?.(normalizedCode);
         }
       });
       if (unsubDeepLink) this.cleanupFns.push(unsubDeepLink);
+
+      const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+      if (rawBridge?.onEngineEndpoint) {
+        const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
+          if (this.disposed || this.localEngine.isConnected()) return;
+          if (typeof ep?.port === 'number' && ep.port > 0) {
+            this.clearRetryTimer();
+            void this.localEngine.connectToPort(ep.port).catch(() => {});
+          }
+        });
+        this.cleanupFns.push(unsubEndpoint);
+      }
+      // Flush any cold-start deep links only AFTER our listener is registered.
+      rawBridge?.notifyRendererReady?.();
     }
 
     void this.shell.queryGpuInfo().then((gpuInfo) => {
+      if (this.disposed) return;
       const s = useAppStore.getState();
       s.setAvailableGpus(gpuInfo.adapters);
+      const syncedPref = gpuInfo.currentPreference ?? s.renderQuality.gpuPreference;
+      const syncedAdapter =
+        gpuInfo.selectedAdapterId !== undefined
+          ? gpuInfo.selectedAdapterId
+          : s.renderQuality.selectedAdapterId;
+      // Record persisted Electron GPU settings BEFORE patching store so hydration never triggers a relaunch.
+      this.appliedElectronGpuPref = syncedPref;
+      this.appliedElectronAdapterId = syncedAdapter;
+      this.gpuInfoSynced = true;
       if (gpuInfo.currentPreference || gpuInfo.selectedAdapterId !== undefined) {
         s.patchRenderQuality({
           ...(gpuInfo.currentPreference ? { gpuPreference: gpuInfo.currentPreference } : {}),
@@ -97,6 +140,7 @@ export class LocalEngineBridge {
     const unsubEngine = this.localEngine.subscribe((snap) => {
       const s = useAppStore.getState();
       if (snap.status === 'connected') {
+        this.clearRetryTimer();
         const mergedCaps: EngineCapabilities = {
           ...snap.capabilities,
           isElectronShell: this.shell.isElectron() || snap.capabilities.isElectronShell,
@@ -160,7 +204,77 @@ export class LocalEngineBridge {
   }
 
   probeSilently(): void {
-    void this.localEngine.probeAndConnect({ mode: 'auto-silent' }).catch(() => {});
+    if (!this.shell.isElectron()) {
+      void this.localEngine.probeAndConnect({ mode: 'auto-silent' }).catch(() => {});
+      return;
+    }
+    void this.probeElectronEngineWithBackoff(0);
+  }
+
+  private async probeElectronEngineWithBackoff(attempt: number): Promise<void> {
+    if (this.disposed || this.localEngine.isConnected()) return;
+
+    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    try {
+      const ep = await rawBridge?.getEngineEndpoint?.();
+      if (this.disposed || this.localEngine.isConnected()) return;
+      if (ep && typeof ep.port === 'number' && ep.port > 0) {
+        try {
+          await this.localEngine.connectToPort(ep.port);
+          return;
+        } catch {
+          // Engine may still be booting or bound another fallback port; scan range below.
+        }
+      }
+    } catch {
+      // Ignore IPC failures and fall back to port range scan.
+    }
+
+    if (this.disposed || this.localEngine.isConnected()) return;
+    const welcome = await this.localEngine
+      .probeAndConnect({ mode: attempt === 0 ? 'auto-silent' : 'manual-full' })
+      .catch(() => null);
+    if (welcome || this.disposed || this.localEngine.isConnected()) return;
+
+    if (attempt < ELECTRON_BOOT_RETRY_DELAYS_MS.length) {
+      const delayMs = ELECTRON_BOOT_RETRY_DELAYS_MS[attempt];
+      this.clearRetryTimer();
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.probeElectronEngineWithBackoff(attempt + 1);
+      }, delayMs);
+    }
+  }
+
+  private scheduleWakeupFollowup(attempt: number): void {
+    if (this.disposed || this.localEngine.isConnected()) return;
+    if (attempt >= WAKEUP_RETRY_DELAYS_MS.length) return;
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.disposed || this.localEngine.isConnected()) return;
+      void this.localEngine
+        .probeAndConnect({ mode: 'manual-full' })
+        .then((welcome) => {
+          if (welcome) {
+            useAppStore
+              .getState()
+              .pushToast('success', `已连接本地引擎 v${welcome.engineVersion}`);
+          } else {
+            this.scheduleWakeupFollowup(attempt + 1);
+          }
+        })
+        .catch(() => {
+          this.scheduleWakeupFollowup(attempt + 1);
+        });
+    }, WAKEUP_RETRY_DELAYS_MS[attempt]);
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
   }
 
   async wakeupLocalEngine(): Promise<void> {
@@ -173,6 +287,7 @@ export class LocalEngineBridge {
       return;
     }
     this.localEngine.launchDesktopEngine(window.location.href);
+    this.scheduleWakeupFollowup(0);
     useAppStore
       .getState()
       .pushToast('info', '正在尝试启动本地桌面客户端；若尚未安装，请下载并运行 SimMaster 桌面版。');
@@ -201,9 +316,27 @@ export class LocalEngineBridge {
   }
 
   applyGpuPreference(quality: RenderQualityConfig): void {
-    if (this.shell.isElectron() && quality.gpuPreference !== 'auto') {
-      offlineLogger.info('GPU', `GPU preference updated to ${quality.gpuPreference}`);
-    }
+    if (!this.shell.isElectron() || !this.gpuInfoSynced) return;
+    const prefChanged = quality.gpuPreference !== this.appliedElectronGpuPref;
+    const adapterChanged = quality.selectedAdapterId !== this.appliedElectronAdapterId;
+    if (!prefChanged && !adapterChanged) return;
+
+    this.appliedElectronGpuPref = quality.gpuPreference;
+    this.appliedElectronAdapterId = quality.selectedAdapterId;
+    offlineLogger.info(
+      'GPU',
+      `Applying desktop GPU config: pref=${quality.gpuPreference} adapter=${quality.selectedAdapterId ?? 'auto'}`,
+    );
+    void this.shell
+      .setGpuPreferenceAndRestart(quality.gpuPreference, quality.selectedAdapterId)
+      .then((res) => {
+        if (res?.relaunching) {
+          useAppStore.getState().pushToast('info', '已保存显卡配置，正在重启桌面客户端使其生效...');
+        }
+      })
+      .catch((err) => {
+        offlineLogger.warn('GPU', `Failed to save GPU preference: ${String(err)}`);
+      });
   }
 
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
@@ -345,6 +478,8 @@ export class LocalEngineBridge {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.clearRetryTimer();
     const fns = this.cleanupFns.splice(0);
     for (const fn of fns) {
       try {

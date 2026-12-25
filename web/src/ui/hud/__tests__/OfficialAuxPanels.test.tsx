@@ -2,12 +2,14 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MatchStage,
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
+import type { MinimapRobotPose } from '../hudTypes';
+import { BigMapOverlay } from '../overlays/BigMapOverlay';
 import { TabMatchStatsModal } from '../overlays/TabMatchStatsModal';
 import {
   DIAG_OFFLINE_COLOR,
@@ -433,8 +435,8 @@ describe('TildeDiagnosticsModal — Damage Breakdown & Strict Green/Red Referee 
 });
 
 describe('F12ShortcutsHelpModal — Official Shortcuts Quick-Reference', () => {
-  it('renders all 12 official shortcuts concisely via SSR', () => {
-    expect(OFFICIAL_SHORTCUTS_REFERENCE).toHaveLength(12);
+  it('renders all 13 official shortcuts including M Tactical Big Map concisely via SSR', () => {
+    expect(OFFICIAL_SHORTCUTS_REFERENCE).toHaveLength(13);
     const html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal));
 
     expect(html).toContain('data-official-aux-panel="f12"');
@@ -448,6 +450,7 @@ describe('F12ShortcutsHelpModal — Official Shortcuts Quick-Reference', () => {
       ['Y / N', '确认/取消'],
       ['Tab', '对局属性总览'],
       ['~', '伤害与模块状态'],
+      ['M', '战术大地图'],
       ['1-5', '切换视角'],
       ['F9', '实时示波器'],
       ['F11', '全屏'],
@@ -639,5 +642,191 @@ describe('OfficialAuxPanelsHost — Hold/Release, Window Blur, Spectator Tab Non
     const f12Disabled = dispatchKey('keydown', 'F12', { key: 'F12' });
     expect(f12Disabled.defaultPrevented).toBe(false);
     expect(container.querySelector('[data-official-aux-panel]')).toBeNull();
+  });
+});
+
+describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map', () => {
+  const sampleRobots: MinimapRobotPose[] = [
+    { robotId: 3, team: 'red', x: 4, y: 1, yawRad: 0, isAlive: true, isLocalPlayer: true },
+    { robotId: 1, team: 'red', x: 8, y: -2, yawRad: 0.4, isAlive: true },
+    { robotId: 103, team: 'blue', x: -4, y: 0, yawRad: Math.PI, isAlive: true },
+    { robotId: 101, team: 'blue', x: -8, y: 2, yawRad: Math.PI, isAlive: true },
+  ];
+
+  it('renders crisp 2027 arena asset, structures, 3v3 control zones, observer cone, pings, and enforces minimapVisibility fairness', () => {
+    const snap7v7 = makeFull7v7Snapshot();
+    const now = Date.now();
+
+    // Mode 0 (official): red sees allies (1,3) + spotted blue 103 only; unspotted blue 101 stays hidden
+    const htmlOfficial = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap7v7,
+        viewerTeam: 'red',
+        minimapVisibility: 0,
+        robots: sampleRobots,
+        spottedRobotIds: new Set([103]),
+        pings: [{ id: 9, x: 0, y: 0, team: 'red', label: '集火', createdAtMs: now, ttlMs: 3200 }],
+      }),
+    );
+    expect(htmlOfficial).toContain('data-official-aux-panel="map"');
+    expect(htmlOfficial).toContain('RMUC 2027 7V7');
+    expect(htmlOfficial).toContain('./assets/arenas/rmuc2027_7v7/minimap.png');
+    expect(htmlOfficial).toContain('data-bigmap-structure="red-base"');
+    expect(htmlOfficial).toContain('data-bigmap-structure="blue-outpost"');
+    expect(htmlOfficial).toContain('data-bigmap-robot="3"');
+    expect(htmlOfficial).toContain('data-bigmap-robot="1"');
+    expect(htmlOfficial).toContain('data-bigmap-robot="103"');
+    expect(htmlOfficial).not.toContain('data-bigmap-robot="101"');
+    expect(htmlOfficial).toContain('data-bigmap-ping="9"');
+
+    // Mode 1 (team only): red sees allies only even when 103 is in spottedRobotIds
+    const htmlTeamOnly = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap7v7,
+        viewerTeam: 'red',
+        minimapVisibility: 1,
+        robots: sampleRobots,
+        spottedRobotIds: new Set([103]),
+      }),
+    );
+    expect(htmlTeamOnly).toContain('data-bigmap-robot="3"');
+    expect(htmlTeamOnly).not.toContain('data-bigmap-robot="103"');
+    expect(htmlTeamOnly).not.toContain('data-bigmap-robot="101"');
+
+    // Mode 2 (all visible): both teams rendered
+    const htmlAll = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap7v7,
+        viewerTeam: 'red',
+        minimapVisibility: 2,
+        robots: sampleRobots,
+      }),
+    );
+    expect(htmlAll).toContain('data-bigmap-robot="101"');
+    expect(htmlAll).toContain('data-bigmap-robot="103"');
+
+    // 3V3 arena + spectator observer cone
+    const snap3v3 = makeFull7v7Snapshot({ arenaId: 'rmul2027_3v3' });
+    const html3v3 = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap3v3,
+        viewerTeam: 'spectator',
+        minimapVisibility: 0,
+        robots: sampleRobots.map((r) => ({ ...r, isLocalPlayer: false })),
+        observerPose: { x: 0, y: 0, yawRad: 0 },
+      }),
+    );
+    expect(html3v3).toContain('RMUL 2027 3V3');
+    expect(html3v3).toContain('data-bigmap-zone="2"');
+    expect(html3v3).toContain('data-bigmap-observer="true"');
+  });
+
+  it('triggers onMinimapPing on left-click, onTacticalMove on right-click, and onClose on button click', () => {
+    const snap = makeFull7v7Snapshot();
+    const onMinimapPing = vi.fn();
+    const onTacticalMove = vi.fn();
+    const onClose = vi.fn();
+    const container = mount(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap,
+        viewerTeam: 'red',
+        minimapVisibility: 2,
+        robots: sampleRobots,
+        onMinimapPing,
+        onTacticalMove,
+        onClose,
+      }),
+    );
+
+    const svg = container.querySelector<SVGSVGElement>('[data-bigmap-surface]')!;
+    act(() => {
+      svg.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 378, clientY: 196 }));
+    });
+    expect(onMinimapPing).toHaveBeenCalledTimes(1);
+    expect(onMinimapPing.mock.calls[0][2]).toBe('rmuc2027_7v7');
+
+    act(() => {
+      svg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 378, clientY: 196 }));
+    });
+    expect(onTacticalMove).toHaveBeenCalledTimes(1);
+
+    const closeBtn = container.querySelector<HTMLButtonElement>('[data-bigmap-close]')!;
+    act(() => {
+      closeBtn.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggles Big Map with non-repeat KeyM, dismisses with Escape or blocking modal, and ignores editable inputs', () => {
+    const snapshot = makeFull7v7Snapshot();
+    const localRobot = snapshot.robots[1];
+
+    // Deterministic SSR forcedPanel="map"
+    expect(
+      renderToStaticMarkup(
+        React.createElement(OfficialAuxPanelsHost, {
+          snapshot,
+          localRobot,
+          forcedPanel: 'map',
+          viewerTeam: 'red',
+          minimapVisibility: 2,
+          minimapRobots: sampleRobots,
+        }),
+      ),
+    ).toContain('data-official-aux-panel="map"');
+
+    const container = mount(
+      React.createElement(
+        'div',
+        null,
+        React.createElement('input', { type: 'text', 'data-map-test-input': 'true' }),
+        React.createElement(OfficialAuxPanelsHost, {
+          snapshot,
+          localRobot,
+          isSpectator: false,
+          viewerTeam: 'red',
+          minimapVisibility: 2,
+          minimapRobots: sampleRobots,
+        }),
+      ),
+    );
+
+    // KeyM inside input is ignored
+    const input = container.querySelector<HTMLInputElement>('[data-map-test-input]')!;
+    const inInput = dispatchKey('keydown', 'KeyM', { key: 'm' }, input);
+    expect(inInput.defaultPrevented).toBe(false);
+    expect(container.querySelector('[data-official-aux-panel="map"]')).toBeNull();
+
+    // Tap KeyM -> opens & stays open on quick keyup; repeat KeyM does not flicker it closed
+    const mOpen = dispatchKey('keydown', 'KeyM', { key: 'm' });
+    expect(mOpen.defaultPrevented).toBe(true);
+    expect(container.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
+    dispatchKey('keydown', 'KeyM', { key: 'm', repeat: true });
+    expect(container.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
+    dispatchKey('keyup', 'KeyM', { key: 'm' });
+    expect(container.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
+
+    // Escape dismisses Big Map cleanly
+    const esc = dispatchKey('keydown', 'Escape', { key: 'Escape' });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(container.querySelector('[data-official-aux-panel="map"]')).toBeNull();
+
+    // Tap KeyM again to open, then tap KeyM again to toggle closed
+    dispatchKey('keydown', 'KeyM', { key: 'm' });
+    expect(container.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
+    dispatchKey('keydown', 'KeyM', { key: 'm' });
+    expect(container.querySelector('[data-official-aux-panel="map"]')).toBeNull();
+
+    // Blocking modal prevents KeyM from opening Big Map
+    const modal = document.createElement('div');
+    modal.setAttribute('data-player-settings-panel', '');
+    document.body.appendChild(modal);
+    try {
+      const mBlocked = dispatchKey('keydown', 'KeyM', { key: 'm' });
+      expect(mBlocked.defaultPrevented).toBe(false);
+      expect(container.querySelector('[data-official-aux-panel="map"]')).toBeNull();
+    } finally {
+      modal.remove();
+    }
   });
 });

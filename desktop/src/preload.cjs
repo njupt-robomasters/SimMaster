@@ -73,5 +73,7 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   getEngineEndpoint: () => ipcRenderer.invoke('simmaster:get-engine-endpoint'),
 
+  onEngineEndpoint: (cb) => subscribe('simmaster:engine-endpoint', cb),
+
   notifyRendererReady: () => ipcRenderer.send('simmaster:renderer-ready'),
 });

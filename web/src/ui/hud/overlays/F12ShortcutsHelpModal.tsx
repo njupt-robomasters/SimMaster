@@ -61,6 +61,12 @@ export const OFFICIAL_SHORTCUTS_REFERENCE: readonly ShortcutReferenceItem[] = [
     category: 'system',
   },
   {
+    keyCap: 'M',
+    title: '战术大地图',
+    description: '开关或按住展开战术大地图，点击地图标点与战术路径',
+    category: 'system',
+  },
+  {
     keyCap: '1-5',
     title: '切换视角',
     description: '快速切换第一人称、第三人称与自由观测视角',

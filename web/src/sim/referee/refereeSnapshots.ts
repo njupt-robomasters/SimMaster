@@ -251,7 +251,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     blueLitMask: state.runes[1].lit,
     redRemainingSec: state.runes[0].remaining,
     blueRemainingSec: state.runes[1].remaining,
-    isLarge: state.runes[0].large || state.runes[1].large || state.runePracticeLarge,
+    isLarge: state.runes[0].large || state.runes[1].large,
     isStopped: state.runeStopped,
   };
 

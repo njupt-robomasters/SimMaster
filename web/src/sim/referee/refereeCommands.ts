@@ -23,9 +23,11 @@ import {
   onRobotDeathState,
 } from './refereeCombatAndEconomy';
 import { triggerPowerRuneState } from './refereePowerRune';
+import { checkImmediateWinnerState } from './refereeSnapshots';
 import {
   recordOutpostDestroyedState,
   updateFortressesState,
+  updateHealingRate,
   updateHighGroundState,
 } from './refereeTerritoriesAndFortress';
 
@@ -68,8 +70,11 @@ export function setRobotHpState(
       robot.respawnRemaining = 0;
       robot.respawnTotal = 0;
       robot.heat = 0;
+      robot.heatAtLock = 0;
       robot.heatLockActive = false;
       robot.weaknessRemaining = 0;
+      robot.weaknessTotal = 0;
+      robot.offlineDamageAccumulator = 0;
     }
   }
   state.sequence++;
@@ -160,6 +165,9 @@ export function resetRobotToRuleDefaultsState(
   state.crossings.delete(robotId);
   state.lastCard.delete(robotId);
   state.roadCooldown.delete(robotId);
+  for (let i = state.fortressQueue.length - 1; i >= 0; i--) {
+    if (state.fortressQueue[i].id === robotId) state.fortressQueue.splice(i, 1);
+  }
   if (state.fortressOwner[0] === robotId) state.fortressOwner[0] = null;
   if (state.fortressOwner[1] === robotId) state.fortressOwner[1] = null;
   if (state.rules.arenaId === 'rmuc2027_7v7') {
@@ -197,6 +205,8 @@ export function forceLoginRobotState(
   robot.participated = true;
   robot.forcedLogin = true;
   robot.ejected = false;
+  robot.yellowCards = 0;
+  robot.yellowWindowSeconds = 0;
   robot.matchLockActive = false;
   robot.heatLockActive = false;
   robot.fireLockRemaining = 0;
@@ -214,6 +224,12 @@ export function forceLoginRobotState(
   robot.screenBlockSeconds = 0;
   robot.chassisCutSeconds = 0;
   robot.overpowerRemainingSeconds = 0;
+  robot.pendingAmmo = 0;
+  robot.pendingAmmoDelay = 0;
+  robot.pendingHealAmount = 0;
+  robot.pendingHealCost = 0;
+  robot.pendingHealDelay = 0;
+  robot.offlineDamageAccumulator = 0;
   robot.hp = robot.maxHp;
   robot.measuredPowerWatts = Math.max(robot.measuredPowerWatts, 5.0);
 
@@ -238,7 +254,11 @@ function reviveSingleRobot(state: RefereeRuntimeState, robotId: number): void {
   robot.overpowerRemainingSeconds = 0;
   robot.weaknessRemaining = 0;
   robot.weaknessTotal = 0;
+  robot.invulnerableRemaining = 0;
+  robot.invulnerableTotal = 0;
+  robot.invulnerableElapsed = 0;
   robot.invulnerableFromReadBarRespawn = false;
+  robot.offlineDamageAccumulator = 0;
   robot.heat = 0;
   robot.heatAtLock = 0;
   robot.heatLockActive = false;
@@ -373,22 +393,88 @@ export function executeRefereeCommandState(
       if (targetId !== undefined) forceLoginRobotState(state, targetId);
       break;
     case 'add-gold': {
-      const team = targetId === 2 ? state.blue : state.red;
+      const isBlue = targetId === 2 || (targetId !== undefined && targetId >= 100);
+      const team = isBlue ? state.blue : state.red;
       team.gold = Math.max(0, team.gold + (value ?? 200));
       state.sequence++;
       break;
     }
+    case 'set-red-score':
+    case 'set-blue-score':
+      if (value !== undefined && Number.isFinite(value)) {
+        const clamped = Math.round(clamp(value, 0, 99));
+        if (action === 'set-red-score') state.redScore = clamped;
+        else state.blueScore = clamped;
+        state.sequence++;
+      }
+      break;
+    case 'set-rounds': {
+      const nextTotal =
+        value !== undefined && Number.isFinite(value)
+          ? Math.round(clamp(value, 1, 99))
+          : state.totalRounds;
+      const nextCurrent =
+        targetId !== undefined && Number.isFinite(targetId)
+          ? Math.round(clamp(targetId, 1, nextTotal))
+          : Math.min(state.currentRound, nextTotal);
+      state.totalRounds = nextTotal;
+      state.currentRound = nextCurrent;
+      state.sequence++;
+      break;
+    }
+    case 'set-red-base-hp':
+    case 'set-blue-base-hp':
+      if (value !== undefined && Number.isFinite(value) && state.rules.baseHp > 0) {
+        const side = action === 'set-red-base-hp' ? 'red' : 'blue';
+        const team = side === 'red' ? state.red : state.blue;
+        team.baseHp = Math.round(clamp(value, 0, state.rules.baseHp));
+        team.minimumBaseHp = Math.min(team.minimumBaseHp, team.baseHp);
+        for (const r of state.robots.values()) {
+          if (r.team === side) updateHealingRate(state, r);
+        }
+        updateFortressesState(state, createCombatCallbacks(state));
+        checkImmediateWinnerState(state);
+        state.sequence++;
+      }
+      break;
+    case 'set-red-outpost-hp':
+    case 'set-blue-outpost-hp':
+      if (value !== undefined && Number.isFinite(value) && state.rules.outpostHp > 0) {
+        const side = action === 'set-red-outpost-hp' ? 'red' : 'blue';
+        const team = side === 'red' ? state.red : state.blue;
+        const clamped = Math.round(clamp(value, 0, state.rules.outpostHp));
+        team.outpostHp = clamped;
+        if (clamped === 0) {
+          recordOutpostDestroyedState(state, side, createCombatCallbacks(state));
+        }
+        state.sequence++;
+      }
+      break;
+    case 'set-red-control':
+    case 'set-blue-control':
+      if (value !== undefined && Number.isFinite(value)) {
+        const maxControl = state.rules.arenaId === 'rmul2027_3v3' ? 600 : 9999;
+        const team = action === 'set-red-control' ? state.red : state.blue;
+        team.control = Math.round(clamp(value, 0, maxControl));
+        checkImmediateWinnerState(state);
+        state.sequence++;
+      }
+      break;
     case 'trigger-rune':
       if (targetId !== undefined) triggerPowerRuneState(state, targetId);
       break;
-    case 'set-base-shield':
-      host.setBaseShield(targetId === 2 ? 'blue' : 'red', (value ?? 1) > 0);
+    case 'set-base-shield': {
+      const isBlue = targetId === 2 || (targetId !== undefined && targetId >= 100);
+      host.setBaseShield(isBlue ? 'blue' : 'red', (value ?? 1) > 0);
       state.sequence++;
       break;
-    case 'destroy-outpost':
-      recordOutpostDestroyedState(state, targetId === 2 ? 'blue' : 'red', createCombatCallbacks(state));
+    }
+    case 'destroy-outpost': {
+      const isBlue = targetId === 2 || (targetId !== undefined && targetId >= 100);
+      recordOutpostDestroyedState(state, isBlue ? 'blue' : 'red', createCombatCallbacks(state));
       state.sequence++;
       break;
+    }
     case 'revive':
       if (targetId !== undefined) reviveSingleRobot(state, targetId);
       break;

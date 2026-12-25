@@ -155,6 +155,8 @@ export class RefereeEngine2027 {
     robot.rfidMask = 0n;
     robot.atSupply = false;
     robot.canBuyHere = false;
+    robot.captureSeconds = 0;
+    robot.captureHoldSeconds = 0;
     robot.buffs = robot.buffs.filter((b) => !b.isSustainedActive);
     this.state.lastCard.delete(robotId);
     this.state.crossings.delete(robotId);
@@ -304,6 +306,11 @@ export class RefereeEngine2027 {
   }
 
   abortMatch(manualWinner?: 'red' | 'blue'): void {
+    // Avoid double-scoring if overturning or repeating a verdict after Settlement
+    if (this.state.stage === MATCH_STAGE.Settlement) {
+      if (this.state.winner === 'red' && this.state.redScore > 0) this.state.redScore--;
+      else if (this.state.winner === 'blue' && this.state.blueScore > 0) this.state.blueScore--;
+    }
     this.state.stage = MATCH_STAGE.Settlement;
     this.state.phaseRemaining = 0;
     this.state.aborted = !manualWinner;

@@ -95,17 +95,18 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var effectiveWidth = camStats.LastWidth > 0 ? camStats.LastWidth : streamSettings.Width;
             var effectiveHeight = camStats.LastHeight > 0 ? camStats.LastHeight : streamSettings.Height;
 
+            var usbIp = _usbIpServer;
             return new SensorsBridgeStatusDto(
                 Enabled: _sensorsEnabled,
-                UsbipPort: _usbIpServer?.Port ?? 0,
-                UsbipListening: _usbIpServer is not null,
+                UsbipPort: usbIp?.Port ?? 0,
+                UsbipListening: usbIp is not null,
                 CameraMode: _cameraMode,
                 CameraWidth: effectiveWidth,
                 CameraHeight: effectiveHeight,
                 CameraFps: Math.Round(effectiveFps, 2),
                 CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
-                CdcSerialAttached: _usbIpServer?.SerialAttached == true || _cdcSerialEnabled,
+                CdcSerialAttached: usbIp?.SerialAttached == true || _cdcSerialEnabled,
                 Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null,
                 Mid360TargetHost: _mid360TargetHost,
                 Mid360TargetPort: _mid360TargetPort,
@@ -285,10 +286,21 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 try
                 {
-                    _usbIpServer ??= new UsbIpServer(
-                        IPAddress.Loopback,
-                        requestedUsbipPort,
-                        msg => _logInfo("USBIP", msg));
+                    if (req.UsbipPort.HasValue && _usbIpServer is not null && req.UsbipPort.Value > 0 && _usbIpServer.Port != req.UsbipPort.Value)
+                    {
+                        var stale = _usbIpServer;
+                        lock (_stateGate) _usbIpServer = null;
+                        await stale.DisposeAsync().ConfigureAwait(false);
+                    }
+
+                    if (_usbIpServer is null)
+                    {
+                        var created = new UsbIpServer(
+                            IPAddress.Loopback,
+                            requestedUsbipPort,
+                            msg => _logInfo("USBIP", msg));
+                        lock (_stateGate) _usbIpServer = created;
+                    }
 
                     var protocol = cameraMode == "hikvision-u3v" ? CameraProtocol.Usb3Vision : CameraProtocol.Uvc;
                     _usbIpServer.SetCamera(
@@ -301,14 +313,20 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
-                    lock (_stateGate) _sensorsLastError = ex.Message;
+                    lock (_stateGate)
+                    {
+                        _sensorsEnabled = false;
+                        _sensorsLastError = ex.Message;
+                    }
+                    _cameraStream.SetStreaming(false);
                     _logWarn("SENSORS", $"USB/IP server start failed: {ex.Message}");
                 }
             }
             else if (_usbIpServer is not null)
             {
-                await _usbIpServer.DisposeAsync().ConfigureAwait(false);
-                _usbIpServer = null;
+                var stopping = _usbIpServer;
+                lock (_stateGate) _usbIpServer = null;
+                await stopping.DisposeAsync().ConfigureAwait(false);
                 _logInfo("SENSORS", "Sensor bridge disabled.");
             }
 
@@ -478,11 +496,16 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         try
         {
             _disposed = true;
-            if (_usbIpServer is not null)
+            UsbIpServer? usbIp;
+            lock (_stateGate)
             {
-                try { await _usbIpServer.DisposeAsync().ConfigureAwait(false); }
-                catch { }
+                usbIp = _usbIpServer;
                 _usbIpServer = null;
+            }
+            if (usbIp is not null)
+            {
+                try { await usbIp.DisposeAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             Mid360Bridge? mid360;

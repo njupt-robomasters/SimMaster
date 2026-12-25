@@ -307,19 +307,35 @@ internal static class McuHilBridgeSupport
 
     public static Process? TryStartOpenOcd(UserDataPaths paths, int gdbPort, int tclPort, Action<string, string> logWarn)
     {
+        var apphostPath = Path.Combine(AppContext.BaseDirectory, PlatformServices.Executable("SimMaster.OpenOcd"));
         var openOcdDll = Path.Combine(AppContext.BaseDirectory, "SimMaster.OpenOcd.dll");
-        if (!File.Exists(openOcdDll)) return null;
+
+        string fileName;
+        var useDll = false;
+        if (File.Exists(apphostPath))
+        {
+            fileName = apphostPath;
+        }
+        else if (File.Exists(openOcdDll))
+        {
+            fileName = "dotnet";
+            useDll = true;
+        }
+        else
+        {
+            return null;
+        }
 
         var psi = new ProcessStartInfo
         {
-            FileName = "dotnet",
+            FileName = fileName,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
         psi.Environment["SIMMASTER_CONFIG_DIR"] = paths.ConfigDir;
-        psi.ArgumentList.Add(openOcdDll);
+        if (useDll) psi.ArgumentList.Add(openOcdDll);
         psi.ArgumentList.Add("-f");
         psi.ArgumentList.Add("simmaster.cfg");
         psi.ArgumentList.Add("-c");
@@ -327,7 +343,20 @@ internal static class McuHilBridgeSupport
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"tcl_port {tclPort}");
 
-        try { return ChildProcessGuard.Start(psi); }
+        try
+        {
+            var proc = ChildProcessGuard.Start(psi);
+            // Drain redirected pipes asynchronously so OpenOCD never deadlocks on a full OS pipe buffer.
+            proc.OutputDataReceived += (_, _) => { };
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data) && e.Data.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                    logWarn("OPENOCD", e.Data);
+            };
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            return proc;
+        }
         catch (Exception ex)
         {
             logWarn("OPENOCD", $"OpenOCD helper launch skipped: {ex.Message}");

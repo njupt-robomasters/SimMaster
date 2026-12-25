@@ -9,10 +9,11 @@ const MS_PER_DAY = 86_400_000;
 const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
 export function utf8ByteLength(text: string): number {
+  const safe = typeof text === 'string' ? text : '';
   if (textEncoder) {
-    return textEncoder.encode(text).byteLength;
+    return textEncoder.encode(safe).byteLength;
   }
-  return text.length;
+  return safe.length;
 }
 
 export function estimateLogRecordBytes(record: LogRecord): number {
@@ -20,10 +21,10 @@ export function estimateLogRecordBytes(record: LogRecord): number {
   const base = 64;
   return (
     base +
-    utf8ByteLength(record.category) +
-    utf8ByteLength(record.message) +
-    (record.contextJson ? utf8ByteLength(record.contextJson) + 8 : 0) +
-    (record.fatal ? 7 : 0)
+    utf8ByteLength(record?.category ?? '') +
+    utf8ByteLength(record?.message ?? '') +
+    (record?.contextJson ? utf8ByteLength(record.contextJson) + 8 : 0) +
+    (record?.fatal ? 7 : 0)
   );
 }
 
@@ -154,7 +155,21 @@ export class LogStore {
           }
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            // Ignore close error.
+          }
+          if (this.db === db) {
+            this.db = null;
+            this.initPromise = null;
+          }
+        };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error ?? new Error('Failed to open log IndexedDB'));
       req.onblocked = () => reject(new Error('Log IndexedDB open blocked'));
     });
@@ -259,12 +274,13 @@ export class LogStore {
         const req = tx.objectStore(STORE_RECORDS).getAll();
         req.onsuccess = () => resolve((req.result as LogRecord[]) ?? []);
         req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error ?? new Error('Log IDB read aborted'));
       });
       const combined = this.memRecords.length > 0 ? dbRecords.concat(this.memRecords) : dbRecords;
-      return combined.sort((a, b) => a.timestampMs - b.timestampMs || (a.id ?? 0) - (b.id ?? 0));
+      return combined.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0) || (a.id ?? 0) - (b.id ?? 0));
     } catch {
       return [...this.memRecords].sort(
-        (a, b) => a.timestampMs - b.timestampMs || (a.id ?? 0) - (b.id ?? 0),
+        (a, b) => (a.timestampMs || 0) - (b.timestampMs || 0) || (a.id ?? 0) - (b.id ?? 0),
       );
     }
   }
@@ -272,19 +288,51 @@ export class LogStore {
   async prune(maxBytes: number, retentionDays: number, nowMs = Date.now()): Promise<PruneResult> {
     await this.init();
     const cutoffMs = retentionDays > 0 ? nowMs - retentionDays * MS_PER_DAY : -Infinity;
-    const all = await this.getAllOrdered();
 
-    const toDeleteIds: number[] = [];
-    const surviving: Array<{ rec: LogRecord; size: number }> = [];
+    // Fetch IDB records and memory fallback records separately so IDB autoIncrement IDs
+    // never collide with in-memory fallback IDs after a QuotaExceededError.
+    let dbRecords: LogRecord[] = [];
+    if (this.db) {
+      try {
+        dbRecords = await new Promise<LogRecord[]>((resolve, reject) => {
+          const tx = this.db!.transaction(STORE_RECORDS, 'readonly');
+          const req = tx.objectStore(STORE_RECORDS).getAll();
+          req.onsuccess = () => resolve((req.result as LogRecord[]) ?? []);
+          req.onerror = () => reject(req.error);
+          tx.onabort = () => reject(tx.error ?? new Error('Log IDB prune read aborted'));
+        });
+      } catch {
+        dbRecords = [];
+      }
+    }
+
+    const tagged: Array<{ rec: LogRecord; source: 'idb' | 'mem' }> = [
+      ...dbRecords.map((rec) => ({ rec, source: 'idb' as const })),
+      ...this.memRecords.map((rec) => ({ rec, source: 'mem' as const })),
+    ].sort(
+      (a, b) =>
+        (a.rec.timestampMs || 0) - (b.rec.timestampMs || 0) || (a.rec.id ?? 0) - (b.rec.id ?? 0),
+    );
+
+    const dbIdsToDelete: number[] = [];
+    const memToDelete = new Set<LogRecord>();
+    const surviving: Array<{ rec: LogRecord; source: 'idb' | 'mem'; size: number }> = [];
     let totalBytes = 0;
+    let removed = 0;
 
-    for (const rec of all) {
-      if (rec.timestampMs < cutoffMs) {
-        if (rec.id !== undefined) toDeleteIds.push(rec.id);
+    for (const item of tagged) {
+      const ts = Number.isFinite(item.rec.timestampMs) ? item.rec.timestampMs : 0;
+      if (ts < cutoffMs) {
+        removed += 1;
+        if (item.source === 'idb') {
+          if (item.rec.id !== undefined) dbIdsToDelete.push(item.rec.id);
+        } else {
+          memToDelete.add(item.rec);
+        }
         continue;
       }
-      const size = estimateLogRecordBytes(rec);
-      surviving.push({ rec, size });
+      const size = estimateLogRecordBytes(item.rec);
+      surviving.push({ rec: item.rec, source: item.source, size });
       totalBytes += size;
     }
 
@@ -293,36 +341,40 @@ export class LogStore {
       while (dropIdx < surviving.length && totalBytes > maxBytes) {
         const item = surviving[dropIdx];
         totalBytes -= item.size;
-        if (item.rec.id !== undefined) toDeleteIds.push(item.rec.id);
+        removed += 1;
+        if (item.source === 'idb') {
+          if (item.rec.id !== undefined) dbIdsToDelete.push(item.rec.id);
+        } else {
+          memToDelete.add(item.rec);
+        }
         dropIdx += 1;
       }
       surviving.splice(0, dropIdx);
     }
 
-    if (toDeleteIds.length > 0) {
-      const idSet = new Set<number>(toDeleteIds);
-      if (this.memRecords.length > 0) {
-        this.memRecords = this.memRecords.filter((rec) => rec.id === undefined || !idSet.has(rec.id));
-      }
-      if (this.db) {
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const tx = this.db!.transaction(STORE_RECORDS, 'readwrite');
-            const store = tx.objectStore(STORE_RECORDS);
-            for (const id of toDeleteIds) {
-              store.delete(id);
-            }
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-          });
-        } catch {
-          // Ignore prune error.
-        }
+    if (memToDelete.size > 0) {
+      this.memRecords = this.memRecords.filter((rec) => !memToDelete.has(rec));
+    }
+
+    if (dbIdsToDelete.length > 0 && this.db) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = this.db!.transaction(STORE_RECORDS, 'readwrite');
+          const store = tx.objectStore(STORE_RECORDS);
+          for (const id of dbIdsToDelete) {
+            store.delete(id);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error ?? new Error('Log IDB prune write aborted'));
+        });
+      } catch {
+        // Ignore prune error.
       }
     }
 
     return {
-      removed: toDeleteIds.length,
+      removed,
       totalRecords: surviving.length,
       estimatedBytes: totalBytes,
       oldestTimestampMs: surviving.length > 0 ? surviving[0].rec.timestampMs : null,
@@ -361,6 +413,7 @@ export class LogStore {
         tx.objectStore(STORE_RECORDS).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('Log IDB clear aborted'));
       });
     } catch {
       // Ignore.

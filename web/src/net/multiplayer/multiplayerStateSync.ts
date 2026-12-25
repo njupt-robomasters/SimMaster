@@ -7,6 +7,7 @@ import {
   type LobbyRules,
   type RoomDirectoryEntry,
   type RoomMemberView,
+  type VenueId,
 } from '@/contracts';
 import {
   FieldOperation,
@@ -192,7 +193,8 @@ export function buildHostedLobbyEntry(params: {
 }
 
 export function buildHostedSnapshotPatch(params: {
-  roomId: string; roomCode: string; format: string; rules: LobbyRules;
+  roomId: string; roomCode: string; format: string; maxMembers: number;
+  allowJoin: boolean; publicVisible: boolean; rules: LobbyRules;
   seatEligibility: SeatEligibility; hostMember: RoomMemberView;
   iceConfig: ResolvedIceConfig; robotParameters: RobotParametersStateMsg | null;
   options: HostRoomOptions;
@@ -202,16 +204,34 @@ export function buildHostedSnapshotPatch(params: {
     roomId: params.roomId, roomCode: params.roomCode, roomName: params.options.roomName,
     shareCode: encodeRoomShareCode(params.roomCode, params.options.customRelays),
     arenaId: params.options.arenaId, venueId: params.options.venueId, format: params.format,
+    maxMembers: params.maxMembers, allowJoin: params.allowJoin, publicVisible: params.publicVisible,
     rules: params.rules, seatEligibility: params.seatEligibility, members: [params.hostMember],
     activeIceConfig: params.iceConfig, localConnectionPath: 'local-host', lastError: null,
     robotParameters: params.robotParameters,
   };
 }
 
-export function buildJoinWebRtcSnapshotPatch(parsed: ParsedRoomShareCode, iceConfig: ResolvedIceConfig): Partial<MultiplayerSnapshot> {
+export function buildJoinWebRtcSnapshotPatch(
+  parsed: ParsedRoomShareCode,
+  iceConfig: ResolvedIceConfig,
+  initialRoomMeta?: {
+    roomName?: string;
+    arenaId?: ArenaId;
+    venueId?: VenueId;
+    format?: string;
+    rules?: LobbyRules;
+    seatEligibility?: SeatEligibility;
+  },
+): Partial<MultiplayerSnapshot> {
   return {
     status: 'joining', isHost: false, transportKind: 'webrtc',
     roomId: `room_${parsed.roomCode}`, roomCode: parsed.roomCode, shareCode: parsed.rawShareCode,
+    ...(initialRoomMeta?.roomName ? { roomName: initialRoomMeta.roomName } : {}),
+    ...(initialRoomMeta?.arenaId ? { arenaId: initialRoomMeta.arenaId } : {}),
+    ...(initialRoomMeta?.venueId ? { venueId: initialRoomMeta.venueId } : {}),
+    ...(initialRoomMeta?.format ? { format: initialRoomMeta.format } : {}),
+    ...(initialRoomMeta?.rules ? { rules: initialRoomMeta.rules } : {}),
+    ...(initialRoomMeta?.seatEligibility ? { seatEligibility: initialRoomMeta.seatEligibility } : {}),
     activeIceConfig: iceConfig, localConnectionPath: 'connecting', lastError: null,
   };
 }
@@ -224,14 +244,24 @@ export function buildLanJoinSnapshotPatch(
     roomId: entry.roomId, roomCode: entry.roomCode, roomName: entry.roomName,
     shareCode: /^\d{6}$/.test(entry.roomCode) ? encodeRoomShareCode(entry.roomCode) : null,
     arenaId: entry.arenaId, venueId: entry.venueId, format: entry.format,
+    maxMembers: entry.maxMembers, allowJoin: true, publicVisible: false,
     rules, seatEligibility, localConnectionPath: 'offline-lan', lastError: null,
   };
 }
 
-export function buildIdleSnapshotPatch(hostMigration: HostMigrationSnapshot): Partial<MultiplayerSnapshot> {
+export function buildIdleSnapshotPatch(
+  hostMigration: HostMigrationSnapshot,
+  capabilities?: EngineCapabilities,
+  restoredRobotParameters: RobotParametersStateMsg | null = null,
+): Partial<MultiplayerSnapshot> {
+  const defaultRules: LobbyRules = { ...DEFAULT_LOBBY_RULES };
   return {
     status: 'idle', isHost: false, transportKind: 'none', roomId: null, roomCode: null,
-    shareCode: null, members: [], localConnectionPath: 'connecting', hostMigration, robotParameters: null,
+    roomName: '', shareCode: null, maxMembers: 6, allowJoin: true, publicVisible: false,
+    rules: defaultRules,
+    ...(capabilities ? { seatEligibility: evaluateSeatEligibility(defaultRules, capabilities) } : {}),
+    members: [], localConnectionPath: 'connecting', hostMigration,
+    robotParameters: restoredRobotParameters,
   };
 }
 
@@ -262,9 +292,11 @@ export function createMigrationControllerCallbacks(deps: {
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
     },
     onAuthorityChanged: (migSnap, isLocalActingHost) => {
+      const snap = deps.getSnapshot();
       deps.updateSnapshot({
         isHost: isLocalActingHost,
-        localConnectionPath: isLocalActingHost ? 'local-host' : deps.getSnapshot().localConnectionPath,
+        localConnectionPath: isLocalActingHost ? 'local-host' : snap.localConnectionPath,
+        robotParameters: deps.stateSync.resolveEffectiveRobotParameters(isLocalActingHost, snap.rules.followHostRobotParams),
         hostMigration: migSnap,
       });
     },
@@ -287,6 +319,7 @@ export class MultiplayerStateSync {
   private latestControlRemainder: ControlRemainderSnapshot = { red: 0, blue: 0 };
   private latestRoomMeta: RoomMetaMsg | null = null;
   private latestRobotParameters: RobotParametersStateMsg | null = null;
+  private localRobotParameters: RobotParametersStateMsg | null = null;
   private latestPropStates: PropPoseStateMsg[] = [];
   private roomMetaRevision = 0;
 
@@ -302,7 +335,9 @@ export class MultiplayerStateSync {
   }
 
   initForHostedRoom(robotParameters?: RobotParametersStateMsg): RobotParametersStateMsg | null {
-    this.latestRobotParameters = robotParameters ? { ...robotParameters } : null;
+    const initial = robotParameters ? { ...robotParameters } : this.localRobotParameters ? { ...this.localRobotParameters } : null;
+    this.latestRobotParameters = initial ? { ...initial } : null;
+    if (initial) this.localRobotParameters = { ...initial };
     this.roomMetaRevision = 1;
     return this.getRobotParametersCopy();
   }
@@ -311,9 +346,23 @@ export class MultiplayerStateSync {
     return this.latestRobotParameters ? { ...this.latestRobotParameters } : null;
   }
 
-  updateLocalRobotParameters(params: RobotParametersStateMsg): RobotParametersStateMsg {
-    this.latestRobotParameters = { ...(this.latestRobotParameters ?? {}), ...params };
-    return { ...this.latestRobotParameters };
+  getLocalRobotParametersCopy(): RobotParametersStateMsg | null {
+    return this.localRobotParameters ? { ...this.localRobotParameters } : null;
+  }
+
+  resolveEffectiveRobotParameters(isHost: boolean, followHostRobotParams: boolean): RobotParametersStateMsg | null {
+    if (isHost) return this.getRobotParametersCopy();
+    if (followHostRobotParams && this.latestRobotParameters) return this.getRobotParametersCopy();
+    return this.getLocalRobotParametersCopy();
+  }
+
+  updateLocalRobotParameters(params: RobotParametersStateMsg, isHost = true): RobotParametersStateMsg {
+    this.localRobotParameters = { ...(this.localRobotParameters ?? {}), ...params };
+    if (isHost) {
+      this.latestRobotParameters = { ...(this.latestRobotParameters ?? {}), ...params };
+      return { ...this.latestRobotParameters };
+    }
+    return { ...this.localRobotParameters };
   }
 
   bumpAndBuildRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
@@ -394,8 +443,11 @@ export class MultiplayerStateSync {
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    allowJoin?: boolean;
+    publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
+    members?: RoomMemberView[];
   } {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
       return { accepted: false };
@@ -420,14 +472,40 @@ export class MultiplayerStateSync {
     const format = resolveAuthoritativeFormat(meta.format, arenaId ?? null) ?? undefined;
     const roomName =
       typeof meta.roomName === 'string' && meta.roomName.trim().length > 0 ? meta.roomName.trim() : undefined;
+    const allowJoin = typeof meta.acceptsNewConnections === 'boolean' ? meta.acceptsNewConnections : undefined;
+    const publicVisible = typeof meta.broadcastInLobby === 'boolean' ? meta.broadcastInLobby : undefined;
+    const members: RoomMemberView[] | undefined = Array.isArray(meta.members) && meta.members.length > 0
+      ? meta.members
+          .filter((m) => Boolean(m) && typeof m.peerId === 'string' && m.peerId.length > 0)
+          .map((m) => ({
+            peerId: m.peerId!,
+            publicPlayerId: typeof m.accountId === 'string' ? m.accountId : '',
+            displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : m.peerId!,
+            role: typeof m.role === 'number' ? m.role : 1,
+            robotId: typeof m.robotId === 'number' ? m.robotId : 0,
+            profileId: 'wheel_leg',
+            isReady: Boolean(m.isReady),
+            isOwner: Boolean(m.isOwner),
+            isActingHost: Boolean(m.isOwner),
+            isAdmin: Boolean(m.isAdmin || m.isOwner),
+            isOnline: m.isOnline !== false,
+            isVerifiedIdentity: Boolean(m.accountId),
+            connectionPath: m.isOwner ? 'offline-lan' : 'lan-direct',
+            rttMs: -1,
+            hasLocalEngine: m.platformKind === 'desktop',
+          }))
+      : undefined;
 
     return {
       accepted: true,
       roomName,
       arenaId,
       format,
+      allowJoin,
+      publicVisible,
       robotParameters,
       rules: meta.rules ? extractLobbyRulesFromMeta(meta.rules) : undefined,
+      members,
     };
   }
 
@@ -541,7 +619,7 @@ export class MultiplayerStateSync {
       rules,
       seatEligibility: evaluateSeatEligibility(rules, capabilities),
       members,
-      robotParameters: this.getRobotParametersCopy(),
+      robotParameters: this.resolveEffectiveRobotParameters(currentSnapshot.isHost, rules.followHostRobotParams),
     };
   }
 
@@ -553,6 +631,8 @@ export class MultiplayerStateSync {
       format: snapshot.format,
       roomCode: snapshot.roomCode ?? '',
       revision: this.roomMetaRevision,
+      acceptsNewConnections: snapshot.allowJoin,
+      broadcastInLobby: snapshot.publicVisible,
       rules: { ...snapshot.rules },
       ...(this.latestRobotParameters ? { robotParameters: { ...this.latestRobotParameters } } : {}),
       members: snapshot.members.map((m) => ({

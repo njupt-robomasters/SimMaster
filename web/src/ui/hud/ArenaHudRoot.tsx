@@ -374,13 +374,22 @@ export function ArenaHudRoot({
         </>
       )}
 
-      {/* Official Auxiliary Panels Host (Hold Tab / ~ / F12) */}
+      {/* Official Auxiliary Panels Host (Hold Tab / ~ / F12 & Toggle/Hold M Big Map) */}
       <OfficialAuxPanelsHost
         snapshot={snapshot}
         localRobot={resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot)}
         isSpectator={resolvedIsSpectator}
         disabled={Boolean(isYellowScreenBlocked || activeSupplyModal !== 'none' || suppressPlayerHud)}
         hudScale={hudScale}
+        viewerTeam={viewerTeam}
+        minimapVisibility={minimapVisibility}
+        minimapRobots={minimapRobots}
+        spottedRobotIds={spottedRobotIds}
+        observerPose={observerPose}
+        minimapPings={minimapPings}
+        controlZones={controlZones}
+        onMinimapPing={onMinimapPing}
+        onTacticalMove={onTacticalMove}
       />
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}

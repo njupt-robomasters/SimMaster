@@ -118,6 +118,8 @@ export interface MeshReachabilityMessage {
   peerId: string;
   publicPlayerId: string;
   hasLocalEngine: boolean;
+  /** Optional member role (`0 = player`, `1 = spectator`); defaults to `0` when omitted. */
+  role?: number;
   reachablePeers: Record<string, number>;
   lastWorldSeq: number;
   authorityEpoch: number;

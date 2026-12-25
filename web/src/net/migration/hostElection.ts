@@ -30,6 +30,8 @@ export interface ElectionCandidateInput {
   peerId: string;
   publicPlayerId: string;
   hasLocalEngine: boolean;
+  /** Optional member role (`0 = player`, `1 = spectator`); defaults to `0` (player) when omitted. */
+  role?: number;
   reachablePeers: Record<string, number>;
 }
 
@@ -43,6 +45,7 @@ export interface CandidateScoreSummary {
   peerId: string;
   publicPlayerId: string;
   hasLocalEngine: boolean;
+  isSpectator: boolean;
   coveredCount: number;
   totalCandidates: number;
   isFullMesh: boolean;
@@ -115,6 +118,7 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
     unreachablePeerIds.sort(compareStringsLex);
     return {
       peerId: c.peerId, publicPlayerId: c.publicPlayerId, hasLocalEngine: c.hasLocalEngine,
+      isSpectator: typeof c.role === 'number' && c.role !== 0,
       coveredCount, totalCandidates: total, isFullMesh: coveredCount === total,
       maxRttMs, avgRttMs: rttCount > 0 ? rttSum / rttCount : 0, unreachablePeerIds,
     };
@@ -124,6 +128,8 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
   summaries.sort((a, b) => {
     if (a.coveredCount !== b.coveredCount) return b.coveredCount - a.coveredCount;
     if (requireEngine && a.hasLocalEngine !== b.hasLocalEngine) return a.hasLocalEngine ? -1 : 1;
+    // Combat players (`role === 0`) are strictly prioritized over spectators (`role !== 0`).
+    if (a.isSpectator !== b.isSpectator) return a.isSpectator ? 1 : -1;
     if (Math.abs(a.maxRttMs - b.maxRttMs) > 1e-6) return a.maxRttMs - b.maxRttMs;
     if (Math.abs(a.avgRttMs - b.avgRttMs) > 1e-6) return a.avgRttMs - b.avgRttMs;
     const aHasPub = a.publicPlayerId.length > 0;
@@ -186,6 +192,7 @@ export function ingestMeshReachability(params: {
     peerId,
     publicPlayerId: typeof msg.publicPlayerId === 'string' ? msg.publicPlayerId : '',
     hasLocalEngine: Boolean(msg.hasLocalEngine),
+    ...(typeof msg.role === 'number' && Number.isInteger(msg.role) ? { role: msg.role } : {}),
     reachablePeers: sanitizedReachable,
     lastWorldSeq: typeof msg.lastWorldSeq === 'number' && Number.isFinite(msg.lastWorldSeq) ? msg.lastWorldSeq : 0,
     authorityEpoch: isValidEpoch(msg.authorityEpoch) ? msg.authorityEpoch : 0,
@@ -228,11 +235,18 @@ export function buildElectionCandidates(params: {
     return out;
   };
 
+  const memberByPeer = new Map<string, RoomMemberView>();
+  for (const m of params.knownMembers) {
+    if (m.peerId) memberByPeer.set(m.peerId, m);
+  }
+
   const filteredSelf = filterReachable(params.directReachablePeers, state.selfPeerId);
+  const selfMember = memberByPeer.get(state.selfPeerId);
   candidateMap.set(state.selfPeerId, {
     peerId: state.selfPeerId,
     publicPlayerId: state.selfPublicId,
     hasLocalEngine: params.localHasEngine,
+    role: selfMember?.role ?? 0,
     reachablePeers: filteredSelf,
   });
   gossipReportedPeerIds.add(state.selfPeerId);
@@ -243,22 +257,22 @@ export function buildElectionCandidates(params: {
       continue;
     }
     if (isExcluded(peerId) || peerId === state.selfPeerId) continue;
+    const knownMember = memberByPeer.get(peerId);
     candidateMap.set(peerId, {
       peerId,
-      publicPlayerId: rec.msg.publicPlayerId,
+      publicPlayerId: rec.msg.publicPlayerId || knownMember?.publicPlayerId || '',
       hasLocalEngine: rec.msg.hasLocalEngine,
+      role: knownMember?.role ?? rec.msg.role ?? 0,
       reachablePeers: filterReachable(rec.msg.reachablePeers, peerId),
     });
     gossipReportedPeerIds.add(peerId);
   }
 
-  const memberByPeer = new Map<string, RoomMemberView>();
   const discoveredPeerIds = new Set<string>(Object.keys(filteredSelf));
   for (const cand of candidateMap.values()) {
     for (const peerId of Object.keys(cand.reachablePeers)) discoveredPeerIds.add(peerId);
   }
   for (const m of params.knownMembers) {
-    if (m.peerId) memberByPeer.set(m.peerId, m);
     if (m.isOnline && m.peerId && !isExcluded(m.peerId)) discoveredPeerIds.add(m.peerId);
   }
 
@@ -269,6 +283,7 @@ export function buildElectionCandidates(params: {
       peerId,
       publicPlayerId: member?.publicPlayerId ?? '',
       hasLocalEngine: member?.hasLocalEngine ?? false,
+      role: member?.role ?? 0,
       reachablePeers: {},
     });
   }

@@ -12,6 +12,7 @@ import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentitySe
 import {
   APP_VERSION,
   HelloRejectCode,
+  JoinRejectCode,
   decodeEnvelope,
   encodeEnvelope,
   getEnvelopePayloadKind,
@@ -54,6 +55,8 @@ export interface PeerAuthContext {
   roomId: string | null;
   roomCode: string | null;
   allowDirectControl: boolean;
+  allowJoin: boolean;
+  maxMembers: number;
   members: readonly RoomMemberView[];
   actingHostPeerId: string | null;
   originalHostPublicId: string | null;
@@ -78,13 +81,24 @@ export interface InboundTransportDispatchContext {
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    allowJoin?: boolean;
+    publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
+    members?: RoomMemberView[];
   };
-  applyRoomMeta?: (patch: { roomName?: string; arenaId?: ArenaId; format?: string }) => void;
+  applyRoomMeta?: (patch: {
+    roomName?: string;
+    arenaId?: ArenaId;
+    format?: string;
+    allowJoin?: boolean;
+    publicVisible?: boolean;
+    members?: RoomMemberView[];
+  }) => void;
   applyRobotParameters: (params: RobotParametersStateMsg) => void;
   applyLobbyRules: (rules: LobbyRules) => void;
   setHandshakeError: (reason: string) => void;
+  onMembershipEnded?: (code: number) => void;
   onWorldFrame: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void;
   onMatchTick: (tick: MatchTickMsg, peerId: string) => void;
   onEnvelope: (peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void;
@@ -257,6 +271,29 @@ export class PeerAuthProtocol {
     return Boolean(authCtx.actingHostPeerId && peerId === authCtx.actingHostPeerId);
   }
 
+  private isHandshakeHostSender(
+    ctx: InboundTransportDispatchContext,
+    authCtx: PeerAuthContext,
+    peerId: string,
+  ): boolean {
+    if (ctx.isHost) return false;
+    if (ctx.transportKind === 'lan-ws') return peerId === 'lan-host';
+    // Before an acting host is established, accept initial handshake rejection/response from the responding peer;
+    // once an acting host is established, strictly reject forged responses from non-host peers.
+    return !authCtx.actingHostPeerId || peerId === authCtx.actingHostPeerId;
+  }
+
+  private hasDuplicateLiveIdentity(
+    members: readonly RoomMemberView[],
+    peerId: string,
+    publicPlayerId: string | undefined,
+  ): boolean {
+    if (!publicPlayerId) return false;
+    return members.some(
+      (m) => m.peerId !== peerId && m.isOnline && m.isVerifiedIdentity && m.publicPlayerId === publicPlayerId,
+    );
+  }
+
   private isVerifiedPeer(authCtx: PeerAuthContext, peerId: string): boolean {
     return authCtx.members.some((m) => m.peerId === peerId && m.isVerifiedIdentity);
   }
@@ -328,22 +365,45 @@ export class PeerAuthProtocol {
       if (!ctx.isHost) return;
       this.handleInboundHelloReq(authCtx, peerId, envelope);
     } else if (envelope.helloResp) {
-      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const check = validateHelloResp(envelope.helloResp);
       if (!check.ok) ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
+    } else if (envelope.joinRejected) {
+      if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
+      const code = envelope.joinRejected.code ?? JoinRejectCode.ROOM_LOCKED;
+      const reason =
+        code === JoinRejectCode.WRONG_PASSWORD
+          ? 'JOIN_REJECTED_WRONG_PASSWORD'
+          : code === JoinRejectCode.ROOM_LOCKED
+            ? 'JOIN_REJECTED_ROOM_LOCKED'
+            : `JOIN_REJECTED_${code}`;
+      ctx.setHandshakeError(reason);
+    } else if (envelope.membershipEnded) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      ctx.onMembershipEnded?.(envelope.membershipEnded.code ?? 0);
     } else if (envelope.roomMeta) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const metaRes = ctx.acceptRoomMeta(envelope.roomMeta);
       if (!metaRes.accepted) return;
-      if (metaRes.roomName || metaRes.arenaId || metaRes.format) {
+      if (
+        metaRes.roomName ||
+        metaRes.arenaId ||
+        metaRes.format ||
+        metaRes.allowJoin !== undefined ||
+        metaRes.publicVisible !== undefined ||
+        (ctx.transportKind === 'lan-ws' && metaRes.members)
+      ) {
         ctx.applyRoomMeta?.({
           ...(metaRes.roomName ? { roomName: metaRes.roomName } : {}),
           ...(metaRes.arenaId ? { arenaId: metaRes.arenaId } : {}),
           ...(metaRes.format ? { format: metaRes.format } : {}),
+          ...(metaRes.allowJoin !== undefined ? { allowJoin: metaRes.allowJoin } : {}),
+          ...(metaRes.publicVisible !== undefined ? { publicVisible: metaRes.publicVisible } : {}),
+          ...(ctx.transportKind === 'lan-ws' && metaRes.members ? { members: metaRes.members } : {}),
         });
       }
-      if (metaRes.robotParameters) ctx.applyRobotParameters(metaRes.robotParameters);
       if (metaRes.rules) ctx.applyLobbyRules(metaRes.rules);
+      if (metaRes.robotParameters) ctx.applyRobotParameters(metaRes.robotParameters);
     }
 
     ctx.onEnvelope(peerId, channel, envelope);
@@ -358,6 +418,24 @@ export class PeerAuthProtocol {
     }
     if (ctx.roomCode && req?.roomCode && req.roomCode !== ctx.roomCode) {
       this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
+      return;
+    }
+
+    const existingVerified = ctx.members.some((m) => m.peerId === peerId && m.isVerifiedIdentity);
+    if (!existingVerified) {
+      if (!ctx.allowJoin) {
+        this.rejectJoinLocked(ctx, peerId, `Rejected peer ${peerId}: ROOM_LOCKED`);
+        return;
+      }
+      const verifiedCount = ctx.members.filter((m) => m.isVerifiedIdentity && m.isOnline).length;
+      if (ctx.maxMembers > 0 && verifiedCount >= ctx.maxMembers) {
+        this.rejectJoinLocked(ctx, peerId, `Rejected peer ${peerId}: ROOM_FULL`);
+        return;
+      }
+    }
+
+    if (this.hasDuplicateLiveIdentity(ctx.members, peerId, req?.accountId)) {
+      this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
       return;
     }
 
@@ -486,9 +564,14 @@ export class PeerAuthProtocol {
         return;
       }
 
+      const verifiedPublicId = msg.response.proof.publicPlayerId;
+      if (this.hasDuplicateLiveIdentity(ctx.members, peerId, verifiedPublicId)) {
+        this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
+        return;
+      }
+
       const wasRejected = this.rejectedPeers.delete(peerId);
       const hasMember = ctx.members.some((m) => m.peerId === peerId);
-      const verifiedPublicId = msg.response.proof.publicPlayerId;
       const verifiedDisplayName = msg.response.proof.displayName || reauthMeta?.displayName || `Peer ${peerId.slice(0, 6)}`;
       const hasLocalEngine = reauthMeta?.hasLocalEngine ?? false;
       const allowCombat = ctx.allowDirectControl || hasLocalEngine;
@@ -549,6 +632,14 @@ export class PeerAuthProtocol {
       encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, assignedPeerId: '' } }),
       peerId,
     );
+    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
+  }
+
+  private rejectJoinLocked(ctx: PeerAuthContext, peerId: string, lastError: string): void {
+    this.rejectedPeers.add(peerId);
+    this.pendingChallenges.delete(peerId);
+    this.pendingReauthHello.delete(peerId);
+    ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.ROOM_LOCKED } }), peerId);
     ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
   }
 }

@@ -201,8 +201,13 @@ public sealed record SensorRoute(IPAddress Host, IPAddress Client)
 
     public const string RuntimeAttachRelativePath = "runtime/sensors/usbip_attach.py";
 
-    private static string ResolveAttachScriptPath(string appRoot) =>
-        Path.Combine(appRoot, "runtime", "sensors", "usbip_attach.py");
+    public static string ResolveAttachScriptPath(string appRoot)
+    {
+        var underAppRoot = Path.Combine(appRoot, "runtime", "sensors", "usbip_attach.py");
+        if (File.Exists(underAppRoot)) return underAppRoot;
+        var underBaseDir = Path.Combine(AppContext.BaseDirectory, "runtime", "sensors", "usbip_attach.py");
+        return File.Exists(underBaseDir) ? underBaseDir : underAppRoot;
+    }
 
     public string AttachCommand(string appRoot, int port, string? distro = null, string? bus = null, string? symlink = null)
     {

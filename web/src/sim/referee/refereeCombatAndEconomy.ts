@@ -203,6 +203,8 @@ export function onRobotDeathState(
   victim.invulnerableFromReadBarRespawn = false;
   victim.respawnPowerBoostRemaining = 0;
   victim.canBuyHere = false;
+  victim.captureSeconds = 0;
+  victim.captureHoldSeconds = 0;
   victim.healingAccumulator = 0;
   victim.buffs = victim.buffs.filter((b) => b.sourceCode === RefereeBuffSource.PowerRune);
 
@@ -315,6 +317,8 @@ export function issueRedCardState(state: RefereeRuntimeState, robotId: number): 
   robot.chassisCutSeconds = 0;
   robot.overpowerRemainingSeconds = 0;
   robot.canBuyHere = false;
+  robot.captureSeconds = 0;
+  robot.captureHoldSeconds = 0;
   robot.healingAccumulator = 0;
   robot.buffs = [];
   state.crossings.delete(robotId);
@@ -347,10 +351,15 @@ export function tryFireState(
   const measuredDischarge = options?.measuredDischarge ?? false;
 
   const robot = state.robots.get(robotId);
-  if (!robot || !isRobotAlive(robot) || state.stage === MATCH_STAGE.Settlement) {
+  if (
+    !robot ||
+    !isRobotAlive(robot) ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement
+  ) {
     return {
       allowed: false,
-      reason: 'Robot unavailable or match settled.',
+      reason: 'Robot unavailable or match halted.',
       fpvDisabled: false,
       lockRemainingSeconds: 0,
     };
@@ -384,7 +393,10 @@ export function tryFireState(
     robot.ammoRemaining > 0 ||
     (measuredDischarge && !heavy && state.stage === MATCH_STAGE.InProgress)
   ) {
-    robot.ammoRemaining--;
+    // In Practice/FreeRoam, never accumulate confusing negative ammo debt below 0.
+    if (!practice || robot.ammoRemaining > 0) {
+      robot.ammoRemaining--;
+    }
   } else {
     return {
       allowed: false,
@@ -443,7 +455,14 @@ export function applyRobotDamageState(
   victimId: number,
   rawDamage = INFANTRY_17MM_RAW_DAMAGE,
 ): number {
-  if (rawDamage <= 0 || attackerId === victimId) return 0;
+  if (
+    rawDamage <= 0 ||
+    attackerId === victimId ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement
+  ) {
+    return 0;
+  }
   const attacker = state.robots.get(attackerId);
   const victim = state.robots.get(victimId);
   if (!attacker || !victim || !isRobotAlive(victim) || victim.invulnerableRemaining > 0) {
@@ -492,6 +511,8 @@ export function applyBaseDamageState(
   if (
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     rawDamage <= 0 ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement ||
     isBaseInvulnerableState(state, defender)
   ) {
     return 0;
@@ -523,7 +544,14 @@ export function applyOutpostDamageState(
   rawDamage: number,
   attackerId?: number,
 ): number {
-  if (state.rules.arenaId !== 'rmuc2027_7v7' || rawDamage <= 0) return 0;
+  if (
+    state.rules.arenaId !== 'rmuc2027_7v7' ||
+    rawDamage <= 0 ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement
+  ) {
+    return 0;
+  }
   const outpostTeam = getTeamState(state, defender);
   const territory = state.territories.find(
     (t) => t.team === defender && t.kind === RefereeTerritoryKind.Outpost,
@@ -603,12 +631,14 @@ export function buyAmmoState(
   }
 
   const team = getTeamState(state, robot.team);
-  if ((!practice && team.gold < cost) || team.ammoPurchased + quotaCost > state.rules.teamAmmoQuota) {
+  if (!practice && (team.gold < cost || team.ammoPurchased + quotaCost > state.rules.teamAmmoQuota)) {
     return false;
   }
 
-  if (!practice) team.gold -= cost;
-  team.ammoPurchased += quotaCost;
+  if (!practice) {
+    team.gold -= cost;
+    team.ammoPurchased += quotaCost;
+  }
   if (remote) {
     robot.pendingAmmo += amount;
     robot.pendingAmmoDelay = 6.0;
@@ -661,6 +691,9 @@ export function beginRespawnState(state: RefereeRuntimeState, robotId: number): 
     robot.ejected ||
     !robot.isOnline ||
     !state.rules.allowsRespawn ||
+    state.rules.isFreeRoam ||
+    state.stage === MATCH_STAGE.Paused ||
+    state.stage === MATCH_STAGE.Settlement ||
     robot.respawnRemaining > 0
   ) {
     return false;

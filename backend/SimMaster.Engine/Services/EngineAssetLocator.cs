@@ -96,6 +96,7 @@ public static class EngineAssetLocator
     {
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(explicitWebDistDir)) candidates.Add(explicitWebDistDir);
+        candidates.Add(Path.Combine(appRoot, "app", "web"));
         candidates.Add(Path.Combine(appRoot, "dist-web"));
         if (!string.IsNullOrWhiteSpace(repoRoot))
         {

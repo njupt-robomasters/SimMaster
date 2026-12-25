@@ -17,18 +17,50 @@ if (options.ShowVersion)
 }
 
 using var cts = new CancellationTokenSource();
+void RequestShutdown()
+{
+    try { cts.Cancel(); }
+    catch (ObjectDisposedException) { }
+}
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
-    cts.Cancel();
+    RequestShutdown();
 };
-AppDomain.CurrentDomain.ProcessExit += (_, _) => cts.Cancel();
+AppDomain.CurrentDomain.ProcessExit += (_, _) => RequestShutdown();
+
+if (options.ExitOnStdinEof && Console.IsInputRedirected)
+{
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            using var stdin = Console.OpenStandardInput();
+            var buf = new byte[64];
+            while (!cts.IsCancellationRequested)
+            {
+                int read = await stdin.ReadAsync(buf, cts.Token).ConfigureAwait(false);
+                if (read <= 0)
+                {
+                    RequestShutdown();
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            RequestShutdown();
+        }
+    });
+}
 
 await using var server = new EngineServer(options);
 try
 {
     await server.StartAsync(cts.Token);
     Console.WriteLine($"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} listening on {server.BaseHttpUrl} (WS: {server.WebSocketUrl}, PID: {Environment.ProcessId})");
+    Console.Out.Flush();
     await server.WaitForShutdownAsync(cts.Token);
     return 0;
 }

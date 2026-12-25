@@ -970,15 +970,27 @@ export class AssetManager {
 
   async getBlob(relPath: string): Promise<Blob | null> {
     const normalized = normalizeAssetPath(relPath);
-    const cached = await this.storage.getBlob(normalized);
-    if (cached) return cached;
-
     const entry = this.filesByPath.get(normalized);
+    const cachedRecord = await this.storage.getRecord(normalized);
+    if (cachedRecord && (!entry || cachedRecord.sha256 === entry.sha256)) {
+      return cachedRecord.blob;
+    }
+
     if (!entry) return null;
 
-    const response = await this.fetchImpl(this.getAssetUrl(normalized), { cache: 'no-store' });
+    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), {
+      cache: 'no-store',
+    });
     if (!response.ok) return null;
     const bytes = await response.arrayBuffer();
+    if (this.verifyDownloadedHash && entry.sha256) {
+      const actualSha = await computeSha256Hex(bytes);
+      if (actualSha && actualSha !== entry.sha256) {
+        throw new Error(
+          `SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actualSha}`,
+        );
+      }
+    }
     const blob = new Blob([bytes], { type: entry.contentType || 'application/octet-stream' });
     const now = Date.now();
     await this.storage.put(
@@ -1106,6 +1118,43 @@ export class AssetManager {
     return this.getObjectUrl(relPath);
   }
 
+  /**
+   * Decodes a cached asset with automatic single-entry self-healing:
+   * if `decode(blob)` fails on a locally cached copy, evicts ONLY that corrupted entry,
+   * re-downloads fresh bytes from origin (`?v=<sha8>`), and retries `decode` once.
+   */
+  async decodeWithSelfHeal<T>(
+    relPath: string,
+    decode: (blob: Blob) => Promise<T> | T,
+  ): Promise<T> {
+    const normalized = normalizeAssetPath(relPath);
+    const hadCached = await this.storage.hasBlob(normalized);
+    const initialBlob = await this.getBlob(normalized);
+    if (!initialBlob) {
+      throw new Error(`Asset "${normalized}" could not be loaded`);
+    }
+    try {
+      return await decode(initialBlob);
+    } catch (firstErr) {
+      if (!hadCached) {
+        throw firstErr;
+      }
+      this.logger?.warn?.(
+        'AssetManager',
+        `Decode failed for cached "${normalized}", evicting and refetching fresh copy: ${String(firstErr)}`,
+      );
+      const refreshedUrl = await this.refetchAsset(normalized);
+      if (!refreshedUrl) {
+        throw firstErr;
+      }
+      const repairedBlob = await this.storage.getBlob(normalized);
+      if (!repairedBlob) {
+        throw firstErr;
+      }
+      return await decode(repairedBlob);
+    }
+  }
+
   async getArrayBuffer(relPath: string): Promise<ArrayBuffer | null> {
     const blob = await this.getBlob(relPath);
     if (!blob) return null;
@@ -1127,8 +1176,14 @@ export class AssetManager {
   async getObjectUrl(relPath: string): Promise<string | null> {
     const normalized = normalizeAssetPath(relPath);
     const meta = await this.storage.getMeta(normalized);
+    const expectedSha = this.filesByPath.get(normalized)?.sha256;
     const existing = this.objectUrls.get(normalized);
-    if (existing && (!meta || existing.sha256 === meta.sha256)) {
+    if (
+      existing &&
+      meta &&
+      existing.sha256 === meta.sha256 &&
+      (!expectedSha || meta.sha256 === expectedSha)
+    ) {
       return existing.url;
     }
 

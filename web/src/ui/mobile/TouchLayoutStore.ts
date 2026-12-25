@@ -393,12 +393,15 @@ export class TouchLayoutStore {
     try {
       rawStr = this.storage.getItem(this.storageKey);
       if (!rawStr && this.storageKey === TOUCH_LAYOUT_STORAGE_KEY) {
-        for (const legacyKey of LEGACY_TOUCH_LAYOUT_STORAGE_KEYS) {
-          const candidate = this.storage.getItem(legacyKey);
-          if (candidate) {
-            rawStr = candidate;
-            migratedFromLegacyKey = legacyKey;
-            break;
+        // Prefer v2 payload over v1 when both legacy keys exist, and avoid clobbering v2 with v1
+        const legacyV2 = this.storage.getItem('simmaster.mobileTouchLayout.v2');
+        if (legacyV2) {
+          rawStr = legacyV2;
+        } else {
+          const legacyV1 = this.storage.getItem('simmaster.touchLayouts.v1');
+          if (legacyV1) {
+            rawStr = legacyV1;
+            migratedFromLegacyKey = 'simmaster.touchLayouts.v1';
           }
         }
       }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import type { ArenaId, MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
+import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import { TabMatchStatsModal } from './TabMatchStatsModal';
 import {
   TildeDiagnosticsModal,
@@ -7,8 +8,15 @@ import {
   type RobotDamageBreakdown,
 } from './TildeDiagnosticsModal';
 import { F12ShortcutsHelpModal } from './F12ShortcutsHelpModal';
+import { BigMapOverlay } from './BigMapOverlay';
 
-export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12';
+export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
+
+/** Holding M longer than this threshold turns KeyM into hold-to-peek; quick taps toggle open/closed. */
+const MAP_HOLD_THRESHOLD_MS = 320;
+
+const BLOCKING_MODAL_SELECTOR =
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window]';
 
 export interface OfficialAuxPanelsHostProps {
   snapshot: MatchSnapshot;
@@ -22,6 +30,16 @@ export interface OfficialAuxPanelsHostProps {
   damageBreakdown?: Partial<RobotDamageBreakdown>;
   /** Optional referee module online/offline overrides forwarded to TildeDiagnosticsModal. */
   moduleStatusOverrides?: Partial<Record<DiagnosticModuleKey, boolean>>;
+  /** Minimap & tactical Big Map props forwarded from ArenaHudRoot. */
+  viewerTeam?: TeamSide;
+  minimapVisibility?: number;
+  minimapRobots?: readonly MinimapRobotPose[];
+  spottedRobotIds?: ReadonlySet<number>;
+  observerPose?: { x: number; y: number; yawRad: number };
+  minimapPings?: readonly MinimapPing[];
+  controlZones?: readonly ControlZoneDisplayItem[];
+  onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
+  onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -34,11 +52,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function hasBlockingModalOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.querySelector(BLOCKING_MODAL_SELECTOR));
+}
+
 /**
- * Self-contained hold-to-view host for Official RoboMaster Student Client auxiliary panels:
+ * Self-contained host for Official RoboMaster Student Client auxiliary panels:
  * - Hold `Tab` (logged-in players only; never interferes with spectator `Tab` target cycling)
  * - Hold `` ` `` / `~` (`Backquote`) -> Damage breakdown & Referee Module online/offline grid
  * - Hold `F12` (bare `F12` only; never blocks `Ctrl+Shift+I` DevTools) -> Shortcuts Quick-Reference
+ * - Tap or Hold `M` (`KeyM`) -> Interactive 2027 Tactical Big Map (dismissible via `M`, `Escape`, or blocking modal)
  *
  * Automatically releases on matching `keyup`, `window` blur, tab visibility loss, or `disabled` flip.
  */
@@ -51,20 +75,50 @@ export function OfficialAuxPanelsHost({
   forcedPanel,
   damageBreakdown,
   moduleStatusOverrides,
+  viewerTeam = 'spectator',
+  minimapVisibility = 0,
+  minimapRobots = [],
+  spottedRobotIds,
+  observerPose,
+  minimapPings = [],
+  controlZones,
+  onMinimapPing,
+  onTacticalMove,
 }: OfficialAuxPanelsHostProps) {
   const [activePanel, setActivePanel] = useState<OfficialAuxPanelKind | null>(null);
   const resolvedIsSpectator = isSpectator ?? !localRobot;
+  const mapOpenedAtRef = useRef<number>(0);
 
-  // Clear live held panel when disabled or when switching into spectator mode while holding Tab.
+  // Clear live panel when disabled or when switching into spectator mode while holding Tab.
   useEffect(() => {
     if (disabled) {
       setActivePanel(null);
+      mapOpenedAtRef.current = 0;
       return;
     }
     if (resolvedIsSpectator) {
       setActivePanel((cur) => (cur === 'tab' ? null : cur));
     }
   }, [disabled, resolvedIsSpectator]);
+
+  // Auto-dismiss Big Map immediately if a higher-priority blocking modal mounts while open.
+  useEffect(() => {
+    if (activePanel !== 'map' || typeof document === 'undefined') return;
+    if (hasBlockingModalOpen()) {
+      setActivePanel(null);
+      mapOpenedAtRef.current = 0;
+      return;
+    }
+    if (typeof MutationObserver === 'undefined' || !document.body) return;
+    const observer = new MutationObserver(() => {
+      if (hasBlockingModalOpen()) {
+        setActivePanel((prev) => (prev === 'map' ? null : prev));
+        mapOpenedAtRef.current = 0;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [activePanel]);
 
   // Ref-backed listener keeps window handlers stable across 25Hz snapshot ticks.
   const stateRef = useRef({
@@ -81,30 +135,64 @@ export function OfficialAuxPanelsHost({
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    // Capture-phase Escape dismisses Big Map before Arena ESC menus intercept it.
+    const onEscapeCapture = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' && e.key !== 'Escape') return;
+      if (stateRef.current.activePanel !== 'map') return;
+      if (hasBlockingModalOpen()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      mapOpenedAtRef.current = 0;
+      setActivePanel(null);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      const { disabled: isDisabled, isSpectator: spectator } = stateRef.current;
+      const { disabled: isDisabled, isSpectator: spectator, activePanel: cur } = stateRef.current;
       if (isDisabled) return;
       if (isEditableTarget(e.target)) return;
+
+      // KeyM: non-repeat toggle + hold-to-peek Tactical Big Map (blocked while modals are open).
+      if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        if (hasBlockingModalOpen()) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (cur === 'map') {
+          mapOpenedAtRef.current = 0;
+          setActivePanel(null);
+        } else {
+          mapOpenedAtRef.current = Date.now();
+          setActivePanel('map');
+        }
+        return;
+      }
+
+      // Opening P-key settings while Big Map is visible passively yields without preventing KeyP.
+      if (cur === 'map' && e.code === 'KeyP' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        mapOpenedAtRef.current = 0;
+        setActivePanel(null);
+        return;
+      }
 
       // Tab: strictly logged-in players only; NEVER preventDefault or intercept for spectators.
       if (e.code === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (spectator) return;
         e.preventDefault();
-        setActivePanel((cur) => (cur === 'tab' ? cur : 'tab'));
+        setActivePanel((prev) => (prev === 'tab' ? prev : 'tab'));
         return;
       }
 
       // Backquote (~): available when not disabled & not typing in an editable control.
       if (e.code === 'Backquote' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
-        setActivePanel((cur) => (cur === 'tilde' ? cur : 'tilde'));
+        setActivePanel((prev) => (prev === 'tilde' ? prev : 'tilde'));
         return;
       }
 
       // Bare F12 only: preserves Ctrl+Shift+I / Ctrl+Shift+J / modified DevTools shortcuts.
       if (e.code === 'F12' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault();
-        setActivePanel((cur) => (cur === 'f12' ? cur : 'f12'));
+        setActivePanel((prev) => (prev === 'f12' ? prev : 'f12'));
       }
     };
 
@@ -119,19 +207,31 @@ export function OfficialAuxPanelsHost({
         setActivePanel((prev) => (prev === 'tilde' ? null : prev));
       } else if (e.code === 'F12') {
         setActivePanel((prev) => (prev === 'f12' ? null : prev));
+      } else if (e.code === 'KeyM') {
+        if (
+          cur === 'map' &&
+          mapOpenedAtRef.current > 0 &&
+          Date.now() - mapOpenedAtRef.current >= MAP_HOLD_THRESHOLD_MS
+        ) {
+          mapOpenedAtRef.current = 0;
+          setActivePanel(null);
+        }
       }
     };
 
     const onBlur = () => {
+      mapOpenedAtRef.current = 0;
       setActivePanel(null);
     };
 
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.hidden) {
+        mapOpenedAtRef.current = 0;
         setActivePanel(null);
       }
     };
 
+    window.addEventListener('keydown', onEscapeCapture, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -140,6 +240,7 @@ export function OfficialAuxPanelsHost({
     }
 
     return () => {
+      window.removeEventListener('keydown', onEscapeCapture, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
@@ -175,6 +276,28 @@ export function OfficialAuxPanelsHost({
 
   if (effectivePanel === 'f12') {
     return <F12ShortcutsHelpModal hudScale={hudScale} />;
+  }
+
+  if (effectivePanel === 'map') {
+    return (
+      <BigMapOverlay
+        snapshot={snapshot}
+        viewerTeam={viewerTeam}
+        minimapVisibility={minimapVisibility}
+        robots={minimapRobots}
+        spottedRobotIds={spottedRobotIds}
+        observerPose={observerPose}
+        pings={minimapPings}
+        controlZones={controlZones}
+        onMinimapPing={onMinimapPing}
+        onTacticalMove={onTacticalMove}
+        onClose={() => {
+          mapOpenedAtRef.current = 0;
+          setActivePanel(null);
+        }}
+        hudScale={hudScale}
+      />
+    );
   }
 
   return null;

@@ -673,5 +673,33 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     });
     expect(losSol).not.toBeNull();
     expect(losSol!.targetId).toBe(104);
+
+    // Rebuilt Outpost owned by Blue on Red half MUST be targetable by Red Auto-Aim and ignored by Blue Auto-Aim
+    const rebuiltRedOutpost = buildOutpostTarget('red', 0, 0, true, 'blue');
+    const shooterNearOutpost = vec3(5.5, 3.86, 1.45);
+    const toOutpost = normalizeVec3(subVec3(rebuiltRedOutpost.position, shooterNearOutpost));
+    const redOnRebuilt = computeAutoAimSolution({
+      shooterId: 3,
+      muzzlePosition: shooterNearOutpost,
+      cameraPosition: shooterNearOutpost,
+      cameraForward: toOutpost,
+      projectileSpeedMps: 24.0,
+      halfFovRad: 35 * DEG_TO_RAD,
+      targets: [rebuiltRedOutpost],
+      mode: 'enemy',
+    });
+    const blueOnOwnRebuilt = computeAutoAimSolution({
+      shooterId: 103,
+      muzzlePosition: shooterNearOutpost,
+      cameraPosition: shooterNearOutpost,
+      cameraForward: toOutpost,
+      projectileSpeedMps: 24.0,
+      halfFovRad: 35 * DEG_TO_RAD,
+      targets: [rebuiltRedOutpost],
+      mode: 'enemy',
+    });
+    expect(redOnRebuilt).not.toBeNull();
+    expect(redOnRebuilt!.targetId).toBe(11);
+    expect(blueOnOwnRebuilt).toBeNull();
   });
 });

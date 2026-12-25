@@ -269,7 +269,9 @@ internal sealed class McuHilSessionCoordinator(
                             await Task.Delay(25, ct).ConfigureAwait(false);
                         if (sim.DebugPort > 0) gdbPort = sim.DebugPort;
                         _openOcdProcess = McuHilBridgeSupport.TryStartOpenOcd(paths, gdbPort, req.TclPort ?? 6666, logWarn);
-                        gdbConnected = true;
+                        gdbConnected = _openOcdProcess is { HasExited: false };
+                        if (!gdbConnected)
+                            fault = "SimMaster.OpenOcd helper binary was not found or failed to start.";
                     }
                     catch (Exception ex) { fault = ex.Message; logWarn("OPENOCD", $"OpenOCD debug toggle failed for {targetBoard}: {ex.Message}"); }
                 }
@@ -422,6 +424,7 @@ internal sealed class McuHilSessionCoordinator(
 
     private async Task StopUnlockedAsync()
     {
+        McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
         CancellationTokenSource? pubCts; Task? pubTask; McuSimulation? sim; MujocoArenaPhysicsWorld? world;
         lock (_stateGate)
         {

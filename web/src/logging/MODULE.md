@@ -3,8 +3,8 @@
 纯网页端离线持久化滚动日志与诊断压缩包导出模块，支持四级过滤、容量/天数自动裁剪与本地引擎日志合并导出。
 
 ## 关键入口文件
-- `OfflineLogger.ts`：核心单例 `offlineLogger`，提供 `error` / `warn` / `info` / `debug` 分级写入（默认 `Info`，`simmaster.log.level.v1`）、批量异步落盘、崩溃前同步刷写、环境诊断横幅生成以及 `fflate` `.zip` 诊断包导出（支持合并 `SimMaster.Engine` / Renode / `SimRender` 日志）。
-- `logDb.ts`：`LogStore` IndexedDB 存储层（`simmaster-logs-v1`），按默认 50 MB 上限与 7 天保留期自动滚动裁剪，无 IndexedDB 时自动退化内存环。
+- `OfflineLogger.ts`：核心单例 `offlineLogger`，提供 `error` / `warn` / `info` / `debug` 分级写入（默认 `Info`，`simmaster.log.level`）、批量异步落盘、崩溃前同步刷写、环境诊断横幅生成以及 `fflate` `.zip` 诊断包导出（支持合并 `SimMaster.Engine` / Renode / `SimRender` 日志）。
+- `logDb.ts`：`LogStore` IndexedDB 存储层（`simmaster-logs`），按默认 50 MB 上限与 7 天保留期自动滚动裁剪，版本不匹配静默重建，无 IndexedDB 时自动退化内存环。
 - `index.ts`：统一导出日志接口与存储实现。
 
 ## 契约与不变量

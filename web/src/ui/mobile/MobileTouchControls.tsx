@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { LegStance, TouchControlId } from '@/contracts';
 import type { InputAdapter, RobotInputCapabilities } from '@/input/InputAdapter';
 import { useAppStore } from '@/store';
@@ -13,7 +13,10 @@ import {
   type MobileTouchWidgetLayout,
   type ResolvedWidgetRect,
 } from './MobileTouchLayoutConfig';
-import { useTouchLayout, type TouchLayoutStore } from './TouchLayoutStore';
+import type { TouchLayoutStore } from './TouchLayoutStore';
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_SNAPSHOT = () => null;
 
 export interface MobileTouchControlsProps {
   inputAdapter: InputAdapter;
@@ -200,18 +203,26 @@ export function MobileTouchControls({
   className = '',
 }: MobileTouchControlsProps) {
   const { activePreset, aimSensitivity, stickDeadzone } = useMobileTouchLayout(layoutStore);
-  const legacyLayout = useTouchLayout(legacyStore);
+  const legacyState = useSyncExternalStore(
+    legacyStore ? legacyStore.subscribe : NOOP_SUBSCRIBE,
+    legacyStore ? () => legacyStore.getState() : NOOP_SNAPSHOT,
+    legacyStore ? () => legacyStore.getState() : NOOP_SNAPSHOT,
+  );
   const viewport = useViewportDimensions(viewportSize);
   const caps = useResolvedCapabilities(robotCapabilities);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
 
   // Merge legacy store coordinates only when caller explicitly supplied a legacy `store` prop
   const widgets = useMemo(() => {
-    if (!legacyStore) return activePreset.widgets;
+    if (!legacyStore || !legacyState) return activePreset.widgets;
+    const legacyActive =
+      legacyState.presets.find((p) => p.id === legacyState.activePresetId) ??
+      legacyState.presets[0];
+    if (!legacyActive) return activePreset.widgets;
     const merged = { ...activePreset.widgets };
     for (const id of ALL_MOBILE_CONTROL_IDS) {
       if (id !== 'btn-remote' && id !== 'btn-stance') {
-        const legacyWidget = legacyLayout.activePreset.widgets[id as TouchControlId];
+        const legacyWidget = legacyActive.widgets[id as TouchControlId];
         if (legacyWidget) {
           merged[id] = {
             ...merged[id],
@@ -225,7 +236,7 @@ export function MobileTouchControls({
       }
     }
     return merged;
-  }, [activePreset.widgets, legacyLayout.activePreset.widgets, legacyStore]);
+  }, [activePreset.widgets, legacyState, legacyStore]);
 
   // Multi-touch pointer isolation refs (each control owns its exact pointerId)
   const movePointerIdRef = useRef<number | null>(null);
@@ -429,6 +440,10 @@ export function MobileTouchControls({
       setRuneProgress(p);
       if (p >= 1 && !triggered) {
         triggered = true;
+        if (runeTimerRef.current !== null) {
+          window.clearInterval(runeTimerRef.current);
+          runeTimerRef.current = null;
+        }
         inputAdapter.triggerTouchAction('trigger-power-rune');
         triggerTapFlash('btn-rune');
       }
@@ -523,6 +538,11 @@ export function MobileTouchControls({
           delete buttonPointersRef.current[opts.id];
           opts.onRelease();
         }}
+        onLostPointerCapture={(e) => {
+          if (buttonPointersRef.current[opts.id] !== e.pointerId) return;
+          delete buttonPointersRef.current[opts.id];
+          opts.onRelease();
+        }}
       >
         {opts.icon}
         <span style={{ fontSize: `${fontSize}px`, lineHeight: 1.05 }}>{opts.label}</span>
@@ -587,6 +607,7 @@ export function MobileTouchControls({
           e.preventDefault();
           opts.onTap();
         }}
+        onPointerMove={(e) => e.stopPropagation()}
         onPointerUp={(e) => e.stopPropagation()}
         onPointerCancel={(e) => e.stopPropagation()}
       >
@@ -627,6 +648,7 @@ export function MobileTouchControls({
       data-testid="mobile-touch-controls"
       data-viewport-width={viewport.width}
       data-viewport-height={viewport.height}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div className="relative w-full h-full">
         {/* Compact Layout Editor Trigger (positioned below top-right chrome pills) */}
@@ -662,6 +684,7 @@ export function MobileTouchControls({
             onPointerMove={handleStickMove}
             onPointerUp={handleStickUp}
             onPointerCancel={handleStickUp}
+            onLostPointerCapture={handleStickUp}
           >
             <div
               style={{
@@ -791,6 +814,7 @@ export function MobileTouchControls({
             onPointerMove={handleAimMove}
             onPointerUp={handleAimUp}
             onPointerCancel={handleAimUp}
+            onLostPointerCapture={handleAimUp}
           >
             {/* Corner Tactical Brackets */}
             <span className="absolute top-1.5 left-1.5 w-2.5 h-2.5 border-t border-l border-cyan-300/60 pointer-events-none" />
@@ -1013,8 +1037,12 @@ export function MobileTouchControls({
                 : 'bg-[#0B1422]/78 border-[#384F70]/80 text-[#E5F2FC] shadow-[0_4px_12px_rgba(5,9,16,0.58)]',
             ].join(' ')}
             onPointerDown={startRuneHold}
+            onPointerMove={(e) => {
+              if (runePointerIdRef.current === e.pointerId) e.stopPropagation();
+            }}
             onPointerUp={endRuneHold}
             onPointerCancel={endRuneHold}
+            onLostPointerCapture={endRuneHold}
           >
             {runeProgress > 0 && (
               <svg

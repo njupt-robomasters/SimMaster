@@ -98,20 +98,40 @@ public sealed class LanWebServerHostTests : IDisposable
         Assert.Contains("no-store", manifestCacheControl, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("must-revalidate", manifestCacheControl, StringComparison.OrdinalIgnoreCase);
 
-        // Verify /ws gateway accepts connection and tracks connectedClients
+        // Verify /ws gateway accepts connection and Toggle OFF cleanly terminates active WS without hanging
+        var wsDisconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using (var wsClient = new ClientWebSocket())
         {
             await wsClient.ConnectAsync(new Uri($"ws://127.0.0.1:{onStatus.Port}/ws"), CancellationToken.None);
             await wsReady.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.Equal(1, host.GetStatus().ConnectedClients);
-            await wsClient.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
-        }
 
-        // Toggle OFF cleanly stops server
-        var offStatus = await host.ToggleAsync(enabled: false);
-        Assert.False(offStatus.Enabled);
-        Assert.Equal(0, offStatus.Port);
-        Assert.Empty(offStatus.Urls);
+            // Toggle OFF cleanly stops server even while a LAN WS client is still connected
+            var offStatus = await host.ToggleAsync(enabled: false);
+            Assert.False(offStatus.Enabled);
+            Assert.Equal(0, offStatus.Port);
+            Assert.Empty(offStatus.Urls);
+            wsDisconnected.TrySetResult();
+        }
+        await wsDisconnected.Task;
+    }
+
+    [Fact]
+    public void VirtualInterfacesAndFakeLanIps_AreFilteredOutFromLanUrls()
+    {
+        Assert.True(LanWebServerHost.IsVirtualInterface("vEthernet (WSL (Hyper-V firewall))", "Hyper-V Virtual Ethernet Adapter"));
+        Assert.True(LanWebServerHost.IsVirtualInterface("VMware Network Adapter VMnet8", "VMware Virtual Ethernet"));
+        Assert.True(LanWebServerHost.IsVirtualInterface("Mihomo", "Clash Tunnel"));
+        Assert.True(LanWebServerHost.IsVirtualInterface("Tailscale", "Tailscale Tunnel"));
+        Assert.True(LanWebServerHost.IsVirtualInterface("docker0", "Docker Bridge"));
+        Assert.False(LanWebServerHost.IsVirtualInterface("WLAN", "Intel(R) Wi-Fi 6E AX211 160MHz"));
+        Assert.False(LanWebServerHost.IsVirtualInterface("Ethernet", "Realtek PCIe GbE Family Controller"));
+
+        Assert.True(LanWebServerHost.IsNonLanIpv4(IPAddress.Loopback));
+        Assert.True(LanWebServerHost.IsNonLanIpv4(IPAddress.Parse("169.254.12.34")));
+        Assert.True(LanWebServerHost.IsNonLanIpv4(IPAddress.Parse("198.18.0.1")));
+        Assert.False(LanWebServerHost.IsNonLanIpv4(IPAddress.Parse("192.168.1.50")));
+        Assert.False(LanWebServerHost.IsNonLanIpv4(IPAddress.Parse("10.0.0.12")));
     }
 
     public void Dispose()

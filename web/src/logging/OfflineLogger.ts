@@ -54,13 +54,18 @@ export interface DiagnosticExportResult {
 
 type LogListener = (record: LogRecord) => void;
 
+export const LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level';
+export const LEGACY_LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level.v1';
+
 const DEFAULT_APP_VERSION = '0.13.0';
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
 const DEFAULT_RETENTION_DAYS = 7;
 const DEFAULT_FLUSH_INTERVAL_MS = 250;
 const DEFAULT_MAX_BATCH_SIZE = 50;
-const DEFAULT_LEVEL_STORAGE_KEY = 'simmaster.log.level.v1';
+const DEFAULT_LEVEL_STORAGE_KEY = LOG_LEVEL_STORAGE_KEY;
 const PRUNE_BYTES_THRESHOLD = 256 * 1024;
+const MAX_SINGLE_CONTEXT_CHARS = 65_536;
+const MAX_SINGLE_MESSAGE_CHARS = 32_768;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -71,7 +76,8 @@ function pad3(n: number): string {
 }
 
 export function formatLogTimestamp(timestampMs: number): string {
-  const d = new Date(timestampMs);
+  const safeMs = Number.isFinite(timestampMs) ? timestampMs : 0;
+  const d = new Date(safeMs);
   return (
     `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
     `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad3(d.getMilliseconds())}`
@@ -79,7 +85,8 @@ export function formatLogTimestamp(timestampMs: number): string {
 }
 
 export function formatFileTimestamp(timestampMs: number): string {
-  const d = new Date(timestampMs);
+  const safeMs = Number.isFinite(timestampMs) ? timestampMs : Date.now();
+  const d = new Date(safeMs);
   return (
     `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-` +
     `${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`
@@ -87,11 +94,13 @@ export function formatFileTimestamp(timestampMs: number): string {
 }
 
 export function formatLogLine(record: LogRecord): string {
-  const ts = formatLogTimestamp(record.timestampMs);
-  const levelTag = record.level.toUpperCase();
-  const fatalTag = record.fatal ? '[FATAL]' : '';
-  const ctxSuffix = record.contextJson ? ` | ctx=${record.contextJson}` : '';
-  return `[${ts}][${levelTag}]${fatalTag}[SimMaster.Web] [${record.category}] ${record.message}${ctxSuffix}`;
+  const ts = formatLogTimestamp(record?.timestampMs ?? 0);
+  const levelTag = typeof record?.level === 'string' ? record.level.toUpperCase() : 'INFO';
+  const fatalTag = record?.fatal ? '[FATAL]' : '';
+  const category = typeof record?.category === 'string' ? record.category : 'Unknown';
+  const message = typeof record?.message === 'string' ? record.message : '';
+  const ctxSuffix = record?.contextJson ? ` | ctx=${record.contextJson}` : '';
+  return `[${ts}][${levelTag}]${fatalTag}[SimMaster.Web] [${category}] ${message}${ctxSuffix}`;
 }
 
 export function formatEnvironmentBanner(env: DiagnosticEnvironmentInfo): string {
@@ -118,20 +127,48 @@ function createSessionId(): string {
   return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function safeJsonStringify(value: unknown, space?: number): string {
+  const seen = new WeakSet<object>();
+  return JSON.stringify(
+    value,
+    (_key, val: unknown) => {
+      if (typeof val === 'bigint') return val.toString();
+      if (val instanceof Error) {
+        return { name: val.name, message: val.message, stack: val.stack };
+      }
+      if (val && typeof val === 'object') {
+        if (seen.has(val)) return '[Circular]';
+        seen.add(val);
+      }
+      return val;
+    },
+    space,
+  );
+}
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}…[truncated ${text.length - maxChars} chars]`;
+}
+
 function serializeContext(context: unknown): string | undefined {
   if (context === undefined) return undefined;
-  if (typeof context === 'string') return context;
+  if (typeof context === 'string') return truncateText(context, MAX_SINGLE_CONTEXT_CHARS);
   if (context instanceof Error) {
-    return JSON.stringify({
-      name: context.name,
-      message: context.message,
-      stack: context.stack,
-    });
+    return truncateText(
+      safeJsonStringify({
+        name: context.name,
+        message: context.message,
+        stack: context.stack,
+      }),
+      MAX_SINGLE_CONTEXT_CHARS,
+    );
   }
   try {
-    return JSON.stringify(context);
+    const json = safeJsonStringify(context);
+    return json !== undefined ? truncateText(json, MAX_SINGLE_CONTEXT_CHARS) : undefined;
   } catch {
-    return String(context);
+    return truncateText(String(context), MAX_SINGLE_CONTEXT_CHARS);
   }
 }
 
@@ -143,7 +180,20 @@ function readPersistedLevel(key: string): LogLevel | null {
   try {
     if (typeof globalThis.localStorage === 'undefined') return null;
     const raw = globalThis.localStorage.getItem(key);
-    return isValidLogLevel(raw) ? raw : null;
+    if (isValidLogLevel(raw)) return raw;
+    if (key === LOG_LEVEL_STORAGE_KEY) {
+      const legacy = globalThis.localStorage.getItem(LEGACY_LOG_LEVEL_STORAGE_KEY);
+      if (isValidLogLevel(legacy)) {
+        try {
+          globalThis.localStorage.setItem(LOG_LEVEL_STORAGE_KEY, legacy);
+          globalThis.localStorage.removeItem(LEGACY_LOG_LEVEL_STORAGE_KEY);
+        } catch {
+          // Ignore storage write failure during silent migration.
+        }
+        return legacy;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -329,13 +379,18 @@ export class OfflineLogger {
 
     this.ensureSessionBanner();
 
+    const rawContext =
+      options.contextJson !== undefined
+        ? truncateText(options.contextJson, MAX_SINGLE_CONTEXT_CHARS)
+        : serializeContext(options.context);
+
     const record: LogRecord = {
       timestampMs: options.timestampMs ?? this.now(),
       level: effectiveLevel,
       ...(isFatal ? { fatal: true } : {}),
       category,
-      message,
-      contextJson: options.contextJson ?? serializeContext(options.context),
+      message: truncateText(String(message ?? ''), MAX_SINGLE_MESSAGE_CHARS),
+      contextJson: rawContext,
       sessionId: this.sessionId,
     };
 
@@ -405,7 +460,11 @@ export class OfflineLogger {
     }
 
     const batch = this.pending.splice(0, this.pending.length);
-    const shouldPrune = this.bytesSincePrune >= PRUNE_BYTES_THRESHOLD;
+    const pruneThreshold =
+      this.maxBytes > 0
+        ? Math.min(PRUNE_BYTES_THRESHOLD, Math.max(4096, Math.floor(this.maxBytes * 0.25)))
+        : PRUNE_BYTES_THRESHOLD;
+    const shouldPrune = this.bytesSincePrune >= pruneThreshold;
     if (shouldPrune) {
       this.bytesSincePrune = 0;
     }
@@ -559,20 +618,19 @@ export class OfflineLogger {
     const lines = records.map(formatLogLine);
     const frontendLogText = [banner, ...lines].join('\n') + '\n';
 
-    const environmentJson = JSON.stringify(
+    const environmentJson = safeJsonStringify(
       {
         ...envSnapshot,
-        exportedAtIso: new Date(nowMs).toISOString(),
+        exportedAtIso: new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString(),
         logLevel: this.minLevel,
         storageStats: stats,
         localEngineAttached: Boolean(localEngineLogs),
         localEngineGeneratedAtIso: localEngineLogs?.generatedAtIso ?? null,
       },
-      null,
       2,
     );
 
-    const assetCacheJson = JSON.stringify(assetCache, null, 2);
+    const assetCacheJson = safeJsonStringify(assetCache, 2);
 
     const files: Record<string, Uint8Array> = {
       'frontend.log': strToU8(frontendLogText),
@@ -581,9 +639,17 @@ export class OfflineLogger {
     };
 
     if (localEngineLogs) {
-      files['engine.log'] = strToU8(localEngineLogs.engineLogText ?? '');
-      files['renode.log'] = strToU8(localEngineLogs.renodeLogText ?? '');
-      files['simrender.log'] = strToU8(localEngineLogs.simRenderLogText ?? '');
+      files['engine.log'] = strToU8(
+        typeof localEngineLogs.engineLogText === 'string' ? localEngineLogs.engineLogText : '',
+      );
+      files['renode.log'] = strToU8(
+        typeof localEngineLogs.renodeLogText === 'string' ? localEngineLogs.renodeLogText : '',
+      );
+      files['simrender.log'] = strToU8(
+        typeof localEngineLogs.simRenderLogText === 'string'
+          ? localEngineLogs.simRenderLogText
+          : '',
+      );
     }
 
     const zipBytes = zipSync(files, { level: 6 });

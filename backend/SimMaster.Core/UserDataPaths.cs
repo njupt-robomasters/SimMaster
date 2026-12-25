@@ -74,7 +74,8 @@ public sealed record UserDataPaths(
         try
         {
             var di = new DirectoryInfo(baseDir);
-            if (string.Equals(di.Name, "app", StringComparison.OrdinalIgnoreCase)
+            if ((string.Equals(di.Name, "app", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(di.Name, "engine", StringComparison.OrdinalIgnoreCase))
                 && di.Parent is not null)
             {
                 if (string.Equals(di.Parent.Name, "runtime", StringComparison.OrdinalIgnoreCase)
@@ -82,6 +83,8 @@ public sealed record UserDataPaths(
                 {
                     var grandParent = di.Parent.Parent.FullName;
                     if (Directory.Exists(Path.Combine(grandParent, "runtime", "render"))
+                        || Directory.Exists(Path.Combine(grandParent, "runtime", "renode"))
+                        || Directory.Exists(Path.Combine(grandParent, "app", "web"))
                         || Directory.Exists(Path.Combine(grandParent, "assets"))
                         || File.Exists(Path.Combine(grandParent, PlatformServices.Executable("SimMaster"))))
                     {

@@ -21,6 +21,8 @@ const {
 const {
   parseCliArgs,
   parseDeepLinkUrl,
+  buildRelaunchArgs,
+  parseEngineListeningPort,
   buildGpuChromiumSwitches,
   buildGpuEnv,
   normalizeGpuAdapters,
@@ -205,11 +207,14 @@ test('normalizePosixShmName sanitizes valid names and blocks traversal', () => {
 test('parseDeepLinkUrl handles simmaster://launch, join, and rejects invalid schemes', () => {
   const launch = parseDeepLinkUrl('simmaster://launch');
   assert.ok(launch);
+  assert.equal(launch.url, 'simmaster://launch');
+  assert.equal(launch.raw, 'simmaster://launch');
   assert.equal(launch.action, 'launch');
   assert.equal(launch.code, null);
 
   const join = parseDeepLinkUrl('simmaster://join?code=ab12cd&arena=rmuc2027_7v7&bg=1');
   assert.ok(join);
+  assert.equal(join.url, 'simmaster://join?code=ab12cd&arena=rmuc2027_7v7&bg=1');
   assert.equal(join.action, 'join');
   assert.equal(join.code, 'AB12CD');
   assert.equal(join.arena, 'rmuc2027_7v7');
@@ -218,6 +223,28 @@ test('parseDeepLinkUrl handles simmaster://launch, join, and rejects invalid sch
   assert.equal(parseDeepLinkUrl('https://example.com/join?code=123456'), null);
   assert.equal(parseDeepLinkUrl('javascript:alert(1)'), null);
   assert.equal(parseDeepLinkUrl('not a url'), null);
+});
+
+test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and strip one-shot flags', () => {
+  assert.equal(
+    parseEngineListeningPort(
+      'SimMaster.Engine v0.13.0 listening on http://127.0.0.1:18742 (WS: ws://127.0.0.1:18742/ws, PID: 42)',
+    ),
+    18742,
+  );
+  assert.equal(parseEngineListeningPort('[INFO] unrelated engine log'), null);
+  assert.equal(parseEngineListeningPort('listening on http://127.0.0.1:99999'), null);
+
+  assert.deepEqual(
+    buildRelaunchArgs([
+      '--config-dir',
+      'C:\\tmp\\cfg',
+      '--background-engine',
+      'simmaster://join?code=XYZ123',
+      '--engine-port=18741',
+    ]),
+    ['--config-dir', 'C:\\tmp\\cfg', '--engine-port=18741'],
+  );
 });
 
 test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {

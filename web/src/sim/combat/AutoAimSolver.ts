@@ -330,7 +330,7 @@ function solvePlateIntercept(
   };
 }
 
-function hasClearParabolicPath(
+export function hasClearParabolicPath(
   muzzlePosition: Vec3Tuple,
   initialVelocity: Vec3Tuple,
   flightTimeSec: number,

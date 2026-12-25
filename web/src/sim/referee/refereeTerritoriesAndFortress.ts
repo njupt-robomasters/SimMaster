@@ -234,7 +234,9 @@ export function updateFortressesState(
 ): void {
   for (let idx = state.fortressQueue.length - 1; idx >= 0; idx--) {
     const r = state.fortressQueue[idx];
-    if (!onFortress(r, r.team)) state.fortressQueue.splice(idx, 1);
+    if (state.robots.get(r.id) !== r || !onFortress(r, r.team)) {
+      state.fortressQueue.splice(idx, 1);
+    }
   }
   for (const r of state.robots.values()) {
     if (onFortress(r, r.team) && !state.fortressQueue.includes(r)) {

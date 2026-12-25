@@ -97,6 +97,7 @@ export function buildOutpostTarget(
   angleRad: number,
   angularSpeedRadS: number,
   isAlive: boolean,
+  ownerTeam: 'red' | 'blue' = team,
 ): CombatTarget {
   const isRed = team === 'red';
   const plates: ArmorPlateDef[] = [
@@ -127,7 +128,7 @@ export function buildOutpostTarget(
   return {
     targetId: isRed ? 11 : 111,
     kind: 'outpost-armor',
-    team,
+    team: ownerTeam,
     position: isRed ? vec3(3.10003, 3.86414, 0.35027) : vec3(-3.10002, -3.86445, 0.35027),
     orientation: quatFromAxisAngle(vec3(0, 0, 1), baseYaw + angleRad),
     linearVelocity: vec3(0, 0, 0),

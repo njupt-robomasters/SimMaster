@@ -171,6 +171,7 @@ public static class AssetSlotLocator
             yield return overrideAssetsDir;
 
         yield return Path.Combine(appRoot, "assets");
+        yield return Path.Combine(appRoot, "app", "web", "assets");
         if (!string.Equals(appRoot, baseDir, StringComparison.OrdinalIgnoreCase))
             yield return Path.Combine(baseDir, "assets");
         if (!string.IsNullOrEmpty(repoRoot))

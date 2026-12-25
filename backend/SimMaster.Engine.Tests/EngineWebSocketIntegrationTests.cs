@@ -212,6 +212,41 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
+    [Fact]
+    public void PackagedElectronLayout_WithSpacesAndUnicode_ResolvesRootRenodeWebAssetsAndCliFlag()
+    {
+        var resourcesRoot = Path.Combine(_tempRoot, "测试 路径", "SimMaster Desktop", "resources");
+        var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
+        var renodeDir = Path.Combine(resourcesRoot, "runtime", "renode");
+        var webDir = Path.Combine(resourcesRoot, "app", "web");
+        var assetsDir = Path.Combine(webDir, "assets");
+        var sensorsDir = Path.Combine(resourcesRoot, "runtime", "sensors");
+
+        Directory.CreateDirectory(engineDir);
+        Directory.CreateDirectory(renodeDir);
+        Directory.CreateDirectory(assetsDir);
+        Directory.CreateDirectory(sensorsDir);
+
+        File.WriteAllText(Path.Combine(renodeDir, SimMaster.Core.Platform.PlatformServices.Executable("renode")), "");
+        File.WriteAllText(Path.Combine(renodeDir, "f407.repl"), "");
+        File.WriteAllText(Path.Combine(webDir, "index.html"), "<html></html>");
+        File.WriteAllText(Path.Combine(assetsDir, "manifest.json"), "{}");
+        File.WriteAllText(Path.Combine(sensorsDir, "usbip_attach.py"), "#!/usr/bin/env python3");
+
+        var resolvedPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
+        Assert.Equal(Path.GetFullPath(resourcesRoot), resolvedPaths.AppRootDir);
+        Assert.Equal(Path.GetFullPath(renodeDir), EngineAssetLocator.DiscoverRenodeDir(null, resolvedPaths.AppRootDir, null));
+        Assert.Equal(Path.GetFullPath(webDir), EngineAssetLocator.DiscoverWebDistDir(null, resolvedPaths.AppRootDir, null));
+
+        var discoveredAssets = SimMaster.Core.AssetSlotLocator.Discover(engineDir);
+        Assert.Equal(Path.GetFullPath(assetsDir), discoveredAssets.AssetsRootDir);
+        Assert.Equal(Path.Combine(sensorsDir, "usbip_attach.py"), SimMaster.Core.Platform.SensorRoute.ResolveAttachScriptPath(resolvedPaths.AppRootDir));
+
+        var cli = EngineCliOptions.Parse(["--exit-on-stdin-eof"]);
+        Assert.True(cli.ExitOnStdinEof);
+        Assert.True(cli.UseFallbackPortRange);
+    }
+
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(id, type, payload), EngineJson.Options);
