@@ -1,0 +1,310 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_DESKTOP_CONFIG = {
+  version: 1,
+  gpuPreference: 'high-performance', // 'auto' | 'high-performance' | 'low-power'
+  selectedAdapterId: null,
+  windowBounds: { width: 1440, height: 900 },
+  lastEnginePort: 18740,
+};
+
+function parseCliArgs(argv) {
+  const result = {
+    configDir: null,
+    logDir: null,
+    url: null,
+    enginePath: null,
+    enginePort: null,
+    noEngine: false,
+    backgroundEngine: false,
+    headlessCheck: false,
+    deepLinks: [],
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = String(argv[i] || '');
+    if (arg.startsWith('simmaster://')) {
+      result.deepLinks.push(arg);
+      continue;
+    }
+    if (arg === '--no-engine') {
+      result.noEngine = true;
+      continue;
+    }
+    if (arg === '--background-engine') {
+      result.backgroundEngine = true;
+      continue;
+    }
+    if (arg === '--headless-check') {
+      result.headlessCheck = true;
+      continue;
+    }
+    if (arg === '--config-dir' && argv[i + 1]) {
+      result.configDir = path.resolve(argv[++i]);
+      continue;
+    }
+    if (arg.startsWith('--config-dir=')) {
+      result.configDir = path.resolve(arg.slice('--config-dir='.length));
+      continue;
+    }
+    if (arg === '--log-dir' && argv[i + 1]) {
+      result.logDir = path.resolve(argv[++i]);
+      continue;
+    }
+    if (arg.startsWith('--log-dir=')) {
+      result.logDir = path.resolve(arg.slice('--log-dir='.length));
+      continue;
+    }
+    if (arg === '--url' && argv[i + 1]) {
+      result.url = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--url=')) {
+      result.url = arg.slice('--url='.length);
+      continue;
+    }
+    if (arg === '--engine-path' && argv[i + 1]) {
+      result.enginePath = path.resolve(argv[++i]);
+      continue;
+    }
+    if (arg.startsWith('--engine-path=')) {
+      result.enginePath = path.resolve(arg.slice('--engine-path='.length));
+      continue;
+    }
+    if (arg === '--engine-port' && argv[i + 1]) {
+      const p = Number(argv[++i]);
+      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
+      continue;
+    }
+    if (arg.startsWith('--engine-port=')) {
+      const p = Number(arg.slice('--engine-port='.length));
+      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Parses `simmaster://launch` and `simmaster://join?code=XXXXXX` deep links.
+ * Returns null for invalid or unsupported schemes.
+ */
+function parseDeepLinkUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.toLowerCase().startsWith('simmaster://')) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'simmaster:') return null;
+
+  const action = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
+  const params = {};
+  for (const [k, v] of parsed.searchParams.entries()) {
+    params[k] = v;
+  }
+
+  if (action === 'join') {
+    const code = typeof params.code === 'string' ? params.code.trim().toUpperCase() : '';
+    return {
+      raw: trimmed,
+      action: 'join',
+      code: code || null,
+      arena: params.arena || null,
+      host: params.host || null,
+      params,
+      backgroundEngine: params.bg === '1' || params.background === '1',
+    };
+  }
+
+  if (action === 'launch' || action === '') {
+    return {
+      raw: trimmed,
+      action: 'launch',
+      code: null,
+      arena: params.arena || null,
+      host: params.host || null,
+      params,
+      backgroundEngine: params.bg === '1' || params.background === '1',
+    };
+  }
+
+  return {
+    raw: trimmed,
+    action,
+    code: params.code ? params.code.trim().toUpperCase() : null,
+    arena: params.arena || null,
+    host: params.host || null,
+    params,
+    backgroundEngine: params.bg === '1' || params.background === '1',
+  };
+}
+
+function normalizeGpuPreference(value) {
+  if (value === 'high-performance' || value === 'low-power' || value === 'auto') {
+    return value;
+  }
+  return DEFAULT_DESKTOP_CONFIG.gpuPreference;
+}
+
+function buildGpuChromiumSwitches(gpuPreference) {
+  const pref = normalizeGpuPreference(gpuPreference);
+  if (pref === 'high-performance') {
+    return ['force_high_performance_gpu'];
+  }
+  if (pref === 'low-power') {
+    return ['force_low_power_gpu'];
+  }
+  return [];
+}
+
+function buildGpuEnv(gpuPreference, platform = process.platform) {
+  const pref = normalizeGpuPreference(gpuPreference);
+  const env = {};
+  if (platform === 'linux') {
+    if (pref === 'high-performance') {
+      env.DRI_PRIME = '1';
+      env.__NV_PRIME_RENDER_OFFLOAD = '1';
+      env.__GLX_VENDOR_LIBRARY_NAME = 'nvidia';
+    } else if (pref === 'low-power') {
+      env.DRI_PRIME = '0';
+    }
+  } else if (platform === 'win32') {
+    if (pref === 'high-performance') {
+      env.SHIM_MCCOMPAT = '0x800000001';
+      env.DXGI_GPU_PREFERENCE = 'high-performance';
+    } else if (pref === 'low-power') {
+      env.DXGI_GPU_PREFERENCE = 'minimum-power';
+    }
+  }
+  return env;
+}
+
+function classifyGpuKind(vendorId, name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower.includes('swiftshader') || lower.includes('llvmpipe') || lower.includes('warp') || lower.includes('basic render')) {
+    return 'software';
+  }
+  if (
+    vendorId === 0x10de || // NVIDIA
+    lower.includes('nvidia') ||
+    lower.includes('geforce') ||
+    lower.includes('rtx') ||
+    lower.includes('radeon rx') ||
+    lower.includes('arc a') ||
+    lower.includes('arc b')
+  ) {
+    return 'discrete';
+  }
+  if (
+    vendorId === 0x8086 || // Intel
+    lower.includes('intel') ||
+    lower.includes('uhd') ||
+    lower.includes('iris') ||
+    lower.includes('radeon graphics') ||
+    lower.includes('vega')
+  ) {
+    return 'integrated';
+  }
+  return 'unknown';
+}
+
+function normalizeVendorName(vendorId, vendorString) {
+  if (vendorString && String(vendorString).trim()) return String(vendorString).trim();
+  if (vendorId === 0x10de) return 'NVIDIA';
+  if (vendorId === 0x1002 || vendorId === 0x1022) return 'AMD';
+  if (vendorId === 0x8086) return 'Intel';
+  if (vendorId === 0x1414) return 'Microsoft';
+  return 'Unknown';
+}
+
+function normalizeGpuAdapters(gpuInfo) {
+  const list = [];
+  const devices = gpuInfo && Array.isArray(gpuInfo.gpuDevice) ? gpuInfo.gpuDevice : [];
+  const aux = gpuInfo && gpuInfo.auxAttributes ? gpuInfo.auxAttributes : {};
+
+  devices.forEach((dev, index) => {
+    const vendorId = typeof dev.vendorId === 'number' ? dev.vendorId : 0;
+    const deviceId = typeof dev.deviceId === 'number' ? dev.deviceId : index;
+    const id = `${vendorId.toString(16).padStart(4, '0')}:${deviceId.toString(16).padStart(4, '0')}:${index}`;
+    const name =
+      (dev.deviceString && String(dev.deviceString).trim()) ||
+      (index === 0 && aux.glRenderer ? String(aux.glRenderer) : `GPU Adapter #${index}`);
+    list.push({
+      id,
+      name,
+      vendor: normalizeVendorName(vendorId, dev.vendorString),
+      kind: classifyGpuKind(vendorId, name),
+      isActive: Boolean(dev.active || (devices.length === 1 && index === 0)),
+    });
+  });
+
+  if (list.length === 0 && aux.glRenderer) {
+    list.push({
+      id: 'default:0000:0',
+      name: String(aux.glRenderer),
+      vendor: normalizeVendorName(0, aux.glVendor),
+      kind: classifyGpuKind(0, aux.glRenderer),
+      isActive: true,
+    });
+  }
+  return list;
+}
+
+function getConfigFilePath(configDir) {
+  return path.join(configDir, 'desktop-config.json');
+}
+
+function loadDesktopConfig(configDir) {
+  const filePath = getConfigFilePath(configDir);
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return {
+      version: 1,
+      gpuPreference: normalizeGpuPreference(raw.gpuPreference),
+      selectedAdapterId: typeof raw.selectedAdapterId === 'string' ? raw.selectedAdapterId : null,
+      windowBounds: {
+        width:
+          raw.windowBounds && Number.isFinite(raw.windowBounds.width)
+            ? Math.max(800, Math.round(raw.windowBounds.width))
+            : DEFAULT_DESKTOP_CONFIG.windowBounds.width,
+        height:
+          raw.windowBounds && Number.isFinite(raw.windowBounds.height)
+            ? Math.max(540, Math.round(raw.windowBounds.height))
+            : DEFAULT_DESKTOP_CONFIG.windowBounds.height,
+      },
+      lastEnginePort:
+        Number.isInteger(raw.lastEnginePort) && raw.lastEnginePort > 0 && raw.lastEnginePort <= 65535
+          ? raw.lastEnginePort
+          : DEFAULT_DESKTOP_CONFIG.lastEnginePort,
+    };
+  } catch {
+    return { ...DEFAULT_DESKTOP_CONFIG, windowBounds: { ...DEFAULT_DESKTOP_CONFIG.windowBounds } };
+  }
+}
+
+function saveDesktopConfig(configDir, config) {
+  fs.mkdirSync(configDir, { recursive: true });
+  const filePath = getConfigFilePath(configDir);
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+module.exports = {
+  DEFAULT_DESKTOP_CONFIG,
+  parseCliArgs,
+  parseDeepLinkUrl,
+  normalizeGpuPreference,
+  buildGpuChromiumSwitches,
+  buildGpuEnv,
+  normalizeGpuAdapters,
+  loadDesktopConfig,
+  saveDesktopConfig,
+};

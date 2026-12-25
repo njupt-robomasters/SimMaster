@@ -1,0 +1,585 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
+
+const {
+  parseCliArgs,
+  parseDeepLinkUrl,
+  normalizeGpuPreference,
+  buildGpuChromiumSwitches,
+  buildGpuEnv,
+  normalizeGpuAdapters,
+  loadDesktopConfig,
+  saveDesktopConfig,
+} = require('./config.cjs');
+const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
+
+const PROTOCOL_SCHEME = 'simmaster';
+const cli = parseCliArgs(process.argv.slice(1));
+
+// Redirect Electron userData when automated tests pass --config-dir
+const configDir = cli.configDir || app.getPath('userData');
+const logDir = cli.logDir || path.join(configDir, 'logs');
+if (cli.configDir) {
+  app.setPath('userData', cli.configDir);
+}
+
+function appendLog(level, message) {
+  const line = `[${new Date().toISOString()}] [${level}] ${message}\n`;
+  if (level === 'ERROR') {
+    process.stderr.write(line);
+  } else {
+    process.stdout.write(line);
+  }
+  try {
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(path.join(logDir, 'desktop.log'), line, 'utf8');
+  } catch {
+    // Ignore file logging failures in read-only locations
+  }
+}
+
+// Load persisted GPU preference BEFORE app ready so Chromium GPU flags take effect
+const desktopConfig = loadDesktopConfig(configDir);
+const gpuSwitches = buildGpuChromiumSwitches(desktopConfig.gpuPreference);
+for (const sw of gpuSwitches) {
+  app.commandLine.appendSwitch(sw);
+}
+const gpuEnv = buildGpuEnv(desktopConfig.gpuPreference, process.platform);
+for (const [key, value] of Object.entries(gpuEnv)) {
+  if (process.env[key] === undefined) {
+    process.env[key] = value;
+  }
+}
+
+const isMac = process.platform === 'darwin';
+let mainWindow = null;
+let engineProcess = null;
+let engineEndpoint = {
+  port: cli.enginePort || desktopConfig.lastEnginePort || 18740,
+  wsUrl: `ws://127.0.0.1:${cli.enginePort || desktopConfig.lastEnginePort || 18740}`,
+  pid: null,
+  running: false,
+  executable: null,
+};
+let rendererReady = false;
+const pendingDeepLinks = [];
+const shmReader = new NativeSharedFramebufferReader();
+let protocolStatus = {
+  scheme: PROTOCOL_SCHEME,
+  registered: false,
+  platform: process.platform,
+  supported: !isMac,
+  error: null,
+};
+let isShuttingDown = false;
+
+// Collect initial deep links passed via CLI
+for (const rawLink of cli.deepLinks) {
+  const parsed = parseDeepLinkUrl(rawLink);
+  if (parsed) pendingDeepLinks.push(parsed);
+}
+
+// Single-instance lock
+const hasInstanceLock = app.requestSingleInstanceLock();
+if (!hasInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, commandLine) => {
+    const args = parseCliArgs(commandLine);
+    let silentBg = args.backgroundEngine;
+    for (const raw of args.deepLinks) {
+      const parsed = parseDeepLinkUrl(raw);
+      if (parsed) {
+        if (parsed.backgroundEngine) silentBg = true;
+        enqueueDeepLink(parsed);
+      }
+    }
+    if (silentBg) {
+      startEmbeddedEngineIfAvailable();
+      return;
+    }
+    focusMainWindow();
+  });
+}
+
+// macOS reserved URL handler
+app.on('open-url', (event, rawUrl) => {
+  event.preventDefault();
+  const parsed = parseDeepLinkUrl(rawUrl);
+  if (parsed) {
+    enqueueDeepLink(parsed);
+    focusMainWindow();
+  }
+});
+
+function registerProtocolClient() {
+  if (isMac) {
+    // macOS protocol registration is configured through app bundle CFBundleURLTypes
+    protocolStatus = {
+      scheme: PROTOCOL_SCHEME,
+      registered: false,
+      platform: process.platform,
+      supported: false,
+      error: 'macOS handler uses bundle Info.plist registration.',
+    };
+    return protocolStatus;
+  }
+  try {
+    let ok = false;
+    if (process.defaultApp && process.argv.length >= 2) {
+      ok = app.setAsDefaultProtocolClient(PROTOCOL_SCHEME, process.execPath, [
+        path.resolve(process.argv[1]),
+      ]);
+    } else {
+      ok = app.setAsDefaultProtocolClient(PROTOCOL_SCHEME);
+    }
+    protocolStatus = {
+      scheme: PROTOCOL_SCHEME,
+      registered: ok,
+      platform: process.platform,
+      supported: true,
+      error: ok ? null : 'Protocol registration returned false.',
+    };
+    appendLog('INFO', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    protocolStatus = {
+      scheme: PROTOCOL_SCHEME,
+      registered: false,
+      platform: process.platform,
+      supported: true,
+      error: msg,
+    };
+    appendLog('WARN', `Protocol registration error: ${msg}`);
+  }
+  return protocolStatus;
+}
+
+function enqueueDeepLink(parsed) {
+  if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('simmaster:deep-link', parsed);
+  } else {
+    pendingDeepLinks.push(parsed);
+  }
+}
+
+function flushPendingDeepLinks() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  while (pendingDeepLinks.length > 0) {
+    const next = pendingDeepLinks.shift();
+    mainWindow.webContents.send('simmaster:deep-link', next);
+  }
+}
+
+function focusMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function resolveBundledRoots() {
+  const desktopRoot = path.resolve(__dirname, '..');
+  const repoRoot = path.resolve(desktopRoot, '..');
+  const resourcesPath = process.resourcesPath || path.join(desktopRoot, 'resources');
+  return { desktopRoot, repoRoot, resourcesPath };
+}
+
+function resolveWebEntryUrl() {
+  if (cli.url) return cli.url;
+  const { desktopRoot, repoRoot, resourcesPath } = resolveBundledRoots();
+  const candidates = [
+    path.join(resourcesPath, 'app', 'web', 'index.html'),
+    path.join(desktopRoot, 'web', 'index.html'),
+    path.join(repoRoot, 'web', 'dist', 'index.html'),
+    path.join(repoRoot, 'dist-preview', 'web', 'index.html'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      return pathToFileURL(file).href;
+    }
+  }
+  return null;
+}
+
+function resolveEngineLaunchSpec() {
+  const { repoRoot, resourcesPath } = resolveBundledRoots();
+  const exeName = process.platform === 'win32' ? 'SimMaster.Engine.exe' : 'SimMaster.Engine';
+
+  if (cli.enginePath && fs.existsSync(cli.enginePath)) {
+    return cli.enginePath.endsWith('.dll')
+      ? { command: resolveDotnetExecutable(repoRoot, resourcesPath), args: [cli.enginePath], cwd: path.dirname(cli.enginePath) }
+      : { command: cli.enginePath, args: [], cwd: path.dirname(cli.enginePath) };
+  }
+
+  const exeCandidates = [
+    path.join(resourcesPath, 'runtime', 'engine', exeName),
+    path.join(repoRoot, 'dist-preview', 'runtime', 'engine', exeName),
+    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'win-x64', 'publish', exeName),
+    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'publish', exeName),
+  ];
+  for (const exe of exeCandidates) {
+    if (fs.existsSync(exe)) {
+      return { command: exe, args: [], cwd: path.dirname(exe) };
+    }
+  }
+
+  const dllCandidates = [
+    path.join(resourcesPath, 'runtime', 'engine', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'dist-preview', 'runtime', 'engine', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Release', 'net8.0', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'backend', 'SimMaster.Engine', 'bin', 'Debug', 'net8.0', 'SimMaster.Engine.dll'),
+  ];
+  for (const dll of dllCandidates) {
+    if (fs.existsSync(dll)) {
+      const dotnet = resolveDotnetExecutable(repoRoot, resourcesPath);
+      if (dotnet) {
+        return { command: dotnet, args: [dll], cwd: path.dirname(dll) };
+      }
+    }
+  }
+
+  return null;
+}
+
+function resolveDotnetExecutable(repoRoot, resourcesPath) {
+  const candidates = [
+    path.join(resourcesPath, 'runtime', 'dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
+    path.resolve(repoRoot, '..', 'SimMaster', 'tools', 'windows', 'dotnet', 'dotnet.exe'),
+    path.resolve(repoRoot, '..', 'SimMaster', 'tools', 'linux', 'dotnet', 'dotnet'),
+    'dotnet',
+  ];
+  for (const cand of candidates) {
+    if (cand === 'dotnet' || fs.existsSync(cand)) return cand;
+  }
+  return null;
+}
+
+function startEmbeddedEngineIfAvailable() {
+  if (cli.noEngine || engineProcess) return;
+  const spec = resolveEngineLaunchSpec();
+  if (!spec) {
+    appendLog('INFO', 'SimMaster.Engine binary not found; running in standalone Web/Hybrid mode.');
+    return;
+  }
+
+  const port = engineEndpoint.port;
+  const childArgs = [
+    ...spec.args,
+    '--port', String(port),
+    '--config-dir', configDir,
+    '--log-dir', logDir,
+  ];
+  try {
+    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} ${childArgs.join(' ')}`);
+    const child = spawn(spec.command, childArgs, {
+      cwd: spec.cwd,
+      env: { ...process.env, ...gpuEnv },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    engineProcess = child;
+    engineEndpoint = {
+      port,
+      wsUrl: `ws://127.0.0.1:${port}`,
+      pid: child.pid || null,
+      running: true,
+      executable: spec.command,
+    };
+
+    child.stdout?.on('data', (chunk) => {
+      appendLog('INFO', `[Engine] ${String(chunk).trimEnd()}`);
+    });
+    child.stderr?.on('data', (chunk) => {
+      appendLog('WARN', `[Engine] ${String(chunk).trimEnd()}`);
+    });
+    child.on('exit', (code, signal) => {
+      appendLog('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
+      engineProcess = null;
+      engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+    });
+    child.on('error', (err) => {
+      appendLog('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
+      engineProcess = null;
+      engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+    });
+  } catch (err) {
+    appendLog('ERROR', `Failed to launch SimMaster.Engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function stopEmbeddedEngineSync() {
+  if (!engineProcess) return;
+  const proc = engineProcess;
+  engineProcess = null;
+  const pid = proc.pid;
+  try {
+    proc.stdin?.end();
+  } catch {
+    // Ignore closed pipe
+  }
+  try {
+    if (process.platform === 'win32' && pid) {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 3000,
+      });
+    } else if (pid) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // Already exited
+      }
+      setTimeout(() => {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Already exited
+        }
+      }, 400).unref();
+    }
+  } catch (err) {
+    appendLog('WARN', `Engine cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  engineEndpoint = { ...engineEndpoint, pid: null, running: false };
+}
+
+function cleanupResources() {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  shmReader.close();
+  stopEmbeddedEngineSync();
+}
+
+function getTargetRefreshRate() {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    const freq = primary && primary.displayFrequency ? primary.displayFrequency : 60;
+    return Math.max(30, Math.min(144, Math.round(freq)));
+  } catch {
+    return 60;
+  }
+}
+
+function createMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+
+  const win = new BrowserWindow({
+    width: desktopConfig.windowBounds.width,
+    height: desktopConfig.windowBounds.height,
+    minWidth: 800,
+    minHeight: 540,
+    backgroundColor: '#090d14',
+    title: 'SimMaster 2027',
+    autoHideMenuBar: true,
+    show: !cli.headlessCheck,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  // Global key takeover inside the arena window
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+
+    // F11 toggles fullscreen cleanly
+    if (input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+      win.webContents.send('simmaster:key-intercept', { key: 'F11', fullscreen: win.isFullScreen() });
+      return;
+    }
+
+    // Ctrl+W / Cmd+W prevented to avoid accidental tab/window close during matches
+    if ((input.control || input.meta) && String(input.key).toLowerCase() === 'w') {
+      event.preventDefault();
+      win.webContents.send('simmaster:key-intercept', { key: 'Ctrl+W', blocked: true });
+      return;
+    }
+
+    // Prevent accidental reload in packaged mode
+    if (app.isPackaged && (input.key === 'F5' || ((input.control || input.meta) && String(input.key).toLowerCase() === 'r'))) {
+      event.preventDefault();
+      return;
+    }
+
+    // Escape forwarded cleanly to game settings / cursor release
+    if (input.key === 'Escape') {
+      win.webContents.send('simmaster:key-intercept', { key: 'Escape' });
+    }
+  });
+
+  win.on('resize', () => {
+    if (win.isMaximized() || win.isFullScreen()) return;
+    const [width, height] = win.getSize();
+    desktopConfig.windowBounds = { width, height };
+  });
+
+  win.on('closed', () => {
+    shmReader.close();
+    saveDesktopConfig(configDir, desktopConfig);
+    mainWindow = null;
+    rendererReady = false;
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    flushPendingDeepLinks();
+    if (cli.headlessCheck) {
+      appendLog('INFO', 'Headless desktop check passed; exiting cleanly.');
+      setTimeout(() => {
+        cleanupResources();
+        app.exit(0);
+      }, 250);
+    }
+  });
+
+  const entryUrl = resolveWebEntryUrl();
+  if (entryUrl) {
+    appendLog('INFO', `Loading renderer URL: ${entryUrl}`);
+    win.loadURL(entryUrl).catch((err) => {
+      appendLog('ERROR', `Failed to load renderer URL: ${err.message}`);
+    });
+  } else {
+    appendLog('WARN', 'No bundled web index.html found; loading diagnostic page.');
+    const fallbackHtml =
+      '<!doctype html><html><body style="background:#090d14;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><h2>SimMaster Desktop</h2><p>Web frontend bundle not found. Run web build or pass --url.</p></div></body></html>';
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`);
+  }
+
+  mainWindow = win;
+  return win;
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('simmaster:get-gpu-list', async () => {
+    try {
+      const info = await app.getGPUInfo('complete');
+      return {
+        preference: desktopConfig.gpuPreference,
+        selectedAdapterId: desktopConfig.selectedAdapterId,
+        adapters: normalizeGpuAdapters(info),
+      };
+    } catch (err) {
+      appendLog('WARN', `getGPUInfo failed: ${err instanceof Error ? err.message : String(err)}`);
+      return {
+        preference: desktopConfig.gpuPreference,
+        selectedAdapterId: desktopConfig.selectedAdapterId,
+        adapters: [],
+      };
+    }
+  });
+
+  ipcMain.handle('simmaster:set-gpu-preference', async (_event, payload = {}) => {
+    const nextPref = normalizeGpuPreference(payload.gpuPreference);
+    const nextAdapter =
+      typeof payload.selectedAdapterId === 'string' && payload.selectedAdapterId.trim()
+        ? payload.selectedAdapterId.trim()
+        : null;
+    desktopConfig.gpuPreference = nextPref;
+    desktopConfig.selectedAdapterId = nextAdapter;
+    saveDesktopConfig(configDir, desktopConfig);
+    appendLog('INFO', `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'}; relaunching.`);
+
+    setTimeout(() => {
+      cleanupResources();
+      app.relaunch({ args: process.argv.slice(1) });
+      app.exit(0);
+    }, 100);
+    return { ok: true, relaunching: true, gpuPreference: nextPref, selectedAdapterId: nextAdapter };
+  });
+
+  ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
+    const { shmName, width, height, slotBytes, options = {} } = payload;
+    const ok = shmReader.open(shmName, Number(width), Number(height), Number(slotBytes), options);
+    if (!ok) {
+      return { ok: false, error: shmReader.lastError, status: shmReader.getStatus() };
+    }
+    const fps = Number(options.targetFps) || getTargetRefreshRate();
+    shmReader.startFrameLoop((frame) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('simmaster:shm-frame', frame);
+      }
+    }, fps);
+    return { ok: true, error: null, status: shmReader.getStatus(), targetFps: fps };
+  });
+
+  ipcMain.handle('simmaster:close-shm', async () => {
+    shmReader.close();
+    return { ok: true };
+  });
+
+  ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
+
+  ipcMain.handle('simmaster:toggle-fullscreen', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { fullscreen: false };
+    const next = !mainWindow.isFullScreen();
+    mainWindow.setFullScreen(next);
+    return { fullscreen: next };
+  });
+
+  ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
+
+  ipcMain.handle('simmaster:get-engine-endpoint', async () => engineEndpoint);
+
+  ipcMain.on('simmaster:renderer-ready', () => {
+    rendererReady = true;
+    flushPendingDeepLinks();
+  });
+}
+
+if (hasInstanceLock) {
+  app.whenReady().then(() => {
+    if (!cli.headlessCheck) {
+      registerProtocolClient();
+    }
+    registerIpcHandlers();
+    startEmbeddedEngineIfAvailable();
+
+    const triggeredSilent =
+      cli.backgroundEngine || pendingDeepLinks.some((d) => d.backgroundEngine);
+    if (!triggeredSilent || cli.headlessCheck) {
+      createMainWindow();
+    } else {
+      appendLog('INFO', 'Launched in silent --background-engine mode.');
+    }
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      }
+    });
+  });
+
+  app.on('before-quit', () => {
+    saveDesktopConfig(configDir, desktopConfig);
+    cleanupResources();
+  });
+
+  app.on('window-all-closed', () => {
+    if (!isMac && !cli.backgroundEngine) {
+      cleanupResources();
+      app.quit();
+    }
+  });
+
+  process.on('SIGINT', () => {
+    cleanupResources();
+    app.quit();
+  });
+  process.on('SIGTERM', () => {
+    cleanupResources();
+    app.quit();
+  });
+}
