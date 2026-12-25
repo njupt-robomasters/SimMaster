@@ -1,0 +1,281 @@
+import { describe, expect, it } from 'vitest';
+import { zipSync } from 'fflate';
+import { loadRobotZipPackageSync, WebLocalSession } from '../index';
+
+function utf8(str: string): Uint8Array {
+  return new TextEncoder().encode(str);
+}
+
+/** Constructs a valid minimal GLB 2.0 binary buffer containing specified node and material names */
+function buildMinimalValidGlb(nodeNames: string[], materialNames: string[]): Uint8Array {
+  const gltfJson = JSON.stringify({
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: 4 }],
+    nodes: nodeNames.map((name) => ({ name })),
+    materials: materialNames.map((name) => ({ name })),
+  });
+  let jsonBytes = utf8(gltfJson);
+  const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
+  if (jsonPad > 0) {
+    const padded = new Uint8Array(jsonBytes.byteLength + jsonPad);
+    padded.set(jsonBytes);
+    padded.fill(0x20, jsonBytes.byteLength); // space padding per GLB spec
+    jsonBytes = padded;
+  }
+
+  const binBytes = new Uint8Array([0, 0, 0, 0]);
+  const totalLen = 12 + 8 + jsonBytes.byteLength + 8 + binBytes.byteLength;
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+
+  // Header
+  view.setUint32(0, 0x46546c67, true); // "glTF"
+  view.setUint32(4, 2, true); // version 2
+  view.setUint32(8, totalLen, true);
+
+  // JSON chunk
+  view.setUint32(12, jsonBytes.byteLength, true);
+  view.setUint32(16, 0x4e4f534a, true); // "JSON"
+  out.set(jsonBytes, 20);
+
+  // BIN chunk
+  const binOff = 20 + jsonBytes.byteLength;
+  view.setUint32(binOff, binBytes.byteLength, true);
+  view.setUint32(binOff + 4, 0x004e4942, true); // "BIN\0"
+  out.set(binBytes, binOff + 8);
+
+  return out;
+}
+
+function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
+  const p = (rel: string) => `${prefix}${rel}`;
+  const manifest = {
+    schemaVersion: 4,
+    profileId: 'custom_omni',
+    displayNameKey: 'custom.OmniInfantry',
+    roles: ['Infantry'],
+    capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
+    visualPath: 'model/robot.glb',
+    materialsPath: 'model/materials.json',
+    physicsPath: 'physics/robot.xml',
+    coordinateConvention: 'mujoco_z_up',
+    standingPose: {
+      baseHeightM: 0.12,
+      wheelRadiusM: 0.06,
+      collisionRadiusM: 0.3,
+      collisionHeightM: 0.45,
+      bodyHeightM: 0.45,
+    },
+    joints: {
+      gimbalYaw: { link: 'yaw_link', joint: 'yaw_joint', axisMj: [0, 0, 1], offsetMj: [0, 0, 0.08] },
+      gimbalPitch: {
+        link: 'pitch_link',
+        joint: 'pitch_joint',
+        axisMj: [0, 1, 0],
+        minDeg: -25,
+        maxDeg: 35,
+        offsetMj: [0, 0, 0.14],
+      },
+    },
+    directDrive: {
+      maxSpeedMps: 3.8,
+      accelMps2: 24,
+      reverseBrakeMps2: 32,
+      stopDecelMps2: 20,
+      airAccelMps2: 4,
+      airDrag: 0.4,
+      chassisFollowGain: 9,
+      chassisFollowMaxRateRadS: 7,
+      spinTopRateRadS: 9,
+      spinTopAccelRadS2: 100,
+      jumpVelocityMps: 0,
+      gravityMps2: 9.81,
+      maxStepHeightM: 0.1,
+      maxSlopeDeg: 30,
+    },
+    syncJoints: ['wheel_l_joint', 'wheel_r_joint', 'yaw_joint', 'pitch_joint'],
+    kinematics: {
+      canStrafe: true,
+      canJump: false,
+      wheelJoints: ['wheel_l_joint', 'wheel_r_joint'],
+    },
+    mounts: {
+      armor: [
+        { id: 0, side: 'front', parentLink: 'base_link', localPosMj: [0.25, 0, 0], outwardNormalMj: [1, 0, 0] },
+        { id: 1, side: 'left', parentLink: 'base_link', localPosMj: [0, 0.25, 0], outwardNormalMj: [0, 1, 0] },
+      ],
+      muzzle: { mountLink: 'pitch_link', localPose: { xyz: [0.25, 0, 0] } },
+      fpv: { mountLink: 'pitch_link', localPose: { xyz: [0.12, 0, 0.05] }, fovDeg: 64 },
+      tpv: { mountLink: 'base_link', distanceM: 1.6, heightOffsetM: 0.5, lookAheadHeightM: 0.3, fovDeg: 60 },
+      industrialCameras: [{ id: 'aim', mountLink: 'pitch_link', localPose: { xyz: [0.12, 0, 0.05] } }],
+    },
+  };
+
+  const materials = {
+    schemaVersion: 2,
+    profileId: 'custom_omni',
+    materials: {
+      'base_link.cnc': { partId: 'base_link', materialGroup: 'cnc' },
+    },
+    links: {
+      wheel_l_link: { joint: 'wheel_l_joint', axis: [0, 1, 0] },
+      wheel_r_link: { joint: 'wheel_r_joint', axis: [0, 1, 0] },
+      yaw_link: { joint: 'yaw_joint', axis: [0, 0, 1] },
+      pitch_link: { joint: 'pitch_joint', axis: [0, 1, 0] },
+    },
+  };
+
+  const robotXml = `<?xml version="1.0" encoding="utf-8"?>
+<mujoco model="custom_omni">
+  <asset>
+    <mesh name="base_col" file="collision/base.stl" />
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0.12">
+      <freejoint name="root_free" />
+      <body name="wheel_l_link"><joint name="wheel_l_joint" type="hinge" axis="0 1 0" /></body>
+      <body name="wheel_r_link"><joint name="wheel_r_joint" type="hinge" axis="0 1 0" /></body>
+      <body name="yaw_link">
+        <joint name="yaw_joint" type="hinge" axis="0 0 1" />
+        <body name="pitch_link">
+          <joint name="pitch_joint" type="hinge" axis="0 1 0" />
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="m_wl" joint="wheel_l_joint" />
+    <motor name="m_wr" joint="wheel_r_joint" />
+    <motor name="m_yaw" joint="yaw_joint" />
+    <motor name="m_pitch" joint="pitch_joint" />
+  </actuator>
+</mujoco>`;
+
+  const ecu = {
+    schemaVersion: 2,
+    boards: [
+      { boardId: 'main', type: 'C_BOARD', mountLink: 'base_link', firmwarePath: 'firmware/main.elf' },
+    ],
+  };
+
+  const glb = buildMinimalValidGlb(
+    ['base_link', 'wheel_l_link', 'wheel_r_link', 'yaw_link', 'pitch_link'],
+    ['base_link.cnc'],
+  );
+
+  return {
+    [p('robot.json')]: utf8(JSON.stringify(manifest)),
+    [p('model/robot.glb')]: glb,
+    [p('model/materials.json')]: utf8(JSON.stringify(materials)),
+    [p('physics/robot.xml')]: utf8(robotXml),
+    [p('physics/collision/base.stl')]: new Uint8Array([1, 2, 3, 4]),
+    [p('ecu.json')]: utf8(JSON.stringify(ecu)),
+    [p('firmware/main.elf')]: new Uint8Array([0x7f, 0x45, 0x4c, 0x46]),
+  };
+}
+
+describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it('validates and unpacks a compliant robot .zip (both flat and folder-wrapped) and creates blob URLs', () => {
+    const flatZip = zipSync(buildValidPackageFiles(''));
+    const flatRes = loadRobotZipPackageSync(flatZip);
+    expect(flatRes.valid).toBe(true);
+    expect(flatRes.errors).toHaveLength(0);
+    expect(flatRes.package?.profileId).toBe('custom_omni');
+    expect(flatRes.package?.collisionMeshes).toHaveLength(1);
+    expect(flatRes.package?.visualBlobUrl).toBeTruthy();
+    expect(flatRes.package?.ecuJson).toBeDefined();
+    flatRes.package?.dispose();
+
+    const wrappedZip = zipSync(buildValidPackageFiles('custom_omni/'));
+    const wrappedRes = loadRobotZipPackageSync(wrappedZip);
+    expect(wrappedRes.valid).toBe(true);
+    expect(wrappedRes.warnings).toHaveLength(0);
+    expect(wrappedRes.package?.profileId).toBe('custom_omni');
+    wrappedRes.package?.dispose();
+  });
+
+  it('registers a dropped custom robot .zip into WebLocalSession for immediate preview and driving', async () => {
+    const zipBytes = zipSync(buildValidPackageFiles(''));
+    const res = loadRobotZipPackageSync(zipBytes);
+    expect(res.valid).toBe(true);
+    expect(res.package).toBeDefined();
+
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    session.registerCustomRobotPackage(res.package!);
+    await session.startArena('lab_flat', 'default_studio', 'custom_omni', 3);
+
+    const beforeX = session.getLatestRenderFrame().robots.find((r) => r.robotId === 3)!.position.x;
+    for (let i = 0; i < 20; i++) {
+      session.pushInput({
+        moveForward: 1,
+        moveRight: 0,
+        gimbalYawDeltaRad: 0,
+        gimbalPitchDeltaRad: 0,
+        firePrimary: false,
+        fireSecondary: false,
+        spinTop: false,
+        jump: false,
+        crouchOrFold: false,
+        boostCap: false,
+        cameraMode: 1,
+        freeFlyUp: 0,
+        freeFlyFast: false,
+      });
+      session.stepFrame(0.02);
+    }
+
+    const frame = session.getLatestRenderFrame();
+    const localRobot = frame.robots.find((r) => r.robotId === 3)!;
+    expect(localRobot.profileId).toBe('custom_omni');
+    expect(Math.abs(localRobot.position.x - beforeX)).toBeGreaterThan(0.5);
+    expect(frame.industrialCamera).toBeDefined();
+    session.dispose();
+  });
+
+  it('rejects path-traversal zip-slip archives and corrupt zip payloads', () => {
+    const corrupt = loadRobotZipPackageSync(new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+    expect(corrupt.valid).toBe(false);
+    expect(corrupt.errors[0].stage).toBe('archive');
+
+    const files = buildValidPackageFiles('');
+    files['../evil.txt'] = utf8('pwned');
+    const slipZip = zipSync(files);
+    const slipRes = loadRobotZipPackageSync(slipZip);
+    expect(slipRes.valid).toBe(false);
+    expect(slipRes.errors.some((e) => e.message.includes('Unsafe file path'))).toBe(true);
+  });
+
+  it('rejects packages with missing collision meshes, invalid GLB, <include> MJCF, or schema errors', () => {
+    // Missing STL collision mesh referenced in robot.xml
+    const noStl = buildValidPackageFiles('');
+    delete noStl['physics/collision/base.stl'];
+    const noStlRes = loadRobotZipPackageSync(zipSync(noStl));
+    expect(noStlRes.valid).toBe(false);
+    expect(noStlRes.errors.some((e) => e.message.includes('collision mesh'))).toBe(true);
+
+    // Corrupt GLB header
+    const badGlb = buildValidPackageFiles('');
+    badGlb['model/robot.glb'] = new Uint8Array(64);
+    const badGlbRes = loadRobotZipPackageSync(zipSync(badGlb));
+    expect(badGlbRes.valid).toBe(false);
+    expect(badGlbRes.errors.some((e) => e.stage === 'model/robot.glb')).toBe(true);
+
+    // MJCF <include> forbidden
+    const incXml = buildValidPackageFiles('');
+    incXml['physics/robot.xml'] = utf8(
+      new TextDecoder().decode(incXml['physics/robot.xml']).replace('<asset>', '<include file="other.xml"/><asset>'),
+    );
+    const incRes = loadRobotZipPackageSync(zipSync(incXml));
+    expect(incRes.valid).toBe(false);
+    expect(incRes.errors.some((e) => e.message.includes('<include>'))).toBe(true);
+
+    // Wrong schemaVersion
+    const badSchema = buildValidPackageFiles('');
+    const parsed = JSON.parse(new TextDecoder().decode(badSchema['robot.json']));
+    parsed.schemaVersion = 3;
+    badSchema['robot.json'] = utf8(JSON.stringify(parsed));
+    const schemaRes = loadRobotZipPackageSync(zipSync(badSchema));
+    expect(schemaRes.valid).toBe(false);
+    expect(schemaRes.errors.some((e) => e.message.includes('schemaVersion 4'))).toBe(true);
+  });
+});

@@ -1,0 +1,232 @@
+import type { QuatTuple, Vec3Tuple } from '@/contracts';
+
+export type ChassisPriority = 'power' | 'health';
+export type WeaponPriority = 'burst' | 'cooling';
+export type AutoAimMode = 'off' | 'enemy' | 'both';
+
+export interface RobotParameters {
+  directControlMoveSpeedMps: number;
+  directControlSpinRateRadS: number;
+  directControlMoveAccelMps2: number;
+  directControlSpinAccelRadS2: number;
+  jumpHeightM: number;
+  wheelFriction: number;
+  superCapEnabled: boolean;
+  chassisUnlimitedPower: boolean;
+  projectileMuzzleSpeedMps: number;
+  directControlFireRateHz: number;
+  projectileSpeedRangeMps: number;
+  dispersionDistanceM: number;
+  directControlHeatProtectionEnabled: boolean;
+  autoAimMode: AutoAimMode;
+  autoAimFovDeg: number;
+}
+
+export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
+  directControlMoveSpeedMps: 3.4,
+  directControlSpinRateRadS: 9.0,
+  directControlMoveAccelMps2: 24.0,
+  directControlSpinAccelRadS2: 100.0,
+  jumpHeightM: 0.45,
+  wheelFriction: 1.0,
+  superCapEnabled: true,
+  chassisUnlimitedPower: false,
+  projectileMuzzleSpeedMps: 24.0,
+  directControlFireRateHz: 10.0,
+  projectileSpeedRangeMps: 1.0,
+  dispersionDistanceM: 10,
+  directControlHeatProtectionEnabled: true,
+  autoAimMode: 'enemy',
+  autoAimFovDeg: 28.0,
+};
+
+export interface RobotLocalPoseJson {
+  xyz: [number, number, number];
+  rpyDeg?: [number, number, number];
+}
+
+export interface RobotArmorMountJson {
+  id: number;
+  side: string;
+  parentLink: string;
+  localPosMj: [number, number, number];
+  outwardNormalMj: [number, number, number];
+  widthM?: number;
+  heightM?: number;
+}
+
+export interface RobotSensorMountJson {
+  id: string;
+  mountLink: string;
+  localPose: RobotLocalPoseJson;
+  fovDeg?: number;
+  nearPlaneM?: number;
+}
+
+export interface RobotFoldKinematicsJson {
+  smallYawJoint: string;
+  pitchJoint: string;
+  followerJoint: string;
+  foldedHeightM: number;
+  standingHeightM: number;
+  yawSafeRad: number;
+  pitchFoldRad: number;
+  yawRateRadS: number;
+  pitchRateRadS: number;
+  pitchStandingRad: number;
+  yawStandingRad: number;
+}
+
+export interface RobotTransmissionJson {
+  type: string;
+  mirror: number;
+  wheelJoint: string;
+  tendon?: string;
+  joints: [string, string];
+}
+
+export interface RobotJointDescriptorJson {
+  link: string;
+  joint: string;
+  axisMj: [number, number, number];
+  limited?: boolean;
+  minDeg?: number;
+  maxDeg?: number;
+  offsetMj?: [number, number, number];
+  radiusM?: number;
+}
+
+export interface RobotDirectDriveJson {
+  maxSpeedMps: number;
+  accelMps2: number;
+  reverseBrakeMps2: number;
+  stopDecelMps2: number;
+  airAccelMps2: number;
+  airDrag: number;
+  chassisFollowGain: number;
+  chassisFollowMaxRateRadS: number;
+  spinTopRateRadS: number;
+  spinTopAccelRadS2: number;
+  jumpVelocityMps: number;
+  gravityMps2: number;
+  maxStepHeightM: number;
+  maxSlopeDeg: number;
+  powerLimit?: {
+    enabled: boolean;
+    maxPowerW: number;
+    maxAccelScale: number;
+    maxSpeedScale: number;
+  };
+}
+
+export interface RobotManifest {
+  schemaVersion: number;
+  sortOrder?: number;
+  chassisSummaryKey?: string;
+  armorClearanceM?: number;
+  profileId: string;
+  displayNameKey: string;
+  roles: string[];
+  capabilitySlots: string[];
+  visualPath: string;
+  materialsPath: string;
+  physicsPath: string;
+  coordinateConvention: 'mujoco_z_up';
+  standingPose: {
+    baseHeightM: number;
+    wheelRadiusM: number;
+    collisionRadiusM: number;
+    collisionHeightM: number;
+    bodyHeightM: number;
+    jointAnglesRad?: Record<string, number>;
+  };
+  joints: {
+    gimbalYaw: RobotJointDescriptorJson;
+    gimbalPitch: RobotJointDescriptorJson;
+    [key: string]: RobotJointDescriptorJson;
+  };
+  directDrive: RobotDirectDriveJson;
+  transmissions?: Record<string, RobotTransmissionJson>;
+  syncJoints: string[];
+  kinematics: {
+    canStrafe: boolean;
+    canJump: boolean;
+    selfCollision?: boolean;
+    thighLengthM?: number;
+    calfLengthM?: number;
+    wheelJoints: string[];
+    lowLengthM?: number;
+    middleLengthM?: number;
+    highLengthM?: number;
+    fold?: RobotFoldKinematicsJson;
+  };
+  mounts: {
+    armor: RobotArmorMountJson[];
+    rearLed?: {
+      mountLink: string;
+      localPosMm: [number, number, number];
+      inverted?: boolean;
+      tilt?: number;
+      clearanceM?: number;
+    };
+    muzzle: {
+      mountLink: string;
+      localPose: RobotLocalPoseJson;
+    };
+    fpv: {
+      mountLink: string;
+      cameraName?: string;
+      localPose: RobotLocalPoseJson;
+      fovDeg: number;
+      nearPlaneM?: number;
+    };
+    tpv: {
+      mountLink: string;
+      distanceM: number;
+      heightOffsetM: number;
+      lookAheadHeightM: number;
+      fovDeg: number;
+    };
+    industrialCameras?: RobotSensorMountJson[];
+    lidars?: RobotSensorMountJson[];
+  };
+}
+
+export interface PhysicsRobotState {
+  robotId: number;
+  team: 'red' | 'blue';
+  profileId: string;
+  position: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  gimbalWorldYawRad: number;
+  gimbalPitchRad: number;
+  joints: Record<string, number>;
+  isGrounded: boolean;
+  isFolded: boolean;
+  legHeightM: number;
+  chassisPowerWatts: number;
+  superCapEnergyRatio: number;
+  bufferEnergyJ: number;
+  chassisCutSeconds: number;
+}
+
+export interface RuneMotionState {
+  angle: number;
+  direction: number;
+  time: number;
+  amplitude: number;
+  frequency: number;
+}
+
+export function runeMotionAngleAt(motion: RuneMotionState, seconds: number): number {
+  const delta =
+    motion.frequency > 0
+      ? (2.09 - motion.amplitude) * seconds +
+        (motion.amplitude / motion.frequency) *
+          (Math.cos(motion.frequency * motion.time) -
+            Math.cos(motion.frequency * (motion.time + seconds)))
+      : (Math.PI / 3) * seconds;
+  return motion.angle + motion.direction * delta;
+}
