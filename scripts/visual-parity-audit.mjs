@@ -254,7 +254,7 @@ async function startIsolatedStaticServer(distDir) {
     const ext = path.extname(filePath).toLowerCase();
     const baseName = path.basename(filePath).toLowerCase();
     const cacheControl =
-      baseName === 'index.html' || baseName === 'asset-manifest.json'
+      baseName === 'index.html' || baseName === 'manifest.json'
         ? 'no-cache, no-store, must-revalidate'
         : 'public, max-age=60';
 

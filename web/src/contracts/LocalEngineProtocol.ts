@@ -1,5 +1,5 @@
 import type { ClientKind, ControlLeaseState, EngineCapabilities } from './EngineCapabilities';
-import type { GpuAdapterInfo, RenderQualityConfig } from './IRenderBackend';
+import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
 import type { DirectControlInput, MatchSnapshot, McuBoardTelemetry, SensorsBridgeStatus } from './ISimulationSession';
 import type { RoomDirectoryEntry } from './NetworkTypes';
 
@@ -27,9 +27,93 @@ export const enum SmicCodec {
   Rgba8 = 3,
 }
 
-export interface LocalEngineEnvelope<T = unknown> {
+/**
+ * Binary header for Web -> SimMaster.Engine MID-360 LiDAR point-cloud feed.
+ * 32-byte little-endian header:
+ *  0..3:   uint32 magic = 0x534D4C44 ("SMLD")
+ *  4..7:   uint32 flags (0 = XYZ float32[3] 12B/pt, 1 = XYZ + reflectivity u8 + tag u8 + pad u16 16B/pt)
+ *  8..11:  uint32 sensorIndex
+ * 12..15:  uint32 pointCount
+ * 16..23:  uint64 timestampNs
+ * 24..27:  uint32 seq
+ * 28..31:  uint32 payloadLength
+ * 32..end: packed point bytes
+ */
+export const SMLD_MAGIC = 0x534d4c44;
+export const SMLD_HEADER_BYTES = 32;
+export const enum SmldFlags {
+  XyzFloat32 = 0,
+  XyzReflectivityTag = 1,
+}
+
+/**
+ * Canonical client -> engine WebSocket message types.
+ * Guarded for exact cross-end parity by backend/SimMaster.Engine.Tests/LocalEngineProtocolParityTests.cs.
+ */
+export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
+  'engine.hello',
+  'engine.ping',
+  'control.takeover',
+  'sim.input',
+  'sim.startArena',
+  'sim.playerAction',
+  'sim.refereeCommand',
+  'sim.refereeSync',
+  'sim.propSync',
+  'sim.remotePoses',
+  'mcu.startHil',
+  'mcu.stopHil',
+  'mcu.loadFirmware',
+  'mcu.resetBoard',
+  'mcu.openOcdToggle',
+  'mcu.vt13',
+  'sensors.configure',
+  'sensors.wslList',
+  'lan.discover',
+  'lan.hostRoom',
+  'lan.stopHost',
+  'net.relayFrame',
+  'render.simRenderConfigure',
+  'lan.webServerToggle',
+  'logs.bundleRequest',
+] as const;
+
+export type LocalEngineClientMessageType =
+  (typeof LOCAL_ENGINE_CLIENT_MESSAGE_TYPES)[number];
+
+/**
+ * Canonical engine -> client WebSocket message types.
+ * Guarded for exact cross-end parity by backend/SimMaster.Engine.Tests/LocalEngineProtocolParityTests.cs.
+ */
+export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
+  'engine.welcome',
+  'engine.pong',
+  'engine.error',
+  'engine.statePush',
+  'control.leaseChanged',
+  'control.rejected',
+  'mcu.hilStatus',
+  'mcu.hilPose',
+  'mcu.telemetry',
+  'sensors.status',
+  'sensors.wslList',
+  'lan.rooms',
+  'lan.webServerStatus',
+  'net.relayFrame',
+  'render.simRenderStatus',
+  'logs.bundleResponse',
+] as const;
+
+export type LocalEngineServerMessageType =
+  (typeof LOCAL_ENGINE_SERVER_MESSAGE_TYPES)[number];
+
+export type LocalEngineMessageType =
+  | LocalEngineClientMessageType
+  | LocalEngineServerMessageType;
+
+export interface LocalEngineEnvelope<T = unknown, TType extends string = string> {
   id?: string;
-  type: string;
+  type: TType;
   payload: T;
 }
 
@@ -42,11 +126,27 @@ export interface EngineHelloPayload {
   token?: string;
 }
 
+export interface EnginePongPayload {
+  serverTimeMs: number;
+  uptimeMs: number;
+}
+
+export interface EngineErrorPayload {
+  code: string;
+  message: string;
+  requestType?: string | null;
+}
+
 export interface LanWebServerStatus {
   enabled: boolean;
   port: number;
   urls: string[];
   connectedClients: number;
+}
+
+export interface LanWebServerTogglePayload {
+  enabled: boolean;
+  port?: number | null;
 }
 
 export interface SimRenderStatus {
@@ -78,9 +178,218 @@ export interface EngineControlTakeoverReq {
   reason?: string;
 }
 
+export interface ControlRejectedPayload {
+  requestType: string;
+  reason: string;
+  activeControllerClientId: string | null;
+  leaseEpoch: number;
+}
+
 export interface EngineSimInputPayload {
   input: DirectControlInput;
   seq: number;
+}
+
+export interface SimStartArenaPayload {
+  arenaId: string;
+  venueId?: string | null;
+  profileId?: string | null;
+  robotId: number;
+}
+
+export interface SimPlayerActionPayload {
+  action: string;
+  amount?: number | null;
+  robotId?: number | null;
+}
+
+export interface SimRefereeCommandPayload {
+  action: string;
+  targetId?: number | null;
+  value?: number | null;
+}
+
+export interface SimPropSyncPayload {
+  redBaseOpening?: number;
+  blueBaseOpening?: number;
+  redBaseCrownOffsetMm?: number;
+  blueBaseCrownOffsetMm?: number;
+  redOutpostAngleRad?: number;
+  blueOutpostAngleRad?: number;
+  powerRuneAngleRad?: number;
+  stationDoorOpenRed?: number;
+  stationDoorOpenBlue?: number;
+  redCoreJointDegrees?: number[] | null;
+  blueCoreJointDegrees?: number[] | null;
+  redCoreTracks?: number[] | null;
+  blueCoreTracks?: number[] | null;
+}
+
+export interface RemoteRobotPosePayload {
+  robotId: number;
+  position: Vec3Tuple;
+  orientation?: QuatTuple | null;
+  radiusM?: number | null;
+  halfHeightM?: number | null;
+}
+
+export interface SimRemotePosesPayload {
+  robots: RemoteRobotPosePayload[];
+}
+
+export interface McuStartHilPayload {
+  arenaId?: string | null;
+  profileId?: string | null;
+  robotId?: number | null;
+  boardId?: string | null;
+  firmwarePath?: string | null;
+  mips?: number | null;
+  wheelFriction?: number | null;
+  supplyVoltage?: number | null;
+  publishHz?: number | null;
+}
+
+export interface McuStopHilPayload {
+  reason?: string | null;
+}
+
+export interface McuLoadFirmwarePayload {
+  profileId?: string | null;
+  boardId: string;
+  firmwarePath: string;
+  mips?: number | null;
+}
+
+export interface McuResetBoardPayload {
+  boardId: string;
+  action?: string | null;
+}
+
+export interface McuOpenOcdTogglePayload {
+  enabled: boolean;
+  boardId?: string | null;
+  gdbPort?: number | null;
+  tclPort?: number | null;
+}
+
+export interface McuVt13Payload {
+  mode?: number;
+  leftX?: number;
+  leftY?: number;
+  rightX?: number;
+  rightY?: number;
+  wheel?: number;
+  pause?: boolean;
+  fn1?: boolean;
+  fn2?: boolean;
+  trigger?: boolean;
+  mouseX?: number;
+  mouseY?: number;
+  mouseZ?: number;
+  mouseLeft?: boolean;
+  mouseRight?: boolean;
+  mouseMiddle?: boolean;
+  keys?: number;
+  disconnected?: boolean;
+}
+
+export interface McuTelemetryEventPayload {
+  boards: McuBoardTelemetry[];
+}
+
+export interface McuMotorTelemetry {
+  name: string;
+  boardId: string;
+  canBus: string;
+  online: boolean;
+  powered: boolean;
+  angleRad: number;
+  speedRadS: number;
+  torqueNm: number;
+  targetTorqueNm: number;
+  commandHz: number;
+  feedbackHz: number;
+}
+
+export interface HilShotEvent {
+  origin: Vec3Tuple;
+  velocity: Vec3Tuple;
+}
+
+export interface McuHilPosePayload {
+  running: boolean;
+  robotId: number;
+  profileId: string;
+  arenaId: string;
+  simTimeSec: number;
+  mcuTimeUs: number;
+  localRobotTimeScale: number;
+  position: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  gimbalYawRad: number;
+  gimbalPitchRad: number;
+  joints: Record<string, number>;
+  isGrounded: boolean;
+  physicsStepMs: number;
+  cpuLoadPct: number;
+  memoryMb: number;
+  circuitBreakerTrips: number;
+  boards: McuBoardTelemetry[];
+  motors?: McuMotorTelemetry[] | null;
+  shots?: HilShotEvent[] | null;
+  error?: string | null;
+}
+
+export interface McuHilStatusPayload {
+  running: boolean;
+  arenaId: string;
+  profileId: string;
+  robotId: number;
+  localRobotTimeScale: number;
+  publishHz: number;
+  renodeAvailable: boolean;
+  propJointCount: number;
+  activeRemoteCount: number;
+  boards: McuBoardTelemetry[];
+  error?: string | null;
+}
+
+export interface SensorsConfigurePayload {
+  enabled?: boolean | null;
+  cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v' | null;
+  cameraWidth?: number | null;
+  cameraHeight?: number | null;
+  cameraFps?: number | null;
+  cameraSource?: 'threejs-stream' | 'simrender-shm' | null;
+  selectedWslDistro?: string | null;
+  mid360UdpEnabled?: boolean | null;
+  mid360TargetHost?: string | null;
+  mid360TargetPort?: number | null;
+  cdcSerialEnabled?: boolean | null;
+  usbipPort?: number | null;
+}
+
+export interface SensorsWslListResponse {
+  distros: string[];
+  selectedDistro: string;
+}
+
+export interface LanDiscoverRequestPayload {
+  lanVisible?: boolean | null;
+}
+
+export interface LanHostRoomPayload {
+  roomId?: string | null;
+  roomName?: string | null;
+  port?: number;
+  arenaId?: string | null;
+  format?: string | null;
+  memberCount?: number;
+  hasPassword?: boolean;
+  roomCode?: string | null;
+  lanVisible?: boolean;
 }
 
 export interface EngineNetRelayPayload {
@@ -115,3 +424,58 @@ export interface EngineStatePushPayload {
   lanWebServer?: LanWebServerStatus;
   simRender?: SimRenderStatus;
 }
+
+export interface LocalEngineClientPayloadMap {
+  'engine.hello': EngineHelloPayload;
+  'engine.ping': Record<string, never>;
+  'control.takeover': EngineControlTakeoverReq;
+  'sim.input': EngineSimInputPayload;
+  'sim.startArena': SimStartArenaPayload;
+  'sim.playerAction': SimPlayerActionPayload;
+  'sim.refereeCommand': SimRefereeCommandPayload;
+  'sim.refereeSync': MatchSnapshot;
+  'sim.propSync': SimPropSyncPayload;
+  'sim.remotePoses': SimRemotePosesPayload;
+  'mcu.startHil': McuStartHilPayload;
+  'mcu.stopHil': McuStopHilPayload;
+  'mcu.loadFirmware': McuLoadFirmwarePayload;
+  'mcu.resetBoard': McuResetBoardPayload;
+  'mcu.openOcdToggle': McuOpenOcdTogglePayload;
+  'mcu.vt13': McuVt13Payload;
+  'sensors.configure': SensorsConfigurePayload;
+  'sensors.wslList': Record<string, never>;
+  'lan.discover': LanDiscoverRequestPayload;
+  'lan.hostRoom': LanHostRoomPayload;
+  'lan.stopHost': Record<string, never>;
+  'net.relayFrame': EngineNetRelayPayload;
+  'render.simRenderConfigure': EngineSimRenderConfigurePayload;
+  'lan.webServerToggle': LanWebServerTogglePayload;
+  'logs.bundleRequest': Record<string, never>;
+}
+
+export interface LocalEngineServerPayloadMap {
+  'engine.welcome': EngineWelcomePayload;
+  'engine.pong': EnginePongPayload;
+  'engine.error': EngineErrorPayload;
+  'engine.statePush': EngineStatePushPayload;
+  'control.leaseChanged': ControlLeaseState;
+  'control.rejected': ControlRejectedPayload;
+  'mcu.hilStatus': McuHilStatusPayload;
+  'mcu.hilPose': McuHilPosePayload;
+  'mcu.telemetry': McuTelemetryEventPayload;
+  'sensors.status': SensorsBridgeStatus;
+  'sensors.wslList': SensorsWslListResponse;
+  'lan.rooms': EngineLanDiscoverPayload;
+  'lan.webServerStatus': LanWebServerStatus;
+  'net.relayFrame': EngineNetRelayPayload;
+  'render.simRenderStatus': SimRenderStatus;
+  'logs.bundleResponse': EngineLogsBundleResp;
+}
+
+export type LocalEngineClientEnvelope = {
+  [K in LocalEngineClientMessageType]: LocalEngineEnvelope<LocalEngineClientPayloadMap[K], K>;
+}[LocalEngineClientMessageType];
+
+export type LocalEngineServerEnvelope = {
+  [K in LocalEngineServerMessageType]: LocalEngineEnvelope<LocalEngineServerPayloadMap[K], K>;
+}[LocalEngineServerMessageType];

@@ -231,7 +231,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
             <MainMenuNavItem
               title={t('mainMenu.Settings')}
-              subtitle={isEn ? 'Graphics · Controls · Audio' : '画质与光追 · 操控 · 音频'}
+              subtitle={isEn ? 'Graphics · Controls · Audio' : '画质 · 操控 · 音频'}
               onClick={() => {
                 if (onOpenSettings) {
                   onOpenSettings();
@@ -249,8 +249,8 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 title={isEn ? 'Clear Cache' : '清空缓存'}
                 subtitle={
                   isEn
-                    ? 'Reset cached assets & reload · Keeps private key'
-                    : '重置离线资产与网页缓存并刷新 · 自动保留身份私钥'
+                    ? 'Clear offline cache & reload, keeps identity key'
+                    : '清空离线缓存并刷新，保留身份密钥'
                 }
                 onClick={() => setConfirmClearCache(true)}
               />

@@ -2,14 +2,31 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'meshoptimizer';
+import { assetManager } from '@/assets';
 
 export type AssetUrlResolver = (relPath: string) => Promise<string>;
+
+export type CorruptAssetKind = 'glb' | 'texture' | 'json' | 'xml' | 'hdr' | 'text';
+
+export interface AssetCorruptRecoveryHandler {
+  evictCachedAsset(relPath: string): Promise<void>;
+  getAssetUrl?(relPath: string): string;
+  storeRepairedAsset?(relPath: string, bytes: ArrayBuffer, contentType?: string): Promise<void>;
+}
 
 export interface AssetModelLoaderOptions {
   /** Base URL prefix when no custom assetUrlResolver is supplied (default: './assets'). */
   assetBaseUrl?: string;
-  /** Optional external resolver hook (e.g. CacheStorage AssetManager returning blob URLs). */
+  /** Optional external resolver hook (e.g. IndexedDB AssetManager returning blob URLs). */
   assetUrlResolver?: AssetUrlResolver;
+  /**
+   * Optional corrupt-blob recovery handler. Defaults to the shared `assetManager` singleton so
+   * failed cached `blob:` decodes evict the bad entry from `simmaster-assets` and retry once
+   * directly from network origin (`?v=<sha8>`). Pass `null` to disable eviction hooks.
+   */
+  corruptAssetRecovery?: AssetCorruptRecoveryHandler | null;
+  /** Optional WARN logger hook for corrupt-blob self-heal diagnostics. */
+  onWarn?: (message: string, err?: unknown) => void;
 }
 
 const KNOWN_WEBP_CONVERTED_TEXTURE_RE =
@@ -26,6 +43,23 @@ function ensureMeshoptReady(): Promise<void> {
     });
   }
   return meshoptReadyPromise;
+}
+
+function isBlobUrl(url: string): boolean {
+  return url.startsWith('blob:');
+}
+
+function assertValidXmlText(text: string, relPath: string): void {
+  const cleaned = text.replace(/^\uFEFF/, '').trim();
+  if (!cleaned || !cleaned.startsWith('<') || !cleaned.includes('>')) {
+    throw new Error(`Corrupt XML asset '${relPath}'`);
+  }
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(cleaned, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) {
+      throw new Error(`XML parse error in '${relPath}'`);
+    }
+  }
 }
 
 /** Normalize a POSIX-style relative asset path, resolving '.' and '..' segments. */
@@ -79,12 +113,16 @@ function extractGlbExternalImageUris(buffer: ArrayBuffer): string[] {
 }
 
 /**
- * Unified Meshopt + WebP GLB, HDR, Texture, JSON, and Text asset loader.
- * Supports both standalone HTTP fetches (`./assets/...`) and external CacheStorage blob resolvers.
+ * Unified Meshopt + WebP GLB, HDR, Texture, JSON, and Text/XML asset loader.
+ * Supports both standalone HTTP fetches (`./assets/...`) and IndexedDB blob resolvers,
+ * with automatic single-retry corrupt-blob self-healing back to network origin (`?v=<sha8>`).
  */
 export class AssetModelLoader {
   private readonly assetBaseUrl: string;
+  private readonly hasCustomAssetBaseUrl: boolean;
   private readonly assetUrlResolver?: AssetUrlResolver;
+  private readonly corruptAssetRecovery: AssetCorruptRecoveryHandler | null;
+  private readonly onWarn?: (message: string, err?: unknown) => void;
 
   private readonly glbCache = new Map<string, Promise<GLTF>>();
   private readonly textureCache = new Map<string, Promise<THREE.Texture>>();
@@ -95,11 +133,80 @@ export class AssetModelLoader {
   private disposed = false;
 
   constructor(options: AssetModelLoaderOptions = {}) {
+    this.hasCustomAssetBaseUrl = options.assetBaseUrl !== undefined;
     this.assetBaseUrl = (options.assetBaseUrl ?? './assets').replace(/\/+$/, '');
     this.assetUrlResolver = options.assetUrlResolver;
+    this.corruptAssetRecovery =
+      options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
+    this.onWarn = options.onWarn;
   }
 
-  /** Resolve a normalized asset path into a fetchable URL (HTTP or CacheStorage blob URL). */
+  private logWarn(message: string, err?: unknown): void {
+    if (this.onWarn) {
+      this.onWarn(message, err);
+      return;
+    }
+    if (err !== undefined) {
+      console.warn(message, err);
+    } else {
+      console.warn(message);
+    }
+  }
+
+  /** Build a direct network-origin URL with `?v=<sha8>` when known by the asset manifest. */
+  getDirectOriginUrl(relPath: string): string {
+    const normalized = normalizeAssetPath(relPath);
+    const recovery = this.corruptAssetRecovery;
+    if (recovery?.getAssetUrl) {
+      const candidate = recovery.getAssetUrl(normalized);
+      if (candidate && !isBlobUrl(candidate)) {
+        if (!this.hasCustomAssetBaseUrl) {
+          return candidate;
+        }
+        const qIdx = candidate.indexOf('?');
+        const query = qIdx >= 0 ? candidate.slice(qIdx) : '';
+        return `${this.assetBaseUrl}/${normalized}${query}`;
+      }
+    }
+    return `${this.assetBaseUrl}/${normalized}`;
+  }
+
+  /**
+   * Evict a single corrupt cached asset from `simmaster-assets`, emit a clean WARN,
+   * and return its direct network-origin URL (`?v=<sha8>`) for a single retry.
+   */
+  async recoverCorruptAssetUrl(
+    relPath: string,
+    kind: CorruptAssetKind,
+    err?: unknown,
+  ): Promise<string> {
+    const normalized = normalizeAssetPath(relPath);
+    try {
+      await this.corruptAssetRecovery?.evictCachedAsset(normalized);
+    } catch {
+      // Never block origin retry if cache eviction itself fails.
+    }
+    const originUrl = this.getDirectOriginUrl(normalized);
+    this.logWarn(
+      `[AssetModelLoader] Corrupt cached ${kind} "${normalized}" failed decode; evicted from simmaster-assets and retrying once from origin (${originUrl})`,
+      err,
+    );
+    return originUrl;
+  }
+
+  private async tryStoreRepairedBytes(
+    normalizedPath: string,
+    bytes: ArrayBuffer,
+    contentType?: string,
+  ): Promise<void> {
+    try {
+      await this.corruptAssetRecovery?.storeRepairedAsset?.(normalizedPath, bytes, contentType);
+    } catch {
+      // Self-heal cache writeback is best-effort and must never fail the caller.
+    }
+  }
+
+  /** Resolve a normalized asset path into a fetchable URL (HTTP or IndexedDB blob URL). */
   async resolveUrl(relPath: string): Promise<string> {
     const normalized = normalizeAssetPath(relPath);
     if (this.assetUrlResolver) {
@@ -108,30 +215,76 @@ export class AssetModelLoader {
     return `${this.assetBaseUrl}/${normalized}`;
   }
 
+  private async resolveTextureTarget(relPath: string): Promise<{ effectiveKey: string; url: string }> {
+    const normalized = normalizeAssetPath(relPath);
+    if (!LOSSLESS_DATA_TEXTURE_RE.test(normalized) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(normalized)) {
+      const webpPath = normalized.replace(/\.png$/i, '.webp');
+      try {
+        return { effectiveKey: webpPath, url: await this.resolveUrl(webpPath) };
+      } catch {
+        // Fallback to original path below
+      }
+    }
+    return { effectiveKey: normalized, url: await this.resolveUrl(normalized) };
+  }
+
   /**
    * Resolve a texture path, automatically preferring compressed `.webp` variants when
    * legacy GLB external URIs reference `.png` arena textures converted by the asset pipeline.
    */
   async resolveTextureUrl(relPath: string): Promise<string> {
-    const normalized = normalizeAssetPath(relPath);
-    if (!LOSSLESS_DATA_TEXTURE_RE.test(normalized) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(normalized)) {
-      const webpPath = normalized.replace(/\.png$/i, '.webp');
-      try {
-        return await this.resolveUrl(webpPath);
-      } catch {
-        // Fallback to original path below
-      }
-    }
-    return this.resolveUrl(normalized);
+    const target = await this.resolveTextureTarget(relPath);
+    return target.url;
   }
 
   async loadArrayBuffer(relPath: string): Promise<ArrayBuffer> {
-    const url = await this.resolveUrl(relPath);
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch asset '${relPath}' (${resp.status} ${resp.statusText})`);
+    const normalized = normalizeAssetPath(relPath);
+    const url = await this.resolveUrl(normalized);
+    const fetchBuf = async (targetUrl: string, noStore: boolean): Promise<ArrayBuffer> => {
+      const resp = await fetch(targetUrl, noStore ? { cache: 'no-store' } : undefined);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch asset '${normalized}' (${resp.status} ${resp.statusText})`);
+      }
+      return resp.arrayBuffer();
+    };
+
+    try {
+      return await fetchBuf(url, false);
+    } catch (err) {
+      if (!isBlobUrl(url)) throw err;
+      const originUrl = await this.recoverCorruptAssetUrl(normalized, 'glb', err);
+      const buffer = await fetchBuf(originUrl, true);
+      await this.tryStoreRepairedBytes(normalized, buffer);
+      return buffer;
     }
-    return resp.arrayBuffer();
+  }
+
+  /**
+   * Force-evict a cached text/XML asset and fetch it once directly from network origin (`?v=<sha8>`).
+   * Used by callers such as `ArenaSceneManager` if downstream MJCF/XML parsing fails on a cached blob.
+   */
+  async refetchTextFromOrigin(relPath: string, err?: unknown): Promise<string> {
+    const key = normalizeAssetPath(relPath);
+    this.textCache.delete(key);
+    this.jsonCache.delete(key);
+
+    const isXml = key.toLowerCase().endsWith('.xml');
+    const originUrl = await this.recoverCorruptAssetUrl(key, isXml ? 'xml' : 'text', err);
+    const resp = await fetch(originUrl, { cache: 'no-store' });
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch text asset '${key}' from origin (${resp.status})`);
+    }
+    const text = await resp.text();
+    if (isXml) {
+      assertValidXmlText(text, key);
+    }
+    const encoded = new TextEncoder().encode(text);
+    await this.tryStoreRepairedBytes(
+      key,
+      encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+      isXml ? 'application/xml' : 'text/plain',
+    );
+    return text;
   }
 
   async loadText(relPath: string): Promise<string> {
@@ -139,13 +292,36 @@ export class AssetModelLoader {
     const cached = this.textCache.get(key);
     if (cached) return cached;
 
+    const isXml = key.toLowerCase().endsWith('.xml');
+
     const promise = (async () => {
       const url = await this.resolveUrl(key);
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch text asset '${key}' (${resp.status})`);
+      const readAndValidate = async (targetUrl: string, noStore: boolean): Promise<string> => {
+        const resp = await fetch(targetUrl, noStore ? { cache: 'no-store' } : undefined);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch text asset '${key}' (${resp.status})`);
+        }
+        const text = await resp.text();
+        if (isXml) {
+          assertValidXmlText(text, key);
+        }
+        return text;
+      };
+
+      try {
+        return await readAndValidate(url, false);
+      } catch (err) {
+        if (!isBlobUrl(url)) throw err;
+        const originUrl = await this.recoverCorruptAssetUrl(key, isXml ? 'xml' : 'text', err);
+        const text = await readAndValidate(originUrl, true);
+        const encoded = new TextEncoder().encode(text);
+        await this.tryStoreRepairedBytes(
+          key,
+          encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+          isXml ? 'application/xml' : 'text/plain',
+        );
+        return text;
       }
-      return resp.text();
     })();
 
     this.textCache.set(key, promise);
@@ -159,8 +335,33 @@ export class AssetModelLoader {
     if (cached) return cached as Promise<T>;
 
     const promise = (async () => {
-      const text = await this.loadText(key);
-      return JSON.parse(text) as T;
+      const url = await this.resolveUrl(key);
+      const readAndParse = async (targetUrl: string, noStore: boolean): Promise<{ text: string; data: T }> => {
+        const resp = await fetch(targetUrl, noStore ? { cache: 'no-store' } : undefined);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch JSON asset '${key}' (${resp.status})`);
+        }
+        const text = await resp.text();
+        const data = JSON.parse(text) as T;
+        return { text, data };
+      };
+
+      try {
+        const { data } = await readAndParse(url, false);
+        return data;
+      } catch (err) {
+        if (!isBlobUrl(url)) throw err;
+        this.textCache.delete(key);
+        const originUrl = await this.recoverCorruptAssetUrl(key, 'json', err);
+        const { text, data } = await readAndParse(originUrl, true);
+        const encoded = new TextEncoder().encode(text);
+        await this.tryStoreRepairedBytes(
+          key,
+          encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+          'application/json',
+        );
+        return data;
+      }
     })();
 
     this.jsonCache.set(key, promise);
@@ -171,7 +372,8 @@ export class AssetModelLoader {
   /**
    * Load and decode a Meshopt + WebP GLB asset.
    * Resolves external texture references via `assetUrlResolver` (or `./assets`) cleanly,
-   * even when the GLB itself came from a `blob:` URL.
+   * and automatically self-heals corrupt cached `blob:` GLBs by evicting the bad entry from
+   * `simmaster-assets` and retrying once directly from network origin (`?v=<sha8>`).
    */
   async loadGlb(relPath: string): Promise<GLTF> {
     const key = normalizeAssetPath(relPath);
@@ -180,49 +382,88 @@ export class AssetModelLoader {
 
     const promise = (async () => {
       await ensureMeshoptReady();
-      const buffer = await this.loadArrayBuffer(key);
-      const externalUris = extractGlbExternalImageUris(buffer);
       const glbDir = dirnamePosix(key);
 
-      // Pre-resolve every external image URI so LoadingManager can rewrite synchronously
-      const urlMap = new Map<string, string>();
-      if (externalUris.length > 0) {
-        await Promise.all(
-          externalUris.map(async (rawUri) => {
-            const joined = normalizeAssetPath(glbDir ? `${glbDir}/${rawUri}` : rawUri);
-            try {
-              const resolved = await this.resolveTextureUrl(joined);
-              urlMap.set(rawUri, resolved);
-              urlMap.set(`./${rawUri}`, resolved);
-              urlMap.set(joined, resolved);
-            } catch {
-              // If external texture is unavailable, leave default URL so loader handles fallback
-            }
-          }),
-        );
+      const loadAndParseGlb = async (
+        targetUrl: string,
+        forceOriginExternal: boolean,
+      ): Promise<{ gltf: GLTF; buffer: ArrayBuffer; blobExternalKeys: string[] }> => {
+        const resp = await fetch(targetUrl, forceOriginExternal ? { cache: 'no-store' } : undefined);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch GLB '${key}' (${resp.status} ${resp.statusText})`);
+        }
+        const buffer = await resp.arrayBuffer();
+        if (buffer.byteLength < 20) {
+          throw new Error(`Truncated/corrupt GLB payload for '${key}' (${buffer.byteLength} B)`);
+        }
+
+        const externalUris = extractGlbExternalImageUris(buffer);
+        const urlMap = new Map<string, string>();
+        const blobExternalKeys: string[] = [];
+
+        if (externalUris.length > 0) {
+          await Promise.all(
+            externalUris.map(async (rawUri) => {
+              const joined = normalizeAssetPath(glbDir ? `${glbDir}/${rawUri}` : rawUri);
+              try {
+                if (forceOriginExternal) {
+                  const preferredKey =
+                    !LOSSLESS_DATA_TEXTURE_RE.test(joined) && KNOWN_WEBP_CONVERTED_TEXTURE_RE.test(joined)
+                      ? joined.replace(/\.png$/i, '.webp')
+                      : joined;
+                  const resolved = this.getDirectOriginUrl(preferredKey);
+                  urlMap.set(rawUri, resolved);
+                  urlMap.set(`./${rawUri}`, resolved);
+                  urlMap.set(joined, resolved);
+                } else {
+                  const target = await this.resolveTextureTarget(joined);
+                  if (isBlobUrl(target.url)) {
+                    blobExternalKeys.push(target.effectiveKey);
+                  }
+                  urlMap.set(rawUri, target.url);
+                  urlMap.set(`./${rawUri}`, target.url);
+                  urlMap.set(joined, target.url);
+                }
+              } catch {
+                // If external texture is unavailable, leave default URL so loader handles fallback
+              }
+            }),
+          );
+        }
+
+        const manager = new THREE.LoadingManager();
+        manager.setURLModifier((requestedUrl: string) => {
+          const direct = urlMap.get(requestedUrl);
+          if (direct) return direct;
+          // Strip virtual prefix if Three.js prepended one
+          const stripped = requestedUrl.replace(/^__simmaster_virtual__\//, '');
+          const byStripped = urlMap.get(stripped);
+          if (byStripped) return byStripped;
+          const normalized = normalizeAssetPath(
+            glbDir && !stripped.startsWith('http') && !stripped.startsWith('blob:') && !stripped.startsWith('data:')
+              ? `${glbDir}/${stripped}`
+              : stripped,
+          );
+          return urlMap.get(normalized) ?? requestedUrl;
+        });
+
+        const loader = new GLTFLoader(manager);
+        loader.setMeshoptDecoder(MeshoptDecoder);
+        const gltf = await loader.parseAsync(buffer, '__simmaster_virtual__/');
+        return { gltf, buffer, blobExternalKeys };
+      };
+
+      const url = await this.resolveUrl(key);
+      try {
+        const result = await loadAndParseGlb(url, false);
+        return result.gltf;
+      } catch (err) {
+        if (!isBlobUrl(url)) throw err;
+        const originUrl = await this.recoverCorruptAssetUrl(key, 'glb', err);
+        const retried = await loadAndParseGlb(originUrl, true);
+        await this.tryStoreRepairedBytes(key, retried.buffer, 'model/gltf-binary');
+        return retried.gltf;
       }
-
-      const manager = new THREE.LoadingManager();
-      manager.setURLModifier((requestedUrl: string) => {
-        const direct = urlMap.get(requestedUrl);
-        if (direct) return direct;
-        // Strip virtual prefix if Three.js prepended one
-        const stripped = requestedUrl.replace(/^__simmaster_virtual__\//, '');
-        const byStripped = urlMap.get(stripped);
-        if (byStripped) return byStripped;
-        const normalized = normalizeAssetPath(
-          glbDir && !stripped.startsWith('http') && !stripped.startsWith('blob:') && !stripped.startsWith('data:')
-            ? `${glbDir}/${stripped}`
-            : stripped,
-        );
-        return urlMap.get(normalized) ?? requestedUrl;
-      });
-
-      const loader = new GLTFLoader(manager);
-      loader.setMeshoptDecoder(MeshoptDecoder);
-
-      const gltf = await loader.parseAsync(buffer, '__simmaster_virtual__/');
-      return gltf;
     })();
 
     this.glbCache.set(key, promise);
@@ -230,7 +471,7 @@ export class AssetModelLoader {
     return promise;
   }
 
-  /** Load an image texture (PNG/WebP) with optional sRGB color space and glTF UV convention. */
+  /** Load an image texture (PNG/WebP) with optional sRGB color space, glTF UV convention, and corrupt-blob self-heal. */
   async loadTexture(
     relPath: string,
     options: { srgb?: boolean; flipY?: boolean; anisotropy?: number } = {},
@@ -241,15 +482,28 @@ export class AssetModelLoader {
     if (cached) return cached;
 
     const promise = (async () => {
-      const url = await this.resolveTextureUrl(key);
-      const loader = new THREE.TextureLoader();
-      const tex = await loader.loadAsync(url);
-      tex.colorSpace = options.srgb === false ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-      tex.flipY = options.flipY === true;
-      if (options.anisotropy && options.anisotropy > 1) {
-        tex.anisotropy = options.anisotropy;
+      const target = await this.resolveTextureTarget(key);
+      const loadFromUrl = async (targetUrl: string): Promise<THREE.Texture> => {
+        const loader = new THREE.TextureLoader();
+        const tex = await loader.loadAsync(targetUrl);
+        tex.colorSpace = options.srgb === false ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+        tex.flipY = options.flipY === true;
+        if (options.anisotropy && options.anisotropy > 1) {
+          tex.anisotropy = options.anisotropy;
+        }
+        tex.needsUpdate = true;
+        return tex;
+      };
+
+      let tex: THREE.Texture;
+      try {
+        tex = await loadFromUrl(target.url);
+      } catch (err) {
+        if (!isBlobUrl(target.url)) throw err;
+        const originUrl = await this.recoverCorruptAssetUrl(target.effectiveKey, 'texture', err);
+        tex = await loadFromUrl(originUrl);
       }
-      tex.needsUpdate = true;
+
       if (!this.disposed) {
         this.resolvedTextures.push(tex);
       }
@@ -261,19 +515,31 @@ export class AssetModelLoader {
     return promise;
   }
 
-  /** Load an RGBE `.hdr` environment map; returns null cleanly if unavailable. */
+  /** Load an RGBE `.hdr` environment map; self-heals corrupt blobs once and returns null cleanly if unavailable. */
   async loadHdr(relPath: string): Promise<THREE.DataTexture | null> {
     const key = normalizeAssetPath(relPath);
     const cached = this.hdrCache.get(key);
     if (cached) return cached;
 
     const promise = (async () => {
-      try {
-        const url = await this.resolveUrl(key);
+      const loadFromUrl = async (targetUrl: string): Promise<THREE.DataTexture> => {
         const loader = new RGBELoader();
         loader.setDataType(THREE.HalfFloatType);
-        const hdr = await loader.loadAsync(url);
+        const hdr = await loader.loadAsync(targetUrl);
         hdr.mapping = THREE.EquirectangularReflectionMapping;
+        return hdr;
+      };
+
+      try {
+        const url = await this.resolveUrl(key);
+        let hdr: THREE.DataTexture;
+        try {
+          hdr = await loadFromUrl(url);
+        } catch (err) {
+          if (!isBlobUrl(url)) throw err;
+          const originUrl = await this.recoverCorruptAssetUrl(key, 'hdr', err);
+          hdr = await loadFromUrl(originUrl);
+        }
         if (!this.disposed) {
           this.resolvedTextures.push(hdr);
         }

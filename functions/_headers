@@ -13,7 +13,7 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
-/assets/asset-manifest.json
+/assets/manifest.json
   ! Cache-Control
   Cache-Control: no-cache, no-store, must-revalidate
   Access-Control-Allow-Origin: *

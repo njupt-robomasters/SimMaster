@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CameraMode } from '@/contracts';
+import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { KeyCapBadge } from './KeyCapBadge';
@@ -58,20 +59,6 @@ function formatKeyCapLabel(code: string | undefined, fallback: string): string {
   if (code.startsWith('Key') && code.length === 4) return code.slice(3);
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
   return code;
-}
-
-function toggleBrowserFullscreen(): void {
-  if (typeof window === 'undefined') return;
-  const desktop = (window as Window & { simmasterDesktop?: { isElectron?: boolean; toggleFullscreen?: () => Promise<void> } }).simmasterDesktop;
-  if (desktop?.isElectron && desktop.toggleFullscreen) {
-    void desktop.toggleFullscreen();
-    return;
-  }
-  if (document.fullscreenElement) {
-    void document.exitFullscreen().catch(() => {});
-  } else {
-    void document.documentElement.requestFullscreen?.().catch(() => {});
-  }
 }
 
 function HintChip({ item }: { item: ControlHintItem }) {
@@ -174,7 +161,7 @@ export function ControlHintStrip({
   const keyBindings = useAppStore((s) => s.keyBindings);
   const hudScale = useViewportHudScale(1920, 1080, 0.72, 1.15);
 
-  const handleFullscreen = onToggleFullscreen ?? toggleBrowserFullscreen;
+  const handleFullscreen = onToggleFullscreen ?? togglePlatformFullscreen;
   const handleMenu =
     onOpenMenu ??
     (() => {

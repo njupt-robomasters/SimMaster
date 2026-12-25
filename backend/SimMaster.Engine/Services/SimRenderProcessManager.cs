@@ -164,10 +164,15 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         _listener.Start(1);
         var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
+        var workingDir = !string.IsNullOrWhiteSpace(_assets.AssetsRootDir)
+            && Directory.GetParent(_assets.AssetsRootDir) is { Exists: true } assetsParent
+            ? assetsParent.FullName
+            : _paths.AppRootDir;
+
         var psi = new ProcessStartInfo
         {
             FileName = _executablePath!,
-            WorkingDirectory = _paths.AppRootDir,
+            WorkingDirectory = workingDir,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,

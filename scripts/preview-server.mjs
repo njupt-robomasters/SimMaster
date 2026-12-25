@@ -2,7 +2,7 @@
 /**
  * Local and LAN preview static web server (default port 18080, non-HTTPS compatible).
  * Serves `tmp/preview/web/` by default (override via `--dir <path>`) with cache headers:
- * - `index.html` and `assets/asset-manifest.json`: `Cache-Control: no-cache, no-store, must-revalidate`
+ * - `index.html` and `assets/manifest.json`: `Cache-Control: no-cache, no-store, must-revalidate`
  * - Hashed JS/CSS chunks: `Cache-Control: public, max-age=31536000, immutable`
  * - CORS + Private Network Access headers for LAN browsers and local engine connections.
  *
@@ -168,8 +168,9 @@ const server = http.createServer(async (req, res) => {
   const baseName = path.basename(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
+  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
   let cacheControl = 'public, max-age=3600';
-  if (baseName === 'index.html' || baseName === 'asset-manifest.json') {
+  if (baseName === 'index.html' || normalizedPath.endsWith('/assets/manifest.json')) {
     cacheControl = 'no-cache, no-store, must-revalidate';
   } else if (filePath.includes(`${path.sep}assets${path.sep}`) && /\.[a-f0-9]{8,}\.(js|css)$/i.test(baseName)) {
     cacheControl = 'public, max-age=31536000, immutable';

@@ -1106,7 +1106,7 @@ export class ArenaSceneManager {
               .catch(() => ({ arenas: [], venues: [] })),
         this.assetManifestLoaded
           ? Promise.resolve(null)
-          : this.loader.loadJson<AssetManifestLite>('asset-manifest.json').catch(() => null),
+          : this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null),
       ]);
       if (epoch !== this.loadEpoch) return;
       this.manifestCache = arenasManifest;
@@ -1223,10 +1223,8 @@ export class ArenaSceneManager {
   }
 
   private async loadRawLinearTexture(relPath: string): Promise<THREE.Texture | null> {
-    try {
-      // Use resolveUrl() directly so lossless floor-print.png is never rewritten to lossy .webp
-      const url = await this.loader.resolveUrl(relPath);
-      const tex = await new THREE.TextureLoader().loadAsync(url);
+    const loadFromUrl = async (targetUrl: string): Promise<THREE.Texture> => {
+      const tex = await new THREE.TextureLoader().loadAsync(targetUrl);
       tex.colorSpace = THREE.NoColorSpace;
       tex.flipY = false;
       tex.generateMipmaps = true;
@@ -1237,6 +1235,20 @@ export class ArenaSceneManager {
       tex.anisotropy = this.maxAnisotropy;
       tex.needsUpdate = true;
       return tex;
+    };
+
+    try {
+      // Use resolveUrl() directly so lossless floor-print.png is never rewritten to lossy .webp
+      const url = await this.loader.resolveUrl(relPath);
+      try {
+        return await loadFromUrl(url);
+      } catch (err) {
+        if (url.startsWith('blob:') && typeof this.loader.recoverCorruptAssetUrl === 'function') {
+          const originUrl = await this.loader.recoverCorruptAssetUrl(relPath, 'texture', err);
+          return await loadFromUrl(originUrl);
+        }
+        throw err;
+      }
     } catch {
       return null;
     }
@@ -1314,9 +1326,21 @@ export class ArenaSceneManager {
     try {
       this.propAssembly = PropAssembly.parseMjcf(propsXml);
     } catch (err) {
-      console.warn('[ArenaSceneManager] Failed to parse props.xml:', err);
-      this.propAssembly = null;
-      return;
+      if (typeof this.loader.refetchTextFromOrigin === 'function') {
+        try {
+          const freshXml = await this.loader.refetchTextFromOrigin(`${arenaDir}/physics/props.xml`, err);
+          if (epoch !== this.loadEpoch) return;
+          this.propAssembly = PropAssembly.parseMjcf(freshXml);
+        } catch (retryErr) {
+          console.warn('[ArenaSceneManager] Failed to parse props.xml after origin retry:', retryErr);
+          this.propAssembly = null;
+          return;
+        }
+      } else {
+        console.warn('[ArenaSceneManager] Failed to parse props.xml:', err);
+        this.propAssembly = null;
+        return;
+      }
     }
 
     const propNames = ['base', 'station', 'energy', 'core', 'outpost'] as const;

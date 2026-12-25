@@ -20,6 +20,8 @@ import {
   IDENTITY_STORAGE_KEY,
   IdentityService,
   LAST_SESSION_STORAGE_KEY,
+  LEGACY_IDENTITY_STORAGE_KEY,
+  LEGACY_LAST_SESSION_STORAGE_KEY,
   PUBLIC_PLAYER_ID_PATTERN,
   type StorageLike,
 } from '../IdentityService';
@@ -392,5 +394,41 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
       savedAtMs: Date.now() - 48 * 60 * 60 * 1000,
     });
     expect(service.getLastSession(24 * 60 * 60 * 1000)).toBeNull();
+  });
+
+  it('silently migrates legacy simmaster.identity.v1 and simmaster.lastSession.v1 keys on first read', async () => {
+    expect(IDENTITY_STORAGE_KEY).toBe('simmaster.identity');
+    expect(LAST_SESSION_STORAGE_KEY).toBe('simmaster.lastSession');
+
+    const fresh = await new IdentityService({ storage: new MockStorage() }).createIdentity(
+      'Legacy Key Pilot'
+    );
+    const storage = new MockStorage();
+    storage.setItem(LEGACY_IDENTITY_STORAGE_KEY, JSON.stringify(fresh));
+    storage.setItem(
+      LEGACY_LAST_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        roomId: 'room_legacy',
+        roomCode: '654321',
+        roomName: 'Legacy Room',
+        role: 0,
+        robotId: 1,
+        profileId: 'wheel_leg',
+        source: 'lan-ws',
+        savedAtMs: Date.now(),
+      })
+    );
+
+    const service = new IdentityService({ storage });
+    const migratedId = service.getIdentity();
+    expect(migratedId?.publicPlayerId).toBe(fresh.publicPlayerId);
+    expect(migratedId?.privateKeyB64).toBe(fresh.privateKeyB64);
+    expect(storage.getItem(IDENTITY_STORAGE_KEY)).toBeTruthy();
+    expect(storage.getItem(LEGACY_IDENTITY_STORAGE_KEY)).toBeNull();
+
+    const migratedSession = service.getLastSession();
+    expect(migratedSession?.roomCode).toBe('654321');
+    expect(storage.getItem(LAST_SESSION_STORAGE_KEY)).toBeTruthy();
+    expect(storage.getItem(LEGACY_LAST_SESSION_STORAGE_KEY)).toBeNull();
   });
 });

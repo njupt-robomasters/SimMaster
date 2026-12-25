@@ -18,10 +18,13 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     const pngPath = path.join(arenaDir, 'floor-print.png');
     const webpPath = path.join(arenaDir, 'floor-print.webp');
     const jsonPath = path.join(arenaDir, 'floor-print.json');
-    const manifestPath = path.join(ASSETS_ROOT, 'asset-manifest.json');
+    const manifestPath = path.join(ASSETS_ROOT, 'manifest.json');
+    const legacyManifestPath = path.join(ASSETS_ROOT, 'asset-manifest.json');
 
     expect(fs.existsSync(pngPath)).toBe(true);
     expect(fs.existsSync(webpPath)).toBe(false);
+    expect(fs.existsSync(manifestPath)).toBe(true);
+    expect(fs.existsSync(legacyManifestPath)).toBe(false);
 
     const pngBuf = fs.readFileSync(pngPath);
     const pngSha = crypto.createHash('sha256').update(pngBuf).digest('hex');
@@ -109,7 +112,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
 
   it('does not fetch non-existent props.xml or floor-print.json when loading rmul2027_3v3 or rmul2027_1v1', async () => {
     const manifestJson = JSON.parse(
-      fs.readFileSync(path.join(ASSETS_ROOT, 'asset-manifest.json'), 'utf8'),
+      fs.readFileSync(path.join(ASSETS_ROOT, 'manifest.json'), 'utf8'),
     );
     const arenasManifestJson = JSON.parse(
       fs.readFileSync(path.join(ASSETS_ROOT, 'arenas/manifest.json'), 'utf8'),
@@ -120,7 +123,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       loadJson: vi.fn(async (relPath: string) => {
         requestedPaths.push(relPath);
         if (relPath === 'arenas/manifest.json') return arenasManifestJson;
-        if (relPath === 'asset-manifest.json') return manifestJson;
+        if (relPath === 'manifest.json') return manifestJson;
         throw new Error(`Unexpected 404 JSON fetch: ${relPath}`);
       }),
       loadText: vi.fn(async (relPath: string) => {
@@ -226,5 +229,153 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     expect(propsRoot.visible).toBe(true);
     expect(venueRoot.visible).toBe(true);
     mgr.dispose();
+  });
+
+  it('auto self-heals corrupt cached blob URLs for GLB, texture, JSON, and XML by evicting from simmaster-assets and retrying once from origin (?v=<sha8>)', async () => {
+    const evicted: string[] = [];
+    const repaired: string[] = [];
+    const warnings: string[] = [];
+    const shaByPath: Record<string, string> = {
+      'arenas/test/field.glb': '11223344aabbccdd',
+      'arenas/test/floor-print.png': '55667788eeff0011',
+      'arenas/test/floor-print.json': '99aabbcc11223344',
+      'arenas/test/physics/props.xml': 'ddeeff0055667788',
+    };
+
+    const recovery = {
+      evictCachedAsset: vi.fn(async (relPath: string) => {
+        evicted.push(relPath);
+      }),
+      getAssetUrl: (relPath: string) => {
+        const sha = shaByPath[relPath];
+        return sha ? `./assets/${relPath}?v=${sha.slice(0, 8)}` : `./assets/${relPath}`;
+      },
+      storeRepairedAsset: vi.fn(async (relPath: string) => {
+        repaired.push(relPath);
+      }),
+    };
+
+    // Build a minimal valid GLB buffer (empty valid glTF 2.0 scene)
+    const gltfJsonStr = JSON.stringify({ asset: { version: '2.0' }, scenes: [{}], scene: 0 });
+    const gltfJsonRaw = new TextEncoder().encode(gltfJsonStr);
+    const pad = (4 - (gltfJsonRaw.byteLength % 4)) % 4;
+    const gltfJsonPadded = new Uint8Array(gltfJsonRaw.byteLength + pad);
+    gltfJsonPadded.set(gltfJsonRaw);
+    gltfJsonPadded.fill(0x20, gltfJsonRaw.byteLength);
+    const validGlb = new ArrayBuffer(12 + 8 + gltfJsonPadded.byteLength);
+    const dv = new DataView(validGlb);
+    dv.setUint32(0, 0x46546c67, true); // 'glTF'
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, validGlb.byteLength, true);
+    dv.setUint32(12, gltfJsonPadded.byteLength, true);
+    dv.setUint32(16, 0x4e4f534a, true); // 'JSON'
+    new Uint8Array(validGlb, 20).set(gltfJsonPadded);
+
+    const fetchCalls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchCalls.push(url);
+      // Corrupt cached blob responses
+      if (url === 'blob:https://simmaster.local/corrupt-glb') {
+        return new Response(new Uint8Array([0x00, 0x01, 0x02]), { status: 200 });
+      }
+      if (url === 'blob:https://simmaster.local/corrupt-json') {
+        return new Response('{broken json!!!', { status: 200 });
+      }
+      if (url === 'blob:https://simmaster.local/corrupt-xml') {
+        return new Response('NOT_XML_AT_ALL', { status: 200 });
+      }
+      // Healthy origin responses (?v=<sha8>)
+      if (url === './assets/arenas/test/field.glb?v=11223344') {
+        return new Response(validGlb, {
+          status: 200,
+          headers: { 'Content-Type': 'model/gltf-binary' },
+        });
+      }
+      if (url === './assets/arenas/test/floor-print.json?v=99aabbcc') {
+        return new Response(JSON.stringify({ version: 1, pixelsPerMetre: 128, patches: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === './assets/arenas/test/physics/props.xml?v=ddeeff00') {
+        return new Response('<mujoco model="props"><worldbody/></mujoco>', {
+          status: 200,
+          headers: { 'Content-Type': 'application/xml' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const texLoadCalls: string[] = [];
+    const texSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, 'loadAsync')
+      .mockImplementation(async (url: string) => {
+        texLoadCalls.push(url);
+        if (url === 'blob:https://simmaster.local/corrupt-tex') {
+          throw new Error('Failed to decode corrupted blob image');
+        }
+        if (url === './assets/arenas/test/floor-print.png?v=55667788') {
+          return new THREE.Texture();
+        }
+        throw new Error(`Unexpected texture URL: ${url}`);
+      });
+
+    try {
+      const loader = new AssetModelLoader({
+        assetUrlResolver: async (rel) => {
+          if (rel === 'arenas/test/field.glb') return 'blob:https://simmaster.local/corrupt-glb';
+          if (rel === 'arenas/test/floor-print.png') return 'blob:https://simmaster.local/corrupt-tex';
+          if (rel === 'arenas/test/floor-print.json') return 'blob:https://simmaster.local/corrupt-json';
+          if (rel === 'arenas/test/physics/props.xml') return 'blob:https://simmaster.local/corrupt-xml';
+          return `./assets/${rel}`;
+        },
+        corruptAssetRecovery: recovery,
+        onWarn: (msg) => warnings.push(msg),
+      });
+
+      // 1) Corrupt GLB blob -> evicts & retries ONCE from ?v=11223344
+      const gltf = await loader.loadGlb('arenas/test/field.glb');
+      expect(gltf.scene).toBeDefined();
+
+      // 2) Corrupt Texture blob -> evicts & retries ONCE from ?v=55667788
+      const tex = await loader.loadTexture('arenas/test/floor-print.png', { srgb: false });
+      expect(tex).toBeInstanceOf(THREE.Texture);
+
+      // 3) Corrupt JSON blob -> evicts & retries ONCE from ?v=99aabbcc
+      const json = await loader.loadJson<{ version: number }>('arenas/test/floor-print.json');
+      expect(json.version).toBe(1);
+
+      // 4) Corrupt XML blob -> evicts & retries ONCE from ?v=ddeeff00
+      const xml = await loader.loadText('arenas/test/physics/props.xml');
+      expect(xml).toContain('<mujoco');
+
+      expect(evicted).toEqual([
+        'arenas/test/field.glb',
+        'arenas/test/floor-print.png',
+        'arenas/test/floor-print.json',
+        'arenas/test/physics/props.xml',
+      ]);
+      expect(fetchCalls).toContain('./assets/arenas/test/field.glb?v=11223344');
+      expect(fetchCalls).toContain('./assets/arenas/test/floor-print.json?v=99aabbcc');
+      expect(fetchCalls).toContain('./assets/arenas/test/physics/props.xml?v=ddeeff00');
+      expect(texLoadCalls).toEqual([
+        'blob:https://simmaster.local/corrupt-tex',
+        './assets/arenas/test/floor-print.png?v=55667788',
+      ]);
+      expect(repaired).toEqual([
+        'arenas/test/field.glb',
+        'arenas/test/floor-print.json',
+        'arenas/test/physics/props.xml',
+      ]);
+      expect(warnings).toHaveLength(4);
+      expect(warnings.every((w) => w.includes('simmaster-assets'))).toBe(true);
+
+      loader.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+      texSpy.mockRestore();
+    }
   });
 });

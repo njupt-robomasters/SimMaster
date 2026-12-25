@@ -34,12 +34,20 @@ import {
   deleteIdentityFromVault,
   IDENTITY_STORAGE_KEY,
   IDENTITY_VAULT_DB_NAME,
+  LEGACY_IDENTITY_STORAGE_KEY,
+  LEGACY_IDENTITY_VAULT_DB_NAME,
   loadIdentityFromVault,
   saveIdentityToVault,
 } from './identityVault';
 
-export { IDENTITY_STORAGE_KEY, IDENTITY_VAULT_DB_NAME };
-export const LAST_SESSION_STORAGE_KEY = 'simmaster.lastSession.v1';
+export {
+  IDENTITY_STORAGE_KEY,
+  IDENTITY_VAULT_DB_NAME,
+  LEGACY_IDENTITY_STORAGE_KEY,
+  LEGACY_IDENTITY_VAULT_DB_NAME,
+};
+export const LAST_SESSION_STORAGE_KEY = 'simmaster.lastSession';
+export const LEGACY_LAST_SESSION_STORAGE_KEY = 'simmaster.lastSession.v1';
 export const PUBLIC_PLAYER_ID_PATTERN = /^\d{4}-\d{4}-\d{4}$/;
 
 const UID_MODULUS = 1_000_000_000_000n; // 10^12 -> 12-digit decimal UID
@@ -90,7 +98,7 @@ export interface IdentityServiceOptions {
   storage?: StorageLike | null;
   /** Override `crypto.subtle` (pass `null` to simulate non-HTTPS LAN contexts). */
   subtle?: SubtleCrypto | null;
-  /** Override IndexedDB factory used by the isolated `simmaster-identity-vault`. */
+  /** Override IndexedDB factory used by the isolated `simmaster-identity` vault. */
   indexedDB?: IDBFactory | null;
 }
 
@@ -496,7 +504,12 @@ export class IdentityService {
     if (this.cachedIdentity !== undefined) {
       return this.cachedIdentity;
     }
-    const raw = this.storage.getItem(IDENTITY_STORAGE_KEY);
+    let raw = this.storage.getItem(IDENTITY_STORAGE_KEY);
+    let fromLegacyKey = false;
+    if (!raw) {
+      raw = this.storage.getItem(LEGACY_IDENTITY_STORAGE_KEY);
+      fromLegacyKey = Boolean(raw);
+    }
     if (!raw) {
       this.cachedIdentity = null;
       return null;
@@ -509,8 +522,11 @@ export class IdentityService {
         return null;
       }
       this.cachedIdentity = normalized.record;
-      if (normalized.migrated) {
+      if (normalized.migrated || fromLegacyKey) {
         this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(normalized.record));
+        if (fromLegacyKey) {
+          this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
+        }
         void saveIdentityToVault(normalized.record, { indexedDB: this.vaultIndexedDB });
       }
       return normalized.record;
@@ -521,8 +537,9 @@ export class IdentityService {
   }
 
   /**
-   * Attempts to recover a persisted identity from the isolated `simmaster-identity-vault`
-   * IndexedDB if `localStorage` was cleared externally.
+   * Attempts to recover a persisted identity from the isolated `simmaster-identity`
+   * IndexedDB (with silent 1-time migration from legacy `simmaster-identity-vault`)
+   * if `localStorage` was cleared externally.
    */
   async restoreFromVault(): Promise<LocalIdentityRecord | null> {
     const existing = this.getIdentity();
@@ -821,12 +838,13 @@ export class IdentityService {
 
   /**
    * Explicitly deletes the local private key from BOTH protected `localStorage`
-   * and the isolated `simmaster-identity-vault` IndexedDB.
+   * and the isolated `simmaster-identity` IndexedDB (plus legacy keys/vault if present).
    * Only invoked after explicit user confirmation in IdentityModal.
    */
   clearIdentity(): void {
     this.cachedIdentity = null;
     this.storage.removeItem(IDENTITY_STORAGE_KEY);
+    this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
     void deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
     this.emitChange(null);
   }
@@ -834,6 +852,7 @@ export class IdentityService {
   async clearIdentityAsync(): Promise<void> {
     this.cachedIdentity = null;
     this.storage.removeItem(IDENTITY_STORAGE_KEY);
+    this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
     await deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
     this.emitChange(null);
   }
@@ -1043,7 +1062,12 @@ export class IdentityService {
   }
 
   getLastSession(maxAgeMs = 24 * 60 * 60 * 1000): LastRoomSession | null {
-    const raw = this.storage.getItem(LAST_SESSION_STORAGE_KEY);
+    let raw = this.storage.getItem(LAST_SESSION_STORAGE_KEY);
+    let fromLegacy = false;
+    if (!raw) {
+      raw = this.storage.getItem(LEGACY_LAST_SESSION_STORAGE_KEY);
+      fromLegacy = Boolean(raw);
+    }
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw) as Partial<LastRoomSession>;
@@ -1057,7 +1081,7 @@ export class IdentityService {
       if (maxAgeMs > 0 && Date.now() - parsed.savedAtMs > maxAgeMs) {
         return null;
       }
-      return {
+      const result: LastRoomSession = {
         roomId: parsed.roomId,
         roomCode: parsed.roomCode,
         roomName: typeof parsed.roomName === 'string' ? parsed.roomName : '',
@@ -1070,6 +1094,11 @@ export class IdentityService {
         lanPort: parsed.lanPort,
         savedAtMs: parsed.savedAtMs,
       };
+      if (fromLegacy) {
+        this.storage.setItem(LAST_SESSION_STORAGE_KEY, JSON.stringify(result));
+        this.storage.removeItem(LEGACY_LAST_SESSION_STORAGE_KEY);
+      }
+      return result;
     } catch {
       return null;
     }
@@ -1077,6 +1106,7 @@ export class IdentityService {
 
   clearLastSession(): void {
     this.storage.removeItem(LAST_SESSION_STORAGE_KEY);
+    this.storage.removeItem(LEGACY_LAST_SESSION_STORAGE_KEY);
   }
 
   private persistIdentity(record: LocalIdentityRecord): void {

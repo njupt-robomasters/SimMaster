@@ -1,11 +1,12 @@
 import {
-  IDENTITY_STORAGE_KEY,
   PROTECTED_IDENTITY_DB_NAMES,
   PROTECTED_IDENTITY_STORAGE_KEYS,
 } from './identityVault';
 
-/** Known non-identity IndexedDB databases created by SimMaster-Web (assets & offline logs). */
+/** Known non-identity IndexedDB databases (current & legacy) created by SimMaster-Web. */
 export const KNOWN_CACHE_INDEXED_DB_NAMES: readonly string[] = [
+  'simmaster-assets',
+  'simmaster-logs',
   'simmaster-assets-v1',
   'simmaster-logs-v1',
 ];
@@ -100,10 +101,11 @@ function deleteIndexedDbSafe(
 }
 
 /**
- * Thoroughly clears ALL web caches (CacheStorage, non-identity IndexedDB databases,
- * temporary localStorage/sessionStorage entries, and Service Workers) while
- * HARD-EXEMPTING the user's local identity private key (`simmaster-identity-vault`
- * and `simmaster.identity.v1`).
+ * Thoroughly clears ALL web caches (residual browser CacheStorage, non-identity IndexedDB
+ * databases including `simmaster-assets`, `simmaster-logs`, legacy `simmaster-assets-v1` /
+ * `simmaster-logs-v1`, temporary localStorage/sessionStorage entries, and Service Workers)
+ * while HARD-EXEMPTING the user's local identity private key (`simmaster-identity`, legacy
+ * `simmaster-identity-vault`, `simmaster.identity`, and legacy `simmaster.identity.v1`).
  */
 export async function clearAllWebCachesPreservingIdentity(
   options: ClearWebCachesOptions = {}
@@ -183,7 +185,7 @@ export async function clearAllWebCachesPreservingIdentity(
     }
   }
 
-  // 2. Delete ALL non-identity IndexedDB databases (HARD-EXEMPTING simmaster-identity-vault!)
+  // 2. Delete ALL non-identity IndexedDB databases (HARD-EXEMPTING simmaster-identity & legacy vault!)
   const deletedIndexedDbNames: string[] = [];
   const preservedIndexedDbNames: string[] = [];
   if (idb && typeof idb.deleteDatabase === 'function') {
@@ -274,10 +276,14 @@ export async function clearAllWebCachesPreservingIdentity(
     }
   }
 
-  // 6. Verify identity preservation status
-  const identityPreserved =
-    !identitySnapshot.has(IDENTITY_STORAGE_KEY) ||
-    (localStore?.getItem(IDENTITY_STORAGE_KEY) === identitySnapshot.get(IDENTITY_STORAGE_KEY));
+  // 6. Verify identity preservation status across all protected identity keys
+  let identityPreserved = true;
+  for (const [protectedKey, rawValue] of identitySnapshot) {
+    if (localStore?.getItem(protectedKey) !== rawValue) {
+      identityPreserved = false;
+      break;
+    }
+  }
 
   // 7. Optional safe page reload
   let reloaded = false;

@@ -5,7 +5,12 @@ import type {
   TouchWidgetLayout,
 } from '@/contracts';
 
-export const TOUCH_LAYOUT_STORAGE_KEY = 'simmaster.touchLayouts.v1';
+export const TOUCH_LAYOUT_STORAGE_KEY = 'simmaster.touchLayout';
+export const LEGACY_TOUCH_LAYOUT_STORAGE_KEYS = [
+  'simmaster.touchLayouts.v1',
+  'simmaster.mobileTouchLayout.v2',
+] as const;
+export const TOUCH_LAYOUT_SCHEMA_VERSION = 1 as const;
 
 export const ALL_TOUCH_CONTROL_IDS: readonly TouchControlId[] = [
   'move-stick',
@@ -201,6 +206,7 @@ export function clampWidgetLayout(widget: TouchWidgetLayout): TouchWidgetLayout 
 }
 
 export interface PersistedTouchLayoutsState {
+  schemaVersion: typeof TOUCH_LAYOUT_SCHEMA_VERSION;
   version: 1;
   activePresetId: string;
   presets: TouchLayoutPreset[];
@@ -257,6 +263,7 @@ function normalizePreset(raw: unknown, fallbackWidgets: Record<TouchControlId, T
 
 function createInitialState(): PersistedTouchLayoutsState {
   return {
+    schemaVersion: TOUCH_LAYOUT_SCHEMA_VERSION,
     version: 1,
     activePresetId: BUILTIN_DEFAULT_PRESET_ID,
     presets: createDefaultPresets(),
@@ -380,7 +387,24 @@ export class TouchLayoutStore {
 
   private loadFromStorage(): PersistedTouchLayoutsState {
     if (!this.storage) return createInitialState();
-    const rawStr = this.storage.getItem(this.storageKey);
+    let rawStr: string | null = null;
+    let migratedFromLegacyKey: string | null = null;
+
+    try {
+      rawStr = this.storage.getItem(this.storageKey);
+      if (!rawStr && this.storageKey === TOUCH_LAYOUT_STORAGE_KEY) {
+        for (const legacyKey of LEGACY_TOUCH_LAYOUT_STORAGE_KEYS) {
+          const candidate = this.storage.getItem(legacyKey);
+          if (candidate) {
+            rawStr = candidate;
+            migratedFromLegacyKey = legacyKey;
+            break;
+          }
+        }
+      }
+    } catch {
+      return createInitialState();
+    }
     if (!rawStr) return createInitialState();
     try {
       const parsed = JSON.parse(rawStr) as Partial<PersistedTouchLayoutsState>;
@@ -401,11 +425,21 @@ export class TouchLayoutStore {
         typeof parsed.activePresetId === 'string' && seen.has(parsed.activePresetId)
           ? parsed.activePresetId
           : presets[0].id;
-      return {
+      const loaded: PersistedTouchLayoutsState = {
+        schemaVersion: TOUCH_LAYOUT_SCHEMA_VERSION,
         version: 1,
         activePresetId,
         presets,
       };
+      if (migratedFromLegacyKey) {
+        try {
+          this.storage.setItem(this.storageKey, JSON.stringify(loaded));
+          this.storage.removeItem?.(migratedFromLegacyKey);
+        } catch {
+          // Ignore storage write errors during silent migration
+        }
+      }
+      return loaded;
     } catch {
       return createInitialState();
     }

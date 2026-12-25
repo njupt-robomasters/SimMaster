@@ -682,7 +682,7 @@ export class LocalEngineClient {
     const status = await this.sendRequest<
       { enabled: boolean; port?: number },
       LanWebServerStatus
-    >('lan.webserver.toggle', { enabled, ...(port !== undefined ? { port } : {}) });
+    >('lan.webServerToggle', { enabled, ...(port !== undefined ? { port } : {}) });
     this.updateSnapshot({ lanWebServer: status });
     return status;
   }
@@ -691,7 +691,7 @@ export class LocalEngineClient {
     config: EngineSimRenderConfigurePayload
   ): Promise<SimRenderStatus> {
     const status = await this.sendRequest<EngineSimRenderConfigurePayload, SimRenderStatus>(
-      'simrender.configure',
+      'render.simRenderConfigure',
       config
     );
     this.updateSnapshot({ simRender: status });
@@ -699,7 +699,7 @@ export class LocalEngineClient {
   }
 
   async requestLogsBundle(): Promise<EngineLogsBundleResp> {
-    return this.sendRequest<Record<string, never>, EngineLogsBundleResp>('logs.bundle', {});
+    return this.sendRequest<Record<string, never>, EngineLogsBundleResp>('logs.bundleRequest', {});
   }
 
   async requestLanDiscovery(): Promise<RoomDirectoryEntry[]> {

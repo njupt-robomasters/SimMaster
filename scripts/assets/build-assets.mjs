@@ -6,7 +6,7 @@
  * - Preserves all physics MJCF/STL, ELF firmware, i18n JSON, UI icons, stickers, SVG, audio, HDR.
  * - Merges optional `nir905` calibration overlays from `scripts/assets/calibration/` into `materials.json`
  *   and detects optional `floor-nir905.png` arena maps for future Livox MID-360 calibration.
- * - Verifies every output file is strictly < 25 MiB (CF Pages limit) and writes `assets/asset-manifest.json` (SHA-256).
+ * - Verifies every output file is strictly < 25 MiB (CF Pages limit) and writes `assets/manifest.json` (SHA-256).
  */
 
 import fs from 'node:fs/promises';
@@ -447,7 +447,7 @@ async function main() {
       files: manifestFiles,
     };
 
-    const manifestPath = path.join(outDir, 'asset-manifest.json');
+    const manifestPath = path.join(outDir, 'manifest.json');
     await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
 
     console.log(`\n[assets:build] DONE!`);

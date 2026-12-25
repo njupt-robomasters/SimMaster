@@ -150,7 +150,7 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'lan.webserver.toggle') {
+        } else if (req.type === 'lan.webServerToggle') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({
@@ -165,7 +165,7 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'simrender.configure') {
+        } else if (req.type === 'render.simRenderConfigure') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({
@@ -183,7 +183,7 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'logs.bundle') {
+        } else if (req.type === 'logs.bundleRequest') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({

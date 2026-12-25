@@ -129,7 +129,7 @@ function makeMockAssetManager(manifest: AssetManifest, fetchDelayMs = 0) {
   const fetchedUrls: string[] = [];
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === './assets/asset-manifest.json') {
+    if (url === './assets/manifest.json') {
       return new Response(JSON.stringify(manifest), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },

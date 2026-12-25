@@ -92,11 +92,9 @@ export function AssetCacheInspector({
   };
 
   const storageLabel =
-    tree?.storageBackend === 'cache-storage'
-      ? 'CacheStorage'
-      : tree?.storageBackend === 'indexeddb'
-        ? 'IndexedDB'
-        : tree?.storageBackend ?? '浏览器缓存';
+    tree?.storageBackend === 'memory'
+      ? 'Memory (临时内存)'
+      : 'IndexedDB (simmaster-assets)';
 
   return (
     <ArenaChamferFrame
@@ -148,8 +146,8 @@ export function AssetCacheInspector({
         </div>
         <div className="px-2 py-1.5 rounded bg-[#070B12]/80 border border-[#24374F] min-w-0">
           <div className="text-[#6F88A6]">资产清单</div>
-          <div className="text-[#7CE6FC] truncate" title={tree?.manifestUrl || 'asset-manifest.json'}>
-            asset-manifest.json {tree?.appVersion ? `· v${tree.appVersion}` : ''}
+          <div className="text-[#7CE6FC] truncate" title={tree?.manifestUrl || '/assets/manifest.json'}>
+            /assets/manifest.json {tree?.appVersion ? `· v${tree.appVersion}` : ''}
           </div>
         </div>
         <div className="px-2 py-1.5 rounded bg-[#070B12]/80 border border-[#24374F] min-w-0">

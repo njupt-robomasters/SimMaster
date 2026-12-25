@@ -592,7 +592,7 @@ public sealed class LanDiscoveryService : IDisposable
         if (_listenerTask is not null && _listeningLanVisible == effectiveLanVisible)
         {
             if (_listenerSocket is { } listener)
-                Task.Run(() => SendDiscovery(listener, effectiveLanVisible)).Observe(_logger, "LAN");
+                ObserveTask(Task.Run(() => SendDiscovery(listener, effectiveLanVisible)), nameof(StartListening));
             return;
         }
 
@@ -615,8 +615,8 @@ public sealed class LanDiscoveryService : IDisposable
                 }
                 await ListenLoopAsync(socket, effectiveLanVisible, ct).ConfigureAwait(false);
             }, ct);
-            _listenerTask.Observe(_logger, "LAN");
-            Task.Run(() => QueryLoopAsync(socket, effectiveLanVisible, ct), ct).Observe(_logger, "LAN");
+            ObserveTask(_listenerTask, nameof(StartListening));
+            ObserveTask(Task.Run(() => QueryLoopAsync(socket, effectiveLanVisible, ct), ct), nameof(QueryLoopAsync));
             _logger.Info("LAN", $"mDNS/DNS-SD listener started for {MdnsCodec.ServiceType} on {(effectiveLanVisible ? MdnsCodec.MulticastGroupString : "127.0.0.1")}:{ListeningPort}.");
         }
         catch (Exception ex)
@@ -644,7 +644,7 @@ public sealed class LanDiscoveryService : IDisposable
         _beaconCts = new CancellationTokenSource();
         var ct = _beaconCts.Token;
         _beaconTask = Task.Run(() => AnnounceAndRespondLoopAsync(packetProvider, effectiveLanVisible, ct), ct);
-        _beaconTask.Observe(_logger, "LAN");
+        ObserveTask(_beaconTask, nameof(StartBroadcasting));
     }
 
     public void StopBroadcasting()
@@ -882,8 +882,21 @@ public sealed class LanDiscoveryService : IDisposable
         finally
         {
             responder?.Dispose();
-            responderTask?.Observe(_logger, "LAN");
+            ObserveTask(responderTask, nameof(AnnounceAndRespondLoopAsync));
         }
+    }
+
+    private void ObserveTask(Task? task, string operation)
+    {
+        if (task is null || task.IsCompletedSuccessfully) return;
+        _ = ReportTaskFaultAsync(task, operation);
+    }
+
+    private async Task ReportTaskFaultAsync(Task task, string operation)
+    {
+        try { await task.ConfigureAwait(false); }
+        catch (OperationCanceledException) when (task.IsCanceled) { }
+        catch (Exception ex) { _logger.Error("LAN", $"{operation} failed: {ex.Message}", ex); }
     }
 
     private async Task RespondOnlyLoopAsync(Socket responder, Socket sender, bool multicastLan, CancellationToken ct)

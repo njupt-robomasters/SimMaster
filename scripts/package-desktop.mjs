@@ -205,10 +205,10 @@ function resolveReleaseVersion(appVersion) {
     windowsHide: true,
   });
   if (shaRes.status === 0 && shaRes.stdout.trim()) {
-    return `${appVersion}-dev.${shaRes.stdout.trim()}${dirtySuffix}`;
+    return `${shaRes.stdout.trim()}${dirtySuffix}`;
   }
 
-  return `${appVersion}-dev.local`;
+  return `${appVersion}-local`;
 }
 
 function resolveElectronBuilderBin() {

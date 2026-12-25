@@ -1,6 +1,6 @@
 /**
  * Declarative Asset Manifest & 4-Stage Lazy Loader Contract.
- * Root `assets/asset-manifest.json` MUST be served with `Cache-Control: no-cache`.
+ * Root `assets/manifest.json` MUST be served with `Cache-Control: no-cache`.
  */
 
 export type AssetStage = 0 | 1 | 2 | 3;
@@ -29,7 +29,7 @@ export interface AssetFileEntry {
   path: string;
   /** Exact size in bytes (strictly < 26,214,400 = 25 MiB for CF Pages) */
   sizeBytes: number;
-  /** Lowercase hex SHA-256 hash used for CacheStorage/IndexedDB freshness validation */
+  /** Lowercase hex SHA-256 hash used for IndexedDB freshness validation */
   sha256: string;
   /** MIME type hint */
   contentType: string;

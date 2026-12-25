@@ -19,12 +19,11 @@ public sealed record AssetSlotPaths(
     string? Rmul3v3MinimapTopPath = null,
     string? Rmul1v1MinimapTopPath = null,
     string? LabFlatMinimapTopPath = null,
-    string? WheelLegRobotJsonPath = null,
-    string? WheelLegRobotXmlPath = null,
     string? DefaultVenueGlbPath = null,
     string? DefaultVenueEnvHdrPath = null,
     string? I18nDir = null,
-    string? ArenaManifestPath = null)
+    string? ArenaManifestPath = null,
+    string? AssetManifestPath = null)
 {
     public IReadOnlyList<string> RobotRoots { get; init; } = [];
     public string? Vt13Faceplate { get; init; }
@@ -107,6 +106,7 @@ public static class AssetSlotLocator
             return null;
         }
 
+        var assetManifestPath = FindFirstFile("manifest.json");
         var arenaManifestPath = FindFirstFile(Path.Combine("arenas", "manifest.json"));
         var i18nDir = FindFirstDir("i18n");
 
@@ -132,8 +132,6 @@ public static class AssetSlotLocator
         var wordmark = FindFirstFile(Path.Combine("images", "brand", "wordmark.png"));
 
         var robotIconsDir = FindFirstDir(Path.Combine("images", "icons"));
-        var wheelLegRobotJson = FindFirstFile(Path.Combine("robots", RobotVehicleCatalog.DefaultPackageId, "robot.json"));
-        var wheelLegRobotXml = FindFirstFile(Path.Combine("robots", RobotVehicleCatalog.DefaultPackageId, "physics", "robot.xml"));
 
         return new AssetSlotPaths(
             RepoRoot: repoRoot,
@@ -154,12 +152,11 @@ public static class AssetSlotLocator
             Rmul3v3MinimapTopPath: rmul3v3Minimap,
             Rmul1v1MinimapTopPath: rmul1v1Minimap,
             LabFlatMinimapTopPath: labFlatMinimap,
-            WheelLegRobotJsonPath: wheelLegRobotJson,
-            WheelLegRobotXmlPath: wheelLegRobotXml,
             DefaultVenueGlbPath: defaultVenueGlb,
             DefaultVenueEnvHdrPath: defaultVenueHdr,
             I18nDir: i18nDir,
-            ArenaManifestPath: arenaManifestPath)
+            ArenaManifestPath: arenaManifestPath,
+            AssetManifestPath: assetManifestPath)
         {
             Vt13Faceplate = FindFirstFile(Path.Combine("images", "ui", "vt13.svg")),
             RobotRoots = EnumerateAssetRoots(appRoot, baseDir, repoRoot, overrideAssetsDir)

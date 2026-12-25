@@ -27,7 +27,7 @@ public sealed class LanWebServerHostTests : IDisposable
         Directory.CreateDirectory(logsDir);
 
         await File.WriteAllTextAsync(Path.Combine(webDir, "index.html"), "<!doctype html><html><body>SimMaster Web</body></html>");
-        await File.WriteAllTextAsync(Path.Combine(assetsDir, "asset-manifest.json"), """{"version":"0.13.0","files":[]}""");
+        await File.WriteAllTextAsync(Path.Combine(assetsDir, "manifest.json"), """{"version":"0.13.0","files":[]}""");
 
         using var logger = new RollingLogger(logsDir, SimMaster.Core.LogLevel.Info, componentName: "Test", filePrefix: "Test");
         var logBuf = new RollingLogBuffer(128);
@@ -90,10 +90,13 @@ public sealed class LanWebServerHostTests : IDisposable
         var traversalResp = await http.GetAsync("/..%2F..%2Fsecret.txt");
         Assert.Equal(HttpStatusCode.NotFound, traversalResp.StatusCode);
 
-        // Verify asset-manifest.json served with no-cache
-        var manifestResp = await http.GetAsync("/assets/asset-manifest.json");
+        // Verify manifest.json served with strict no-cache, no-store, must-revalidate
+        var manifestResp = await http.GetAsync("/assets/manifest.json");
         Assert.Equal(HttpStatusCode.OK, manifestResp.StatusCode);
-        Assert.Contains("no-cache", manifestResp.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        var manifestCacheControl = manifestResp.Headers.CacheControl?.ToString() ?? string.Empty;
+        Assert.Contains("no-cache", manifestCacheControl, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("no-store", manifestCacheControl, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("must-revalidate", manifestCacheControl, StringComparison.OrdinalIgnoreCase);
 
         // Verify /ws gateway accepts connection and tracks connectedClients
         using (var wsClient = new ClientWebSocket())

@@ -2,6 +2,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssetCacheSummary, EngineLogsBundleResp } from '@/contracts';
 import { formatLogLine, OfflineLogger } from '../OfflineLogger';
+import { LOG_DB_NAME, LOG_DB_SCHEMA_VERSION, LogStore } from '../logDb';
 
 describe('OfflineLogger', () => {
   it('filters Debug at default Info level and preserves [FATAL] markers', async () => {
@@ -235,5 +236,117 @@ describe('OfflineLogger', () => {
       else g.removeEventListener = origRemove;
       logger.dispose();
     }
+  });
+
+  it('uses unified simmaster-logs IndexedDB and silently rebuilds on schema version mismatch', async () => {
+    expect(LOG_DB_NAME).toBe('simmaster-logs');
+    expect(LOG_DB_SCHEMA_VERSION).toBe(1);
+
+    const deletedDbs: string[] = [];
+    const stores = new Map<string, unknown[]>();
+    let failOnce = true;
+
+    const mockIdb = {
+      deleteDatabase(name: string) {
+        deletedDbs.push(name);
+        stores.clear();
+        const req = {
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      },
+      open(name: string) {
+        const req = {
+          result: null as unknown as IDBDatabase,
+          error: null as Error | null,
+          onupgradeneeded: null as ((ev: { oldVersion: number }) => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => {
+          if (failOnce) {
+            failOnce = false;
+            const err = new Error(`VersionError opening ${name}`);
+            err.name = 'VersionError';
+            req.error = err;
+            req.onerror?.();
+            return;
+          }
+          const db = {
+            get objectStoreNames() {
+              const names = Array.from(stores.keys());
+              return Object.assign(names, {
+                contains: (s: string) => stores.has(s),
+              });
+            },
+            createObjectStore: (s: string) => {
+              if (!stores.has(s)) stores.set(s, []);
+              return { createIndex: () => {} };
+            },
+            deleteObjectStore: (s: string) => {
+              stores.delete(s);
+            },
+            transaction: (s: string) => {
+              const arr = stores.get(s)!;
+              const tx = {
+                oncomplete: null as (() => void) | null,
+                onerror: null as (() => void) | null,
+                onabort: null as (() => void) | null,
+                objectStore: () => ({
+                  add: (rec: unknown) => {
+                    arr.push({ ...(rec as Record<string, unknown>), id: arr.length + 1 });
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  getAll: () => {
+                    const r = {
+                      result: [...arr],
+                      onsuccess: null as (() => void) | null,
+                      onerror: null as (() => void) | null,
+                    };
+                    queueMicrotask(() => r.onsuccess?.());
+                    return r;
+                  },
+                  clear: () => {
+                    arr.length = 0;
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => {},
+          } as unknown as IDBDatabase;
+          req.result = db;
+          req.onupgradeneeded?.({ oldVersion: 0 });
+          req.onsuccess?.();
+        });
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const store = new LogStore({ indexedDB: mockIdb });
+    await store.init();
+    expect(store.getDbName()).toBe('simmaster-logs');
+    expect(store.isUsingIndexedDb()).toBe(true);
+    expect(deletedDbs).toEqual(['simmaster-logs']);
+
+    await store.appendBatch([
+      {
+        timestampMs: Date.now(),
+        level: 'Info',
+        category: 'Boot',
+        message: 'rebuilt ok',
+        fatal: false,
+        sessionId: 'test-session',
+      },
+    ]);
+    const records = await store.getAllOrdered();
+    expect(records).toHaveLength(1);
+    expect(records[0].message).toBe('rebuilt ok');
+    store.dispose();
   });
 });

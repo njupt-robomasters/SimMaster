@@ -3,11 +3,16 @@ import type { TouchControlId } from '@/contracts';
 import type { StorageLike } from './TouchLayoutStore';
 
 /**
- * Dedicated non-identity localStorage key for mobile virtual control layouts,
+ * Unified non-identity localStorage key for mobile virtual control layouts,
  * presets, and touch tuning parameters. Strictly separate from player identity keys.
  */
-export const MOBILE_TOUCH_LAYOUT_STORAGE_KEY = 'simmaster.mobileTouchLayout.v2';
-export const MOBILE_TOUCH_LAYOUT_VERSION = 2 as const;
+export const MOBILE_TOUCH_LAYOUT_STORAGE_KEY = 'simmaster.touchLayout';
+export const LEGACY_MOBILE_TOUCH_LAYOUT_STORAGE_KEYS = [
+  'simmaster.mobileTouchLayout.v2',
+  'simmaster.touchLayouts.v1',
+] as const;
+export const MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION = 2 as const;
+export const MOBILE_TOUCH_LAYOUT_VERSION = MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION;
 
 export type MobileTouchControlId =
   | TouchControlId
@@ -101,6 +106,7 @@ export interface MobileTouchLayoutPreset {
 }
 
 export interface PersistedMobileTouchLayoutState {
+  schemaVersion: typeof MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION;
   version: typeof MOBILE_TOUCH_LAYOUT_VERSION;
   activePresetId: string;
   aimSensitivity: number;
@@ -456,6 +462,7 @@ export function cloneMobilePreset(
 
 export function createInitialMobileLayoutState(): PersistedMobileTouchLayoutState {
   return {
+    schemaVersion: MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION,
     version: MOBILE_TOUCH_LAYOUT_VERSION,
     activePresetId: BUILTIN_CLASSIC_PRESET_ID,
     aimSensitivity: AIM_SENSITIVITY_DEFAULT,
@@ -660,8 +667,20 @@ export class MobileTouchLayoutStore {
   private loadFromStorage(): PersistedMobileTouchLayoutState {
     if (!this.storage) return createInitialMobileLayoutState();
     let rawStr: string | null = null;
+    let migratedFromLegacyKey: string | null = null;
+
     try {
       rawStr = this.storage.getItem(this.storageKey);
+      if (!rawStr && this.storageKey === MOBILE_TOUCH_LAYOUT_STORAGE_KEY) {
+        for (const legacyKey of LEGACY_MOBILE_TOUCH_LAYOUT_STORAGE_KEYS) {
+          const candidate = this.storage.getItem(legacyKey);
+          if (candidate) {
+            rawStr = candidate;
+            migratedFromLegacyKey = legacyKey;
+            break;
+          }
+        }
+      }
     } catch {
       return createInitialMobileLayoutState();
     }
@@ -672,11 +691,38 @@ export class MobileTouchLayoutStore {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return createInitialMobileLayoutState();
       }
-      const obj = parsed as Partial<PersistedMobileTouchLayoutState>;
-      // Strict schema version verification: mismatched/missing versions safely recover defaults
-      if (obj.version !== MOBILE_TOUCH_LAYOUT_VERSION) {
-        return createInitialMobileLayoutState();
+      const obj = parsed as Omit<
+        Partial<PersistedMobileTouchLayoutState>,
+        'schemaVersion' | 'version' | 'presets'
+      > & {
+        schemaVersion?: unknown;
+        version?: unknown;
+        presets?: unknown;
+      };
+
+      const isLegacyV1Key = migratedFromLegacyKey === 'simmaster.touchLayouts.v1';
+      const hasSchemaVersion = typeof obj.schemaVersion === 'number';
+      const hasVersion = typeof obj.version === 'number';
+      const effectiveVersion = hasSchemaVersion ? obj.schemaVersion : obj.version;
+
+      if (isLegacyV1Key) {
+        if (effectiveVersion !== 1 && effectiveVersion !== MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION) {
+          return createInitialMobileLayoutState();
+        }
+      } else {
+        // Strict schema version verification: mismatched/missing versions safely recover defaults
+        if (effectiveVersion !== MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION) {
+          return createInitialMobileLayoutState();
+        }
+        if (
+          hasSchemaVersion &&
+          hasVersion &&
+          obj.schemaVersion !== obj.version
+        ) {
+          return createInitialMobileLayoutState();
+        }
       }
+
       if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
         return createInitialMobileLayoutState();
       }
@@ -685,16 +731,28 @@ export class MobileTouchLayoutStore {
       const builtinMap = new Map(builtins.map((b) => [b.id, b]));
       const fallbackWidgets = builtins[0].widgets;
 
+      const mapLegacyPresetId = (rawId: string): string => {
+        if (!isLegacyV1Key) return rawId;
+        if (rawId === 'default-landscape') return BUILTIN_CLASSIC_PRESET_ID;
+        if (rawId === 'claw-four-finger') return BUILTIN_FOUR_FINGER_PRESET_ID;
+        return rawId;
+      };
+
       const parsedById = new Map<string, MobileTouchLayoutPreset>();
       const customPresets: MobileTouchLayoutPreset[] = [];
 
       for (const item of obj.presets) {
-        const candidateId =
+        const rawCandidateId =
           item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'
             ? (item as { id: string }).id.trim()
             : '';
-        const refWidgets = builtinMap.get(candidateId)?.widgets ?? fallbackWidgets;
-        const normalized = normalizeStoredPreset(item, refWidgets);
+        const mappedId = mapLegacyPresetId(rawCandidateId);
+        const remappedItem =
+          item && typeof item === 'object' && mappedId !== rawCandidateId
+            ? { ...(item as unknown as Record<string, unknown>), id: mappedId }
+            : item;
+        const refWidgets = builtinMap.get(mappedId)?.widgets ?? fallbackWidgets;
+        const normalized = normalizeStoredPreset(remappedItem, refWidgets);
         if (!normalized || parsedById.has(normalized.id)) continue;
         parsedById.set(normalized.id, normalized);
         if (!builtinMap.has(normalized.id)) {
@@ -710,12 +768,14 @@ export class MobileTouchLayoutStore {
       finalPresets.push(...customPresets);
 
       const validIds = new Set(finalPresets.map((p) => p.id));
-      const activePresetId =
-        typeof obj.activePresetId === 'string' && validIds.has(obj.activePresetId)
-          ? obj.activePresetId
-          : BUILTIN_CLASSIC_PRESET_ID;
+      const rawActiveId =
+        typeof obj.activePresetId === 'string' ? mapLegacyPresetId(obj.activePresetId) : '';
+      const activePresetId = validIds.has(rawActiveId)
+        ? rawActiveId
+        : BUILTIN_CLASSIC_PRESET_ID;
 
-      return {
+      const loaded: PersistedMobileTouchLayoutState = {
+        schemaVersion: MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION,
         version: MOBILE_TOUCH_LAYOUT_VERSION,
         activePresetId,
         aimSensitivity: clampAimSensitivity(
@@ -727,6 +787,18 @@ export class MobileTouchLayoutStore {
         snapToGrid: typeof obj.snapToGrid === 'boolean' ? obj.snapToGrid : true,
         presets: finalPresets,
       };
+
+      // Silent 1-time migration from legacy keys into unified `simmaster.touchLayout`
+      if (migratedFromLegacyKey) {
+        try {
+          this.storage.setItem(this.storageKey, JSON.stringify(loaded));
+          this.storage.removeItem?.(migratedFromLegacyKey);
+        } catch {
+          // Ignore storage write errors during silent migration
+        }
+      }
+
+      return loaded;
     } catch {
       // Corrupt JSON or malformed data safely recovers factory defaults
       return createInitialMobileLayoutState();

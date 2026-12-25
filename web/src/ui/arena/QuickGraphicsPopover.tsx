@@ -10,6 +10,20 @@ import type {
 import { useAppStore } from '@/store';
 import { CapabilityGateBadge } from '@/ui/common';
 import {
+  applyMainIsp,
+  applyQualityPreset,
+  applyRayTracingMode,
+  formatRenderBackendLabel,
+  FPS_LIMIT_OPTIONS,
+  getRayTracingMode,
+  getRenderBackendOptions,
+  GPU_PREFERENCE_OPTIONS,
+  ISP_PROFILE_OPTIONS_COMPACT,
+  QUALITY_PRESET_OPTIONS,
+  VENUE_OPTIONS,
+  type RayTracingMode,
+} from '@/ui/settings/graphicsPresetUtils';
+import {
   ArenaChamferFrame,
   NativeSegmentedSelector,
   SM_THEME,
@@ -25,16 +39,9 @@ export interface QuickGraphicsPopoverProps {
   className?: string;
 }
 
-const IMAGING_PRESETS = [
-  { value: 'clean', label: '直播' },
-  { value: 'fpv-link', label: '图传' },
-  { value: 'hikvision-low-exp', label: '海康' },
-] as const;
-
 /**
- * Exact 1:1 484px top-right Quick Graphics popover matching native `12-native-popover-graphics.png`
- * with WebGPU/WebGL2/SimRender backend switcher, GPU preference, independent main vs aimbot exposure,
- * and 1-click 「预览自瞄画面（海康视角）」 toggle.
+ * Top-right Quick Graphics popover sharing preset/ISP helpers with `SettingsGraphicsTab`.
+ * Expands vertically up to `maxHeightPx` and keeps real FPS cap & Web GPU preference in details.
  */
 export function QuickGraphicsPopover({
   onClose,
@@ -62,69 +69,14 @@ export function QuickGraphicsPopover({
 
   const fpsRounded = renderStats.fps > 0 ? Math.round(renderStats.fps) : 60;
   const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
-  const shortBackend =
-    activeRenderBackendId === 'simrender-shm'
-      ? 'SimRender'
-      : activeRenderBackendId === 'three-webgl2'
-        ? 'WebGL2'
-        : 'WebGPU';
+  const shortBackend = formatRenderBackendLabel(activeRenderBackendId);
+  const hasHardwareRt = capabilities.canUseNativeSimRender;
+  const hasNativeGpuPicker = capabilities.isElectronShell && availableGpus.length > 0;
+  const rtMode = getRayTracingMode(renderQuality);
 
   const handleToggleAimbot = () => {
-    if (onToggleAimbotPreview) {
-      onToggleAimbotPreview();
-    } else {
-      togglePreviewAimbotCamera();
-    }
-  };
-
-  const applyQualityPreset = (preset: QualityPreset) => {
-    if (preset === 'low') {
-      patchRenderQuality({
-        preset,
-        renderScale: 0.75,
-        shadows: false,
-        bloom: false,
-        msaa: false,
-        planarReflections: false,
-      });
-    } else if (preset === 'medium') {
-      patchRenderQuality({
-        preset,
-        renderScale: 0.9,
-        shadows: true,
-        bloom: true,
-        msaa: false,
-        planarReflections: false,
-      });
-    } else if (preset === 'high') {
-      patchRenderQuality({
-        preset,
-        renderScale: 1.0,
-        shadows: true,
-        bloom: true,
-        msaa: true,
-        planarReflections: true,
-      });
-    } else {
-      patchRenderQuality({
-        preset,
-        renderScale: 1.25,
-        shadows: true,
-        bloom: true,
-        msaa: true,
-        planarReflections: true,
-      });
-    }
-  };
-
-  const applyMainIsp = (ispProfile: IspProfile) => {
-    if (ispProfile === 'clean') {
-      patchMainImaging({ ispProfile, exposureEv: 0.0, contrast: 1.04, saturation: 1.0, bloomStrength: 0.35 });
-    } else if (ispProfile === 'fpv-link') {
-      patchMainImaging({ ispProfile, exposureEv: -0.4, contrast: 1.12, saturation: 0.92, bloomStrength: 0.22 });
-    } else {
-      patchMainImaging({ ispProfile, exposureEv: -3.5, contrast: 1.2, saturation: 1.1, bloomStrength: 0.06 });
-    }
+    if (onToggleAimbotPreview) onToggleAimbotPreview();
+    else togglePreviewAimbotCamera();
   };
 
   return (
@@ -139,9 +91,11 @@ export function QuickGraphicsPopover({
       } flex flex-col p-3 ${className}`}
       data-quick-graphics-popover
     >
-      {/* Header Row + Pure-Text Live Telemetry Pill */}
+      {/* Header Row + Live Telemetry Pill */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
-        <span className="text-[13px] font-bold text-[#F1F6FC]">快捷画质与光追</span>
+        <span className="text-[13px] font-bold text-[#F1F6FC]">
+          {hasHardwareRt ? '画质与光追' : '画质设置'}
+        </span>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-[3px] border border-[#344C68] bg-[#101C2B]/85 px-2 py-0.5 font-mono text-[10.5px]">
             <span className="font-bold text-[#F4C461]">{fpsRounded} FPS</span>
@@ -163,17 +117,14 @@ export function QuickGraphicsPopover({
 
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2 text-xs">
-        {/* GROUP 1: 体育馆、渲染后端与显卡 */}
+        {/* GROUP 1: Venue, Backend, GPU & FPS Limit */}
         <section className="space-y-1.5">
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">体育馆</div>
             <NativeSegmentedSelector<VenueId>
               height={25}
               value={venueId}
-              options={[
-                { value: 'default_studio', label: '默认体育馆' },
-                { value: 'none', label: '无体育馆' },
-              ]}
+              options={VENUE_OPTIONS}
               onChange={setVenueId}
             />
           </div>
@@ -192,51 +143,32 @@ export function QuickGraphicsPopover({
             <NativeSegmentedSelector<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
-              options={[
-                {
-                  value: 'three-webgpu',
-                  label: 'WebGPU',
-                  badge: capabilities.hasWebGpu ? 'GPU' : '回退',
-                  disabled: !capabilities.availableRenderBackends.includes('three-webgpu'),
-                },
-                {
-                  value: 'three-webgl2',
-                  label: 'WebGL2',
-                  disabled: !capabilities.availableRenderBackends.includes('three-webgl2'),
-                },
-                {
-                  value: 'simrender-shm',
-                  label: 'SimRender',
-                  disabled: !capabilities.canUseNativeSimRender,
-                },
-              ]}
+              options={getRenderBackendOptions(capabilities)}
               onChange={setActiveRenderBackendId}
             />
           </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#B4C6DA]">
-                {capabilities.isElectronShell && availableGpus.length > 0 ? '渲染显卡' : '当前显卡'}
-              </span>
-              {!(capabilities.isElectronShell && availableGpus.length > 0) && (
+              <span className="text-[#B4C6DA]">{hasNativeGpuPicker ? '渲染显卡' : '当前显卡'}</span>
+              {!hasNativeGpuPicker && (
                 <span className="font-mono text-[10.5px] text-[#7CE6FC] truncate max-w-[300px]">
                   {renderStats.gpuName || '自动检测'}
                 </span>
               )}
             </div>
-            {capabilities.isElectronShell && availableGpus.length > 0 && (
+            {hasNativeGpuPicker && (
               <select
                 value={renderQuality.selectedAdapterId ?? ''}
-                onChange={(e) =>
-                  patchRenderQuality({ selectedAdapterId: e.target.value || null })
-                }
+                onChange={(e) => patchRenderQuality({ selectedAdapterId: e.target.value || null })}
                 className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
               >
                 <option value="">自动选择 GPU</option>
                 {availableGpus.map((gpu) => (
                   <option key={gpu.id} value={gpu.id}>
-                    {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
+                    {gpu.name} (
+                    {gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor}
+                    )
                   </option>
                 ))}
               </select>
@@ -253,12 +185,7 @@ export function QuickGraphicsPopover({
             <NativeSegmentedSelector<number>
               height={24}
               value={renderQuality.maxFps}
-              options={[
-                { value: 30, label: '30' },
-                { value: 60, label: '60' },
-                { value: 120, label: '120' },
-                { value: 0, label: '不限' },
-              ]}
+              options={FPS_LIMIT_OPTIONS}
               onChange={(maxFps) => patchRenderQuality({ maxFps })}
             />
           </div>
@@ -266,9 +193,8 @@ export function QuickGraphicsPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* GROUP 2: 画面预设 + 光追/反射 */}
+        {/* GROUP 2: Quality Preset + Reflections / Hardware RT */}
         <section className="space-y-1.5">
-          {/* 2A. 画面预设 */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-[#EEF4FC]">画质预设</span>
@@ -284,13 +210,8 @@ export function QuickGraphicsPopover({
               height={25}
               accentColor={SM_THEME.greenBright}
               value={renderQuality.preset}
-              options={[
-                { value: 'low', label: '低' },
-                { value: 'medium', label: '中' },
-                { value: 'high', label: '高' },
-                { value: 'ultra', label: '极致' },
-              ]}
-              onChange={applyQualityPreset}
+              options={QUALITY_PRESET_OPTIONS}
+              onChange={(preset) => applyQualityPreset(preset, patchRenderQuality)}
             />
             {qualityDetailsOpen && (
               <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
@@ -337,20 +258,16 @@ export function QuickGraphicsPopover({
                     onChange={(planarReflections) => patchRenderQuality({ planarReflections })}
                   />
                 </div>
-                {!(capabilities.isElectronShell && availableGpus.length > 0) && (
+                {!hasNativeGpuPicker && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
                     <div className="flex items-center justify-between text-[10.5px] text-[#95ABC6]">
-                      <span>浏览器显卡电源偏好</span>
+                      <span>显卡电源偏好</span>
                       <span className="text-[#6F88A6]">切换后端或刷新后生效</span>
                     </div>
                     <NativeSegmentedSelector<GpuPreference>
                       height={23}
                       value={renderQuality.gpuPreference}
-                      options={[
-                        { value: 'auto', label: '自动' },
-                        { value: 'high-performance', label: '高性能独显' },
-                        { value: 'low-power', label: '节能核显' },
-                      ]}
+                      options={GPU_PREFERENCE_OPTIONS}
                       onChange={(gpuPreference) => patchRenderQuality({ gpuPreference })}
                     />
                   </div>
@@ -359,43 +276,42 @@ export function QuickGraphicsPopover({
             )}
           </div>
 
-          {/* 2B. 光线追踪 / 高级反射 */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#EEF4FC]">光线追踪与反射</span>
+              <span className="text-[11px] font-semibold text-[#EEF4FC]">
+                {hasHardwareRt ? '光线追踪与反射' : '画面反射'}
+              </span>
               <button
                 type="button"
                 onClick={() => setRtDetailsOpen((v) => !v)}
                 className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
               >
-                {rtDetailsOpen ? '▾ 光追细节' : '▸ 光追细节'}
+                {rtDetailsOpen
+                  ? hasHardwareRt
+                    ? '▾ 光追细节'
+                    : '▾ 显示细节'
+                  : hasHardwareRt
+                    ? '▸ 光追细节'
+                    : '▸ 显示细节'}
               </button>
             </div>
-            <NativeSegmentedSelector<string>
+            <NativeSegmentedSelector<RayTracingMode>
               height={25}
               accentColor={SM_THEME.amber}
-              value={
-                renderQuality.rayTracing
-                  ? 'rt-on'
-                  : renderQuality.planarReflections
-                    ? 'planar'
-                    : 'off'
+              value={rtMode}
+              options={
+                hasHardwareRt
+                  ? [
+                      { value: 'off', label: '关闭' },
+                      { value: 'sim', label: '平面反射' },
+                      { value: 'hw', label: '硬件光追' },
+                    ]
+                  : [
+                      { value: 'off', label: '关闭' },
+                      { value: 'sim', label: '平面反射' },
+                    ]
               }
-              options={[
-                { value: 'off', label: '关闭' },
-                { value: 'planar', label: '模拟光追' },
-                {
-                  value: 'rt-on',
-                  label: '硬件光追',
-                  disabled: !capabilities.canUseNativeSimRender,
-                  title: capabilities.canUseNativeSimRender ? '启用硬件光追' : '需要 SimRender 本地引擎',
-                },
-              ]}
-              onChange={(v) => {
-                if (v === 'off') patchRenderQuality({ rayTracing: false, planarReflections: false });
-                if (v === 'planar') patchRenderQuality({ rayTracing: false, planarReflections: true });
-                if (v === 'rt-on') patchRenderQuality({ rayTracing: true, planarReflections: true });
-              }}
+              onChange={(mode) => applyRayTracingMode(mode, patchRenderQuality)}
             />
             {rtDetailsOpen && (
               <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1">
@@ -417,7 +333,7 @@ export function QuickGraphicsPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* GROUP 3: 主画面与自瞄独立曝光 + 1-click 「预览自瞄画面（海康视角）」 */}
+        {/* GROUP 3: Imaging Presets & Independent Exposure + Aimbot Camera Preview */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-[#EEF4FC]">成像预设与独立曝光</span>
@@ -434,11 +350,10 @@ export function QuickGraphicsPopover({
             height={25}
             accentColor="#38C8E8"
             value={renderQuality.mainImaging.ispProfile}
-            options={IMAGING_PRESETS}
-            onChange={applyMainIsp}
+            options={ISP_PROFILE_OPTIONS_COMPACT}
+            onChange={(isp) => applyMainIsp(isp, patchMainImaging)}
           />
 
-          {/* Independent Main vs Aimbot EV Sliders */}
           <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
             <label className="block space-y-1">
               <div className="flex justify-between text-[11px]">
@@ -518,7 +433,6 @@ export function QuickGraphicsPopover({
             )}
           </div>
 
-          {/* 1-Click Aimbot Camera Preview Button */}
           <TacticalActionBtn
             variant={renderQuality.previewAimbotCamera ? 'amber' : 'primary'}
             className="w-full py-2 text-[12px]"

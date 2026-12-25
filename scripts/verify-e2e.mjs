@@ -113,7 +113,7 @@ async function startTempStaticServer() {
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': filePath.endsWith('asset-manifest.json') ? 'no-cache' : 'public, max-age=60',
+      'Cache-Control': filePath.endsWith('manifest.json') ? 'no-cache' : 'public, max-age=60',
     });
     fs.createReadStream(filePath).pipe(res);
   });

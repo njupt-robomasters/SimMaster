@@ -229,7 +229,7 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
 
         string cacheControl;
         if (string.Equals(fileName, "index.html", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(fileName, "asset-manifest.json", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(fileName, "manifest.json", StringComparison.OrdinalIgnoreCase))
         {
             cacheControl = "no-cache, no-store, must-revalidate";
         }

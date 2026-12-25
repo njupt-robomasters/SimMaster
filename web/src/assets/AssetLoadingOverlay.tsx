@@ -177,9 +177,17 @@ export function AssetLoadingOverlay({
 
   // Non-blocking Stage 2 mid-session arena/robot switch progress card.
   const isAssembling3d =
-    !hasError && percent >= 95 && progress.speedBytesPerSec <= 0 && /装配|3D/i.test(progress.phaseLabel);
-  const showCachedOnlySummary =
-    progress.totalBytes <= 0 && progress.cachedFileCount > 0 && progress.cachedFileCount === progress.totalFileCount;
+    !hasError && progress.speedBytesPerSec <= 0 && /装配|3D|初始化/i.test(progress.phaseLabel);
+  const showCachedOnlySummary = !hasError && progress.totalBytes <= 0;
+  const cachedSummaryLabel =
+    progress.cachedFileCount > 0
+      ? `本地缓存就绪 · ${percent.toFixed(0)}%`
+      : `准备场景 · ${percent.toFixed(0)}%`;
+  const rightStatusText = isAssembling3d
+    ? '3D 装配中'
+    : progress.totalBytes <= 0 && progress.speedBytesPerSec <= 0
+      ? '读取缓存'
+      : speedText;
 
   return (
     <div
@@ -229,11 +237,9 @@ export function AssetLoadingOverlay({
 
       <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-300">
         <span>
-          {showCachedOnlySummary
-            ? `本地缓存就绪 · ${percent.toFixed(0)}%`
-            : `${transferredText} · ${percent.toFixed(0)}%`}
+          {showCachedOnlySummary ? cachedSummaryLabel : `${transferredText} · ${percent.toFixed(0)}%`}
         </span>
-        <span className="text-sky-300">{isAssembling3d ? '3D 装配中' : speedText}</span>
+        <span className="text-sky-300">{rightStatusText}</span>
       </div>
 
       <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-slate-400">

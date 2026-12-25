@@ -1,72 +1,122 @@
+export const ASSET_CACHE_DB_NAME = 'simmaster-assets';
+export const ASSET_CACHE_SCHEMA_VERSION = 2;
+
+const STORE_ASSETS = 'assets';
+
 export interface CachedAssetMeta {
   path: string;
   sha256: string;
   sizeBytes: number;
   bundleId: string;
   contentType: string;
-  cachedAtMs: number;
+  schemaVersion: number;
+  updatedAt: number;
+  /** Alias for `updatedAt` kept for callers reading `cachedAtMs`. */
+  cachedAtMs?: number;
 }
 
-export type AssetStorageBackend = 'cache-storage' | 'indexeddb' | 'memory';
-
-const DEFAULT_DB_NAME = 'simmaster-assets-v1';
-const DB_VERSION = 1;
-const STORE_META = 'entries';
-const STORE_BLOBS = 'blobs';
-
-function isIndexedDbAvailable(): boolean {
-  try {
-    return typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined';
-  } catch {
-    return false;
-  }
+export interface CachedAssetRecord extends CachedAssetMeta {
+  blob: Blob;
 }
 
-function isCacheStorageAvailable(): boolean {
-  try {
-    return (
-      typeof globalThis !== 'undefined' &&
-      typeof globalThis.caches !== 'undefined' &&
-      typeof globalThis.caches.open === 'function'
-    );
-  } catch {
-    return false;
-  }
-}
+export type AssetStorageBackend = 'indexeddb' | 'memory';
 
 export interface AssetStorageOptions {
   dbName?: string;
-  cacheName?: string;
   forceMemory?: boolean;
-  /** Prefix used to construct synthetic CacheStorage keys for relative asset paths. */
-  cacheKeyPrefix?: string;
+  /** Optional IndexedDB factory override for deterministic unit tests. */
+  indexedDB?: IDBFactory | null;
+}
+
+export type AssetPutMeta = Omit<CachedAssetMeta, 'schemaVersion' | 'updatedAt'> & {
+  schemaVersion?: number;
+  updatedAt?: number;
+};
+
+function resolveIndexedDb(override?: IDBFactory | null): IDBFactory | null {
+  if (override !== undefined) return override;
+  try {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined') {
+      return globalThis.indexedDB;
+    }
+  } catch {
+    // Restricted storage environment.
+  }
+  return null;
+}
+
+function deleteDatabaseSafe(idb: IDBFactory, dbName: string, timeoutMs = 400): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof idb.deleteDatabase !== 'function') {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      const req = idb.deleteDatabase(dbName);
+      req.onsuccess = () => finish();
+      req.onerror = () => finish();
+      req.onblocked = () => setTimeout(finish, Math.min(100, timeoutMs));
+    } catch {
+      finish();
+    }
+  });
+}
+
+function isValidBlobLike(val: unknown, expectedSizeBytes: number): val is Blob {
+  if (!val || typeof val !== 'object') return false;
+  const blob = val as Partial<Blob>;
+  if (typeof blob.size !== 'number') return false;
+  if (expectedSizeBytes > 0 && blob.size <= 0) return false;
+  return true;
+}
+
+function toMeta(record: CachedAssetRecord): CachedAssetMeta {
+  return {
+    path: record.path,
+    sha256: record.sha256,
+    sizeBytes: record.sizeBytes,
+    bundleId: record.bundleId,
+    contentType: record.contentType,
+    schemaVersion: record.schemaVersion,
+    updatedAt: record.updatedAt,
+    cachedAtMs: record.updatedAt,
+  };
 }
 
 /**
- * Dual-tier asset persistence:
- * 1) CacheStorage (`simmaster-assets-v1`) for blobs + IndexedDB (`entries`) for SHA-256 metadata.
- * 2) IndexedDB-only fallback (`blobs` + `entries`) for non-HTTPS LAN origins where `caches` is unavailable.
- * 3) In-memory Map fallback for restricted/private browsing contexts or headless tests.
+ * Single-path IndexedDB asset persistence (`simmaster-assets`, schema v2).
+ * Every environment (HTTPS, localhost, plain-HTTP LAN, Electron) stores
+ * `{ path, sha256, sizeBytes, bundleId, contentType, schemaVersion, updatedAt, blob }`
+ * atomically in one IndexedDB object store transaction, with automatic silent rebuild
+ * on schema mismatch or corrupted DB open, and an in-memory fallback when IDB is unavailable.
  */
 export class AssetStorage {
   private readonly dbName: string;
-  private readonly cacheName: string;
   private readonly forceMemory: boolean;
-  private readonly cacheKeyPrefix: string;
+  private readonly indexedDbOverride?: IDBFactory | null;
 
   private initPromise: Promise<void> | null = null;
   private db: IDBDatabase | null = null;
-  private cache: Cache | null = null;
   private backend: AssetStorageBackend = 'memory';
 
-  private readonly memMeta = new Map<string, CachedAssetMeta>();
-  private readonly memBlobs = new Map<string, Blob>();
+  private readonly memRecords = new Map<string, CachedAssetRecord>();
 
   constructor(options: AssetStorageOptions = {}) {
-    this.dbName = options.dbName ?? DEFAULT_DB_NAME;
-    this.cacheName = options.cacheName ?? DEFAULT_DB_NAME;
+    this.dbName = options.dbName ?? ASSET_CACHE_DB_NAME;
     this.forceMemory = options.forceMemory ?? false;
-    this.cacheKeyPrefix = options.cacheKeyPrefix ?? 'https://simmaster.local/__assets__/';
+    this.indexedDbOverride = options.indexedDB;
+  }
+
+  getDbName(): string {
+    return this.dbName;
   }
 
   getBackend(): AssetStorageBackend {
@@ -86,217 +136,255 @@ export class AssetStorage {
       return;
     }
 
-    if (isIndexedDbAvailable()) {
-      try {
-        this.db = await this.openDb();
-      } catch {
-        this.db = null;
-      }
-    }
-
-    if (isCacheStorageAvailable()) {
-      try {
-        this.cache = await globalThis.caches.open(this.cacheName);
-      } catch {
-        this.cache = null;
-      }
-    }
-
-    if (this.cache && this.db) {
-      this.backend = 'cache-storage';
-    } else if (this.cache) {
-      // CacheStorage works without IDB: metadata stays in memory, blobs stay in CacheStorage.
-      this.backend = 'cache-storage';
-    } else if (this.db) {
-      this.backend = 'indexeddb';
-    } else {
+    const idb = resolveIndexedDb(this.indexedDbOverride);
+    if (!idb) {
       this.backend = 'memory';
+      return;
     }
+
+    try {
+      const db = await this.openDbOnce(idb);
+      if (!db.objectStoreNames.contains(STORE_ASSETS)) {
+        try {
+          db.close();
+        } catch {
+          // Ignore close error.
+        }
+        throw new Error(`IndexedDB "${this.dbName}" missing required object store "${STORE_ASSETS}"`);
+      }
+      this.db = db;
+      this.backend = 'indexeddb';
+      return;
+    } catch {
+      // Schema version mismatch (e.g. VersionError) or corrupted DB open:
+      // silently delete and rebuild `simmaster-assets` once.
+      await deleteDatabaseSafe(idb, this.dbName);
+      try {
+        const rebuilt = await this.openDbOnce(idb);
+        if (rebuilt.objectStoreNames.contains(STORE_ASSETS)) {
+          this.db = rebuilt;
+          this.backend = 'indexeddb';
+          return;
+        }
+        try {
+          rebuilt.close();
+        } catch {
+          // Ignore close error.
+        }
+      } catch {
+        // Fall through to in-memory fallback.
+      }
+    }
+
+    this.db = null;
+    this.backend = 'memory';
   }
 
-  private openDb(): Promise<IDBDatabase> {
+  private openDbOnce(idb: IDBFactory): Promise<IDBDatabase> {
     return new Promise<IDBDatabase>((resolve, reject) => {
-      const request = globalThis.indexedDB.open(this.dbName, DB_VERSION);
-      request.onupgradeneeded = () => {
+      let request: IDBOpenDBRequest;
+      try {
+        request = idb.open(this.dbName, ASSET_CACHE_SCHEMA_VERSION);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+
+      request.onupgradeneeded = (event) => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_META)) {
-          const store = db.createObjectStore(STORE_META, { keyPath: 'path' });
-          store.createIndex('bundleId', 'bundleId', { unique: false });
+        const oldVersion =
+          typeof (event as IDBVersionChangeEvent | undefined)?.oldVersion === 'number'
+            ? (event as IDBVersionChangeEvent).oldVersion
+            : 0;
+        const existingNames = Array.from(db.objectStoreNames ?? []);
+        const shouldResetStores =
+          (oldVersion > 0 && oldVersion !== ASSET_CACHE_SCHEMA_VERSION) ||
+          existingNames.some((name) => name !== STORE_ASSETS);
+
+        if (shouldResetStores) {
+          for (const storeName of existingNames) {
+            if (typeof db.deleteObjectStore === 'function') {
+              db.deleteObjectStore(storeName);
+            }
+          }
         }
-        if (!db.objectStoreNames.contains(STORE_BLOBS)) {
-          db.createObjectStore(STORE_BLOBS);
+
+        if (!db.objectStoreNames.contains(STORE_ASSETS)) {
+          const store = db.createObjectStore(STORE_ASSETS, { keyPath: 'path' });
+          if (typeof store.createIndex === 'function') {
+            store.createIndex('bundleId', 'bundleId', { unique: false });
+          }
         }
       };
+
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
+      request.onblocked = () => reject(new Error('IndexedDB open blocked'));
     });
   }
 
-  private cacheKeyFor(path: string): string {
-    return `${this.cacheKeyPrefix}${encodeURI(path)}`;
+  private async clearStoreOnly(): Promise<void> {
+    this.memRecords.clear();
+    if (!this.db) return;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = this.db!.transaction(STORE_ASSETS, 'readwrite');
+        tx.objectStore(STORE_ASSETS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('IDB clear transaction aborted'));
+      });
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+
+  async getRecord(path: string): Promise<CachedAssetRecord | null> {
+    await this.init();
+    if (!this.db) {
+      const mem = this.memRecords.get(path) ?? null;
+      if (!mem) return null;
+      if (mem.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
+        this.memRecords.clear();
+        return null;
+      }
+      return isValidBlobLike(mem.blob, mem.sizeBytes) ? mem : null;
+    }
+
+    try {
+      const record = await new Promise<CachedAssetRecord | null>((resolve, reject) => {
+        const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
+        const req = tx.objectStore(STORE_ASSETS).get(path);
+        req.onsuccess = () => resolve((req.result as CachedAssetRecord | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+      });
+      if (!record) return null;
+      if (record.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
+        await this.clearStoreOnly();
+        return null;
+      }
+      if (!isValidBlobLike(record.blob, record.sizeBytes)) {
+        return null;
+      }
+      return record;
+    } catch {
+      const mem = this.memRecords.get(path) ?? null;
+      return mem && mem.schemaVersion === ASSET_CACHE_SCHEMA_VERSION ? mem : null;
+    }
   }
 
   async getMeta(path: string): Promise<CachedAssetMeta | null> {
-    await this.init();
-    if (!this.db) {
-      return this.memMeta.get(path) ?? null;
-    }
-    try {
-      return await new Promise<CachedAssetMeta | null>((resolve, reject) => {
-        const tx = this.db!.transaction(STORE_META, 'readonly');
-        const req = tx.objectStore(STORE_META).get(path);
-        req.onsuccess = () => resolve((req.result as CachedAssetMeta | undefined) ?? null);
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      return this.memMeta.get(path) ?? null;
-    }
+    const record = await this.getRecord(path);
+    return record ? toMeta(record) : null;
   }
 
   async getAllMeta(): Promise<CachedAssetMeta[]> {
     await this.init();
     if (!this.db) {
-      return Array.from(this.memMeta.values());
+      const out: CachedAssetMeta[] = [];
+      for (const rec of this.memRecords.values()) {
+        if (rec.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
+          this.memRecords.clear();
+          return [];
+        }
+        if (isValidBlobLike(rec.blob, rec.sizeBytes)) {
+          out.push(toMeta(rec));
+        }
+      }
+      return out;
     }
+
     try {
-      return await new Promise<CachedAssetMeta[]>((resolve, reject) => {
-        const tx = this.db!.transaction(STORE_META, 'readonly');
-        const req = tx.objectStore(STORE_META).getAll();
-        req.onsuccess = () => resolve((req.result as CachedAssetMeta[]) ?? []);
+      const records = await new Promise<CachedAssetRecord[]>((resolve, reject) => {
+        const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
+        const req = tx.objectStore(STORE_ASSETS).getAll();
+        req.onsuccess = () => resolve((req.result as CachedAssetRecord[]) ?? []);
         req.onerror = () => reject(req.error);
       });
+
+      const metas: CachedAssetMeta[] = [];
+      for (const rec of records) {
+        if (!rec || rec.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
+          await this.clearStoreOnly();
+          return [];
+        }
+        if (isValidBlobLike(rec.blob, rec.sizeBytes)) {
+          metas.push(toMeta(rec));
+        }
+      }
+      return metas;
     } catch {
-      return Array.from(this.memMeta.values());
+      return Array.from(this.memRecords.values())
+        .filter(
+          (rec) =>
+            rec.schemaVersion === ASSET_CACHE_SCHEMA_VERSION &&
+            isValidBlobLike(rec.blob, rec.sizeBytes),
+        )
+        .map(toMeta);
     }
   }
 
   async hasBlob(path: string): Promise<boolean> {
-    await this.init();
-    if (this.cache) {
-      try {
-        const matched = await this.cache.match(this.cacheKeyFor(path));
-        if (matched) return true;
-      } catch {
-        // Fall through to secondary checks.
-      }
-    }
-    if (this.db) {
-      try {
-        const exists = await new Promise<boolean>((resolve, reject) => {
-          const tx = this.db!.transaction(STORE_BLOBS, 'readonly');
-          const req = tx.objectStore(STORE_BLOBS).getKey(path);
-          req.onsuccess = () => resolve(req.result !== undefined);
-          req.onerror = () => reject(req.error);
-        });
-        if (exists) return true;
-      } catch {
-        // Fall through to memory.
-      }
-    }
-    return this.memBlobs.has(path);
+    const record = await this.getRecord(path);
+    return record !== null;
   }
 
   async getBlob(path: string): Promise<Blob | null> {
-    await this.init();
-    if (this.cache) {
-      try {
-        const matched = await this.cache.match(this.cacheKeyFor(path));
-        if (matched) return await matched.blob();
-      } catch {
-        // Fall through.
-      }
-    }
-    if (this.db) {
-      try {
-        const blob = await new Promise<Blob | null>((resolve, reject) => {
-          const tx = this.db!.transaction(STORE_BLOBS, 'readonly');
-          const req = tx.objectStore(STORE_BLOBS).get(path);
-          req.onsuccess = () => resolve((req.result as Blob | undefined) ?? null);
-          req.onerror = () => reject(req.error);
-        });
-        if (blob) return blob;
-      } catch {
-        // Fall through.
-      }
-    }
-    return this.memBlobs.get(path) ?? null;
+    const record = await this.getRecord(path);
+    return record?.blob ?? null;
   }
 
-  async put(meta: CachedAssetMeta, blob: Blob): Promise<void> {
+  async put(meta: AssetPutMeta, blob: Blob): Promise<void> {
     await this.init();
-    let storedBlob = false;
-
-    if (this.cache) {
-      try {
-        const response = new Response(blob, {
-          headers: {
-            'Content-Type': meta.contentType || blob.type || 'application/octet-stream',
-            'X-SimMaster-SHA256': meta.sha256,
-          },
-        });
-        await this.cache.put(this.cacheKeyFor(meta.path), response);
-        storedBlob = true;
-      } catch {
-        storedBlob = false;
-      }
-    }
+    const updatedAt = meta.updatedAt ?? meta.cachedAtMs ?? Date.now();
+    const record: CachedAssetRecord = {
+      path: meta.path,
+      sha256: meta.sha256,
+      sizeBytes: meta.sizeBytes,
+      bundleId: meta.bundleId,
+      contentType: meta.contentType || blob.type || 'application/octet-stream',
+      schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+      updatedAt,
+      blob,
+    };
 
     if (this.db) {
       try {
         await new Promise<void>((resolve, reject) => {
-          const storeNames = storedBlob ? [STORE_META] : [STORE_META, STORE_BLOBS];
-          const tx = this.db!.transaction(storeNames, 'readwrite');
-          tx.objectStore(STORE_META).put(meta);
-          if (!storedBlob) {
-            tx.objectStore(STORE_BLOBS).put(blob, meta.path);
-          }
+          const tx = this.db!.transaction(STORE_ASSETS, 'readwrite');
+          tx.objectStore(STORE_ASSETS).put(record);
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error ?? new Error('IDB transaction aborted'));
         });
-        if (!storedBlob) {
-          storedBlob = true;
-        }
         return;
       } catch {
-        // Fall through to in-memory metadata/blob.
+        // Fall through to in-memory cache when IndexedDB write fails (e.g. quota exceeded).
       }
     }
 
-    this.memMeta.set(meta.path, meta);
-    if (!storedBlob) {
-      this.memBlobs.set(meta.path, blob);
-    }
+    this.memRecords.set(record.path, record);
+  }
+
+  async deletePath(path: string): Promise<void> {
+    await this.deletePaths([path]);
   }
 
   async deletePaths(paths: string[]): Promise<void> {
     await this.init();
     if (paths.length === 0) return;
 
-    if (this.cache) {
-      await Promise.all(
-        paths.map(async (p) => {
-          try {
-            await this.cache!.delete(this.cacheKeyFor(p));
-          } catch {
-            // Ignore per-key deletion error.
-          }
-        }),
-      );
-    }
-
     if (this.db) {
       try {
         await new Promise<void>((resolve, reject) => {
-          const tx = this.db!.transaction([STORE_META, STORE_BLOBS], 'readwrite');
-          const metaStore = tx.objectStore(STORE_META);
-          const blobStore = tx.objectStore(STORE_BLOBS);
+          const tx = this.db!.transaction(STORE_ASSETS, 'readwrite');
+          const store = tx.objectStore(STORE_ASSETS);
           for (const p of paths) {
-            metaStore.delete(p);
-            blobStore.delete(p);
+            store.delete(p);
           }
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error ?? new Error('IDB delete transaction aborted'));
         });
       } catch {
         // Continue clearing memory fallback.
@@ -304,44 +392,34 @@ export class AssetStorage {
     }
 
     for (const p of paths) {
-      this.memMeta.delete(p);
-      this.memBlobs.delete(p);
+      this.memRecords.delete(p);
     }
   }
 
   async clearAll(): Promise<number> {
     await this.init();
-    const allMeta = await this.getAllMeta();
-    const paths = new Set<string>(allMeta.map((m) => m.path));
-    for (const p of this.memMeta.keys()) paths.add(p);
-    for (const p of this.memBlobs.keys()) paths.add(p);
-
-    if (this.cache) {
-      try {
-        const keys = await this.cache.keys();
-        await Promise.all(keys.map((req) => this.cache!.delete(req)));
-      } catch {
-        // Ignore.
-      }
-    }
+    let count = this.memRecords.size;
 
     if (this.db) {
       try {
-        await new Promise<void>((resolve, reject) => {
-          const tx = this.db!.transaction([STORE_META, STORE_BLOBS], 'readwrite');
-          tx.objectStore(STORE_META).clear();
-          tx.objectStore(STORE_BLOBS).clear();
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
+        const dbRecords = await new Promise<CachedAssetRecord[]>((resolve, reject) => {
+          const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
+          const req = tx.objectStore(STORE_ASSETS).getAll();
+          req.onsuccess = () => resolve((req.result as CachedAssetRecord[]) ?? []);
+          req.onerror = () => reject(req.error);
         });
+        const uniquePaths = new Set<string>(this.memRecords.keys());
+        for (const rec of dbRecords) {
+          if (rec?.path) uniquePaths.add(rec.path);
+        }
+        count = uniquePaths.size;
       } catch {
-        // Ignore.
+        // Ignore count error; proceed with clear.
       }
     }
 
-    this.memMeta.clear();
-    this.memBlobs.clear();
-    return paths.size;
+    await this.clearStoreOnly();
+    return count;
   }
 
   dispose(): void {
@@ -353,7 +431,6 @@ export class AssetStorage {
       }
       this.db = null;
     }
-    this.cache = null;
     this.initPromise = null;
   }
 }

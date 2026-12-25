@@ -4,7 +4,12 @@ import type {
   AssetLoadProgress,
   AssetManifest,
 } from '@/contracts';
-import { AssetStorage, type AssetStorageBackend, type CachedAssetMeta } from './assetDb';
+import {
+  ASSET_CACHE_SCHEMA_VERSION,
+  AssetStorage,
+  type AssetStorageBackend,
+  type CachedAssetMeta,
+} from './assetDb';
 import { basenameOfPath, normalizeAssetPath } from './format';
 
 export interface AssetLoggerSink {
@@ -19,8 +24,9 @@ export interface AssetManagerOptions {
   assetBaseUrl?: string;
   concurrency?: number;
   dbName?: string;
-  cacheName?: string;
   forceMemory?: boolean;
+  /** Optional IndexedDB factory override for deterministic unit tests. */
+  indexedDB?: IDBFactory | null;
   /** Optionally verify downloaded payload SHA-256 via WebCrypto when available. */
   verifyDownloadedHash?: boolean;
   /** Sliding window duration in ms for real-time speed calculation. */
@@ -89,8 +95,8 @@ interface ObjectUrlRecord {
 
 type ProgressListener = (progress: AssetLoadProgress | null) => void;
 
-const DEFAULT_MANIFEST_URL = './assets/asset-manifest.json';
 const DEFAULT_ASSET_BASE_URL = './assets';
+const DEFAULT_MANIFEST_FILENAME = 'manifest.json';
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_SPEED_WINDOW_MS = 1500;
 const PROGRESS_THROTTLE_MS = 45;
@@ -184,8 +190,8 @@ export class AssetManager {
   private lastProgressEmitMs = 0;
 
   constructor(options: AssetManagerOptions = {}) {
-    this.manifestUrl = options.manifestUrl ?? DEFAULT_MANIFEST_URL;
     this.assetBaseUrl = (options.assetBaseUrl ?? DEFAULT_ASSET_BASE_URL).replace(/\/+$/, '');
+    this.manifestUrl = options.manifestUrl ?? `${this.assetBaseUrl}/${DEFAULT_MANIFEST_FILENAME}`;
     this.concurrency = Math.max(1, Math.min(8, options.concurrency ?? DEFAULT_CONCURRENCY));
     this.verifyDownloadedHash = options.verifyDownloadedHash ?? false;
     this.speedWindowMs = Math.max(250, options.speedWindowMs ?? DEFAULT_SPEED_WINDOW_MS);
@@ -193,8 +199,8 @@ export class AssetManager {
     this.logger = options.logger;
     this.storage = new AssetStorage({
       dbName: options.dbName,
-      cacheName: options.cacheName,
       forceMemory: options.forceMemory,
+      indexedDB: options.indexedDB,
     });
   }
 
@@ -215,7 +221,7 @@ export class AssetManager {
   }
 
   getManifestUrl(): string {
-    return `${this.assetBaseUrl}/asset-manifest.json`;
+    return this.manifestUrl;
   }
 
   getAssetUrl(relPath: string, sha256?: string): string {
@@ -616,14 +622,19 @@ export class AssetManager {
 
     const toFetch: Array<{ entry: AssetFileEntry; isUpdate: boolean }> = [];
 
-    // Phase 1: Hash freshness check against IndexedDB metadata + blob presence.
+    // Phase 1: Hash freshness check against atomic IndexedDB record (metadata + blob).
     for (const entry of uniqueFiles) {
-      const meta = await this.storage.getMeta(entry.path);
-      if (meta && meta.sha256 === entry.sha256 && (await this.storage.hasBlob(entry.path))) {
+      const record = await this.storage.getRecord(entry.path);
+      if (
+        record &&
+        record.sha256 === entry.sha256 &&
+        record.blob &&
+        (entry.sizeBytes === 0 || record.blob.size > 0)
+      ) {
         cachedFileCount += 1;
         cachedBytes += entry.sizeBytes;
       } else {
-        toFetch.push({ entry, isUpdate: Boolean(meta && meta.sha256 !== entry.sha256) });
+        toFetch.push({ entry, isUpdate: Boolean(record && record.sha256 !== entry.sha256) });
       }
     }
 
@@ -752,13 +763,16 @@ export class AssetManager {
           const blob = new Blob([bytes], {
             type: entry.contentType || 'application/octet-stream',
           });
+          const now = Date.now();
           const meta: CachedAssetMeta = {
             path: entry.path,
             sha256: entry.sha256,
             sizeBytes: bytes.byteLength,
             bundleId: entry.bundleId,
             contentType: entry.contentType || 'application/octet-stream',
-            cachedAtMs: Date.now(),
+            schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+            updatedAt: now,
+            cachedAtMs: now,
           };
           await this.storage.put(meta, blob);
 
@@ -966,6 +980,7 @@ export class AssetManager {
     if (!response.ok) return null;
     const bytes = await response.arrayBuffer();
     const blob = new Blob([bytes], { type: entry.contentType || 'application/octet-stream' });
+    const now = Date.now();
     await this.storage.put(
       {
         path: entry.path,
@@ -973,11 +988,122 @@ export class AssetManager {
         sizeBytes: bytes.byteLength,
         bundleId: entry.bundleId,
         contentType: entry.contentType || 'application/octet-stream',
-        cachedAtMs: Date.now(),
+        schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+        updatedAt: now,
+        cachedAtMs: now,
       },
       blob,
     );
     return blob;
+  }
+
+  /**
+   * Evicts a single cached asset entry from `simmaster-assets` and revokes its active blob URL.
+   */
+  async evictCachedAsset(relPath: string): Promise<void> {
+    const normalized = normalizeAssetPath(relPath);
+    this.revokeObjectUrl(normalized);
+    await this.storage.deletePath(normalized);
+    this.logger?.warn?.('AssetManager', `Evicted cached asset "${normalized}" from simmaster-assets`);
+  }
+
+  /**
+   * Stores freshly fetched, validated asset bytes back into `simmaster-assets` during self-heal.
+   */
+  async storeRepairedAsset(
+    relPath: string,
+    bytes: ArrayBuffer,
+    contentType?: string,
+  ): Promise<void> {
+    const normalized = normalizeAssetPath(relPath);
+    const entry = this.filesByPath.get(normalized);
+    if (!entry) return;
+    const mime = contentType || entry.contentType || 'application/octet-stream';
+    const blob = new Blob([bytes], { type: mime });
+    const now = Date.now();
+    await this.storage.put(
+      {
+        path: entry.path,
+        sha256: entry.sha256,
+        sizeBytes: bytes.byteLength,
+        bundleId: entry.bundleId,
+        contentType: mime,
+        schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+        updatedAt: now,
+        cachedAtMs: now,
+      },
+      blob,
+    );
+  }
+
+  /**
+   * Evicts a single bad entry from `simmaster-assets`, fetches fresh bytes directly from
+   * network origin (`?v=<sha8>`), updates IndexedDB when present in the manifest, and returns
+   * a loadable URL (fresh blob URL or direct origin URL).
+   */
+  async refetchAsset(relPath: string): Promise<string | null> {
+    const normalized = normalizeAssetPath(relPath);
+    await this.evictCachedAsset(normalized);
+
+    const entry = this.filesByPath.get(normalized);
+    const originUrl = this.getAssetUrl(normalized, entry?.sha256);
+    const response = await this.fetchImpl(originUrl, { cache: 'no-store' });
+    if (!response.ok) {
+      return null;
+    }
+
+    const bytes = await response.arrayBuffer();
+    if (this.verifyDownloadedHash && entry?.sha256) {
+      const actualSha = await computeSha256Hex(bytes);
+      if (actualSha && actualSha !== entry.sha256) {
+        throw new Error(
+          `SHA-256 mismatch on refetch for ${normalized}: expected ${entry.sha256}, got ${actualSha}`,
+        );
+      }
+    }
+
+    const contentType =
+      entry?.contentType || response.headers.get('content-type') || 'application/octet-stream';
+    const blob = new Blob([bytes], { type: contentType });
+
+    if (entry) {
+      const now = Date.now();
+      await this.storage.put(
+        {
+          path: entry.path,
+          sha256: entry.sha256,
+          sizeBytes: bytes.byteLength,
+          bundleId: entry.bundleId,
+          contentType,
+          schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
+          updatedAt: now,
+          cachedAtMs: now,
+        },
+        blob,
+      );
+    }
+
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return originUrl;
+    }
+
+    const url = URL.createObjectURL(blob);
+    this.objectUrls.set(normalized, { url, sha256: entry?.sha256 ?? '' });
+    return url;
+  }
+
+  /**
+   * Resolves a loadable URL for `relPath` (cached blob URL by default, or evict + network origin
+   * refetch when `{ forceRefresh: true }`).
+   */
+  async resolveUrl(
+    relPath: string,
+    options?: { forceRefresh?: boolean },
+  ): Promise<string | null> {
+    if (options?.forceRefresh) {
+      return this.refetchAsset(relPath);
+    }
+    return this.getObjectUrl(relPath);
   }
 
   async getArrayBuffer(relPath: string): Promise<ArrayBuffer | null> {

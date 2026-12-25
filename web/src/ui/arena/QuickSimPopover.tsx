@@ -19,12 +19,13 @@ export interface QuickSimPopoverProps {
   onOpenPlayerSettings?: () => void;
   onRobotAction?: (action: 'upright-robot' | 'return-to-spawn') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
-  /** Optional profile override (useful for SSR/unit tests; defaults to store `selectedProfileId`). */
   profileIdOverride?: string;
-  /** Maximum logical height before touching the bottom hint bar */
   maxHeightPx?: number;
   className?: string;
 }
+
+/** Retains applied direct-drive tuning across popover open/close cycles within the session. */
+let sessionDirectParams: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
 
 function formatKeyShort(code: string | undefined): string {
   if (!code) return '—';
@@ -33,17 +34,41 @@ function formatKeyShort(code: string | undefined): string {
   if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
   if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
   if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
-  if (code === 'Space') return 'Space';
-  return code;
+  return code === 'Space' ? 'Space' : code;
+}
+
+function ParamSliderRow({
+  label,
+  min,
+  max,
+  step,
+  value,
+  unit,
+  onChange,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  unit: string;
+  onChange: (val: number) => void;
+}) {
+  return (
+    <label className="grid grid-cols-[78px_1fr_54px] items-center gap-2">
+      <span className="text-[11px] text-[#B4C6DA]">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="accent-[#00B4D8]" />
+      <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
+        {value.toFixed(1)} {unit}
+      </span>
+    </label>
+  );
 }
 
 /**
- * Exact 1:1 420px 5-section Quick Robot & Controls popover matching `GlobalTopChromeView.axaml`:
- *  1) Active Robot & Control Source
- *  2) Control Mode (`键鼠直控` / `本地真单片机`) + Quick Keybind Editor / Board Cards
- *  3) Inline `SensorPanel` (UVC/Hikvision/WSL2 + CDC Serial + MID-360 Lidar)
- *  4) Direct-Drive / MCU Tuning Sliders
- *  5) Quick Vehicle & Diagnostic Actions (`扶正`, `回出生点`, `切车 P`, `示波器`)
+ * Top-right Quick Robot & Controls popover:
+ * manifest-driven robot & fold capabilities, live keybinds/MCU boards, compact sensors gate,
+ * honestly wired tuning sliders, and quick vehicle actions.
  */
 export function QuickSimPopover({
   onClose,
@@ -77,14 +102,10 @@ export function QuickSimPopover({
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [capturingKey, setCapturingKey] = useState<keyof KeyBindingsConfig | null>(null);
-  const [params, setParams] = useState<RobotParameters>(() => ({ ...DEFAULT_ROBOT_PARAMETERS }));
-  const [mouseSensitivity, setMouseSensitivity] = useState(36);
-  const [supplyVoltage, setSupplyVoltage] = useState(25.2);
-  const [batteryResistanceMohm, setBatteryResistanceMohm] = useState(40);
+  const [params, setParams] = useState<RobotParameters>(() => ({ ...sessionDirectParams }));
   const [camAdvOpen, setCamAdvOpen] = useState(false);
 
-  const activeRobot =
-    robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
+  const activeRobot = robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
   const hasJumpCap = Boolean(activeRobot?.canJump);
   const hasFoldCap = Boolean(activeRobot?.hasFold);
 
@@ -99,9 +120,7 @@ export function QuickSimPopover({
         return;
       }
       const { swappedWith } = setKeyBinding(capturingKey, e.code);
-      if (swappedWith) {
-        pushToast('info', `已交换冲突键位：${swappedWith}`);
-      }
+      if (swappedWith) pushToast('info', `已交换冲突键位：${swappedWith}`);
       setCapturingKey(null);
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -111,12 +130,21 @@ export function QuickSimPopover({
   const patchParams = (patch: Partial<RobotParameters>) => {
     setParams((prev) => {
       const next = { ...prev, ...patch };
+      sessionDirectParams = next;
       onDirectParamsChange?.(patch);
       if (patch.projectileMuzzleSpeedMps !== undefined) {
         void commands.updateRobotParams?.({ muzzleSpeedMps: patch.projectileMuzzleSpeedMps });
       }
       return next;
     });
+  };
+
+  const resetParams = () => {
+    const defaults = { ...DEFAULT_ROBOT_PARAMETERS };
+    sessionDirectParams = defaults;
+    setParams(defaults);
+    onDirectParamsChange?.(defaults);
+    void commands.updateRobotParams?.({ muzzleSpeedMps: defaults.projectileMuzzleSpeedMps });
   };
 
   const updateSensors = (patch: Partial<typeof sensorsStatus>) => {
@@ -132,22 +160,15 @@ export function QuickSimPopover({
     setControlSource(mode);
   };
 
-  const renderKeyCap = (
-    action: keyof KeyBindingsConfig,
-    accent: 'primary' | 'cyan' | 'gold' = 'primary',
-    minWidth = 34
-  ) => {
+  const renderKeyCap = (action: keyof KeyBindingsConfig, accent: 'primary' | 'cyan' | 'gold' = 'primary', minWidth = 34) => {
     const listening = capturingKey === action;
-    const color =
-      accent === 'cyan' ? '#7CE6FC' : accent === 'gold' ? '#F4C461' : '#EFF5FC';
+    const color = accent === 'cyan' ? '#7CE6FC' : accent === 'gold' ? '#F4C461' : '#EFF5FC';
     return (
       <button
         type="button"
         onClick={() => setCapturingKey(listening ? null : action)}
         className={`h-[24px] px-1.5 rounded-[3px] border text-[10.5px] font-bold font-mono cursor-pointer transition-colors ${
-          listening
-            ? 'bg-[#3B2814] border-[#F4A261] text-[#FFE0B5] animate-pulse'
-            : 'bg-[#172436] border-[#446284] hover:border-[#00B4D8]'
+          listening ? 'bg-[#3B2814] border-[#F4A261] text-[#FFE0B5] animate-pulse' : 'bg-[#172436] border-[#446284] hover:border-[#00B4D8]'
         }`}
         style={{ minWidth, color: listening ? undefined : color }}
         title="点击后按键重绑定"
@@ -164,9 +185,7 @@ export function QuickSimPopover({
       accentColor={SM_THEME.blue}
       showBrackets
       style={maxHeightPx ? { maxHeight: `${maxHeightPx}px` } : undefined}
-      className={`w-[420px] max-w-[94vw] ${
-        maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'
-      } flex flex-col p-3 ${className}`}
+      className={`w-[420px] max-w-[94vw] ${maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'} flex flex-col p-3 ${className}`}
       data-quick-sim-popover
     >
       {/* Header */}
@@ -175,41 +194,25 @@ export function QuickSimPopover({
         <div className="flex items-center gap-2">
           {controlSource === 'mcu' && (
             <div className="flex items-center gap-1.5 rounded-[3px] border border-[#344C68] bg-[#101C2B]/85 px-2 py-0.5 font-mono text-[10.5px]">
-              <span className="font-bold text-[#F4C461]">
-                {mcuBoards[0] ? `${mcuBoards[0].simSpeedRatio.toFixed(2)}×` : '—'}
-              </span>
+              <span className="font-bold text-[#F4C461]">{mcuBoards[0] ? `${mcuBoards[0].simSpeedRatio.toFixed(2)}×` : '—'}</span>
               <span className="text-[#58708C]">·</span>
-              <span className="text-[#7CE6FC]">
-                {mcuBoards.length} 板在线
-              </span>
+              <span className="text-[#7CE6FC]">{mcuBoards.length} 板在线</span>
             </div>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer"
-            aria-label="关闭战车与操控面板"
-          >
+          <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer" aria-label="关闭战车与操控面板">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Scrollable 5-Section Body */}
+      {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2.5 text-xs">
-        {/* SECTION 1: 战车选择 */}
+        {/* SECTION 1: Active Robot */}
         <section className="space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车包</span>
             {onOpenPlayerSettings && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenPlayerSettings();
-                }}
-                className="text-[10.5px] font-semibold text-[#7CE6FC] hover:underline cursor-pointer"
-              >
+              <button type="button" onClick={() => { onClose(); onOpenPlayerSettings(); }} className="text-[10.5px] font-semibold text-[#7CE6FC] hover:underline cursor-pointer">
                 席位与切车 (P) ▸
               </button>
             )}
@@ -221,8 +224,7 @@ export function QuickSimPopover({
           >
             {robotCatalog.map((r) => (
               <option key={r.profileId} value={r.profileId}>
-                {r.displayNameOverride ?? (r.displayNameKey ? t(r.displayNameKey) : r.profileId)} (
-                {r.canJump ? '可跳跃' : r.hasFold ? '可折叠' : r.canStrafe ? '全向' : '标准'})
+                {r.displayNameOverride ?? (r.displayNameKey ? t(r.displayNameKey) : r.profileId)} ({r.canJump ? '可跳跃' : r.hasFold ? '可折叠' : r.canStrafe ? '全向' : '标准'})
               </option>
             ))}
           </select>
@@ -230,35 +232,24 @@ export function QuickSimPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* SECTION 2: 操控模式 & 键位 / 板卡 */}
+        {/* SECTION 2: Control Mode & Keybinds / Boards */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-[#DCE8F5]">操控模式</span>
-            {!lobbyRules.allowDirectControl && (
-              <span className="text-[10px] text-[#F4A261]">房间规则已禁用直控</span>
-            )}
+            {!lobbyRules.allowDirectControl && <span className="text-[10px] text-[#F4A261]">房间规则已禁用直控</span>}
           </div>
-
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => handleControlMode('direct')}
-              className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                controlSource === 'direct'
-                  ? 'bg-[#123D54] border-[#00C8EC] text-white'
-                  : 'bg-[#101927] border-[#2C425E] text-[#9EB5CE] hover:text-white'
-              }`}
+              className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${controlSource === 'direct' ? 'bg-[#123D54] border-[#00C8EC] text-white' : 'bg-[#101927] border-[#2C425E] text-[#9EB5CE] hover:text-white'}`}
             >
               键鼠直控
             </button>
             <button
               type="button"
               onClick={() => handleControlMode('mcu')}
-              className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                controlSource === 'mcu'
-                  ? 'bg-[#143D30] border-[#36D97C] text-white'
-                  : 'bg-[#101927] border-[#2C425E] text-[#9EB5CE] hover:text-white'
-              }`}
+              className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${controlSource === 'mcu' ? 'bg-[#143D30] border-[#36D97C] text-white' : 'bg-[#101927] border-[#2C425E] text-[#9EB5CE] hover:text-white'}`}
             >
               本地真单片机
             </button>
@@ -266,18 +257,10 @@ export function QuickSimPopover({
 
           {!capabilities.canRunRenodeMcu && (
             <div className="flex items-center justify-between gap-2">
-              <CapabilityGateBadge
-                requiredCapability="canRunRenodeMcu"
-                labelLocked="真单片机需本地引擎"
-                compact
-                showActions={false}
-              />
+              <CapabilityGateBadge requiredCapability="canRunRenodeMcu" labelLocked="真单片机需本地引擎" compact showActions={false} />
               <button
                 type="button"
-                onClick={() => {
-                  triggerLocalEngineWakeup(commands.wakeupLocalEngine);
-                  pushToast('info', '正在唤醒本地引擎…');
-                }}
+                onClick={() => { triggerLocalEngineWakeup(commands.wakeupLocalEngine); pushToast('info', '正在唤醒本地引擎…'); }}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-[#16273B] hover:bg-[#1E354F] border border-[#35597D] text-[10.8px] font-medium text-[#8CE6FA] hover:text-white transition-colors cursor-pointer"
               >
                 <Zap className="w-3 h-3" />
@@ -290,16 +273,9 @@ export function QuickSimPopover({
             <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold text-[#EEF4FC]">快捷键位绑定</span>
-                <button
-                  type="button"
-                  onClick={resetKeyBindings}
-                  className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
-                >
-                  恢复默认
-                </button>
+                <button type="button" onClick={resetKeyBindings} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">恢复默认</button>
               </div>
               <div className="grid grid-cols-2 gap-2 items-center">
-                {/* Left: WASD inverted-T */}
                 <div className="flex flex-col items-center gap-1">
                   {renderKeyCap('moveForward', 'primary', 32)}
                   <div className="flex items-center gap-1">
@@ -309,28 +285,11 @@ export function QuickSimPopover({
                   </div>
                   <span className="text-[10px] text-[#95ABC6]">底盘移动</span>
                 </div>
-                {/* Right: Spin & Jump/Fold */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#B4C6DA]">小陀螺</span>
-                    {renderKeyCap('spinTop', 'cyan', 58)}
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#B4C6DA]">超级电容</span>
-                    {renderKeyCap('superCap', 'cyan', 58)}
-                  </div>
-                  {hasJumpCap && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[#B4C6DA]">跳跃</span>
-                      {renderKeyCap('jump', 'gold', 58)}
-                    </div>
-                  )}
-                  {hasFoldCap && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[#B4C6DA]">折叠/展开</span>
-                      {renderKeyCap('crouchFold', 'gold', 58)}
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">小陀螺</span>{renderKeyCap('spinTop', 'cyan', 58)}</div>
+                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">超级电容</span>{renderKeyCap('superCap', 'cyan', 58)}</div>
+                  {hasJumpCap && <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">跳跃</span>{renderKeyCap('jump', 'gold', 58)}</div>}
+                  {hasFoldCap && <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">折叠/展开</span>{renderKeyCap('crouchFold', 'gold', 58)}</div>}
                 </div>
               </div>
             </div>
@@ -342,27 +301,15 @@ export function QuickSimPopover({
                 </div>
               ) : (
                 mcuBoards.map((board) => (
-                  <div
-                    key={board.boardId}
-                    className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
-                  >
+                  <div key={board.boardId} className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <Cpu className="w-3.5 h-3.5 text-[#36D97C] shrink-0" />
-                        <span className="font-semibold text-[#F1F6FC] truncate">
-                          {board.boardName}
-                        </span>
-                        <span className="px-1 rounded bg-[#18273B] text-[9.5px] font-mono text-[#7CE6FC]">
-                          {board.role}
-                        </span>
+                        <span className="font-semibold text-[#F1F6FC] truncate">{board.boardName}</span>
+                        <span className="px-1 rounded bg-[#18273B] text-[9.5px] font-mono text-[#7CE6FC]">{board.role}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void commands.restartMcuBoard?.(board.boardId)}
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1A2C42] border border-[#35506F] text-[10px] text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer"
-                      >
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        复位
+                      <button type="button" onClick={() => void commands.restartMcuBoard?.(board.boardId)} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1A2C42] border border-[#35506F] text-[10px] text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer">
+                        <RotateCcw className="w-2.5 h-2.5" />复位
                       </button>
                     </div>
                     <div className="flex items-center justify-between text-[10.5px] font-mono text-[#95ABC6]">
@@ -370,14 +317,7 @@ export function QuickSimPopover({
                       <span>CAN {board.canTxRateHz}/{board.canRxRateHz}Hz</span>
                       <label className="inline-flex items-center gap-1 cursor-pointer text-[#DCE8F5]">
                         <span>GDB:{board.gdbPort}</span>
-                        <input
-                          type="checkbox"
-                          checked={board.gdbConnected}
-                          onChange={(e) =>
-                            void commands.toggleMcuGdb?.(board.boardId, e.target.checked)
-                          }
-                          className="accent-[#00B4D8]"
-                        />
+                        <input type="checkbox" checked={board.gdbConnected} onChange={(e) => void commands.toggleMcuGdb?.(board.boardId, e.target.checked)} className="accent-[#00B4D8]" />
                       </label>
                     </div>
                   </div>
@@ -389,93 +329,84 @@ export function QuickSimPopover({
 
         <div className="h-px bg-[#253852]" />
 
-        {/* SECTION 3: 内联算法外设 SensorPanel (UVC / Hikvision / WSL2 / CDC / MID-360) */}
+        {/* SECTION 3: Algorithm Sensors Bridge */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#EEF4FC]">
               <Usb className="w-3.5 h-3.5 text-[#7CE6FC]" />
               <span>算法外设与视觉链路</span>
             </div>
-            <CapabilityGateBadge
-              requiredCapability="canBridgeWslSensors"
-              labelReady="WSL2 就绪"
-              labelLocked="需本地引擎"
-              compact
-              showActions={false}
-            />
+            <CapabilityGateBadge requiredCapability="canBridgeWslSensors" labelReady="外设桥接就绪" labelLocked="需本地引擎" compact showActions={false} />
           </div>
-
-          <div className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
-            {/* Industrial Camera */}
-            <TacticalToggleSwitch
-              title="工业相机流（UVC / 海康 U3V）"
-              compact
-              checked={sensorsStatus.enabled}
-              disabled={!capabilities.canBridgeWslSensors}
-              onChange={(enabled) => updateSensors({ enabled })}
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <NativeSegmentedSelector<'uvc-mjpeg' | 'hikvision-u3v'>
-                height={24}
-                value={sensorsStatus.cameraMode}
-                options={[
-                  { value: 'hikvision-u3v', label: '海康 U3V', disabled: !capabilities.canBridgeWslSensors },
-                  { value: 'uvc-mjpeg', label: 'UVC', disabled: !capabilities.canBridgeWslSensors },
-                ]}
-                onChange={(cameraMode) => updateSensors({ cameraMode })}
-              />
-              <select
-                value={sensorsStatus.selectedWslDistro}
-                disabled={!capabilities.canBridgeWslSensors}
-                onChange={(e) => updateSensors({ selectedWslDistro: e.target.value })}
-                className="h-[24px] px-2 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#DCE8F5]"
-                title="WSL2 发行版"
-              >
-                {sensorsStatus.availableWslDistros.map((d) => (
-                  <option key={d} value={d}>
-                    WSL2: {d}
-                  </option>
-                ))}
-              </select>
+          {!capabilities.canBridgeWslSensors ? (
+            <div className="px-2.5 py-2 rounded-[4px] bg-[#070C15]/80 border border-[#243850] text-[10.8px] text-[#8DA5BF]">
+              连接本地桌面端后可启用工业相机流、虚拟串口与激光雷达桥接。
             </div>
-            <div className="flex items-center justify-between text-[10.5px] font-mono text-[#95ABC6]">
-              <span>
-                {sensorsStatus.cameraWidth}×{sensorsStatus.cameraHeight} @{' '}
-                <strong className="text-[#7CE6FC]">{sensorsStatus.cameraFps} FPS</strong>
-              </span>
-              <span className="text-[#36D97C]">
-                {sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0
-                  ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps`
-                  : '--'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCamAdvOpen((v) => !v)}
-                className="text-[#7CE6FC] hover:underline cursor-pointer"
-              >
-                {camAdvOpen ? '收起' : '串口/雷达 ▸'}
-              </button>
-            </div>
-
-            {camAdvOpen && (
-              <div className="pt-2 border-t border-[#1D3048] space-y-1.5 text-[10.8px]">
-                <div className="flex items-center justify-between text-[#B4C6DA]">
-                  <span>虚拟串口 CDC-ACM</span>
-                  <span
-                    className={`font-mono ${
-                      sensorsStatus.cdcSerialAttached ? 'text-[#36D97C]' : 'text-[#7A92AD]'
-                    }`}
-                  >
-                    {sensorsStatus.cdcSerialAttached ? '已挂载 /dev/ttyACM0' : '未挂载'}
-                  </span>
-                </div>
-                <TacticalToggleSwitch
-                  title={`MID-360 激光雷达 (${sensorsStatus.mid360TargetHost}:${sensorsStatus.mid360TargetPort})`}
-                  compact
-                  checked={sensorsStatus.mid360UdpEnabled}
-                  disabled={!capabilities.canBridgeWslSensors}
-                  onChange={(mid360UdpEnabled) => updateSensors({ mid360UdpEnabled })}
+          ) : (
+            <div className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
+              <TacticalToggleSwitch title="工业相机流（UVC / 海康 U3V）" compact checked={sensorsStatus.enabled} onChange={(enabled) => updateSensors({ enabled })} />
+              <div className="grid grid-cols-2 gap-2">
+                <NativeSegmentedSelector<'uvc-mjpeg' | 'hikvision-u3v'>
+                  height={24}
+                  value={sensorsStatus.cameraMode}
+                  options={[{ value: 'hikvision-u3v', label: '海康 U3V' }, { value: 'uvc-mjpeg', label: 'UVC' }]}
+                  onChange={(cameraMode) => updateSensors({ cameraMode })}
                 />
+                <select value={sensorsStatus.selectedWslDistro} onChange={(e) => updateSensors({ selectedWslDistro: e.target.value })} className="h-[24px] px-2 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#DCE8F5]" title="Linux 子系统发行版">
+                  {sensorsStatus.availableWslDistros.map((d) => <option key={d} value={d}>WSL2: {d}</option>)}
+                </select>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-mono text-[#95ABC6]">
+                <span>{sensorsStatus.cameraWidth}×{sensorsStatus.cameraHeight} @ <strong className="text-[#7CE6FC]">{sensorsStatus.cameraFps} FPS</strong></span>
+                <span className="text-[#36D97C]">{sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0 ? `${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '--'}</span>
+                <button type="button" onClick={() => setCamAdvOpen((v) => !v)} className="text-[#7CE6FC] hover:underline cursor-pointer">{camAdvOpen ? '收起' : '串口/雷达 ▸'}</button>
+              </div>
+              {camAdvOpen && (
+                <div className="pt-2 border-t border-[#1D3048] space-y-1.5 text-[10.8px]">
+                  <div className="flex items-center justify-between text-[#B4C6DA]">
+                    <span>虚拟串口 CDC-ACM</span>
+                    <span className={`font-mono ${sensorsStatus.cdcSerialAttached ? 'text-[#36D97C]' : 'text-[#7A92AD]'}`}>{sensorsStatus.cdcSerialAttached ? '已挂载 /dev/ttyACM0' : '未挂载'}</span>
+                  </div>
+                  <TacticalToggleSwitch title={`MID-360 激光雷达 (${sensorsStatus.mid360TargetHost}:${sensorsStatus.mid360TargetPort})`} compact checked={sensorsStatus.mid360UdpEnabled} onChange={(mid360UdpEnabled) => updateSensors({ mid360UdpEnabled })} />
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <div className="h-px bg-[#253852]" />
+
+        {/* SECTION 4: Live Wired Parameters */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#EEF4FC]">
+              <Sliders className="w-3.5 h-3.5 text-[#7CE6FC]" />
+              <span>{controlSource === 'direct' ? '直控参数设置' : '发射与电控参数'}</span>
+            </div>
+            <button type="button" onClick={resetParams} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">恢复默认</button>
+          </div>
+          <div className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
+            {controlSource === 'direct' && (
+              <>
+                <ParamSliderRow label="最大速度" min={0.5} max={6.0} step={0.1} value={params.directControlMoveSpeedMps} unit="m/s" onChange={(directControlMoveSpeedMps) => patchParams({ directControlMoveSpeedMps })} />
+                <ParamSliderRow label="小陀螺转速" min={0} max={25} step={0.5} value={params.directControlSpinRateRadS} unit="rad" onChange={(directControlSpinRateRadS) => patchParams({ directControlSpinRateRadS })} />
+              </>
+            )}
+            <ParamSliderRow label="弹丸初速" min={10} max={35} step={0.5} value={params.projectileMuzzleSpeedMps} unit="m/s" onChange={(projectileMuzzleSpeedMps) => patchParams({ projectileMuzzleSpeedMps })} />
+            {controlSource === 'direct' ? (
+              <div className="pt-1 border-t border-[#1D3048] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#B4C6DA] shrink-0">辅助自瞄</span>
+                  <NativeSegmentedSelector<AutoAimMode> height={24} value={params.autoAimMode} options={[{ value: 'off', label: '关闭' }, { value: 'enemy', label: '仅敌方' }, { value: 'both', label: '全部' }]} onChange={(autoAimMode) => patchParams({ autoAimMode })} />
+                </div>
+                <TacticalToggleSwitch title="超级电容放电" compact checked={params.superCapEnabled} onChange={(superCapEnabled) => patchParams({ superCapEnabled })} />
+                <TacticalToggleSwitch title="枪口热量保护" compact checked={params.directControlHeatProtectionEnabled} onChange={(directControlHeatProtectionEnabled) => patchParams({ directControlHeatProtectionEnabled })} />
+              </div>
+            ) : (
+              <div className="pt-1.5 border-t border-[#1D3048] text-[10.8px] text-[#8DA5BF]">
+                {mcuBoards.length > 0
+                  ? `实时倍率 ${mcuBoards[0].simSpeedRatio.toFixed(2)}× · 指令吞吐 ${mcuBoards[0].mips.toFixed(1)} MIPS · 电气特性由机器人包描述决定`
+                  : '电气参数与电机特性由机器人包硬件描述决定'}
               </div>
             )}
           </div>
@@ -483,195 +414,14 @@ export function QuickSimPopover({
 
         <div className="h-px bg-[#253852]" />
 
-        {/* SECTION 4: 参数调校 */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#EEF4FC]">
-              <Sliders className="w-3.5 h-3.5 text-[#7CE6FC]" />
-              <span>{controlSource === 'direct' ? '直控参数设置' : '电控仿真参数'}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setParams({ ...DEFAULT_ROBOT_PARAMETERS });
-                setMouseSensitivity(36);
-                setSupplyVoltage(25.2);
-                setBatteryResistanceMohm(40);
-              }}
-              className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
-            >
-              恢复默认
-            </button>
-          </div>
-
-          {controlSource === 'direct' ? (
-            <div className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
-              <label className="grid grid-cols-[78px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">最大速度</span>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={6.0}
-                  step={0.1}
-                  value={params.directControlMoveSpeedMps}
-                  onChange={(e) =>
-                    patchParams({ directControlMoveSpeedMps: Number(e.target.value) })
-                  }
-                  className="accent-[#00B4D8]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {params.directControlMoveSpeedMps.toFixed(1)} m/s
-                </span>
-              </label>
-
-              <label className="grid grid-cols-[78px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">小陀螺转速</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={25}
-                  step={0.5}
-                  value={params.directControlSpinRateRadS}
-                  onChange={(e) =>
-                    patchParams({ directControlSpinRateRadS: Number(e.target.value) })
-                  }
-                  className="accent-[#00B4D8]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {params.directControlSpinRateRadS.toFixed(1)} rad
-                </span>
-              </label>
-
-              <label className="grid grid-cols-[78px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">鼠标灵敏度</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={100}
-                  step={1}
-                  value={mouseSensitivity}
-                  onChange={(e) => setMouseSensitivity(Number(e.target.value))}
-                  className="accent-[#00B4D8]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {mouseSensitivity}
-                </span>
-              </label>
-
-              <label className="grid grid-cols-[78px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">弹丸初速</span>
-                <input
-                  type="range"
-                  min={10}
-                  max={35}
-                  step={0.5}
-                  value={params.projectileMuzzleSpeedMps}
-                  onChange={(e) =>
-                    patchParams({ projectileMuzzleSpeedMps: Number(e.target.value) })
-                  }
-                  className="accent-[#00B4D8]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {params.projectileMuzzleSpeedMps.toFixed(1)} m/s
-                </span>
-              </label>
-
-              <div className="pt-1 border-t border-[#1D3048] space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#B4C6DA] shrink-0">辅助自瞄</span>
-                  <NativeSegmentedSelector<AutoAimMode>
-                    height={24}
-                    value={params.autoAimMode}
-                    options={[
-                      { value: 'off', label: '关闭' },
-                      { value: 'enemy', label: '仅敌方' },
-                      { value: 'both', label: '全部' },
-                    ]}
-                    onChange={(autoAimMode) => patchParams({ autoAimMode })}
-                  />
-                </div>
-                <TacticalToggleSwitch
-                  title="超级电容放电"
-                  compact
-                  checked={params.superCapEnabled}
-                  onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
-                />
-                <TacticalToggleSwitch
-                  title="枪口热量保护"
-                  compact
-                  checked={params.directControlHeatProtectionEnabled}
-                  onChange={(directControlHeatProtectionEnabled) =>
-                    patchParams({ directControlHeatProtectionEnabled })
-                  }
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-2">
-              <label className="grid grid-cols-[88px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">供电电压</span>
-                <input
-                  type="range"
-                  min={18}
-                  max={26}
-                  step={0.1}
-                  value={supplyVoltage}
-                  onChange={(e) => setSupplyVoltage(Number(e.target.value))}
-                  className="accent-[#36D97C]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {supplyVoltage.toFixed(1)} V
-                </span>
-              </label>
-              <label className="grid grid-cols-[88px_1fr_54px] items-center gap-2">
-                <span className="text-[11px] text-[#B4C6DA]">电池内阻</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={batteryResistanceMohm}
-                  onChange={(e) => setBatteryResistanceMohm(Number(e.target.value))}
-                  className="accent-[#36D97C]"
-                />
-                <span className="text-right font-mono text-[10.8px] text-[#7CE6FC]">
-                  {batteryResistanceMohm} mΩ
-                </span>
-              </label>
-            </div>
-          )}
-        </section>
-
-        <div className="h-px bg-[#253852]" />
-
-        {/* SECTION 5: 快捷操作 */}
+        {/* SECTION 5: Quick Actions */}
         <section className="space-y-2">
           <div className="grid grid-cols-2 gap-2">
-            <TacticalActionBtn
-              variant="primary"
-              disabled={!lobbyRules.allowRobotUpright}
-              onClick={() => onRobotAction?.('upright-robot')}
-            >
-              一键扶正
-            </TacticalActionBtn>
-            <TacticalActionBtn
-              variant="primary"
-              disabled={!lobbyRules.allowReturnToSpawn}
-              onClick={() => onRobotAction?.('return-to-spawn')}
-            >
-              回到出生点
-            </TacticalActionBtn>
+            <TacticalActionBtn variant="primary" disabled={!lobbyRules.allowRobotUpright} onClick={() => onRobotAction?.('upright-robot')}>一键扶正</TacticalActionBtn>
+            <TacticalActionBtn variant="primary" disabled={!lobbyRules.allowReturnToSpawn} onClick={() => onRobotAction?.('return-to-spawn')}>回到出生点</TacticalActionBtn>
           </div>
-
           <div className="grid grid-cols-2 gap-2">
-            <TacticalActionBtn
-              variant="ghost"
-              active={openOverlays.oscilloscope}
-              onClick={() => {
-                if (!openOverlays.oscilloscope) onClose();
-                toggleOverlay('oscilloscope');
-              }}
-            >
+            <TacticalActionBtn variant="ghost" active={openOverlays.oscilloscope} onClick={() => { if (!openOverlays.oscilloscope) onClose(); toggleOverlay('oscilloscope'); }}>
               <Activity className="w-3.5 h-3.5" />
               <span>{openOverlays.oscilloscope ? '关闭示波器' : '实时示波器'}</span>
             </TacticalActionBtn>
@@ -679,11 +429,8 @@ export function QuickSimPopover({
               variant="ghost"
               onClick={() => {
                 onClose();
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new Event('simmaster:open-settings-expanded'));
-                } else {
-                  openOverlay('settings');
-                }
+                if (typeof window !== 'undefined') window.dispatchEvent(new Event('simmaster:open-settings-expanded'));
+                else openOverlay('settings');
               }}
             >
               <Settings className="w-3.5 h-3.5" />

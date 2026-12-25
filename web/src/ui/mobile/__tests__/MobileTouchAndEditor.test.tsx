@@ -12,11 +12,14 @@ import {
   BUILTIN_CLASSIC_PRESET_ID,
   BUILTIN_COMPACT_PRESET_ID,
   BUILTIN_FOUR_FINGER_PRESET_ID,
+  MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION,
   MOBILE_TOUCH_LAYOUT_STORAGE_KEY,
   MOBILE_TOUCH_LAYOUT_VERSION,
   MobileTouchControls,
   MobileTouchLayoutStore,
+  TOUCH_LAYOUT_STORAGE_KEY,
   TouchLayoutEditor,
+  TouchLayoutStore,
   WIDGET_OPACITY_MAX,
   WIDGET_OPACITY_MIN,
   WIDGET_SCALE_MAX,
@@ -105,6 +108,8 @@ describe('MobileTouchLayoutStore — Presets, Clamping, Persistence & Corrupt Re
     const storage = createMemoryStorage();
     const store = new MobileTouchLayoutStore(storage);
 
+    expect(MOBILE_TOUCH_LAYOUT_STORAGE_KEY).toBe('simmaster.touchLayout');
+    expect(TOUCH_LAYOUT_STORAGE_KEY).toBe('simmaster.touchLayout');
     expect(MOBILE_TOUCH_LAYOUT_STORAGE_KEY).not.toBe(IDENTITY_STORAGE_KEY);
     expect(MOBILE_TOUCH_LAYOUT_STORAGE_KEY.toLowerCase()).not.toContain('identity');
 
@@ -261,6 +266,99 @@ describe('MobileTouchLayoutStore — Presets, Clamping, Persistence & Corrupt Re
     expect(fire.scale).toBe(WIDGET_SCALE_MAX);
     expect(fire.opacity).toBe(WIDGET_OPACITY_MIN);
     expect(fire.label).toBe('开火');
+  });
+
+  it('silently migrates legacy simmaster.mobileTouchLayout.v2 and simmaster.touchLayouts.v1 into unified simmaster.touchLayout with schemaVersion', () => {
+    // 1) Migrate legacy v2 key -> unified simmaster.touchLayout
+    const storageV2 = createMemoryStorage();
+    const legacyV2Widgets = buildClassicTwoFingerWidgets();
+    legacyV2Widgets['btn-fire'] = { ...legacyV2Widgets['btn-fire'], xPct: 0.77, scale: 1.3 };
+    storageV2.setItem(
+      'simmaster.mobileTouchLayout.v2',
+      JSON.stringify({
+        version: 2,
+        activePresetId: BUILTIN_FOUR_FINGER_PRESET_ID,
+        aimSensitivity: 1.65,
+        stickDeadzone: 0.18,
+        snapToGrid: false,
+        presets: [
+          {
+            id: BUILTIN_CLASSIC_PRESET_ID,
+            name: '经典双指',
+            widgets: legacyV2Widgets,
+          },
+        ],
+      }),
+    );
+
+    const migratedV2 = new MobileTouchLayoutStore(storageV2);
+    expect(migratedV2.getState().schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(migratedV2.getActivePreset().id).toBe(BUILTIN_FOUR_FINGER_PRESET_ID);
+    expect(migratedV2.getAimSensitivity()).toBe(1.65);
+    expect(migratedV2.getStickDeadzone()).toBe(0.18);
+    expect(migratedV2.getSnapToGrid()).toBe(false);
+    expect(
+      migratedV2.getPresets().find((p) => p.id === BUILTIN_CLASSIC_PRESET_ID)?.widgets['btn-fire']
+        .xPct,
+    ).toBe(0.77);
+    expect(storageV2.getItem('simmaster.touchLayout')).toBeTruthy();
+    expect(storageV2.getItem('simmaster.mobileTouchLayout.v2')).toBeNull();
+
+    // 2) Migrate legacy v1 key (`simmaster.touchLayouts.v1`) into MobileTouchLayoutStore
+    const storageV1 = createMemoryStorage();
+    storageV1.setItem(
+      'simmaster.touchLayouts.v1',
+      JSON.stringify({
+        version: 1,
+        activePresetId: 'default-landscape',
+        presets: [
+          {
+            id: 'default-landscape',
+            name: '默认横屏',
+            widgets: {
+              'btn-fire': {
+                id: 'btn-fire',
+                label: '开火',
+                xPct: 0.82,
+                yPct: 0.61,
+                scale: 1.2,
+                opacity: 0.9,
+                visible: true,
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    const migratedV1 = new MobileTouchLayoutStore(storageV1);
+    expect(migratedV1.getState().schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(migratedV1.getActivePreset().id).toBe(BUILTIN_CLASSIC_PRESET_ID);
+    expect(migratedV1.getActivePreset().widgets['btn-fire'].xPct).toBe(0.82);
+    expect(storageV1.getItem('simmaster.touchLayout')).toBeTruthy();
+    expect(storageV1.getItem('simmaster.touchLayouts.v1')).toBeNull();
+
+    // 3) Legacy TouchLayoutStore also silently migrates simmaster.touchLayouts.v1 -> simmaster.touchLayout
+    const legacyStoreStorage = createMemoryStorage();
+    legacyStoreStorage.setItem(
+      'simmaster.touchLayouts.v1',
+      JSON.stringify({
+        version: 1,
+        activePresetId: 'custom-legacy',
+        presets: [
+          {
+            id: 'custom-legacy',
+            name: '旧版自定义',
+            widgets: {},
+          },
+        ],
+      }),
+    );
+    const legacyStore = new TouchLayoutStore(legacyStoreStorage);
+    expect(legacyStore.getState().schemaVersion).toBe(1);
+    expect(legacyStore.getActivePreset().id).toBe('custom-legacy');
+    expect(legacyStoreStorage.getItem('simmaster.touchLayout')).toBeTruthy();
+    expect(legacyStoreStorage.getItem('simmaster.touchLayouts.v1')).toBeNull();
   });
 });
 

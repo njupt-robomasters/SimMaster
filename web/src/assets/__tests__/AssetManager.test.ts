@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest } from '@/contracts';
+import {
+  ASSET_CACHE_DB_NAME,
+  ASSET_CACHE_SCHEMA_VERSION,
+  AssetStorage,
+  type CachedAssetRecord,
+} from '../assetDb';
 import { AssetManager } from '../AssetManager';
 import { formatBytes, formatSpeed } from '../format';
 
@@ -152,7 +158,7 @@ describe('AssetManager', () => {
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === './assets/asset-manifest.json') {
+      if (url === './assets/manifest.json') {
         manifestCacheModes.push(init?.cache);
         return new Response(JSON.stringify(activeManifest), {
           status: 200,
@@ -220,7 +226,7 @@ describe('AssetManager', () => {
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === './assets/asset-manifest.json') {
+      if (url === './assets/manifest.json') {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       fetched.push(url);
@@ -268,7 +274,7 @@ describe('AssetManager', () => {
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === './assets/asset-manifest.json') {
+      if (url === './assets/manifest.json') {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       if (init?.signal?.aborted) {
@@ -324,7 +330,7 @@ describe('AssetManager', () => {
     const manifest = makeManifest();
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === './assets/asset-manifest.json') {
+      if (url === './assets/manifest.json') {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       return makeStreamingResponse(`payload:${url}`);
@@ -360,6 +366,239 @@ describe('AssetManager', () => {
     expect(second.cachedFileCount).toBe(5);
     expect(second.downloadedFileCount).toBe(0);
     expect(events).toHaveLength(0);
+
+    manager.dispose();
+  });
+
+  it('uses single-path IndexedDB (simmaster-assets, schema v2) atomically without touching CacheStorage, and auto-rebuilds on schema mismatch/corrupt open', async () => {
+    class MockSingleStoreIdb {
+      readonly dbs = new Map<
+        string,
+        { version: number; stores: Map<string, Map<string, unknown>> }
+      >();
+      readonly deletedDbs: string[] = [];
+      failFirstOpenWithVersionError = false;
+      openAttempts = 0;
+
+      seed(dbName: string, version: number, storeName: string, entries: Array<[string, unknown]>) {
+        const store = new Map<string, unknown>(entries);
+        this.dbs.set(dbName, { version, stores: new Map([[storeName, store]]) });
+      }
+
+      deleteDatabase(name: string): IDBOpenDBRequest {
+        this.deletedDbs.push(name);
+        this.dbs.delete(name);
+        const req = {
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      }
+
+      open(name: string, version = 1): IDBOpenDBRequest {
+        this.openAttempts += 1;
+        const req = {
+          result: null as unknown as IDBDatabase,
+          error: null as Error | null,
+          onupgradeneeded: null as ((ev: { oldVersion: number }) => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+
+        queueMicrotask(() => {
+          if (this.failFirstOpenWithVersionError) {
+            this.failFirstOpenWithVersionError = false;
+            const err = new Error('VersionError: existing version higher');
+            err.name = 'VersionError';
+            req.error = err;
+            req.onerror?.();
+            return;
+          }
+
+          let entry = this.dbs.get(name);
+          const oldVersion = entry?.version ?? 0;
+          if (entry && version < entry.version) {
+            const err = new Error('VersionError');
+            err.name = 'VersionError';
+            req.error = err;
+            req.onerror?.();
+            return;
+          }
+          if (!entry) {
+            entry = { version, stores: new Map() };
+            this.dbs.set(name, entry);
+          }
+
+          const db = {
+            get objectStoreNames() {
+              const names = Array.from(entry!.stores.keys());
+              return Object.assign(names, {
+                contains: (storeName: string) => entry!.stores.has(storeName),
+              });
+            },
+            createObjectStore: (storeName: string) => {
+              if (!entry!.stores.has(storeName)) entry!.stores.set(storeName, new Map());
+              return { createIndex: () => {} };
+            },
+            deleteObjectStore: (storeName: string) => {
+              entry!.stores.delete(storeName);
+            },
+            transaction: (storeName: string) => {
+              const backing = entry!.stores.get(storeName)!;
+              const tx = {
+                oncomplete: null as (() => void) | null,
+                onerror: null as (() => void) | null,
+                onabort: null as (() => void) | null,
+                objectStore: () => ({
+                  put: (rec: CachedAssetRecord) => {
+                    backing.set(rec.path, rec);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  get: (key: string) => {
+                    const getReq = {
+                      result: backing.get(key),
+                      onsuccess: null as (() => void) | null,
+                      onerror: null as (() => void) | null,
+                    };
+                    queueMicrotask(() => getReq.onsuccess?.());
+                    return getReq;
+                  },
+                  getAll: () => {
+                    const getAllReq = {
+                      result: Array.from(backing.values()),
+                      onsuccess: null as (() => void) | null,
+                      onerror: null as (() => void) | null,
+                    };
+                    queueMicrotask(() => getAllReq.onsuccess?.());
+                    return getAllReq;
+                  },
+                  delete: (key: string) => {
+                    backing.delete(key);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  clear: () => {
+                    backing.clear();
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => {},
+          } as unknown as IDBDatabase;
+
+          req.result = db;
+          if (oldVersion !== version) {
+            entry.version = version;
+            req.onupgradeneeded?.({ oldVersion });
+          }
+          req.onsuccess?.();
+        });
+
+        return req as unknown as IDBOpenDBRequest;
+      }
+    }
+
+    // Even if CacheStorage exists globally, AssetStorage MUST NEVER call caches.open()!
+    const cacheOpenSpy = vi.fn();
+    const g = globalThis as unknown as { caches?: { open: typeof cacheOpenSpy } };
+    const origCaches = g.caches;
+    g.caches = { open: cacheOpenSpy };
+
+    try {
+      // 1) Corrupted / VersionError on open -> silently deletes & rebuilds `simmaster-assets`
+      const idb = new MockSingleStoreIdb();
+      idb.seed(ASSET_CACHE_DB_NAME, 99, 'stale_store', [['old.glb', { broken: true }]]);
+      idb.failFirstOpenWithVersionError = true;
+
+      const storage = new AssetStorage({ indexedDB: idb as unknown as IDBFactory });
+      await storage.init();
+
+      expect(storage.getDbName()).toBe('simmaster-assets');
+      expect(storage.getBackend()).toBe('indexeddb');
+      expect(idb.deletedDbs).toContain('simmaster-assets');
+      expect(cacheOpenSpy).not.toHaveBeenCalled();
+
+      // 2) Single-transaction atomic put/get/delete with required fields
+      const blob = new Blob(['mesh-data-123'], { type: 'model/gltf-binary' });
+      await storage.put(
+        {
+          path: 'arenas/rmuc2027_7v7/field.glb',
+          sha256: 'abcdef1234567890',
+          sizeBytes: blob.size,
+          bundleId: 'arena_rmuc2027_7v7',
+          contentType: 'model/gltf-binary',
+        },
+        blob,
+      );
+
+      const stored = await storage.getRecord('arenas/rmuc2027_7v7/field.glb');
+      expect(stored).not.toBeNull();
+      expect(stored!.path).toBe('arenas/rmuc2027_7v7/field.glb');
+      expect(stored!.sha256).toBe('abcdef1234567890');
+      expect(stored!.sizeBytes).toBe(blob.size);
+      expect(stored!.contentType).toBe('model/gltf-binary');
+      expect(stored!.schemaVersion).toBe(ASSET_CACHE_SCHEMA_VERSION);
+      expect(typeof stored!.updatedAt).toBe('number');
+      expect(stored!.blob).toBe(blob);
+
+      // 3) Internal schemaVersion mismatch silently clears & rebuilds store cleanly
+      const rawStore = idb.dbs.get(ASSET_CACHE_DB_NAME)!.stores.get('assets')!;
+      rawStore.set('arenas/rmuc2027_7v7/field.glb', {
+        ...stored!,
+        schemaVersion: 1,
+      });
+      expect(await storage.getRecord('arenas/rmuc2027_7v7/field.glb')).toBeNull();
+      expect(rawStore.size).toBe(0);
+
+      storage.dispose();
+    } finally {
+      if (origCaches === undefined) delete g.caches;
+      else g.caches = origCaches;
+    }
+  });
+
+  it('supports evictCachedAsset, refetchAsset, and resolveUrl({ forceRefresh: true }) for corrupt-blob self-heal', async () => {
+    const manifest = makeManifest();
+    let version = 1;
+    const fetchedUrls: string[] = [];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === './assets/manifest.json') {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      fetchedUrls.push(url);
+      return makeStreamingResponse(
+        JSON.stringify({ hello: version === 1 ? 'corrupt-v1' : 'healed-v2' }),
+        'application/json',
+      );
+    });
+
+    const manager = new AssetManager({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      forceMemory: true,
+    });
+
+    expect(manager.getManifestUrl()).toBe('./assets/manifest.json');
+    await manager.loadStage0Core();
+    expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'corrupt-v1' });
+
+    // Evict ONLY i18n/zh-CN.json — arenas/manifest.json stays cached
+    await manager.evictCachedAsset('i18n/zh-CN.json');
+    const summaryAfterEvict = await manager.getCacheSummary();
+    expect(summaryAfterEvict.totalCachedFiles).toBe(1);
+
+    // Refetch fresh copy from network origin (?v=<sha8>)
+    version = 2;
+    fetchedUrls.length = 0;
+    const refreshedUrl = await manager.resolveUrl('i18n/zh-CN.json', { forceRefresh: true });
+    expect(refreshedUrl).toBeTruthy();
+    expect(fetchedUrls).toEqual(['./assets/i18n/zh-CN.json?v=hash-i18']);
+    expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'healed-v2' });
 
     manager.dispose();
   });

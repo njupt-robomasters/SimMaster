@@ -23,12 +23,7 @@ import {
 } from '@/identity';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import {
-  ArenaChamferFrame,
-  NativeSegmentedSelector,
-  SM_THEME,
-  TacticalActionBtn,
-} from '@/ui/arena';
+import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena';
 
 type IdentityTab = 'create' | 'import' | 'profile';
 
@@ -40,14 +35,11 @@ const MASKED_PEM_PREVIEW = [
 
 function downloadPemFile(pemText: string, publicPlayerId: string): void {
   const safeUid = publicPlayerId.replace(/[^0-9A-Za-z_-]/g, '') || 'key';
-  const fileName = `simmaster-identity-${safeUid}.pem`;
-  const blob = new Blob([`${pemText.trim()}\n`], {
-    type: 'application/x-pem-file;charset=utf-8',
-  });
+  const blob = new Blob([`${pemText.trim()}\n`], { type: 'application/x-pem-file;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileName;
+  a.download = `simmaster-identity-${safeUid}.pem`;
   a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
@@ -56,9 +48,7 @@ function downloadPemFile(pemText: string, publicPlayerId: string): void {
 }
 
 async function readTextFile(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
+  if (typeof file.text === 'function') return file.text();
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
@@ -67,20 +57,17 @@ async function readTextFile(file: File): Promise<string> {
   });
 }
 
-/**
- * Identity Modal aligned 1:1 with native `TacticalTheme.axaml` & TR+BL `ChamferFrame`.
- * Uses standard PKCS#8 PEM private keys (`.pem` export/import + legacy `SMID-1` import migration)
- * and 12-digit grouped numeric UID (`XXXX-XXXX-XXXX`).
- */
 export interface IdentityModalProps {
   isOpen?: boolean;
   onClose?: () => void;
-  /** Optional initial tab override (useful for SSR/unit tests). */
   defaultTab?: IdentityTab;
-  /** Optional identity override (useful for SSR/unit tests). */
   identityOverride?: PlayerIdentityRecord | null;
 }
 
+/**
+ * Identity Modal: standard 3-line PKCS#8 PEM private keys (`.pem` export/import),
+ * 12-digit grouped numeric UID (`XXXX-XXXX-XXXX`), and 2-step Delete Identity.
+ */
 export function IdentityModal({
   isOpen: controlledOpen,
   onClose: controlledClose,
@@ -95,10 +82,11 @@ export function IdentityModal({
   const pendingMultiplayerEntry = useAppStore((s) => s.pendingMultiplayerEntry);
   const setIdentity = useAppStore((s) => s.setIdentity);
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
-  const closeOverlay = (id: 'identityModal') =>
-    controlledClose ? controlledClose() : closeOverlayStore(id);
   const pushToast = useAppStore((s) => s.pushToast);
   const commands = useAppStore((s) => s.commands);
+
+  const closeOverlay = (id: 'identityModal') =>
+    controlledClose ? controlledClose() : closeOverlayStore(id);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<IdentityTab>(() => defaultTab ?? (identity ? 'profile' : 'create'));
@@ -164,7 +152,7 @@ export function IdentityModal({
     try {
       const text = (await readTextFile(file)).trim();
       if (!text) {
-        setError('所选文件内容为空，请选择有效的 .pem 私钥文件');
+        setError('所选文件内容为空，请选择有效的 .pem 密钥文件');
         return;
       }
       setImportText(text);
@@ -177,7 +165,7 @@ export function IdentityModal({
   const handleImport = async () => {
     const clean = importText.replace(/^\uFEFF/, '').trim();
     if (!isPkcs8Pem(clean) && !clean.startsWith(IDENTITY_CODE_PREFIX)) {
-      setError('格式无效：请粘贴有效的 PEM 私钥或拖入 .pem 备份文件');
+      setError('格式无效：支持 .pem 密钥文件或身份码导入');
       return;
     }
     setBusy(true);
@@ -219,38 +207,18 @@ export function IdentityModal({
   const activeTab: IdentityTab = tab === 'profile' && !identity ? 'create' : tab;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      data-identity-modal
-    >
-      <ArenaChamferFrame
-        cutSize={14}
-        accentEdge="top"
-        accentColor={SM_THEME.blue}
-        showBrackets
-        surfaceColor={SM_THEME.surfacePopover}
-        borderColor={SM_THEME.borderBright}
-        className="w-full max-w-[548px] overflow-hidden"
-      >
-        {/* Header */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm" role="dialog" aria-modal="true" data-identity-modal>
+      <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#253852] bg-[#0B121F]/90">
           <div className="flex items-center gap-2 font-bold text-[13.5px] text-[#F1F6FC]">
             <KeyRound className="w-4 h-4 text-[#00B4D8]" />
-            <span>选手身份与私钥 (PKCS#8 PEM)</span>
+            <span>选手身份密钥 (PKCS#8 PEM)</span>
           </div>
-          <button
-            type="button"
-            onClick={() => closeOverlay('identityModal')}
-            className="text-[#95ABC6] hover:text-white cursor-pointer"
-            aria-label={t('web.common.close')}
-          >
+          <button type="button" onClick={() => closeOverlay('identityModal')} className="text-[#95ABC6] hover:text-white cursor-pointer" aria-label={t('web.common.close')}>
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
         <div className="p-5 space-y-4">
           <p className="text-xs text-[#95ABC6] leading-relaxed">{t('web.identity.subtitle')}</p>
 
@@ -270,17 +238,13 @@ export function IdentityModal({
           />
 
           {error && (
-            <div className="px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]">
-              {error}
-            </div>
+            <div className="px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]">{error}</div>
           )}
 
           {activeTab === 'create' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">
-                  {t('web.identity.displayName')}
-                </label>
+                <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}</label>
                 <input
                   type="text"
                   value={displayName}
@@ -289,16 +253,9 @@ export function IdentityModal({
                   className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-sm text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
-
               <div className="flex justify-end gap-2">
-                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>
-                  {t('web.common.cancel')}
-                </TacticalActionBtn>
-                <TacticalActionBtn
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void handleCreate()}
-                >
+                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
+                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()}>
                   <ShieldCheck className="w-4 h-4" />
                   <span>{busy ? '生成中…' : '生成身份密钥 (.pem)'}</span>
                 </TacticalActionBtn>
@@ -308,29 +265,17 @@ export function IdentityModal({
 
           {activeTab === 'import' && (
             <div className="space-y-3.5">
-              {/* Drag & drop / browse .pem file */}
               <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFile(true);
-                }}
+                onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
                 onDragLeave={() => setIsDraggingFile(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFile(false);
-                  void handleFileLoad(e.dataTransfer?.files?.[0]);
-                }}
-                className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[3px] border border-dashed transition-colors ${
-                  isDraggingFile
-                    ? 'bg-[#00B4D8]/15 border-[#00B4D8]'
-                    : 'bg-[#090F18]/90 border-[#2D425C]'
-                }`}
+                onDrop={(e) => { e.preventDefault(); setIsDraggingFile(false); void handleFileLoad(e.dataTransfer?.files?.[0]); }}
+                className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[3px] border border-dashed transition-colors ${isDraggingFile ? 'bg-[#00B4D8]/15 border-[#00B4D8]' : 'bg-[#090F18]/90 border-[#2D425C]'}`}
                 data-pem-dropzone
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileKey2 className="w-4 h-4 shrink-0 text-[#7CE6FC]" />
                   <div className="text-xs text-[#C2D4E8] truncate">
-                    {loadedFileName ? `已载入：${loadedFileName}` : '拖入 .pem 私钥文件，或点击右侧选择文件'}
+                    {loadedFileName ? `已载入：${loadedFileName}` : '支持 .pem 密钥文件或身份码导入'}
                   </div>
                 </div>
                 <input
@@ -338,38 +283,27 @@ export function IdentityModal({
                   type="file"
                   accept=".pem,.key,.txt,application/x-pem-file,text/plain"
                   className="hidden"
-                  onChange={(e) => {
-                    void handleFileLoad(e.target.files?.[0]);
-                    e.target.value = '';
-                  }}
+                  onChange={(e) => { void handleFileLoad(e.target.files?.[0]); e.target.value = ''; }}
                 />
-                <TacticalActionBtn
-                  variant="ghost"
-                  className="py-1 px-2.5 text-[11px] shrink-0"
-                  onClick={() => fileInputRef.current?.click()}
-                >
+                <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px] shrink-0" onClick={() => fileInputRef.current?.click()}>
                   <Upload className="w-3 h-3" />
                   <span>选择 .pem 文件</span>
                 </TacticalActionBtn>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">
-                  PEM 私钥文本
-                </label>
+                <label className="text-xs font-semibold text-[#C2D4E8]">私钥文本</label>
                 <textarea
                   rows={4}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder={`${PEM_PRIVATE_KEY_HEADER}\n...\n${PEM_PRIVATE_KEY_FOOTER}\n粘贴 PEM 私钥或拖入 .pem 备份文件`}
+                  placeholder={`${PEM_PRIVATE_KEY_HEADER}\n...\n${PEM_PRIVATE_KEY_FOOTER}\n支持 .pem 密钥文件或身份码导入`}
                   className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">
-                  {t('web.identity.displayName')}（可选）
-                </label>
+                <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}（可选）</label>
                 <input
                   type="text"
                   value={importName}
@@ -380,14 +314,8 @@ export function IdentityModal({
               </div>
 
               <div className="flex justify-end gap-2">
-                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>
-                  {t('web.common.cancel')}
-                </TacticalActionBtn>
-                <TacticalActionBtn
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void handleImport()}
-                >
+                <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
+                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleImport()}>
                   {busy ? '导入中…' : t('web.identity.importBtn')}
                 </TacticalActionBtn>
               </div>
@@ -407,33 +335,23 @@ export function IdentityModal({
                   </span>
                 </div>
 
-                {/* 12-Digit Grouped UID */}
                 <div className="space-y-1">
                   <div className="text-[11px] text-[#95ABC6]">公开选手 UID（12 位）</div>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 px-2.5 py-1.5 rounded-[2px] bg-[#0C1422] border border-[#24364C] text-xs font-mono tracking-wider text-[#36D97C] truncate">
                       {identity.publicPlayerId}
                     </code>
-                    <TacticalActionBtn
-                      variant="ghost"
-                      className="py-1 px-2.5 text-[11px]"
-                      onClick={() => void copyText(identity.publicPlayerId, 'id')}
-                    >
+                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" onClick={() => void copyText(identity.publicPlayerId, 'id')}>
                       {copiedField === 'id' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
                       <span>{t('web.common.copy')}</span>
                     </TacticalActionBtn>
                   </div>
                 </div>
 
-                {/* Standard PKCS#8 PEM Private Key */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-[#95ABC6]">
                     <span>私钥备份 (PKCS#8 PEM)</span>
-                    <button
-                      type="button"
-                      onClick={() => setRevealPem((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[#7CE6FC] hover:text-white cursor-pointer"
-                    >
+                    <button type="button" onClick={() => setRevealPem((v) => !v)} className="inline-flex items-center gap-1 text-[#7CE6FC] hover:text-white cursor-pointer">
                       {revealPem ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                       {revealPem ? '隐藏私钥' : '显示私钥'}
                     </button>
@@ -442,21 +360,11 @@ export function IdentityModal({
                     {revealPem ? currentPem : MASKED_PEM_PREVIEW}
                   </pre>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <TacticalActionBtn
-                      variant="ghost"
-                      className="py-1 px-2.5 text-[11px]"
-                      onClick={() => void copyText(currentPem, 'pem')}
-                      data-copy-pem-btn
-                    >
+                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" onClick={() => void copyText(currentPem, 'pem')} data-copy-pem-btn>
                       {copiedField === 'pem' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
                       <span>复制 PEM 私钥</span>
                     </TacticalActionBtn>
-                    <TacticalActionBtn
-                      variant="primary"
-                      className="py-1 px-2.5 text-[11px]"
-                      onClick={handleDownloadPem}
-                      data-download-pem-btn
-                    >
+                    <TacticalActionBtn variant="primary" className="py-1 px-2.5 text-[11px]" onClick={handleDownloadPem} data-download-pem-btn>
                       <Download className="w-3 h-3" />
                       <span>下载 .pem 备份</span>
                     </TacticalActionBtn>
@@ -464,42 +372,19 @@ export function IdentityModal({
                 </div>
               </div>
 
-              {/* Concise Prominent Private-Key Warning */}
-              <div
-                className="flex items-start gap-2 text-[11.5px] text-[#FFE0B5] bg-[#F4A261]/15 border border-[#F4A261]/50 rounded-[3px] px-3 py-2"
-                role="alert"
-              >
+              <div className="flex items-start gap-2 text-[11.5px] text-[#FFE0B5] bg-[#F4A261]/15 border border-[#F4A261]/50 rounded-[3px] px-3 py-2" role="alert">
                 <ShieldAlert className="w-4 h-4 shrink-0 text-[#F4A261] mt-0.5" />
-                <span>
-                  该文件/文本为您的<strong>私钥</strong>，请妥善保管切勿公开分享。
-                </span>
+                <span>该文件/文本为您的<strong>私钥</strong>，请妥善保管切勿公开分享。</span>
               </div>
 
-              {/* Two-step Confirmed Local Identity Deletion */}
               {confirmDelete ? (
-                <div
-                  className="p-3 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/55 space-y-2"
-                  data-confirm-delete-identity
-                >
+                <div className="p-3 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/55 space-y-2" data-confirm-delete-identity>
                   <div className="text-xs text-[#FFB3BA] leading-relaxed">
                     确定从本机永久删除身份私钥（UID {identity.publicPlayerId}）？若未备份 `.pem` 文件将无法恢复该身份。
                   </div>
                   <div className="flex justify-end gap-2">
-                    <TacticalActionBtn
-                      variant="ghost"
-                      className="py-1 px-2.5 text-[11px]"
-                      disabled={busy}
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      取消
-                    </TacticalActionBtn>
-                    <TacticalActionBtn
-                      variant="danger"
-                      className="py-1 px-2.5 text-[11px]"
-                      disabled={busy}
-                      onClick={() => void handleConfirmDeleteIdentity()}
-                      data-confirm-delete-identity-btn
-                    >
+                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" disabled={busy} onClick={() => setConfirmDelete(false)}>取消</TacticalActionBtn>
+                    <TacticalActionBtn variant="danger" className="py-1 px-2.5 text-[11px]" disabled={busy} onClick={() => void handleConfirmDeleteIdentity()} data-confirm-delete-identity-btn>
                       <Trash2 className="w-3 h-3" />
                       <span>{busy ? '删除中…' : '确认永久删除'}</span>
                     </TacticalActionBtn>
@@ -507,16 +392,10 @@ export function IdentityModal({
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <TacticalActionBtn
-                    variant="danger"
-                    className="py-1.5 px-3 text-[11.5px]"
-                    onClick={() => setConfirmDelete(true)}
-                    data-delete-identity-btn
-                  >
+                  <TacticalActionBtn variant="danger" className="py-1.5 px-3 text-[11.5px]" onClick={() => setConfirmDelete(true)} data-delete-identity-btn>
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>删除本机身份</span>
                   </TacticalActionBtn>
-
                   <TacticalActionBtn variant="primary" onClick={() => closeOverlay('identityModal')}>
                     {pendingMultiplayerEntry ? t('web.identity.continueToLobby') : t('web.common.close')}
                   </TacticalActionBtn>

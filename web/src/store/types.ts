@@ -24,10 +24,22 @@ import type {
   TurnConfig,
   VenueId,
 } from '@/contracts';
-import type { BootRestoreDecision } from '@/app/SessionPersistence';
+import type {
+  AppScreen,
+  BootRestoreDecision,
+  PersistedScreen,
+  PersistedSessionSnapshot,
+  PersistedSessionState,
+} from '@/contracts/SessionPersistenceTypes';
 import type { LanguagePreference } from '@/i18n';
 
-export type AppScreen = 'menu' | 'solo-setup' | 'lobby' | 'room' | 'arena';
+export type {
+  AppScreen,
+  BootRestoreDecision,
+  PersistedScreen,
+  PersistedSessionSnapshot,
+  PersistedSessionState,
+};
 
 export type OverlayId =
   | 'settings'
