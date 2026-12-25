@@ -1,0 +1,214 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { BUILTIN_FALLBACK_DICTIONARIES, type SupportedLanguage } from './fallbackDictionary';
+import { formatTemplate } from './format';
+
+export type { SupportedLanguage } from './fallbackDictionary';
+
+export const LANGUAGE_STORAGE_KEY = 'simmaster.language';
+
+export interface I18nContextValue {
+  language: SupportedLanguage;
+  setLanguage: (lang: SupportedLanguage) => void;
+  toggleLanguage: () => void;
+  t: (key: string, ...args: unknown[]) => string;
+  hasKey: (key: string) => boolean;
+  isLoading: boolean;
+  dictionarySize: number;
+  loadedLanguages: SupportedLanguage[];
+}
+
+export interface I18nProviderProps {
+  children: React.ReactNode;
+  initialLanguage?: SupportedLanguage;
+  /** Controlled language override (optional, e.g. wired to Zustand store) */
+  language?: SupportedLanguage;
+  onLanguageChange?: (lang: SupportedLanguage) => void;
+  /** Base URL where `zh-CN.json` and `en-US.json` live (default `./assets/i18n`) */
+  baseUrl?: string;
+  /** Optional custom dictionary loader for tests or embedded hosts */
+  loadDictionary?: (lang: SupportedLanguage) => Promise<Record<string, string>>;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export function detectInitialLanguage(): SupportedLanguage {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+      if (saved === 'zh-CN' || saved === 'en-US') return saved;
+    } catch {
+      // Ignore storage access errors in restricted iframes/privacy contexts
+    }
+  }
+  if (typeof navigator !== 'undefined' && navigator.language) {
+    return navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+  }
+  return 'zh-CN';
+}
+
+export async function loadLanguageDictionary(
+  lang: SupportedLanguage,
+  baseUrl = './assets/i18n'
+): Promise<Record<string, string>> {
+  const normalizedBase = baseUrl.replace(/\/+$/, '');
+  const response = await fetch(`${normalizedBase}/${lang}.json`, { cache: 'no-cache' });
+  if (!response.ok) {
+    throw new Error(`Failed to load i18n dictionary ${lang}: HTTP ${response.status}`);
+  }
+  const data = (await response.json()) as Record<string, unknown>;
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === 'string') {
+      result[k] = v;
+    }
+  }
+  return result;
+}
+
+export function I18nProvider({
+  children,
+  initialLanguage,
+  language: controlledLanguage,
+  onLanguageChange,
+  baseUrl = './assets/i18n',
+  loadDictionary,
+}: I18nProviderProps) {
+  const [internalLanguage, setInternalLanguage] = useState<SupportedLanguage>(
+    () => initialLanguage ?? detectInitialLanguage()
+  );
+  const language = controlledLanguage ?? internalLanguage;
+
+  const [dicts, setDicts] = useState<Record<SupportedLanguage, Record<string, string>>>(() => ({
+    'zh-CN': { ...BUILTIN_FALLBACK_DICTIONARIES['zh-CN'] },
+    'en-US': { ...BUILTIN_FALLBACK_DICTIONARIES['en-US'] },
+  }));
+  const [loadedLanguages, setLoadedLanguages] = useState<SupportedLanguage[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const loadingRef = useRef<Set<SupportedLanguage>>(new Set());
+  const loadedRef = useRef<Set<SupportedLanguage>>(new Set());
+
+  const ensureLoaded = useCallback(
+    async (target: SupportedLanguage) => {
+      if (loadedRef.current.has(target) || loadingRef.current.has(target)) return;
+      loadingRef.current.add(target);
+      setIsLoading(true);
+      try {
+        const loader = loadDictionary ?? ((l: SupportedLanguage) => loadLanguageDictionary(l, baseUrl));
+        const remote = await loader(target);
+        loadedRef.current.add(target);
+        setDicts((prev) => ({
+          ...prev,
+          [target]: {
+            ...BUILTIN_FALLBACK_DICTIONARIES[target],
+            ...remote,
+          },
+        }));
+        setLoadedLanguages((prev) => (prev.includes(target) ? prev : [...prev, target]));
+      } catch {
+        // Keep built-in fallback dictionary active when remote asset is unreachable
+      } finally {
+        loadingRef.current.delete(target);
+        setIsLoading(loadingRef.current.size > 0);
+      }
+    },
+    [baseUrl, loadDictionary]
+  );
+
+  // Load current language immediately and prefetch alternate language in background for instant switching
+  useEffect(() => {
+    void ensureLoaded(language);
+    const other: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
+    void ensureLoaded(other);
+  }, [language, ensureLoaded]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [language]);
+
+  const setLanguage = useCallback(
+    (next: SupportedLanguage) => {
+      if (controlledLanguage === undefined) {
+        setInternalLanguage(next);
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = next;
+      }
+      onLanguageChange?.(next);
+    },
+    [controlledLanguage, onLanguageChange]
+  );
+
+  const toggleLanguage = useCallback(() => {
+    setLanguage(language === 'zh-CN' ? 'en-US' : 'zh-CN');
+  }, [language, setLanguage]);
+
+  const activeDict = dicts[language];
+  const fallbackDict = language === 'zh-CN' ? dicts['en-US'] : dicts['zh-CN'];
+
+  const hasKey = useCallback(
+    (key: string) => Object.prototype.hasOwnProperty.call(activeDict, key) || Object.prototype.hasOwnProperty.call(fallbackDict, key),
+    [activeDict, fallbackDict]
+  );
+
+  const t = useCallback(
+    (key: string, ...args: unknown[]) => {
+      const raw =
+        (Object.prototype.hasOwnProperty.call(activeDict, key) ? activeDict[key] : undefined) ??
+        (Object.prototype.hasOwnProperty.call(fallbackDict, key) ? fallbackDict[key] : undefined) ??
+        key;
+      return formatTemplate(raw, args);
+    },
+    [activeDict, fallbackDict]
+  );
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      language,
+      setLanguage,
+      toggleLanguage,
+      t,
+      hasKey,
+      isLoading,
+      dictionarySize: Object.keys(activeDict).length,
+      loadedLanguages,
+    }),
+    [language, setLanguage, toggleLanguage, t, hasKey, isLoading, activeDict, loadedLanguages]
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) {
+    // Graceful standalone fallback if a component renders in an isolated preview
+    const dict = BUILTIN_FALLBACK_DICTIONARIES['zh-CN'];
+    return {
+      language: 'zh-CN',
+      setLanguage: () => {},
+      toggleLanguage: () => {},
+      t: (key: string, ...args: unknown[]) => formatTemplate(dict[key] ?? key, args),
+      hasKey: (key: string) => Object.prototype.hasOwnProperty.call(dict, key),
+      isLoading: false,
+      dictionarySize: Object.keys(dict).length,
+      loadedLanguages: [],
+    };
+  }
+  return ctx;
+}

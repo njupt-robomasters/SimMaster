@@ -1,0 +1,784 @@
+import { create } from 'zustand';
+import {
+  DEFAULT_KEY_BINDINGS,
+  DEFAULT_LOBBY_RULES,
+  DEFAULT_RENDER_QUALITY,
+  DEFAULT_WEB_CAPABILITIES,
+  type ArenaId,
+  type AssetCacheSummary,
+  type CameraImagingPreset,
+  type ControlLeaseState,
+  type ControlSource,
+  type EngineCapabilities,
+  type EngineWelcomePayload,
+  type GpuAdapterInfo,
+  type KeyBindingsConfig,
+  type LanWebServerStatus,
+  type LobbyRules,
+  type LogLevel,
+  type LogStorageStats,
+  type MatchSnapshot,
+  type McuBoardTelemetry,
+  type OscilloscopeSample,
+  type PlayerIdentityRecord,
+  type RelayEndpointConfig,
+  type RenderBackendId,
+  type RenderQualityConfig,
+  type RenderStats,
+  type RoomDirectoryEntry,
+  type RoomMemberView,
+  type SensorsBridgeStatus,
+  type SimPerformanceStats,
+  type SimRenderStatus,
+  type TeamSide,
+  type TurnConfig,
+  type VenueId,
+} from '@/contracts';
+import { detectInitialLanguage, LANGUAGE_STORAGE_KEY, type SupportedLanguage } from '@/i18n';
+import {
+  DEFAULT_ARENAS,
+  DEFAULT_AUDIO_CONFIG,
+  DEFAULT_RELAYS,
+  DEFAULT_ROBOTS,
+  DEFAULT_SENSORS_STATUS,
+  DEFAULT_TURN_CONFIG,
+  DEFAULT_VENUES,
+  DEFAULT_VT13_STATE,
+} from './catalog';
+import type {
+  AppCommandBus,
+  AppScreen,
+  ArenaCatalogEntry,
+  AudioConfig,
+  OverlayId,
+  RobotCatalogEntry,
+  SettingsTabId,
+  ToastItem,
+  ToastKind,
+  VenueCatalogEntry,
+  Vt13ControlState,
+} from './types';
+
+export const MAX_OSCILLOSCOPE_SAMPLES = 1200;
+
+export interface OpenOverlaysState {
+  settings: boolean;
+  oscilloscope: boolean;
+  vt13: boolean;
+  touchEditor: boolean;
+  identityModal: boolean;
+  takeoverPrompt: boolean;
+}
+
+const INITIAL_OVERLAYS: OpenOverlaysState = {
+  settings: false,
+  oscilloscope: false,
+  vt13: false,
+  touchEditor: false,
+  identityModal: false,
+  takeoverPrompt: false,
+};
+
+const INITIAL_LEASE: ControlLeaseState = {
+  activeControllerClientId: null,
+  activeControllerKind: null,
+  activeControllerLabel: null,
+  isSelfActiveController: true,
+  connectedClientsCount: 1,
+  leaseEpoch: 0,
+};
+
+const INITIAL_RENDER_STATS: RenderStats = {
+  backendId: 'three-webgpu',
+  backendBadge: 'WebGPU',
+  gpuName: 'Auto',
+  fps: 0,
+  frameTimeMs: 0,
+  drawCalls: 0,
+  triangles: 0,
+  activeArenaId: 'lab_flat',
+};
+
+const INITIAL_PERF_STATS: SimPerformanceStats = {
+  worldTimeScale: 1.0,
+  localRobotTimeScale: 1.0,
+  physicsStepMs: 0,
+  physicsHz: 500,
+  isLocalSlowdownActive: false,
+  engineBackend: 'mujoco-wasm',
+};
+
+const INITIAL_LAN_WEB_SERVER: LanWebServerStatus = {
+  enabled: false,
+  port: 18080,
+  urls: [],
+  connectedClients: 0,
+};
+
+const INITIAL_SIM_RENDER: SimRenderStatus = {
+  available: false,
+  running: false,
+  shmName: '',
+  width: 1280,
+  height: 720,
+  backendName: 'SimRender',
+  activeGpu: '',
+};
+
+export interface AppStoreState {
+  // Navigation & Overlays
+  screen: AppScreen;
+  openOverlays: OpenOverlaysState;
+  settingsTab: SettingsTabId;
+  pendingMultiplayerEntry: boolean;
+
+  // Localization
+  language: SupportedLanguage;
+
+  // Capabilities & Local Engine Lease
+  capabilities: EngineCapabilities;
+  lease: ControlLeaseState;
+  isEngineConnecting: boolean;
+
+  // Render Pipeline
+  renderQuality: RenderQualityConfig;
+  activeRenderBackendId: RenderBackendId;
+  renderStats: RenderStats;
+  availableGpus: GpuAdapterInfo[];
+
+  // Catalogs & Selection
+  arenaCatalog: ArenaCatalogEntry[];
+  venueCatalog: VenueCatalogEntry[];
+  robotCatalog: RobotCatalogEntry[];
+  arenaId: ArenaId;
+  venueId: VenueId;
+  selectedProfileId: string;
+  selectedTeam: TeamSide;
+  selectedRobotId: number;
+  controlSource: ControlSource;
+
+  // Simulation Telemetry
+  matchSnapshot: MatchSnapshot | null;
+  perfStats: SimPerformanceStats;
+  mcuBoards: McuBoardTelemetry[];
+  sensorsStatus: SensorsBridgeStatus;
+  lanWebServerStatus: LanWebServerStatus;
+  simRenderStatus: SimRenderStatus;
+  oscilloscopeSamples: OscilloscopeSample[];
+
+  // Identity & Multiplayer
+  identity: PlayerIdentityRecord | null;
+  rooms: RoomDirectoryEntry[];
+  currentRoom: RoomDirectoryEntry | null;
+  roomMembers: RoomMemberView[];
+  lobbyRules: LobbyRules;
+  relays: RelayEndpointConfig[];
+  turnConfig: TurnConfig;
+
+  // Controls, Audio & Diagnostics
+  keyBindings: KeyBindingsConfig;
+  audioConfig: AudioConfig;
+  logLevel: LogLevel;
+  logStats: LogStorageStats | null;
+  assetCacheSummary: AssetCacheSummary | null;
+  vt13State: Vt13ControlState;
+
+  // Notifications & Command Bus
+  toastNotifications: ToastItem[];
+  commands: AppCommandBus;
+
+  // Actions — Navigation
+  setScreen: (screen: AppScreen) => void;
+  openOverlay: (overlay: OverlayId) => void;
+  closeOverlay: (overlay: OverlayId) => void;
+  toggleOverlay: (overlay: OverlayId) => void;
+  closeAllOverlays: () => void;
+  setSettingsTab: (tab: SettingsTabId) => void;
+  requestMultiplayerEntry: () => void;
+
+  // Actions — Language
+  setLanguage: (language: SupportedLanguage) => void;
+  toggleLanguage: () => void;
+
+  // Actions — Capabilities & Engine
+  setCapabilities: (capabilities: EngineCapabilities) => void;
+  patchCapabilities: (patch: Partial<EngineCapabilities>) => void;
+  setLease: (lease: ControlLeaseState) => void;
+  setEngineConnecting: (connecting: boolean) => void;
+  applyEngineWelcome: (welcome: EngineWelcomePayload) => void;
+  clearLocalEngineConnection: () => void;
+
+  // Actions — Render
+  setRenderQuality: (quality: RenderQualityConfig) => void;
+  patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void;
+  patchMainImaging: (patch: Partial<CameraImagingPreset>) => void;
+  patchAimbotImaging: (patch: Partial<CameraImagingPreset>) => void;
+  togglePreviewAimbotCamera: () => void;
+  setActiveRenderBackendId: (backendId: RenderBackendId) => void;
+  setRenderStats: (stats: RenderStats) => void;
+  setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
+
+  // Actions — Setup & Catalog
+  setArenaCatalog: (arenas: ArenaCatalogEntry[]) => void;
+  setVenueCatalog: (venues: VenueCatalogEntry[]) => void;
+  setRobotCatalog: (robots: RobotCatalogEntry[]) => void;
+  registerCustomRobot: (robot: RobotCatalogEntry) => void;
+  setArenaId: (arenaId: ArenaId) => void;
+  setVenueId: (venueId: VenueId) => void;
+  setSelectedProfileId: (profileId: string) => void;
+  setSelectedTeam: (team: TeamSide) => void;
+  setSelectedRobotId: (robotId: number) => void;
+  setControlSource: (source: ControlSource) => void;
+
+  // Actions — Telemetry & Simulation
+  setMatchSnapshot: (snapshot: MatchSnapshot | null) => void;
+  setPerfStats: (stats: SimPerformanceStats) => void;
+  setMcuBoards: (boards: McuBoardTelemetry[]) => void;
+  updateMcuBoard: (boardId: string, patch: Partial<McuBoardTelemetry>) => void;
+  setSensorsStatus: (status: SensorsBridgeStatus) => void;
+  patchSensorsStatus: (patch: Partial<SensorsBridgeStatus>) => void;
+  setLanWebServerStatus: (status: LanWebServerStatus) => void;
+  setSimRenderStatus: (status: SimRenderStatus) => void;
+  pushOscilloscopeSample: (sample: OscilloscopeSample) => void;
+  clearOscilloscopeSamples: () => void;
+
+  // Actions — Identity & Multiplayer
+  setIdentity: (identity: PlayerIdentityRecord | null) => void;
+  setRooms: (rooms: RoomDirectoryEntry[]) => void;
+  mergeRooms: (incoming: RoomDirectoryEntry[]) => void;
+  setCurrentRoom: (room: RoomDirectoryEntry | null) => void;
+  setRoomMembers: (members: RoomMemberView[]) => void;
+  setLobbyRules: (rules: LobbyRules) => void;
+  patchLobbyRules: (patch: Partial<LobbyRules>) => void;
+  setRelays: (relays: RelayEndpointConfig[]) => void;
+  addRelay: (kind: 'mqtt' | 'nostr', url: string) => RelayEndpointConfig;
+  removeRelay: (id: string) => void;
+  toggleRelay: (id: string) => void;
+  updateRelayProbe: (
+    id: string,
+    status: RelayEndpointConfig['status'],
+    latencyMs: number | null
+  ) => void;
+  setTurnConfig: (config: TurnConfig) => void;
+  patchTurnConfig: (patch: Partial<TurnConfig>) => void;
+
+  // Actions — Controls, Audio, System & VT13
+  setKeyBinding: (action: keyof KeyBindingsConfig, code: string) => { swappedWith: keyof KeyBindingsConfig | null };
+  resetKeyBindings: () => void;
+  patchAudioConfig: (patch: Partial<AudioConfig>) => void;
+  setLogLevel: (level: LogLevel) => void;
+  setLogStats: (stats: LogStorageStats | null) => void;
+  setAssetCacheSummary: (summary: AssetCacheSummary | null) => void;
+  setVt13State: (state: Vt13ControlState) => void;
+  patchVt13State: (patch: Partial<Vt13ControlState>) => void;
+
+  // Actions — Toasts & Commands
+  pushToast: (kind: ToastKind, message: string, durationMs?: number) => string;
+  dismissToast: (id: string) => void;
+  clearToasts: () => void;
+  registerCommands: (commands: Partial<AppCommandBus>) => void;
+  clearCommands: () => void;
+
+  // Utility
+  resetStore: () => void;
+}
+
+let toastSeq = 0;
+
+function cloneDefaultRenderQuality(): RenderQualityConfig {
+  return {
+    ...DEFAULT_RENDER_QUALITY,
+    mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
+    aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
+  };
+}
+
+function createInitialDataState() {
+  return {
+    screen: 'menu' as AppScreen,
+    openOverlays: { ...INITIAL_OVERLAYS },
+    settingsTab: 'graphics' as SettingsTabId,
+    pendingMultiplayerEntry: false,
+    language: detectInitialLanguage(),
+    capabilities: {
+      ...DEFAULT_WEB_CAPABILITIES,
+      availableRenderBackends: [...DEFAULT_WEB_CAPABILITIES.availableRenderBackends],
+    },
+    lease: { ...INITIAL_LEASE },
+    isEngineConnecting: false,
+    renderQuality: cloneDefaultRenderQuality(),
+    activeRenderBackendId: 'three-webgpu' as RenderBackendId,
+    renderStats: { ...INITIAL_RENDER_STATS },
+    availableGpus: [] as GpuAdapterInfo[],
+    arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
+    venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
+    robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
+    arenaId: 'rmul2027_3v3' as ArenaId,
+    venueId: 'default_studio' as VenueId,
+    selectedProfileId: 'wheel_leg',
+    selectedTeam: 'red' as TeamSide,
+    selectedRobotId: 3,
+    controlSource: 'direct' as ControlSource,
+    matchSnapshot: null as MatchSnapshot | null,
+    perfStats: { ...INITIAL_PERF_STATS },
+    mcuBoards: [] as McuBoardTelemetry[],
+    sensorsStatus: { ...DEFAULT_SENSORS_STATUS, availableWslDistros: [...DEFAULT_SENSORS_STATUS.availableWslDistros] },
+    lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
+    simRenderStatus: { ...INITIAL_SIM_RENDER },
+    oscilloscopeSamples: [] as OscilloscopeSample[],
+    identity: null as PlayerIdentityRecord | null,
+    rooms: [] as RoomDirectoryEntry[],
+    currentRoom: null as RoomDirectoryEntry | null,
+    roomMembers: [] as RoomMemberView[],
+    lobbyRules: { ...DEFAULT_LOBBY_RULES },
+    relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
+    turnConfig: {
+      ...DEFAULT_TURN_CONFIG,
+      turnUrls: [...DEFAULT_TURN_CONFIG.turnUrls],
+      stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
+    },
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
+    audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+    logLevel: 'Info' as LogLevel,
+    logStats: null as LogStorageStats | null,
+    assetCacheSummary: null as AssetCacheSummary | null,
+    vt13State: { ...DEFAULT_VT13_STATE, leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean], pressedKeys: {} },
+    toastNotifications: [] as ToastItem[],
+    commands: {} as AppCommandBus,
+  };
+}
+
+function sortRooms(list: RoomDirectoryEntry[]): RoomDirectoryEntry[] {
+  return [...list].sort((a, b) => {
+    // Prefer offline LAN / local WS first when equal latency, then member count desc
+    const rank = (s: RoomDirectoryEntry['source']) => (s === 'lan-ws' ? 0 : s === 'mdns-offline' ? 1 : 2);
+    const ra = rank(a.source);
+    const rb = rank(b.source);
+    if (ra !== rb) return ra - rb;
+    if (b.memberCount !== a.memberCount) return b.memberCount - a.memberCount;
+    return b.lastSeenMs - a.lastSeenMs;
+  });
+}
+
+function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: TeamSide): number {
+  if (team === 'spectator') return 0;
+  const arena = arenas.find((a) => a.id === arenaId) ?? arenas[0];
+  if (!arena) return team === 'red' ? 3 : 103;
+  const seats = team === 'red' ? arena.redSeatIds : arena.blueSeatIds;
+  return seats[0] ?? (team === 'red' ? 3 : 103);
+}
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  ...createInitialDataState(),
+
+  setScreen: (screen) => set({ screen }),
+
+  openOverlay: (overlay) =>
+    set((s) => ({
+      openOverlays: { ...s.openOverlays, [overlay]: true },
+    })),
+
+  closeOverlay: (overlay) =>
+    set((s) => ({
+      openOverlays: { ...s.openOverlays, [overlay]: false },
+      pendingMultiplayerEntry: overlay === 'identityModal' ? false : s.pendingMultiplayerEntry,
+    })),
+
+  toggleOverlay: (overlay) =>
+    set((s) => ({
+      openOverlays: { ...s.openOverlays, [overlay]: !s.openOverlays[overlay] },
+    })),
+
+  closeAllOverlays: () =>
+    set({
+      openOverlays: { ...INITIAL_OVERLAYS },
+      pendingMultiplayerEntry: false,
+    }),
+
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
+
+  requestMultiplayerEntry: () => {
+    const state = get();
+    if (!state.identity) {
+      set((s) => ({
+        pendingMultiplayerEntry: true,
+        openOverlays: { ...s.openOverlays, identityModal: true },
+      }));
+      return;
+    }
+    set({
+      pendingMultiplayerEntry: false,
+      screen: state.currentRoom ? 'room' : 'lobby',
+    });
+  },
+
+  setLanguage: (language) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language;
+    }
+    set({ language });
+    get().commands.syncLanguage?.(language);
+  },
+
+  toggleLanguage: () => {
+    const next: SupportedLanguage = get().language === 'zh-CN' ? 'en-US' : 'zh-CN';
+    get().setLanguage(next);
+  },
+
+  setCapabilities: (capabilities) =>
+    set((s) => ({
+      capabilities,
+      controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+    })),
+
+  patchCapabilities: (patch) =>
+    set((s) => {
+      const capabilities = { ...s.capabilities, ...patch };
+      return {
+        capabilities,
+        controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+      };
+    }),
+
+  setLease: (lease) =>
+    set((s) => ({
+      lease,
+      openOverlays:
+        s.capabilities.localEngineConnected && !lease.isSelfActiveController && lease.activeControllerClientId
+          ? s.openOverlays
+          : { ...s.openOverlays, takeoverPrompt: false },
+    })),
+
+  setEngineConnecting: (isEngineConnecting) => set({ isEngineConnecting }),
+
+  applyEngineWelcome: (welcome) =>
+    set((s) => {
+      const capabilities = {
+        ...welcome.capabilities,
+        localEngineConnected: true,
+      };
+      return {
+        capabilities,
+        lease: welcome.lease,
+        availableGpus: welcome.gpus,
+        lanWebServerStatus: welcome.lanWebServer,
+        simRenderStatus: welcome.simRender,
+        sensorsStatus: welcome.sensors,
+        mcuBoards: welcome.mcuBoards,
+        isEngineConnecting: false,
+        controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+      };
+    }),
+
+  clearLocalEngineConnection: () =>
+    set((s) => {
+      const webCaps: EngineCapabilities = {
+        ...DEFAULT_WEB_CAPABILITIES,
+        isElectronShell: s.capabilities.isElectronShell,
+        availableRenderBackends: ['three-webgpu', 'three-webgl2'],
+      };
+      const fallbackBackend: RenderBackendId =
+        s.activeRenderBackendId === 'simrender-shm' ? 'three-webgpu' : s.activeRenderBackendId;
+      return {
+        capabilities: webCaps,
+        lease: { ...INITIAL_LEASE },
+        isEngineConnecting: false,
+        activeRenderBackendId: fallbackBackend,
+        controlSource: s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+        mcuBoards: [],
+        lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
+        simRenderStatus: { ...INITIAL_SIM_RENDER },
+        sensorsStatus: { ...s.sensorsStatus, enabled: false, usbipListening: false, cdcSerialAttached: false },
+      };
+    }),
+
+  setRenderQuality: (renderQuality) => {
+    set({ renderQuality });
+    get().commands.applyRenderQuality?.(renderQuality);
+  },
+
+  patchRenderQuality: (patch) => {
+    const next: RenderQualityConfig = { ...get().renderQuality, ...patch };
+    set({ renderQuality: next });
+    get().commands.applyRenderQuality?.(next);
+  },
+
+  patchMainImaging: (patch) => {
+    const current = get().renderQuality;
+    const next: RenderQualityConfig = {
+      ...current,
+      mainImaging: { ...current.mainImaging, ...patch },
+    };
+    set({ renderQuality: next });
+    get().commands.applyRenderQuality?.(next);
+  },
+
+  patchAimbotImaging: (patch) => {
+    const current = get().renderQuality;
+    const next: RenderQualityConfig = {
+      ...current,
+      aimbotImaging: { ...current.aimbotImaging, ...patch },
+    };
+    set({ renderQuality: next });
+    get().commands.applyRenderQuality?.(next);
+  },
+
+  togglePreviewAimbotCamera: () => {
+    const current = get().renderQuality;
+    const next: RenderQualityConfig = {
+      ...current,
+      previewAimbotCamera: !current.previewAimbotCamera,
+    };
+    set({ renderQuality: next });
+    get().commands.applyRenderQuality?.(next);
+  },
+
+  setActiveRenderBackendId: (activeRenderBackendId) => {
+    set({ activeRenderBackendId });
+    void get().commands.switchRenderBackend?.(activeRenderBackendId);
+  },
+
+  setRenderStats: (renderStats) => set({ renderStats }),
+  setAvailableGpus: (availableGpus) => set({ availableGpus }),
+
+  setArenaCatalog: (arenaCatalog) => set({ arenaCatalog }),
+  setVenueCatalog: (venueCatalog) => set({ venueCatalog }),
+  setRobotCatalog: (robotCatalog) => set({ robotCatalog }),
+
+  registerCustomRobot: (robot) =>
+    set((s) => {
+      const idx = s.robotCatalog.findIndex((r) => r.profileId === robot.profileId);
+      const next = [...s.robotCatalog];
+      if (idx >= 0) {
+        next[idx] = { ...robot, isCustomImported: true };
+      } else {
+        next.push({ ...robot, isCustomImported: true });
+      }
+      return { robotCatalog: next, selectedProfileId: robot.profileId };
+    }),
+
+  setArenaId: (arenaId) =>
+    set((s) => {
+      const arena = s.arenaCatalog.find((a) => a.id === arenaId);
+      const validSeats = s.selectedTeam === 'red' ? arena?.redSeatIds : arena?.blueSeatIds;
+      const keepSeat = s.selectedTeam === 'spectator' || (validSeats?.includes(s.selectedRobotId) ?? false);
+      return {
+        arenaId,
+        selectedRobotId: keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam),
+      };
+    }),
+
+  setVenueId: (venueId) => set({ venueId }),
+  setSelectedProfileId: (selectedProfileId) => set({ selectedProfileId }),
+
+  setSelectedTeam: (selectedTeam) =>
+    set((s) => ({
+      selectedTeam,
+      selectedRobotId: pickDefaultSeat(s.arenaCatalog, s.arenaId, selectedTeam),
+    })),
+
+  setSelectedRobotId: (selectedRobotId) => set({ selectedRobotId }),
+
+  setControlSource: (controlSource) =>
+    set((s) => {
+      if (controlSource === 'mcu' && !s.capabilities.canRunRenodeMcu) {
+        return {};
+      }
+      return { controlSource };
+    }),
+
+  setMatchSnapshot: (matchSnapshot) => set({ matchSnapshot }),
+  setPerfStats: (perfStats) => set({ perfStats }),
+  setMcuBoards: (mcuBoards) => set({ mcuBoards }),
+
+  updateMcuBoard: (boardId, patch) =>
+    set((s) => ({
+      mcuBoards: s.mcuBoards.map((b) => (b.boardId === boardId ? { ...b, ...patch } : b)),
+    })),
+
+  setSensorsStatus: (sensorsStatus) => set({ sensorsStatus }),
+  patchSensorsStatus: (patch) =>
+    set((s) => ({
+      sensorsStatus: { ...s.sensorsStatus, ...patch },
+    })),
+
+  setLanWebServerStatus: (lanWebServerStatus) => set({ lanWebServerStatus }),
+  setSimRenderStatus: (simRenderStatus) => set({ simRenderStatus }),
+
+  pushOscilloscopeSample: (sample) =>
+    set((s) => {
+      const next = [...s.oscilloscopeSamples, sample];
+      if (next.length > MAX_OSCILLOSCOPE_SAMPLES) {
+        next.splice(0, next.length - MAX_OSCILLOSCOPE_SAMPLES);
+      }
+      return { oscilloscopeSamples: next };
+    }),
+
+  clearOscilloscopeSamples: () => set({ oscilloscopeSamples: [] }),
+
+  setIdentity: (identity) =>
+    set((s) => {
+      const shouldEnterLobby = Boolean(identity && s.pendingMultiplayerEntry);
+      return {
+        identity,
+        pendingMultiplayerEntry: shouldEnterLobby ? false : s.pendingMultiplayerEntry,
+        openOverlays: shouldEnterLobby ? { ...s.openOverlays, identityModal: false } : s.openOverlays,
+        screen: shouldEnterLobby ? (s.currentRoom ? 'room' : 'lobby') : s.screen,
+      };
+    }),
+
+  setRooms: (rooms) => set({ rooms: sortRooms(rooms) }),
+
+  mergeRooms: (incoming) =>
+    set((s) => {
+      const map = new Map<string, RoomDirectoryEntry>();
+      for (const r of s.rooms) {
+        map.set(`${r.source}:${r.roomId}`, r);
+      }
+      for (const r of incoming) {
+        map.set(`${r.source}:${r.roomId}`, r);
+      }
+      return { rooms: sortRooms(Array.from(map.values())) };
+    }),
+
+  setCurrentRoom: (currentRoom) => set({ currentRoom }),
+  setRoomMembers: (roomMembers) => set({ roomMembers }),
+  setLobbyRules: (lobbyRules) => set({ lobbyRules }),
+  patchLobbyRules: (patch) => set((s) => ({ lobbyRules: { ...s.lobbyRules, ...patch } })),
+
+  setRelays: (relays) => {
+    set({ relays });
+    get().commands.saveRelays?.(relays);
+  },
+
+  addRelay: (kind, url) => {
+    const trimmed = url.trim();
+    const entry: RelayEndpointConfig = {
+      id: `${kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      kind,
+      url: trimmed,
+      enabled: true,
+      latencyMs: null,
+      status: 'unknown',
+    };
+    const next = [...get().relays, entry];
+    set({ relays: next });
+    get().commands.saveRelays?.(next);
+    return entry;
+  },
+
+  removeRelay: (id) => {
+    const next = get().relays.filter((r) => r.id !== id);
+    set({ relays: next });
+    get().commands.saveRelays?.(next);
+  },
+
+  toggleRelay: (id) => {
+    const next = get().relays.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
+    set({ relays: next });
+    get().commands.saveRelays?.(next);
+  },
+
+  updateRelayProbe: (id, status, latencyMs) =>
+    set((s) => ({
+      relays: s.relays.map((r) => (r.id === id ? { ...r, status, latencyMs } : r)),
+    })),
+
+  setTurnConfig: (turnConfig) => {
+    set({ turnConfig });
+    get().commands.saveTurnConfig?.(turnConfig);
+  },
+
+  patchTurnConfig: (patch) => {
+    const next: TurnConfig = { ...get().turnConfig, ...patch };
+    set({ turnConfig: next });
+    get().commands.saveTurnConfig?.(next);
+  },
+
+  setKeyBinding: (action, code) => {
+    const current = get().keyBindings;
+    let swappedWith: keyof KeyBindingsConfig | null = null;
+    const prevCode = current[action];
+    const next: KeyBindingsConfig = { ...current, [action]: code };
+    for (const key of Object.keys(current) as Array<keyof KeyBindingsConfig>) {
+      if (key !== action && current[key] === code) {
+        next[key] = prevCode;
+        swappedWith = key;
+        break;
+      }
+    }
+    set({ keyBindings: next });
+    get().commands.syncKeyBindings?.(next);
+    return { swappedWith };
+  },
+
+  resetKeyBindings: () => {
+    const next = { ...DEFAULT_KEY_BINDINGS };
+    set({ keyBindings: next });
+    get().commands.syncKeyBindings?.(next);
+  },
+
+  patchAudioConfig: (patch) => {
+    const next: AudioConfig = { ...get().audioConfig, ...patch };
+    set({ audioConfig: next });
+    get().commands.syncAudioConfig?.(next);
+  },
+
+  setLogLevel: (logLevel) => {
+    set({ logLevel });
+    get().commands.setLogLevel?.(logLevel);
+  },
+
+  setLogStats: (logStats) => set({ logStats }),
+  setAssetCacheSummary: (assetCacheSummary) => set({ assetCacheSummary }),
+
+  setVt13State: (vt13State) => {
+    set({ vt13State });
+    get().commands.onVt13Input?.(vt13State);
+  },
+
+  patchVt13State: (patch) => {
+    const next: Vt13ControlState = { ...get().vt13State, ...patch };
+    set({ vt13State: next });
+    get().commands.onVt13Input?.(next);
+  },
+
+  pushToast: (kind, message, durationMs = 3600) => {
+    toastSeq += 1;
+    const id = `toast-${toastSeq}-${Date.now()}`;
+    const item: ToastItem = {
+      id,
+      kind,
+      message,
+      createdAtMs: Date.now(),
+      durationMs,
+    };
+    set((s) => ({
+      toastNotifications: [...s.toastNotifications.slice(-4), item],
+    }));
+    return id;
+  },
+
+  dismissToast: (id) =>
+    set((s) => ({
+      toastNotifications: s.toastNotifications.filter((t) => t.id !== id),
+    })),
+
+  clearToasts: () => set({ toastNotifications: [] }),
+
+  registerCommands: (commands) =>
+    set((s) => ({
+      commands: { ...s.commands, ...commands },
+    })),
+
+  clearCommands: () => set({ commands: {} }),
+
+  resetStore: () => set(createInitialDataState()),
+}));
