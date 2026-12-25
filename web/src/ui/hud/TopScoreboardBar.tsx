@@ -51,7 +51,9 @@ import {
 export interface TopScoreboardBarProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
+  localRobotId?: number | null;
   attachedRobotId?: number | null;
+  isSpectator?: boolean;
   renderStats: RenderStats;
   perf: SimPerformanceStats;
   rttMs?: number;
@@ -61,6 +63,7 @@ export interface TopScoreboardBarProps {
   onToggleCollapse: () => void;
   onAttachRobot?: (robotId: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
+  onRefereeCommand?: (action: string, targetRobotId?: number, value?: number) => void;
   onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
   onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
   canManageRoom?: boolean;
@@ -76,7 +79,9 @@ export interface TopScoreboardBarProps {
 export function TopScoreboardBar({
   snapshot,
   viewerTeam,
+  localRobotId,
   attachedRobotId = null,
+  isSpectator,
   renderStats,
   perf,
   rttMs,
@@ -85,6 +90,7 @@ export function TopScoreboardBar({
   onToggleCollapse,
   onAttachRobot,
   onRefereeAction,
+  onRefereeCommand,
   onScoreEdit,
   onMemberAction,
   canManageRoom = true,
@@ -98,7 +104,6 @@ export function TopScoreboardBar({
 }: TopScoreboardBarProps) {
   const [redEmblemErr, setRedEmblemErr] = useState(false);
   const [blueEmblemErr, setBlueEmblemErr] = useState(false);
-
   const [hoverInfo, setHoverInfo] = useState<HoverPopoverState | null>(null);
   const [ctxMenu, setCtxMenu] = useState<RobotContextMenuState | null>(null);
   const [valEditor, setValEditor] = useState<ValueEditorState | null>(null);
@@ -113,9 +118,7 @@ export function TopScoreboardBar({
 
   useEffect(() => {
     if (!ctxMenu && !valEditor && !roundEditor) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Escape') closeAllFloating();
-    };
+    const onKey = (e: KeyboardEvent) => { if (e.code === 'Escape') closeAllFloating(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [ctxMenu, valEditor, roundEditor]);
@@ -130,23 +133,25 @@ export function TopScoreboardBar({
       : formatMatchClock(snapshot.phaseRemainingSeconds, isFreeRoam, snapshot.stage);
   const urgent = isUrgentCountdown(snapshot.stage, snapshot.phaseRemainingSeconds);
   const hasRosterMembership = Boolean(membersByRobotId && membersByRobotId.size > 0);
-
   const redMetric = formatArenaPrimaryMetric(snapshot, 'red');
   const blueMetric = formatArenaPrimaryMetric(snapshot, 'blue');
-
   const redOutpostTerritory = snapshot.territories.find((t) => t.team === 'red' && t.kind === 1);
   const blueOutpostTerritory = snapshot.territories.find((t) => t.team === 'blue' && t.kind === 1);
   const redOutpostTemp =
-    redOutpostTerritory && redOutpostTerritory.temporaryOwner !== 'none'
-      ? redOutpostTerritory.temporaryOwner
-      : null;
+    redOutpostTerritory && redOutpostTerritory.temporaryOwner !== 'none' ? redOutpostTerritory.temporaryOwner : null;
   const blueOutpostTemp =
-    blueOutpostTerritory && blueOutpostTerritory.temporaryOwner !== 'none'
-      ? blueOutpostTerritory.temporaryOwner
-      : null;
-
+    blueOutpostTerritory && blueOutpostTerritory.temporaryOwner !== 'none' ? blueOutpostTerritory.temporaryOwner : null;
   const redRoster = getRosterForArena(snapshot.arenaId, 'red');
   const blueRoster = getRosterForArena(snapshot.arenaId, 'blue');
+
+  const resolvedIsSpectator =
+    isSpectator !== undefined
+      ? isSpectator
+      : localRobotId !== undefined
+        ? localRobotId === null || localRobotId <= 0
+        : viewerTeam === 'spectator';
+  const resolvedLocalRobotId = resolvedIsSpectator ? null : (localRobotId ?? attachedRobotId);
+  const dispatchReferee = onRefereeAction ?? onRefereeCommand;
 
   const canSeeBoth = viewerTeam === 'spectator' || showEnemyInfo || canManageRoom;
   const canSeeRed = canSeeBoth || viewerTeam === 'red';
@@ -181,13 +186,13 @@ export function TopScoreboardBar({
       : bounds.current;
     setValEditor((prev) => (prev ? { ...prev, draft: String(clamped) } : null));
     onScoreEdit?.(valEditor.target, clamped);
-    if (!onScoreEdit && onRefereeAction) {
+    if (!onScoreEdit && dispatchReferee) {
       if (valEditor.target === 'red-gold') {
-        onRefereeAction('add-gold', 1, clamped - snapshot.redGold);
+        dispatchReferee('add-gold', 1, clamped - snapshot.redGold);
       } else if (valEditor.target === 'blue-gold') {
-        onRefereeAction('add-gold', 2, clamped - snapshot.blueGold);
+        dispatchReferee('add-gold', 2, clamped - snapshot.blueGold);
       } else {
-        onRefereeAction(`set-${valEditor.target}`, undefined, clamped);
+        dispatchReferee(`set-${valEditor.target}`, undefined, clamped);
       }
     }
     if (closeAfter) setValEditor(null);
@@ -204,7 +209,7 @@ export function TopScoreboardBar({
       Math.min(tot, Number.parseInt(roundEditor.curDraft.trim(), 10) || Math.max(1, snapshot.currentRound)),
     );
     onScoreEdit?.('rounds', cur, tot);
-    if (!onScoreEdit) onRefereeAction?.('set-rounds', cur, tot);
+    if (!onScoreEdit) dispatchReferee?.('set-rounds', cur, tot);
     setRoundEditor(null);
   };
 
@@ -223,8 +228,9 @@ export function TopScoreboardBar({
   };
 
   const handleRosterRightClick = (meta: RosterSlotMeta, rect: DOMRect) => {
+    if (!canManageRoom) return;
     closeAllFloating();
-    setCtxMenu({ meta, pos: computeAnchoredPos(rect, 244) });
+    setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276) });
   };
 
   return (
@@ -326,6 +332,7 @@ export function TopScoreboardBar({
               membersByRobotId={membersByRobotId}
               mirrorRight={false}
               attachedRobotId={attachedRobotId}
+              isSpectator={resolvedIsSpectator}
               canSeeTeamInfo={canSeeRed}
               hasRosterMembership={hasRosterMembership}
               canManageRoom={canManageRoom}
@@ -335,7 +342,7 @@ export function TopScoreboardBar({
               onRightClick={handleRosterRightClick}
             />
 
-            <div className="flex shrink-0 flex-col items-center gap-1 pt-1">
+            <div className="flex shrink-0 flex-col items-center gap-1 pt-[12px]" data-center-economy-strip>
               <div className="flex shrink-0 flex-nowrap items-center justify-center gap-[6px]">
                 {is7v7 && (
                   <div
@@ -401,6 +408,7 @@ export function TopScoreboardBar({
               membersByRobotId={membersByRobotId}
               mirrorRight
               attachedRobotId={attachedRobotId}
+              isSpectator={resolvedIsSpectator}
               canSeeTeamInfo={canSeeBlue}
               hasRosterMembership={hasRosterMembership}
               canManageRoom={canManageRoom}
@@ -416,6 +424,8 @@ export function TopScoreboardBar({
       <ScoreboardPopovers
         snapshot={snapshot}
         membersByRobotId={membersByRobotId}
+        canManageRoom={canManageRoom}
+        localRobotId={resolvedLocalRobotId}
         hoverInfo={hoverInfo}
         ctxMenu={ctxMenu}
         valEditor={valEditor}
@@ -427,7 +437,7 @@ export function TopScoreboardBar({
         onCommitValEditor={commitValueEditor}
         onRoundEditorChange={setRoundEditor}
         onCommitRoundEditor={commitRoundEditor}
-        onRefereeAction={onRefereeAction}
+        onRefereeAction={dispatchReferee}
         onMemberAction={onMemberAction}
       />
     </div>

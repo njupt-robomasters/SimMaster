@@ -14,7 +14,8 @@ import {
 import {
   createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
   resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl,
-  runBlockingColdBootPreload, startDelayedAssemblyTicker, type RestoreProgressTracker,
+  runBlockingColdBootPreload, startDelayedAssemblyTicker,
+  type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
 import {
@@ -74,6 +75,8 @@ export class SimMasterRuntime {
   private unsubscribePersist: (() => void) | null = null;
   private unsubscribeAssetProgress: (() => void) | null = null;
   private restoreTracker: RestoreProgressTracker | null = null;
+  private viewportBootDrivers = 0;
+  private pendingViewportRestorePatch: RestoreProgressPatch | null = null;
 
   constructor(options: SimMasterRuntimeOptions = {}) {
     this.assets = options.assetManager ?? assetManager;
@@ -137,6 +140,34 @@ export class SimMasterRuntime {
   isTestSlowdownEnabled(): boolean { return this.testSlowdownEnabled; }
   setTestSlowdownEnabled(enabled: boolean): void { this.testSlowdownEnabled = enabled; }
   resolveAssetUrl(relPath: string): Promise<string> { return resolveAssetObjectUrl(relPath, this.customPackages, this.assets); }
+
+  /** Registers an active 3D viewport controller driving real monotonic boot progress milestones. */
+  attachViewportBootDriver(): () => void {
+    this.viewportBootDrivers += 1;
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      this.viewportBootDrivers = Math.max(0, this.viewportBootDrivers - 1);
+    };
+  }
+
+  hasViewportBootDriver(): boolean {
+    return this.viewportBootDrivers > 0;
+  }
+
+  /** Advances the active instant-restore progress bar monotonically from real GPU/asset milestones. */
+  reportRestoreProgress(patch: RestoreProgressPatch): void {
+    if (this.restoreTracker) {
+      this.restoreTracker.advance(patch);
+      return;
+    }
+    const prevPct = this.pendingViewportRestorePatch?.percent ?? 0;
+    const nextPct = patch.percent ?? prevPct;
+    if (!this.pendingViewportRestorePatch || nextPct >= prevPct) {
+      this.pendingViewportRestorePatch = { ...this.pendingViewportRestorePatch, ...patch };
+    }
+  }
 
   cancelActiveAssetLoad(): void {
     this.stopRestoreVisualProgress(false); this.abortInFlightSwitch();
@@ -337,13 +368,21 @@ export class SimMasterRuntime {
     if (this.activeVisualReadyKey === targetKey) { this.stopRestoreVisualProgress(true); return; }
     if (this.restoreTracker?.key === targetKey) { if (initialCounts) this.restoreTracker.advance(initialCounts); return; }
     this.stopRestoreVisualProgress(false);
+    const hasViewport = this.hasViewportBootDriver();
     this.restoreTracker = createRestoreProgressTracker({
       arenaId, venueId, visualReadyTimeoutMs: this.visualReadyTimeoutMs, initialCounts,
+      realPipelineDriven: hasViewport,
+      completeHoldMs: hasViewport ? 180 : 0,
       waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
       emitProgress: (p) => this.emitLoadProgress(p),
       onFinished: (t) => { if (this.restoreTracker === t) this.restoreTracker = null; },
       onTimeoutWarn: (msg) => offlineLogger.warn('RENDER', msg),
     });
+    if (this.pendingViewportRestorePatch) {
+      const buffered = this.pendingViewportRestorePatch;
+      this.pendingViewportRestorePatch = null;
+      this.restoreTracker.advance(buffered);
+    }
   }
 
   private async runStartupAssetOrchestration(): Promise<void> {
@@ -367,16 +406,34 @@ export class SimMasterRuntime {
         const targetKey = makeVisualKey(t.arenaId, t.venueId);
         const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
         const totalCount = Math.max(cachedCount, manifest?.files.length ?? cachedCount);
+        const realDriven = this.hasViewportBootDriver();
         if (this.activeVisualReadyKey !== targetKey) {
           this.startRestoreVisualProgress(t.arenaId, t.venueId, { cachedFileCount: cachedCount, totalFileCount: totalCount });
-          this.restoreTracker?.advance({
-            percent: 55, phaseLabel: `读取本地缓存赛场 · ${getArenaDisplayLabel(t.arenaId)}`,
-            currentFile: `arenas/${t.arenaId}/field.glb`, cachedFileCount: cachedCount, totalFileCount: totalCount,
-          });
+          if (realDriven) {
+            this.restoreTracker?.advance({
+              percent: 15,
+              phaseLabel: `本地缓存校验完成 · ${getArenaDisplayLabel(t.arenaId)}`,
+              currentFile: `arenas/${t.arenaId}/field.glb`,
+              cachedFileCount: cachedCount,
+              totalFileCount: totalCount,
+            });
+          } else {
+            this.restoreTracker?.advance({
+              percent: 55, phaseLabel: `读取本地缓存赛场 · ${getArenaDisplayLabel(t.arenaId)}`,
+              currentFile: `arenas/${t.arenaId}/field.glb`, cachedFileCount: cachedCount, totalFileCount: totalCount,
+            });
+          }
         }
-        await this.assets.loadStage0Core({ blocking: false, silent: true, skipEmitWhenFullyCached: true }).catch(() => {});
+        await this.assets
+          .loadStage0Core({
+            blocking: false,
+            silent: true,
+            forceManifestRefresh: false,
+            skipEmitWhenFullyCached: true,
+          })
+          .catch(() => {});
         this.resolveBootAssetsReady();
-        if (this.activeVisualReadyKey !== targetKey) {
+        if (!realDriven && this.activeVisualReadyKey !== targetKey) {
           this.restoreTracker?.advance({
             percent: 85, phaseLabel: `装配道具与 3D 场馆 · ${getArenaDisplayLabel(t.arenaId)}`, currentFile: `arenas/${t.arenaId}/field.glb`,
           });

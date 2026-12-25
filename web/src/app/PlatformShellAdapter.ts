@@ -1,5 +1,17 @@
 import type { GpuAdapterInfo, GpuPreference } from '@/contracts';
 import type { SimMasterDesktopBridge } from '@/render/SimRenderShmBackend';
+import { useAppStore } from '@/store';
+
+type DesktopBridgeWithSystemUsername = SimMasterDesktopBridge & {
+  readonly systemUsername?: string;
+  readonly systemUserName?: string;
+};
+
+function normalizeSystemUsername(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 export interface DesktopDeepLinkPayload {
   url: string;
@@ -34,6 +46,39 @@ export function getDesktopBridge(): SimMasterDesktopBridge | undefined {
 
 export function isElectronShell(): boolean {
   return Boolean(getDesktopBridge()?.isElectron);
+}
+
+/**
+ * Resolves the OS username when running inside the Electron desktop shell
+ * (`window.simmasterDesktop?.systemUsername`) or when connected to the local
+ * `.NET 8 SimMaster.Engine` (`systemUserName` in welcome/state snapshot).
+ * Returns `null` on pure Web (no Electron, no local engine).
+ */
+export function getPlatformSystemUsername(
+  engineSystemUserName?: string | null,
+): string | null {
+  const bridge = getDesktopBridge() as DesktopBridgeWithSystemUsername | undefined;
+  const electronUsername = normalizeSystemUsername(
+    bridge?.systemUsername ?? bridge?.systemUserName,
+  );
+  if (electronUsername) {
+    return electronUsername;
+  }
+
+  const explicitEngineUsername = normalizeSystemUsername(engineSystemUserName);
+  if (explicitEngineUsername) {
+    return explicitEngineUsername;
+  }
+
+  const storeState = useAppStore.getState();
+  if (storeState.capabilities.localEngineConnected) {
+    const storeEngineUsername = normalizeSystemUsername(storeState.desktopSystemUsername);
+    if (storeEngineUsername) {
+      return storeEngineUsername;
+    }
+  }
+
+  return null;
 }
 
 export function getEngineClientKind(): 'electron' | 'browser' {
@@ -101,6 +146,31 @@ export class PlatformShellAdapter {
 
   isElectron(): boolean {
     return Boolean(this.bridgeResolver()?.isElectron);
+  }
+
+  getPlatformSystemUsername(engineSystemUserName?: string | null): string | null {
+    const bridge = this.bridgeResolver() as DesktopBridgeWithSystemUsername | undefined;
+    const electronUsername = normalizeSystemUsername(
+      bridge?.systemUsername ?? bridge?.systemUserName,
+    );
+    if (electronUsername) {
+      return electronUsername;
+    }
+
+    const explicitEngineUsername = normalizeSystemUsername(engineSystemUserName);
+    if (explicitEngineUsername) {
+      return explicitEngineUsername;
+    }
+
+    const storeState = useAppStore.getState();
+    if (storeState.capabilities.localEngineConnected) {
+      const storeEngineUsername = normalizeSystemUsername(storeState.desktopSystemUsername);
+      if (storeEngineUsername) {
+        return storeEngineUsername;
+      }
+    }
+
+    return null;
   }
 
   getClientKind(): 'electron' | 'browser' {

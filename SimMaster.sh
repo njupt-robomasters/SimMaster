@@ -4,12 +4,36 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREVIEW_URL="http://localhost:18080"
 
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    DESKTOP_BIN="$REPO_ROOT/release/osx-arm64/SimMaster.app/Contents/MacOS/SimMaster"
-    [[ -x "$DESKTOP_BIN" ]] || DESKTOP_BIN="$REPO_ROOT/release/osx-arm64/SimMaster"
-else
-    DESKTOP_BIN="$REPO_ROOT/release/linux-x64/SimMaster"
-fi
+resolve_desktop_bin() {
+    local arch rid cand
+    arch="$(uname -m)"
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        [[ "$arch" == "arm64" ]] && rid="osx-arm64" || rid="osx-x64"
+        for cand in \
+            "$REPO_ROOT/release/$rid/SimMaster.app/Contents/MacOS/SimMaster" \
+            "$REPO_ROOT/release/$rid/SimMaster" \
+            "$REPO_ROOT/release/dist/$rid/SimMaster.app/Contents/MacOS/SimMaster" \
+            "$REPO_ROOT/release/dist/$rid/SimMaster"; do
+            if [[ -x "$cand" ]]; then
+                printf '%s\n' "$cand"
+                return 0
+            fi
+        done
+    else
+        [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && rid="linux-arm64" || rid="linux-x64"
+        for cand in \
+            "$REPO_ROOT/release/$rid/SimMaster" \
+            "$REPO_ROOT/release/dist/$rid/SimMaster"; do
+            if [[ -x "$cand" ]]; then
+                printf '%s\n' "$cand"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+DESKTOP_BIN="$(resolve_desktop_bin || true)"
 
 show_help() {
     cat <<EOF
@@ -26,7 +50,7 @@ Commands:
   build [engine args...]               Build web, desktop shell, and .NET engine
   build-assets [args...]               Build shared compressed 3D assets and manifest
   test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package web zip, desktop release, and SHA256SUMS.txt
+  package [args...]                    Package release/web/, desktop copies, dist/*.zip, and dist/SHA256SUMS.txt
   clean                                Remove build, preview mirror, and release outputs
   install-deps [pnpm args...]          Install workspace dependencies and generate proto
   help                                 Show this help message

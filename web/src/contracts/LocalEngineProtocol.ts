@@ -171,6 +171,7 @@ export interface EngineWelcomePayload {
   simRender: SimRenderStatus;
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
+  systemUserName?: string;
 }
 
 export interface EngineControlTakeoverReq {
@@ -423,6 +424,7 @@ export interface EngineStatePushPayload {
   sensors?: SensorsBridgeStatus;
   lanWebServer?: LanWebServerStatus;
   simRender?: SimRenderStatus;
+  systemUserName?: string;
 }
 
 export interface LocalEngineClientPayloadMap {

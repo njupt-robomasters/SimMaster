@@ -207,8 +207,9 @@ export async function createWebGpuFloorPrintMaterial(
   const mat = new webgpu.MeshStandardNodeMaterial({
     transparent: true,
     depthWrite: false,
-    roughness: 0.86,
+    roughness: 0.88,
     metalness: 0.0,
+    envMapIntensity: 0.14,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -299,11 +300,28 @@ export async function createWebGpuPostSharpPipeline(
     samples: options.msaaEnabled ? 4 : 0,
   });
   const scenePassColor = scenePass.getTextureNode('output');
+
+  // Peak-channel soft-knee excess extractor (port of SimRender/shaders/post.hlsl:205-208)
+  // Avoids Rec.709 luminance() attenuation that killed pure Red/Blue LED bloom, while keeping
+  // diffuse white paint (~1.02) and concrete decks (~0.55) strictly below knee start (1.3875).
+  const bloomThresholdUniform = uniform(options.bloomThreshold);
+  const peakBloomInput = Fn(() => {
+    const texel = scenePassColor;
+    const c = max(texel.rgb, vec3(0.0, 0.0, 0.0));
+    const peak = max(c.r, max(c.g, c.b));
+    const knee = max(float(0.001), bloomThresholdUniform.mul(0.25));
+    const soft = clamp(peak.sub(bloomThresholdUniform).add(knee), float(0.0), knee.mul(2.0));
+    const energy = max(soft.mul(soft).div(knee.mul(4.0)), peak.sub(bloomThresholdUniform));
+    const scale = min(energy, float(16.0)).div(max(float(0.001), peak));
+    return vec4(c.mul(scale), texel.a);
+  })();
+
+  // Passing threshold=-1.0 bypasses BloomNode's internal Rec.709 luminance gate so peakBloomInput flows cleanly
   const bloomNode = bloomMod.bloom(
-    scenePassColor,
+    peakBloomInput,
     options.bloomStrength,
     options.bloomRadius,
-    options.bloomThreshold,
+    -1.0,
   );
   const hdrCombined = scenePassColor.add(bloomNode);
   const ldrOutput = renderOutput(hdrCombined);
@@ -319,11 +337,11 @@ export async function createWebGpuPostSharpPipeline(
     const peak = max(lin.r, max(lin.g, lin.b));
     const chroma = lin.div(max(peak, float(0.0001)));
     const purity = float(1.0).sub(min(chroma.r, min(chroma.g, chroma.b)));
-    const emitter = smoothstep(float(1.0), float(3.6), peak).mul(
-      smoothstep(float(0.62), float(0.94), purity),
+    const emitter = smoothstep(float(1.1), float(4.2), peak).mul(
+      smoothstep(float(0.58), float(0.94), purity),
     );
     const chromaSrgb = pow(clamp(chroma, float(0.0), float(1.0)), vec3(1.0 / 2.2));
-    let col = mix(ldrOutput.rgb, chromaSrgb, emitter.mul(0.80));
+    let col = mix(ldrOutput.rgb, chromaSrgb, emitter.mul(0.78));
 
     // GPU-native gamma, saturation & contrast (avoids slow Chrome CSS filter compositor copy!)
     const safeGamma = max(gammaUniform, float(0.5));
@@ -476,7 +494,7 @@ export async function createWebGpuPostSharpPipeline(
       postProcessing.dispose?.();
     },
     bloomStrengthUniform: bloomNode.strength as unknown as { value: number },
-    bloomThresholdUniform: bloomNode.threshold as unknown as { value: number },
+    bloomThresholdUniform: bloomThresholdUniform as unknown as { value: number },
     bloomRadiusUniform: bloomNode.radius as unknown as { value: number },
     contrastUniform: contrastUniform as unknown as { value: number },
     saturationUniform: saturationUniform as unknown as { value: number },

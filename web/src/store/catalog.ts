@@ -141,6 +141,8 @@ export const DEFAULT_SENSORS_STATUS: SensorsBridgeStatus = {
   lastError: null,
 };
 
+export const DEFAULT_FPS_CAP = 60;
+
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   enabled: true,
   bgmVolume: 0.35,

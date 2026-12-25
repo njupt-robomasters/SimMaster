@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import { IDENTITY_CODE_PREFIX, type PlayerIdentityRecord } from '@/contracts';
 import {
   exportIdentityPem,
@@ -62,6 +63,7 @@ export interface IdentityModalProps {
   onClose?: () => void;
   defaultTab?: IdentityTab;
   identityOverride?: PlayerIdentityRecord | null;
+  onIdentityReady?: (identity: PlayerIdentityRecord) => void | Promise<void>;
 }
 
 /**
@@ -73,6 +75,7 @@ export function IdentityModal({
   onClose: controlledClose,
   defaultTab,
   identityOverride,
+  onIdentityReady,
 }: IdentityModalProps) {
   const { t } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.identityModal);
@@ -80,17 +83,30 @@ export function IdentityModal({
   const storeIdentity = useAppStore((s) => s.identity);
   const identity = identityOverride !== undefined ? identityOverride : storeIdentity;
   const pendingMultiplayerEntry = useAppStore((s) => s.pendingMultiplayerEntry);
+  const pendingIdentityAction = useAppStore((s) => s.pendingIdentityAction);
+  const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
+  const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
   const setIdentity = useAppStore((s) => s.setIdentity);
+  const consumePendingIdentityAction = useAppStore((s) => s.consumePendingIdentityAction);
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
   const pushToast = useAppStore((s) => s.pushToast);
   const commands = useAppStore((s) => s.commands);
+
+  const platformSystemUsername = getPlatformSystemUsername(
+    localEngineConnected ? desktopSystemUsername : null,
+  );
+  const hasContinuationAction = Boolean(onIdentityReady || pendingIdentityAction);
 
   const closeOverlay = (id: 'identityModal') =>
     controlledClose ? controlledClose() : closeOverlayStore(id);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hasUserEditedNameRef = useRef(false);
+  const prevOpenRef = useRef(isOpen);
   const [tab, setTab] = useState<IdentityTab>(() => defaultTab ?? (identity ? 'profile' : 'create'));
-  const [displayName, setDisplayName] = useState(() => identity?.displayName ?? '');
+  const [displayName, setDisplayName] = useState(
+    () => identity?.displayName ?? platformSystemUsername ?? '',
+  );
   const [importText, setImportText] = useState('');
   const [importName, setImportName] = useState('');
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
@@ -101,9 +117,61 @@ export function IdentityModal({
   const [error, setError] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<'id' | 'pem' | null>(null);
 
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+
+    if (!isOpen) {
+      hasUserEditedNameRef.current = false;
+      return;
+    }
+
+    if (!wasOpen) {
+      hasUserEditedNameRef.current = false;
+      setDisplayName(identity?.displayName ?? platformSystemUsername ?? '');
+      setTab(defaultTab ?? (identity ? 'profile' : 'create'));
+      setError(null);
+      setConfirmDelete(false);
+      return;
+    }
+
+    if (!identity && !hasUserEditedNameRef.current && platformSystemUsername && !displayName) {
+      setDisplayName(platformSystemUsername);
+    }
+  }, [isOpen, identity, platformSystemUsername, displayName, defaultTab]);
+
   if (!isOpen) return null;
 
   const currentPem = identity ? (exportIdentityPem(identity) ?? identity.identityCode) : '';
+
+  const completeIdentityReady = async (
+    record: PlayerIdentityRecord,
+    toastMessage: string,
+  ): Promise<boolean> => {
+    setIdentity(record);
+    pushToast('success', toastMessage);
+
+    const pendingAction = consumePendingIdentityAction();
+    if (!onIdentityReady && !pendingAction) {
+      return false;
+    }
+
+    if (!pendingAction) {
+      closeOverlay('identityModal');
+    }
+
+    try {
+      if (onIdentityReady) {
+        await onIdentityReady(record);
+      }
+      if (pendingAction) {
+        await pendingAction(record);
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    }
+    return true;
+  };
 
   const copyText = async (text: string, field: 'id' | 'pem') => {
     try {
@@ -135,10 +203,14 @@ export function IdentityModal({
       const record = commands.createIdentity
         ? await commands.createIdentity(cleanName)
         : await identityService.createIdentity(cleanName);
-      setIdentity(record);
-      setRevealPem(true);
-      setTab('profile');
-      pushToast('success', t('web.identity.createdToast', record.displayName));
+      const resumed = await completeIdentityReady(
+        record,
+        t('web.identity.createdToast', record.displayName),
+      );
+      if (!resumed) {
+        setRevealPem(true);
+        setTab('profile');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -175,11 +247,15 @@ export function IdentityModal({
       const record = commands.importIdentity
         ? await commands.importIdentity(clean, importName.trim() || undefined)
         : await identityService.importIdentityPem(clean, importName.trim() || undefined);
-      setIdentity(record);
       setImportText('');
       setLoadedFileName(null);
-      setTab('profile');
-      pushToast('success', t('web.identity.importedToast', record.displayName));
+      const resumed = await completeIdentityReady(
+        record,
+        t('web.identity.importedToast', record.displayName),
+      );
+      if (!resumed) {
+        setTab('profile');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -195,6 +271,8 @@ export function IdentityModal({
       setIdentity(null);
       setConfirmDelete(false);
       setRevealPem(false);
+      hasUserEditedNameRef.current = false;
+      setDisplayName(platformSystemUsername ?? '');
       setTab('create');
       pushToast('info', '已从本机删除身份私钥');
     } catch (err) {
@@ -207,7 +285,7 @@ export function IdentityModal({
   const activeTab: IdentityTab = tab === 'profile' && !identity ? 'create' : tab;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm" role="dialog" aria-modal="true" data-identity-modal>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm" role="dialog" aria-modal="true" data-identity-modal>
       <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#253852] bg-[#0B121F]/90">
           <div className="flex items-center gap-2 font-bold text-[13.5px] text-[#F1F6FC]">
@@ -247,17 +325,27 @@ export function IdentityModal({
                 <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}</label>
                 <input
                   type="text"
+                  data-identity-display-name-input
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    hasUserEditedNameRef.current = true;
+                    setDisplayName(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !busy) {
+                      e.preventDefault();
+                      void handleCreate();
+                    }
+                  }}
                   placeholder={t('web.identity.displayNamePlaceholder')}
                   className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-sm text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
-                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()}>
+                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()} data-identity-create-btn>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{busy ? '生成中…' : '生成身份密钥 (.pem)'}</span>
+                  <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成身份密钥 (.pem)'}</span>
                 </TacticalActionBtn>
               </div>
             </div>
@@ -295,6 +383,7 @@ export function IdentityModal({
                 <label className="text-xs font-semibold text-[#C2D4E8]">私钥文本</label>
                 <textarea
                   rows={4}
+                  data-identity-import-text
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                   placeholder={`${PEM_PRIVATE_KEY_HEADER}\n...\n${PEM_PRIVATE_KEY_FOOTER}\n支持 .pem 密钥文件或身份码导入`}
@@ -306,6 +395,7 @@ export function IdentityModal({
                 <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}（可选）</label>
                 <input
                   type="text"
+                  data-identity-import-name-input
                   value={importName}
                   onChange={(e) => setImportName(e.target.value)}
                   placeholder={t('web.identity.displayNamePlaceholder')}
@@ -315,7 +405,7 @@ export function IdentityModal({
 
               <div className="flex justify-end gap-2">
                 <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
-                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleImport()}>
+                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleImport()} data-identity-import-btn>
                   {busy ? '导入中…' : t('web.identity.importBtn')}
                 </TacticalActionBtn>
               </div>

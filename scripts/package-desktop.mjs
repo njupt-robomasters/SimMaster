@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
  * Release packager for SimMaster (web static bundle + cross-platform Electron desktop).
- * Outputs GitHub Releases compatible artifacts into `release/`:
- *   - `release/SimMaster-<ver>-web.zip`          (static web app + shared `assets/`)
- *   - `release/<rid>/`                           (unpacked runnable desktop app, e.g. `release/win-x64/SimMaster.exe`)
- *   - `release/SimMaster-<ver>-<rid>.zip|.tar.gz`(distributable offline desktop archive)
- *   - `release/SHA256SUMS.txt`                   (SHA-256 checksums for every archive in `release/`)
+ * Outputs a clean release layout into `release/`:
+ *   - `release/web/`                              (single latest static web app + shared `assets/`)
+ *   - `release/<rid>/`                            (single latest unpacked desktop app)
+ *   - `release/dist/<rid>/`                       (isolated unpacked desktop copy)
+ *   - `release/dist/SimMaster-<ver>-web.zip`      (true DEFLATE ZIP static web bundle)
+ *   - `release/dist/SimMaster-<ver>-<rid>.zip`    (true DEFLATE ZIP offline desktop archive for all platforms)
+ *   - `release/dist/SHA256SUMS.txt`               (SHA-256 checksums for current `.zip` files in `release/dist/`)
  *
  * Uses `electron-builder` when installed locally, and falls back to the deterministic
  * cross-platform staging assembler otherwise.
@@ -28,6 +30,10 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
 
+const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
+const ZIP_LOCAL_FILE_HEADER_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
+const LOCK_ERROR_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
+
 const RID_SPECS = {
   'win-x64': {
     platformDir: 'windows',
@@ -36,6 +42,7 @@ const RID_SPECS = {
     electronBin: 'electron.exe',
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
+    isPosixTarget: false,
     ebPlatformFlag: '--win',
     ebArchFlag: '--x64',
     ebUnpackedDir: 'win-unpacked',
@@ -47,6 +54,7 @@ const RID_SPECS = {
     electronBin: 'electron.exe',
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
+    isPosixTarget: false,
     ebPlatformFlag: '--win',
     ebArchFlag: '--arm64',
     ebUnpackedDir: 'win-arm64-unpacked',
@@ -57,7 +65,8 @@ const RID_SPECS = {
     exeName: 'SimMaster',
     electronBin: 'electron',
     mujocoLib: 'libmujoco.so',
-    archiveExt: 'tar.gz',
+    archiveExt: 'zip',
+    isPosixTarget: true,
     ebPlatformFlag: '--linux',
     ebArchFlag: '--x64',
     ebUnpackedDir: 'linux-unpacked',
@@ -68,7 +77,8 @@ const RID_SPECS = {
     exeName: 'SimMaster',
     electronBin: 'electron',
     mujocoLib: 'libmujoco.so',
-    archiveExt: 'tar.gz',
+    archiveExt: 'zip',
+    isPosixTarget: true,
     ebPlatformFlag: '--linux',
     ebArchFlag: '--arm64',
     ebUnpackedDir: 'linux-arm64-unpacked',
@@ -79,7 +89,8 @@ const RID_SPECS = {
     exeName: 'SimMaster',
     electronBin: 'Electron.app',
     mujocoLib: 'libmujoco.dylib',
-    archiveExt: 'dmg',
+    archiveExt: 'zip',
+    isPosixTarget: true,
     ebPlatformFlag: '--mac',
     ebArchFlag: '--arm64',
     ebUnpackedDir: 'mac-arm64',
@@ -90,12 +101,27 @@ const RID_SPECS = {
     exeName: 'SimMaster',
     electronBin: 'Electron.app',
     mujocoLib: 'libmujoco.dylib',
-    archiveExt: 'dmg',
+    archiveExt: 'zip',
+    isPosixTarget: true,
     ebPlatformFlag: '--mac',
     ebArchFlag: '--x64',
     ebUnpackedDir: 'mac',
   },
 };
+
+let cachedPythonCmd = null;
+
+function warnYellow(message) {
+  console.warn(`\x1b[33m${message}\x1b[0m`);
+}
+
+function isLockError(err) {
+  return Boolean(err && typeof err === 'object' && LOCK_ERROR_CODES.has(err.code));
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function detectHostRid() {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -178,6 +204,47 @@ function firstExistingFile(candidates) {
   return null;
 }
 
+function resolvePythonCommand() {
+  if (cachedPythonCmd) return cachedPythonCmd;
+  const candidates = process.platform === 'win32'
+    ? [
+        { bin: 'python', prefixArgs: [] },
+        { bin: 'py', prefixArgs: ['-3'] },
+        { bin: 'python3', prefixArgs: [] },
+      ]
+    : [
+        { bin: 'python3', prefixArgs: [] },
+        { bin: 'python', prefixArgs: [] },
+      ];
+
+  for (const cand of candidates) {
+    const res = spawnSync(cand.bin, [...cand.prefixArgs, '-c', 'import sys, zipfile; assert sys.version_info >= (3, 7)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (res.status === 0) {
+      cachedPythonCmd = cand;
+      return cand;
+    }
+  }
+  throw new Error('Python 3.7+ with zipfile is required to package archives, but no working python/python3 binary was found on PATH.');
+}
+
+function resolveRceditBin() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(DESKTOP_ROOT, 'node_modules', '.bin', 'rcedit.cmd'),
+        path.join(DESKTOP_ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe'),
+        path.join(REPO_ROOT, 'node_modules', '.bin', 'rcedit.cmd'),
+        path.join(REPO_ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe'),
+      ]
+    : [
+        path.join(DESKTOP_ROOT, 'node_modules', '.bin', 'rcedit'),
+        path.join(REPO_ROOT, 'node_modules', '.bin', 'rcedit'),
+      ];
+  return firstExistingFile(candidates);
+}
+
 function resolveReleaseVersion(appVersion) {
   const statusRes = spawnSync('git', ['status', '--porcelain'], {
     cwd: REPO_ROOT,
@@ -223,6 +290,14 @@ function resolveSources(rid, spec) {
   return {
     electronDist: path.join(DESKTOP_ROOT, 'node_modules', 'electron', 'dist'),
     desktopSrc: path.join(DESKTOP_ROOT, 'src'),
+    desktopBuildDir: firstExistingDir([path.join(DESKTOP_ROOT, 'build')]),
+    iconIco: firstExistingFile([
+      path.join(DESKTOP_ROOT, 'build', 'icon.ico'),
+      path.join(REF_SIMMASTER_ROOT, 'src', 'SimMaster.Shell', 'Assets', 'SimMaster.ico'),
+    ]),
+    iconPng: firstExistingFile([
+      path.join(DESKTOP_ROOT, 'build', 'icon.png'),
+    ]),
     koffiDir: path.join(DESKTOP_ROOT, 'node_modules', 'koffi'),
     webSource: firstExistingDir([
       path.join(REPO_ROOT, 'web', 'dist'),
@@ -278,7 +353,7 @@ async function copyDir(src, dst, filterFn = null) {
   }
 }
 
-async function measureDir(dirPath) {
+async function measureDir(dirPath, filterFn = null) {
   let bytes = 0;
   let files = 0;
   if (!exists(dirPath)) return { bytes: 0, files: 0 };
@@ -286,6 +361,7 @@ async function measureDir(dirPath) {
     const entries = await fs.readdir(cur, { withFileTypes: true });
     for (const entry of entries) {
       const full = path.join(cur, entry.name);
+      if (filterFn && !filterFn(full, entry)) continue;
       if (entry.isDirectory()) {
         await walk(full);
       } else if (entry.isFile()) {
@@ -301,6 +377,240 @@ async function measureDir(dirPath) {
 
 function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+async function trimElectronLocales(stageDir) {
+  const localesDir = path.join(stageDir, 'locales');
+  if (!exists(localesDir)) {
+    return { removedFiles: 0, removedBytes: 0, keptFiles: [] };
+  }
+  const entries = await fs.readdir(localesDir, { withFileTypes: true });
+  let removedFiles = 0;
+  let removedBytes = 0;
+  const keptFiles = [];
+
+  for (const entry of entries) {
+    const full = path.join(localesDir, entry.name);
+    if (entry.isFile() && ALLOWED_ELECTRON_LOCALES.has(entry.name)) {
+      keptFiles.push(entry.name);
+      continue;
+    }
+    if (entry.isFile()) {
+      const st = await fs.stat(full);
+      removedBytes += st.size;
+      removedFiles += 1;
+      await fs.rm(full, { force: true });
+    } else if (entry.isDirectory()) {
+      const dirStats = await measureDir(full);
+      removedBytes += dirStats.bytes;
+      removedFiles += dirStats.files;
+      await fs.rm(full, { recursive: true, force: true });
+    }
+  }
+
+  keptFiles.sort((a, b) => a.localeCompare(b));
+  return { removedFiles, removedBytes, keptFiles };
+}
+
+function stampWindowsPeResources(exePath, iconIcoPath, appVersion) {
+  if (!exists(exePath)) {
+    throw new Error(`Cannot stamp PE resources: executable not found at ${exePath}`);
+  }
+  if (!iconIcoPath || !exists(iconIcoPath)) {
+    throw new Error(`Cannot stamp PE resources: icon.ico not found at ${iconIcoPath}`);
+  }
+
+  if (process.platform === 'win32') {
+    const py = resolvePythonCommand();
+    const pyCode = [
+      'import ctypes, hashlib, re, struct, sys',
+      'from ctypes import wintypes',
+      'exe_path, ico_path, app_ver = sys.argv[1], sys.argv[2], sys.argv[3]',
+      'kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)',
+      'kernel32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]',
+      'kernel32.LoadLibraryExW.restype = wintypes.HMODULE',
+      'kernel32.FreeLibrary.argtypes = [wintypes.HMODULE]',
+      'kernel32.FreeLibrary.restype = wintypes.BOOL',
+      'kernel32.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]',
+      'kernel32.FindResourceW.restype = wintypes.HRSRC',
+      'kernel32.SizeofResource.argtypes = [wintypes.HMODULE, wintypes.HRSRC]',
+      'kernel32.SizeofResource.restype = wintypes.DWORD',
+      'kernel32.LoadResource.argtypes = [wintypes.HMODULE, wintypes.HRSRC]',
+      'kernel32.LoadResource.restype = wintypes.HGLOBAL',
+      'kernel32.LockResource.argtypes = [wintypes.HGLOBAL]',
+      'kernel32.LockResource.restype = ctypes.c_void_p',
+      'ENUMRESNAMEPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM)',
+      'ENUMRESLANGPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, wintypes.LPARAM)',
+      'kernel32.EnumResourceNamesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ENUMRESNAMEPROC, wintypes.LPARAM]',
+      'kernel32.EnumResourceNamesW.restype = wintypes.BOOL',
+      'kernel32.EnumResourceLanguagesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, ENUMRESLANGPROC, wintypes.LPARAM]',
+      'kernel32.EnumResourceLanguagesW.restype = wintypes.BOOL',
+      'kernel32.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]',
+      'kernel32.BeginUpdateResourceW.restype = wintypes.HANDLE',
+      'kernel32.UpdateResourceW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, ctypes.c_void_p, wintypes.DWORD]',
+      'kernel32.UpdateResourceW.restype = wintypes.BOOL',
+      'kernel32.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]',
+      'kernel32.EndUpdateResourceW.restype = wintypes.BOOL',
+      '',
+      'to_delete = []',
+      'hmod = kernel32.LoadLibraryExW(exe_path, None, 0x00000002)',
+      'if not hmod:',
+      '    raise OSError(f"LoadLibraryExW failed: {ctypes.get_last_error()}")',
+      'try:',
+      '    for rtype in (3, 14, 16):',
+      '        def cb_name(hm, rt, rn, lp, _rtype=rtype):',
+      '            name_val = rn if (rn and rn < 0x10000) else ctypes.wstring_at(rn)',
+      '            def cb_lang(hm2, rt2, rn2, lang, lp2):',
+      '                to_delete.append((_rtype, name_val, lang))',
+      '                return True',
+      '            kernel32.EnumResourceLanguagesW(hm, rt, rn, ENUMRESLANGPROC(cb_lang), 0)',
+      '            return True',
+      '        kernel32.EnumResourceNamesW(hmod, ctypes.c_void_p(rtype), ENUMRESNAMEPROC(cb_name), 0)',
+      'finally:',
+      '    kernel32.FreeLibrary(hmod)',
+      '',
+      'with open(ico_path, "rb") as f:',
+      '    ico_data = f.read()',
+      'reserved, ico_type, count = struct.unpack_from("<HHH", ico_data, 0)',
+      'if reserved != 0 or ico_type != 1 or count == 0:',
+      '    raise ValueError(f"Invalid ICO file: {ico_path}")',
+      'grp_entries = []',
+      'icon_blobs = []',
+      'for i in range(count):',
+      '    w, h, cols, res, planes, bpp, size, off = struct.unpack_from("<BBBBHHII", ico_data, 6 + i * 16)',
+      '    planes = planes or 1',
+      '    bpp = bpp or 32',
+      '    blob = ico_data[off : off + size]',
+      '    icon_id = i + 1',
+      '    icon_blobs.append((icon_id, blob))',
+      '    grp_entries.append(struct.pack("<BBBBHHIH", w, h, cols, 0, planes, bpp, len(blob), icon_id))',
+      'grp_blob = struct.pack("<HHH", 0, 1, count) + b"".join(grp_entries)',
+      '',
+      'def pad4(b):',
+      '    rem = len(b) % 4',
+      '    return b if rem == 0 else b + b"\\x00" * (4 - rem)',
+      '',
+      'def make_node(key, value, is_text, children):',
+      '    w_type = 1 if is_text else 0',
+      '    w_val_len = (len(value) // 2) if is_text else len(value)',
+      '    key_bytes = (key + "\\0").encode("utf-16-le")',
+      '    body = struct.pack("<HHH", 0, w_val_len, w_type) + key_bytes',
+      '    if value:',
+      '        body = pad4(body) + value',
+      '    for ch in children:',
+      '        body = pad4(body) + ch',
+      '    return struct.pack("<H", len(body)) + body[2:]',
+      '',
+      'parts = [int(x) for x in re.findall(r"\\d+", app_ver)[:4]]',
+      'while len(parts) < 4:',
+      '    parts.append(0)',
+      'v_ms = ((parts[0] & 0xFFFF) << 16) | (parts[1] & 0xFFFF)',
+      'v_ls = ((parts[2] & 0xFFFF) << 16) | (parts[3] & 0xFFFF)',
+      'ver_str = ".".join(str(x) for x in parts)',
+      'fixed_info = struct.pack("<13I", 0xFEEF04BD, 0x00010000, v_ms, v_ls, v_ms, v_ls, 0x3F, 0, 0x00040004, 0x00000001, 0, 0, 0)',
+      'strings = [',
+      '    ("CompanyName", "SimMaster Contributors"),',
+      '    ("FileDescription", "RoboMaster SimMaster"),',
+      '    ("FileVersion", ver_str),',
+      '    ("InternalName", "SimMaster"),',
+      '    ("LegalCopyright", "Copyright (c) SimMaster Contributors"),',
+      '    ("OriginalFilename", "SimMaster.exe"),',
+      '    ("ProductName", "SimMaster"),',
+      '    ("ProductVersion", app_ver),',
+      ']',
+      'str_nodes = [make_node(k, (v + "\\0").encode("utf-16-le"), True, []) for k, v in strings]',
+      'lang_table = make_node("040904B0", b"", True, str_nodes)',
+      'sfi = make_node("StringFileInfo", b"", True, [lang_table])',
+      'var_trans = make_node("Translation", struct.pack("<HH", 0x0409, 0x04B0), False, [])',
+      'vfi = make_node("VarFileInfo", b"", True, [var_trans])',
+      'version_blob = make_node("VS_VERSION_INFO", fixed_info, False, [sfi, vfi])',
+      '',
+      'LANG_EN_US = 0x0409',
+      'hupd = kernel32.BeginUpdateResourceW(exe_path, False)',
+      'if not hupd:',
+      '    raise OSError(f"BeginUpdateResourceW failed: {ctypes.get_last_error()}")',
+      'ok_all = False',
+      'try:',
+      '    for rtype, rname, lang in to_delete:',
+      '        name_arg = ctypes.c_void_p(rname) if isinstance(rname, int) else ctypes.c_wchar_p(rname)',
+      '        if not kernel32.UpdateResourceW(hupd, ctypes.c_void_p(rtype), name_arg, lang, None, 0):',
+      '            raise OSError(f"Failed deleting PE resource ({rtype}, {rname}, {lang}): {ctypes.get_last_error()}")',
+      '    for icon_id, blob in icon_blobs:',
+      '        buf = ctypes.create_string_buffer(blob, len(blob))',
+      '        if not kernel32.UpdateResourceW(hupd, ctypes.c_void_p(3), ctypes.c_void_p(icon_id), LANG_EN_US, buf, len(blob)):',
+      '            raise OSError(f"Failed writing RT_ICON #{icon_id}: {ctypes.get_last_error()}")',
+      '    grp_buf = ctypes.create_string_buffer(grp_blob, len(grp_blob))',
+      '    if not kernel32.UpdateResourceW(hupd, ctypes.c_void_p(14), ctypes.c_void_p(1), LANG_EN_US, grp_buf, len(grp_blob)):',
+      '        raise OSError(f"Failed writing RT_GROUP_ICON #1: {ctypes.get_last_error()}")',
+      '    ver_buf = ctypes.create_string_buffer(version_blob, len(version_blob))',
+      '    if not kernel32.UpdateResourceW(hupd, ctypes.c_void_p(16), ctypes.c_void_p(1), LANG_EN_US, ver_buf, len(version_blob)):',
+      '        raise OSError(f"Failed writing RT_VERSION #1: {ctypes.get_last_error()}")',
+      '    ok_all = True',
+      'finally:',
+      '    if not kernel32.EndUpdateResourceW(hupd, not ok_all):',
+      '        raise OSError(f"EndUpdateResourceW failed: {ctypes.get_last_error()}")',
+      '',
+      '# Post-verify every stamped RT_ICON frame matches desktop/build/icon.ico byte-for-byte',
+      'hver = kernel32.LoadLibraryExW(exe_path, None, 0x00000002)',
+      'if not hver:',
+      '    raise OSError(f"Verification LoadLibraryExW failed: {ctypes.get_last_error()}")',
+      'try:',
+      '    for icon_id, expected in icon_blobs:',
+      '        hr = kernel32.FindResourceW(hver, ctypes.c_void_p(icon_id), ctypes.c_void_p(3))',
+      '        if not hr:',
+      '            raise RuntimeError(f"Post-check missing RT_ICON #{icon_id}")',
+      '        rsize = kernel32.SizeofResource(hver, hr)',
+      '        hg = kernel32.LoadResource(hver, hr)',
+      '        ptr = kernel32.LockResource(hg)',
+      '        actual = ctypes.string_at(ptr, rsize)',
+      '        if actual != expected:',
+      '            raise RuntimeError(f"Post-check RT_ICON #{icon_id} byte mismatch")',
+      'finally:',
+      '    kernel32.FreeLibrary(hver)',
+      'print(f"win32-UpdateResourceW ({count} icon frames verified, sha256={hashlib.sha256(ico_data).hexdigest()[:12]})")',
+    ].join('\n');
+
+    const res = spawnSync(py.bin, [...py.prefixArgs, '-c', pyCode, exePath, iconIcoPath, appVersion], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    if (res.status !== 0) {
+      throw new Error(`Windows PE icon/version stamping failed: ${(res.stderr || res.stdout || '').trim()}`);
+    }
+    const detail = (res.stdout || '').trim();
+    console.log(`[package-desktop] Stamped PE icon & metadata into ${path.basename(exePath)} via ${detail}`);
+    return detail;
+  }
+
+  const rceditBin = resolveRceditBin();
+  if (rceditBin) {
+    const res = spawnSync(
+      rceditBin,
+      [
+        exePath,
+        '--set-icon', iconIcoPath,
+        '--set-version-string', 'ProductName', 'SimMaster',
+        '--set-version-string', 'FileDescription', 'RoboMaster SimMaster',
+        '--set-version-string', 'CompanyName', 'SimMaster Contributors',
+        '--set-version-string', 'OriginalFilename', 'SimMaster.exe',
+        '--set-version-string', 'InternalName', 'SimMaster',
+        '--set-file-version', appVersion,
+        '--set-product-version', appVersion,
+      ],
+      { stdio: 'inherit', windowsHide: true },
+    );
+    if (res.status !== 0) {
+      throw new Error(`rcedit failed with exit code ${res.status}`);
+    }
+    console.log(`[package-desktop] Stamped PE icon & metadata into ${path.basename(exePath)} via rcedit (${rceditBin})`);
+    return 'rcedit';
+  }
+
+  warnYellow(
+    `[package-desktop] WARNING: Cross-host PE stamping skipped on ${process.platform} (install rcedit or package Windows on a Windows host to stamp SimMaster.exe icon).`,
+  );
+  return 'skipped';
 }
 
 async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true } = {}) {
@@ -353,100 +663,257 @@ async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true } 
   }
 }
 
-async function atomicSwapDir(stageDir, targetDir) {
-  const parent = path.dirname(targetDir);
-  await fs.mkdir(parent, { recursive: true });
-  const backupDir = path.join(parent, `.${path.basename(targetDir)}-old-${Date.now()}`);
-  let movedOld = false;
+async function assertTrueZipMagic(zipPath) {
+  const fh = await fs.open(zipPath, 'r');
   try {
-    if (exists(targetDir)) {
-      try {
-        await fs.rename(targetDir, backupDir);
-        movedOld = true;
-      } catch {
-        await fs.rm(targetDir, { recursive: true, force: true });
-      }
+    const header = Buffer.alloc(4);
+    const { bytesRead } = await fh.read(header, 0, 4, 0);
+    const matches =
+      bytesRead === 4 &&
+      header[0] === ZIP_LOCAL_FILE_HEADER_MAGIC[0] &&
+      header[1] === ZIP_LOCAL_FILE_HEADER_MAGIC[1] &&
+      header[2] === ZIP_LOCAL_FILE_HEADER_MAGIC[2] &&
+      header[3] === ZIP_LOCAL_FILE_HEADER_MAGIC[3];
+    if (!matches) {
+      const gotHex = Array.from(header.subarray(0, bytesRead))
+        .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+        .join(' ');
+      throw new Error(
+        `ZIP magic check failed for ${zipPath}: expected PK\\x03\\x04 (50 4B 03 04), got [${gotHex || 'empty'}]`,
+      );
     }
-    await fs.rename(stageDir, targetDir);
-  } catch (err) {
-    if (movedOld && !exists(targetDir) && exists(backupDir)) {
-      await fs.rename(backupDir, targetDir);
-    }
-    throw err;
-  }
-  if (movedOld && exists(backupDir)) {
-    await fs.rm(backupDir, { recursive: true, force: true });
+  } finally {
+    await fh.close();
   }
 }
 
-async function createZipArchive(srcDir, destZip) {
+async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   await fs.mkdir(path.dirname(destZip), { recursive: true });
   const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${Date.now()}`);
   await fs.rm(tmpZip, { force: true });
 
+  const py = resolvePythonCommand();
+  const pyCode = [
+    'import os, shutil, stat, sys, zipfile',
+    'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
+    'EXACT_EXEC_NAMES = {',
+    '    "SimMaster", "SimMaster.Engine", "SimRender",',
+    '    "chrome_crashpad_handler", "chrome-sandbox",',
+    '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
+    '}',
+    'BIN_MAGICS = (b"\\x7fELF", b"\\xfe\\xed\\xfa\\xce", b"\\xfe\\xed\\xfa\\xcf", b"\\xce\\xfa\\xed\\xfe", b"\\xcf\\xfa\\xed\\xfe", b"\\xca\\xfe\\xba\\xbe")',
+    'def is_exec_entry(full_path, rel_posix, st):',
+    '    name = os.path.basename(rel_posix)',
+    '    if name in EXACT_EXEC_NAMES or name.endswith(".sh"):',
+    '        return True',
+    '    if "/Contents/MacOS/" in ("/" + rel_posix):',
+    '        return True',
+    '    in_renode = rel_posix.startswith("resources/runtime/renode/") or "/renode/" in ("/" + rel_posix)',
+    '    if in_renode and (name.lower().startswith("renode") or "." not in name):',
+    '        return True',
+    '    if os.name != "nt" and (st.st_mode & 0o111) != 0:',
+    '        return True',
+    '    if "." not in name or in_renode or rel_posix.startswith("resources/runtime/engine/") or rel_posix.startswith("resources/runtime/render/"):',
+    '        try:',
+    '            with open(full_path, "rb") as probe:',
+    '                head = probe.read(4)',
+    '            if head[:2] == b"#!" or head in BIN_MAGICS:',
+    '                return True',
+    '        except OSError:',
+    '            pass',
+    '    return False',
+    '',
+    'with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:',
+    '    for root, dirs, files in os.walk(src):',
+    '        dirs.sort()',
+    '        files.sort()',
+    '        for name in files:',
+    '            full = os.path.join(root, name)',
+    '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
+    '            if os.path.islink(full) and posix_flag:',
+    '                target = os.readlink(full)',
+    '                zi = zipfile.ZipInfo(rel)',
+    '                zi.create_system = 3',
+    '                zi.compress_type = zipfile.ZIP_DEFLATED',
+    '                zi.external_attr = (0o120777 << 16)',
+    '                zf.writestr(zi, target.encode("utf-8"))',
+    '                continue',
+    '            if posix_flag:',
+    '                st = os.stat(full)',
+    '                zi = zipfile.ZipInfo.from_file(full, rel)',
+    '                zi.compress_type = zipfile.ZIP_DEFLATED',
+    '                zi.create_system = 3',
+    '                mode = 0o100755 if is_exec_entry(full, rel, st) else 0o100644',
+    '                zi.external_attr = (mode << 16)',
+    '                with open(full, "rb") as src_f, zf.open(zi, "w") as dst_f:',
+    '                    shutil.copyfileobj(src_f, dst_f, 1024 * 1024)',
+    '            else:',
+    '                zf.write(full, rel, compress_type=zipfile.ZIP_DEFLATED)',
+  ].join('\n');
+
   try {
-    let ok = false;
-
-    if (process.platform === 'win32') {
-      const tarRes = spawnSync('tar', ['-a', '-c', '-f', tmpZip, '-C', srcDir, '.'], {
-        stdio: 'pipe',
-        windowsHide: true,
-      });
-      if (tarRes.status === 0 && exists(tmpZip)) ok = true;
-    } else {
-      const zipRes = spawnSync('zip', ['-rq', tmpZip, '.'], {
-        cwd: srcDir,
-        stdio: 'pipe',
-      });
-      if (zipRes.status === 0 && exists(tmpZip)) ok = true;
+    const pyRes = spawnSync(py.bin, [...py.prefixArgs, '-c', pyCode, srcDir, tmpZip, posixExec ? '1' : '0'], {
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    if (pyRes.status !== 0 || !exists(tmpZip)) {
+      throw new Error(`Python zipfile failed while creating ${destZip} (exit=${pyRes.status}).`);
     }
 
-    if (!ok) {
-      const pyBin = process.platform === 'win32' ? 'python' : 'python3';
-      const pyCode = [
-        'import os, sys, zipfile',
-        'src, out = sys.argv[1], sys.argv[2]',
-        'with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:',
-        '    for root, _, files in os.walk(src):',
-        '        for name in sorted(files):',
-        '            full = os.path.join(root, name)',
-        '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
-        '            zf.write(full, rel)',
-      ].join('\n');
-      const pyRes = spawnSync(pyBin, ['-c', pyCode, srcDir, tmpZip], {
-        stdio: 'inherit',
-        windowsHide: true,
-      });
-      if (pyRes.status === 0 && exists(tmpZip)) ok = true;
-    }
-
-    if (!ok) {
-      throw new Error(`Failed to create ZIP archive ${destZip} (neither tar/zip nor python zipfile succeeded).`);
-    }
+    // Hard post-check gate: verify PK\x03\x04 local file header before publishing
+    await assertTrueZipMagic(tmpZip);
 
     await fs.rm(destZip, { force: true });
     await fs.rename(tmpZip, destZip);
+
+    // Re-verify published destination archive magic header
+    await assertTrueZipMagic(destZip);
   } finally {
     await fs.rm(tmpZip, { force: true }).catch(() => {});
   }
 }
 
-async function createTarGzArchive(srcDir, destTarGz) {
-  await fs.mkdir(path.dirname(destTarGz), { recursive: true });
-  const tmpTar = path.join(path.dirname(destTarGz), `.${path.basename(destTarGz)}.tmp-${Date.now()}`);
-  await fs.rm(tmpTar, { force: true });
-  try {
-    const res = spawnSync('tar', ['-czf', tmpTar, '-C', srcDir, '.'], {
-      stdio: 'inherit',
-      windowsHide: true,
-    });
-    if (res.status !== 0 || !exists(tmpTar)) {
-      throw new Error(`Failed to create tar.gz archive ${destTarGz}.`);
+async function syncDirLockSafe(stageDir, targetDir, { label, moveStage = false } = {}) {
+  const parent = path.dirname(targetDir);
+  await fs.mkdir(parent, { recursive: true });
+  const backupDir = path.join(parent, `.${path.basename(targetDir)}-old-${Date.now()}`);
+  let movedOld = false;
+
+  if (exists(targetDir)) {
+    try {
+      await fs.rename(targetDir, backupDir);
+      movedOld = true;
+    } catch (err) {
+      if (isLockError(err)) {
+        warnYellow(
+          `[package-desktop] WARNING: ${targetDir} is currently locked by a running process (${err.code}); skipped updating ${label}.`,
+        );
+        return { updated: false, skippedLocked: true };
+      }
+      throw err;
     }
-    await fs.rm(destTarGz, { force: true });
-    await fs.rename(tmpTar, destTarGz);
-  } finally {
-    await fs.rm(tmpTar, { force: true }).catch(() => {});
+  }
+
+  const tmpSyncDir = path.join(parent, `.sync-tmp-${path.basename(targetDir)}-${Date.now()}`);
+  try {
+    if (moveStage) {
+      try {
+        await fs.rename(stageDir, targetDir);
+      } catch (err) {
+        if (err && err.code === 'EXDEV') {
+          await copyDir(stageDir, tmpSyncDir);
+          await fs.rename(tmpSyncDir, targetDir);
+          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      await copyDir(stageDir, tmpSyncDir);
+      await fs.rename(tmpSyncDir, targetDir);
+    }
+  } catch (err) {
+    await fs.rm(tmpSyncDir, { recursive: true, force: true }).catch(() => {});
+    if (movedOld && !exists(targetDir) && exists(backupDir)) {
+      await fs.rename(backupDir, targetDir).catch(() => {});
+    }
+    if (isLockError(err)) {
+      warnYellow(
+        `[package-desktop] WARNING: ${targetDir} is currently locked (${err.code}); skipped updating ${label}.`,
+      );
+      return { updated: false, skippedLocked: true };
+    }
+    throw err;
+  }
+
+  if (movedOld && exists(backupDir)) {
+    await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  console.log(`[package-desktop] Synced ${label} -> ${targetDir}`);
+  return { updated: true, skippedLocked: false };
+}
+
+async function cleanupObsoleteReleaseArtifacts(releaseDir) {
+  if (!exists(releaseDir)) return;
+
+  // Remove obsolete release/builds/ directory if unlocked
+  const obsoleteBuildsDir = path.join(releaseDir, 'builds');
+  if (exists(obsoleteBuildsDir)) {
+    try {
+      await fs.rm(obsoleteBuildsDir, { recursive: true, force: true });
+      console.log(`[package-desktop] Cleaned obsolete directory -> ${obsoleteBuildsDir}`);
+    } catch (err) {
+      if (isLockError(err)) {
+        warnYellow(
+          `[package-desktop] WARNING: Obsolete ${obsoleteBuildsDir} is locked (${err.code}); leaving running copy intact.`,
+        );
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const entries = await fs.readdir(releaseDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(releaseDir, entry.name);
+    const lower = entry.name.toLowerCase();
+    const isObsoleteRootFile =
+      entry.isFile() &&
+      (/^LATEST-.+\.txt$/i.test(entry.name) ||
+        lower === 'sha256sums.txt' ||
+        lower.endsWith('.zip') ||
+        lower.endsWith('.tar.gz') ||
+        lower.endsWith('.dmg') ||
+        lower.endsWith('.appimage'));
+    const isLeftoverHiddenTemp =
+      entry.isDirectory() &&
+      (entry.name.startsWith('.desktop-staging-') ||
+        entry.name.startsWith('.sync-tmp-') ||
+        /-old-\d+$/.test(entry.name));
+
+    if (isObsoleteRootFile || isLeftoverHiddenTemp) {
+      await fs.rm(full, { recursive: entry.isDirectory(), force: true }).catch((err) => {
+        if (isLockError(err)) {
+          warnYellow(`[package-desktop] WARNING: Could not remove obsolete ${full} (${err.code}); skipped.`);
+        }
+      });
+    }
+  }
+
+  const distDir = path.join(releaseDir, 'dist');
+  if (exists(distDir)) {
+    const distEntries = await fs.readdir(distDir, { withFileTypes: true });
+    for (const entry of distEntries) {
+      if (
+        entry.isDirectory() &&
+        (entry.name.startsWith('.sync-tmp-') || /-old-\d+$/.test(entry.name))
+      ) {
+        await fs.rm(path.join(distDir, entry.name), { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
+}
+
+async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
+  if (!exists(distDir)) return;
+  const entries = await fs.readdir(distDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (entry.name === keepFileName) continue;
+    if (matchRegex.test(entry.name)) {
+      const oldPath = path.join(distDir, entry.name);
+      try {
+        await fs.rm(oldPath, { force: true });
+        console.log(`[package-desktop] Removed older archive -> ${oldPath}`);
+      } catch (err) {
+        if (isLockError(err)) {
+          warnYellow(`[package-desktop] WARNING: Could not remove older archive ${oldPath} (${err.code}); skipped.`);
+        } else {
+          throw err;
+        }
+      }
+    }
   }
 }
 
@@ -460,32 +927,24 @@ async function sha256File(filePath) {
   });
 }
 
-function isReleaseArchive(name) {
-  const lower = name.toLowerCase();
-  return (
-    lower.endsWith('.zip') ||
-    lower.endsWith('.tar.gz') ||
-    lower.endsWith('.appimage') ||
-    lower.endsWith('.dmg')
-  );
-}
-
-async function writeSha256Sums(releaseDir) {
-  if (!exists(releaseDir)) return [];
-  const entries = await fs.readdir(releaseDir, { withFileTypes: true });
-  const archives = entries
-    .filter((e) => e.isFile() && isReleaseArchive(e.name))
+async function writeSha256Sums(distDir) {
+  await fs.mkdir(distDir, { recursive: true });
+  const entries = await fs.readdir(distDir, { withFileTypes: true });
+  const zipFiles = entries
+    .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.zip'))
     .map((e) => e.name)
     .sort((a, b) => a.localeCompare(b));
 
   const lines = [];
-  for (const name of archives) {
-    const digest = await sha256File(path.join(releaseDir, name));
+  for (const name of zipFiles) {
+    const full = path.join(distDir, name);
+    await assertTrueZipMagic(full);
+    const digest = await sha256File(full);
     lines.push(`${digest}  ${name}`);
   }
 
-  const outPath = path.join(releaseDir, 'SHA256SUMS.txt');
-  const tmpPath = path.join(releaseDir, `.SHA256SUMS.txt.tmp-${Date.now()}`);
+  const outPath = path.join(distDir, 'SHA256SUMS.txt');
+  const tmpPath = path.join(distDir, `.SHA256SUMS.txt.tmp-${Date.now()}`);
   await fs.writeFile(tmpPath, lines.length > 0 ? `${lines.join('\n')}\n` : '', 'utf8');
   await fs.rename(tmpPath, outPath);
   return lines;
@@ -554,6 +1013,17 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, engineDst, spec, engineBund
   }
 }
 
+async function copyDesktopIcons(sources, appDir) {
+  const buildDst = path.join(appDir, 'build');
+  await fs.mkdir(buildDst, { recursive: true });
+  if (sources.iconIco && exists(sources.iconIco)) {
+    await fs.copyFile(sources.iconIco, path.join(buildDst, 'icon.ico'));
+  }
+  if (sources.iconPng && exists(sources.iconPng)) {
+    await fs.copyFile(sources.iconPng, path.join(buildDst, 'icon.png'));
+  }
+}
+
 async function writeComplianceNotices(stageDir, sources, appVersion) {
   const licensesDst = path.join(stageDir, 'licenses');
   await fs.mkdir(licensesDst, { recursive: true });
@@ -581,13 +1051,16 @@ async function writeComplianceNotices(stageDir, sources, appVersion) {
   return licensesDst;
 }
 
-async function packageWebArchive(sources, releaseDir, releaseVer) {
+async function packageWebRelease(sources, opts, releaseVer) {
   if (!sources.webSource) {
     throw new Error('Web build not found (expected web/dist/ or tmp/preview/web/). Run web build first.');
   }
+  const distDir = path.join(opts.releaseDir, 'dist');
+  const webTargetDir = path.join(opts.releaseDir, 'web');
   const zipName = `SimMaster-${releaseVer}-web.zip`;
-  const destZip = path.join(releaseDir, zipName);
-  const stageDir = path.join(REPO_ROOT, 'tmp', `.web-release-staging-${Date.now()}`);
+  const destZip = path.join(distDir, zipName);
+  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-web-${Date.now()}`);
+
   try {
     await fs.mkdir(stageDir, { recursive: true });
     await copyDir(sources.webSource, stageDir);
@@ -595,19 +1068,76 @@ async function packageWebArchive(sources, releaseDir, releaseVer) {
       await copyDir(sources.sharedAssets, path.join(stageDir, 'assets'));
     }
     await verifyNoRepoScriptsBundled(stageDir, { checkResourcesApp: false });
-    await createZipArchive(stageDir, destZip);
-    const stat = await fs.stat(destZip);
-    console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)})`);
+
+    if (!opts.skipZip || opts.webOnly) {
+      await fs.mkdir(distDir, { recursive: true });
+      await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
+      await createZipArchive(stageDir, destZip, { posixExec: false });
+      const stat = await fs.stat(destZip);
+      console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04)`);
+    }
+
+    await syncDirLockSafe(stageDir, webTargetDir, { label: 'web static output', moveStage: true });
     return destZip;
   } finally {
-    await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    if (exists(stageDir)) {
+      await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
 
-async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer) {
+async function finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer) {
   const { rid, spec, releaseDir, skipZip } = opts;
+  const distDir = path.join(releaseDir, 'dist');
+  const primaryTargetDir = path.join(releaseDir, rid);
+  const isolatedTargetDir = path.join(distDir, rid);
+
+  // 1. Ensure official window icon assets are in resources/app/build/
+  const appDir = path.join(stageDir, 'resources', 'app');
+  await copyDesktopIcons(sources, appDir);
+
+  // 2. Trim unused Electron locales (keep ONLY zh-CN.pak, zh-TW.pak, en-US.pak)
+  const trimStats = await trimElectronLocales(stageDir);
+  if (trimStats.removedFiles > 0) {
+    console.log(
+      `[package-desktop] Trimmed ${trimStats.removedFiles} unused Electron locales (saved ${formatMB(trimStats.removedBytes)}; kept ${trimStats.keptFiles.join(', ')})`,
+    );
+  }
+
+  // 3. Stamp official PE icon & version metadata on Windows executable
+  if (spec.platformDir === 'windows') {
+    const exePath = path.join(stageDir, spec.exeName);
+    stampWindowsPeResources(exePath, sources.iconIco, appVersion);
+  }
+
+  // 4. Strict build-script exclusion check
+  await verifyNoRepoScriptsBundled(stageDir);
+  console.log('[package-desktop] Verified zero repo scripts bundled.');
+
+  // 5. Create true DEFLATE ZIP into release/dist/ before syncing unpacked folders
+  if (!skipZip) {
+    await fs.mkdir(distDir, { recursive: true });
+    const archiveName = `SimMaster-${releaseVer}-${rid}.zip`;
+    const archivePath = path.join(distDir, archiveName);
+    const oldRidPattern = new RegExp(`^SimMaster-.+-${escapeRegex(rid)}\\.(zip|tar\\.gz|dmg|AppImage)$`, 'i');
+    await pruneOldDistArchives(distDir, oldRidPattern, archiveName);
+    await createZipArchive(stageDir, archivePath, { posixExec: spec.isPosixTarget });
+    const st = await fs.stat(archivePath);
+    console.log(
+      `[package-desktop] Created desktop archive -> ${archivePath} (${formatMB(st.size)}, verified PK\\x03\\x04${spec.isPosixTarget ? ', POSIX 0755 exec bits' : ''})`,
+    );
+  }
+
+  // 6. Lock-safe best-effort dual sync to BOTH release/<rid>/ AND release/dist/<rid>/
+  await syncDirLockSafe(stageDir, primaryTargetDir, { label: `unpacked desktop (${rid})`, moveStage: false });
+  await syncDirLockSafe(stageDir, isolatedTargetDir, { label: `isolated desktop copy (dist/${rid})`, moveStage: true });
+}
+
+async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer) {
+  const { rid, spec } = opts;
   const ebWorkDir = path.join(REPO_ROOT, 'tmp', `electron-builder-${rid}-${Date.now()}`);
   const ebOutDir = path.join(ebWorkDir, 'out');
+  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-${rid}-${Date.now()}`);
   const resolvedConfigPath = path.join(ebWorkDir, 'electron-builder.resolved.json');
   await fs.mkdir(ebOutDir, { recursive: true });
 
@@ -636,31 +1166,32 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
 
   const resolvedConfig = {
     extends: path.join(DESKTOP_ROOT, 'electron-builder.yml'),
-    directories: { app: '.', output: ebOutDir },
+    directories: { app: '.', buildResources: 'build', output: ebOutDir },
+    electronLanguages: ['en-US', 'zh-CN', 'zh-TW'],
     extraResources,
     win: {
+      icon: 'build/icon.ico',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: skipZip ? [{ target: 'dir', arch: ['x64'] }] : [{ target: 'dir', arch: ['x64'] }, { target: 'zip', arch: ['x64'] }],
-      artifactName: `SimMaster-${releaseVer}-win-\${arch}.\${ext}`,
+      target: [{ target: 'dir', arch: ['x64'] }],
     },
     linux: {
+      icon: 'build/icon.png',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: skipZip ? [{ target: 'dir', arch: ['x64'] }] : [{ target: 'dir', arch: ['x64'] }, { target: 'tar.gz', arch: ['x64'] }, { target: 'AppImage', arch: ['x64'] }],
-      artifactName: `SimMaster-${releaseVer}-linux-\${arch}.\${ext}`,
+      target: [{ target: 'dir', arch: ['x64'] }],
     },
     mac: {
+      icon: 'build/icon.png',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: skipZip ? [{ target: 'dir', arch: ['arm64'] }] : [{ target: 'dmg', arch: ['arm64'] }],
-      artifactName: `SimMaster-${releaseVer}-macos-\${arch}.\${ext}`,
+      target: [{ target: 'dir', arch: ['arm64'] }],
     },
   };
 
   try {
     await fs.writeFile(resolvedConfigPath, JSON.stringify(resolvedConfig, null, 2), 'utf8');
-    const ebArgs = ['--config', resolvedConfigPath, spec.ebPlatformFlag, spec.ebArchFlag];
+    const ebArgs = ['--config', resolvedConfigPath, spec.ebPlatformFlag, spec.ebArchFlag, '--dir'];
     console.log(`[package-desktop] Running electron-builder: ${ebBin} ${ebArgs.join(' ')}`);
     const res = spawnSync(ebBin, ebArgs, {
       cwd: DESKTOP_ROOT,
@@ -672,43 +1203,32 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     }
 
     const unpackedSrc = path.join(ebOutDir, spec.ebUnpackedDir);
-    const unpackedDst = path.join(releaseDir, rid);
-    if (exists(unpackedSrc)) {
-      const engineDst = path.join(unpackedSrc, 'resources', 'runtime', 'engine');
-      await copyMujocoFiles(
-        sources.mujocoDir,
-        path.join(unpackedSrc, 'resources', 'runtime', 'mujoco'),
-        engineDst,
-        spec,
-        Boolean(sources.engineSource),
-      );
-      await writeComplianceNotices(unpackedSrc, sources, appVersion);
-      await verifyNoRepoScriptsBundled(unpackedSrc);
-      await atomicSwapDir(unpackedSrc, unpackedDst);
-      console.log(`[package-desktop] Published unpacked desktop app -> ${unpackedDst}`);
+    if (!exists(unpackedSrc)) {
+      throw new Error(`electron-builder did not produce expected directory ${unpackedSrc}`);
     }
 
-    if (!skipZip) {
-      await fs.mkdir(releaseDir, { recursive: true });
-      const outEntries = await fs.readdir(ebOutDir, { withFileTypes: true });
-      for (const entry of outEntries) {
-        if (entry.isFile() && isReleaseArchive(entry.name)) {
-          const dst = path.join(releaseDir, entry.name);
-          await fs.copyFile(path.join(ebOutDir, entry.name), dst);
-          const st = await fs.stat(dst);
-          console.log(`[package-desktop] Published archive -> ${dst} (${formatMB(st.size)})`);
-        }
-      }
-    }
+    await fs.rename(unpackedSrc, stageDir);
+    const engineDst = path.join(stageDir, 'resources', 'runtime', 'engine');
+    await copyMujocoFiles(
+      sources.mujocoDir,
+      path.join(stageDir, 'resources', 'runtime', 'mujoco'),
+      engineDst,
+      spec,
+      Boolean(sources.engineSource),
+    );
+    await writeComplianceNotices(stageDir, sources, appVersion);
+    await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
   } finally {
     await fs.rm(ebWorkDir, { recursive: true, force: true }).catch(() => {});
+    if (exists(stageDir)) {
+      await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
 
 async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) {
-  const { rid, spec, releaseDir, skipZip } = opts;
-  const targetDir = path.join(releaseDir, rid);
-  const stageDir = path.join(releaseDir, `.desktop-staging-${rid}-${Date.now()}`);
+  const { rid, spec } = opts;
+  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-${rid}-${Date.now()}`);
 
   if (!exists(sources.electronDist)) {
     throw new Error(`Electron runtime not found at ${sources.electronDist}. Run pnpm install first.`);
@@ -721,7 +1241,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     await fs.rm(stageDir, { recursive: true, force: true });
     await fs.mkdir(stageDir, { recursive: true });
 
-    // 1. Electron runtime (rename executable to SimMaster / SimMaster.exe)
+    // 1. Electron runtime (exclude default_app.asar and rename executable to SimMaster / SimMaster.exe)
     await copyDir(sources.electronDist, stageDir, (_src, entry) => entry.name !== 'default_app.asar');
     const srcBin = path.join(stageDir, spec.electronBin);
     const dstBin = path.join(stageDir, spec.exeName);
@@ -729,10 +1249,11 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       await fs.rename(srcBin, dstBin);
     }
 
-    // 2. Desktop shell app code + minimal package.json + koffi prebuild
+    // 2. Desktop shell app code + icons + minimal package.json + koffi prebuild
     const appDir = path.join(stageDir, 'resources', 'app');
     await fs.mkdir(appDir, { recursive: true });
     await copyDir(sources.desktopSrc, path.join(appDir, 'src'), (_src, entry) => !entry.name.endsWith('.d.ts'));
+    await copyDesktopIcons(sources, appDir);
     await fs.writeFile(
       path.join(appDir, 'package.json'),
       JSON.stringify(
@@ -789,7 +1310,15 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       launcherCount = 1;
     }
 
-    // 6. Measure exact component sizes
+    // 6. Trim unused Electron locales BEFORE measuring final component sizes
+    const trimStats = await trimElectronLocales(stageDir);
+    if (trimStats.removedFiles > 0) {
+      console.log(
+        `[package-desktop] Trimmed ${trimStats.removedFiles} unused Electron locales (saved ${formatMB(trimStats.removedBytes)}; kept ${trimStats.keptFiles.join(', ')})`,
+      );
+    }
+
+    // 7. Measure exact component sizes
     const stageTotal = await measureDir(stageDir);
     const appTotal = await measureDir(appDir);
     const webSourceTotal = await measureDir(sources.webSource);
@@ -832,7 +1361,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     };
 
     const rows = [
-      { name: 'Electron Runtime', bytes: electronRuntimeOnly.bytes, zipEst: Math.round(electronRuntimeOnly.bytes * 0.42), files: electronRuntimeOnly.files },
+      { name: 'Electron Runtime (trimmed)', bytes: electronRuntimeOnly.bytes, zipEst: Math.round(electronRuntimeOnly.bytes * 0.42), files: electronRuntimeOnly.files },
       { name: 'Desktop App + koffi', bytes: desktopCodeTotal.bytes, zipEst: Math.round(desktopCodeTotal.bytes * 0.42), files: desktopCodeTotal.files },
       { name: 'Web Bundle', bytes: webSourceTotal.bytes, zipEst: Math.round(webSourceTotal.bytes * 0.35), files: webSourceTotal.files },
       { name: 'Shared Assets', bytes: sharedAssetsTotal.bytes, zipEst: Math.round(sharedAssetsTotal.bytes * 0.90), files: sharedAssetsTotal.files },
@@ -842,9 +1371,6 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'Portable MuJoCo', bytes: mujocoTotal.bytes, zipEst: Math.round(mujocoTotal.bytes * 0.42), files: mujocoTotal.files },
       { name: 'Licenses & Launcher', bytes: licensesTotal.bytes, zipEst: Math.round(licensesTotal.bytes * 0.30), files: licensesTotal.files },
     ];
-
-    // 7. Strict build-script exclusion check
-    await verifyNoRepoScriptsBundled(stageDir);
 
     const totals = printBreakdown(rid, rows);
 
@@ -861,6 +1387,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           simRenderBundled: renderTotal.files > 0,
           renodeBundled: renodeTotal.files > 0,
           mujocoBundled: mujocoTotal.files > 0,
+          keptLocales: trimStats.keptFiles,
           repoScriptsExcluded: true,
           totalUncompressedBytes: totals.totalBytes,
           estimatedArchiveBytes: totals.totalZip,
@@ -872,50 +1399,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       'utf8',
     );
 
-    // 8. Publish into an immutable versioned directory under release/builds/ so running
-    // instances on Windows never lock or block subsequent desktop builds.
-    const buildsRoot = path.join(releaseDir, 'builds');
-    await fs.mkdir(buildsRoot, { recursive: true });
-    let versionedDirName = `SimMaster-${releaseVer}-${rid}`;
-    let versionedTargetDir = path.join(buildsRoot, versionedDirName);
-    try {
-      await atomicSwapDir(stageDir, versionedTargetDir);
-    } catch {
-      const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(8, 14);
-      versionedDirName = `SimMaster-${releaseVer}-${rid}-${stamp}`;
-      versionedTargetDir = path.join(buildsRoot, versionedDirName);
-      await atomicSwapDir(stageDir, versionedTargetDir);
-    }
-
-    const latestPointerRel = path.posix.join('builds', versionedDirName, spec.exeName);
-    const latestPointerFile = path.join(releaseDir, `LATEST-${rid.toUpperCase()}.txt`);
-    await fs.writeFile(latestPointerFile, `${latestPointerRel}\n`, 'utf8');
-
-    console.log(`[package-desktop] Verified zero repo scripts bundled.`);
-    console.log(`[package-desktop] Published versioned desktop app -> ${versionedTargetDir}`);
-    console.log(`[package-desktop] Updated latest pointer -> ${latestPointerFile} (${latestPointerRel})`);
-
-    // Best-effort refresh of convenience alias release/<rid>/ (never fails if user is running it!)
-    try {
-      await fs.rm(targetDir, { recursive: true, force: true });
-      await copyDir(versionedTargetDir, targetDir);
-      console.log(`[package-desktop] Synced latest alias -> ${targetDir}`);
-    } catch {
-      console.log(`[package-desktop] Notice: ${targetDir} is currently in use; skipped alias overwrite (new build ready at ${versionedTargetDir}).`);
-    }
-
-    // 9. Create distributable archive from immutable versioned folder unless --skip-zip
-    if (!skipZip) {
-      const archiveName = `SimMaster-${releaseVer}-${rid}.${spec.archiveExt === 'dmg' ? 'tar.gz' : spec.archiveExt}`;
-      const archivePath = path.join(releaseDir, archiveName);
-      if (archiveName.endsWith('.zip')) {
-        await createZipArchive(versionedTargetDir, archivePath);
-      } else {
-        await createTarGzArchive(versionedTargetDir, archivePath);
-      }
-      const st = await fs.stat(archivePath);
-      console.log(`[package-desktop] Created desktop archive -> ${archivePath} (${formatMB(st.size)})`);
-    }
+    // 8. Stamp PE resources, verify zero scripts, write true DEFLATE ZIP, and lock-safe sync to both targets
+    await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
   } finally {
     if (exists(stageDir)) {
       await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
@@ -933,11 +1418,11 @@ async function main() {
         'Options:',
         `  --rid, -r <rid>        Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
         `  --output, -o <dir>     Release output directory (default: ${path.join(REPO_ROOT, 'release')})`,
-        '  --skip-zip             Build unpacked desktop directory only; skip creating archives',
-        '  --web-only             Package only release/SimMaster-<ver>-web.zip and SHA256SUMS.txt',
-        '  --skip-web             Skip creating release/SimMaster-<ver>-web.zip',
+        '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
+        '  --web-only             Package only release/web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
+        '  --skip-web             Skip updating release/web/ and release/dist/SimMaster-<ver>-web.zip',
         '  --no-electron-builder  Force deterministic staging assembler even if electron-builder is installed',
-        '  --dry-run              Inspect resolved sources, output names, and size estimates without writing',
+        '  --dry-run              Inspect resolved sources, output layout, and size estimates without writing',
         '  --help, -h             Show this help message',
       ].join('\n'),
     );
@@ -949,15 +1434,16 @@ async function main() {
   const releaseVer = resolveReleaseVersion(appVersion);
   const sources = resolveSources(opts.rid, opts.spec);
   const ebBin = opts.noElectronBuilder ? null : resolveElectronBuilderBin();
+  const distDir = path.join(opts.releaseDir, 'dist');
 
   const webZipName = `SimMaster-${releaseVer}-web.zip`;
-  const desktopArchiveExt = opts.spec.archiveExt === 'dmg' && !ebBin ? 'tar.gz' : opts.spec.archiveExt;
-  const desktopArchiveName = `SimMaster-${releaseVer}-${opts.rid}.${desktopArchiveExt}`;
+  const desktopArchiveName = `SimMaster-${releaseVer}-${opts.rid}.zip`;
 
   console.log(`[package-desktop] Version:   ${appVersion} (release: ${releaseVer})`);
   console.log(`[package-desktop] RID:       ${opts.rid}`);
   console.log(`[package-desktop] Packager:  ${ebBin ? `electron-builder (${ebBin})` : 'deterministic staging assembler'}`);
   console.log(`[package-desktop] Release:   ${opts.releaseDir}`);
+  console.log(`[package-desktop] Icons:     ico=${sources.iconIco || '(missing)'}, png=${sources.iconPng || '(missing)'}`);
   console.log(`[package-desktop] Web src:   ${sources.webSource || '(missing)'}`);
   console.log(`[package-desktop] Engine:    ${sources.engineSource || '(not built; skipped)'}`);
   console.log(`[package-desktop] SimRender: ${sources.simRenderDir || '(not built; skipped)'}`);
@@ -965,20 +1451,43 @@ async function main() {
   console.log(`[package-desktop] MuJoCo:    ${sources.mujocoDir || '(not found; skipped)'}`);
 
   if (opts.dryRun) {
-    console.log(`[package-desktop] Planned outputs:`);
-    if (!opts.skipWeb && (!opts.skipZip || opts.webOnly)) {
-      console.log(`  - ${path.join(opts.releaseDir, webZipName)}`);
+    // Verify Python zipfile availability even in dry-run
+    const py = resolvePythonCommand();
+    console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
+    console.log('[package-desktop] Planned outputs:');
+    if (!opts.skipWeb) {
+      console.log(`  - ${path.join(opts.releaseDir, 'web', 'index.html')}`);
+      if (!opts.skipZip || opts.webOnly) {
+        console.log(`  - ${path.join(distDir, webZipName)}`);
+      }
     }
     if (!opts.webOnly) {
       console.log(`  - ${path.join(opts.releaseDir, opts.rid, opts.spec.exeName)}`);
+      console.log(`  - ${path.join(distDir, opts.rid, opts.spec.exeName)}`);
       if (!opts.skipZip) {
-        console.log(`  - ${path.join(opts.releaseDir, desktopArchiveName)}`);
+        console.log(`  - ${path.join(distDir, desktopArchiveName)}`);
       }
     }
-    console.log(`  - ${path.join(opts.releaseDir, 'SHA256SUMS.txt')}`);
+    console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
 
-    const eSize = await measureDir(sources.electronDist);
+    const localesDir = path.join(sources.electronDist, 'locales');
+    const eSize = await measureDir(sources.electronDist, (full, entry) => {
+      if (entry.name === 'default_app.asar') return false;
+      if (path.dirname(full) === localesDir && entry.isFile()) {
+        return ALLOWED_ELECTRON_LOCALES.has(entry.name);
+      }
+      return true;
+    });
+    const fullLocales = await measureDir(localesDir);
+    const keptLocales = await measureDir(localesDir, (_full, entry) => ALLOWED_ELECTRON_LOCALES.has(entry.name));
+    const trimmedBytes = Math.max(0, fullLocales.bytes - keptLocales.bytes);
+    const trimmedFiles = Math.max(0, fullLocales.files - keptLocales.files);
+    console.log(
+      `[package-desktop] Locale trim estimate: remove ${trimmedFiles} files (save ${formatMB(trimmedBytes)}; keep ${Array.from(ALLOWED_ELECTRON_LOCALES).sort().join(', ')})`,
+    );
+
     const sSize = await measureDir(sources.desktopSrc);
+    const bSize = sources.desktopBuildDir ? await measureDir(sources.desktopBuildDir) : { bytes: 0, files: 0 };
     const kSize = await measureDir(path.join(sources.koffiDir, 'build', 'koffi', opts.spec.koffiAbi));
     const wSize = sources.webSource ? await measureDir(sources.webSource) : { bytes: 0, files: 0 };
     const aSize = sources.sharedAssets ? await measureDir(sources.sharedAssets) : { bytes: 0, files: 0 };
@@ -991,8 +1500,8 @@ async function main() {
       : { bytes: 0, files: 0 };
 
     printBreakdown(opts.rid, [
-      { name: 'Electron Runtime', bytes: eSize.bytes, zipEst: Math.round(eSize.bytes * 0.42), files: eSize.files },
-      { name: 'Desktop App + koffi', bytes: sSize.bytes + kSize.bytes, zipEst: Math.round((sSize.bytes + kSize.bytes) * 0.42), files: sSize.files + kSize.files },
+      { name: 'Electron Runtime (trimmed)', bytes: eSize.bytes, zipEst: Math.round(eSize.bytes * 0.42), files: eSize.files },
+      { name: 'Desktop App + koffi', bytes: sSize.bytes + bSize.bytes + kSize.bytes, zipEst: Math.round((sSize.bytes + bSize.bytes + kSize.bytes) * 0.42), files: sSize.files + bSize.files + kSize.files },
       { name: 'Web Bundle', bytes: wSize.bytes, zipEst: Math.round(wSize.bytes * 0.35), files: wSize.files },
       { name: 'Shared Assets', bytes: aSize.bytes, zipEst: Math.round(aSize.bytes * 0.90), files: aSize.files },
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
@@ -1005,9 +1514,11 @@ async function main() {
   }
 
   await fs.mkdir(opts.releaseDir, { recursive: true });
+  await fs.mkdir(distDir, { recursive: true });
+  await cleanupObsoleteReleaseArtifacts(opts.releaseDir);
 
-  if (!opts.skipWeb && (!opts.skipZip || opts.webOnly)) {
-    await packageWebArchive(sources, opts.releaseDir, releaseVer);
+  if (!opts.skipWeb) {
+    await packageWebRelease(sources, opts, releaseVer);
   }
 
   if (!opts.webOnly) {
@@ -1018,8 +1529,8 @@ async function main() {
     }
   }
 
-  const checksumLines = await writeSha256Sums(opts.releaseDir);
-  console.log(`[package-desktop] Updated ${path.join(opts.releaseDir, 'SHA256SUMS.txt')} (${checksumLines.length} archive(s)).`);
+  const checksumLines = await writeSha256Sums(distDir);
+  console.log(`[package-desktop] Updated ${path.join(distDir, 'SHA256SUMS.txt')} (${checksumLines.length} archive(s)).`);
 }
 
 main().catch((err) => {

@@ -6,7 +6,13 @@ asar: false
 
 directories:
   app: .
+  buildResources: build
   output: ../release/electron-builder
+
+electronLanguages:
+  - en-US
+  - zh-CN
+  - zh-TW
 
 protocols:
   - name: SimMaster
@@ -15,6 +21,8 @@ protocols:
 
 files:
   - src/**/*.cjs
+  - build/icon.ico
+  - build/icon.png
   - package.json
   - node_modules/koffi/index.js
   - node_modules/koffi/indirect.js
@@ -36,6 +44,7 @@ extraResources:
       - "**/*"
 
 win:
+  icon: build/icon.ico
   target:
     - target: dir
       arch:
@@ -67,6 +76,7 @@ win:
         - "**/*"
 
 linux:
+  icon: build/icon.png
   category: Development
   synopsis: RoboMaster 2027 cross-platform simulator
   desktop:
@@ -75,10 +85,10 @@ linux:
       MimeType: x-scheme-handler/simmaster;
       StartupWMClass: SimMaster
   target:
-    - target: tar.gz
+    - target: dir
       arch:
         - x64
-    - target: AppImage
+    - target: zip
       arch:
         - x64
   artifactName: SimMaster-${version}-linux-${arch}.${ext}
@@ -105,9 +115,13 @@ linux:
         - "**/*"
 
 mac:
+  icon: build/icon.png
   category: public.app-category.developer-tools
   target:
-    - target: dmg
+    - target: dir
+      arch:
+        - arm64
+    - target: zip
       arch:
         - arm64
   artifactName: SimMaster-${version}-macos-${arch}.${ext}

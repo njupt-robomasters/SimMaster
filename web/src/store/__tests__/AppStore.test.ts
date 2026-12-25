@@ -129,20 +129,30 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(after.mcuBoards).toHaveLength(0);
   });
 
-  it('lazily gates multiplayer behind IdentityModal without blocking solo setup', () => {
+  it('enters multiplayer lobby directly without blocking solo setup or forcing IdentityModal, deferring identity until an action requests it', () => {
     const store = useAppStore.getState();
     store.setScreen('solo-setup');
     expect(useAppStore.getState().screen).toBe('solo-setup');
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
 
     store.requestMultiplayerEntry();
-    expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
-    expect(useAppStore.getState().pendingMultiplayerEntry).toBe(true);
-
-    store.setIdentity(MOCK_IDENTITY);
+    expect(useAppStore.getState().screen).toBe('lobby');
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
     expect(useAppStore.getState().pendingMultiplayerEntry).toBe(false);
-    expect(useAppStore.getState().screen).toBe('lobby');
+
+    const deferredAction = vi.fn();
+    store.requestIdentityThen(deferredAction);
+    expect(deferredAction).not.toHaveBeenCalled();
+    expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
+    expect(useAppStore.getState().pendingIdentityAction).toBe(deferredAction);
+
+    store.setIdentity(MOCK_IDENTITY);
+    const consumed = useAppStore.getState().consumePendingIdentityAction();
+    expect(consumed).toBe(deferredAction);
+    expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
+    expect(useAppStore.getState().pendingIdentityAction).toBeNull();
+    consumed?.(MOCK_IDENTITY);
+    expect(deferredAction).toHaveBeenCalledWith(MOCK_IDENTITY);
   });
 
   it('merges WebRTC and mDNS offline rooms into a single sorted list without duplicates', () => {

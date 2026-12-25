@@ -6,7 +6,7 @@ import type {
   RenderQualityConfig,
 } from '@/contracts';
 import { AssetModelLoader } from './AssetModelLoader';
-import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
+import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import {
   BASE_CORE_Y_MIN,
   BASE_CORE_Y_SPAN,
@@ -19,6 +19,7 @@ import {
   PROP_TRANSFORM_COUNT,
   PropAssembly,
   configurePropRoleMaterial,
+  createCrystalSleevePhysicalMaterial,
   ensureBaseCoreVerticalUvs,
   updatePropEmissiveMaterials,
   type PropLightTarget,
@@ -76,9 +77,6 @@ interface PrepareArenaOptions {
   receiveShadows?: boolean;
   isVenue?: boolean;
 }
-
-const MAX_ACTIVE_PROJECTILES = 1024;
-const MAX_RESTING_PROJECTILES = 2048;
 
 const FLOOR_PRINT_ATLAS_W = 8192;
 const FLOOR_PRINT_ATLAS_H = 4096;
@@ -266,13 +264,6 @@ export function extractDevicePropJoints(root: THREE.Object3D): DetachedDevicePro
 
   return wrappers;
 }
-
-const _tmpPos = new THREE.Vector3();
-const _tmpVel = new THREE.Vector3();
-const _tmpQuat = new THREE.Quaternion();
-const _tmpScale = new THREE.Vector3();
-const _tmpMat = new THREE.Matrix4();
-const _tmpUp = new THREE.Vector3(0, 1, 0);
 
 function buildProceduralStudioEnvScene(): THREE.Scene {
   const envScene = new THREE.Scene();
@@ -558,8 +549,9 @@ function createWebGlFloorPrintMaterial(
     map: floorPrintTex,
     transparent: true,
     depthWrite: false,
-    roughness: 0.86,
+    roughness: 0.88,
     metalness: 0.0,
+    envMapIntensity: 0.14,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -793,7 +785,8 @@ export class ArenaSceneManager {
   private readonly propsGroup = new THREE.Group();
 
   private readonly keyLight: THREE.DirectionalLight;
-  private readonly fillLight: THREE.DirectionalLight;
+  private readonly rimLightA: THREE.DirectionalLight;
+  private readonly rimLightB: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly courtFixtures: THREE.PointLight[] = [];
 
@@ -830,10 +823,7 @@ export class ArenaSceneManager {
   private propMaterials: THREE.MeshStandardMaterial[] = [];
   private lastPlanarReflections = true;
 
-  private activeProjectiles17Mesh: THREE.InstancedMesh;
-  private activeProjectiles42Mesh: THREE.InstancedMesh;
-  private restingProjectiles17Mesh: THREE.InstancedMesh;
-  private restingProjectiles42Mesh: THREE.InstancedMesh;
+  private readonly projectileRenderer: ProjectileTrailRenderer;
 
   private arenaHalfW = 14;
   private arenaHalfD = 7.5;
@@ -859,80 +849,44 @@ export class ArenaSceneManager {
     this.propsGroup.name = 'PropsRoot';
     this.scene.add(this.arenaGroup, this.venueGroup, this.propsGroup);
 
-    // Broadcast RMUC studio lighting calibrated against SimRender/shaders/lighting.hlsli & live broadcast refs:
-    // Cool-tinted ambient bounce + angled shadow-casting key + crisp side-rear rim light + subtle overhead court pool
-    this.hemiLight = new THREE.HemisphereLight(0xb8d2ff, 0x080c14, 0.13);
+    // Broadcast RMUC overhead studio truss rig calibrated against SimRender/shaders/lighting.hlsli & real venue photos:
+    // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + symmetric opposing softbox rims + wide ceiling pool
+    this.hemiLight = new THREE.HemisphereLight(0xbcd4ff, 0x0e1420, 0.24);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xeef5ff, 3.25);
-    this.keyLight.position.set(5.2, 15.8, 4.4);
+    this.keyLight = new THREE.DirectionalLight(0xf0f6ff, 2.55);
+    this.keyLight.position.set(0.45, 22.0, 0.35);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.bias = -0.00025;
-    this.keyLight.shadow.normalBias = 0.018;
-    this.keyLight.shadow.radius = 1.65;
-    this.keyLight.shadow.camera.near = 1.0;
-    this.keyLight.shadow.camera.far = 48.0;
+    this.keyLight.shadow.bias = -0.00035;
+    this.keyLight.shadow.normalBias = 0.022;
+    this.keyLight.shadow.radius = 3.2;
+    this.keyLight.shadow.camera.near = 4.0;
+    this.keyLight.shadow.camera.far = 28.0;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    // Cool broadcast rim light sculpted from upper side-rear (avoids direct specular wash on PVC floor)
-    this.fillLight = new THREE.DirectionalLight(0xa2ccff, 0.34);
-    this.fillLight.position.set(14.0, 9.0, -8.0);
-    this.fillLight.castShadow = false;
-    this.scene.add(this.fillLight);
+    // Symmetric opposing broadcast softbox rims (non-shadow-casting) sculpt vertical props from both sides with zero court L/R skew
+    this.rimLightA = new THREE.DirectionalLight(0xdceaff, 0.56);
+    this.rimLightA.position.set(-10.0, 11.5, 14.0);
+    this.rimLightA.castShadow = false;
+    this.scene.add(this.rimLightA);
 
-    // Subtle overhead court pool fixtures (kept restrained so keyLight shadows remain rich & dimensional)
-    for (const x of [-8.5, 0.0, 8.5]) {
-      const fixture = new THREE.PointLight(0xeaf2ff, 14, 12.5, 2.0);
-      fixture.position.set(x, 7.8, 0);
+    this.rimLightB = new THREE.DirectionalLight(0xa8ccff, 0.50);
+    this.rimLightB.position.set(12.0, 10.5, -11.0);
+    this.rimLightB.castShadow = false;
+    this.scene.add(this.rimLightB);
+
+    // Overhead ceiling truss pool fixtures at native truss height (y = 8.83m), naturally rolling off over grandstands
+    for (const x of [-9.0, 0.0, 9.0]) {
+      const fixture = new THREE.PointLight(0xedf4ff, 34, 18.0, 2.0);
+      fixture.position.set(x, 8.83, 0);
       fixture.castShadow = false;
       this.scene.add(fixture);
       this.courtFixtures.push(fixture);
     }
 
-    // Instanced glowing 17mm & 42mm projectiles (flying & resting)
-    const geo17 = new THREE.SphereGeometry(0.0085, 10, 8);
-    const geo42 = new THREE.SphereGeometry(0.021, 12, 10);
-
-    const activeMat17 = new THREE.MeshStandardMaterial({
-      color: 0xd9f76c,
-      emissive: new THREE.Color(0.55, 1.0, 0.25),
-      emissiveIntensity: 10.0,
-      roughness: 0.35,
-      metalness: 0.0,
-    });
-    const activeMat42 = new THREE.MeshStandardMaterial({
-      color: 0xeaff78,
-      emissive: new THREE.Color(0.68, 1.0, 0.28),
-      emissiveIntensity: 11.0,
-      roughness: 0.32,
-      metalness: 0.0,
-    });
-    const restingMat = new THREE.MeshStandardMaterial({
-      color: 0xb9c969,
-      emissive: new THREE.Color(0.22, 0.42, 0.10),
-      emissiveIntensity: 0.9,
-      roughness: 0.55,
-      metalness: 0.0,
-    });
-
-    this.activeProjectiles17Mesh = new THREE.InstancedMesh(geo17, activeMat17, MAX_ACTIVE_PROJECTILES);
-    this.activeProjectiles42Mesh = new THREE.InstancedMesh(geo42, activeMat42, MAX_ACTIVE_PROJECTILES);
-    this.restingProjectiles17Mesh = new THREE.InstancedMesh(geo17, restingMat, MAX_RESTING_PROJECTILES);
-    this.restingProjectiles42Mesh = new THREE.InstancedMesh(geo42, restingMat.clone(), MAX_RESTING_PROJECTILES);
-
-    for (const mesh of [
-      this.activeProjectiles17Mesh,
-      this.activeProjectiles42Mesh,
-      this.restingProjectiles17Mesh,
-      this.restingProjectiles42Mesh,
-    ]) {
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      this.scene.add(mesh);
-    }
+    // Instanced UV-charged fluorescent 17mm & 42mm projectiles, velocity-aligned motion streaks & muzzle flashes
+    this.projectileRenderer = new ProjectileTrailRenderer(this.scene);
   }
 
   setEnvironmentListener(cb: (envMap: THREE.Texture | null) => void): void {
@@ -982,7 +936,7 @@ export class ArenaSceneManager {
     this.pmremRenderTarget = rt;
     this.scene.environment = rt.texture;
     if ('environmentIntensity' in this.scene) {
-      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.18;
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.22;
     }
     this.syncExplicitEnvMaps();
     this.onEnvironmentChanged?.(rt.texture);
@@ -993,28 +947,40 @@ export class ArenaSceneManager {
     const env = this.pmremRenderTarget?.texture ?? null;
     if (!env) return;
 
-    // Under WebGPURenderer (three@0.175.0), per-material `envMapIntensity` is respected when
-    // `material.envMap` is explicitly assigned; bind on venue, court & prop materials for exact contrast.
+    // Bind `m.envMap = env` explicitly on BOTH WebGPU and WebGL2 so per-material `envMapIntensity`
+    // matches identically across backends (`three@0.175` WebGPU uses material.envMapIntensity only when envMap is bound).
     for (const m of this.venueMaterials) {
-      if (this.isWebGpu) m.envMap = env;
-      m.envMapIntensity = 0.01;
+      m.envMap = env;
       m.needsUpdate = true;
     }
-    const courtEnvGain = this.lastPlanarReflections ? 0.34 : 0.18;
+    const courtEnvGain = this.lastPlanarReflections ? 0.24 : 0.14;
     for (const m of this.courtMaterials) {
-      if (this.isWebGpu) m.envMap = env;
+      m.envMap = env;
       m.envMapIntensity = courtEnvGain;
       m.needsUpdate = true;
     }
     for (const m of this.propMaterials) {
-      if (this.isWebGpu) m.envMap = env;
+      m.envMap = env;
       m.needsUpdate = true;
     }
   }
 
   applyQuality(quality: RenderQualityConfig): void {
+    const prevPlanar = this.lastPlanarReflections;
     this.lastPlanarReflections = quality.planarReflections;
-    this.keyLight.castShadow = quality.shadows;
+    // Keep keyLight.castShadow = true constant so Three.js WebGPU/WebGL2 NEVER recompiles
+    // 20+ shaders on shadow toggle (~1.1s stall). Toggle shadows in 0 ms via pure shadow.intensity uniform!
+    this.keyLight.castShadow = true;
+    const shadowWithIntensity = this.keyLight.shadow as THREE.DirectionalLightShadow & {
+      intensity?: number;
+      autoUpdate?: boolean;
+      needsUpdate?: boolean;
+    };
+    shadowWithIntensity.intensity = quality.shadows ? 1.0 : 0.0;
+    shadowWithIntensity.autoUpdate = quality.shadows;
+    if (quality.shadows) {
+      shadowWithIntensity.needsUpdate = true;
+    }
     const mapSize = shadowMapSizeForPreset(quality.preset);
     if (this.keyLight.shadow.mapSize.x !== mapSize) {
       this.keyLight.shadow.mapSize.set(mapSize, mapSize);
@@ -1025,15 +991,21 @@ export class ArenaSceneManager {
     }
     this.updateShadowFrustum();
 
-    // Matte PVC court satin sheen toggle — NEVER overwrite Printed platform deck to glossy!
-    const courtEnvGain = quality.planarReflections ? 0.34 : 0.18;
-    const courtRoughness = quality.planarReflections ? 0.58 : 0.72;
+    // Matte PVC court roughness & IBL sheen toggle — pure uniforms; only mark needsUpdate if envMap binding changed!
+    const courtEnvGain = quality.planarReflections ? 0.24 : 0.14;
+    const courtRoughness = quality.planarReflections ? 0.84 : 0.90;
     const env = this.pmremRenderTarget?.texture ?? null;
     for (const mat of this.courtMaterials) {
-      if (this.isWebGpu && env) mat.envMap = env;
+      let needsRecompile = false;
+      if (env && mat.envMap !== env) {
+        mat.envMap = env;
+        needsRecompile = true;
+      }
       mat.envMapIntensity = courtEnvGain;
       mat.roughness = courtRoughness;
-      mat.needsUpdate = true;
+      if (needsRecompile || (prevPlanar !== quality.planarReflections && !env)) {
+        mat.needsUpdate = true;
+      }
     }
   }
 
@@ -1042,34 +1014,38 @@ export class ArenaSceneManager {
       this.scene.background = new THREE.Color(LAB_ZENITH_HEX);
       this.scene.fog = new THREE.Fog(LAB_HORIZON_HEX, 36, 115);
       this.hemiLight.intensity = 0.36;
-      this.keyLight.intensity = 2.6;
-      this.fillLight.intensity = 0.38;
+      this.keyLight.intensity = 2.45;
+      this.rimLightA.intensity = 0.36;
+      this.rimLightB.intensity = 0.24;
       for (const f of this.courtFixtures) f.intensity = 0;
     } else {
       this.scene.background = new THREE.Color(STUDIO_BG_HEX);
       this.scene.fog = null;
-      this.hemiLight.intensity = 0.13;
-      this.keyLight.intensity = 3.25;
-      this.fillLight.intensity = 0.34;
-      for (const f of this.courtFixtures) f.intensity = 14;
+      this.hemiLight.intensity = 0.24;
+      this.keyLight.intensity = 2.55;
+      this.rimLightA.intensity = 0.56;
+      this.rimLightB.intensity = 0.50;
+      for (const f of this.courtFixtures) f.intensity = 34;
     }
   }
 
   private updateShadowFrustum(centerX = 0, centerZ = 0): void {
     const cam = this.keyLight.shadow.camera;
     const isLab = this.activeArenaId === 'lab_flat';
-    const padX = isLab ? 16 : Math.max(6, this.arenaHalfW + 3.2);
-    const padZ = isLab ? 16 : Math.max(6, this.arenaHalfD + 3.2);
+    const padX = isLab ? 16 : Math.max(6, this.arenaHalfW + 1.4);
+    const padZ = isLab ? 16 : Math.max(6, this.arenaHalfD + 1.4);
     cam.left = -padX;
     cam.right = padX;
     cam.top = padZ;
     cam.bottom = -padZ;
+    cam.near = 4.0;
+    cam.far = 28.0;
     cam.updateProjectionMatrix();
 
     if (isLab) {
-      this.keyLight.position.set(centerX + 3.2, 16.0, centerZ + 2.6);
+      this.keyLight.position.set(centerX + 0.60, 18.0, centerZ + 0.50);
     } else {
-      this.keyLight.position.set(centerX + 5.2, 15.8, centerZ + 4.4);
+      this.keyLight.position.set(centerX + 0.45, 22.0, centerZ + 0.35);
     }
     this.keyLight.target.position.set(centerX, 0, centerZ);
     this.keyLight.target.updateMatrixWorld();
@@ -1080,15 +1056,57 @@ export class ArenaSceneManager {
     return this.assetManifestPaths.has(relPath);
   }
 
+  private loadedVenueId = '';
+
   async loadArena(arenaId: string, venueId: string): Promise<void> {
     const targetVenue = venueId || 'default_studio';
     if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) {
       return;
     }
 
+    // 0 ms Venue-Only Fast Path: toggling studio venue on/off NEVER clears field.glb,
+    // props, or the 8192x4096 floor-print texture (zero black frames, zero GPU re-upload!).
+    if (
+      this.activeArenaId === arenaId &&
+      arenaId !== 'lab_flat' &&
+      this.arenaGroup.children.length > 0 &&
+      this.arenaGroup.visible
+    ) {
+      this.activeVenueId = targetVenue;
+      if (targetVenue === 'none') {
+        this.venueGroup.visible = false;
+        return;
+      }
+      if (this.loadedVenueId === targetVenue && this.venueGroup.children.length > 0) {
+        this.venueGroup.visible = true;
+        return;
+      }
+      const venueEpoch = ++this.loadEpoch;
+      const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
+      const venuePath = venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`;
+      const venueGltf = await this.loader.loadGlb(venuePath).catch(() => null);
+      if (venueEpoch !== this.loadEpoch) return;
+      this.venueGroup.clear();
+      this.venueMaterials.length = 0;
+      if (venueGltf) {
+        const venueClone = venueGltf.scene.clone(true);
+        this.prepareArenaObject(venueClone, {
+          trackFloors: false,
+          castShadows: false,
+          receiveShadows: false,
+          isVenue: true,
+        });
+        this.venueGroup.add(venueClone);
+        this.loadedVenueId = targetVenue;
+      }
+      this.venueGroup.visible = true;
+      return;
+    }
+
     const epoch = ++this.loadEpoch;
     this.activeArenaId = arenaId;
     this.activeVenueId = targetVenue;
+    this.loadedVenueId = '';
 
     this.clearArenaAndProps();
     // Hide all arena/props/venue groups until 100% of field, decals, props & stadium venue
@@ -1186,8 +1204,8 @@ export class ArenaSceneManager {
       const perimClone = perimeterGltf.scene.clone(true);
       this.prepareArenaObject(perimClone, {
         trackFloors: false,
-        castShadows: true,
-        receiveShadows: true,
+        castShadows: false,
+        receiveShadows: false,
         isVenue: false,
       });
       this.arenaGroup.add(perimClone);
@@ -1202,6 +1220,7 @@ export class ArenaSceneManager {
         isVenue: true,
       });
       this.venueGroup.add(venueClone);
+      this.loadedVenueId = targetVenue;
     }
 
     // Mount floor-print decals & all 5 interactive MJCF props in parallel while groups remain hidden
@@ -1431,24 +1450,28 @@ export class ArenaSceneManager {
           if (existing.transparent) meshIsTranslucent = true;
           return existing;
         }
-        const cloned = src.clone();
+        const extras = (src.userData ?? {}) as {
+          lightRole?: number;
+          team?: number;
+          slot?: number;
+          joint?: number;
+        };
+        const lightRole = Number(extras.lightRole ?? 0);
+        const team: 0 | 1 =
+          overrideTeam !== null ? overrideTeam : Number(extras.team ?? 0) === 1 ? 1 : 0;
+
+        // Upgrade Base crystal sleeve (lightRole === 10) to MeshPhysicalMaterial for optical clearcoat Fresnel
+        const cloned =
+          lightRole === 10 && src instanceof THREE.MeshStandardMaterial
+            ? createCrystalSleevePhysicalMaterial(src, team)
+            : src.clone();
         matCloneCache.set(src, cloned);
         this.disposableArenaResources.push(cloned);
 
         if (cloned instanceof THREE.MeshStandardMaterial) {
           applyMaxAnisotropy(cloned, this.maxAnisotropy);
 
-          const extras = (src.userData ?? {}) as {
-            lightRole?: number;
-            team?: number;
-            slot?: number;
-            joint?: number;
-          };
-          const lightRole = Number(extras.lightRole ?? 0);
           if (lightRole > 0) {
-            cloned.roughness = Math.max(0.26, cloned.roughness);
-            const team: 0 | 1 =
-              overrideTeam !== null ? overrideTeam : Number(extras.team ?? 0) === 1 ? 1 : 0;
             let hpColumnStrip = undefined;
             if (lightRole === 3) {
               hpColumnStrip = ensureBaseCoreVerticalUvs(obj);
@@ -1477,12 +1500,14 @@ export class ArenaSceneManager {
             }
             configurePropRoleMaterial(cloned, lightRole, team, hpColumnStrip);
             if (lightRole === 11 || lightRole === 13) {
-              // Supply/dart station white R (11) & natural warm chamber interior lamp (13, GLB emStr=1.8)
-              cloned.emissiveIntensity = lightRole === 13 ? 2.4 : 3.4;
+              // Supply/dart station white R (11) & warm chamber interior lamp (13)
+              cloned.emissiveIntensity = lightRole === 13 ? 3.2 : 7.5;
             }
             if (lightRole === 10 || cloned.transparent) {
               meshIsTranslucent = true;
             }
+            // Bind explicit envMap on ALL prop light targets (including unlit Energy Rune / Tech Core diffusers & Crystal Sleeve)
+            this.propMaterials.push(cloned);
             this.propLightTargets.push({
               material: cloned,
               lightRole,
@@ -1495,20 +1520,48 @@ export class ArenaSceneManager {
               hpColumnStrip,
             });
           } else {
-            // Non-emissive prop structural finishes: sleek dark charcoal metallic-matte with crisp studio rim
+            // Data-driven distinction: `metal-mr` materials (G≈0.537, paired with normalScale > 0.01)
+            // vs `led-emission` placeholder MR materials (G=1.0, flat-normal scale 0.0).
+            const hasMetalMr = Boolean(cloned.normalMap && cloned.normalScale.x > 0.01);
             const maxChan = Math.max(cloned.color.r, cloned.color.g, cloned.color.b);
-            if (maxChan < 0.025) {
+            if (hasMetalMr) {
+              cloned.normalScale.set(0.16, 0.16);
+              if (maxChan < 0.05) {
+                // Dark structural metal (`Base frame`, `Door bracket`): preserve high factor so eff r = 0.42..0.51
+                cloned.color.setRGB(
+                  Math.max(cloned.color.r, 0.020),
+                  Math.max(cloned.color.g, 0.024),
+                  Math.max(cloned.color.b, 0.032),
+                );
+                cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.80, 0.95);
+                cloned.metalness = THREE.MathUtils.clamp(cloned.metalness, 0.22, 0.28);
+                cloned.envMapIntensity = 0.55;
+              } else if (cloned.metalness <= 0.08) {
+                // Satin team-painted metal (`Station paint`): eff r ≈ 0.45
+                cloned.roughness = Math.max(0.84, cloned.roughness);
+                cloned.metalness = 0.06;
+                cloned.envMapIntensity = 0.32;
+              } else {
+                // Brushed silver insignia (`Base insignia`): eff r ≈ 0.42
+                cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.78, 0.90);
+                cloned.metalness = 0.20;
+                cloned.envMapIntensity = 0.42;
+              }
+            } else if (maxChan < 0.045) {
+              // Dark powder-coated charcoal frames (`Official prop finish`, `Revised frame`, `Tech core housing`)
               cloned.color.setRGB(
-                Math.max(cloned.color.r, 0.024),
-                Math.max(cloned.color.g, 0.028),
-                Math.max(cloned.color.b, 0.036),
+                Math.max(cloned.color.r, 0.022),
+                Math.max(cloned.color.g, 0.026),
+                Math.max(cloned.color.b, 0.034),
               );
-              cloned.metalness = Math.max(cloned.metalness, 0.24);
-              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.42, 0.58);
-              cloned.envMapIntensity = 0.78;
+              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness * 0.76, 0.48, 0.56);
+              cloned.metalness = THREE.MathUtils.clamp(Math.max(cloned.metalness, 0.20), 0.20, 0.34);
+              cloned.envMapIntensity = 0.72;
             } else {
-              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.45, 0.72);
-              cloned.envMapIntensity = 0.45;
+              // Grey/silver collars & colored CAD subparts
+              cloned.roughness = THREE.MathUtils.clamp(cloned.roughness, 0.58, 0.78);
+              cloned.metalness = Math.min(cloned.metalness, 0.16);
+              cloned.envMapIntensity = 0.40;
             }
             this.propMaterials.push(cloned);
             if (cloned.transparent) {
@@ -1639,59 +1692,103 @@ export class ArenaSceneManager {
               m.emissive && (m.emissive.r > 0.02 || m.emissive.g > 0.02 || m.emissive.b > 0.02);
             if (hasEmissive) {
               if (m.name === 'Venue balcony edge') {
-                // Keep signature cool-blue broadcast balcony ring understated & clean
-                m.emissiveIntensity = 0.68;
+                // Signature cool-blue broadcast balcony ring
+                m.emissiveIntensity = 0.72;
                 m.color.multiplyScalar(0.10);
               } else {
-                // Suppress warm amber/brown stadium aisle stripes so grandstands stay moody charcoal
-                m.emissiveIntensity = 0.08;
-                m.color.multiplyScalar(0.03);
+                // Subtle warm amber stair aisle ticks matching native 04-native
+                m.emissiveIntensity = 0.16;
+                m.color.multiplyScalar(0.04);
               }
               m.roughness = 0.92;
               m.metalness = 0.0;
+              m.envMapIntensity = 0.005;
+            } else if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
+              // Pitch-dark broadcast stands reproducing SimRender's outside-court spill rolloff (p95 <= 5 sRGB);
+              // high metalness with near-zero albedo suppresses dielectric F0=0.04 directional specular stripes.
+              m.color.multiplyScalar(0.010);
+              m.roughness = 1.0;
+              m.metalness = 0.94;
+              m.envMapIntensity = 0.002;
             } else {
-              // Pitch-dark broadcast charcoal grandstands matching native 01/04 & live RMUC arena
-              m.color.multiplyScalar(0.018);
-              m.roughness = 0.99;
-              m.metalness = 0.0;
+              // Outer hall shell, stage surround & roof truss
+              m.color.multiplyScalar(0.025);
+              m.roughness = 1.0;
+              m.metalness = 0.90;
+              m.envMapIntensity = 0.004;
             }
-            m.envMapIntensity = 0.005;
             this.venueMaterials.push(m);
           } else if (trackFloors) {
+            const maxChan = Math.max(m.color.r, m.color.g, m.color.b);
             if (m.name === 'Matte PVC court') {
-              // Deep cool slate-blue matte PVC with restrained satin overhead sheen matching 04-native & live refs 02/03/12
-              m.color.setRGB(m.color.r * 0.66, m.color.g * 0.72, m.color.b * 0.84);
-              m.roughness = this.lastPlanarReflections ? 0.58 : 0.72;
-              m.envMapIntensity = this.lastPlanarReflections ? 0.34 : 0.18;
-              if (m.normalMap) m.normalScale.set(1.18, 1.18);
-              this.courtMaterials.push(m);
-            } else if (
-              m.name === 'Printed platform deck' ||
-              m.name === 'Road deck'
-            ) {
-              // Crisp matte elevated concrete platforms with tactile micro-contrast & sharp shadow separation
+              // Authentic matte charcoal-slate pebbled PVC court (sRGB ~68..78 matching native 04, uniform L/R)
               m.color.setRGB(
-                Math.min(1, m.color.r * 1.06),
-                Math.min(1, m.color.g * 1.08),
-                Math.min(1, m.color.b * 1.12),
+                Math.min(1, m.color.r * 1.55),
+                Math.min(1, m.color.g * 1.65),
+                Math.min(1, m.color.b * 1.85),
               );
-              m.roughness = Math.max(0.88, m.roughness);
-              m.envMapIntensity = 0.20;
-              if (m.normalMap) m.normalScale.set(1.28, 1.28);
+              m.roughness = this.lastPlanarReflections ? 0.84 : 0.90;
+              m.metalness = 0.0;
+              m.envMapIntensity = this.lastPlanarReflections ? 0.24 : 0.14;
+              if (m.normalMap) m.normalScale.set(0.22, 0.22);
+              this.courtMaterials.push(m);
+            } else if (m.name === 'Printed platform deck' || m.name === 'Road deck') {
+              // Crisp matte architectural concrete platform decks with de-noised surface micro-relief
+              m.color.setRGB(m.color.r * 0.96, m.color.g * 0.97, m.color.b * 0.98);
+              m.roughness = 0.94;
+              m.metalness = 0.0;
+              m.envMapIntensity = 0.14;
+              if (m.normalMap) m.normalScale.set(0.28, 0.28);
+              this.propMaterials.push(m);
             } else if (m.name === 'Industrial field concrete') {
-              m.roughness = Math.max(0.88, m.roughness);
-              m.envMapIntensity = 0.20;
-              if (m.normalMap) m.normalScale.set(1.25, 1.25);
+              // Matte architectural concrete walls, ramps & plinths calibrated for near-vertical overhead lighting
+              m.color.setRGB(
+                Math.min(1, m.color.r * 1.32),
+                Math.min(1, m.color.g * 1.32),
+                Math.min(1, m.color.b * 1.34),
+              );
+              m.roughness = 0.94;
+              m.metalness = 0.0;
+              m.envMapIntensity = 0.18;
+              if (m.normalMap) m.normalScale.set(0.38, 0.38);
+              this.propMaterials.push(m);
+            } else if (m.normalMap && m.normalScale.x > 0.08 && maxChan < 0.05) {
+              // Dark powder-coated grilles, fan housings & energy separators (`metal-mr` already yields eff r=0.37..0.44)
+              m.color.setRGB(
+                Math.max(m.color.r, 0.020),
+                Math.max(m.color.g, 0.024),
+                Math.max(m.color.b, 0.030),
+              );
+              m.normalScale.set(0.18, 0.18);
+              m.envMapIntensity = 0.48;
+              this.propMaterials.push(m);
+            } else {
+              m.roughness = Math.max(0.28, m.roughness);
+              if (m.normalMap) m.normalScale.set(0.14, 0.14);
+              m.envMapIntensity = 0.18;
+              if (m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05)) {
+                m.emissiveIntensity = Math.max(2.6, m.emissiveIntensity || 1.0);
+              }
+              this.propMaterials.push(m);
+            }
+          } else {
+            if (m.name === 'Perimeter rails') {
+              m.roughness = 0.58;
+              m.metalness = 0.24;
+              m.envMapIntensity = 0.45;
+              this.propMaterials.push(m);
+            } else if (m.name === 'Perimeter filtered net') {
+              m.transparent = true;
+              m.depthWrite = false;
+              m.opacity = 0.74;
+              m.roughness = 0.90;
+              m.envMapIntensity = 0.10;
+              isTransparent = true;
             } else {
               m.roughness = Math.max(0.28, m.roughness);
               if (m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05)) {
                 m.emissiveIntensity = Math.max(2.6, m.emissiveIntensity || 1.0);
               }
-            }
-          } else {
-            m.roughness = Math.max(0.28, m.roughness);
-            if (m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05)) {
-              m.emissiveIntensity = Math.max(2.6, m.emissiveIntensity || 1.0);
             }
           }
         }
@@ -1851,67 +1948,12 @@ export class ArenaSceneManager {
       updatePropEmissiveMaterials(this.propLightTargets, props, timestampMs * 0.001);
     }
 
-    // 3. Update instanced 17mm/42mm active & resting projectiles
-    this.syncProjectiles(projectiles);
+    // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
+    this.projectileRenderer.update(projectiles, cameraPosThree, timestampMs);
   }
 
-  private syncProjectiles(projectiles: readonly RenderProjectileState[]): void {
-    let active17 = 0;
-    let active42 = 0;
-    let rest17 = 0;
-    let rest42 = 0;
-
-    for (const p of projectiles) {
-      mujocoPosToThree(p.position, _tmpPos);
-      const is42 = p.ammoType === '42mm';
-
-      if (p.isResting) {
-        _tmpQuat.identity();
-        _tmpScale.set(1, 1, 1);
-        _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
-        if (is42) {
-          if (rest42 < MAX_RESTING_PROJECTILES) {
-            this.restingProjectiles42Mesh.setMatrixAt(rest42++, _tmpMat);
-          }
-        } else {
-          if (rest17 < MAX_RESTING_PROJECTILES) {
-            this.restingProjectiles17Mesh.setMatrixAt(rest17++, _tmpMat);
-          }
-        }
-      } else {
-        mujocoDirToThree(p.velocity, _tmpVel);
-        const speed = _tmpVel.length();
-        if (speed > 0.5) {
-          _tmpVel.multiplyScalar(1 / speed);
-          _tmpQuat.setFromUnitVectors(_tmpUp, _tmpVel);
-          const stretch = Math.min(7.0, 1.0 + speed * 0.14);
-          _tmpScale.set(1.15, stretch, 1.15);
-        } else {
-          _tmpQuat.identity();
-          _tmpScale.set(1.15, 1.15, 1.15);
-        }
-        _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
-        if (is42) {
-          if (active42 < MAX_ACTIVE_PROJECTILES) {
-            this.activeProjectiles42Mesh.setMatrixAt(active42++, _tmpMat);
-          }
-        } else {
-          if (active17 < MAX_ACTIVE_PROJECTILES) {
-            this.activeProjectiles17Mesh.setMatrixAt(active17++, _tmpMat);
-          }
-        }
-      }
-    }
-
-    this.activeProjectiles17Mesh.count = active17;
-    this.activeProjectiles42Mesh.count = active42;
-    this.restingProjectiles17Mesh.count = rest17;
-    this.restingProjectiles42Mesh.count = rest42;
-
-    if (active17 > 0) this.activeProjectiles17Mesh.instanceMatrix.needsUpdate = true;
-    if (active42 > 0) this.activeProjectiles42Mesh.instanceMatrix.needsUpdate = true;
-    if (rest17 > 0) this.restingProjectiles17Mesh.instanceMatrix.needsUpdate = true;
-    if (rest42 > 0) this.restingProjectiles42Mesh.instanceMatrix.needsUpdate = true;
+  getProjectileRenderer(): ProjectileTrailRenderer {
+    return this.projectileRenderer;
   }
 
   private clearArenaAndProps(): void {
@@ -1946,6 +1988,7 @@ export class ArenaSceneManager {
     for (let i = 0; i < PROP_TRANSFORM_COUNT; i++) {
       this.propTransformGroups[i].length = 0;
     }
+    this.projectileRenderer.reset();
   }
 
   dispose(): void {
@@ -1961,16 +2004,6 @@ export class ArenaSceneManager {
     }
     this.courtFixtures.length = 0;
 
-    for (const mesh of [
-      this.activeProjectiles17Mesh,
-      this.activeProjectiles42Mesh,
-      this.restingProjectiles17Mesh,
-      this.restingProjectiles42Mesh,
-    ]) {
-      this.scene.remove(mesh);
-      mesh.geometry.dispose();
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const m of mats) m.dispose();
-    }
+    this.projectileRenderer.dispose();
   }
 }

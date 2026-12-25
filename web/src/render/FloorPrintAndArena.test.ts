@@ -378,4 +378,247 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       texSpy.mockRestore();
     }
   });
+
+  it('configures near-vertical overhead truss shadows, opposing rims, non-shadow perimeter, and calibrated PBR/IBL across GLBs', async () => {
+    // Build synthetic field, perimeter, venue, and prop meshes covering all material calibration paths
+    const fieldScene = new THREE.Group();
+    const normalTex = new THREE.Texture();
+    const pvcMat = new THREE.MeshStandardMaterial({
+      name: 'Matte PVC court',
+      color: new THREE.Color(0.162, 0.168, 0.182),
+      roughness: 0.98,
+      metalness: 0,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(0.042, 0.042),
+    });
+    const deckMat = new THREE.MeshStandardMaterial({
+      name: 'Printed platform deck',
+      color: new THREE.Color(0.62, 0.66, 0.72),
+      roughness: 0.98,
+      metalness: 0,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(0.042, 0.042),
+    });
+    const concreteMat = new THREE.MeshStandardMaterial({
+      name: 'Industrial field concrete',
+      color: new THREE.Color(0.286, 0.293, 0.304),
+      roughness: 0.98,
+      metalness: 0,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+    });
+    fieldScene.add(
+      new THREE.Mesh(new THREE.BoxGeometry(28, 0.1, 15), pvcMat),
+      new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 4), deckMat),
+      new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1), concreteMat),
+    );
+
+    const perimScene = new THREE.Group();
+    const railMat = new THREE.MeshStandardMaterial({
+      name: 'Perimeter rails',
+      color: new THREE.Color(0.022, 0.026, 0.032),
+      roughness: 0.96,
+      metalness: 0.08,
+    });
+    const netMat = new THREE.MeshStandardMaterial({
+      name: 'Perimeter filtered net',
+      transparent: true,
+      opacity: 0.74,
+      roughness: 0.98,
+    });
+    const railMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), railMat);
+    const netMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 1), netMat);
+    perimScene.add(railMesh, netMesh);
+
+    const venueScene = new THREE.Group();
+    const tiersMat = new THREE.MeshStandardMaterial({
+      name: 'Grandstand tiers',
+      color: new THREE.Color(0.10, 0.10, 0.10),
+      roughness: 1.0,
+    });
+    const balconyMat = new THREE.MeshStandardMaterial({
+      name: 'Venue balcony edge',
+      color: new THREE.Color(0.2, 0.4, 0.8),
+      emissive: new THREE.Color(0.055, 0.17, 0.42),
+    });
+    const aisleMat = new THREE.MeshStandardMaterial({
+      name: 'Stadium aisle trim',
+      color: new THREE.Color(0.2, 0.126, 0.073),
+      emissive: new THREE.Color(0.2, 0.126, 0.073),
+    });
+    venueScene.add(
+      new THREE.Mesh(new THREE.BoxGeometry(2, 1, 2), tiersMat),
+      new THREE.Mesh(new THREE.BoxGeometry(2, 0.1, 0.1), balconyMat),
+      new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 2), aisleMat),
+    );
+
+    const basePropScene = new THREE.Group();
+    const joint0 = new THREE.Group();
+    joint0.name = 'joint_0';
+    const baseFrameMat = new THREE.MeshStandardMaterial({
+      name: 'Base frame',
+      color: new THREE.Color(0.022, 0.026, 0.031),
+      roughness: 0.78,
+      metalness: 0.14,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(0.09, 0.09),
+    });
+    const propFinishMat = new THREE.MeshStandardMaterial({
+      name: 'Official prop finish',
+      color: new THREE.Color(0.009, 0.011, 0.017),
+      roughness: 0.72,
+      metalness: 0.13,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    const crystalMat = new THREE.MeshStandardMaterial({
+      name: 'Crystal sleeve',
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.18,
+      metalness: 0.04,
+    });
+    crystalMat.userData = { lightRole: 10, team: 0, slot: 0, joint: 0 };
+    const runeDiffuserMat = new THREE.MeshStandardMaterial({
+      name: 'Prop LEDs red',
+      roughness: 0.42,
+      metalness: 0,
+    });
+    runeDiffuserMat.userData = { lightRole: 1, team: 0, slot: 0, joint: 0 };
+    joint0.add(
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), baseFrameMat),
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), propFinishMat),
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), crystalMat),
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), runeDiffuserMat),
+    );
+    basePropScene.add(joint0);
+
+    const mockLoader = {
+      loadJson: vi.fn(async (relPath: string) => {
+        if (relPath === 'arenas/manifest.json') {
+          return {
+            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
+          };
+        }
+        return {
+          files: [
+            { path: 'arenas/rmuc2027_7v7/field.glb' },
+            { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
+            { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
+            { path: 'arenas/rmuc2027_7v7/props/base.glb' },
+          ],
+        };
+      }),
+      loadText: vi.fn(async () => '<mujoco model="props"><worldbody/></mujoco>'),
+      loadGlb: vi.fn(async (relPath: string) => {
+        if (relPath.endsWith('field.glb')) return { scene: fieldScene };
+        if (relPath.endsWith('perimeter.glb')) return { scene: perimScene };
+        if (relPath.endsWith('venue.glb')) return { scene: venueScene };
+        if (relPath.endsWith('base.glb')) return { scene: basePropScene };
+        return { scene: new THREE.Group() };
+      }),
+      loadTexture: vi.fn(async () => new THREE.Texture()),
+      loadHdr: vi.fn(async () => null),
+      resolveUrl: vi.fn(async (relPath: string) => relPath),
+      dispose: vi.fn(),
+    } as unknown as AssetModelLoader;
+
+    const fakeEnvTex = new THREE.Texture();
+    const fakePmrem = {
+      fromScene: vi.fn(() => ({ texture: fakeEnvTex, dispose: vi.fn() })),
+      fromEquirectangular: vi.fn(() => ({ texture: fakeEnvTex, dispose: vi.fn() })),
+      dispose: vi.fn(),
+    };
+
+    const scene = new THREE.Scene();
+    const mgr = new ArenaSceneManager(scene, mockLoader, false, 16);
+    mgr.initEnvironment(fakePmrem);
+    await mgr.loadArena('rmuc2027_7v7', 'default_studio');
+
+    // 1. Overhead keyLight near-vertical (< 2 deg tilt -> < 9cm shadow offset at 3.4m Rune height) + dual opposing non-shadow rims
+    const dirLights = scene.children.filter((c): c is THREE.DirectionalLight => c instanceof THREE.DirectionalLight);
+    expect(dirLights).toHaveLength(3);
+    const keyLight = dirLights.find((l) => l.castShadow)!;
+    const rimLights = dirLights.filter((l) => !l.castShadow);
+    expect(keyLight).toBeDefined();
+    expect(rimLights).toHaveLength(2);
+    const horizOffset = Math.hypot(keyLight.position.x, keyLight.position.z);
+    const tiltDeg = (Math.atan2(horizOffset, keyLight.position.y) * 180) / Math.PI;
+    expect(tiltDeg).toBeLessThan(2.0);
+    expect(3.4 * (horizOffset / keyLight.position.y)).toBeLessThan(0.1);
+    expect(keyLight.shadow.radius).toBeCloseTo(3.2, 2);
+    expect(keyLight.shadow.camera.near).toBeCloseTo(4.0, 2);
+    expect(keyLight.shadow.camera.far).toBeCloseTo(28.0, 2);
+
+    // 2. Perimeter casts/receives ZERO shadows & rails have satin finish
+    const arenaRoot = scene.getObjectByName('ArenaRoot')!;
+    const foundMats = new Map<string, THREE.MeshStandardMaterial>();
+    arenaRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      foundMats.set(mat.name, mat);
+      if (mat.name === 'Perimeter rails' || mat.name === 'Perimeter filtered net') {
+        expect(obj.castShadow).toBe(false);
+        expect(obj.receiveShadow).toBe(false);
+      }
+    });
+    expect(foundMats.get('Matte PVC court')!.roughness).toBeCloseTo(0.84, 2);
+    expect(foundMats.get('Matte PVC court')!.normalScale.x).toBeCloseTo(0.22, 2);
+    expect(foundMats.get('Printed platform deck')!.normalScale.x).toBeCloseTo(0.28, 2);
+    expect(foundMats.get('Industrial field concrete')!.normalScale.x).toBeCloseTo(0.38, 2);
+    expect(foundMats.get('Perimeter rails')!.roughness).toBeCloseTo(0.58, 2);
+    expect(foundMats.get('Perimeter filtered net')!.depthWrite).toBe(false);
+
+    // 3. Venue grandstands darkened to pitch-dark broadcast range
+    const venueRoot = scene.getObjectByName('VenueRoot')!;
+    venueRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      if (mat.name === 'Grandstand tiers') {
+        expect(mat.color.r).toBeCloseTo(0.1 * 0.01, 5);
+        expect(mat.metalness).toBeGreaterThanOrEqual(0.9);
+        expect(mat.envMap).toBe(fakeEnvTex);
+      } else if (mat.name === 'Venue balcony edge') {
+        expect(mat.emissiveIntensity).toBeCloseTo(0.72, 2);
+      } else if (mat.name === 'Stadium aisle trim') {
+        expect(mat.emissiveIntensity).toBeCloseTo(0.16, 2);
+      }
+    });
+
+    // 4. Props: Crystal sleeve upgraded to MeshPhysicalMaterial, metal-mr roughness preserved, AND ALL light targets get explicit envMap
+    const propsRoot = scene.getObjectByName('PropsRoot')!;
+    let checkedCrystal = false;
+    let checkedDiffuser = false;
+    let checkedBaseFrame = false;
+    let checkedPropFinish = false;
+    propsRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      if (mat.name === 'Crystal sleeve') {
+        checkedCrystal = true;
+        expect(mat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+        expect((mat as THREE.MeshPhysicalMaterial).clearcoat).toBe(1.0);
+        expect((mat as THREE.MeshPhysicalMaterial).ior).toBeCloseTo(1.49, 2);
+        expect(mat.envMap).toBe(fakeEnvTex);
+      } else if (mat.name === 'Prop LEDs red') {
+        checkedDiffuser = true;
+        expect(mat.envMap).toBe(fakeEnvTex);
+        expect(mat.envMapIntensity).toBeCloseTo(0.55, 2);
+      } else if (mat.name === 'Base frame') {
+        checkedBaseFrame = true;
+        expect(mat.roughness).toBeGreaterThanOrEqual(0.8);
+        expect(mat.envMap).toBe(fakeEnvTex);
+      } else if (mat.name === 'Official prop finish') {
+        checkedPropFinish = true;
+        expect(mat.roughness).toBeLessThanOrEqual(0.58);
+        expect(mat.envMap).toBe(fakeEnvTex);
+      }
+    });
+    expect(checkedCrystal).toBe(true);
+    expect(checkedDiffuser).toBe(true);
+    expect(checkedBaseFrame).toBe(true);
+    expect(checkedPropFinish).toBe(true);
+
+    mgr.dispose();
+  });
 });

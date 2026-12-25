@@ -95,7 +95,7 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
   it('formats render backend pills and WebRTC connection path badges accurately', () => {
     expect(formatBackendShortLabel('three-webgpu')).toBe('WebGPU');
     expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
-    expect(formatBackendShortLabel('simrender-shm')).toBe('SimRender');
+    expect(formatBackendShortLabel('simrender-shm')).toBe('本地渲染器');
 
     expect(formatConnectionPath('lan-direct').shortLabel).toBe('局域网直连');
     expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
@@ -277,22 +277,27 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       React.createElement(GlobalTopChromeView, { activePopover: 'graphics', inline: true })
     );
     expect(chromeHtml).toContain('战车与操控');
-    expect(chromeHtml).toContain('WebGPU');
-    expect(chromeHtml).toContain('预览自瞄画面（海康视角）');
+    expect(chromeHtml).toContain('画质');
+    expect(chromeHtml).toContain('音频');
+    expect(chromeHtml).not.toContain('预览自瞄画面（海康视角）');
 
     const simHtml = renderWithI18n(
       React.createElement(QuickSimPopover, { onClose: () => {} })
     );
-    expect(simHtml).toContain('算法外设与视觉链路');
+    expect(simHtml).toContain('算法外设');
+    expect(simHtml).toContain('单片机仿真');
     expect(simHtml).toContain('一键扶正');
-    expect(simHtml).toContain('唤醒本地引擎');
     expect(simHtml).not.toContain('simmaster://');
 
     const gfxHtml = renderWithI18n(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} })
     );
-    expect(gfxHtml).toContain('主视角曝光 EV');
-    expect(gfxHtml).toContain('自瞄低曝光 EV');
+    expect(gfxHtml).toContain('主视角曝光');
+    expect(gfxHtml).toContain('自瞄曝光');
+    expect(gfxHtml).toContain('ms');
+    expect(gfxHtml).toContain('本地渲染器');
+    expect(gfxHtml).not.toContain('SimRender');
+    expect(gfxHtml).not.toContain('场地头顶血条');
     expect(gfxHtml).not.toContain('simmaster://');
   });
 
@@ -360,42 +365,34 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(pPanelHtml).not.toContain('simmaster://');
   });
 
-  it('renders 2-stage SettingsOverlay, 3-tab OscilloscopeOverlay, Vt13Overlay & IdentityModal', () => {
-    const stage1Html = renderWithI18n(
-      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: false })
+  it('renders lean Arena ESC confirm, standalone System page, 2-tab OscilloscopeOverlay, Vt13Overlay & IdentityModal', () => {
+    const escHtml = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, screen: 'arena' })
     );
-    expect(stage1Html).toContain('按 ESC 返回');
-    expect(stage1Html).toContain('系统设置 ▸');
-    expect(stage1Html).not.toContain('继续仿真');
-    expect(stage1Html).not.toContain('实时示波器');
-    expect(stage1Html).not.toContain('VT13 遥控器');
-    expect(stage1Html).not.toContain('data-settings-detail-pane');
+    expect(escHtml).toContain('返回主菜单');
+    expect(escHtml).toContain('确认返回');
+    expect(escHtml).not.toContain('继续仿真');
+    expect(escHtml).not.toContain('实时示波器');
+    expect(escHtml).not.toContain('VT13 遥控器');
 
-    const stage2Html = renderWithI18n(
-      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: true })
+    const systemPageHtml = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, screen: 'menu' })
     );
-    expect(stage2Html).toContain('战车板材');
-    expect(stage2Html).toContain('黑 3K 碳纤维');
-    expect(stage2Html).toContain('战车 CNC 件');
-    expect(stage2Html).toContain('FPS 帧率达成');
-
-    const systemTabHtml = renderWithI18n(
-      React.createElement(SettingsOverlay, { isOpen: true, defaultExpanded: true, defaultTab: 'system' })
-    );
-    expect(systemTabHtml).toContain('界面语言');
-    expect(systemTabHtml).toContain('跟随系统');
-    expect(systemTabHtml).toContain('简体中文');
-    expect(systemTabHtml).toContain('English');
-    expect(systemTabHtml).toContain('清空全部网页缓存并刷新');
-    expect(systemTabHtml).toContain('自动保留您的本机身份私钥');
-    expect(systemTabHtml).not.toContain('simmaster://');
+    expect(systemPageHtml).toContain('界面语言');
+    expect(systemPageHtml).toContain('跟随系统');
+    expect(systemPageHtml).toContain('简体中文');
+    expect(systemPageHtml).toContain('English');
+    expect(systemPageHtml).toContain('离线资产');
+    expect(systemPageHtml).toContain('清空全部网页缓存');
+    expect(systemPageHtml).not.toContain('资产源地址');
+    expect(systemPageHtml).not.toContain('simmaster://');
 
     const scopeHtml = renderWithI18n(
       React.createElement(OscilloscopeOverlay, { isOpen: true })
     );
     expect(scopeHtml).toContain('实时波形');
-    expect(scopeHtml).toContain('外设与链路');
     expect(scopeHtml).toContain('3D 位置指示');
+    expect(scopeHtml).not.toContain('外设与链路');
 
     const vt13Html = renderWithI18n(React.createElement(Vt13Overlay, { isOpen: true }));
     expect(vt13Html).toContain('VT13 遥控器');
@@ -472,7 +469,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const mainMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
     expect(mainMenuHtml).toContain('data-global-top-chrome');
     expect(mainMenuHtml).toContain('ROBOMASTER');
-    expect(mainMenuHtml).toContain('创建房间');
+    expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
     expect(mainMenuHtml).toContain('系统设置');
     expect(mainMenuHtml).not.toContain('战车与操控');
@@ -494,7 +491,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     const soloHtml = renderWithI18n(React.createElement(SoloSetupPanel));
     expect(soloHtml).toContain('data-global-top-chrome');
-    expect(soloHtml).toContain('创建房间');
+    expect(soloHtml).toContain('开始比赛');
+    expect(soloHtml).toContain('data-start-match-minimap-preview');
+    expect(soloHtml).not.toContain('场馆环境');
+    expect(soloHtml).not.toContain('初始战车与操控');
 
     const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
     expect(lobbyHtml).toContain('data-global-top-chrome');

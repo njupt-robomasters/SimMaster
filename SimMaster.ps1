@@ -4,16 +4,10 @@ $RepoRoot = $PSScriptRoot
 $PreviewUrl = 'http://localhost:18080'
 
 function Resolve-LatestDesktopExe {
-    $pointer = Join-Path $RepoRoot 'release\LATEST-WIN-X64.txt'
-    if (Test-Path -LiteralPath $pointer -PathType Leaf) {
-        $rel = (Get-Content -LiteralPath $pointer -Raw).Trim()
-        if ($rel) {
-            $candidate = Join-Path (Join-Path $RepoRoot 'release') ($rel -replace '/', '\')
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-        }
+    foreach ($rel in @('release\win-x64\SimMaster.exe', 'release\dist\win-x64\SimMaster.exe')) {
+        $candidate = Join-Path $RepoRoot $rel
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }
-    $fallback = Join-Path $RepoRoot 'release\win-x64\SimMaster.exe'
-    if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
     return $null
 }
 
@@ -22,17 +16,17 @@ function Show-Help {
 SimMaster 2027 - Windows Entrypoint
 
 Usage:
-  .\SimMaster.ps1                      Launch release\win-x64\SimMaster.exe if present,
+  .\SimMaster.ps1                      Launch release\win-x64\SimMaster.exe (or release\dist\win-x64\SimMaster.exe),
                                        else start preview server and open $PreviewUrl
   .\SimMaster.ps1 <command> [args...]
 
 Commands:
   web [--dev | --port N | --dir PATH]  Serve tmp\preview\web\ (or Vite dev with --dev)
-  desktop [--dev | args...]            Launch release\win-x64\SimMaster.exe (or Electron dev)
+  desktop [--dev | args...]            Launch packaged SimMaster.exe (or Electron dev)
   build [engine args...]               Build web, desktop shell, and .NET engine
   build-assets [args...]               Build shared compressed 3D assets and manifest
   test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package web zip, desktop release, and SHA256SUMS.txt
+  package [args...]                    Package release\web\, desktop copies, dist\*.zip, and dist\SHA256SUMS.txt
   clean                                Remove build, preview mirror, and release outputs
   install-deps [pnpm args...]          Install workspace dependencies and generate proto
   help                                 Show this help message

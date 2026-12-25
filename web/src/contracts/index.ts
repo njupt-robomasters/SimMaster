@@ -7,3 +7,4 @@ export * from './Identity';
 export * from './NetworkTypes';
 export * from './InputAdapter';
 export * from './LogTypes';
+export * from './StartingFormation';

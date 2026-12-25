@@ -49,6 +49,43 @@ export {
   type TouchControlState,
 };
 
+export const VT13_KEY_BIT_F = 0x0200; // Official RoboMaster VT13 / 0x0304 bit 9 (KeyF)
+
+/**
+ * Official RoboMaster 16-key VT13 / 0x0304 keyboard bitmask mapping
+ * (`RobotInput.GetInputStatus @ 0x31B820`: W,S,A,D,Shift,Ctrl,Q,E,R,F,G,Z,X,C,V,B).
+ */
+export const VT13_KEY_BITMASK_MAP: Readonly<Record<string, number>> = {
+  KeyW: 1 << 0,
+  KeyS: 1 << 1,
+  KeyA: 1 << 2,
+  KeyD: 1 << 3,
+  ShiftLeft: 1 << 4,
+  ShiftRight: 1 << 4,
+  ControlLeft: 1 << 5,
+  ControlRight: 1 << 5,
+  KeyQ: 1 << 6,
+  KeyE: 1 << 7,
+  KeyR: 1 << 8,
+  KeyF: VT13_KEY_BIT_F, // bit 9 (0x0200) — dual-dispatched alongside Power Rune hold
+  KeyG: 1 << 10,
+  KeyZ: 1 << 11,
+  KeyX: 1 << 12,
+  KeyC: 1 << 13,
+  KeyV: 1 << 14,
+  KeyB: 1 << 15,
+};
+
+/** Computes the official 16-bit VT13 keyboard bitmask from currently pressed DOM key codes. */
+export function computeVt13KeyboardMask(pressedCodes: ReadonlySet<string>): number {
+  let mask = 0;
+  for (const code of pressedCodes) {
+    const bit = VT13_KEY_BITMASK_MAP[code];
+    if (bit !== undefined) mask |= bit;
+  }
+  return mask;
+}
+
 export interface InputAdapterCallbacks {
   onAction?: (action: PlayerActionKind) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
@@ -70,6 +107,8 @@ export interface InputAdapterCallbacks {
   onPointerLockChange?: (locked: boolean) => void;
   onActiveDeviceChange?: (device: InputDeviceKind) => void;
   onRuneHoldProgress?: (progress: number) => void;
+  /** Fired whenever the official 16-bit VT13 keyboard bitmask changes (includes KeyF -> bit 9 0x0200). */
+  onVt13KeysChange?: (keyMask: number, pressedCodes: ReadonlySet<string>) => void;
 }
 
 export interface InputAdapterOptions {
@@ -87,6 +126,8 @@ export interface InputAdapterOptions {
   isLoggedInPlayer?: boolean;
   robotActiveOnline?: boolean;
   allowDirectDrive?: boolean;
+  /** Official BigRuneStatus gate (logged-in alive Infantry + activatable rune). Defaults true for unit tests. */
+  canActivatePowerRune?: boolean;
   robotCapabilities?: RobotInputCapabilities;
   runeHoldDurationMs?: number;
   callbacks?: InputAdapterCallbacks;
@@ -114,6 +155,8 @@ export class InputAdapter {
   private isLoggedInPlayer: boolean;
   private robotActiveOnline: boolean;
   private allowDirectDrive: boolean;
+  private canActivatePowerRune: boolean;
+  private lastVt13KeyMask = 0;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
   private suspended = false;
 
@@ -147,6 +190,7 @@ export class InputAdapter {
     this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
     this.robotActiveOnline = options.robotActiveOnline ?? true;
     this.allowDirectDrive = options.allowDirectDrive ?? true;
+    this.canActivatePowerRune = options.canActivatePowerRune ?? true;
     this.callbacks = options.callbacks ?? {};
 
     this.pointer = new PointerCaptureController({
@@ -207,13 +251,25 @@ export class InputAdapter {
     isLoggedInPlayer?: boolean;
     robotActiveOnline?: boolean;
     allowDirectDrive?: boolean;
+    canActivatePowerRune?: boolean;
     robotCapabilities?: RobotInputCapabilities;
   }): void {
     if (ctx.isLoggedInPlayer !== undefined) this.isLoggedInPlayer = ctx.isLoggedInPlayer;
     if (ctx.robotActiveOnline !== undefined) this.robotActiveOnline = ctx.robotActiveOnline;
     if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
+    if (ctx.canActivatePowerRune !== undefined) {
+      this.canActivatePowerRune = ctx.canActivatePowerRune;
+      if (!ctx.canActivatePowerRune) this.latch.endRuneHold(this.latchCallbacks());
+    }
     if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
     if (!this.canDriveRobot()) this.pointer.onDriverRevoked(this.pointerCallbacks());
+    this.emitVt13KeysIfChanged();
+  }
+
+  /** Returns the official 16-bit VT13 keyboard bitmask (0 when suspended or spectating). */
+  public getVt13KeyboardMask(): number {
+    if (this.suspended || !this.isLoggedInPlayer) return 0;
+    return computeVt13KeyboardMask(this.pressedCodes);
   }
 
   public setRobotCapabilities(caps: RobotInputCapabilities): void { this.latch.setRobotCapabilities(caps); }
@@ -395,6 +451,14 @@ export class InputAdapter {
     this.pressedCodes.clear();
     this.latch.clearTransient(this.latchCallbacks());
     this.pointer.clearTransient(this.pointerCallbacks());
+    this.emitVt13KeysIfChanged();
+  }
+
+  private emitVt13KeysIfChanged(): void {
+    const mask = this.getVt13KeyboardMask();
+    if (mask === this.lastVt13KeyMask) return;
+    this.lastVt13KeyMask = mask;
+    this.callbacks.onVt13KeysChange?.(mask, new Set(this.pressedCodes));
   }
 
   private driverContext(): PointerDriverContext {
@@ -455,9 +519,14 @@ export class InputAdapter {
   private processKeyDown(code: string, nowMs: number, repeat: boolean): void {
     this.pressedCodes.add(code);
     this.setActiveDevice('keyboard-mouse');
+    // Official RoboMasterClient parity: NEVER swallow KeyF before Power Rune hold,
+    // and ALWAYS dual-dispatch KeyF (bit 9 = 0x0200) to the VT13 keyboard bitmask!
+    this.emitVt13KeysIfChanged();
     const kb = this.keyBindings;
     if (isMatchingKeyCode(code, kb.powerRuneInteract)) {
-      if (!repeat) this.latch.beginRuneHold(nowMs, this.latchCallbacks());
+      if (!repeat && this.canActivatePowerRune) {
+        this.latch.beginRuneHold(nowMs, this.latchCallbacks());
+      }
       return;
     }
     if (repeat) return;
@@ -485,6 +554,7 @@ export class InputAdapter {
 
   private processKeyUp(code: string): void {
     this.pressedCodes.delete(code);
+    this.emitVt13KeysIfChanged();
     if (isMatchingKeyCode(code, this.keyBindings.powerRuneInteract)) this.latch.endRuneHold(this.latchCallbacks());
   }
 }

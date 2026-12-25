@@ -14,14 +14,31 @@
     - `web/dist/`：Vite 标准跨平台网页构建输出（同时作为静态部署、Electron 桌面与未来手机 PWA/Capacitor 的唯一前端输入）；
     - 原生后端中间产物按目标 RID 隔离（如 `backend/.artifacts/<rid>/`，含 `win-x64` / `linux-x64` / `osx-arm64`），修正目前复制旧仓 `Directory.Build.props` 误在 `backend/build/` 落盘的错位，同时保证 Windows + WSL2 共享文件系统编译零碰撞；
     - 常驻 `18080` 体验服若为防文件锁需原子替换镜像，建议放到 `tmp/preview/`，不占仓库根目录。
-  - **根目录统一最终对外交付目录 `release/`**：
-    - 对齐 GitHub Releases 习惯命名，方便直接上传分发：
-      - 正式 Tag：`SimMaster-v<semver>-web.zip`、`SimMaster-v<semver>-win-x64.zip`、`SimMaster-v<semver>-linux-x64.tar.gz`（及后续 `.AppImage` / `macos-arm64.dmg`）+ `SHA256SUMS.txt`；
-      - 无 Tag 开发构建：带 Git 短哈希，例如 `SimMaster-<semver>-dev.<short-sha>-win-x64.zip`（同时可保留解压目录 `release/win-x64/` 供日常双击体验）。
+  - **根目录统一最终对外交付目录 `release/`（人机最高频交互目录，清晰直观且不阻塞“边玩旧版、AI 边编新版”）**：
+    - 废除多层嵌套的 `release/builds/` 目录和 `LATEST-*.txt` 指针文件，严禁新旧哈希压缩包混在同一张 `SHA256SUMS.txt` 里。
+    - 推荐结构（外层维护唯一最新一份 + `dist/` 下同时保留一份解压副本与真 `.zip` 压缩包）：
+      ```text
+      release/
+      ├── web/                                # 最新网页静态成品（单份最新，可直接部署/预览）
+      ├── win-x64/                            # 最新 Windows 免安装成品（单份最新，每次编译更新此处）
+      ├── linux-x64/                          # 最新 Linux 免安装成品（编 Linux 时产出）
+      └── dist/                               # 发版与独立体验目录（同时含不压缩副本 + 真 .zip + 校验表）
+          ├── win-x64/                        #   不压缩解压副本（与外层隔离，方便边玩边编）
+          ├── SimMaster-v0.13.1-web.zip       #   无 Tag 开发版用短哈希，如 SimMaster-1c73053-web.zip
+          ├── SimMaster-v0.13.1-win-x64.zip   #   全平台统一真 DEFLATE .zip（不再维护 .tar / .tar.gz）
+          ├── SimMaster-v0.13.1-linux-x64.zip #   Linux ZIP 显式写入 POSIX 0o100755 可执行权限位
+          └── SHA256SUMS.txt                  #   严格只包含当前 dist/ 内的 .zip 压缩包
+      ```
+    - **边玩边编防锁机制**：打包先在 `tmp/` 组装并打好 `release/dist/*.zip`（同时自动清理 `dist/` 下旧版本/旧哈希的旧 `.zip`），再分别尝试同步到 `release/win-x64/` 和 `release/dist/win-x64/`；若其中任意一份正好被运行中的 `SimMaster.exe` 锁住，不强杀、不报错中止，仅打印提示跳过被锁的那一份，另一份与 `.zip` 照常无损更新。
+    - **【紧急 Bug 修复 + 全平台统一真 ZIP】**：当前 `release/*.zip` 实际是未压缩 POSIX TAR（`scripts/package-desktop.mjs` 调 `tar -a -c -f .xxx.zip.tmp-12345`，因后缀非 `.zip` 导致 Windows `bsdtar -a` 退化为 `ustar`，体积暴涨到 725 MB 且 Windows 双击打不开）。需立即修复为真 DEFLATE ZIP（并校验开头魔数 `50 4B 03 04`），同时全平台统一只发 `.zip`、不维护 `.tar` / `.tar.gz`（Linux 包用 `python zipfile` / `electron-builder` 显式保留可执行文件 `+x` 权限位）。
 
-### 2. 跨平台桌面打包升级为标准 `electron-builder`
+### 2. 跨平台桌面打包升级为标准 `electron-builder` + 替换官方 Logo 与包体瘦身
 - 目前 `scripts/package-desktop.mjs` 为手写 Win-x64 专用脚本，后续扩展 Linux / macOS 维护成本高。
 - 建议迁移到开源标准 **`electron-builder`**（一套配置覆盖 Windows + Linux，预留 macOS，标准管理 `extraResources` 与 `simmaster://` 协议注册）。
+- **替换 Electron 默认 Logo 为 SimMaster 官方图标**：
+  - 复用原仓 `E:\rm\code\potential\SimMaster\src\SimMaster.Shell\Assets\SimMaster.ico` 及高清 PNG（或由 `assets/images/brand/emblem.png` 生成 256×256/512×512），按 `electron-builder` 惯例放入 `desktop/build/`（`icon.ico` / `icon.png`）；
+  - 通过 `electron-builder`（或 `rcedit`）真正替换 `SimMaster.exe` 的 PE 图标与产品元数据（不要只重命名 `electron.exe`）；同时在 `desktop/src/main.cjs` 的 `BrowserWindow({ icon })` 和 `web/index.html` 的 `<link rel="icon">` 同步挂上官方图标，让资源管理器、任务栏、窗口标题栏与浏览器标签页全统一。
+- **桌面包体顺手瘦身**：修好真 DEFLATE ZIP（预计立刻从 725 MB 降到 ~310–330 MB），并在打包时裁剪 `locales/` 中未使用的 50+ 种语言包（仅保留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`，解压再立省 ~40 MB）。
 - 跨平台构建以 **Windows 编译为核心交付，同时支持 Linux 编译**（前端、`dotnet publish -r <rid>` 与基于 `koffi` 的 Electron 壳均支持按 RID 隔离产出；若涉及 Linux 原生 C++ `SimRender` 可通过本机 WSL2 调度）；后续可补 `.github/workflows/release.yml` 矩阵构建自动发 GitHub Release。
 
 ### 3. `scripts/` 目录瘦身与根目录人类操作入口
@@ -52,6 +69,9 @@
 - **精简公开用户 ID（去无用前缀 `sm1_`）**：
   - 底层鉴权与排行榜主键始终认完整 Ed25519 公钥（零碰撞）；
   - 对外展示 ID 去掉无用前缀 `sm1_`，建议改为由公钥 SHA-256 确定性派生的 **12 位纯数字 UID**（UI 分组显示如 `4829-1034-7261`，在 $10^4$ 用户规模下碰撞率仅 `0.005%`，且底层完整公钥兜底保证绝不串号）。
+- **延后建档时机 + 默认系统用户名预填**：
+  - 点“加入比赛”进入多人大厅浏览房间列表时**不再立刻弹窗逼人建密钥**（移除 `useAppStore.ts` 中 `enterMultiplayer` 入口的硬拦截）；让用户先自由逛大厅、挑好房间，**直到真正点击“确认加入房间”或“确认创建房间”那一刻**若本地无身份再弹出极简建档弹窗，确认后自动继续进房/建房；
+  - 在 Electron 桌面端（或连接本地引擎时），可通过 Node `os.userInfo().username` / `.NET Environment.UserName` 读取当前电脑用户名作为首次建档昵称的**可编辑预填默认值**（纯网页因浏览器沙箱无法读取系统用户名，保持简洁默认占位即可）；密钥仍统一用 `IndexedDB` + `.pem` 备份，不强绑 Windows 凭据管理器以保持跨平台一致性。
 
 ### 6. Electron 桌面端防后台节流与物理对拍护栏
 - **Electron 显式禁用后台节流与 Win11 EcoQoS**：在 `desktop/src/main.cjs` 启动参数中补充 `--disable-features=UseEcoQoSForBackgroundProcess`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-backgrounding-occluded-windows`，避免桌面端切窗口后渲染/WebRTC 卡顿。

@@ -1,0 +1,384 @@
+import type { PeerConnectionPath, RoomMemberView } from '@/contracts';
+import {
+  LinkStateRouter,
+  computeNodeTag16,
+  type DeviceRelayClass,
+  type LinkLossTier,
+  type LinkStateAdvertisement,
+  type LinkTransportKind,
+  type LsaNeighborEntry,
+  type MeshNodeId,
+  type RoutingTableEntry,
+  type TopologyGraphSnapshot,
+} from '@/net/mesh';
+import { SM_THEME } from '../arenaTheme';
+
+export interface SeatBadgeInfo {
+  short: string;
+  full: string;
+  color: string;
+  team: 'red' | 'blue' | 'spectator';
+}
+
+export interface MeshEdgeHint {
+  fromId: MeshNodeId;
+  toId: MeshNodeId;
+  rttMs: number;
+  transport: LinkTransportKind;
+  lossTier?: LinkLossTier;
+}
+
+export type PeerLinkBadgeTone = 'self' | 'lan' | 'ipv6' | 'ipv4' | 'multihop' | 'relay' | 'offline';
+
+export interface PeerLinkBadge {
+  label: string;
+  tone: PeerLinkBadgeTone;
+  color: string;
+  bg: string;
+  border: string;
+  rttMs: number | null;
+  relayCount: number;
+}
+
+export interface RoomTopologySummary {
+  totalNodes: number;
+  onlineNodes: number;
+  directCount: number;
+  multiHopCount: number;
+  relayCount: number;
+  unreachableCount: number;
+  avgRttMs: number | null;
+  modeLabel: string;
+}
+
+export interface RoomTopologyNodeView {
+  nodeId: MeshNodeId;
+  displayName: string;
+  seat: SeatBadgeInfo;
+  roleLabel: string;
+  isSelf: boolean;
+  isOwner: boolean;
+  isActingHost: boolean;
+  isAdmin: boolean;
+  isOnline: boolean;
+  deviceClass: DeviceRelayClass;
+  directNeighborCount: number;
+  relayLoadFlows: number;
+  linkBadge: PeerLinkBadge;
+  route: RoutingTableEntry | null;
+}
+
+export interface RoomTopologyEdgeView {
+  key: string;
+  fromId: MeshNodeId;
+  toId: MeshNodeId;
+  rttMs: number;
+  transport: LinkTransportKind;
+  bidirectional: boolean;
+  onSelfSpt: boolean;
+}
+
+export interface RoomTopologyModel {
+  snapshot: TopologyGraphSnapshot;
+  nodes: readonly RoomTopologyNodeView[];
+  edges: readonly RoomTopologyEdgeView[];
+  linkBadges: Readonly<Record<string, PeerLinkBadge>>;
+  summary: RoomTopologySummary;
+}
+
+export interface RoomTopologyBuildInput {
+  members: readonly RoomMemberView[];
+  selfPeerId: string;
+  actingHostPeerId?: string | null;
+  topologyOverride?: TopologyGraphSnapshot | null;
+  meshLinks?: readonly MeshEdgeHint[];
+  unreachablePeerIds?: readonly string[];
+  nowMs?: number;
+}
+
+export interface NodeLayoutPoint { x: number; y: number; }
+
+const SEAT_ROLE_LABELS: Readonly<Record<number, string>> = { 1: '英雄', 3: '步兵', 4: '步兵', 6: '空中', 7: '哨兵' };
+
+const BADGE_STYLES: Readonly<Record<PeerLinkBadgeTone, { color: string; bg: string; border: string }>> = {
+  self: { color: '#34D399', bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(52, 211, 153, 0.48)' },
+  lan: { color: '#34D399', bg: 'rgba(16, 185, 129, 0.14)', border: 'rgba(52, 211, 153, 0.44)' },
+  ipv6: { color: '#22D3EE', bg: 'rgba(6, 182, 212, 0.16)', border: 'rgba(34, 211, 238, 0.48)' },
+  ipv4: { color: '#38BDF8', bg: 'rgba(56, 189, 248, 0.15)', border: 'rgba(56, 189, 248, 0.45)' },
+  multihop: { color: '#A5B4FC', bg: 'rgba(99, 102, 241, 0.20)', border: 'rgba(129, 140, 248, 0.56)' },
+  relay: { color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.50)' },
+  offline: { color: '#FCA5A5', bg: 'rgba(230, 57, 70, 0.16)', border: 'rgba(230, 57, 70, 0.45)' },
+};
+
+export const TRANSPORT_STROKE_COLORS: Readonly<Record<LinkTransportKind | 'multihop', string>> = {
+  lan: '#34D399', ipv6: '#22D3EE', 'ipv4-direct': '#38BDF8', multihop: '#818CF8', turn: '#F59E0B',
+};
+
+export function formatSeatBadge(robotId: number, role: number): SeatBadgeInfo {
+  if (role !== 0 || robotId <= 0) return { short: '观战', full: '观众', color: '#7A92AD', team: 'spectator' };
+  const isBlue = robotId >= 100;
+  const num = isBlue ? robotId - 100 : robotId;
+  const roleName = SEAT_ROLE_LABELS[num] ?? '战车';
+  return isBlue
+    ? { short: `蓝${num}`, full: `蓝 ${num} ${roleName}`, color: SM_THEME.blue, team: 'blue' }
+    : { short: `红${num}`, full: `红 ${num} ${roleName}`, color: SM_THEME.red, team: 'red' };
+}
+
+export function mapConnectionPathToTransport(path: PeerConnectionPath): LinkTransportKind {
+  if (path === 'lan-direct' || path === 'offline-lan' || path === 'local-host') return 'lan';
+  if (path === 'ipv6-direct') return 'ipv6';
+  return path === 'ipv4-stun' ? 'ipv4-direct' : 'turn';
+}
+
+export function undirectedEdgeKey(a: MeshNodeId, b: MeshNodeId): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+export function formatDeviceClassLabel(deviceClass: DeviceRelayClass): string {
+  return deviceClass === 'desktop' ? '桌面引擎' : deviceClass === 'mobile' ? '移动端' : '网页端';
+}
+
+const makeBadge = (tone: PeerLinkBadgeTone, label: string, rttMs: number | null, relayCount = 0): PeerLinkBadge =>
+  ({ label, tone, rttMs, relayCount, ...BADGE_STYLES[tone] });
+
+function formatPeerBadgeFromRoute(member: RoomMemberView, isSelf: boolean, route?: RoutingTableEntry): PeerLinkBadge {
+  if (isSelf) return makeBadge('self', '本机', 0);
+  if (!member.isOnline) return makeBadge('offline', '离线', null);
+  if (!route) return makeBadge('offline', '重连中', null);
+  const rtt = Math.max(0, Math.round(route.estimatedRttMs));
+  if (route.relayCount > 0) return makeBadge('multihop', route.pathLabel, rtt, route.relayCount);
+  if (route.usesTurn || route.directTransport === 'turn') return makeBadge('relay', `中继 ${rtt}ms`, rtt);
+  if (route.directTransport === 'lan') return makeBadge('lan', `直连·LAN ${rtt}ms`, rtt);
+  if (route.directTransport === 'ipv6') return makeBadge('ipv6', `直连·IPv6 ${rtt}ms`, rtt);
+  return makeBadge('ipv4', `直连·IPv4 ${rtt}ms`, rtt);
+}
+
+function inferDefaultMeshLinks(
+  members: readonly RoomMemberView[],
+  selfPeerId: string,
+  unreachableSet: ReadonlySet<string>
+): MeshEdgeHint[] {
+  const online = members.filter((m) => m.isOnline && m.connectionPath !== 'connecting');
+  if (online.length <= 1) return [];
+  const links: MeshEdgeHint[] = [];
+  const seen = new Set<string>();
+  const addLink = (a: string, b: string, rttMs: number, transport: LinkTransportKind) => {
+    if (a === b) return;
+    const key = undirectedEdgeKey(a, b);
+    if (seen.has(key)) return;
+    seen.add(key);
+    links.push({ fromId: a, toId: b, rttMs: Math.max(1, Math.round(rttMs)), transport, lossTier: 0 });
+  };
+
+  const bridge =
+    online.find((m) => m.peerId !== selfPeerId && !unreachableSet.has(m.peerId) && m.hasLocalEngine) ??
+    online.find((m) => m.peerId !== selfPeerId && !unreachableSet.has(m.peerId) && m.connectionPath !== 'turn-relay') ??
+    null;
+
+  for (const m of online) {
+    if (m.peerId === selfPeerId) continue;
+    const tr = mapConnectionPathToTransport(m.connectionPath);
+    const rtt = m.rttMs > 0 ? m.rttMs : tr === 'lan' ? 2 : tr === 'ipv6' ? 14 : tr === 'ipv4-direct' ? 24 : 62;
+    if (unreachableSet.has(m.peerId)) {
+      if (bridge && bridge.peerId !== m.peerId) {
+        addLink(bridge.peerId, m.peerId, Math.max(8, Math.round(rtt * 0.65)), tr === 'turn' ? 'ipv4-direct' : tr);
+      }
+      continue;
+    }
+    addLink(selfPeerId, m.peerId, rtt, tr);
+  }
+
+  const anchor = online.find((m) => m.isActingHost || m.isOwner) ?? bridge;
+  if (anchor && online.length >= 3) {
+    for (const m of online) {
+      if (m.peerId === anchor.peerId || m.peerId === selfPeerId) continue;
+      addLink(anchor.peerId, m.peerId, m.rttMs > 0 ? Math.max(2, Math.round(m.rttMs * 0.9)) : 16, mapConnectionPathToTransport(m.connectionPath));
+    }
+  }
+  return links;
+}
+
+function runLinkStateRouter(
+  members: readonly RoomMemberView[],
+  selfPeerId: string,
+  links: readonly MeshEdgeHint[],
+  nowMs: number
+): TopologyGraphSnapshot {
+  const selfMember = members.find((m) => m.peerId === selfPeerId);
+  const router = new LinkStateRouter(selfPeerId, {
+    deviceClass: selfMember?.hasLocalEngine ? 'desktop' : 'browser-pc',
+    isDualStack: Boolean(selfMember?.hasLocalEngine || selfMember?.connectionPath === 'ipv6-direct'),
+    nowMs,
+    requireBidirectional: true,
+  });
+
+  for (const m of members) {
+    const seat = formatSeatBadge(m.robotId, m.role);
+    router.setDisplayName(m.peerId, m.role === 0 && m.robotId > 0 ? seat.short : m.displayName);
+  }
+
+  const adjByNode = new Map<string, LsaNeighborEntry[]>();
+  const pushAdj = (from: string, to: string, rttMs: number, transport: LinkTransportKind, lossTier: LinkLossTier) => {
+    const list = adjByNode.get(from) ?? [];
+    list.push({ neighborId: to, neighborTag: computeNodeTag16(to), rttMs, transport, lossTier });
+    adjByNode.set(from, list);
+  };
+
+  for (const edge of links) {
+    if (edge.fromId === edge.toId) continue;
+    const loss = edge.lossTier ?? 0;
+    if (edge.fromId === selfPeerId) router.upsertDirectNeighbor(edge.toId, edge.rttMs, edge.transport, nowMs, loss);
+    else if (edge.toId === selfPeerId) router.upsertDirectNeighbor(edge.fromId, edge.rttMs, edge.transport, nowMs, loss);
+    pushAdj(edge.fromId, edge.toId, edge.rttMs, edge.transport, loss);
+    pushAdj(edge.toId, edge.fromId, edge.rttMs, edge.transport, loss);
+  }
+
+  for (const m of members) {
+    if (m.peerId === selfPeerId || !m.isOnline) continue;
+    const lsa: LinkStateAdvertisement = {
+      originId: m.peerId,
+      originTag: computeNodeTag16(m.peerId),
+      seq: 1,
+      deviceClass: m.hasLocalEngine ? 'desktop' : 'browser-pc',
+      activeRelayFlows: 0,
+      isDualStack: Boolean(m.hasLocalEngine || m.connectionPath === 'ipv6-direct' || m.connectionPath === 'lan-direct'),
+      isBackgroundTab: false,
+      urgent: false,
+      lsaTtl: 6,
+      timestampMs: nowMs,
+      neighbors: adjByNode.get(m.peerId) ?? [],
+    };
+    router.ingestLsa(lsa, nowMs);
+  }
+  return router.getTopologySnapshot();
+}
+
+export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopologyModel {
+  const { members, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, unreachablePeerIds, nowMs = 1000 } = input;
+  const effectiveLinks = meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, new Set(unreachablePeerIds ?? []));
+  const snapshot = topologyOverride ?? runLinkStateRouter(members, selfPeerId, effectiveLinks, nowMs);
+
+  const memberById = new Map(members.map((m) => [m.peerId, m]));
+  const snapNodeById = new Map(snapshot.nodes.map((n) => [n.nodeId, n]));
+  const relayLoadByNode = new Map<string, number>();
+  for (const route of snapshot.routes.values()) {
+    for (let i = 1; i < route.path.length - 1; i++) {
+      relayLoadByNode.set(route.path[i], (relayLoadByNode.get(route.path[i]) ?? 0) + 1);
+    }
+  }
+
+  const neighborCountByNode = new Map<string, Set<string>>();
+  const dedupEdges = new Map<string, RoomTopologyEdgeView>();
+  for (const e of snapshot.edges) {
+    const nbrs = neighborCountByNode.get(e.fromId) ?? new Set<string>();
+    nbrs.add(e.toId);
+    neighborCountByNode.set(e.fromId, nbrs);
+    const key = undirectedEdgeKey(e.fromId, e.toId);
+    const prev = dedupEdges.get(key);
+    dedupEdges.set(key, prev
+      ? { ...prev, rttMs: Math.max(prev.rttMs, Math.round(e.rttMs)), bidirectional: prev.bidirectional || e.bidirectional, onSelfSpt: prev.onSelfSpt || e.onSelfSpt }
+      : { key, fromId: e.fromId, toId: e.toId, rttMs: Math.max(0, Math.round(e.rttMs)), transport: e.transport, bidirectional: e.bidirectional, onSelfSpt: e.onSelfSpt });
+  }
+
+  const linkBadges: Record<string, PeerLinkBadge> = {};
+  const nodes: RoomTopologyNodeView[] = [];
+  const orderedIds = Array.from(new Set([...members.map((m) => m.peerId), ...snapshot.nodes.map((n) => n.nodeId)]));
+  let directCount = 0, multiHopCount = 0, relayCount = 0, unreachableCount = 0;
+  const rtts: number[] = [];
+
+  for (const peerId of orderedIds) {
+    const snapNode = snapNodeById.get(peerId);
+    const member: RoomMemberView = memberById.get(peerId) ?? {
+      peerId, publicPlayerId: peerId, displayName: snapNode?.displayName ?? peerId,
+      role: 1, robotId: 0, profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: false,
+      isOnline: true, isVerifiedIdentity: false, connectionPath: 'ipv4-stun', rttMs: 0,
+      hasLocalEngine: snapNode?.deviceClass === 'desktop',
+    };
+    const isSelf = peerId === snapshot.selfId;
+    const isActingHost = Boolean(member.isActingHost || (actingHostPeerId === peerId && !member.isOwner));
+    const route = snapshot.routes.get(peerId);
+    const badge = formatPeerBadgeFromRoute(member, isSelf, route);
+    linkBadges[peerId] = badge;
+
+    if (!isSelf && member.isOnline) {
+      if (!route) unreachableCount++;
+      else {
+        rtts.push(route.estimatedRttMs);
+        if (route.relayCount > 0) multiHopCount++;
+        else if (route.usesTurn || route.directTransport === 'turn') relayCount++;
+        else directCount++;
+      }
+    }
+
+    nodes.push({
+      nodeId: peerId,
+      displayName: member.displayName,
+      seat: formatSeatBadge(member.robotId, member.role),
+      roleLabel: member.isOwner ? '房主' : isActingHost ? '代理房主' : member.isAdmin ? '管理员' : '成员',
+      isSelf, isOwner: member.isOwner, isActingHost, isAdmin: member.isAdmin, isOnline: member.isOnline,
+      deviceClass: snapNode?.deviceClass ?? (member.hasLocalEngine ? 'desktop' : 'browser-pc'),
+      directNeighborCount: neighborCountByNode.get(peerId)?.size ?? 0,
+      relayLoadFlows: Math.max(snapNode?.activeRelayFlows ?? 0, relayLoadByNode.get(peerId) ?? 0),
+      linkBadge: badge,
+      route: route ?? null,
+    });
+  }
+
+  const onlineNodes = nodes.filter((n) => n.isOnline).length;
+  const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
+  const modeLabel =
+    onlineNodes <= 1 ? '单机本机'
+      : unreachableCount > 0 ? '部分受限'
+        : multiHopCount > 0 ? '多跳混合组网'
+          : relayCount > 0 && directCount === 0 ? '中继回退' : '全直连组网';
+
+  return {
+    snapshot,
+    nodes,
+    edges: Array.from(dedupEdges.values()),
+    linkBadges,
+    summary: { totalNodes: nodes.length, onlineNodes, directCount, multiHopCount, relayCount, unreachableCount, avgRttMs, modeLabel },
+  };
+}
+
+export function computeTopologyLayout(
+  nodes: readonly RoomTopologyNodeView[],
+  width: number,
+  height: number
+): Map<MeshNodeId, NodeLayoutPoint> {
+  const pos = new Map<MeshNodeId, NodeLayoutPoint>();
+  const cx = width / 2, cy = height / 2;
+  if (nodes.length === 0) return pos;
+  if (nodes.length === 1) { pos.set(nodes[0].nodeId, { x: cx, y: cy }); return pos; }
+
+  const selfNode = nodes.find((n) => n.isSelf) ?? nodes[0];
+  const rank = (n: RoomTopologyNodeView) => (n.isOwner || n.isActingHost ? 0 : n.isAdmin ? 1 : 2);
+  const others = nodes.filter((n) => n.nodeId !== selfNode.nodeId).sort((a, b) => rank(a) - rank(b) || a.nodeId.localeCompare(b.nodeId));
+  pos.set(selfNode.nodeId, { x: cx, y: cy });
+
+  const rx = Math.max(96, Math.min(width * 0.36, 230));
+  const ry = Math.max(76, Math.min(height * 0.34, 155));
+  const step = (Math.PI * 2) / others.length;
+  others.forEach((node, idx) => {
+    const angle = -Math.PI / 2 + idx * step;
+    pos.set(node.nodeId, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
+  });
+  return pos;
+}
+
+export function getHighlightedRouteElements(
+  snapshot: TopologyGraphSnapshot,
+  focusPeerId: string | null
+): { edgeKeys: Set<string>; nodeIds: Set<string> } {
+  const edgeKeys = new Set<string>(), nodeIds = new Set<string>();
+  if (!focusPeerId) return { edgeKeys, nodeIds };
+  nodeIds.add(focusPeerId);
+  if (focusPeerId === snapshot.selfId) return { edgeKeys, nodeIds };
+  const route = snapshot.routes.get(focusPeerId);
+  if (!route) return { edgeKeys, nodeIds };
+  for (let i = 0; i < route.path.length; i++) {
+    nodeIds.add(route.path[i]);
+    if (i < route.path.length - 1) edgeKeys.add(undirectedEdgeKey(route.path[i], route.path[i + 1]));
+  }
+  return { edgeKeys, nodeIds };
+}

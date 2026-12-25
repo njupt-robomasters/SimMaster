@@ -8,21 +8,21 @@ import {
   type VenueId,
 } from '@/contracts';
 import { useI18n } from '@/i18n';
-import { useAppStore } from '@/store';
+import { useAppStore, type PendingIdentityAction } from '@/store';
 import { ChamferPanel, TacticalButton, TacticalToggleRow } from '@/ui/common';
 
 export interface CreateRoomModalProps {
   open: boolean;
   onClose: () => void;
+  onRequireIdentity?: (action: PendingIdentityAction) => void;
 }
 
-export function CreateRoomModal({ open, onClose }: CreateRoomModalProps) {
+export function CreateRoomModal({ open, onClose, onRequireIdentity }: CreateRoomModalProps) {
   const { t } = useI18n();
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
   const venueCatalog = useAppStore((s) => s.venueCatalog);
-  const identity = useAppStore((s) => s.identity);
-  const commands = useAppStore((s) => s.commands);
-  const pushToast = useAppStore((s) => s.pushToast);
+  const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
+  const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
 
   const [newRoomName, setNewRoomName] = useState('');
   const [newArenaId, setNewArenaId] = useState<ArenaId>('rmuc2027_7v7');
@@ -32,19 +32,27 @@ export function CreateRoomModal({ open, onClose }: CreateRoomModalProps) {
 
   if (!open) return null;
 
-  const handleCreateRoom = async () => {
-    try {
-      await commands.createRoom?.({
-        roomName: newRoomName.trim() || `${identity?.displayName ?? 'Host'}'s Room`,
-        arenaId: newArenaId,
-        venueId: newVenueId,
-        password: newPassword.trim() || undefined,
-        rules: newRules,
-      });
-      onClose();
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
-    }
+  const handleCreateRoom = () => {
+    const trimmedName = newRoomName.trim();
+    const targetArenaId = newArenaId;
+    const targetVenueId = newVenueId;
+    const targetPassword = newPassword.trim() || undefined;
+    const targetRules: LobbyRules = { ...newRules };
+
+    runWithIdentity(async (readyIdentity) => {
+      try {
+        await useAppStore.getState().commands.createRoom?.({
+          roomName: trimmedName || `${readyIdentity.displayName || 'Host'}'s Room`,
+          arenaId: targetArenaId,
+          venueId: targetVenueId,
+          password: targetPassword,
+          rules: targetRules,
+        });
+        onClose();
+      } catch (err) {
+        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+      }
+    });
   };
 
   return (
@@ -79,6 +87,7 @@ export function CreateRoomModal({ open, onClose }: CreateRoomModalProps) {
           <label className="text-xs text-[#9BB0C9]">{t('web.lobby.roomName')}</label>
           <input
             type="text"
+            data-create-room-name-input
             value={newRoomName}
             onChange={(e) => setNewRoomName(e.target.value)}
             placeholder={t('web.lobby.roomNamePlaceholder')}
@@ -165,7 +174,12 @@ export function CreateRoomModal({ open, onClose }: CreateRoomModalProps) {
           <TacticalButton variant="ghost" size="sm" onClick={onClose}>
             {t('web.common.cancel')}
           </TacticalButton>
-          <TacticalButton variant="amber" size="sm" onClick={() => void handleCreateRoom()}>
+          <TacticalButton
+            variant="amber"
+            size="sm"
+            data-create-room-submit-btn
+            onClick={handleCreateRoom}
+          >
             {t('web.lobby.createAndEnter')}
           </TacticalButton>
         </div>
@@ -177,12 +191,13 @@ export function CreateRoomModal({ open, onClose }: CreateRoomModalProps) {
 export interface JoinPasswordModalProps {
   room: RoomDirectoryEntry | null;
   onClose: () => void;
+  onRequireIdentity?: (action: PendingIdentityAction) => void;
 }
 
-export function JoinPasswordModal({ room, onClose }: JoinPasswordModalProps) {
+export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPasswordModalProps) {
   const { t } = useI18n();
-  const commands = useAppStore((s) => s.commands);
-  const pushToast = useAppStore((s) => s.pushToast);
+  const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
+  const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
   const [passwordDraft, setPasswordDraft] = useState('');
 
   useEffect(() => {
@@ -191,14 +206,18 @@ export function JoinPasswordModal({ room, onClose }: JoinPasswordModalProps) {
 
   if (!room) return null;
 
-  const handleConfirm = async () => {
-    try {
-      await commands.joinRoom?.(room, passwordDraft);
-      setPasswordDraft('');
-      onClose();
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
-    }
+  const handleConfirm = () => {
+    const targetRoom = room;
+    const pwd = passwordDraft;
+    runWithIdentity(async () => {
+      try {
+        await useAppStore.getState().commands.joinRoom?.(targetRoom, pwd);
+        setPasswordDraft('');
+        onClose();
+      } catch (err) {
+        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+      }
+    });
   };
 
   return (
@@ -219,6 +238,7 @@ export function JoinPasswordModal({ room, onClose }: JoinPasswordModalProps) {
         </div>
         <input
           type="password"
+          data-join-password-input
           value={passwordDraft}
           onChange={(e) => setPasswordDraft(e.target.value)}
           placeholder={t('web.lobby.roomPassword')}
@@ -228,7 +248,12 @@ export function JoinPasswordModal({ room, onClose }: JoinPasswordModalProps) {
           <TacticalButton variant="ghost" size="sm" onClick={onClose}>
             {t('web.common.cancel')}
           </TacticalButton>
-          <TacticalButton variant="primary" size="sm" onClick={() => void handleConfirm()}>
+          <TacticalButton
+            variant="primary"
+            size="sm"
+            data-join-password-submit-btn
+            onClick={handleConfirm}
+          >
             {t('web.lobby.joinRoom')}
           </TacticalButton>
         </div>

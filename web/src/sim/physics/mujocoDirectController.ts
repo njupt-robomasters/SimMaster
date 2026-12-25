@@ -1,0 +1,472 @@
+import type { MainModule, MjData, MjModel } from 'mujoco-js';
+import type { ArenaId, LegStance, SpinDirection } from '@/contracts';
+import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
+import { clamp, DEG_TO_RAD, TWO_PI, wrapAngleRad } from '../math3d';
+import { needsLowProfileTunnel, type ArenaPlayableBounds } from '../referee/RuleSet2027';
+import {
+  DEFAULT_WHEEL_FRICTION,
+  type ContactGuardState,
+  type DirectControllerState,
+  type GimbalFoldState,
+  type RobotModelBindings,
+  type WorkerStepRequest,
+} from './mujocoWorkerTypes';
+import { isTurnBlocked } from './mujocoContactGuard';
+
+export interface DirectControllerContext {
+  mj: MainModule;
+  model: MjModel;
+  data: MjData;
+  manifest: RobotManifest;
+  arenaId: ArenaId;
+  playableBounds: ArenaPlayableBounds;
+  bindings: RobotModelBindings;
+  guard: ContactGuardState;
+  state: DirectControllerState;
+}
+
+type RotMat9 = [number, number, number, number, number, number, number, number, number];
+
+/** 1:1 port of native `DualYawFoldDriver` (`SimMaster.Physics/DirectDrivers.cs`). */
+export function stepDualYawFoldDriver(
+  state: GimbalFoldState,
+  geometry: RobotFoldKinematicsJson,
+  fold: boolean,
+  dt: number,
+): GimbalFoldState {
+  let yaw = state.yawRad;
+  let pitch = state.pitchRad;
+  if (fold) {
+    yaw = moveToward(yaw, geometry.yawSafeRad, geometry.yawRateRadS * dt);
+    if (Math.abs(yaw - geometry.yawSafeRad) < 0.001) {
+      pitch = moveToward(pitch, geometry.pitchFoldRad, geometry.pitchRateRadS * dt);
+    }
+  } else {
+    pitch = moveToward(pitch, geometry.pitchStandingRad, geometry.pitchRateRadS * dt);
+    if (Math.abs(pitch - geometry.pitchStandingRad) < 0.001) {
+      yaw = moveToward(yaw, geometry.yawStandingRad, geometry.yawRateRadS * dt);
+    }
+  }
+  const folded =
+    Math.abs(pitch - geometry.pitchFoldRad) < 0.001 &&
+    Math.abs(yaw - geometry.yawSafeRad) < 0.001;
+  return { yawRad: yaw, pitchRad: pitch, folded };
+}
+
+export function applyDirectController(
+  ctx: DirectControllerContext,
+  dt: number,
+  req: WorkerStepRequest,
+  jumpJustPressed: boolean,
+): void {
+  const { manifest, bindings, guard, state, data } = ctx;
+  const { qpos, qvel, ctrl, xfrc_applied: xfrc } = data;
+  const cfg = manifest.directDrive;
+  const kin = manifest.kinematics;
+  const followWheels = !kin.canStrafe;
+
+  const jumpHeightM = Math.max(0, req.jumpHeightM ?? 0.45);
+  if (guard.jumpLockoutTimer > 0) guard.jumpLockoutTimer = Math.max(0, guard.jumpLockoutTimer - dt);
+  if (jumpHeightM <= 0 || req.driveCutActive) state.jumpBufferTimer = 0;
+  else if (jumpJustPressed && kin.canJump) state.jumpBufferTimer = 0.09;
+  else if (state.jumpBufferTimer > 0) state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
+  if (guard.isGrounded) state.coyoteTimer = 0.08;
+  else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
+
+  const driveActive = !req.driveCutActive;
+  const effectiveSpinRate = req.spinRateRadS ?? cfg.spinTopRateRadS;
+  const effectiveMoveSpeed = req.maxSpeedMps ?? cfg.maxSpeedMps;
+  const mu = clamp(req.wheelFriction ?? DEFAULT_WHEEL_FRICTION, 0.1, 3.0);
+
+  const wasSpinning = state.isSpinning;
+  const requestedDir: SpinDirection = !driveActive
+    ? 0
+    : req.spinDirection !== undefined
+      ? req.spinDirection
+      : req.spinTop
+        ? 1
+        : 0;
+  state.isSpinning = effectiveSpinRate > 0 && requestedDir !== 0;
+  state.spinDirection = state.isSpinning ? requestedDir : 0;
+
+  let inFwd = driveActive ? clamp(req.moveForward, -1, 1) : 0;
+  let inRight = driveActive ? clamp(req.moveRight, -1, 1) : 0;
+  let targetYaw = req.gimbalWorldYawRad;
+  if (followWheels && !state.isSpinning && Math.abs(inRight) > 0.01) {
+    targetYaw -= Math.sign(inRight) * (Math.PI * 0.5);
+    inFwd = Math.abs(inRight);
+    inRight = 0;
+  }
+
+  const wishLen = Math.hypot(inFwd, inRight);
+  const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
+  const turn = state.isSpinning ? 0 : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu);
+
+  const qOff = bindings.rootQposAdr;
+  const dOff = bindings.rootDofAdr;
+  const rm = quatToRotMat(qpos[qOff + 3], qpos[qOff + 4], qpos[qOff + 5], qpos[qOff + 6]);
+  const yaw = Math.atan2(rm[3], rm[0]);
+  const pitchUp = Math.asin(clamp(rm[6], -1.0, 1.0));
+  const rollRight = Math.atan2(rm[7], rm[8]);
+
+  const moveRefYaw = followWheels && !state.isSpinning ? yaw : req.gimbalWorldYawRad;
+  const fwdX = Math.cos(moveRefYaw);
+  const fwdY = Math.sin(moveRefYaw);
+  const normDenom = Math.max(1, wishLen);
+  const wishX = (fwdX * inFwd + fwdY * inRight) / normDenom;
+  const wishY = (fwdY * inFwd - fwdX * inRight) / normDenom;
+
+  // Passive lateral tire constraint / transverse slip brake
+  if (!state.isSpinning && guard.isGrounded && guard.wallGraceSeconds <= 0 && (hasMove || followWheels)) {
+    let axisX = fwdX;
+    let axisY = fwdY;
+    if (hasMove && !followWheels) {
+      const norm = Math.hypot(wishX, wishY);
+      if (norm > 1e-6) {
+        axisX = wishX / norm;
+        axisY = wishY / norm;
+      }
+    }
+    const vx = qvel[dOff + 0];
+    const vy = qvel[dOff + 1];
+    const brake = (vy * axisX - vx * axisY) * (1 - Math.exp((-mu * dt) / 0.004));
+    qvel[dOff + 0] = vx + brake * axisY;
+    qvel[dOff + 1] = vy - brake * axisX;
+  }
+
+  const curVx = qvel[dOff + 0];
+  const curVy = qvel[dOff + 1];
+  const curVz = qvel[dOff + 2];
+  const wxB = qvel[dOff + 3];
+  const wyB = qvel[dOff + 4];
+  const wzB = qvel[dOff + 5];
+
+  const liftN = bindings.legs.length > 0 ? applySuspension(ctx, req.legStance ?? 'middle', dt) : 0;
+  applyGimbalAndFold(ctx, req, dt, yaw, targetYaw, turn, wxB, wyB, wzB, rm);
+
+  // Body-frame upright roly-poly PD stabilizer + yaw servo
+  let tauXBody = clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0);
+  let tauYBody = clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0);
+  const targetWz = state.spinDirection * effectiveSpinRate;
+  const maxYawTorque = bindings.yawInertiaKgM2 * (req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2);
+  let tauZBody = clamp(
+    (bindings.yawInertiaKgM2 * (targetWz - wzB)) / 0.012,
+    -maxYawTorque,
+    maxYawTorque,
+  );
+  if (guard.wallGraceSeconds > 0 && tauZBody * targetWz > 0) tauZBody *= 0.12;
+
+  // Horizontal traction servo
+  const mass = bindings.totalMassKg;
+  const speed = Math.hypot(curVx, curVy);
+  let fxW = (mass * ((hasMove ? wishX * effectiveMoveSpeed : 0) - curVx)) / 0.012;
+  let fyW = (mass * ((hasMove ? wishY * effectiveMoveSpeed : 0) - curVy)) / 0.012;
+
+  for (const n of guard.wallNormals) {
+    const inward = Math.min(0, fxW * n.x + fyW * n.y);
+    fxW -= inward * n.x;
+    fyW -= inward * n.y;
+  }
+
+  const moveAccel = req.moveAccelMps2 ?? cfg.accelMps2;
+  let rate = hasMove ? moveAccel : cfg.stopDecelMps2;
+  const opposingSpeed = -(wishX * curVx + wishY * curVy);
+  if (hasMove && opposingSpeed > 0) {
+    rate = Math.min(cfg.reverseBrakeMps2, Math.max(moveAccel, opposingSpeed / dt));
+  }
+  if (!guard.isGrounded) rate = hasMove ? cfg.airAccelMps2 : 0;
+
+  const maxForce = mass * rate;
+  const commandScale = Math.min(1, maxForce / Math.max(1e-6, Math.hypot(fxW, fyW)));
+  fxW *= commandScale;
+  fyW *= commandScale;
+
+  const radius = Math.max(0.05, manifest.standingPose.collisionRadiusM * 0.78);
+  const normalLoad = guard.isGrounded ? mass * 9.81 : 0;
+  const moveShare = (fxW * fxW + fyW * fyW) / Math.max(1e-6, maxForce * maxForce);
+  const spinShare = (tauZBody * tauZBody) / Math.max(1e-6, maxYawTorque * maxYawTorque);
+  const grip = guard.isGrounded
+    ? Math.min(1, mu / DEFAULT_WHEEL_FRICTION / Math.sqrt(Math.max(1e-6, moveShare + spinShare)))
+    : 1;
+  fxW *= grip;
+  fyW *= grip;
+  tauZBody *= grip;
+
+  const slip = hasMove
+    ? ((1 - grip) * Math.max(0, effectiveMoveSpeed - speed) * 0.15) / (mu + 0.15)
+    : 0;
+  const rollingCoeff = (bindings.hasRollerContacts ? 0 : 0.018) + 0.016 * mu;
+  const rolling = guard.isGrounded ? (normalLoad * rollingCoeff) / Math.max(0.12, speed) + 2.15 : 0;
+  const scrub = (normalLoad * radius * (0.012 + 0.012 * mu)) / Math.max(0.4, Math.abs(wzB)) + 0.19;
+
+  fxW -= rolling * curVx;
+  fyW -= rolling * curVy;
+  tauZBody -= scrub * wzB;
+
+  tauYBody -= clamp((rm[0] * fxW + rm[3] * fyW) * 0.085, -55.0, 55.0);
+  tauXBody += clamp((rm[1] * fxW + rm[4] * fyW) * 0.085, -55.0, 55.0);
+
+  const tauXW = rm[0] * tauXBody + rm[1] * tauYBody + rm[2] * tauZBody;
+  const tauYW = rm[3] * tauXBody + rm[4] * tauYBody + rm[5] * tauZBody;
+  const tauZW = rm[6] * tauXBody + rm[7] * tauYBody + rm[8] * tauZBody;
+
+  if (guard.isGrounded && !hasMove && speed < 0.08 && Math.abs(pitchUp) < 0.12 && Math.abs(rollRight) < 0.12) {
+    qvel[dOff + 0] *= 0.65;
+    qvel[dOff + 1] *= 0.65;
+  }
+
+  // Kinematic wheel velocity sync
+  const treadX = curVx + wishX * slip;
+  const treadY = curVy + wishY * slip;
+  const bodyFwdVel = treadX * rm[0] + treadY * rm[3];
+  const lateral = -treadX * rm[3] + treadY * rm[0];
+  const wheelR = Math.max(0.03, manifest.standingPose.wheelRadiusM);
+  for (const wheel of bindings.wheels) {
+    qvel[wheel.dofAdr] = (bodyFwdVel * wheel.x + lateral * wheel.y + wzB * wheel.rotation) / wheelR;
+    if (wheel.actId >= 0) ctrl[wheel.actId] = 0;
+  }
+
+  // Jump impulse (grounded/coyote + cooldown-gated)
+  if (state.jumpBufferTimer > 0 && (guard.isGrounded || state.coyoteTimer > 0) && kin.canJump) {
+    qvel[dOff + 2] = Math.max(curVz, Math.sqrt(2 * 9.81 * clamp(jumpHeightM, 0.05, 1.2)));
+    guard.isGrounded = false;
+    guard.groundContactGraceTimer = 0;
+    state.coyoteTimer = 0;
+    state.jumpBufferTimer = 0;
+    guard.jumpLockoutTimer = 0.08;
+  }
+
+  if (bindings.baseBodyId >= 0) {
+    const off = bindings.baseBodyId * 6;
+    xfrc[off + 0] = fxW;
+    xfrc[off + 1] = fyW;
+    xfrc[off + 2] = guard.isGrounded ? liftN : 0;
+    xfrc[off + 3] = tauXW;
+    xfrc[off + 4] = tauYW;
+    xfrc[off + 5] = tauZW;
+  }
+}
+
+function applyGimbalAndFold(
+  ctx: DirectControllerContext,
+  req: WorkerStepRequest,
+  dt: number,
+  yaw: number,
+  targetYaw: number,
+  turn: number,
+  wxB: number,
+  wyB: number,
+  wzB: number,
+  rm: RotMat9,
+): void {
+  const { manifest, arenaId, bindings, state, data } = ctx;
+  const { qpos, qvel, ctrl } = data;
+
+  if (req.wantFold !== undefined) state.wantFold = req.wantFold;
+  const inTunnel =
+    bindings.foldBinding !== null &&
+    (state.foldState.folded || state.wantFold) &&
+    needsLowProfileTunnel(
+      arenaId,
+      qpos[bindings.rootQposAdr + 0],
+      qpos[bindings.rootQposAdr + 1],
+      qpos[bindings.rootQposAdr + 2],
+    );
+  const minPitch = (manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
+  const maxPitch = (manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
+  const targetPitchRad = inTunnel ? 0 : clamp(req.gimbalPitchRad, minPitch, maxPitch);
+
+  const cosPitch = Math.cos(targetPitchRad);
+  const sinPitch = Math.sin(targetPitchRad);
+  const sightX = Math.cos(req.gimbalWorldYawRad) * cosPitch;
+  const sightY = Math.sin(req.gimbalWorldYawRad) * cosPitch;
+  const localX = rm[0] * sightX + rm[3] * sightY + rm[6] * sinPitch;
+  const localY = rm[1] * sightX + rm[4] * sightY + rm[7] * sinPitch;
+  const localZ = rm[2] * sightX + rm[5] * sightY + rm[8] * sinPitch;
+  const gimbalRelYawTarget = Math.atan2(localY, localX);
+  const gimbalPitchMjTarget = -Math.asin(clamp(localZ, -1, 1));
+
+  if (bindings.foldBinding) {
+    const fb = bindings.foldBinding;
+    state.foldState = stepDualYawFoldDriver(
+      state.foldState,
+      fb.geometry,
+      state.wantFold || inTunnel,
+      dt,
+    );
+    qpos[fb.smallYawQpos] = state.foldState.yawRad;
+    qpos[fb.foldPitchQpos] = state.foldState.pitchRad;
+    if (fb.followerQpos >= 0) qpos[fb.followerQpos] = -state.foldState.pitchRad;
+    if (bindings.gimbalYawQposAdr >= 0) {
+      const yaw1 = gimbalRelYawTarget + fb.geometry.yawStandingRad - state.foldState.yawRad;
+      qpos[bindings.gimbalYawQposAdr] += ieeeRemainder(yaw1 - qpos[bindings.gimbalYawQposAdr], TWO_PI);
+    }
+    if (bindings.gimbalPitchQposAdr >= 0) {
+      qpos[bindings.gimbalPitchQposAdr] = gimbalPitchMjTarget - state.foldState.pitchRad;
+    }
+    for (const dof of fb.foldDofs) qvel[dof] = 0;
+    for (const actId of bindings.allRobotActIds) ctrl[actId] = 0;
+    return;
+  }
+
+  if (bindings.gimbalYawQposAdr >= 0 && bindings.gimbalYawActId >= 0) {
+    const yawError = ieeeRemainder(gimbalRelYawTarget - qpos[bindings.gimbalYawQposAdr], TWO_PI);
+    if (!state.isSpinning && (turn !== 0 || Math.abs(wrapAngleRad(targetYaw - yaw)) < 0.001)) {
+      qpos[bindings.gimbalYawQposAdr] += yawError;
+      qvel[bindings.gimbalYawDofAdr] = 0;
+      ctrl[bindings.gimbalYawActId] = 0;
+    } else {
+      ctrl[bindings.gimbalYawActId] = clamp(
+        22 * yawError - 1.6 * (qvel[bindings.gimbalYawDofAdr] + wzB),
+        -6,
+        6,
+      );
+    }
+  }
+  if (bindings.gimbalPitchQposAdr >= 0 && bindings.gimbalPitchActId >= 0) {
+    const pitchError = gimbalPitchMjTarget - qpos[bindings.gimbalPitchQposAdr];
+    const curRelYaw = bindings.gimbalYawQposAdr >= 0 ? qpos[bindings.gimbalYawQposAdr] : 0;
+    const pitchRate =
+      qvel[bindings.gimbalPitchDofAdr] + wyB * Math.cos(curRelYaw) - wxB * Math.sin(curRelYaw);
+    ctrl[bindings.gimbalPitchActId] = clamp(24 * pitchError - 1.8 * pitchRate, -6, 6);
+  }
+}
+
+/** 1:1 port of native `FollowAim` (`WheelLeg.cs`). */
+function followAim(
+  ctx: DirectControllerContext,
+  targetYaw: number,
+  redirect: boolean,
+  mu: number,
+): number {
+  const { mj, model, data, bindings, guard, playableBounds } = ctx;
+  const { qpos, qvel } = data;
+  const qOff = bindings.rootQposAdr + 3;
+  const w = qpos[qOff + 0];
+  const x = qpos[qOff + 1];
+  const y = qpos[qOff + 2];
+  const z = qpos[qOff + 3];
+  const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+  let delta = ieeeRemainder(targetYaw - yaw, TWO_PI);
+  qvel[bindings.rootDofAdr + 5] = 0;
+  if (Math.abs(delta) < 1e-9) return 0;
+
+  const rotateQuat = (angle: number) => {
+    const s = Math.sin(0.5 * angle);
+    const c = Math.cos(0.5 * angle);
+    qpos[qOff + 0] = c * w - s * z;
+    qpos[qOff + 1] = c * x - s * y;
+    qpos[qOff + 2] = c * y + s * x;
+    qpos[qOff + 3] = c * z + s * w;
+  };
+
+  if (Math.abs(delta) < 0.002) {
+    rotateQuat(delta);
+    mj.mj_fwdPosition(model, data);
+  } else {
+    const steps = playableBounds.isInfinite ? 1 : Math.ceil(Math.abs(delta) / 0.08);
+    for (let i = 1; i <= steps; i++) {
+      rotateQuat((delta * i) / steps);
+      mj.mj_fwdPosition(model, data);
+      if (!isTurnBlocked(model, data, bindings.ownedBodyIds)) continue;
+      delta = (delta * (i - 1)) / steps;
+      rotateQuat(delta);
+      mj.mj_fwdPosition(model, data);
+      break;
+    }
+  }
+
+  if (redirect && guard.isGrounded && guard.wallGraceSeconds <= 0) {
+    const s = Math.sin(delta);
+    const c = Math.cos(delta);
+    const grip = Math.min(1, mu / DEFAULT_WHEEL_FRICTION);
+    const vx = qvel[bindings.rootDofAdr + 0];
+    const vy = qvel[bindings.rootDofAdr + 1];
+    qvel[bindings.rootDofAdr + 0] = vx + grip * (c * vx - s * vy - vx);
+    qvel[bindings.rootDofAdr + 1] = vy + grip * (s * vx + c * vy - vy);
+  }
+  return delta;
+}
+
+/** 1:1 port of native `ApplySuspension` (`WheelLeg.cs`). */
+function applySuspension(ctx: DirectControllerContext, stance: LegStance, dt: number): number {
+  const { manifest, bindings, guard, state, data } = ctx;
+  const { qpos, qvel, ctrl } = data;
+  const motion = manifest.kinematics;
+  const lowLen = motion.lowLengthM ?? 0.14;
+  const midLen = motion.middleLengthM ?? 0.22;
+  const highLen = motion.highLengthM ?? 0.33;
+  const thigh = motion.thighLengthM ?? 0.21;
+  const calf = motion.calfLengthM ?? 0.248;
+
+  const previous = state.legLength;
+  const previousRate = state.legDriveRateMps;
+  const target = stance === 'high' ? highLen : stance === 'low' ? lowLen : midLen;
+
+  const acceleration = 40.0;
+  const dv = acceleration * dt;
+  const remaining = target - previous;
+  const brakeSpeed = Math.sqrt(2 * acceleration * Math.abs(remaining) + (dv * dv) / 4) - dv / 2;
+  const desiredRate = Math.sign(remaining) * Math.min(1.18, Math.max(0, brakeSpeed));
+  const rate = clamp(desiredRate, previousRate - dv, previousRate + dv);
+  const length = clamp(previous + rate * dt, lowLen, highLen);
+  state.legLength = length;
+  state.legDriveRateMps = (length - previous) / dt;
+
+  const hipAngleFn = (d: number) =>
+    Math.acos(clamp((thigh * thigh + d * d - calf * calf) / (2 * thigh * d), -1, 1));
+  const kneeAngleFn = (d: number) =>
+    Math.acos(clamp((thigh * thigh + calf * calf - d * d) / (2 * thigh * calf), -1, 1));
+
+  const hipAngle = hipAngleFn(length);
+  const hip = hipAngle - hipAngleFn(lowLen);
+  const kneeAngle = kneeAngleFn(length);
+  const knee = kneeAngle - kneeAngleFn(lowLen);
+
+  const unsprungMassKg = 1.4;
+  const load = guard.isGrounded
+    ? 0.5 * (bindings.totalMassKg - unsprungMassKg) * 9.81 * thigh * Math.sin(hipAngle)
+    : 0;
+  const kneeRate = (kneeAngle - kneeAngleFn(previous)) / dt;
+  const hipRate = (hipAngle - hipAngleFn(previous)) / dt;
+
+  for (const leg of bindings.legs) {
+    if (leg.kneeActId >= 0) {
+      ctrl[leg.kneeActId] = clamp(
+        220 * (knee - qpos[leg.kneeQposAdr]) + 14 * (kneeRate - qvel[leg.kneeDofAdr]) + load,
+        -40,
+        40,
+      );
+    }
+    if (leg.hipActId >= 0) {
+      ctrl[leg.hipActId] = clamp(
+        180 * (hip - qpos[leg.hipQposAdr]) + 9 * (hipRate - qvel[leg.hipDofAdr]),
+        -40,
+        40,
+      );
+    }
+  }
+
+  return ((bindings.totalMassKg - unsprungMassKg) * (state.legDriveRateMps - previousRate)) / dt;
+}
+
+function quatToRotMat(qw: number, qx: number, qy: number, qz: number): RotMat9 {
+  const inv = 1 / Math.max(1e-9, Math.hypot(qw, qx, qy, qz));
+  const w = qw * inv, x = qx * inv, y = qy * inv, z = qz * inv;
+  const xx = x * x, yy = y * y, zz = z * z;
+  const xy = x * y, xz = x * z, yz = y * z;
+  const wx = w * x, wy = w * y, wz = w * z;
+  return [
+    1 - 2 * (yy + zz), 2 * (xy - wz), 2 * (xz + wy),
+    2 * (xy + wz), 1 - 2 * (xx + zz), 2 * (yz - wx),
+    2 * (xz - wy), 2 * (yz + wx), 1 - 2 * (xx + yy),
+  ];
+}
+
+function ieeeRemainder(x: number, y: number): number {
+  return x - Math.round(x / y) * y;
+}
+
+function moveToward(value: number, target: number, maxDelta: number): number {
+  return value + clamp(target - value, -maxDelta, maxDelta);
+}

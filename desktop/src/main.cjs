@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -199,6 +200,40 @@ function resolveBundledRoots() {
   return { desktopRoot, repoRoot, resourcesPath };
 }
 
+function resolveSystemUsername() {
+  try {
+    const name = os.userInfo().username;
+    if (typeof name === 'string' && name.trim()) {
+      return name.trim();
+    }
+  } catch {
+    // Fallback to environment variables when OS user info is unavailable
+  }
+  const envName = process.env.USERNAME || process.env.USER || process.env.LOGNAME || '';
+  return typeof envName === 'string' ? envName.trim() : '';
+}
+
+function resolveWindowIconPath() {
+  const { desktopRoot, resourcesPath } = resolveBundledRoots();
+  const iconFiles = process.platform === 'win32'
+    ? ['icon.ico', 'icon.png']
+    : ['icon.png', 'icon.ico'];
+  const candidateDirs = [
+    path.join(resourcesPath, 'app', 'build'),
+    path.join(desktopRoot, 'build'),
+    path.resolve(__dirname, '..', 'build'),
+  ];
+  for (const dir of candidateDirs) {
+    for (const file of iconFiles) {
+      const candidate = path.join(dir, file);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
 function detectHostRid() {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   if (process.platform === 'win32') return `win-${arch}`;
@@ -386,6 +421,7 @@ function getTargetRefreshRate() {
 function createMainWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
 
+  const windowIcon = resolveWindowIconPath();
   const win = new BrowserWindow({
     width: desktopConfig.windowBounds.width,
     height: desktopConfig.windowBounds.height,
@@ -393,6 +429,7 @@ function createMainWindow() {
     minHeight: 540,
     backgroundColor: '#090d14',
     title: 'SimMaster 2027',
+    ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     show: !cli.headlessCheck,
     webPreferences: {
@@ -546,6 +583,12 @@ function registerIpcHandlers() {
   ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
 
   ipcMain.handle('simmaster:get-engine-endpoint', async () => engineEndpoint);
+
+  ipcMain.handle('simmaster:getSystemUsername', async () => resolveSystemUsername());
+
+  ipcMain.on('simmaster:getSystemUsernameSync', (event) => {
+    event.returnValue = resolveSystemUsername();
+  });
 
   ipcMain.on('simmaster:renderer-ready', () => {
     rendererReady = true;

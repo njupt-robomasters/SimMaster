@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
-import { useAppStore } from '@/store';
+import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
 import {
   ChamferPanel,
@@ -32,6 +32,7 @@ export interface LobbyRoomBrowserViewProps {
   onOpenNetworkDrawer: () => void;
   onOpenCreateRoom: () => void;
   onRequestRoomPassword: (entry: RoomDirectoryEntry) => void;
+  onRequireIdentity?: (action: PendingIdentityAction) => void;
 }
 
 /**
@@ -44,6 +45,7 @@ export function LobbyRoomBrowserView({
   onOpenNetworkDrawer,
   onOpenCreateRoom,
   onRequestRoomPassword,
+  onRequireIdentity,
 }: LobbyRoomBrowserViewProps) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
@@ -55,6 +57,8 @@ export function LobbyRoomBrowserView({
   const pushToast = useAppStore((s) => s.pushToast);
   const setScreen = useAppStore((s) => s.setScreen);
   const openOverlay = useAppStore((s) => s.openOverlay);
+  const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
+  const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
 
   const [sourceFilter, setSourceFilter] = useState<LobbySourceFilter>('all');
   const [quickCode, setQuickCode] = useState('');
@@ -83,16 +87,44 @@ export function LobbyRoomBrowserView({
     }
   };
 
-  const handleJoinEntry = async (entry: RoomDirectoryEntry) => {
+  const handleJoinEntry = (entry: RoomDirectoryEntry) => {
     if (entry.hasPassword) {
       onRequestRoomPassword(entry);
       return;
     }
-    try {
-      await commands.joinRoom?.(entry);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
-    }
+    runWithIdentity(async () => {
+      try {
+        await useAppStore.getState().commands.joinRoom?.(entry);
+      } catch (err) {
+        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+      }
+    });
+  };
+
+  const handleJoinByCode = () => {
+    if (quickCode.length !== 6) return;
+    const code = quickCode;
+    const password = quickPassword || undefined;
+    runWithIdentity(async () => {
+      try {
+        await useAppStore.getState().commands.joinRoomByCode?.(code, password);
+      } catch (err) {
+        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+      }
+    });
+  };
+
+  const handleImportShareCode = () => {
+    const cleanShareCode = shareCodeInput.trim();
+    if (!cleanShareCode) return;
+    runWithIdentity(async () => {
+      try {
+        await useAppStore.getState().commands.importRoomShareCode?.(cleanShareCode);
+        setShareCodeInput('');
+      } catch (err) {
+        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+      }
+    });
   };
 
   const identityHeaderBadge = (
@@ -181,7 +213,8 @@ export function LobbyRoomBrowserView({
             variant="primary"
             size="sm"
             className="min-w-[74px]"
-            onClick={() => void handleJoinEntry(room)}
+            data-lobby-join-room={room.roomId}
+            onClick={() => handleJoinEntry(room)}
           >
             {isEn ? 'Join' : '加入'}
           </TacticalButton>
@@ -247,6 +280,7 @@ export function LobbyRoomBrowserView({
               variant="amber"
               size="sm"
               leftIcon={<Plus className="w-3.5 h-3.5" />}
+              data-lobby-open-create-btn
               onClick={onOpenCreateRoom}
             >
               {isEn ? 'Create Room' : '创建房间'}
@@ -361,6 +395,7 @@ export function LobbyRoomBrowserView({
               <input
                 type="text"
                 maxLength={6}
+                data-lobby-room-code-input
                 value={quickCode}
                 onChange={(e) => setQuickCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder={isEn ? 'e.g. 482916' : '如 482916'}
@@ -374,6 +409,7 @@ export function LobbyRoomBrowserView({
               </label>
               <input
                 type="password"
+                data-lobby-room-password-input
                 value={quickPassword}
                 onChange={(e) => setQuickPassword(e.target.value)}
                 placeholder={isEn ? 'Leave blank if open' : '公开房间留空即可'}
@@ -385,8 +421,9 @@ export function LobbyRoomBrowserView({
               variant="primary"
               size="md"
               className="w-full"
+              data-lobby-join-code-btn
               disabled={quickCode.length !== 6}
-              onClick={() => void commands.joinRoomByCode?.(quickCode, quickPassword || undefined)}
+              onClick={handleJoinByCode}
             >
               {isEn ? 'Connect & Enter Match' : '连接并进入赛场'}
             </TacticalButton>
@@ -399,6 +436,7 @@ export function LobbyRoomBrowserView({
               </div>
               <input
                 type="text"
+                data-lobby-share-code-input
                 value={shareCodeInput}
                 onChange={(e) => setShareCodeInput(e.target.value)}
                 placeholder={t('web.lobby.shareCodePlaceholder')}
@@ -408,13 +446,10 @@ export function LobbyRoomBrowserView({
                 variant="ghost"
                 size="sm"
                 className="w-full"
+                data-lobby-import-share-btn
                 leftIcon={<Link2 className="w-3.5 h-3.5" />}
                 disabled={!shareCodeInput.trim()}
-                onClick={() => {
-                  if (!shareCodeInput.trim()) return;
-                  void commands.importRoomShareCode?.(shareCodeInput.trim());
-                  setShareCodeInput('');
-                }}
+                onClick={handleImportShareCode}
               >
                 {t('web.lobby.importShareCode')}
               </TacticalButton>

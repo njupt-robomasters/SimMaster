@@ -8,7 +8,23 @@ import { offlineLogger } from '@/logging';
 import { createRenderBackend, packSmicFrame } from '@/render';
 import { computeMenuOrbitPose, type AutoAimMode, type ChassisPriority, type WeaponPriority } from '@/sim';
 import { useAppStore, type RobotCatalogEntry } from '@/store';
+import { getArenaDisplayLabel } from './runtime/bundleCatalogResolver';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
+
+interface RenderBackendExtended extends IRenderBackend {
+  captureFreezeFrameDataUrl?: (mimeType?: 'image/jpeg' | 'image/png', quality?: number) => string | null;
+  drawLastFrameToCanvas?: (target: HTMLCanvasElement) => boolean;
+  prewarmSceneAsync?: (options?: {
+    cameraPose?: RenderFrameState['mainCamera'];
+    onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
+  }) => Promise<void>;
+}
+
+// Persisted across React controller recreations when `activeRenderBackendId` changes so failed
+// mid-session backend switches always roll back cleanly to the last known working backend.
+let lastConfirmedWorkingBackendId: RenderBackendId | null = null;
+const failedBackendsSinceSuccess = new Set<RenderBackendId>();
+let hasEverCommittedVisualReady = false;
 
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
   1: '1 第一人称 (FPV)', 2: '2 第三人称 (TPV)', 3: '3 导播视角', 4: '4 俯视视角', 5: '5 自由飞行',
@@ -138,6 +154,7 @@ export class ArenaViewportController {
   private readonly callbacks: ArenaViewportControllerCallbacks;
 
   private backend: IRenderBackend | null = null;
+  private mountedCanvas: HTMLCanvasElement | null = null;
   private inputAdapter: InputAdapter | null = null;
   private backendReady = false;
   private disposed = false;
@@ -145,7 +162,8 @@ export class ArenaViewportController {
   private arenaLoadEpoch = 0;
   private loadedArenaKey: string | null = null;
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
-  private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId } | null = null;
+  private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
+  private lastWorkingBackendId: RenderBackendId | null = lastConfirmedWorkingBackendId;
   private orbitStartPerfMs: number;
   private rafId = 0;
   private lastTickMs = 0;
@@ -155,6 +173,7 @@ export class ArenaViewportController {
   private resizeObserver: ResizeObserver | null = null;
   private unsubIndustrial: (() => void) | null = null;
   private unsubArenaReady: (() => void) | null = null;
+  private unsubViewportDriver: (() => void) | null = null;
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
@@ -170,12 +189,14 @@ export class ArenaViewportController {
     this.dispose();
     this.disposed = false;
     const token = ++this.mountToken;
+    this.mountedCanvas = canvas;
     this.inputAdapter = inputAdapter;
     this.backendReady = false;
     this.loadedArenaKey = null;
     this.pendingVisualNotify = null;
     this.callbacks.onVisualReadyKeyChange?.(null);
 
+    this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
@@ -198,7 +219,56 @@ export class ArenaViewportController {
     this.resizeObserver?.disconnect(); this.resizeObserver = null;
     this.unsubIndustrial?.(); this.unsubIndustrial = null;
     this.unsubArenaReady?.(); this.unsubArenaReady = null;
+    this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
     this.backend?.dispose(); this.backend = null;
+    this.mountedCanvas = null;
+  }
+
+  getLastWorkingBackendId(): RenderBackendId | null {
+    return this.lastWorkingBackendId ?? lastConfirmedWorkingBackendId;
+  }
+
+  /**
+   * Copies the last rendered 3D frame into an overlay `<canvas>` so backend/arena transitions
+   * pin the outgoing frame smoothly until 2 new frames render (zero black flash).
+   */
+  drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
+    const ext = this.backend as RenderBackendExtended | null;
+    if (ext?.drawLastFrameToCanvas) {
+      return ext.drawLastFrameToCanvas(target);
+    }
+    const src = this.mountedCanvas;
+    if (!src || src.width <= 0 || src.height <= 0) return false;
+    try {
+      if (target.width !== src.width || target.height !== src.height) {
+        target.width = src.width;
+        target.height = src.height;
+      }
+      const ctx = target.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(src, 0, 0, target.width, target.height);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Captures the last rendered 3D frame as a data URL for freeze-frame transition overlays. */
+  captureFreezeFrameDataUrl(
+    mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg',
+    quality = 0.92,
+  ): string | null {
+    const ext = this.backend as RenderBackendExtended | null;
+    if (ext?.captureFreezeFrameDataUrl) {
+      return ext.captureFreezeFrameDataUrl(mimeType, quality);
+    }
+    const src = this.mountedCanvas;
+    if (!src || src.width <= 0 || src.height <= 0) return null;
+    try {
+      return src.toDataURL(mimeType, quality);
+    } catch {
+      return null;
+    }
   }
 
   requestArenaSwitch(arenaId: ArenaId, venueId: VenueId): void {
@@ -247,7 +317,9 @@ export class ArenaViewportController {
   async applyPlayerVehicleConfig(cfg: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
     inputAdapter?.setOfficialMouseSensitivity(cfg.sensitivity);
     this.runtime.session.setRobotParameters({ projectileMuzzleSpeedMps: cfg.muzzleSpeedMps, autoAimMode: cfg.autoAimMode });
-    this.runtime.session.setAutoAimToggle(cfg.autoAimMode !== 'off');
+    if (cfg.autoAimMode === 'off') {
+      this.runtime.session.setAutoAimToggle(false);
+    }
     await Promise.resolve(
       useAppStore.getState().commands.switchPlayerRobot?.({
         team: cfg.team, robotId: cfg.robotId, profileId: cfg.profileId, controlSource: cfg.controlSource,
@@ -275,7 +347,10 @@ export class ArenaViewportController {
         const { arenaId, venueId } = this.renderedArena;
         backend.render(buildMenuOrbitFrame(arenaId, venueId, (nowMs - this.orbitStartPerfMs) / 1000, nowMs, st.renderQuality));
         const p = this.pendingVisualNotify;
-        if (p && p.arenaId === arenaId && p.venueId === venueId) this.commitVisualReady(p.arenaId, p.venueId);
+        if (p && p.arenaId === arenaId && p.venueId === venueId) {
+          p.framesRemaining -= 1;
+          if (p.framesRemaining <= 0) this.commitVisualReady(p.arenaId, p.venueId);
+        }
       }
       if (nowMs - this.lastUiSyncMs >= 250) {
         this.lastUiSyncMs = nowMs;
@@ -299,7 +374,10 @@ export class ArenaViewportController {
       frame.quality = st.renderQuality;
       backend.render(frame);
       const p = this.pendingVisualNotify;
-      if (p && this.loadedArenaKey === `${p.arenaId}|${p.venueId}`) this.commitVisualReady(p.arenaId, p.venueId);
+      if (p && this.loadedArenaKey === `${p.arenaId}|${p.venueId}`) {
+        p.framesRemaining -= 1;
+        if (p.framesRemaining <= 0) this.commitVisualReady(p.arenaId, p.venueId);
+      }
     }
 
     if (nowMs - this.lastUiSyncMs >= 40) {
@@ -341,8 +419,24 @@ export class ArenaViewportController {
 
   private commitVisualReady(arenaId: ArenaId, venueId: VenueId): void {
     this.pendingVisualNotify = null;
+    hasEverCommittedVisualReady = true;
     this.callbacks.onVisualReadyKeyChange?.(`${arenaId}|${venueId}`);
     this.runtime.notifyArenaVisualReady(arenaId, venueId);
+  }
+
+  private resolveRollbackBackendId(failedId: RenderBackendId): RenderBackendId | null {
+    const previousWorking = this.lastWorkingBackendId ?? lastConfirmedWorkingBackendId;
+    if (
+      previousWorking &&
+      previousWorking !== failedId &&
+      !failedBackendsSinceSuccess.has(previousWorking)
+    ) {
+      return previousWorking;
+    }
+    if (failedId !== 'three-webgl2' && !failedBackendsSinceSuccess.has('three-webgl2')) {
+      return 'three-webgl2';
+    }
+    return null;
   }
 
   private async bootBackend(canvas: HTMLCanvasElement, backendId: RenderBackendId, token: number): Promise<void> {
@@ -356,26 +450,80 @@ export class ArenaViewportController {
     try {
       await backend.init(canvas, useAppStore.getState().renderQuality);
       if (stale()) return;
+
+      this.lastWorkingBackendId = backend.id;
+      lastConfirmedWorkingBackendId = backend.id;
+      failedBackendsSinceSuccess.clear();
+
       const rect = canvas.getBoundingClientRect();
       backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), window.devicePixelRatio || 1);
+
+      const initStats = backend.getStats();
+      this.runtime.reportRestoreProgress({
+        percent: 30,
+        phaseLabel: `GPU 渲染后端就绪 · ${initStats.backendBadge}`,
+        currentFile: initStats.gpuName,
+      });
 
       await this.runtime.waitForBootAssetsReady();
       if (stale()) return;
 
       const stInit = useAppStore.getState();
       const { arenaId: initArena, venueId: initVenue } = stInit;
+      const arenaLabel = getArenaDisplayLabel(initArena);
       const initEpoch = ++this.arenaLoadEpoch;
+
+      this.runtime.reportRestoreProgress({
+        percent: 45,
+        phaseLabel: `解码赛场 3D 资产 · ${arenaLabel}`,
+        currentFile: `arenas/${initArena}/field.glb`,
+      });
       await backend.loadArena(initArena, initVenue);
       if (stale()) return;
-      if (stInit.screen === 'arena') {
+
+      const shouldPreloadRobot =
+        stInit.screen === 'arena' ||
+        (stInit.bootDecision?.mode === 'instant-restore' && stInit.bootDecision.targetState.screen === 'arena');
+      if (shouldPreloadRobot) {
+        this.runtime.reportRestoreProgress({
+          percent: 60,
+          phaseLabel: `加载战车 3D 模型 · ${stInit.selectedProfileId}`,
+          currentFile: `robots/${stInit.selectedProfileId}/model/robot.glb`,
+        });
         await backend.ensureRobotModel(stInit.selectedProfileId);
+        if (stale()) return;
+      }
+
+      this.runtime.reportRestoreProgress({
+        percent: 70,
+        phaseLabel: `预热 GPU 着色器管线 · ${arenaLabel}`,
+        currentFile: `arenas/${initArena}/field.glb`,
+      });
+      const backendExt = backend as RenderBackendExtended;
+      if (typeof backendExt.prewarmSceneAsync === 'function') {
+        await backendExt.prewarmSceneAsync({
+          cameraPose: computeMenuOrbitPose(initArena, 0),
+          onStage: (fraction01, stageLabel, currentFile) => {
+            if (this.disposed || token !== this.mountToken) return;
+            const percent = Math.round(75 + Math.max(0, Math.min(1, fraction01)) * 20);
+            this.runtime.reportRestoreProgress({
+              percent,
+              phaseLabel: `${stageLabel} · ${arenaLabel}`,
+              ...(currentFile ? { currentFile } : {}),
+            });
+          },
+        });
         if (stale()) return;
       }
 
       if (initEpoch === this.arenaLoadEpoch) {
         this.loadedArenaKey = `${initArena}|${initVenue}`;
         this.renderedArena = { arenaId: initArena, venueId: initVenue };
-        this.pendingVisualNotify = { arenaId: initArena, venueId: initVenue };
+        this.pendingVisualNotify = {
+          arenaId: initArena,
+          venueId: initVenue,
+          framesRemaining: hasEverCommittedVisualReady ? 2 : 1,
+        };
       }
       this.backendReady = true;
 
@@ -396,13 +544,28 @@ export class ArenaViewportController {
         });
       }
     } catch (err) {
-      offlineLogger.error('RENDER', `Backend init error: ${err instanceof Error ? err.message : String(err)}`);
-      useAppStore.getState().pushToast('error', `渲染后端初始化失败，正在回退: ${err instanceof Error ? err.message : String(err)}`);
-      if (backendId !== 'three-webgl2' && !this.disposed && token === this.mountToken) {
-        useAppStore.getState().setActiveRenderBackendId('three-webgl2');
-      } else if (!this.disposed && token === this.mountToken) {
-        const { arenaId, venueId } = useAppStore.getState();
-        this.commitVisualReady(arenaId, venueId);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      offlineLogger.error('RENDER', `Backend init error (${backendId}): ${errMsg}`);
+      try {
+        backend.dispose();
+      } catch {
+        // ignore partial dispose errors
+      }
+      if (this.backend === backend) this.backend = null;
+      this.backendReady = false;
+      failedBackendsSinceSuccess.add(backendId);
+
+      if (!this.disposed && token === this.mountToken) {
+        const rollbackTarget = this.resolveRollbackBackendId(backendId);
+        const st = useAppStore.getState();
+        if (rollbackTarget) {
+          st.pushToast('error', `渲染后端切换失败，已回退至 ${rollbackTarget}: ${errMsg}`);
+          st.setActiveRenderBackendId(rollbackTarget);
+        } else {
+          st.pushToast('error', `渲染后端初始化失败: ${errMsg}`);
+          st.setRenderStats({ ...st.renderStats, fps: 0, frameTimeMs: 0 });
+          this.commitVisualReady(st.arenaId, st.venueId);
+        }
       }
       return;
     }
@@ -430,7 +593,11 @@ export class ArenaViewportController {
       if (epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
       this.loadedArenaKey = targetKey;
       this.renderedArena = { arenaId: nextArenaId, venueId: nextVenueId };
-      this.pendingVisualNotify = { arenaId: nextArenaId, venueId: nextVenueId };
+      this.pendingVisualNotify = {
+        arenaId: nextArenaId,
+        venueId: nextVenueId,
+        framesRemaining: hasEverCommittedVisualReady ? 2 : 1,
+      };
     } catch (err) {
       offlineLogger.warn('RENDER', `Arena switch mount error (${nextArenaId}): ${err instanceof Error ? err.message : String(err)}`);
       if (epoch === this.arenaLoadEpoch) this.commitVisualReady(nextArenaId, nextVenueId);

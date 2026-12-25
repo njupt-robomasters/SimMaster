@@ -4,6 +4,8 @@ import {
   DEFAULT_LOBBY_RULES,
   DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
+  exposureEvToMs,
+  exposureMsToEv,
   type ArenaId,
   type AssetCacheSummary,
   type CameraImagingPreset,
@@ -75,6 +77,8 @@ import type {
 
 export const MAX_OSCILLOSCOPE_SAMPLES = 1200;
 
+export type PendingIdentityAction = (identity: PlayerIdentityRecord) => void | Promise<void>;
+
 export interface OpenOverlaysState {
   settings: boolean;
   playerSettings: boolean;
@@ -137,7 +141,7 @@ const INITIAL_SIM_RENDER: SimRenderStatus = {
   shmName: '',
   width: 1280,
   height: 720,
-  backendName: 'SimRender',
+  backendName: '本地渲染器',
   activeGpu: '',
 };
 
@@ -147,6 +151,8 @@ export interface AppStoreState {
   openOverlays: OpenOverlaysState;
   settingsTab: SettingsTabId;
   pendingMultiplayerEntry: boolean;
+  pendingIdentityAction: PendingIdentityAction | null;
+  desktopSystemUsername: string | null;
   cameraMode: CameraMode;
   bootDecision: BootRestoreDecision | null;
 
@@ -217,7 +223,12 @@ export interface AppStoreState {
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
   setHostMigration: (migration: HostMigrationSnapshot | null) => void;
+  enterMultiplayer: () => void;
   requestMultiplayerEntry: () => void;
+  setPendingIdentityAction: (action: PendingIdentityAction | null) => void;
+  requestIdentityThen: (action: PendingIdentityAction) => void;
+  consumePendingIdentityAction: () => PendingIdentityAction | null;
+  setDesktopSystemUsername: (username: string | null) => void;
 
   // Actions — Language
   setLanguage: (language: LanguagePreference) => void;
@@ -238,6 +249,7 @@ export interface AppStoreState {
   patchAimbotImaging: (patch: Partial<CameraImagingPreset>) => void;
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
+  requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
 
@@ -324,6 +336,8 @@ function createInitialDataState() {
     openOverlays: { ...INITIAL_OVERLAYS },
     settingsTab: 'graphics' as SettingsTabId,
     pendingMultiplayerEntry: false,
+    pendingIdentityAction: null as PendingIdentityAction | null,
+    desktopSystemUsername: null as string | null,
     cameraMode: 3 as CameraMode,
     bootDecision: null as BootRestoreDecision | null,
     language: detectInitialLanguagePreference(),
@@ -411,6 +425,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       openOverlays: { ...s.openOverlays, [overlay]: false },
       pendingMultiplayerEntry: overlay === 'identityModal' ? false : s.pendingMultiplayerEntry,
+      pendingIdentityAction: overlay === 'identityModal' ? null : s.pendingIdentityAction,
     })),
 
   toggleOverlay: (overlay) =>
@@ -422,6 +437,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({
       openOverlays: { ...INITIAL_OVERLAYS },
       pendingMultiplayerEntry: false,
+      pendingIdentityAction: null,
     }),
 
   setSettingsTab: (settingsTab) => set({ settingsTab }),
@@ -429,19 +445,45 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setBootDecision: (bootDecision) => set({ bootDecision }),
   setHostMigration: (hostMigration) => set({ hostMigration }),
 
-  requestMultiplayerEntry: () => {
+  enterMultiplayer: () => {
     const state = get();
-    if (!state.identity) {
-      set((s) => ({
-        pendingMultiplayerEntry: true,
-        openOverlays: { ...s.openOverlays, identityModal: true },
-      }));
-      return;
-    }
     set({
       pendingMultiplayerEntry: false,
       screen: state.currentRoom ? 'room' : 'lobby',
     });
+  },
+
+  requestMultiplayerEntry: () => {
+    get().enterMultiplayer();
+  },
+
+  setPendingIdentityAction: (pendingIdentityAction) => set({ pendingIdentityAction }),
+
+  requestIdentityThen: (action) => {
+    const current = get().identity;
+    if (current) {
+      void action(current);
+      return;
+    }
+    set((s) => ({
+      pendingIdentityAction: action,
+      openOverlays: { ...s.openOverlays, identityModal: true },
+    }));
+  },
+
+  consumePendingIdentityAction: () => {
+    const action = get().pendingIdentityAction;
+    if (!action) return null;
+    set((s) => ({
+      pendingIdentityAction: null,
+      openOverlays: { ...s.openOverlays, identityModal: false },
+    }));
+    return action;
+  },
+
+  setDesktopSystemUsername: (username) => {
+    const normalized = typeof username === 'string' ? username.trim() : '';
+    set({ desktopSystemUsername: normalized.length > 0 ? normalized : null });
   },
 
   setLanguage: (language) => {
@@ -497,6 +539,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...welcome.capabilities,
         localEngineConnected: true,
       };
+      const normalizedSystemUser =
+        typeof welcome.systemUserName === 'string' && welcome.systemUserName.trim().length > 0
+          ? welcome.systemUserName.trim()
+          : null;
       return {
         capabilities,
         lease: welcome.lease,
@@ -505,6 +551,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         simRenderStatus: welcome.simRender,
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
+        desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
         isEngineConnecting: false,
         controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
       };
@@ -529,6 +576,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
         simRenderStatus: { ...INITIAL_SIM_RENDER },
         sensorsStatus: { ...s.sensorsStatus, enabled: false, usbipListening: false, cdcSerialAttached: false },
+        desktopSystemUsername: null,
       };
     }),
 
@@ -538,7 +586,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   patchRenderQuality: (patch) => {
-    const next: RenderQualityConfig = { ...get().renderQuality, ...patch };
+    const current = get().renderQuality;
+    let next: RenderQualityConfig = { ...current, ...patch };
+    if (patch.aimbotExposureMs !== undefined && !patch.aimbotImaging) {
+      const syncedEv = exposureMsToEv(patch.aimbotExposureMs);
+      next = {
+        ...next,
+        aimbotExposureMs: patch.aimbotExposureMs,
+        aimbotImaging: {
+          ...next.aimbotImaging,
+          exposureEv: syncedEv,
+          exposureMs: patch.aimbotExposureMs,
+        },
+      };
+    }
     set({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
@@ -555,9 +616,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   patchAimbotImaging: (patch) => {
     const current = get().renderQuality;
+    const nextAimbot: CameraImagingPreset = { ...current.aimbotImaging, ...patch };
+    let nextMs =
+      current.aimbotExposureMs ??
+      nextAimbot.exposureMs ??
+      exposureEvToMs(nextAimbot.exposureEv);
+    if (patch.exposureMs !== undefined && patch.exposureEv === undefined) {
+      nextAimbot.exposureEv = exposureMsToEv(patch.exposureMs);
+      nextAimbot.exposureMs = patch.exposureMs;
+      nextMs = patch.exposureMs;
+    } else if (patch.exposureEv !== undefined && patch.exposureMs === undefined) {
+      nextMs = exposureEvToMs(patch.exposureEv);
+      nextAimbot.exposureMs = nextMs;
+    }
     const next: RenderQualityConfig = {
       ...current,
-      aimbotImaging: { ...current.aimbotImaging, ...patch },
+      aimbotExposureMs: nextMs,
+      aimbotImaging: nextAimbot,
     };
     set({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
@@ -573,9 +648,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     get().commands.applyRenderQuality?.(next);
   },
 
-  setActiveRenderBackendId: (activeRenderBackendId) => {
-    set({ activeRenderBackendId });
-    void get().commands.switchRenderBackend?.(activeRenderBackendId);
+  setActiveRenderBackendId: (activeRenderBackendId) =>
+    set((s) => (s.activeRenderBackendId === activeRenderBackendId ? s : { activeRenderBackendId })),
+
+  requestRenderBackendSwitch: (backendId) => {
+    const switchCmd = get().commands.switchRenderBackend;
+    if (switchCmd) {
+      void switchCmd(backendId);
+      return;
+    }
+    set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
 
   setRenderStats: (renderStats) => set({ renderStats }),

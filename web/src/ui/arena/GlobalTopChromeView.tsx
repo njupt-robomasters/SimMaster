@@ -3,14 +3,15 @@ import { Volume2, VolumeX } from 'lucide-react';
 import type { RenderBackendId } from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
 import { useAppStore } from '@/store';
-import { SM_THEME, trBlChamferClipPath, useHudScale } from './arenaTheme';
+import { SM_THEME, useHudScale } from './arenaTheme';
+import { QuickAudioPopover } from './QuickAudioPopover';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
 import { QuickSimPopover } from './QuickSimPopover';
 
-export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
+export type TopChromePopoverId = 'none' | 'sim' | 'graphics' | 'audio';
 
 export interface GlobalTopChromeViewProps {
-  /** Show the left-most 「战车与操控 ▾」 pill (true in arena, optional in lobby) */
+  /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
   /** Controlled active popover */
   activePopover?: TopChromePopoverId;
@@ -28,18 +29,17 @@ export function formatBackendShortLabel(
   backendId: RenderBackendId,
   backendBadge?: string
 ): string {
-  if (backendId === 'simrender-shm') return 'SimRender';
+  if (backendId === 'simrender-shm') return '本地渲染器';
   if (backendId === 'three-webgl2') return 'WebGL2';
   if (backendId === 'wgpu-native') return 'wgpu';
   if (backendBadge && /webgl2/i.test(backendBadge)) return 'WebGL2';
-  if (backendBadge && /simrender/i.test(backendBadge)) return 'SimRender';
+  if (backendBadge && /simrender|本地渲染/i.test(backendBadge)) return '本地渲染器';
   return 'WebGPU';
 }
 
 /**
- * Exact 1:1 port of native `GlobalTopChromeView.axaml`:
- * Top-right 3 chamfered pills (`战车与操控 ▾`, `画质 XX FPS ▾` + backend pill, `音频/静音`)
- * opening `QuickSimPopover` (420px) and `QuickGraphicsPopover` (484px).
+ * Top-right unified continuous tactical capsule toolbar (`战车与操控 | 画质 · 60 FPS | 音频`)
+ * opening `QuickSimPopover` (420px) and `QuickGraphicsPopover` (468px).
  */
 export function GlobalTopChromeView({
   showRobotPill = true,
@@ -77,23 +77,21 @@ export function GlobalTopChromeView({
   };
 
   const renderStats = useAppStore((s) => s.renderStats);
-  const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const controlSource = useAppStore((s) => s.controlSource);
   const mcuBoards = useAppStore((s) => s.mcuBoards);
   const audioConfig = useAppStore((s) => s.audioConfig);
-  const patchAudioConfig = useAppStore((s) => s.patchAudioConfig);
 
-  // Close open popover on outside click or Escape
   useEffect(() => {
     if (activePopover === 'none') return;
     const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target instanceof Node ? e.target : null;
+      if (rootRef.current && (!target || !rootRef.current.contains(target))) {
         setPopover('none');
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.code === 'Escape') {
         e.preventDefault();
         setPopover('none');
         e.stopImmediatePropagation();
@@ -109,21 +107,23 @@ export function GlobalTopChromeView({
   }, [activePopover]);
 
   const fpsVal = renderStats.fps > 0 ? Math.round(renderStats.fps) : 60;
-  const backendLabel = formatBackendShortLabel(
-    activeRenderBackendId,
-    renderStats.backendBadge
+  const targetFpsFloor = Math.min(
+    55,
+    (renderQuality.maxFps > 0 ? renderQuality.maxFps : 60) - 3
   );
+  const isHikvisionMode =
+    renderQuality.previewAimbotCamera ||
+    renderQuality.mainImaging.ispProfile === 'hikvision-low-exp';
   const mcuRate =
     controlSource === 'mcu' && mcuBoards.length > 0
       ? `${mcuBoards[0].simSpeedRatio.toFixed(2)}×`
       : null;
 
-  const pillClip = trBlChamferClipPath(6);
   const audioTooltip = audioConfig.enabled
-    ? `音频开启 · 音效 ${Math.round(audioConfig.sfxVolume * 100)}% · 背景音乐 ${Math.round(
+    ? `音频设置 · 音效 ${Math.round(audioConfig.sfxVolume * 100)}% · 背景音乐 ${Math.round(
         audioConfig.bgmVolume * 100
-      )}%（点击静音）`
-    : '已静音（点击恢复音频）';
+      )}%`
+    : '已静音 · 点击打开音频设置';
 
   const containerStyle: React.CSSProperties = inline
     ? {}
@@ -143,22 +143,20 @@ export function GlobalTopChromeView({
       className={`pointer-events-none flex flex-col items-end gap-1.5 select-none ${className}`}
       data-global-top-chrome
     >
-      {/* Top-Right 3 Persistent Tactical Pills */}
-      <div className="pointer-events-auto flex items-center gap-1.5 h-[32px]">
-        {/* Pill 1: 战车与操控 ▾ */}
+      {/* Unified Continuous Capsule Toolbar */}
+      <div
+        className="pointer-events-auto inline-flex items-center h-[32px] rounded-[5px] overflow-hidden bg-[#0A111D]/[0.88] border border-[#3888C5]/90 divide-x divide-[#274A6E]/85 shadow-[0_4px_16px_rgba(2,6,14,0.55)] backdrop-blur-sm"
+        data-top-chrome-capsule
+      >
+        {/* Segment 1: 战车与操控 ▾ */}
         {showRobotPill && (
           <button
             type="button"
             onClick={() => setPopover(activePopover === 'sim' ? 'none' : 'sim')}
-            className="h-[32px] px-2.5 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer"
-            style={{
-              clipPath: pillClip,
-              backgroundColor: activePopover === 'sim' ? '#133146' : 'rgba(10, 17, 29, 0.82)',
-              border: `1px solid ${
-                activePopover === 'sim' ? '#00D4FF' : SM_THEME.borderPill
-              }`,
-            }}
-            title="战车、操控模式、算法外设与快捷参数"
+            className={`relative h-full px-3 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
+              activePopover === 'sim' ? 'bg-[#12364C]' : 'hover:bg-[#13253A]/85'
+            }`}
+            title="战车、操控模式、算法外设与直控参数"
           >
             <span
               className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
@@ -174,68 +172,64 @@ export function GlobalTopChromeView({
               </span>
             )}
             <span className="text-[11px] text-[#A2BBD4]">▾</span>
+            {activePopover === 'sim' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#00D4FF]"
+              />
+            )}
           </button>
         )}
 
-        {/* Pill 2: 画质 XX FPS ▾ (+ Backend Pill) */}
+        {/* Segment 2: 画质 · 60 FPS ▾ (no backend name here) */}
         <button
           type="button"
           onClick={() => setPopover(activePopover === 'graphics' ? 'none' : 'graphics')}
-          className="h-[32px] px-2.5 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer"
-          style={{
-            clipPath: pillClip,
-            backgroundColor: activePopover === 'graphics' ? '#133146' : 'rgba(10, 17, 29, 0.82)',
-            border: `1px solid ${
-              renderQuality.previewAimbotCamera
-                ? SM_THEME.amber
-                : activePopover === 'graphics'
-                  ? '#00D4FF'
-                  : SM_THEME.borderPill
-            }`,
-          }}
-          title="画质预设、渲染后端、独立曝光与海康视角预览"
+          className={`relative h-full px-3 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
+            activePopover === 'graphics' ? 'bg-[#12364C]' : 'hover:bg-[#13253A]/85'
+          }`}
+          title="画质预设、渲染后端、光线追踪与成像预设"
         >
           <span
             className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
             style={{
-              backgroundColor: renderQuality.previewAimbotCamera
-                ? SM_THEME.amber
-                : SM_THEME.blue,
+              backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue,
             }}
           />
           <span>画质</span>
+          <span className="text-[#5D7B9B]">·</span>
           <span
-            className="font-mono text-[11.5px] font-bold"
+            className="font-mono text-[11.5px] font-bold sm-tabular"
             style={{
-              color:
-                fpsVal >=
-                Math.min(55, (renderQuality.maxFps > 0 ? renderQuality.maxFps : 60) - 3)
-                  ? SM_THEME.gold
-                  : SM_THEME.red,
+              color: fpsVal >= targetFpsFloor ? SM_THEME.gold : SM_THEME.red,
             }}
           >
             {fpsVal} FPS
           </span>
-          <span className="px-1.5 py-[1px] rounded-[2px] bg-[#14253B] border border-[#2F4D70] font-mono text-[9.5px] font-semibold text-[#7CE6FC]">
-            {backendLabel}
-          </span>
           <span className="text-[11px] text-[#A2BBD4]">▾</span>
+          {activePopover === 'graphics' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#00D4FF]"
+            />
+          )}
         </button>
 
-        {/* Pill 3: 音频 / 静音 */}
+        {/* Segment 3: 音频 / 静音 ▾ */}
         <button
           type="button"
-          onClick={() => patchAudioConfig({ enabled: !audioConfig.enabled })}
-          className="h-[32px] min-w-[68px] px-2.5 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer"
-          style={{
-            clipPath: pillClip,
-            backgroundColor: 'rgba(10, 17, 29, 0.82)',
-            border: `1px solid ${
-              audioConfig.enabled ? SM_THEME.borderPill : '#8E3540'
-            }`,
-          }}
+          onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
+          className={`relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
+            activePopover === 'audio'
+              ? 'bg-[#12364C]'
+              : audioConfig.enabled
+                ? 'hover:bg-[#13253A]/85'
+                : 'bg-[#2A1219]/70 hover:bg-[#3A1922]/85'
+          }`}
           title={audioTooltip}
-          aria-label={audioConfig.enabled ? '静音' : '取消静音'}
+          aria-label="音频设置"
+          aria-expanded={activePopover === 'audio'}
+          data-top-chrome-audio-btn
         >
           <span
             className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
@@ -249,10 +243,23 @@ export function GlobalTopChromeView({
             <VolumeX className="w-3.5 h-3.5 text-[#FF8C94]" />
           )}
           <span>{audioConfig.enabled ? '音频' : '静音'}</span>
+          <span className="text-[11px] text-[#A2BBD4]">▾</span>
+          {activePopover === 'audio' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#00D4FF]"
+            />
+          )}
         </button>
       </div>
 
-      {/* Popovers — expand downward right up to the bottom ControlHintStrip without artificial scroll clipping */}
+      {/* Popovers */}
+      {activePopover === 'audio' && (
+        <div className="pointer-events-auto">
+          <QuickAudioPopover onClose={() => setPopover('none')} />
+        </div>
+      )}
+
       {activePopover === 'graphics' && (
         <div className="pointer-events-auto">
           <QuickGraphicsPopover

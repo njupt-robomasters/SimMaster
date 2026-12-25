@@ -10,6 +10,7 @@ export interface OfficialRobotRosterCardItemProps {
   member?: ArenaHudMemberInfo;
   mirrorRight: boolean;
   isSelected: boolean;
+  isLocalPlayer?: boolean;
   canSeeTeamInfo: boolean;
   matchStage: MatchStage;
   hasRosterMembership: boolean;
@@ -26,6 +27,7 @@ export function OfficialRobotRosterCardItem({
   member,
   mirrorRight,
   isSelected,
+  isLocalPlayer = false,
   canSeeTeamInfo,
   matchStage,
   hasRosterMembership,
@@ -37,10 +39,13 @@ export function OfficialRobotRosterCardItem({
   const [hovered, setHovered] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
+  const showSpectatorSelection = isSelected && !isLocalPlayer;
+
   const isStandbyPlaceholder = Boolean(
     unit &&
       !member &&
       !isSelected &&
+      !isLocalPlayer &&
       !hasRosterMembership &&
       matchStage === MatchStage.NotStarted &&
       unit.isOnline &&
@@ -135,6 +140,9 @@ export function OfficialRobotRosterCardItem({
   const ammoNum = Number(ammoText);
   const ammoColor = Number.isFinite(ammoNum) && ammoNum > 0 ? '#FFFFFF' : '#E64A50';
 
+  const cardOpacity =
+    showSpectatorSelection || isLocalPlayer ? 1 : notJoined ? (hovered ? 0.84 : 0.48) : hovered ? 1 : 0.88;
+
   return (
     <button
       type="button"
@@ -153,12 +161,9 @@ export function OfficialRobotRosterCardItem({
         onRightClick(e.currentTarget.getBoundingClientRect());
       }}
       className="pointer-events-auto relative shrink-0 cursor-pointer border-0 bg-transparent p-0 transition-opacity duration-150 focus:outline-none"
-      style={{
-        width: 104,
-        height: showAmmo ? 84 : 72,
-        opacity: isSelected ? 1 : notJoined ? (hovered ? 0.84 : 0.48) : hovered ? 1 : 0.88,
-      }}
+      style={{ width: 104, height: showAmmo ? 84 : 72, opacity: cardOpacity }}
       data-roster-card={meta.robotId}
+      data-spectator-selected={showSpectatorSelection ? 'true' : undefined}
       aria-label={`${meta.fullLabel} ${lblText}`}
     >
       <svg
@@ -173,8 +178,8 @@ export function OfficialRobotRosterCardItem({
           </linearGradient>
         </defs>
 
-        {/* Outer highlight ring on selected or hovered card */}
-        {isSelected ? (
+        {/* Outer cyan selection ring strictly for Spectator target; subtle hover ring otherwise */}
+        {showSpectatorSelection ? (
           <>
             <rect
               x="1.8"

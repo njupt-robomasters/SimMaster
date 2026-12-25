@@ -20,6 +20,10 @@ export type {
   OfficialMinimapCanvasProps,
   OfficialMouseInputStripProps,
 } from './OfficialMinimapCanvas';
+export { MinimapOverlay } from './MinimapOverlay';
+export type { MinimapOverlayProps } from './MinimapOverlay';
+export { Robot3dMarkerOverlay, projectRobotMarkersTo2D } from './Robot3dMarkerOverlay';
+export type { Robot3dMarkerOverlayProps } from './Robot3dMarkerOverlay';
 export { PowerRuneAndSupplyOverlays } from './PowerRuneAndSupplyOverlays';
 export type { PowerRuneAndSupplyOverlaysProps } from './PowerRuneAndSupplyOverlays';
 export { SettlementOverlay } from './SettlementOverlay';

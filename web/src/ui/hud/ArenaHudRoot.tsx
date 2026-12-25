@@ -6,7 +6,7 @@ import { TopScoreboardBar } from './TopScoreboardBar';
 import { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 import { HeatReticleCanvas } from './HeatReticleCanvas';
 import { CustomUiCanvas } from './CustomUiCanvas';
-import { OfficialMinimapCanvas } from './OfficialMinimapCanvas';
+import { MinimapOverlay } from './MinimapOverlay';
 import { PowerRuneAndSupplyOverlays } from './PowerRuneAndSupplyOverlays';
 import { SettlementOverlay } from './SettlementOverlay';
 import { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
@@ -30,6 +30,15 @@ function useHudScale(): number {
   return scale;
 }
 
+export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
+  /** Explicitly indicates Spectator mode (hides local robot HP/module bar, enables roster card selection box). */
+  isSpectator?: boolean;
+  /** Toggle official 0x0301 Custom UI layer visibility from the P-key Settings modal. */
+  showCustomUi?: boolean;
+  /** Opens the P-key Login & Settings modal from the Spectator login prompt. */
+  onOpenPlayerSettings?: () => void;
+};
+
 /**
  * Composite 2027 Official Arena HUD shell mounted cleanly over the 3D viewport.
  * Uses continuous 1920x1080 uniform scaling (`clamp(min(w/1920, h/1080), 0.5, 2.0)`)
@@ -40,6 +49,9 @@ export function ArenaHudRoot({
   viewerTeam,
   localRobotId,
   attachedRobotId = null,
+  isSpectator,
+  showCustomUi: allowCustomUi = true,
+  onOpenPlayerSettings,
   cameraMode,
   renderStats,
   perf,
@@ -97,7 +109,7 @@ export function ArenaHudRoot({
   rightDockSlot,
   rightDockBottomSlot,
   resolveRobotSnapshot,
-}: ArenaHudRootProps) {
+}: ExtendedArenaHudRootProps) {
   const hudScale = useHudScale();
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
   const [internalSupplyModal, setInternalSupplyModal] = useState<SupplyModalMode>('none');
@@ -108,13 +120,14 @@ export function ArenaHudRoot({
     onSupplyModalChange?.(next);
   };
 
-  const possessedRobotId = localRobotId ?? attachedRobotId;
+  const resolvedIsSpectator = isSpectator ?? (localRobotId === null || viewerTeam === 'spectator');
+  const possessedRobotId = resolvedIsSpectator ? attachedRobotId : localRobotId;
   const lookupRobot = (id: number | null) => {
     if (id === null) return undefined;
     return resolveRobotSnapshot?.(id) ?? snapshot.robots.find((r) => r.robotId === id);
   };
   const possessedRobot = lookupRobot(possessedRobotId);
-  const localRobot = lookupRobot(localRobotId);
+  const localRobot = resolvedIsSpectator ? undefined : lookupRobot(localRobotId);
 
   const isFpv = cameraMode === 1;
   const isPossessedBlue =
@@ -144,7 +157,9 @@ export function ArenaHudRoot({
 
   // Official 0x0301 Custom UI is rendered strictly in FPV for the possessed local robot
   const showCustomUi = Boolean(
-    !isYellowScreenBlocked &&
+    allowCustomUi &&
+      !resolvedIsSpectator &&
+      !isYellowScreenBlocked &&
       isFpv &&
       localRobotId !== null &&
       localRobot !== undefined &&
@@ -158,6 +173,12 @@ export function ArenaHudRoot({
       possessedRobot !== undefined &&
       (showCrosshair || possessedRobot.isHeatLocked),
   );
+
+  // Forward `isSpectator` safely into TopScoreboardBar while guaranteeing logged-in players
+  // NEVER display a spectator selection box (`attachedRobotId = null`, click attach disabled).
+  const scoreboardSpectatorProp = {
+    isSpectator: resolvedIsSpectator,
+  } as Partial<React.ComponentProps<typeof TopScoreboardBar>>;
 
   const handleQuickKey = (code: string) => {
     if (code === 'KeyO') {
@@ -213,9 +234,10 @@ export function ArenaHudRoot({
         <>
           {/* Top Official 2027 Scoreboard + Roster Strips + Hover/Context/Value Editors + 3V3 ControlZones */}
           <TopScoreboardBar
+            {...scoreboardSpectatorProp}
             snapshot={snapshot}
             viewerTeam={viewerTeam}
-            attachedRobotId={attachedRobotId}
+            attachedRobotId={resolvedIsSpectator ? attachedRobotId : null}
             renderStats={renderStats}
             perf={perf}
             rttMs={rttMs}
@@ -223,7 +245,7 @@ export function ArenaHudRoot({
             membersByRobotId={membersByRobotId}
             collapsed={topBarCollapsed}
             onToggleCollapse={() => setTopBarCollapsed((v) => !v)}
-            onAttachRobot={onAttachRobot}
+            onAttachRobot={resolvedIsSpectator ? onAttachRobot : undefined}
             onRefereeAction={onRefereeAction}
             onScoreEdit={onScoreEdit}
             onMemberAction={onMemberAction}
@@ -239,8 +261,10 @@ export function ArenaHudRoot({
 
           {/* Bottom-Left SYS/BOT Feeds + Circular Buffs + Portrait/EXP Badge + Connector + Energy + 11-Item LEDs */}
           <BottomLeftStatusPanel
-            robot={possessedRobot}
+            robot={resolvedIsSpectator ? undefined : possessedRobot}
             snapshot={snapshot}
+            isSpectator={resolvedIsSpectator}
+            attachedRobotId={resolvedIsSpectator ? attachedRobotId : null}
             notices={notices}
             robotNotices={robotNotices}
             outOfCombatSeconds={outOfCombatSeconds}
@@ -250,12 +274,13 @@ export function ArenaHudRoot({
             mouseInput={mouseInput}
             moduleLinks={moduleLinks}
             onQuickKeyAction={handleQuickKey}
+            onOpenLoginPanel={onOpenPlayerSettings}
             hudScale={hudScale}
           />
 
-          {/* Bottom-Right Official 396x226 Minimap + Optional HudConsole & Mouse Strip */}
+          {/* Bottom-Right Official Frameless 400x214 Minimap + Optional HudConsole & Mouse Strip */}
           {showMinimap && (
-            <OfficialMinimapCanvas
+            <MinimapOverlay
               snapshot={snapshot}
               viewerTeam={viewerTeam}
               minimapVisibility={minimapVisibility}
@@ -278,8 +303,8 @@ export function ArenaHudRoot({
           {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals + 6s Delivery Banner */}
           <PowerRuneAndSupplyOverlays
             snapshot={snapshot}
-            robot={localRobot ?? possessedRobot}
-            viewerTeam={viewerTeam}
+            robot={resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot)}
+            viewerTeam={resolvedIsSpectator ? 'spectator' : viewerTeam}
             externalHoldProgress={powerRuneHoldProgress}
             largeRuneDetails={largeRuneDetails}
             activeModal={isYellowScreenBlocked ? 'none' : activeSupplyModal}

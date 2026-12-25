@@ -123,7 +123,7 @@ const _tmpTeamBlue = new THREE.Color(0.006, 0.055, 1.0);
 const _tmpGreen = new THREE.Color(0.015, 1.0, 0.025);
 const _tmpWhite = new THREE.Color(1.0, 1.0, 1.0);
 const _tmpOff = new THREE.Color(0.0, 0.0, 0.0);
-const _tmpDiffuserDark = new THREE.Color(0.018, 0.020, 0.026);
+const _tmpDiffuserDark = new THREE.Color(0.024, 0.028, 0.036);
 const _tmpCoreUnlit = new THREE.Color(0.115, 0.120, 0.128);
 const _tmpCrystalGlass = new THREE.Color(0.065, 0.095, 0.13);
 const _tmpWorkCol = new THREE.Color();
@@ -411,6 +411,37 @@ export class PropAssembly {
 }
 
 /**
+ * Upgrade the Base crystal sleeve (`lightRole === 10`) to `MeshPhysicalMaterial`
+ * with clearcoat & polycarbonate IOR (1.49) for studio Fresnel edge sheen without bloom blowout.
+ */
+export function createCrystalSleevePhysicalMaterial(
+  src: THREE.MeshStandardMaterial,
+  team: 0 | 1,
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    name: src.name,
+    map: src.map,
+    normalMap: src.normalMap,
+    normalScale: src.normalScale.clone(),
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.38,
+    roughness: 0.12,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    ior: 1.49,
+    envMapIntensity: 1.15,
+    color: _tmpCrystalGlass.clone(),
+    emissive: (team === 0 ? _tmpTeamRed : _tmpTeamBlue).clone(),
+    emissiveIntensity: 1.6,
+    side: THREE.FrontSide,
+  });
+  mat.userData = { ...src.userData };
+  return mat;
+}
+
+/**
  * Configure baseline material properties for interactive prop light roles
  * (e.g. translucent Fresnel crystal sleeve `lightRole === 10`, unlit dark diffusers).
  */
@@ -421,16 +452,22 @@ export function configurePropRoleMaterial(
   hpColumnStrip?: PropHpColumnStrip,
 ): void {
   if (lightRole === 10) {
-    // Crystal sleeve: translucent Fresnel glass around base crystal (SimRender/shaders/forward.hlsl:4-42)
+    // Crystal sleeve: translucent optical polycarbonate cylinder (SimRender/shaders/forward.hlsl:4-42)
     material.transparent = true;
     material.depthWrite = false;
-    material.opacity = 0.34;
-    material.roughness = 0.14;
-    material.metalness = 0.12;
+    material.opacity = 0.38;
+    material.roughness = 0.12;
+    material.metalness = 0.04;
+    material.envMapIntensity = 1.15;
     material.color.copy(_tmpCrystalGlass);
     material.emissive.copy(team === 0 ? _tmpTeamRed : _tmpTeamBlue);
-    material.emissiveIntensity = 0.85;
+    material.emissiveIntensity = 1.6;
     material.side = THREE.FrontSide;
+    if (material instanceof THREE.MeshPhysicalMaterial) {
+      material.clearcoat = 1.0;
+      material.clearcoatRoughness = 0.08;
+      material.ior = 1.49;
+    }
     material.needsUpdate = true;
     return;
   }
@@ -440,14 +477,30 @@ export function configurePropRoleMaterial(
     material.needsUpdate = true;
   }
 
-  if (lightRole === 7) {
-    material.color.copy(_tmpCoreUnlit);
-    material.roughness = 0.34;
+  if (lightRole === 1 || lightRole === 14) {
+    // Energy Rune smoked acrylic diffusers: readable studio specular even when unlit
+    material.roughness = 0.36;
     material.metalness = 0.04;
+    material.envMapIntensity = 0.55;
+    material.needsUpdate = true;
+  } else if (lightRole === 7) {
+    material.color.copy(_tmpCoreUnlit);
+    material.roughness = 0.36;
+    material.metalness = 0.04;
+    material.envMapIntensity = 0.45;
+    material.needsUpdate = true;
+  } else if (lightRole === 8 || lightRole === 9) {
+    material.roughness = 0.36;
+    material.metalness = 0.0;
+    material.envMapIntensity = 0.45;
     material.needsUpdate = true;
   } else if (lightRole > 0 && lightRole !== 11 && lightRole !== 13) {
-    material.roughness = Math.max(0.24, Math.min(0.45, material.roughness || 0.32));
+    material.roughness = 0.32;
     material.metalness = 0.0;
+    material.envMapIntensity = 0.45;
+    material.needsUpdate = true;
+  } else if (lightRole === 11 || lightRole === 13) {
+    material.envMapIntensity = 0.45;
     material.needsUpdate = true;
   }
 }
@@ -530,7 +583,7 @@ export function updatePropEmissiveMaterials(
       if (lightRole === 1 && slot === 5) {
         // Center hub R logo: restrained steady glow when activating (props.hlsli:195 .35 vs 1.35 completed)
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = runeAllCompleted ? 7.6 : 3.8;
+        material.emissiveIntensity = runeAllCompleted ? 11.5 : 6.5;
         material.color.copy(teamCol).multiplyScalar(0.18);
       } else {
         const bit = 1 << Math.min(4, Math.max(0, slot));
@@ -539,17 +592,17 @@ export function updatePropEmissiveMaterials(
         if (runeAllCompleted) {
           // Completed rune steady victory illumination (props.hlsli:215 stage == 3)
           material.emissive.copy(teamCol);
-          material.emissiveIntensity = lightRole === 14 ? 8.6 : 7.4;
+          material.emissiveIntensity = lightRole === 14 ? 12.5 : 11.5;
           material.color.copy(teamCol).multiplyScalar(0.18);
         } else if (isLocked) {
           // Hit/locked blade: calm steady saturated color (props.hlsli:221 stage == 2)
           material.emissive.copy(teamCol);
-          material.emissiveIntensity = lightRole === 14 ? 6.4 : 5.6;
+          material.emissiveIntensity = lightRole === 14 ? 9.5 : 8.5;
           material.color.copy(teamCol).multiplyScalar(0.18);
         } else if (isLit) {
           // Active target blade: crisp steady saturated red/blue without whole-blade strobe
           material.emissive.copy(teamCol);
-          material.emissiveIntensity = lightRole === 14 ? 8.8 : 6.8;
+          material.emissiveIntensity = lightRole === 14 ? 13.0 : 10.5;
           material.color.copy(teamCol).multiplyScalar(0.18);
         } else {
           material.emissive.copy(_tmpOff);
@@ -560,12 +613,12 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Outpost green dart guide indicator (lightRole === 6) — crisp emerald lens, never blown-out orb
+    // Outpost green dart guide indicator (lightRole === 6) — crisp emerald lens with tight studio bloom
     if (lightRole === 6) {
       const hp = team === 0 ? props.redOutpostHp : props.blueOutpostHp;
       const alive = hp > 0;
       material.emissive.copy(alive ? _tmpGreen : _tmpOff);
-      material.emissiveIntensity = alive ? 7.2 : 0;
+      material.emissiveIntensity = alive ? 11.0 : 0;
       material.color.copy(alive ? _tmpGreen : _tmpDiffuserDark).multiplyScalar(alive ? 0.18 : 1.0);
       continue;
     }
@@ -579,7 +632,7 @@ export function updatePropEmissiveMaterials(
       const col = owner === 'red' ? _tmpTeamRed : _tmpTeamBlue;
       if (alive) {
         material.emissive.copy(col);
-        material.emissiveIntensity = lightRole === 4 ? 9.0 : 7.8 * (0.3 + 0.7 * hpFrac);
+        material.emissiveIntensity = lightRole === 4 ? 13.0 : 11.5 * (0.3 + 0.7 * hpFrac);
         material.color.copy(col).multiplyScalar(0.18);
       } else {
         material.emissive.copy(_tmpOff);
@@ -589,12 +642,12 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Base green dart crown indicator (lightRole === 5) — tight crisp emerald dot
+    // Base green dart crown indicator (lightRole === 5) — tight crisp emerald beacon
     if (lightRole === 5) {
       const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
       const alive = hp > 0;
       material.emissive.copy(alive ? _tmpGreen : _tmpOff);
-      material.emissiveIntensity = alive ? 7.2 : 0;
+      material.emissiveIntensity = alive ? 11.0 : 0;
       material.color.copy(alive ? _tmpGreen : _tmpDiffuserDark).multiplyScalar(alive ? 0.18 : 1.0);
       continue;
     }
@@ -608,7 +661,7 @@ export function updatePropEmissiveMaterials(
       }
       if (hpFrac > 0) {
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = target.hpColumnStrip ? 9.0 : 9.0 * (0.15 + 0.85 * hpFrac);
+        material.emissiveIntensity = target.hpColumnStrip ? 13.5 : 13.5 * (0.15 + 0.85 * hpFrac);
         material.color.copy(teamCol).multiplyScalar(0.18);
       } else {
         material.emissive.copy(_tmpOff);
@@ -618,13 +671,13 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Base status & armor lenses (lightRole === 2, 15) — crisp slits without red halo bleed onto black armor
+    // Base status & armor lenses (lightRole === 2, 15) — crisp glowing slits with soft studio halo
     if (lightRole === 2 || lightRole === 15) {
       const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
       const alive = hp > 0;
       if (alive) {
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = lightRole === 2 ? 8.4 : 6.8;
+        material.emissiveIntensity = lightRole === 2 ? 12.5 : 10.5;
         material.color.copy(teamCol).multiplyScalar(0.18);
       } else {
         material.emissive.copy(_tmpOff);
@@ -634,15 +687,15 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Base crystal translucent Fresnel sleeve (lightRole === 10)
+    // Base crystal translucent Fresnel sleeve (lightRole === 10) — stays strictly below bloom threshold (1.85)
     if (lightRole === 10) {
       const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
       const hpFrac = THREE.MathUtils.clamp(hp / BASE_MAX_HP_REF, 0, 1);
       material.color.copy(_tmpCrystalGlass);
       if (hpFrac > 0) {
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = 0.18 + 0.52 * hpFrac;
-        material.opacity = 0.24 + 0.12 * hpFrac;
+        material.emissiveIntensity = 0.45 + 1.15 * hpFrac;
+        material.opacity = 0.24 + 0.14 * hpFrac;
       } else {
         material.emissive.copy(_tmpOff);
         material.emissiveIntensity = 0;
@@ -668,18 +721,18 @@ export function updatePropEmissiveMaterials(
           if (glow > 0.02) {
             _tmpWorkCol.copy(teamCol).lerp(_tmpWhite, 0.18);
             material.emissive.copy(_tmpWorkCol);
-            material.emissiveIntensity = 2.4 + 4.4 * glow;
+            material.emissiveIntensity = 4.5 + 8.5 * glow;
             material.color.copy(_tmpWorkCol).multiplyScalar(0.18);
           } else {
             material.emissive.copy(teamCol);
-            material.emissiveIntensity = 1.6;
+            material.emissiveIntensity = 2.4;
             material.color.copy(_tmpCoreUnlit);
           }
         }
       } else {
-        // Core inner pedestal / socket side bars (roles 8, 9): steady restrained team accent
+        // Core inner pedestal / socket side bars (roles 8, 9): steady team accent with crisp studio bloom
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = coreActive ? 6.2 : 4.6;
+        material.emissiveIntensity = coreActive ? 10.0 : 7.5;
         material.color.copy(teamCol).multiplyScalar(0.18);
       }
       continue;

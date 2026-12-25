@@ -18,7 +18,13 @@ export interface ControlHintItem {
   dataAttr?: string;
 }
 
-export type ControlHintContext = 'splash' | 'menu' | 'create-room' | 'join-match' | 'arena';
+export type ControlHintContext =
+  | 'splash'
+  | 'menu'
+  | 'create-room'
+  | 'join-match'
+  | 'system'
+  | 'arena';
 
 export interface ControlHintStripProps {
   /** Predefined page context for automatic native hints */
@@ -158,6 +164,7 @@ export function ControlHintStrip({
   const { language } = useI18n();
   const isEn = language === 'en-US';
   const toggleOverlay = useAppStore((s) => s.toggleOverlay);
+  const setScreen = useAppStore((s) => s.setScreen);
   const keyBindings = useAppStore((s) => s.keyBindings);
   const hudScale = useViewportHudScale(1920, 1080, 0.72, 1.15);
 
@@ -165,7 +172,8 @@ export function ControlHintStrip({
   const handleMenu =
     onOpenMenu ??
     (() => {
-      toggleOverlay('settings');
+      if (context === 'arena') toggleOverlay('settings');
+      else setScreen('menu');
     });
   const handleOscilloscope =
     onOpenOscilloscope ??
@@ -180,7 +188,13 @@ export function ControlHintStrip({
 
   const resolvedLeftHints: ControlHintItem[] = React.useMemo(() => {
     if (leftHints) return leftHints;
-    if (context === 'splash' || context === 'menu' || context === 'create-room' || context === 'join-match') {
+    if (
+      context === 'splash' ||
+      context === 'menu' ||
+      context === 'create-room' ||
+      context === 'join-match' ||
+      context === 'system'
+    ) {
       return [];
     }
 
@@ -272,19 +286,26 @@ export function ControlHintStrip({
       }
     }
 
-    items.push(
-      {
-        keyCap: 'F11',
-        label: isEn ? 'Fullscreen' : '全屏',
-        startGroup: items.length > 0,
-        onClick: handleFullscreen,
-      },
-      {
+    items.push({
+      keyCap: 'F11',
+      label: isEn ? 'Fullscreen' : '全屏',
+      startGroup: items.length > 0,
+      onClick: handleFullscreen,
+    });
+
+    if (context === 'arena') {
+      items.push({
         keyCap: 'ESC',
         label: isEn ? 'Menu' : '菜单',
         onClick: handleMenu,
-      },
-    );
+      });
+    } else if (context === 'create-room' || context === 'join-match' || context === 'system') {
+      items.push({
+        keyCap: 'ESC',
+        label: isEn ? 'Back' : '返回',
+        onClick: handleMenu,
+      });
+    }
     return items;
   }, [
     rightHints,

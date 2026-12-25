@@ -181,6 +181,7 @@ export interface LocalEngineSnapshot {
   engineVersion: string | null;
   enginePid: number | null;
   osPlatform: 'windows' | 'linux' | 'macos' | null;
+  systemUserName: string | null;
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
@@ -356,6 +357,7 @@ export class LocalEngineClient {
       engineVersion: null,
       enginePid: null,
       osPlatform: null,
+      systemUserName: null,
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       gpus: [],
@@ -631,6 +633,7 @@ export class LocalEngineClient {
       engineVersion: null,
       enginePid: null,
       osPlatform: null,
+      systemUserName: null,
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       mcuHilStatus: null,
@@ -911,11 +914,16 @@ export class LocalEngineClient {
 
   private applyStatePush(push: EngineStatePushPayload | null | undefined): void {
     if (!push || typeof push !== 'object') return;
+    const nextSystemUserName =
+      typeof push.systemUserName === 'string' && push.systemUserName.trim().length > 0
+        ? push.systemUserName.trim()
+        : undefined;
     this.updateSnapshot({
       ...(push.mcuBoards ? { mcuBoards: push.mcuBoards } : {}),
       ...(push.sensors ? { sensors: push.sensors } : {}),
       ...(push.lanWebServer ? { lanWebServer: push.lanWebServer } : {}),
       ...(push.simRender ? { simRender: push.simRender } : {}),
+      ...(nextSystemUserName ? { systemUserName: nextSystemUserName } : {}),
     });
     for (const listener of this.statePushListeners) {
       try {
@@ -966,12 +974,18 @@ export class LocalEngineClient {
       isSecureContext: typeof window !== 'undefined' ? window.isSecureContext : true,
     };
 
+    const systemUserName =
+      typeof welcome.systemUserName === 'string' && welcome.systemUserName.trim().length > 0
+        ? welcome.systemUserName.trim()
+        : null;
+
     this.updateSnapshot({
       status: 'connected',
       connectedPort: port,
       engineVersion: welcome.engineVersion,
       enginePid: welcome.enginePid,
       osPlatform: welcome.osPlatform,
+      systemUserName,
       capabilities: mergedCaps,
       lease: welcome.lease,
       gpus: Array.isArray(welcome.gpus) ? welcome.gpus : [],

@@ -151,7 +151,8 @@ public sealed record EngineWelcomePayload(
     LanWebServerStatusDto LanWebServer,
     SimRenderStatusDto SimRender,
     SensorsBridgeStatusDto Sensors,
-    IReadOnlyList<McuBoardTelemetryDto> McuBoards);
+    IReadOnlyList<McuBoardTelemetryDto> McuBoards,
+    string? SystemUserName = null);
 
 public sealed record EngineControlTakeoverReq(
     string ClientId,
@@ -447,7 +448,8 @@ public sealed record EngineStatePushPayload(
     IReadOnlyList<McuBoardTelemetryDto>? McuBoards = null,
     SensorsBridgeStatusDto? Sensors = null,
     LanWebServerStatusDto? LanWebServer = null,
-    SimRenderStatusDto? SimRender = null);
+    SimRenderStatusDto? SimRender = null,
+    string? SystemUserName = null);
 
 public sealed record EnginePongPayload(
     long ServerTimeMs,

@@ -1,0 +1,297 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2, Minus, Network, Plus, X } from 'lucide-react';
+import { ArenaChamferFrame, SM_THEME } from '../arenaTheme';
+import {
+  TRANSPORT_STROKE_COLORS,
+  computeTopologyLayout,
+  formatDeviceClassLabel,
+  getHighlightedRouteElements,
+  type RoomTopologyModel,
+  type RoomTopologyNodeView,
+} from './meshTopologyAdapter';
+
+export interface MeshTopologyWindowProps {
+  open: boolean;
+  model: RoomTopologyModel;
+  selectedPeerId: string | null;
+  hoveredPeerId: string | null;
+  onSelectPeer: (peerId: string | null) => void;
+  onHoverPeer: (peerId: string | null) => void;
+  onClose: () => void;
+}
+
+const MIN_W = 420;
+const MIN_H = 300;
+const MIN_ZOOM = 0.45;
+const MAX_ZOOM = 2.8;
+const LEGEND_ITEMS = [
+  ['LAN', TRANSPORT_STROKE_COLORS.lan, false],
+  ['IPv6', TRANSPORT_STROKE_COLORS.ipv6, false],
+  ['IPv4', TRANSPORT_STROKE_COLORS['ipv4-direct'], false],
+  ['多跳', TRANSPORT_STROKE_COLORS.multihop, true],
+  ['中继', TRANSPORT_STROKE_COLORS.turn, true],
+] as const;
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const getViewportBounds = () =>
+  typeof window === 'undefined' ? { vw: 1280, vh: 720 } : { vw: Math.max(640, window.innerWidth), vh: Math.max(480, window.innerHeight) };
+const getNodeRingColor = (n: RoomTopologyNodeView) =>
+  n.isSelf ? '#00D4FF' : n.isOwner || n.isActingHost ? '#F4C461' : n.isAdmin ? '#A78BFA' : '#64748B';
+const getDeviceShortTag = (cls: RoomTopologyNodeView['deviceClass']) =>
+  cls === 'desktop' ? 'PC引擎' : cls === 'mobile' ? '移动' : '网页';
+
+/**
+ * Standalone, draggable, resizable, zoomable/pannable Mesh Topology Window.
+ * Portaled to `document.body` at `z-[85]` so it floats independently above all HUD panels.
+ */
+export function MeshTopologyWindow({
+  open, model, selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer, onClose,
+}: MeshTopologyWindowProps) {
+  const initBounds = getViewportBounds();
+  const [size, setSize] = useState(() => ({
+    w: clamp(Math.round(initBounds.vw * 0.46), MIN_W, Math.min(680, Math.round(initBounds.vw * 0.92))),
+    h: clamp(Math.round(initBounds.vh * 0.56), MIN_H, Math.min(470, Math.round(initBounds.vh * 0.86))),
+  }));
+  const [pos, setPos] = useState(() => ({
+    x: clamp(462, 16, Math.max(16, initBounds.vw - 620)),
+    y: clamp(54, 16, Math.max(16, initBounds.vh - 460)),
+  }));
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<
+    | { mode: 'drag'; sx: number; sy: number; ox: number; oy: number }
+    | { mode: 'resize'; sx: number; sy: number; ow: number; oh: number }
+    | { mode: 'pan'; sx: number; sy: number; ox: number; oy: number }
+    | null
+  >(null);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); onClose(); }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const onMove = (e: PointerEvent) => {
+      const cur = dragRef.current;
+      if (!cur) return;
+      const { vw, vh } = getViewportBounds();
+      if (cur.mode === 'drag') {
+        setPos({ x: clamp(cur.ox + e.clientX - cur.sx, 8, Math.max(8, vw - 160)), y: clamp(cur.oy + e.clientY - cur.sy, 8, Math.max(8, vh - 64)) });
+      } else if (cur.mode === 'resize') {
+        setSize({
+          w: clamp(cur.ow + e.clientX - cur.sx, MIN_W, Math.max(MIN_W, Math.round(vw * 0.92))),
+          h: clamp(cur.oh + e.clientY - cur.sy, MIN_H, Math.max(MIN_H, Math.round(vh * 0.86))),
+        });
+      } else {
+        setPan({ x: cur.ox + e.clientX - cur.sx, y: cur.oy + e.clientY - cur.sy });
+      }
+    };
+    const onUp = () => { dragRef.current = null; };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+  }, [open]);
+
+  const canvasW = Math.max(360, size.w - 2);
+  const canvasH = Math.max(180, size.h - 116);
+  const layout = useMemo(() => computeTopologyLayout(model.nodes, canvasW, canvasH), [model.nodes, canvasW, canvasH]);
+  const activePeerId = hoveredPeerId ?? selectedPeerId;
+  const highlighted = useMemo(() => getHighlightedRouteElements(model.snapshot, activePeerId), [model.snapshot, activePeerId]);
+  const hasFocus = Boolean(activePeerId);
+  const detailNode = model.nodes.find((n) => n.nodeId === activePeerId) ?? model.nodes.find((n) => n.isSelf) ?? model.nodes[0] ?? null;
+
+  if (!open) return null;
+
+  const stepZoom = (delta: number) => setZoom((z) => Number(clamp(z + delta, MIN_ZOOM, MAX_ZOOM).toFixed(2)));
+  const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
+
+  const windowNode = (
+    <div data-mesh-topology-window className="fixed z-[85] pointer-events-auto select-none" style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}>
+      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor="rgba(9, 15, 26, 0.96)" borderColor="#426992" className="w-full h-full flex flex-col overflow-hidden">
+        {/* Draggable Header Bar */}
+        <div
+          data-topology-drag-handle
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            dragRef.current = { mode: 'drag', sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
+          }}
+          className="h-[38px] px-3 flex items-center justify-between gap-2 border-b border-[#253D59] bg-[#0D1A2B]/90 cursor-move shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Network className="w-4 h-4 text-[#00D4FF] shrink-0" />
+            <span className="text-[12.8px] font-bold text-[#F1F6FC] truncate">组网拓扑图</span>
+            <span className="px-1.5 py-[1px] rounded-[2px] bg-[#13293F] border border-[#2B5378] text-[10px] font-mono text-[#7CE6FC] shrink-0">
+              {model.summary.modeLabel} · {model.summary.onlineNodes}/{model.summary.totalNodes} 节点
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button type="button" onClick={() => stepZoom(-0.2)} aria-label="缩小拓扑图" title="缩小"
+              className="w-6 h-6 inline-flex items-center justify-center rounded-[3px] bg-[#142337] border border-[#314E70] text-[#C8DDF2] hover:text-white cursor-pointer">
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="w-[42px] text-center font-mono text-[10.5px] font-semibold text-[#D6E7F8]" data-topology-zoom-readout>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button type="button" onClick={() => stepZoom(0.2)} aria-label="放大拓扑图" title="放大"
+              className="w-6 h-6 inline-flex items-center justify-center rounded-[3px] bg-[#142337] border border-[#314E70] text-[#C8DDF2] hover:text-white cursor-pointer">
+              <Plus className="w-3 h-3" />
+            </button>
+            <button type="button" onClick={resetView} aria-label="适应画面" title="重置缩放与居中"
+              className="h-6 px-2 inline-flex items-center gap-1 rounded-[3px] bg-[#142337] border border-[#314E70] text-[10.2px] font-semibold text-[#9FD6F5] hover:text-white cursor-pointer">
+              <Maximize2 className="w-2.5 h-2.5" />适应画面
+            </button>
+            <button type="button" onClick={onClose} aria-label="关闭组网拓扑图" title="关闭 (ESC)"
+              className="w-6 h-6 ml-1 inline-flex items-center justify-center rounded-[3px] text-[#95ABC6] hover:bg-[#22324A] hover:text-white cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Transport Legend */}
+        <div className="h-[26px] px-3 flex items-center justify-between gap-2 border-b border-[#1D3048] bg-[#09121F]/90 text-[10px] text-[#95ABC6] shrink-0">
+          <div className="flex items-center gap-3">
+            {LEGEND_ITEMS.map(([label, color, dashed]) => (
+              <span key={label} className="inline-flex items-center gap-1">
+                <span className="inline-block w-3.5 h-0" style={{ borderTop: `2px ${dashed ? 'dashed' : 'solid'} ${color}` }} />
+                <span>{label}</span>
+              </span>
+            ))}
+          </div>
+          <span className="font-mono text-[#7A92AD]">滚轮缩放 · 拖拽平移 · 点击节点联动成员</span>
+        </div>
+
+        {/* Interactive SVG Canvas */}
+        <div
+          className="relative flex-1 min-h-0 overflow-hidden bg-[#070E18] cursor-grab active:cursor-grabbing"
+          onWheel={(e) => { e.preventDefault(); stepZoom(e.deltaY < 0 ? 0.14 : -0.14); }}
+          onPointerDown={(e) => {
+            if ((e.target as Element).closest('[data-topology-node]')) return;
+            dragRef.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+          }}
+        >
+          <svg width={canvasW} height={canvasH} viewBox={`0 0 ${canvasW} ${canvasH}`} className="block w-full h-full" data-topology-svg>
+            <defs>
+              <pattern id="sm-topo-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+                <path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(48, 79, 114, 0.22)" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <rect width={canvasW} height={canvasH} fill="url(#sm-topo-grid)" />
+
+            <g transform={`translate(${canvasW / 2 + pan.x}, ${canvasH / 2 + pan.y}) scale(${zoom}) translate(${-canvasW / 2}, ${-canvasH / 2})`}>
+              {model.edges.map((edge) => {
+                const a = layout.get(edge.fromId), b = layout.get(edge.toId);
+                if (!a || !b) return null;
+                const isRouteEdge = highlighted.edgeKeys.has(edge.key);
+                const activeRoute = activePeerId ? model.snapshot.routes.get(activePeerId) : null;
+                const isMultiHop = Boolean(isRouteEdge && activeRoute && activeRoute.relayCount > 0);
+                const strokeColor = isMultiHop ? TRANSPORT_STROKE_COLORS.multihop : TRANSPORT_STROKE_COLORS[edge.transport];
+                const isDashed = isMultiHop || edge.transport === 'turn' || !edge.bidirectional;
+                const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+
+                return (
+                  <g key={edge.key} data-topology-edge={edge.key} data-edge-highlighted={isRouteEdge ? 'true' : 'false'}
+                    opacity={hasFocus ? (isRouteEdge ? 1 : 0.22) : edge.onSelfSpt ? 0.92 : 0.45}>
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={strokeColor}
+                      strokeWidth={isRouteEdge ? 3.2 : edge.onSelfSpt ? 2 : 1.3}
+                      strokeDasharray={isDashed ? '6 4' : undefined} strokeLinecap="round">
+                      {isRouteEdge && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.9s" repeatCount="indefinite" />}
+                    </line>
+                    <rect x={mx - 20} y={my - 9} width="40" height="16" rx="3" fill="rgba(7, 13, 24, 0.90)"
+                      stroke={isRouteEdge ? strokeColor : 'rgba(54, 83, 117, 0.7)'} strokeWidth={isRouteEdge ? 1.2 : 0.8} />
+                    <text x={mx} y={my + 2.5} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : '#BFD4EA'}
+                      fontSize="9.5" fontFamily="Consolas, Menlo, monospace" fontWeight="600">{edge.rttMs}ms</text>
+                  </g>
+                );
+              })}
+
+              {model.nodes.map((node) => {
+                const pt = layout.get(node.nodeId);
+                if (!pt) return null;
+                const isFocused = activePeerId === node.nodeId;
+                const isOnPath = highlighted.nodeIds.has(node.nodeId);
+                const isRelayHop = Boolean(isOnPath && !isFocused && !node.isSelf && activePeerId && model.snapshot.routes.get(activePeerId)?.path.includes(node.nodeId));
+                const ringColor = getNodeRingColor(node);
+
+                return (
+                  <g
+                    key={node.nodeId}
+                    transform={`translate(${pt.x}, ${pt.y})`}
+                    data-topology-node={node.nodeId}
+                    data-node-highlighted={isFocused ? 'true' : 'false'}
+                    data-node-on-path={isOnPath ? 'true' : 'false'}
+                    opacity={!node.isOnline ? 0.5 : hasFocus && !isOnPath ? 0.45 : 1}
+                    className="cursor-pointer"
+                    onClick={(e) => { e.stopPropagation(); onSelectPeer(selectedPeerId === node.nodeId ? null : node.nodeId); }}
+                    onMouseEnter={() => onHoverPeer(node.nodeId)}
+                    onMouseLeave={() => onHoverPeer(null)}
+                  >
+                    {(isFocused || isRelayHop) && (
+                      <circle r={isFocused ? 28 : 25} fill="none" stroke={isRelayHop ? '#818CF8' : '#00D4FF'}
+                        strokeWidth={isFocused ? 2.2 : 1.8} strokeDasharray={isRelayHop ? '4 3' : undefined} opacity={0.9} />
+                    )}
+                    <circle r="21" fill={isFocused ? '#12304A' : '#0D1B2D'} stroke={ringColor} strokeWidth={node.isSelf || node.isOwner || node.isActingHost ? 2.6 : 1.9} />
+                    <text y="-1" textAnchor="middle" fill="#F1F6FC" fontSize="11" fontWeight="700">{node.seat.short}</text>
+                    <text y="11" textAnchor="middle" fill={ringColor} fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
+                    {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill="#F4C461" fontSize="11">★</text>}
+                    <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
+                      {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+        </div>
+
+        {/* Bottom Focused Node Detail Bar */}
+        <div className="h-[52px] px-3 flex items-center justify-between gap-2 border-t border-[#243B56] bg-[#0B1525]/95 text-[11px] shrink-0" data-topology-detail-bar>
+          {detailNode ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-1.5 py-0.5 rounded-[2px] text-[10px] font-bold text-white shrink-0" style={{ backgroundColor: `${detailNode.seat.color}33`, border: `1px solid ${detailNode.seat.color}88` }}>
+                  {detailNode.seat.full}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-[#F1F6FC] truncate">{detailNode.displayName}</span>
+                    <span className="text-[10px] text-[#95ABC6] shrink-0">{detailNode.roleLabel} · {formatDeviceClassLabel(detailNode.deviceClass)}</span>
+                  </div>
+                  <div className="text-[10.2px] font-mono text-[#7CE6FC] truncate">路径：{detailNode.linkBadge.label}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0 font-mono text-[10.5px] text-[#B8CCE0]">
+                <span>直连邻居 {detailNode.directNeighborCount}</span>
+                <span>中继负载 {detailNode.relayLoadFlows} 流</span>
+              </div>
+            </>
+          ) : (
+            <span className="text-[#7A92AD]">暂无在线拓扑节点</span>
+          )}
+        </div>
+
+        {/* Bottom-Right Resize Handle */}
+        <div
+          data-topology-resize-handle
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            dragRef.current = { mode: 'resize', sx: e.clientX, sy: e.clientY, ow: size.w, oh: size.h };
+          }}
+          className="absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-[#5D82A8] hover:text-[#7CE6FC]"
+          title="拖拽调整窗口大小"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M 9 1 L 1 9 M 9 5 L 5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </div>
+      </ArenaChamferFrame>
+    </div>
+  );
+
+  return typeof document !== 'undefined' && document.body ? createPortal(windowNode, document.body) : windowNode;
+}

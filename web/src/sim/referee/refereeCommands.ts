@@ -1,0 +1,384 @@
+import type { MatchStage } from '@/contracts';
+import { clamp } from '../math3d';
+import {
+  getExperienceThreshold2027,
+  getRobotBaseAttributes2027,
+  INFANTRY_17MM_RAW_DAMAGE,
+} from './RuleSet2027';
+import {
+  applyRobotAttributes,
+  emitRefereeEvent,
+  isRobotAlive,
+  MATCH_STAGE,
+  type RefereeRuntimeState,
+  type RobotInternalState,
+} from './refereeInternalTypes';
+import { createRobotInternal, resolveInitialAmmoForRobot } from './refereeStateFactory';
+import {
+  applyChassisOverpowerState,
+  applyRobotDamageState,
+  createCombatCallbacks,
+  issueRedCardState,
+  issueYellowCardState,
+  onRobotDeathState,
+} from './refereeCombatAndEconomy';
+import { triggerPowerRuneState } from './refereePowerRune';
+import {
+  recordOutpostDestroyedState,
+  updateFortressesState,
+  updateHighGroundState,
+} from './refereeTerritoriesAndFortress';
+
+export const CUSTOM_MAX_HP_MIN = 1;
+export const CUSTOM_MAX_HP_MAX = 5000;
+export const CUSTOM_POWER_LIMIT_MIN_W = 10;
+export const CUSTOM_POWER_LIMIT_MAX_W = 500;
+
+export interface RefereeCommandHost {
+  startMatch(): boolean;
+  skipToStage(target: MatchStage): void;
+  pause(): void;
+  resume(): void;
+  resetMatch(): void;
+  resetRobot?(robotId: number): boolean;
+  abortMatch(manualWinner?: 'red' | 'blue'): void;
+  setBaseShield(team: 'red' | 'blue', enabled: boolean): void;
+}
+
+export function setRobotHpState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetHp: number,
+): boolean {
+  if (!Number.isFinite(targetHp)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot || robot.ejected) return false;
+
+  const wasAlive = isRobotAlive(robot);
+  const clamped = Math.round(clamp(targetHp, 0, robot.maxHp));
+  if (clamped === 0) {
+    if (wasAlive) {
+      onRobotDeathState(state, robot, null);
+    } else {
+      robot.hp = 0;
+    }
+  } else {
+    robot.hp = clamped;
+    if (!wasAlive) {
+      robot.respawnRemaining = 0;
+      robot.respawnTotal = 0;
+      robot.heat = 0;
+      robot.heatLockActive = false;
+      robot.weaknessRemaining = 0;
+    }
+  }
+  state.sequence++;
+  return true;
+}
+
+export function setRobotMaxHpState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetMaxHp: number,
+): boolean {
+  if (!Number.isFinite(targetMaxHp)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot) return false;
+
+  const clampedMax = Math.round(clamp(targetMaxHp, CUSTOM_MAX_HP_MIN, CUSTOM_MAX_HP_MAX));
+  robot.maxHpOverride = clampedMax;
+  robot.maxHp = clampedMax;
+  if (robot.hp > clampedMax) {
+    robot.hp = clampedMax;
+  }
+  state.sequence++;
+  return true;
+}
+
+export function setRobotPowerLimitState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetWatts: number,
+): boolean {
+  if (!Number.isFinite(targetWatts)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot) return false;
+
+  const clampedWatts = Math.round(
+    clamp(targetWatts, CUSTOM_POWER_LIMIT_MIN_W, CUSTOM_POWER_LIMIT_MAX_W),
+  );
+  robot.powerLimitOverride = clampedWatts;
+  robot.chassisPowerWatts = clampedWatts;
+  state.sequence++;
+  return true;
+}
+
+export function setRobotLevelState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetLevel: number,
+): boolean {
+  if (!Number.isFinite(targetLevel)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot) return false;
+
+  const nextLevel = Math.round(clamp(targetLevel, 1, 10));
+  robot.level = nextLevel;
+  robot.experience = getExperienceThreshold2027(state.rules.arenaId, nextLevel);
+  const attrs = getRobotBaseAttributes2027(
+    state.rules.arenaId,
+    robot.id,
+    nextLevel,
+    robot.chassisPriority,
+    robot.weaponPriority,
+  );
+  applyRobotAttributes(robot, attrs, false);
+  state.sequence++;
+  return true;
+}
+
+export function resetRobotToRuleDefaultsState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  options?: { isPilotedPlayer?: boolean },
+): boolean {
+  const existing = state.robots.get(robotId);
+  if (!existing) return false;
+
+  const returnToOffline = existing.forcedLogin && options?.isPilotedPlayer !== true;
+  const nextOnline = returnToOffline ? false : existing.isOnline;
+
+  const attrs = getRobotBaseAttributes2027(state.rules.arenaId, robotId, 1, 'health', 'cooling');
+  const ammo = resolveInitialAmmoForRobot(state.rules, robotId);
+  const fresh = createRobotInternal(robotId, existing.team, attrs, ammo, nextOnline);
+  fresh.profileId = existing.profileId;
+  fresh.isOnline = nextOnline;
+  fresh.participated = nextOnline;
+  fresh.forcedLogin = false;
+  state.robots.set(robotId, fresh);
+
+  state.crossings.delete(robotId);
+  state.lastCard.delete(robotId);
+  state.roadCooldown.delete(robotId);
+  if (state.fortressOwner[0] === robotId) state.fortressOwner[0] = null;
+  if (state.fortressOwner[1] === robotId) state.fortressOwner[1] = null;
+  if (state.rules.arenaId === 'rmuc2027_7v7') {
+    const callbacks = createCombatCallbacks(state);
+    updateHighGroundState(state, callbacks);
+    updateFortressesState(state, callbacks);
+  }
+  emitRefereeEvent(
+    state,
+    'reset_robot',
+    returnToOffline
+      ? `Robot ${robotId} reset back to offline standby.`
+      : `Robot ${robotId} reset to 2027 rule defaults.`,
+    'info',
+  );
+  state.sequence++;
+  return true;
+}
+
+export function forceLoginRobotState(
+  state: RefereeRuntimeState,
+  robotId: number,
+): RobotInternalState | null {
+  if (!Number.isInteger(robotId) || robotId <= 0) return null;
+  let robot = state.robots.get(robotId);
+  if (!robot) {
+    const team: 'red' | 'blue' = robotId < 100 ? 'red' : 'blue';
+    const attrs = getRobotBaseAttributes2027(state.rules.arenaId, robotId, 1);
+    const ammo = resolveInitialAmmoForRobot(state.rules, robotId);
+    robot = createRobotInternal(robotId, team, attrs, ammo);
+    state.robots.set(robotId, robot);
+  }
+
+  robot.isOnline = true;
+  robot.participated = true;
+  robot.forcedLogin = true;
+  robot.ejected = false;
+  robot.matchLockActive = false;
+  robot.heatLockActive = false;
+  robot.fireLockRemaining = 0;
+  robot.fireLockTotal = 0;
+  robot.heat = 0;
+  robot.heatAtLock = 0;
+  robot.respawnRemaining = 0;
+  robot.respawnTotal = 0;
+  robot.invulnerableRemaining = 0;
+  robot.invulnerableTotal = 0;
+  robot.invulnerableElapsed = 0;
+  robot.invulnerableFromReadBarRespawn = false;
+  robot.weaknessRemaining = 0;
+  robot.weaknessTotal = 0;
+  robot.screenBlockSeconds = 0;
+  robot.chassisCutSeconds = 0;
+  robot.overpowerRemainingSeconds = 0;
+  robot.hp = robot.maxHp;
+  robot.measuredPowerWatts = Math.max(robot.measuredPowerWatts, 5.0);
+
+  emitRefereeEvent(state, 'force_login_robot', `Robot ${robotId} force-logged in at spawn.`, 'success');
+  state.sequence++;
+  return robot;
+}
+
+function reviveSingleRobot(state: RefereeRuntimeState, robotId: number): void {
+  const robot = state.robots.get(robotId);
+  if (!robot || robot.ejected) return;
+  robot.hp = robot.maxHp;
+  robot.respawnRemaining = 0;
+  robot.respawnTotal = 0;
+  robot.heat = 0;
+  robot.heatLockActive = false;
+  robot.weaknessRemaining = 0;
+  state.sequence++;
+}
+
+export function executeRefereeCommandState(
+  state: RefereeRuntimeState,
+  host: RefereeCommandHost,
+  action: string,
+  targetId?: number,
+  value?: number,
+): void {
+  switch (action) {
+    case 'start':
+      host.startMatch();
+      break;
+    case 'self-check':
+      host.skipToStage(MATCH_STAGE.SelfCheck);
+      break;
+    case 'countdown-5s':
+      host.skipToStage(MATCH_STAGE.Countdown5s);
+      break;
+    case 'start-running':
+    case 'skip-to-match':
+      host.skipToStage(MATCH_STAGE.InProgress);
+      break;
+    case 'pause':
+      host.pause();
+      break;
+    case 'resume':
+      host.resume();
+      break;
+    case 'reset':
+    case 'reset_match':
+    case 'reset-match':
+      host.resetMatch();
+      break;
+    case 'abort':
+      host.abortMatch(value === 1 ? 'red' : value === 2 ? 'blue' : undefined);
+      break;
+    case 'yellow-card':
+      if (targetId !== undefined) issueYellowCardState(state, targetId);
+      break;
+    case 'red-card':
+      if (targetId !== undefined) issueRedCardState(state, targetId);
+      break;
+    case 'yellow-both':
+      for (const id of state.robots.keys()) issueYellowCardState(state, id);
+      break;
+    case 'eject-all':
+      for (const id of state.robots.keys()) issueRedCardState(state, id);
+      break;
+    case 'revive-all':
+      for (const id of state.robots.keys()) reviveSingleRobot(state, id);
+      break;
+    case 'overpower':
+      if (targetId !== undefined) applyChassisOverpowerState(state, targetId);
+      break;
+    case 'damage':
+      if (targetId !== undefined) {
+        const dmg = value ?? INFANTRY_17MM_RAW_DAMAGE;
+        const attacker = targetId < 100 ? 103 : 3;
+        applyRobotDamageState(state, attacker, targetId, dmg);
+      }
+      break;
+    case 'full-hp':
+    case 'full_hp':
+      if (targetId !== undefined) {
+        const robot = state.robots.get(targetId);
+        if (robot) setRobotHpState(state, targetId, robot.maxHp);
+      }
+      break;
+    case 'set_hp':
+    case 'set-hp':
+      if (targetId !== undefined && value !== undefined) setRobotHpState(state, targetId, value);
+      break;
+    case 'adjust_hp':
+    case 'adjust-hp':
+      if (targetId !== undefined && value !== undefined) {
+        const robot = state.robots.get(targetId);
+        if (robot) setRobotHpState(state, targetId, robot.hp + value);
+      }
+      break;
+    case 'set_max_hp':
+    case 'set-max-hp':
+      if (targetId !== undefined && value !== undefined) setRobotMaxHpState(state, targetId, value);
+      break;
+    case 'adjust_max_hp':
+    case 'adjust-max-hp':
+      if (targetId !== undefined && value !== undefined) {
+        const robot = state.robots.get(targetId);
+        if (robot) setRobotMaxHpState(state, targetId, robot.maxHp + value);
+      }
+      break;
+    case 'set_power_limit':
+    case 'set-power-limit':
+      if (targetId !== undefined && value !== undefined) {
+        setRobotPowerLimitState(state, targetId, value);
+      }
+      break;
+    case 'adjust_power_limit':
+    case 'adjust-power-limit':
+      if (targetId !== undefined && value !== undefined) {
+        const robot = state.robots.get(targetId);
+        if (robot) setRobotPowerLimitState(state, targetId, robot.chassisPowerWatts + value);
+      }
+      break;
+    case 'set-level':
+    case 'set_level':
+      if (targetId !== undefined && value !== undefined) setRobotLevelState(state, targetId, value);
+      break;
+    case 'reset_robot':
+    case 'reset-robot':
+      if (targetId !== undefined) {
+        if (host.resetRobot) host.resetRobot(targetId);
+        else resetRobotToRuleDefaultsState(state, targetId);
+      }
+      break;
+    case 'teleport_spawn':
+    case 'teleport-spawn':
+      if (targetId !== undefined) {
+        emitRefereeEvent(state, 'teleport_spawn', `Robot ${targetId} returned to spawn.`, 'info');
+        state.sequence++;
+      }
+      break;
+    case 'force_login_robot':
+    case 'force-login-robot':
+      if (targetId !== undefined) forceLoginRobotState(state, targetId);
+      break;
+    case 'add-gold': {
+      const team = targetId === 2 ? state.blue : state.red;
+      team.gold = Math.max(0, team.gold + (value ?? 200));
+      state.sequence++;
+      break;
+    }
+    case 'trigger-rune':
+      if (targetId !== undefined) triggerPowerRuneState(state, targetId);
+      break;
+    case 'set-base-shield':
+      host.setBaseShield(targetId === 2 ? 'blue' : 'red', (value ?? 1) > 0);
+      state.sequence++;
+      break;
+    case 'destroy-outpost':
+      recordOutpostDestroyedState(state, targetId === 2 ? 'blue' : 'red', createCombatCallbacks(state));
+      state.sequence++;
+      break;
+    case 'revive':
+      if (targetId !== undefined) reviveSingleRobot(state, targetId);
+      break;
+    default:
+      break;
+  }
+}

@@ -13,9 +13,32 @@ function subscribe(channel, callback) {
   };
 }
 
+function resolvePreloadSystemUsername() {
+  try {
+    const fromEnv = (process.env && (process.env.USERNAME || process.env.USER || process.env.LOGNAME)) || '';
+    if (typeof fromEnv === 'string' && fromEnv.trim()) {
+      return fromEnv.trim();
+    }
+  } catch {
+    // Ignore restricted env access
+  }
+  try {
+    const fromIpc = ipcRenderer.sendSync('simmaster:getSystemUsernameSync');
+    if (typeof fromIpc === 'string' && fromIpc.trim()) {
+      return fromIpc.trim();
+    }
+  } catch {
+    // Ignore IPC fallback errors
+  }
+  return '';
+}
+
 contextBridge.exposeInMainWorld('simmasterDesktop', {
   isElectron: true,
   platform: process.platform,
+  systemUsername: resolvePreloadSystemUsername(),
+
+  getSystemUsername: () => ipcRenderer.invoke('simmaster:getSystemUsername'),
 
   getGpuList: () => ipcRenderer.invoke('simmaster:get-gpu-list'),
 

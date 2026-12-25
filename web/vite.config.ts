@@ -51,12 +51,20 @@ function resolveGitBuildVersion(): string {
   });
 }
 
+function resolveBuildDate(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
 const APP_BUILD_VERSION = resolveGitBuildVersion();
+const APP_BUILD_DATE = resolveBuildDate();
 
 export default defineConfig({
   base: './',
   define: {
     __SIMMASTER_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
+    __SIMMASTER_BUILD_DATE__: JSON.stringify(APP_BUILD_DATE),
   },
   plugins: [react(), tailwindcss()],
   resolve: {

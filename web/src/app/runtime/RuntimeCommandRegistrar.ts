@@ -63,7 +63,15 @@ function buildSessionAndArenaCommands(
 ): Partial<AppCommandBus> {
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
-    startSoloSession: (params) => deps.startSoloSession(params),
+    // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default
+    // until the player logs into a robot seat via the P-key Login & Settings modal.
+    startSoloSession: (params) =>
+      deps.startSoloSession({
+        ...params,
+        team: 'spectator',
+        robotId: 0,
+        initialCameraMode: 3,
+      }),
     leaveToMenu: async () => {
       useAppStore.getState().setScreen('menu');
       audioManager.stopBgm();
@@ -166,21 +174,45 @@ function buildSessionAndArenaCommands(
       useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
     },
 
+    selectSeat: async (robotId, role) => {
+      const s = useAppStore.getState();
+      const isSpec = role === 1 || robotId <= 0;
+      const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
+      s.setSelectedTeam(nextTeam);
+      s.setSelectedRobotId(isSpec ? 0 : robotId);
+      if (s.screen === 'arena') {
+        await deps.startSoloSession({
+          arenaId: s.arenaId,
+          venueId: s.venueId,
+          profileId: s.selectedProfileId,
+          robotId: isSpec ? 0 : robotId,
+          team: nextTeam,
+          controlSource: s.controlSource,
+          silentRestore: true,
+          initialCameraMode: isSpec ? 3 : 1,
+        });
+      }
+    },
+
     switchPlayerRobot: async (cfg) => {
       const s = useAppStore.getState();
       const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
-      s.setSelectedTeam(cfg.team);
-      s.setSelectedRobotId(isSpec ? 0 : cfg.robotId);
+      const nextRobotId = isSpec ? 0 : cfg.robotId;
+      const nextTeam = isSpec ? 'spectator' : cfg.team;
+      const nextCamMode: CameraMode = isSpec ? 3 : 1;
+      s.setSelectedTeam(nextTeam);
+      s.setSelectedRobotId(nextRobotId);
       s.setSelectedProfileId(cfg.profileId);
       s.setControlSource(cfg.controlSource);
       await deps.startSoloSession({
         arenaId: s.arenaId,
         venueId: s.venueId,
         profileId: cfg.profileId,
-        robotId: isSpec ? 0 : cfg.robotId,
-        team: cfg.team,
+        robotId: nextRobotId,
+        team: nextTeam,
         controlSource: cfg.controlSource,
         silentRestore: true,
+        initialCameraMode: nextCamMode,
       });
     },
   };
@@ -268,9 +300,10 @@ function buildMultiplayerCommands(
         arenaId: s.arenaId,
         venueId: s.venueId,
         profileId: s.selectedProfileId,
-        robotId: s.selectedRobotId || 3,
-        team: s.selectedTeam,
+        robotId: 0,
+        team: 'spectator',
         controlSource: s.controlSource,
+        initialCameraMode: 3,
       });
     },
 

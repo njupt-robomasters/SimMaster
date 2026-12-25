@@ -282,9 +282,14 @@ export class PointerCaptureController {
     this.exitPointerLock(cb);
   }
 
+  private pointerLockCooldownUntilMs = 0;
+
   public onPointerLockError(cb: PointerCaptureCallbacks): void {
     this.pointerLocked = false;
     this.capturePolicy.setCapturedFromBrowser(false);
+    // Browser rejected pointer lock (e.g. mandatory 1.25s post-ESC cooldown); avoid repeatedly
+    // swallowing LMB clicks as capture-entry clicks while lock is unavailable.
+    this.pointerLockCooldownUntilMs = performance.now() + 1500;
     cb.onPointerLockChange?.(false);
   }
 
@@ -376,7 +381,8 @@ export class PointerCaptureController {
     if (suspended || isEditableElement(e.target)) return;
     if (e.pointerType === 'mouse') {
       const canDrive = this.canDrive(ctx);
-      if (canDrive && !this.isPointerLocked() && (e.button === 0 || e.button === 2)) {
+      const lockInCooldown = performance.now() < this.pointerLockCooldownUntilMs;
+      if (canDrive && !this.isPointerLocked() && !lockInCooldown && (e.button === 0 || e.button === 2)) {
         if (this.tryEnterCapture(e.button, ctx)) {
           if (e.button === 0) this.pointerButtons.markCaptureEnteredByLeftButton();
           else this.pointerButtons.markCaptureEnteredByRightButton();

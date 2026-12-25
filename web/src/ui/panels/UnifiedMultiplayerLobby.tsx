@@ -18,6 +18,7 @@ export function UnifiedMultiplayerLobby() {
   const currentRoom = useAppStore((s) => s.currentRoom);
   const setScreen = useAppStore((s) => s.setScreen);
   const pushToast = useAppStore((s) => s.pushToast);
+  const requestIdentityThen = useAppStore((s) => s.requestIdentityThen);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [showNetworkDrawer, setShowNetworkDrawer] = useState(false);
@@ -27,7 +28,8 @@ export function UnifiedMultiplayerLobby() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (useAppStore.getState().openOverlays.settings) return;
+      const overlays = useAppStore.getState().openOverlays;
+      if (overlays.settings || overlays.identityModal) return;
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
         return;
       }
@@ -86,14 +88,17 @@ export function UnifiedMultiplayerLobby() {
         onOpenNetworkDrawer={() => setShowNetworkDrawer(true)}
         onOpenCreateRoom={() => setShowCreateDialog(true)}
         onRequestRoomPassword={(entry) => setPasswordTargetRoom(entry)}
+        onRequireIdentity={requestIdentityThen}
       />
       <JoinPasswordModal
         room={passwordTargetRoom}
         onClose={() => setPasswordTargetRoom(null)}
+        onRequireIdentity={requestIdentityThen}
       />
       <CreateRoomModal
         open={showCreateDialog}
         onClose={() => setShowCreateDialog(false)}
+        onRequireIdentity={requestIdentityThen}
       />
       <NetworkConfigDrawer
         open={showNetworkDrawer}

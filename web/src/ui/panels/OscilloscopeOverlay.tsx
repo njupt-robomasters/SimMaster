@@ -1,223 +1,62 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  Camera,
-  Cpu,
   Download,
   GripHorizontal,
-  MapPin,
   Pause,
   Play,
-  Radio,
   Trash2,
   Waves,
   X,
 } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
-import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME } from '@/ui/arena';
-
-type ScopeTabId = 'waveform' | 'peripherals' | 'indicators';
-
-interface SignalChannelDef {
-  key: string;
-  label: string;
-  group: 'motors' | 'power' | 'referee' | 'pid';
-  color: string;
-  unit: string;
-  defaultEnabled: boolean;
-}
-
-const BUILTIN_CHANNELS: SignalChannelDef[] = [
-  { key: 'motor.wheel_l_rpm', label: '左轮转速', group: 'motors', color: '#38bdf8', unit: 'rpm', defaultEnabled: true },
-  { key: 'motor.wheel_r_rpm', label: '右轮转速', group: 'motors', color: '#818cf8', unit: 'rpm', defaultEnabled: true },
-  { key: 'motor.gimbal_yaw', label: '云台 Yaw', group: 'motors', color: '#22d3ee', unit: '°', defaultEnabled: true },
-  { key: 'power.chassis_w', label: '底盘功率', group: 'power', color: '#f59e0b', unit: 'W', defaultEnabled: true },
-  { key: 'power.supercap_pct', label: '超电余量', group: 'power', color: '#34d399', unit: '%', defaultEnabled: false },
-  { key: 'referee.hp', label: '战车血量', group: 'referee', color: '#ef4444', unit: 'hp', defaultEnabled: false },
-  { key: 'referee.heat', label: '枪口热量', group: 'referee', color: '#fb7185', unit: '', defaultEnabled: false },
-  { key: 'sim.local_scale', label: '局部速率', group: 'pid', color: '#facc15', unit: '%', defaultEnabled: false },
-];
-
-const EXTRA_COLORS = ['#60a5fa', '#f472b6', '#4ade80', '#fbbf24', '#c084fc', '#fb923c'];
-const CHANNEL_GROUPS: ReadonlyArray<readonly [SignalChannelDef['group'], string]> = [
-  ['motors', '电机与云台'],
-  ['power', '功率与超电'],
-  ['referee', '裁判系统'],
-  ['pid', '控制与时钟'],
-];
-const manifestRegistry = new RobotManifestRegistry();
+import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
+import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
+import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
+import type {
+  ResolvedScopeChannel,
+  ScopeTabId,
+  SelectedScopeChannel,
+} from './oscilloscope/oscilloscopeTypes';
+import {
+  buildDemoRefereeSample,
+  DEFAULT_SCOPE_SIGNAL_IDS,
+  deriveLiveRefereeValues,
+  getRefereeSignalById,
+  resolveSampleSignalValue,
+} from './oscilloscope/refereeSignalCatalog';
 
 export interface OscilloscopeOverlayProps {
   isOpen?: boolean;
   onClose?: () => void;
+  defaultTab?: ScopeTabId;
 }
 
-function drawScopeCanvas(
-  canvas: HTMLCanvasElement,
-  visibleSamples: OscilloscopeSample[],
-  activeChannels: SignalChannelDef[],
-  timebaseSec: number,
-  autoScale: boolean,
-  normalize: boolean,
-  cursorRatio: number | null
-): void {
-  const rect = canvas.getBoundingClientRect();
-  const width = Math.max(200, Math.floor(rect.width));
-  const height = Math.max(160, Math.floor(rect.height));
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
+function buildInitialSelectedChannels(): SelectedScopeChannel[] {
+  const list: SelectedScopeChannel[] = [];
+  for (const id of DEFAULT_SCOPE_SIGNAL_IDS) {
+    const sig = getRefereeSignalById(id);
+    if (sig) list.push({ signalId: sig.id, visible: true, color: sig.defaultColor });
   }
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#06101B';
-  ctx.fillRect(0, 0, width, height);
-
-  const padLeft = 44;
-  const padTop = 14;
-  const plotW = Math.max(40, width - padLeft - 12);
-  const plotH = Math.max(40, height - padTop - 22);
-
-  ctx.strokeStyle = 'rgba(130, 165, 200, 0.14)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 5; i += 1) {
-    const y = padTop + (plotH * i) / 5;
-    ctx.beginPath();
-    ctx.moveTo(padLeft, y);
-    ctx.lineTo(padLeft + plotW, y);
-    ctx.stroke();
-  }
-  for (let i = 0; i <= 6; i += 1) {
-    const x = padLeft + (plotW * i) / 6;
-    ctx.beginPath();
-    ctx.moveTo(x, padTop);
-    ctx.lineTo(x, padTop + plotH);
-    ctx.stroke();
-  }
-
-  if (visibleSamples.length < 2 || activeChannels.length === 0) {
-    ctx.fillStyle = '#A5C7D9';
-    ctx.font = '12px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('暂无波形采样 · 进入赛场或开启「演示波形」', padLeft + plotW / 2, padTop + plotH / 2);
-    return;
-  }
-
-  const latestT = visibleSamples[visibleSamples.length - 1].timestampS;
-  const startT = latestT - timebaseSec;
-  let globalMin = normalize ? 0 : -100;
-  let globalMax = normalize ? 1 : 100;
-  if (autoScale && !normalize) {
-    globalMin = Infinity;
-    globalMax = -Infinity;
-    for (const s of visibleSamples) {
-      for (const ch of activeChannels) {
-        const v = s.values[ch.key];
-        if (typeof v === 'number' && Number.isFinite(v)) {
-          if (v < globalMin) globalMin = v;
-          if (v > globalMax) globalMax = v;
-        }
-      }
-    }
-    if (!Number.isFinite(globalMin) || !Number.isFinite(globalMax)) {
-      globalMin = -1;
-      globalMax = 1;
-    } else if (Math.abs(globalMax - globalMin) < 1e-4) {
-      globalMin -= 1;
-      globalMax += 1;
-    } else {
-      const m = (globalMax - globalMin) * 0.12;
-      globalMin -= m;
-      globalMax += m;
-    }
-  }
-
-  const spanY = Math.max(1e-6, globalMax - globalMin);
-  ctx.fillStyle = '#8FA8C6';
-  ctx.font = '10px monospace';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  for (let i = 0; i <= 5; i += 1) {
-    const val = globalMax - (spanY * i) / 5;
-    ctx.fillText(
-      normalize ? `${Math.round(val * 100)}%` : Math.abs(val) >= 10 ? val.toFixed(0) : val.toFixed(2),
-      padLeft - 6,
-      padTop + (plotH * i) / 5
-    );
-  }
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  for (let i = 0; i <= 6; i += 1) {
-    ctx.fillText(`${(startT + (timebaseSec * i) / 6).toFixed(1)}s`, padLeft + (plotW * i) / 6, padTop + plotH + 6);
-  }
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(padLeft, padTop, plotW, plotH);
-  ctx.clip();
-  for (const ch of activeChannels) {
-    let chMin = globalMin;
-    let chSpan = spanY;
-    if (normalize) {
-      let mn = Infinity;
-      let mx = -Infinity;
-      for (const s of visibleSamples) {
-        const v = s.values[ch.key];
-        if (typeof v === 'number' && Number.isFinite(v)) {
-          if (v < mn) mn = v;
-          if (v > mx) mx = v;
-        }
-      }
-      chMin = Number.isFinite(mn) ? mn : 0;
-      chSpan = Number.isFinite(mx) && mx > mn ? mx - mn : 1;
-    }
-    ctx.strokeStyle = ch.color;
-    ctx.lineWidth = 1.75;
-    ctx.beginPath();
-    let started = false;
-    for (const s of visibleSamples) {
-      const v = s.values[ch.key];
-      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-      const x = padLeft + ((s.timestampS - startT) / timebaseSec) * plotW;
-      const y = padTop + (1 - (normalize ? (v - chMin) / chSpan : (v - globalMin) / spanY)) * plotH;
-      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
-    }
-    ctx.stroke();
-  }
-  if (cursorRatio !== null) {
-    const cx = padLeft + cursorRatio * plotW;
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(cx, padTop);
-    ctx.lineTo(cx, padTop + plotH);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  ctx.restore();
+  return list;
 }
 
 /**
- * 3-Tab `OscilloscopeOverlay`:
- * - Tab 0 (`实时波形`): Multi-channel Canvas2D waveform + pause/zoom/normalize/CSV export
- * - Tab 1 (`外设与链路`): Live peripheral telemetry & derived bus sample rate
- * - Tab 2 (`3D 位置指示`): Manifest-driven read-only sensor mounts & joint geometry inspector
+ * 2-Tab Professional Referee-Packet Oscilloscope & 3D Position Indicator:
+ * - Tab 1 (`实时波形`): Cascading 2027 Referee/Motor signal adder + selected channel list + Canvas2D plotter
+ * - Tab 2 (`3D 位置指示`): Manifest-driven component checklist synced to live 3D->2D arena overlay
  */
 export function OscilloscopeOverlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
+  defaultTab = 'waveform',
 }: OscilloscopeOverlayProps) {
   const storeOpen = useAppStore((s) => s.openOverlays.oscilloscope);
   const isOpen = controlledOpen ?? storeOpen;
   const samples = useAppStore((s) => s.oscilloscopeSamples);
   const mcuBoards = useAppStore((s) => s.mcuBoards);
-  const sensorsStatus = useAppStore((s) => s.sensorsStatus);
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const perfStats = useAppStore((s) => s.perfStats);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
@@ -228,72 +67,55 @@ export function OscilloscopeOverlay({
   const closeOverlayStore = useAppStore((s) => s.closeOverlay);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const closeOverlay = (id: 'oscilloscope') =>
-    controlledClose ? controlledClose() : closeOverlayStore(id);
+  const closeOverlay = () => (controlledClose ? controlledClose() : closeOverlayStore('oscilloscope'));
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const demoTickRef = useRef(0);
+  const lastMatchSeqRef = useRef<number | null>(null);
 
-  const [tab, setTab] = useState<ScopeTabId>('waveform');
-  const [panelPos, setPanelPos] = useState({ x: 72, y: 74 });
+  const [tab, setTab] = useState<ScopeTabId>(defaultTab);
+  const [panelPos, setPanelPos] = useState({ x: 64, y: 68 });
   const [paused, setPaused] = useState(false);
   const [autoScale, setAutoScale] = useState(true);
   const [normalize, setNormalize] = useState(false);
   const [timebaseSec, setTimebaseSec] = useState<number>(10);
   const [demoWave, setDemoWave] = useState(false);
   const [cursorRatio, setCursorRatio] = useState<number | null>(null);
-  const [frozenSamples, setFrozenSamples] = useState(samples);
-  const [enabledKeys, setEnabledKeys] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    for (const ch of BUILTIN_CHANNELS) initial[ch.key] = ch.defaultEnabled;
-    return initial;
-  });
+  const [frozenSamples, setFrozenSamples] = useState<OscilloscopeSample[]>(samples);
+  const [selectedChannels, setSelectedChannels] = useState<SelectedScopeChannel[]>(
+    buildInitialSelectedChannels,
+  );
 
-  const allChannels = useMemo<SignalChannelDef[]>(() => {
-    const map = new Map<string, SignalChannelDef>();
-    for (const ch of BUILTIN_CHANNELS) map.set(ch.key, ch);
-    let extraIdx = 0;
-    for (const s of samples.slice(-20)) {
-      for (const k of Object.keys(s.values)) {
-        if (!map.has(k)) {
-          const group: SignalChannelDef['group'] = k.startsWith('power.')
-            ? 'power'
-            : k.startsWith('ref')
-              ? 'referee'
-              : k.startsWith('pid.') || k.startsWith('sim.')
-                ? 'pid'
-                : 'motors';
-          map.set(k, { key: k, label: k, group, color: EXTRA_COLORS[extraIdx++ % EXTRA_COLORS.length], unit: '', defaultEnabled: true });
+  const handleAddChannel = (signalId: string) => {
+    const sig = getRefereeSignalById(signalId);
+    if (!sig) return;
+    setSelectedChannels((prev) => {
+      const existing = prev.find((c) => c.signalId === sig.id);
+      if (existing) {
+        if (existing.visible) {
+          pushToast('info', `波形 ${sig.fieldName}（${sig.zhLabel}）已在列表中`);
+          return prev;
         }
+        return prev.map((c) => (c.signalId === sig.id ? { ...c, visible: true } : c));
       }
-    }
-    return Array.from(map.values());
-  }, [samples]);
+      return [...prev, { signalId: sig.id, visible: true, color: sig.defaultColor }];
+    });
+  };
 
-  const manifestGeometry = useMemo(() => {
-    const manifest = manifestRegistry.getSync(selectedProfileId);
-    const mounts: Array<{ id: string; label: string; link: string; xyz: [number, number, number] }> = [
-      { id: 'muzzle', label: '发射机构枪口', link: manifest.mounts.muzzle.mountLink, xyz: manifest.mounts.muzzle.localPose.xyz },
-      { id: 'fpv', label: 'FPV 视角相机', link: manifest.mounts.fpv.mountLink, xyz: manifest.mounts.fpv.localPose.xyz },
-      ...(manifest.mounts.industrialCameras ?? []).map((c) => ({ id: `cam_${c.id}`, label: `工业相机 (${c.id})`, link: c.mountLink, xyz: c.localPose.xyz })),
-      ...(manifest.mounts.lidars ?? []).map((l) => ({ id: `lidar_${l.id}`, label: `激光雷达 (${l.id})`, link: l.mountLink, xyz: l.localPose.xyz })),
-    ];
-    const joints: Array<{ id: string; name: string; link: string; offset?: [number, number, number]; role: string }> = [];
-    const seen = new Set<string>();
-    for (const [key, desc] of Object.entries(manifest.joints)) {
-      seen.add(desc.joint);
-      joints.push({ id: key, name: desc.joint, link: desc.link, offset: desc.offsetMj, role: key });
-    }
-    for (const jointName of manifest.syncJoints) {
-      if (seen.has(jointName)) continue;
-      joints.push({ id: jointName, name: jointName, link: manifest.profileId, role: manifest.kinematics.wheelJoints.includes(jointName) ? '驱动轮' : '同步关节' });
-    }
-    return { profileId: manifest.profileId, armorCount: manifest.mounts.armor.length, mounts, joints };
-  }, [selectedProfileId]);
+  const handleToggleChannel = (signalId: string, visible: boolean) => {
+    setSelectedChannels((prev) =>
+      prev.map((c) => (c.signalId === signalId ? { ...c, visible } : c)),
+    );
+  };
+
+  const handleRemoveChannel = (signalId: string) => {
+    setSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
+  };
 
   useEffect(() => {
-    if (isOpen && useAppStore.getState().openOverlays.settings) useAppStore.getState().closeOverlay('settings');
+    if (isOpen && useAppStore.getState().openOverlays.settings) {
+      useAppStore.getState().closeOverlay('settings');
+    }
   }, [isOpen]);
 
   useEffect(() => {
@@ -301,23 +123,30 @@ export function OscilloscopeOverlay({
   }, [paused, samples]);
 
   useEffect(() => {
+    if (!isOpen || paused || demoWave || !matchSnapshot) return;
+    if (lastMatchSeqRef.current === matchSnapshot.sequence) return;
+    lastMatchSeqRef.current = matchSnapshot.sequence;
+    const latestRaw = samples[samples.length - 1]?.values;
+    const tSec = matchSnapshot.elapsedSeconds;
+    pushSample({
+      timestampS: tSec,
+      values: deriveLiveRefereeValues({
+        matchSnapshot,
+        selectedRobotId,
+        perfStats,
+        mcuBoards,
+        controlSource,
+        timeSec: tSec,
+        rawSample: latestRaw,
+      }),
+    });
+  }, [isOpen, paused, demoWave, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource, samples, pushSample]);
+
+  useEffect(() => {
     if (!isOpen || !demoWave || paused) return;
     const timer = window.setInterval(() => {
       demoTickRef.current += 0.05;
-      const tm = demoTickRef.current;
-      pushSample({
-        timestampS: tm,
-        values: {
-          'motor.wheel_l_rpm': 220 * Math.sin(tm * 1.4) + 28 * Math.sin(tm * 6.0),
-          'motor.wheel_r_rpm': 210 * Math.sin(tm * 1.4 + 0.35),
-          'motor.gimbal_yaw': 45 * Math.cos(tm * 1.2),
-          'power.chassis_w': 55 + 22 * Math.sin(tm * 0.9),
-          'power.supercap_pct': 70 + 16 * Math.cos(tm * 0.5),
-          'referee.hp': 200,
-          'referee.heat': Math.max(0, 80 + 55 * Math.sin(tm * 0.7)),
-          'sim.local_scale': 100,
-        },
-      });
+      pushSample(buildDemoRefereeSample(demoTickRef.current));
     }, 50);
     return () => window.clearInterval(timer);
   }, [isOpen, demoWave, paused, pushSample]);
@@ -334,29 +163,32 @@ export function OscilloscopeOverlay({
     const onUp = () => { dragRef.current = null; };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
   }, []);
 
+  const resolvedChannels = useMemo<ResolvedScopeChannel[]>(() => {
+    const out: ResolvedScopeChannel[] = [];
+    for (const ch of selectedChannels) {
+      const sig = getRefereeSignalById(ch.signalId);
+      if (sig) out.push({ ...ch, signal: sig });
+    }
+    return out;
+  }, [selectedChannels]);
+
+  const activeChannels = useMemo(
+    () => resolvedChannels.filter((c) => c.visible),
+    [resolvedChannels],
+  );
+
   const displaySamples = paused ? frozenSamples : samples;
-  const activeChannels = allChannels.filter((c) => enabledKeys[c.key]);
   const visibleSamples = useMemo(() => {
     if (displaySamples.length === 0) return [];
     const minT = displaySamples[displaySamples.length - 1].timestampS - timebaseSec;
     return displaySamples.filter((s) => s.timestampS >= minT);
   }, [displaySamples, timebaseSec]);
-
-  const measuredSampleRateLabel = useMemo(() => {
-    if (visibleSamples.length >= 2) {
-      const dt = visibleSamples[visibleSamples.length - 1].timestampS - visibleSamples[0].timestampS;
-      if (dt > 0.1) return `${Math.round((visibleSamples.length - 1) / dt)} Hz`;
-    }
-    return '实时总线';
-  }, [visibleSamples]);
-
-  useEffect(() => {
-    if (!isOpen || tab !== 'waveform' || !canvasRef.current) return;
-    drawScopeCanvas(canvasRef.current, visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio);
-  }, [isOpen, tab, visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio]);
 
   if (!isOpen) return null;
 
@@ -365,10 +197,17 @@ export function OscilloscopeOverlay({
       pushToast('warning', '当前无采样数据可导出');
       return;
     }
-    const keys = activeChannels.map((c) => c.key);
     const lines = [
-      ['timestamp_s', ...keys].join(','),
-      ...visibleSamples.map((s) => [s.timestampS.toFixed(4), ...keys.map((k) => (s.values[k] ?? '').toString())].join(',')),
+      ['timestamp_s', ...activeChannels.map((c) => c.signal.fieldName)].join(','),
+      ...visibleSamples.map((s) =>
+        [
+          s.timestampS.toFixed(4),
+          ...activeChannels.map((c) => {
+            const v = resolveSampleSignalValue(s, c.signal);
+            return v !== undefined ? v.toString() : '';
+          }),
+        ].join(','),
+      ),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -380,43 +219,91 @@ export function OscilloscopeOverlay({
     pushToast('success', `已导出 ${visibleSamples.length} 行波形 CSV`);
   };
 
-  let cursorSample = visibleSamples[visibleSamples.length - 1] ?? null;
+  let cursorSample: OscilloscopeSample | null = visibleSamples[visibleSamples.length - 1] ?? null;
   if (cursorRatio !== null && visibleSamples.length > 0) {
-    const targetT = visibleSamples[visibleSamples.length - 1].timestampS - timebaseSec + cursorRatio * timebaseSec;
+    const targetT =
+      visibleSamples[visibleSamples.length - 1].timestampS - timebaseSec + cursorRatio * timebaseSec;
     let best = visibleSamples[0];
     let bestDiff = Math.abs(best.timestampS - targetT);
     for (const s of visibleSamples) {
-      const d = Math.abs(s.timestampS - targetT);
-      if (d < bestDiff) { best = s; bestDiff = d; }
+      const diff = Math.abs(s.timestampS - targetT);
+      if (diff < bestDiff) { best = s; bestDiff = diff; }
     }
     cursorSample = best;
   }
 
-  const latestTime = visibleSamples[visibleSamples.length - 1]?.timestampS ?? matchSnapshot?.elapsedSeconds ?? 0;
+  const latestTime =
+    visibleSamples[visibleSamples.length - 1]?.timestampS ?? matchSnapshot?.elapsedSeconds ?? 0;
 
   return (
-    <div className="fixed z-40 w-[900px] max-w-[96vw] select-none" style={{ left: panelPos.x, top: panelPos.y }} data-scope-view>
-      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor="rgba(13, 27, 42, 0.98)" borderColor="#577697" className="flex flex-col p-2.5">
+    <div
+      className="fixed z-40 w-[940px] max-w-[96vw] select-none"
+      style={{ left: panelPos.x, top: panelPos.y }}
+      data-scope-view
+    >
+      <ArenaChamferFrame
+        cutSize={10}
+        accentEdge="top"
+        accentColor={SM_THEME.blue}
+        showBrackets
+        surfaceColor="rgba(13, 27, 42, 0.98)"
+        borderColor="#577697"
+        className="flex flex-col p-2.5"
+      >
         <div className="flex items-center justify-between gap-2 pb-1.5">
-          <div className="flex-1 flex items-center justify-between gap-3 cursor-move pr-2" onPointerDown={(e) => { dragRef.current = { startX: e.clientX, startY: e.clientY, originX: panelPos.x, originY: panelPos.y }; }}>
+          <div
+            className="flex-1 flex items-center justify-between gap-3 cursor-move pr-2"
+            onPointerDown={(e) => {
+              dragRef.current = { startX: e.clientX, startY: e.clientY, originX: panelPos.x, originY: panelPos.y };
+            }}
+          >
             <div className="flex items-center gap-2">
               <GripHorizontal className="w-4 h-4 text-[#7A94B0]" />
-              <Activity className="w-4 h-4 text-[#38C8E8]" />
+              <Activity className="w-4 h-4 text-[#00D4FF]" />
               <span className="text-[13px] font-semibold text-[#F1F6FC]">实时诊断与示波器</span>
             </div>
-            <div className="flex items-center gap-2.5">
-              <span className="px-2 py-0.5 rounded-[4px] bg-[#263D52] text-[10.8px] font-semibold text-[#7CE6FC]">{controlSource === 'mcu' ? '单片机仿真' : '键鼠直控'}</span>
-              <span className="font-mono text-[11px] text-[#9FB6D1]">t = {latestTime.toFixed(2)}s</span>
+
+            <div className="flex items-center gap-3">
+              <span
+                data-scope-status={paused ? 'paused' : 'sampling'}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] border text-[11px] font-medium ${
+                  paused
+                    ? 'bg-[#2B241A]/85 border-[#F4A261]/45 text-[#F6C88F]'
+                    : 'bg-[#0F2C23]/85 border-[#36D97C]/45 text-[#7CF0A8]'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${paused ? 'bg-[#F4A261]' : 'bg-[#36D97C] animate-pulse'}`} />
+                <span>{paused ? '已暂停' : '采样中'}</span>
+              </span>
+              <span className="font-mono text-[11.5px] text-[#9FB6D1] sm-tabular" data-scope-clock>
+                t = {latestTime.toFixed(2)}s
+              </span>
             </div>
           </div>
-          <button type="button" onClick={() => closeOverlay('oscilloscope')} className="w-6 h-6 rounded flex items-center justify-center text-[#ABC0D3] hover:bg-[#3E2635]/60 hover:text-[#FF9DAD] cursor-pointer" aria-label="关闭示波器">
+
+          <button
+            type="button"
+            onClick={closeOverlay}
+            className="w-6 h-6 rounded flex items-center justify-center text-[#ABC0D3] hover:bg-[#3E2635]/60 hover:text-[#FF9DAD] cursor-pointer"
+            aria-label="关闭示波器"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-[#21384F]">
-          {([['waveform', '实时波形'], ['peripherals', '外设与链路'], ['indicators', '3D 位置指示']] as const).map(([id, label]) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`h-[26px] px-3 rounded-[4px] border text-[11.5px] cursor-pointer transition-colors ${tab === id ? 'bg-[#1B4662] border-[#38C8E8] text-white font-semibold' : 'bg-[#132536] border-[#2A435C] text-[#9BB6CE] hover:bg-[#1B354C] hover:text-white'}`}>
+          {([['waveform', '实时波形'], ['indicators', '3D 位置指示']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              data-scope-tab={id}
+              onClick={() => setTab(id)}
+              className={`h-[26px] px-3 rounded-[4px] border text-[11.5px] cursor-pointer transition-colors ${
+                tab === id
+                  ? 'bg-[#1B4662] border-[#00D4FF] text-white font-semibold'
+                  : 'bg-[#132536] border-[#2A435C] text-[#9BB6CE] hover:bg-[#1B354C] hover:text-white'
+              }`}
+            >
               {label}
             </button>
           ))}
@@ -424,193 +311,95 @@ export function OscilloscopeOverlay({
 
         {tab === 'waveform' && (
           <div className="space-y-2">
-            <div className="flex flex-col md:flex-row h-[340px] gap-2">
-              <aside className="w-full md:w-[238px] shrink-0 rounded-[4px] bg-[#091625] border border-[#243C54] p-2 overflow-y-auto space-y-2">
-                {CHANNEL_GROUPS.map(([grp, label]) => {
-                  const items = allChannels.filter((c) => c.group === grp);
-                  if (items.length === 0) return null;
-                  return (
-                    <div key={grp} className="space-y-1">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6D8AA8]">{label}</div>
-                      {items.map((ch) => {
-                        const val = cursorSample?.values[ch.key];
-                        return (
-                          <label key={ch.key} className="flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded hover:bg-[#13263A] cursor-pointer text-[11px]">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <input type="checkbox" checked={Boolean(enabledKeys[ch.key])} onChange={(e) => setEnabledKeys((p) => ({ ...p, [ch.key]: e.target.checked }))} className="accent-[#32BBD3]" />
-                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ch.color }} />
-                              <span className="truncate text-[#DCE8F5]">{ch.label}</span>
-                            </div>
-                            <span className="font-mono text-[10px] text-[#7CE6FC] shrink-0">{typeof val === 'number' ? val.toFixed(1) : '--'}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </aside>
-
-              <div className="flex-1 min-w-0 flex flex-col rounded-[4px] border border-[#243C54] overflow-hidden bg-[#06101B]">
-                <canvas
-                  ref={canvasRef}
-                  className="flex-1 w-full h-full cursor-crosshair"
-                  onMouseMove={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setCursorRatio(Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 56))));
-                  }}
-                  onMouseLeave={() => setCursorRatio(null)}
-                />
-                {cursorSample && (
-                  <div className="px-2.5 py-1 bg-[#091625] border-t border-[#1F354D] flex flex-wrap items-center gap-3 font-mono text-[10px] text-[#C5D8EC]">
-                    <span className="text-[#7A94B0]">游标 {cursorSample.timestampS.toFixed(2)}s</span>
-                    {activeChannels.map((ch) => (
-                      <span key={ch.key} className="inline-flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: ch.color }} />
-                        <span>{ch.label}:</span>
-                        <strong className="text-white">{typeof cursorSample.values[ch.key] === 'number' ? cursorSample.values[ch.key].toFixed(2) : '--'}{ch.unit}</strong>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div className="flex flex-col md:flex-row h-[356px] gap-2">
+              <OscilloscopeChannelSidebar
+                channels={resolvedChannels}
+                cursorSample={cursorSample}
+                onAddChannel={handleAddChannel}
+                onToggleChannel={handleToggleChannel}
+                onRemoveChannel={handleRemoveChannel}
+              />
+              <OscilloscopeCanvas
+                visibleSamples={visibleSamples}
+                activeChannels={activeChannels}
+                timebaseSec={timebaseSec}
+                autoScale={autoScale}
+                normalize={normalize}
+                cursorRatio={cursorRatio}
+                cursorSample={cursorSample}
+                onCursorRatioChange={setCursorRatio}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11.5px]">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[#B4C6DA]">时间窗</span>
                 <div className="w-[172px]">
-                  <NativeSegmentedSelector<number> height={26} value={timebaseSec} options={[{ value: 2, label: '2s' }, { value: 5, label: '5s' }, { value: 10, label: '10s' }, { value: 20, label: '20s' }]} onChange={setTimebaseSec} />
+                  <NativeSegmentedSelector<number>
+                    height={26}
+                    value={timebaseSec}
+                    options={[{ value: 2, label: '2s' }, { value: 5, label: '5s' }, { value: 10, label: '10s' }, { value: 20, label: '20s' }]}
+                    onChange={setTimebaseSec}
+                  />
                 </div>
-                <button type="button" onClick={() => setPaused((v) => !v)} className="h-[26px] px-2.5 rounded-[4px] bg-[#1B344A] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1">
-                  {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}{paused ? '继续' : '暂停'}
+                <button
+                  type="button"
+                  onClick={() => setPaused((v) => !v)}
+                  data-scope-toggle-pause
+                  className="h-[26px] px-2.5 rounded-[4px] bg-[#1B344A] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1"
+                >
+                  {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                  {paused ? '继续' : '暂停'}
                 </button>
-                <button type="button" onClick={clearSamples} className="h-[26px] px-2.5 rounded-[4px] bg-[#1B344A] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1">
-                  <Trash2 className="w-3 h-3" />清空
+                <button
+                  type="button"
+                  onClick={clearSamples}
+                  className="h-[26px] px-2.5 rounded-[4px] bg-[#1B344A] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  清空
                 </button>
               </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => setAutoScale((v) => !v)} className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer ${autoScale ? 'bg-[#1D4E6B] text-white' : 'bg-[#1B344A] text-[#C5E9FF]'}`}>自适应 Y 轴</button>
-                <button type="button" onClick={() => setNormalize((v) => !v)} className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer ${normalize ? 'bg-[#1D4E6B] text-white' : 'bg-[#1B344A] text-[#C5E9FF]'}`}>归一化</button>
-                <button type="button" onClick={() => setDemoWave((v) => !v)} className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer inline-flex items-center gap-1 ${demoWave ? 'bg-[#1A4D38] text-[#A7F3C9]' : 'bg-[#1B344A] text-[#C5E9FF]'}`}>
-                  <Waves className="w-3 h-3" />演示波形
+                <button
+                  type="button"
+                  onClick={() => setAutoScale((v) => !v)}
+                  className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer ${autoScale ? 'bg-[#1D4E6B] text-white' : 'bg-[#1B344A] text-[#C5E9FF]'}`}
+                >
+                  自适应 Y 轴
                 </button>
-                <button type="button" onClick={handleExportCsv} className="h-[26px] px-2.5 rounded-[4px] bg-[#14374E] border border-[#38C8E8]/60 text-[#7CE6FC] hover:brightness-115 cursor-pointer inline-flex items-center gap-1">
-                  <Download className="w-3 h-3" />导出 CSV
+                <button
+                  type="button"
+                  onClick={() => setNormalize((v) => !v)}
+                  className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer ${normalize ? 'bg-[#1D4E6B] text-white' : 'bg-[#1B344A] text-[#C5E9FF]'}`}
+                >
+                  归一化
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoWave((v) => !v)}
+                  data-scope-toggle-demo
+                  className={`h-[26px] px-2.5 rounded-[4px] cursor-pointer inline-flex items-center gap-1 ${demoWave ? 'bg-[#1A4D38] text-[#A7F3C9]' : 'bg-[#1B344A] text-[#C5E9FF]'}`}
+                >
+                  <Waves className="w-3 h-3" />
+                  演示波形
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="h-[26px] px-2.5 rounded-[4px] bg-[#14374E] border border-[#00D4FF]/60 text-[#7CE6FC] hover:brightness-115 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3" />
+                  导出 CSV
                 </button>
               </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'peripherals' && (
-          <div className="space-y-3 h-[376px] overflow-y-auto pr-1 text-[11.5px]">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              <div className="p-3 rounded-[5px] bg-[#0A1726] border border-[#253E59] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#EEF5FD]"><Camera className="w-3.5 h-3.5 text-[#7CE6FC]" />工业相机</span>
-                  <span className={`font-semibold ${sensorsStatus.enabled ? 'text-[#36D97C]' : 'text-[#8FA8C6]'}`}>{sensorsStatus.enabled ? '运行中' : '未启用'}</span>
-                </div>
-                <div className="h-px bg-[#1D334A]" />
-                <div className="space-y-1 text-[#97B0C9]">
-                  <div className="flex justify-between"><span>协议</span><span className="font-mono text-[#DCE8F5]">{sensorsStatus.cameraMode}</span></div>
-                  <div className="flex justify-between"><span>分辨率</span><span className="font-mono text-[#DCE8F5]">{sensorsStatus.cameraWidth}×{sensorsStatus.cameraHeight}</span></div>
-                  <div className="flex justify-between"><span>实时码率</span><span className="font-mono text-[#7CE6FC]">{sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0 ? `${sensorsStatus.cameraFps} FPS · ${sensorsStatus.cameraBandwidthMbps.toFixed(1)} Mbps` : '--'}</span></div>
-                </div>
-              </div>
-              <div className="p-3 rounded-[5px] bg-[#0A1726] border border-[#253E59] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#EEF5FD]"><Cpu className="w-3.5 h-3.5 text-[#36D97C]" />数据总线与串口</span>
-                  <span className="font-mono text-[#7CE6FC]">{mcuBoards.length} 板</span>
-                </div>
-                <div className="h-px bg-[#1D334A]" />
-                <div className="space-y-1 text-[#97B0C9]">
-                  <div className="flex justify-between"><span>虚拟串口</span><span className="font-mono text-[#DCE8F5]">{sensorsStatus.cdcSerialAttached ? '/dev/ttyACM0' : '未挂载'}</span></div>
-                  <div className="flex justify-between"><span>波形采样速率</span><span className="font-mono text-[#36D97C]">{measuredSampleRateLabel}</span></div>
-                  <div className="flex justify-between"><span>物理步进时钟</span><span className="font-mono text-[#7CE6FC]">{perfStats.physicsHz > 0 ? `${Math.round(perfStats.physicsHz)} Hz` : '实时总线'}</span></div>
-                </div>
-              </div>
-              <div className="p-3 rounded-[5px] bg-[#0A1726] border border-[#253E59] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#EEF5FD]"><Radio className="w-3.5 h-3.5 text-[#F4C461]" />MID-360 激光雷达</span>
-                  <span className={`font-semibold ${sensorsStatus.mid360UdpEnabled ? 'text-[#36D97C]' : 'text-[#8FA8C6]'}`}>{sensorsStatus.mid360UdpEnabled ? '推流中' : '关闭'}</span>
-                </div>
-                <div className="h-px bg-[#1D334A]" />
-                <div className="space-y-1 text-[#97B0C9]">
-                  <div className="flex justify-between"><span>目标地址</span><span className="font-mono text-[#7CE6FC]">{sensorsStatus.mid360TargetHost}:{sensorsStatus.mid360TargetPort}</span></div>
-                  <div className="flex justify-between"><span>点云速率</span><span className="font-mono text-[#DCE8F5]">{sensorsStatus.mid360UdpEnabled ? `${(sensorsStatus.mid360PointsPerSec / 1000).toFixed(1)} k pts/s` : '--'}</span></div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[5px] bg-[#0A1726] border border-[#253E59] overflow-hidden">
-              <div className="px-3 py-1.5 bg-[#112336] border-b border-[#253E59] font-semibold text-[#EEF5FD]">电控主控与总线流量表</div>
-              <table className="w-full text-left font-mono text-[11px]">
-                <thead className="text-[#8AA3BE] border-b border-[#1D334A]">
-                  <tr><th className="px-3 py-1.5">节点</th><th className="px-3 py-1.5">角色</th><th className="px-3 py-1.5">速率</th><th className="px-3 py-1.5">CAN TX/RX</th><th className="px-3 py-1.5">UART TX/RX</th><th className="px-3 py-1.5">状态</th></tr>
-                </thead>
-                <tbody className="divide-y divide-[#182B40] text-[#DCE8F5]">
-                  {mcuBoards.length > 0 ? mcuBoards.map((b) => (
-                    <tr key={b.boardId}>
-                      <td className="px-3 py-1.5">{b.boardName}</td>
-                      <td className="px-3 py-1.5 text-[#7CE6FC]">{b.role}</td>
-                      <td className="px-3 py-1.5">{b.simSpeedRatio.toFixed(2)}×</td>
-                      <td className="px-3 py-1.5">{b.canTxRateHz}/{b.canRxRateHz} Hz</td>
-                      <td className="px-3 py-1.5">{b.uartTxBytes}/{b.uartRxBytes} B</td>
-                      <td className="px-3 py-1.5 text-[#36D97C]">{b.running ? '在线' : '停止'}</td>
-                    </tr>
-                  )) : (
-                    <tr><td className="px-3 py-2 text-[#8FA8C6]" colSpan={6}>{controlSource === 'mcu' ? '等待本地电控板卡上报遥测' : '键鼠直控模式 · 实时总线正常'}</td></tr>
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
         )}
 
         {tab === 'indicators' && (
-          <div className="grid grid-cols-1 md:grid-cols-[310px_1fr] gap-2.5 h-[376px]">
-            <div className="p-3 rounded-[5px] bg-[#0A1726] border border-[#253E59] flex flex-col min-h-0">
-              <div className="flex items-center justify-between pb-2">
-                <span className="text-[12px] font-semibold text-[#EEF5FD]">传感器与挂点坐标</span>
-                <span className="font-mono text-[10.5px] text-[#7CE6FC]">装甲板 ×{manifestGeometry.armorCount}</span>
-              </div>
-              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                {manifestGeometry.mounts.map((m) => (
-                  <div key={m.id} className="px-2.5 py-2 rounded-[4px] bg-[#102133] border border-[#243C54] space-y-0.5">
-                    <div className="flex items-center justify-between text-[11.5px]">
-                      <span className="font-semibold text-[#EEF5FD]">{m.label}</span>
-                      <span className="font-mono text-[10px] text-[#7CE6FC]">{m.link}</span>
-                    </div>
-                    <div className="font-mono text-[10.2px] text-[#9BB4CD]">
-                      X {m.xyz[0].toFixed(3)} · Y {m.xyz[1].toFixed(3)} · Z {m.xyz[2].toFixed(3)} m
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="p-3 rounded-[5px] bg-[#0A1726] border border-[#253E59] flex flex-col min-h-0">
-              <div className="flex items-center justify-between pb-2">
-                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#EEF5FD]">
-                  <MapPin className="w-3.5 h-3.5 text-[#3CE896]" />
-                  <span>关节清单（#{selectedRobotId} · {manifestGeometry.profileId}）</span>
-                </div>
-                <span className="font-mono text-[10.5px] text-[#8AA3BE]">共 {manifestGeometry.joints.length} 项</span>
-              </div>
-              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                {manifestGeometry.joints.map((j) => (
-                  <div key={j.id} className="px-2.5 py-2 rounded-[4px] bg-[#102133] border border-[#243C54] flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[11.5px] font-semibold font-mono text-[#DCE8F5] truncate">{j.name}</div>
-                      <div className="font-mono text-[10px] text-[#7CE6FC]">{j.role} · {j.link}</div>
-                    </div>
-                    <div className="font-mono text-[10.2px] text-[#B4C6DA] shrink-0">
-                      {j.offset ? `X ${j.offset[0].toFixed(3)} · Y ${j.offset[1].toFixed(3)} · Z ${j.offset[2].toFixed(3)} m` : '按机构清单定义'}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          <Oscilloscope3dMarkerTab profileId={selectedProfileId} robotId={selectedRobotId} />
         )}
       </ArenaChamferFrame>
     </div>

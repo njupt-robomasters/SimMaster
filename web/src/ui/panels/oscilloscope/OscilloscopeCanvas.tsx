@@ -1,0 +1,247 @@
+import React, { useEffect, useRef } from 'react';
+import type { OscilloscopeSample } from '@/contracts';
+import type { ResolvedScopeChannel } from './oscilloscopeTypes';
+import { resolveSampleSignalValue } from './refereeSignalCatalog';
+
+export interface OscilloscopeCanvasProps {
+  visibleSamples: readonly OscilloscopeSample[];
+  activeChannels: readonly ResolvedScopeChannel[];
+  timebaseSec: number;
+  autoScale: boolean;
+  normalize: boolean;
+  cursorRatio: number | null;
+  cursorSample: OscilloscopeSample | null;
+  onCursorRatioChange: (ratio: number | null) => void;
+}
+
+function drawScopeCanvas(
+  canvas: HTMLCanvasElement,
+  visibleSamples: readonly OscilloscopeSample[],
+  activeChannels: readonly ResolvedScopeChannel[],
+  timebaseSec: number,
+  autoScale: boolean,
+  normalize: boolean,
+  cursorRatio: number | null,
+): void {
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(220, Math.floor(rect.width));
+  const height = Math.max(160, Math.floor(rect.height));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#06101B';
+  ctx.fillRect(0, 0, width, height);
+
+  const padLeft = 46;
+  const padTop = 14;
+  const plotW = Math.max(40, width - padLeft - 12);
+  const plotH = Math.max(40, height - padTop - 22);
+
+  ctx.strokeStyle = 'rgba(130, 165, 200, 0.14)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 5; i += 1) {
+    const y = padTop + (plotH * i) / 5;
+    ctx.beginPath();
+    ctx.moveTo(padLeft, y);
+    ctx.lineTo(padLeft + plotW, y);
+    ctx.stroke();
+  }
+  for (let i = 0; i <= 6; i += 1) {
+    const x = padLeft + (plotW * i) / 6;
+    ctx.beginPath();
+    ctx.moveTo(x, padTop);
+    ctx.lineTo(x, padTop + plotH);
+    ctx.stroke();
+  }
+
+  if (visibleSamples.length < 2 || activeChannels.length === 0) {
+    ctx.fillStyle = '#9BC2DA';
+    ctx.font = '12px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const msg =
+      activeChannels.length === 0
+        ? '请在左侧勾选或添加至少一条波形通道'
+        : '暂无波形采样 · 进入赛场或开启「演示波形」';
+    ctx.fillText(msg, padLeft + plotW / 2, padTop + plotH / 2);
+    return;
+  }
+
+  const latestT = visibleSamples[visibleSamples.length - 1].timestampS;
+  const startT = latestT - timebaseSec;
+  let globalMin = normalize ? 0 : -100;
+  let globalMax = normalize ? 1 : 100;
+
+  if (autoScale && !normalize) {
+    globalMin = Infinity;
+    globalMax = -Infinity;
+    for (const s of visibleSamples) {
+      for (const ch of activeChannels) {
+        const v = resolveSampleSignalValue(s, ch.signal);
+        if (v !== undefined) {
+          if (v < globalMin) globalMin = v;
+          if (v > globalMax) globalMax = v;
+        }
+      }
+    }
+    if (!Number.isFinite(globalMin) || !Number.isFinite(globalMax)) {
+      globalMin = -1;
+      globalMax = 1;
+    } else if (Math.abs(globalMax - globalMin) < 1e-4) {
+      globalMin -= 1;
+      globalMax += 1;
+    } else {
+      const margin = (globalMax - globalMin) * 0.12;
+      globalMin -= margin;
+      globalMax += margin;
+    }
+  }
+
+  const spanY = Math.max(1e-6, globalMax - globalMin);
+  ctx.fillStyle = '#8FA8C6';
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 5; i += 1) {
+    const val = globalMax - (spanY * i) / 5;
+    const text = normalize
+      ? `${Math.round(val * 100)}%`
+      : Math.abs(val) >= 10
+        ? val.toFixed(0)
+        : val.toFixed(2);
+    ctx.fillText(text, padLeft - 6, padTop + (plotH * i) / 5);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let i = 0; i <= 6; i += 1) {
+    ctx.fillText(
+      `${(startT + (timebaseSec * i) / 6).toFixed(1)}s`,
+      padLeft + (plotW * i) / 6,
+      padTop + plotH + 6,
+    );
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padLeft, padTop, plotW, plotH);
+  ctx.clip();
+
+  for (const ch of activeChannels) {
+    let chMin = globalMin;
+    let chSpan = spanY;
+    if (normalize) {
+      let mn = Infinity;
+      let mx = -Infinity;
+      for (const s of visibleSamples) {
+        const v = resolveSampleSignalValue(s, ch.signal);
+        if (v !== undefined) {
+          if (v < mn) mn = v;
+          if (v > mx) mx = v;
+        }
+      }
+      chMin = Number.isFinite(mn) ? mn : 0;
+      chSpan = Number.isFinite(mx) && mx > mn ? mx - mn : 1;
+    }
+
+    ctx.strokeStyle = ch.color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    let started = false;
+    for (const s of visibleSamples) {
+      const v = resolveSampleSignalValue(s, ch.signal);
+      if (v === undefined) continue;
+      const x = padLeft + ((s.timestampS - startT) / timebaseSec) * plotW;
+      const ratio = normalize ? (v - chMin) / chSpan : (v - globalMin) / spanY;
+      const y = padTop + (1 - ratio) * plotH;
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  if (cursorRatio !== null) {
+    const cx = padLeft + cursorRatio * plotW;
+    ctx.strokeStyle = 'rgba(0, 212, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, padTop);
+    ctx.lineTo(cx, padTop + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+export function OscilloscopeCanvas({
+  visibleSamples,
+  activeChannels,
+  timebaseSec,
+  autoScale,
+  normalize,
+  cursorRatio,
+  cursorSample,
+  onCursorRatioChange,
+}: OscilloscopeCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!canvasRef.current) return;
+    drawScopeCanvas(
+      canvasRef.current,
+      visibleSamples,
+      activeChannels,
+      timebaseSec,
+      autoScale,
+      normalize,
+      cursorRatio,
+    );
+  }, [visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio]);
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col rounded-[4px] border border-[#243C54] overflow-hidden bg-[#06101B]">
+      <canvas
+        ref={canvasRef}
+        data-scope-canvas
+        className="flex-1 w-full h-full cursor-crosshair"
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = (e.clientX - rect.left - 46) / Math.max(1, rect.width - 58);
+          onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
+        }}
+        onMouseLeave={() => onCursorRatioChange(null)}
+      />
+      {cursorSample && activeChannels.length > 0 && (
+        <div
+          className="px-2.5 py-1 bg-[#091625] border-t border-[#1F354D] flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-[#C5D8EC]"
+          data-scope-cursor-bar
+        >
+          <span className="text-[#7A94B0]">游标 {cursorSample.timestampS.toFixed(2)}s</span>
+          {activeChannels.map((ch) => {
+            const val = resolveSampleSignalValue(cursorSample, ch.signal);
+            return (
+              <span key={ch.signalId} className="inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: ch.color }} />
+                <span className="text-[#9EC4DF]">{ch.signal.fieldName}</span>
+                <strong className="text-white">
+                  {val !== undefined ? val.toFixed(ch.signal.precision) : '--'}
+                  {ch.signal.unit ? ` ${ch.signal.unit}` : ''}
+                </strong>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

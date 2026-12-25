@@ -1,15 +1,24 @@
 import {
+  assignFormationSlotWithSwap,
+  createDefaultMatchFormations,
+  createDefaultTeamFormation,
   DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
+  FORMATION_SLOT_KEYS,
+  normalizeTeamFormation,
+  resolveRobotFormationPose,
   type ArenaId,
   type CameraMode,
   type ControlLeaseState,
   type DirectControlInput,
   type EngineCapabilities,
   type ExtendedDirectControlInput,
+  type FormationSlotKey,
+  type FormationTeam,
   type ISimulationSession,
   type MatchRobotSnapshot,
   type MatchSnapshot,
+  type MatchStartingFormations,
   type PlayerActionKind,
   type RenderFrameState,
   type RenderPropState,
@@ -18,6 +27,8 @@ import {
   type RobotLedState,
   type SessionMode,
   type SimPerformanceStats,
+  type TeamStartingFormation,
+  type Vec3Tuple,
   type VenueId,
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
@@ -27,6 +38,7 @@ import { RobotManifestRegistry } from './RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
   getArenaDimensions,
+  getArenaPlayableBounds,
   getRosterForArena,
   HERO_42MM_RAW_DAMAGE,
   INFANTRY_17MM_RAW_DAMAGE,
@@ -48,8 +60,10 @@ import { LocalClockIsolator } from './physics/LocalClockIsolator';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import {
+  getDefaultSpawnPose,
   sampleArenaFloorZ,
   type RemoteRobotMotionTarget,
+  type RobotSpawnPose,
 } from './physics/KinematicFallbackWorld';
 import { PhysicsBridge, type PhysicsErrorInfo } from './physics/PhysicsBridge';
 import {
@@ -155,6 +169,9 @@ export class WebLocalSession implements ISimulationSession {
   private readonly autoAimer: WebSimpleAutoAim;
   private readonly customPackages = new Map<string, LoadedRobotZipPackage>();
   private readonly rng: () => number;
+  private readonly enableWasmWorker: boolean;
+  private readonly pilotedRobotIds = new Set<number>();
+  private readonly formationListeners = new Set<(formations: MatchStartingFormations) => void>();
 
   private referee: RefereeEngine2027;
   private arenaId: ArenaId = 'lab_flat';
@@ -165,11 +182,13 @@ export class WebLocalSession implements ISimulationSession {
   private localProfileId = 'wheel_leg';
   private parameters: RobotParameters;
   private renderQuality: RenderQualityConfig;
+  private formations: MatchStartingFormations = createDefaultMatchFormations();
 
   private pendingInput: ExtendedDirectControlInput = { ...EMPTY_INPUT };
   private powerRuneKeyHeld = false;
   private autoAimToggled = false;
   private fireCooldownSec = 0;
+  private fireTriggerBufferSec = 0;
   private redOutpostAngleRad = 0;
   private blueOutpostAngleRad = 0;
   private redBaseOpening = 0;
@@ -194,6 +213,7 @@ export class WebLocalSession implements ISimulationSession {
     this.rng = options.rng ?? Math.random;
     this.registry = new RobotManifestRegistry(options.assetBaseUrl);
     const enableWasmWorker = options.enableWasmWorker ?? true;
+    this.enableWasmWorker = enableWasmWorker;
     this.onPhysicsErrorCallback = options.onPhysicsError;
     this.reportPhysicsErrorsToStore = options.reportPhysicsErrorsToStore ?? enableWasmWorker;
     this.physics = new PhysicsBridge({
@@ -209,7 +229,7 @@ export class WebLocalSession implements ISimulationSession {
     this.camera = new CameraStateMachine();
     this.spectatorCamera = new SpectatorCameraStateMachine();
     this.autoAimer = new WebSimpleAutoAim();
-    this.referee = new RefereeEngine2027(this.arenaId, this.rng);
+    this.referee = new RefereeEngine2027(this.arenaId, this.rng, { defaultRobotsOffline: true });
     this.parameters = { ...DEFAULT_ROBOT_PARAMETERS, ...options.robotParameters };
     this.renderQuality = { ...DEFAULT_RENDER_QUALITY, ...options.renderQuality };
     this.physics.setRobotParameters(this.parameters);
@@ -364,6 +384,114 @@ export class WebLocalSession implements ISimulationSession {
     this.propOverride = {};
   }
 
+  getTeamFormation(team: FormationTeam): TeamStartingFormation {
+    return { ...this.formations[team] };
+  }
+
+  getStartingFormations(): MatchStartingFormations {
+    return {
+      red: { ...this.formations.red },
+      blue: { ...this.formations.blue },
+    };
+  }
+
+  setTeamFormation(
+    team: FormationTeam,
+    formation: Partial<TeamStartingFormation>,
+  ): TeamStartingFormation {
+    const current = this.formations[team];
+    const changedSlots = FORMATION_SLOT_KEYS.filter(
+      (slot) => formation[slot] !== undefined && formation[slot] !== current[slot],
+    );
+    const next =
+      changedSlots.length === 1
+        ? assignFormationSlotWithSwap(current, changedSlots[0], formation[changedSlots[0]]!)
+        : normalizeTeamFormation(team, { ...current, ...formation });
+    this.formations = {
+      ...this.formations,
+      [team]: next,
+    };
+    this.notifyFormationListeners();
+    return { ...next };
+  }
+
+  setFormationSlot(
+    team: FormationTeam,
+    slot: FormationSlotKey,
+    robotId: number,
+  ): TeamStartingFormation {
+    const next = assignFormationSlotWithSwap(this.formations[team], slot, robotId);
+    this.formations = {
+      ...this.formations,
+      [team]: next,
+    };
+    this.notifyFormationListeners();
+    return { ...next };
+  }
+
+  resetTeamFormation(team?: FormationTeam): MatchStartingFormations {
+    this.formations = team
+      ? { ...this.formations, [team]: createDefaultTeamFormation(team) }
+      : createDefaultMatchFormations();
+    this.notifyFormationListeners();
+    return this.getStartingFormations();
+  }
+
+  subscribeFormations(listener: (formations: MatchStartingFormations) => void): () => void {
+    this.formationListeners.add(listener);
+    return () => {
+      this.formationListeners.delete(listener);
+    };
+  }
+
+  resolveSpawnPose(robotId: number): RobotSpawnPose {
+    const slotPose = resolveRobotFormationPose(this.arenaId, robotId, this.formations);
+    if (slotPose) {
+      return {
+        position: { ...slotPose.position },
+        yawRad: slotPose.yawRad,
+      };
+    }
+    return getDefaultSpawnPose(this.arenaId, robotId);
+  }
+
+  setRemotePlayerOnline(robotId: number, online: boolean, profileId?: string): void {
+    if (!Number.isInteger(robotId) || robotId <= 0) return;
+    if (online) {
+      this.pilotedRobotIds.add(robotId);
+      if (profileId) this.referee.setRobotProfile(robotId, profileId);
+      this.referee.setRobotOnline(robotId, true);
+      this.placeRobotAtSpawn(robotId, true);
+    } else {
+      this.pilotedRobotIds.delete(robotId);
+      this.referee.setRobotOnline(robotId, false);
+      this.physics.getFallbackWorld().removeRobot(robotId);
+    }
+    this.referee.updateField(this.getOnlineRobotPositionsMap());
+    this.latestMatchSnapshot = {
+      ...this.referee.getSnapshot(),
+      autoAimTelemetry: this.lastAutoAimTelemetry,
+    };
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
+  private notifyFormationListeners(): void {
+    const snap = this.getStartingFormations();
+    for (const listener of this.formationListeners) {
+      listener(snap);
+    }
+  }
+
+  private getOnlineRobotPositionsMap(): Map<number, Vec3Tuple> {
+    const map = new Map<number, Vec3Tuple>();
+    for (const s of this.physics.getAllRobotStates()) {
+      if (this.referee.getRobotInternal(s.robotId)?.isOnline) {
+        map.set(s.robotId, s.position);
+      }
+    }
+    return map;
+  }
+
   applyRefereeCommand(action: string, targetId?: number, value?: number): void {
     const resolvedTarget = targetId ?? (this.localRobotId > 0 ? this.localRobotId : 3);
     if (action === 'pause-toggle') {
@@ -378,13 +506,99 @@ export class WebLocalSession implements ISimulationSession {
     } else if (action === 'trigger-rune-large') {
       this.referee.selectPracticeRune(resolvedTarget, true);
       this.referee.triggerPowerRune(resolvedTarget);
+    } else if (action === 'teleport_spawn' || action === 'teleport-spawn') {
+      this.referee.applyCommand(action, resolvedTarget, value);
+      this.placeRobotAtSpawn(resolvedTarget, false);
+      this.referee.updateField(this.getOnlineRobotPositionsMap());
+    } else if (action === 'force_login_robot' || action === 'force-login-robot') {
+      this.referee.applyCommand(action, resolvedTarget, value);
+      this.placeRobotAtSpawn(resolvedTarget, true);
+      this.referee.updateField(this.getOnlineRobotPositionsMap());
+    } else if (action === 'reset_robot' || action === 'reset-robot') {
+      const isPiloted = this.pilotedRobotIds.has(resolvedTarget);
+      this.referee.resetRobot(resolvedTarget, { isPilotedPlayer: isPiloted });
+      const after = this.referee.getRobotInternal(resolvedTarget);
+      if (!after?.isOnline) {
+        this.physics.getFallbackWorld().removeRobot(resolvedTarget);
+      } else {
+        this.placeRobotAtSpawn(resolvedTarget, false);
+      }
+      this.referee.updateField(this.getOnlineRobotPositionsMap());
+    } else if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
+      const savedProfiles = new Map<number, string>();
+      for (const id of this.pilotedRobotIds) {
+        const prof = this.referee.getRobotInternal(id)?.profileId;
+        if (prof) savedProfiles.set(id, prof);
+      }
+      this.referee.resetMatch(this.pilotedRobotIds);
+      for (const [id, prof] of savedProfiles) {
+        this.referee.setRobotProfile(id, prof);
+      }
+      this.ballistics.clear();
+      const fallback = this.physics.getFallbackWorld();
+      for (const phys of this.physics.getAllRobotStates()) {
+        if (!this.referee.getRobotInternal(phys.robotId)?.isOnline) {
+          fallback.removeRobot(phys.robotId);
+        }
+      }
+      for (const r of this.referee.getSnapshot().robots) {
+        if (r.isOnline) {
+          this.placeRobotAtSpawn(r.robotId, false);
+        }
+      }
+      this.referee.updateField(this.getOnlineRobotPositionsMap());
     } else {
-      this.referee.executeRefereeCommand(action, resolvedTarget, value);
+      this.referee.applyCommand(action, resolvedTarget, value);
+    }
+    const snap = this.referee.getSnapshot();
+    for (const r of snap.robots) {
+      this.physics.setChassisPowerLimit(r.robotId, r.chassisPowerLimitWatts, r.chassisCutSeconds);
     }
     this.latestMatchSnapshot = {
-      ...this.referee.getSnapshot(),
+      ...snap,
       autoAimTelemetry: this.lastAutoAimTelemetry,
     };
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
+  private placeRobotAtSpawn(robotId: number, avoidOverlap: boolean): void {
+    const baseSpawn = this.resolveSpawnPose(robotId);
+    let spawn = baseSpawn;
+    if (avoidOverlap) {
+      const bounds = getArenaPlayableBounds(this.arenaId);
+      const others = this.physics
+        .getAllRobotStates()
+        .filter(
+          (r) =>
+            r.robotId !== robotId &&
+            Boolean(this.referee.getRobotInternal(r.robotId)?.isOnline),
+        );
+      const isClear = (x: number, y: number) =>
+        others.every((o) => Math.hypot(o.position.x - x, o.position.y - y) >= 0.75);
+      if (!isClear(baseSpawn.position.x, baseSpawn.position.y)) {
+        const sign = robotId < 100 ? 1 : -1;
+        for (const [dx, dy] of [
+          [0, 0.9],
+          [0, -0.9],
+          [-0.9 * sign, 0],
+          [0.9 * sign, 0],
+        ] as const) {
+          const cx = clamp(baseSpawn.position.x + dx, bounds.minX + 0.35, bounds.maxX - 0.35);
+          const cy = clamp(baseSpawn.position.y + dy, bounds.minY + 0.35, bounds.maxY - 0.35);
+          if (isClear(cx, cy)) {
+            spawn = { position: vec3(cx, cy, 0), yawRad: baseSpawn.yawRad };
+            break;
+          }
+        }
+      }
+    }
+    const refRobot = this.referee.getRobotInternal(robotId);
+    const profileId = refRobot?.profileId ?? (robotId % 100 === 7 ? 'tunnel_sentry' : 'wheel_leg');
+    const manifest = this.registry.getSync(profileId);
+    this.physics.spawnRobot(robotId, manifest, spawn);
+    if (robotId === this.localRobotId && this.physics.isWasmReady()) {
+      this.physics.uprightRobot(robotId);
+    }
   }
 
   selectPracticeRune(large: boolean): void {
@@ -458,9 +672,12 @@ export class WebLocalSession implements ISimulationSession {
     this.localProfileId = profileId;
 
     const localManifest = await this.registry.resolve(profileId);
-    this.referee = new RefereeEngine2027(arenaId, this.rng);
+    this.pilotedRobotIds.clear();
+    this.referee = new RefereeEngine2027(arenaId, this.rng, { defaultRobotsOffline: true });
     if (this.localRobotId > 0) {
+      this.pilotedRobotIds.add(this.localRobotId);
       this.referee.setRobotProfile(this.localRobotId, localManifest.profileId);
+      this.referee.setRobotOnline(this.localRobotId, true);
     }
 
     this.ballistics.clear();
@@ -468,7 +685,12 @@ export class WebLocalSession implements ISimulationSession {
     this.autoAimer.release();
 
     const roster = getRosterForArena(arenaId);
-    const aliveOnlineIds = sortRobotIdsOfficial(roster.map((r) => r.robotId));
+    const aliveOnlineIds = sortRobotIdsOfficial(
+      this.referee
+        .getSnapshot()
+        .robots.filter((r) => r.isOnline && r.isAlive)
+        .map((r) => r.robotId),
+    );
     const switchRes = this.spectatorCamera.resolveAfterArenaSwitch(
       wasPlayer,
       this.localRobotId,
@@ -502,12 +724,14 @@ export class WebLocalSession implements ISimulationSession {
 
     const primaryPhysicsId = this.localRobotId > 0 ? this.localRobotId : (roster[0]?.robotId ?? 3);
     const additionalRobots: Array<{ robotId: number; manifest: RobotManifest }> = [];
-    for (const entry of roster) {
-      if (entry.robotId === primaryPhysicsId) continue;
-      const snap = this.referee.getRobotInternal(entry.robotId);
-      const pid = snap?.profileId ?? localManifest.profileId;
-      const m = this.registry.getSync(pid);
-      additionalRobots.push({ robotId: entry.robotId, manifest: m });
+    if (this.localRobotId > 0 && !this.enableWasmWorker) {
+      for (const entry of roster) {
+        if (entry.robotId === primaryPhysicsId) continue;
+        const snap = this.referee.getRobotInternal(entry.robotId);
+        const pid = snap?.profileId ?? localManifest.profileId;
+        const m = this.registry.getSync(pid);
+        additionalRobots.push({ robotId: entry.robotId, manifest: m });
+      }
     }
 
     const customPkg = this.customPackages.get(localManifest.profileId);
@@ -521,7 +745,16 @@ export class WebLocalSession implements ISimulationSession {
         : undefined,
     );
 
-    this.referee.updateField(this.physics.getRobotPositionsMap());
+    if (this.isSpectator) {
+      this.physics.getFallbackWorld().removeRobot(primaryPhysicsId);
+    } else {
+      this.placeRobotAtSpawn(this.localRobotId, false);
+      for (const extra of additionalRobots) {
+        this.placeRobotAtSpawn(extra.robotId, false);
+      }
+    }
+
+    this.referee.updateField(this.getOnlineRobotPositionsMap());
     this.latestMatchSnapshot = {
       ...this.referee.getSnapshot(),
       autoAimTelemetry: this.lastAutoAimTelemetry,
@@ -545,6 +778,7 @@ export class WebLocalSession implements ISimulationSession {
       gimbalPitchDeltaRad: this.pendingInput.gimbalPitchDeltaRad + input.gimbalPitchDeltaRad,
       wheelDelta: (this.pendingInput.wheelDelta ?? 0) + (ext.wheelDelta ?? 0),
       jumpJustPressed: Boolean(this.pendingInput.jumpJustPressed || ext.jumpJustPressed),
+      firePrimary: Boolean(this.pendingInput.firePrimary || input.firePrimary),
       topDownPanDeltaPx: nextPan,
     };
   }
@@ -576,7 +810,9 @@ export class WebLocalSession implements ISimulationSession {
         this.physics.uprightRobot(this.localRobotId);
         break;
       case 'return-to-spawn':
-        this.physics.returnToSpawn(this.localRobotId);
+        this.placeRobotAtSpawn(this.localRobotId, false);
+        this.referee.updateField(this.getOnlineRobotPositionsMap());
+        this.latestRenderFrame = this.buildRenderFrame(Date.now());
         break;
       case 'toggle-chassis-priority':
         this.referee.toggleChassisPriority(this.localRobotId);
@@ -592,11 +828,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): void {
-    this.referee.executeRefereeCommand(action, targetId, value);
-    this.latestMatchSnapshot = {
-      ...this.referee.getSnapshot(),
-      autoAimTelemetry: this.lastAutoAimTelemetry,
-    };
+    this.applyRefereeCommand(action, targetId, value);
   }
 
   /**
@@ -614,6 +846,7 @@ export class WebLocalSession implements ISimulationSession {
     this.pendingInput.gimbalPitchDeltaRad = 0;
     this.pendingInput.wheelDelta = 0;
     this.pendingInput.jumpJustPressed = false;
+    this.pendingInput.firePrimary = false;
     this.pendingInput.topDownPanDeltaPx = undefined;
 
     // 1. Authoritative world clock vs slow-host isolated local robot dt
@@ -655,10 +888,11 @@ export class WebLocalSession implements ISimulationSession {
       (stage === MATCH_STAGE.Preparation || stage === MATCH_STAGE.InProgress);
 
     // 4. Step PhysicsBridge (local robot at localRobotDtSec, remote robots at worldDtSec!)
-    const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : (preSnap.robots[0]?.robotId ?? 3);
+    const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : 0;
+    const effectiveLocalDtSec = this.localRobotId > 0 ? localRobotDtSec : 0;
     const physOut = this.physics.step(
       activePhysicsId,
-      localRobotDtSec,
+      effectiveLocalDtSec,
       worldDtSec,
       physicsInput,
       enforcePower,
@@ -683,7 +917,7 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
-    this.referee.updateField(this.physics.getRobotPositionsMap());
+    this.referee.updateField(this.getOnlineRobotPositionsMap());
     if (this.localRobotId > 0) {
       this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec);
     }
@@ -785,14 +1019,20 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
+    if (canDriveRobot && rawInput.firePrimary) {
+      this.fireTriggerBufferSec = 0.14;
+    } else {
+      this.fireTriggerBufferSec = Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+    }
+    const wantsFire = rawInput.firePrimary || this.fireTriggerBufferSec > 0;
     if (
       canDriveRobot &&
-      rawInput.firePrimary &&
+      wantsFire &&
       localState &&
       camOut.mounts &&
       this.fireCooldownSec <= 1e-8
     ) {
-      const autoAimAllows = !autoAimActive || (this.lastAutoAim?.firePermitted ?? true);
+      const autoAimAllows = !rawInput.fireSecondary || (this.lastAutoAim?.firePermitted ?? true);
       if (autoAimAllows) {
         const isHeavy = this.localRobotId % 100 === 1;
         const speed = this.resolveMuzzleSpeedMps(isHeavy);
@@ -801,6 +1041,7 @@ export class WebLocalSession implements ISimulationSession {
           protectHeat: this.parameters.directControlHeatProtectionEnabled,
         });
         if (perm.allowed) {
+          this.fireTriggerBufferSec = 0;
           this.ballistics.spawnProjectile(
             this.localRobotId,
             camOut.mounts.muzzlePosition,
@@ -915,6 +1156,7 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     for (const rSnap of matchSnap.robots) {
+      if (!rSnap.isOnline) continue;
       const phys = physMap.get(rSnap.robotId);
       if (!phys) continue;
       const manifest = this.registry.getSync(phys.profileId);
@@ -1011,8 +1253,11 @@ export class WebLocalSession implements ISimulationSession {
     const refMap = new Map<number, MatchRobotSnapshot>();
     for (const r of matchSnap.robots) refMap.set(r.robotId, r);
 
-    const robots: RenderRobotState[] = this.physics.getAllRobotStates().map((phys) => {
-      const rSnap = refMap.get(phys.robotId);
+    const robots: RenderRobotState[] = this.physics
+      .getAllRobotStates()
+      .filter((phys) => Boolean(refMap.get(phys.robotId)?.isOnline))
+      .map((phys) => {
+        const rSnap = refMap.get(phys.robotId);
       const hp = rSnap?.hp ?? 200;
       const maxHp = Math.max(1, rSnap?.maxHp ?? 200);
       const isAlive = rSnap?.isAlive ?? true;

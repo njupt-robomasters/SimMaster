@@ -1,0 +1,268 @@
+import type {
+  LegStance,
+  QuatTuple,
+  RenderPropState,
+  SpinDirection,
+  Vec3Tuple,
+} from '@/contracts';
+import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
+
+export interface WorkerLoadSceneRequest {
+  type: 'load-scene';
+  requestId: number;
+  arenaId: string;
+  arenaXml: string;
+  propsXml?: string;
+  robotXml: string;
+  robotManifest: RobotManifest;
+  spawnPosition: Vec3Tuple;
+  spawnYawRad: number;
+  collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }>;
+}
+
+export interface WorkerStepRequest {
+  type: 'step';
+  dtSec: number;
+  moveForward: number;
+  moveRight: number;
+  spinTop: boolean;
+  spinDirection?: SpinDirection;
+  jump: boolean;
+  jumpJustPressed?: boolean;
+  legStance?: LegStance;
+  wantFold?: boolean;
+  gimbalWorldYawRad: number;
+  gimbalPitchRad: number;
+  driveCutActive: boolean;
+  jumpHeightM?: number;
+  wheelFriction?: number;
+  maxSpeedMps?: number;
+  spinRateRadS?: number;
+  moveAccelMps2?: number;
+  spinAccelRadS2?: number;
+  props?: RenderPropState;
+}
+
+export interface WorkerResetPoseRequest {
+  type: 'set-pose';
+  position: Vec3Tuple;
+  yawRad: number;
+  gimbalWorldYawRad?: number;
+  gimbalPitchRad?: number;
+}
+
+export interface WorkerDisposeRequest {
+  type: 'dispose';
+}
+
+export type MujocoWorkerInbound =
+  | WorkerLoadSceneRequest
+  | WorkerStepRequest
+  | WorkerResetPoseRequest
+  | WorkerDisposeRequest;
+
+export interface WorkerSceneLoadedResponse {
+  type: 'scene-loaded';
+  requestId: number;
+  ok: boolean;
+  error?: string;
+  mujocoVersion?: string;
+}
+
+export interface WorkerStateResponse {
+  type: 'state';
+  position: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  joints: Record<string, number>;
+  isGrounded: boolean;
+  isFolded: boolean;
+  legHeightM: number;
+  pitchPivotWorld?: Vec3Tuple;
+  stepDurationMs: number;
+  simTimeSec: number;
+  circuitBreakerTrips: number;
+}
+
+export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse;
+
+// MuJoCo 3.x mjtObj enum values (matches mujoco_wasm.d.ts)
+export const MJ_OBJ_BODY = 1;
+export const MJ_OBJ_JOINT = 3;
+export const MJ_OBJ_TENDON = 18;
+export const MJ_OBJ_ACTUATOR = 19;
+
+// Native SimMaster physics constants
+export const MUJOCO_SUBSTEP_SEC = 0.0025; // 400 Hz
+export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
+export const MAX_LINEAR_SPEED_MPS = 12.0;
+export const MAX_ANGULAR_SPEED_RAD_S = 30.0;
+export const DEFAULT_WHEEL_FRICTION = 1.0;
+
+export interface JointMapping {
+  name: string;
+  jntId: number;
+  qposAdr: number;
+  dofAdr: number;
+  actuatorId: number;
+}
+
+export interface LegBinding {
+  hipQposAdr: number;
+  hipDofAdr: number;
+  hipActId: number;
+  kneeQposAdr: number;
+  kneeDofAdr: number;
+  kneeActId: number;
+  tendonId: number;
+}
+
+export interface WheelBinding {
+  actId: number;
+  dofAdr: number;
+  bodyId: number;
+  x: number;
+  y: number;
+  rotation: number;
+}
+
+export interface FoldBinding {
+  geometry: RobotFoldKinematicsJson;
+  smallYawQpos: number;
+  foldPitchQpos: number;
+  followerQpos: number;
+  foldDofs: number[];
+}
+
+export interface GimbalFoldState {
+  yawRad: number;
+  pitchRad: number;
+  folded: boolean;
+}
+
+export type PropChannel = 'energy' | 'outpost' | 'door' | 'base' | 'crown' | 'static';
+
+export interface PropJointBinding {
+  name: string;
+  qposAdr: number;
+  dofAdr: number;
+  channel: PropChannel;
+  side: 0 | 1;
+  offset: number;
+  scale: number;
+  target: number;
+}
+
+export interface RobotJointSlice {
+  qposAdr: number;
+  qposLen: number;
+  dofAdr: number;
+  dofLen: number;
+}
+
+export interface RobotModelBindings {
+  baseBodyId: number;
+  pitchBodyId: number;
+  rootQposAdr: number;
+  rootDofAdr: number;
+  totalMassKg: number;
+  yawInertiaKgM2: number;
+  ownedBodyIds: Set<number>;
+  robotJointSlices: RobotJointSlice[];
+  robotQposIndices: number[];
+  robotDofIndices: number[];
+  jointMappings: JointMapping[];
+  allRobotActIds: number[];
+  legs: LegBinding[];
+  wheels: WheelBinding[];
+  hasRollerContacts: boolean;
+  propJoints: PropJointBinding[];
+  gimbalYawQposAdr: number;
+  gimbalYawDofAdr: number;
+  gimbalYawActId: number;
+  gimbalPitchQposAdr: number;
+  gimbalPitchDofAdr: number;
+  gimbalPitchActId: number;
+  foldBinding: FoldBinding | null;
+}
+
+export interface ContactGuardState {
+  isGrounded: boolean;
+  groundContactGraceTimer: number;
+  jumpLockoutTimer: number;
+  wallGraceSeconds: number;
+  wallNormals: Array<{ x: number; y: number }>;
+  separation: { x: number; y: number };
+  safeQposSnapshot: number[];
+  hasSafeSnapshot: boolean;
+  circuitBreakerTrips: number;
+}
+
+export interface DirectControllerState {
+  foldState: GimbalFoldState;
+  wantFold: boolean;
+  legLength: number;
+  legDriveRateMps: number;
+  isSpinning: boolean;
+  spinDirection: SpinDirection;
+  coyoteTimer: number;
+  jumpBufferTimer: number;
+  prevJumpHeld: boolean;
+}
+
+export function createEmptyModelBindings(): RobotModelBindings {
+  return {
+    baseBodyId: -1,
+    pitchBodyId: -1,
+    rootQposAdr: 0,
+    rootDofAdr: 0,
+    totalMassKg: 18.0,
+    yawInertiaKgM2: 0.65,
+    ownedBodyIds: new Set<number>(),
+    robotJointSlices: [],
+    robotQposIndices: [],
+    robotDofIndices: [],
+    jointMappings: [],
+    allRobotActIds: [],
+    legs: [],
+    wheels: [],
+    hasRollerContacts: false,
+    propJoints: [],
+    gimbalYawQposAdr: -1,
+    gimbalYawDofAdr: -1,
+    gimbalYawActId: -1,
+    gimbalPitchQposAdr: -1,
+    gimbalPitchDofAdr: -1,
+    gimbalPitchActId: -1,
+    foldBinding: null,
+  };
+}
+
+export function createInitialContactGuardState(): ContactGuardState {
+  return {
+    isGrounded: true,
+    groundContactGraceTimer: 0.04,
+    jumpLockoutTimer: 0,
+    wallGraceSeconds: 0,
+    wallNormals: [],
+    separation: { x: 0, y: 0 },
+    safeQposSnapshot: [],
+    hasSafeSnapshot: false,
+    circuitBreakerTrips: 0,
+  };
+}
+
+export function createInitialDirectControllerState(): DirectControllerState {
+  return {
+    foldState: { yawRad: 0, pitchRad: 0, folded: false },
+    wantFold: false,
+    legLength: 0.14,
+    legDriveRateMps: 0,
+    isSpinning: false,
+    spinDirection: 0,
+    coyoteTimer: 0.08,
+    jumpBufferTimer: 0,
+    prevJumpHeld: false,
+  };
+}

@@ -9,3 +9,5 @@ export * from './KeyCapBadge';
 export * from './TacticalToggleRow';
 export * from './ControlHintStrip';
 export * from './PageBreadcrumbBar';
+export * from './TacticalNumberSlider';
+export * from './DesktopClientHoverTip';

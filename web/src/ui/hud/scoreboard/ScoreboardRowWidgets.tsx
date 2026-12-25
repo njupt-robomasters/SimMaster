@@ -330,6 +330,7 @@ export function RosterStrip({
   membersByRobotId,
   mirrorRight,
   attachedRobotId,
+  isSpectator = false,
   canSeeTeamInfo,
   hasRosterMembership,
   canManageRoom,
@@ -343,6 +344,7 @@ export function RosterStrip({
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   mirrorRight: boolean;
   attachedRobotId: number | null;
+  isSpectator?: boolean;
   canSeeTeamInfo: boolean;
   hasRosterMembership: boolean;
   canManageRoom: boolean;
@@ -355,23 +357,27 @@ export function RosterStrip({
     <div
       className={`${mirrorRight ? 'ml-[8px] justify-start' : 'mr-[8px] justify-end'} flex items-start gap-[4px]`}
     >
-      {roster.map((meta) => (
-        <OfficialRobotRosterCardItem
-          key={meta.robotId}
-          meta={meta}
-          unit={snapshot.robots.find((r) => r.robotId === meta.robotId)}
-          member={membersByRobotId?.get(meta.robotId)}
-          mirrorRight={mirrorRight}
-          isSelected={attachedRobotId === meta.robotId}
-          canSeeTeamInfo={canSeeTeamInfo}
-          matchStage={snapshot.stage}
-          hasRosterMembership={hasRosterMembership}
-          onClick={() => onClick(meta.robotId)}
-          onHoverStart={(rect) => onHoverStart(meta, rect)}
-          onHoverEnd={() => onHoverEnd(meta.robotId)}
-          onRightClick={canManageRoom ? (rect) => onRightClick(meta, rect) : undefined}
-        />
-      ))}
+      {roster.map((meta) => {
+        const isAttachedSlot = attachedRobotId === meta.robotId;
+        return (
+          <OfficialRobotRosterCardItem
+            key={meta.robotId}
+            meta={meta}
+            unit={snapshot.robots.find((r) => r.robotId === meta.robotId)}
+            member={membersByRobotId?.get(meta.robotId)}
+            mirrorRight={mirrorRight}
+            isSelected={isSpectator && isAttachedSlot}
+            isLocalPlayer={!isSpectator && isAttachedSlot}
+            canSeeTeamInfo={canSeeTeamInfo}
+            matchStage={snapshot.stage}
+            hasRosterMembership={hasRosterMembership}
+            onClick={() => onClick(meta.robotId)}
+            onHoverStart={(rect) => onHoverStart(meta, rect)}
+            onHoverEnd={() => onHoverEnd(meta.robotId)}
+            onRightClick={canManageRoom ? (rect) => onRightClick(meta, rect) : undefined}
+          />
+        );
+      })}
     </div>
   );
 }

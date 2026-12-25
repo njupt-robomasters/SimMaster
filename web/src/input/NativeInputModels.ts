@@ -146,7 +146,7 @@ export class ViewportPointerButtonState {
       this.suppressLeftUntilRelease = false;
     }
 
-    if (isMouseCaptured && leftPressedEdge && !this.suppressLeftUntilRelease) {
+    if (leftPressedEdge && !this.suppressLeftUntilRelease) {
       this.pendingLeftClick = true;
     }
 

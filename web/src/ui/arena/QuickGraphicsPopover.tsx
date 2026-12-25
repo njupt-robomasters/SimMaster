@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Camera, Eye, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type {
   GpuPreference,
   IspProfile,
@@ -8,26 +8,36 @@ import type {
   VenueId,
 } from '@/contracts';
 import { useAppStore } from '@/store';
-import { CapabilityGateBadge } from '@/ui/common';
+import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
+import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
-  applyMainIsp,
+  applyAimbotExposureMs,
+  applyImagingPreset,
   applyQualityPreset,
   applyRayTracingMode,
+  DESKTOP_CLIENT_REQUIRED_TIP,
+  formatDetectedGpuName,
   formatRenderBackendLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
+  getRayTracingOptions,
   getRenderBackendOptions,
   GPU_PREFERENCE_OPTIONS,
+  invokeLocalClientWakeup,
   ISP_PROFILE_OPTIONS_COMPACT,
+  notifyDesktopClientDownload,
   QUALITY_PRESET_OPTIONS,
+  RENDER_SCALE_OPTIONS,
+  resolveAimbotExposureMs,
+  snapRenderScale,
   VENUE_OPTIONS,
   type RayTracingMode,
+  type SegmentedCapabilityOption,
 } from '@/ui/settings/graphicsPresetUtils';
 import {
   ArenaChamferFrame,
   NativeSegmentedSelector,
   SM_THEME,
-  TacticalActionBtn,
   TacticalToggleSwitch,
 } from './arenaTheme';
 
@@ -39,13 +49,97 @@ export interface QuickGraphicsPopoverProps {
   className?: string;
 }
 
+const RIGHT_TIP_CLS =
+  'flex-1 [&_[data-desktop-hover-popover]]:left-auto [&_[data-desktop-hover-popover]]:right-0 [&_[data-desktop-hover-popover]]:translate-x-0';
+
+function CapabilitySegmentedBar<T extends string>({
+  value,
+  options,
+  onChange,
+  accentColor = SM_THEME.blue,
+  height = 25,
+  tipPlacement = 'bottom',
+  onWakeup,
+  onDownload,
+}: {
+  value: T;
+  options: ReadonlyArray<SegmentedCapabilityOption<T>>;
+  onChange: (next: T) => void;
+  accentColor?: string;
+  height?: number;
+  tipPlacement?: 'top' | 'bottom';
+  onWakeup: () => void;
+  onDownload: () => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      className="flex w-full rounded-[3px] border border-[#324B6B] bg-[#0B121F]/90"
+      style={{ minHeight: height }}
+    >
+      {options.map((opt, idx) => {
+        const active = opt.value === value;
+        const edge =
+          idx === 0 ? 'rounded-l-[2px]' : idx === options.length - 1 ? 'rounded-r-[2px]' : '';
+        const btn = (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-disabled={opt.disabled ? true : undefined}
+            disabled={opt.disabled && !opt.requiresDesktopClient}
+            onClick={() => {
+              if (!opt.disabled) onChange(opt.value);
+            }}
+            className={`relative w-full inline-flex items-center justify-center px-2 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${edge} ${
+              idx > 0 ? 'border-l border-[#243852]' : ''
+            } ${opt.disabled ? 'opacity-45 cursor-not-allowed text-[#7E96B2]' : 'cursor-pointer'}`}
+            style={{
+              height,
+              backgroundColor: active ? `${accentColor}2A` : 'transparent',
+              color: opt.disabled ? undefined : active ? '#FFFFFF' : '#9EB5CE',
+            }}
+          >
+            {active && !opt.disabled && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px]"
+                style={{ backgroundColor: accentColor }}
+              />
+            )}
+            <span className="truncate">{opt.label}</span>
+          </button>
+        );
+        if (opt.requiresDesktopClient && opt.disabled) {
+          return (
+            <DesktopClientHoverTip
+              key={opt.value}
+              disabled
+              placement={tipPlacement}
+              description={DESKTOP_CLIENT_REQUIRED_TIP}
+              onWakeup={onWakeup}
+              onDownload={onDownload}
+              className={RIGHT_TIP_CLS}
+            >
+              {btn}
+            </DesktopClientHoverTip>
+          );
+        }
+        return (
+          <div key={opt.value} className="flex-1 flex">
+            {btn}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Top-right Quick Graphics popover sharing preset/ISP helpers with `SettingsGraphicsTab`.
- * Expands vertically up to `maxHeightPx` and keeps real FPS cap & Web GPU preference in details.
  */
 export function QuickGraphicsPopover({
   onClose,
-  onToggleAimbotPreview,
   maxHeightPx,
   className = '',
 }: QuickGraphicsPopoverProps) {
@@ -55,13 +149,14 @@ export function QuickGraphicsPopover({
   const availableGpus = useAppStore((s) => s.availableGpus);
   const capabilities = useAppStore((s) => s.capabilities);
   const venueId = useAppStore((s) => s.venueId);
+  const commands = useAppStore((s) => s.commands);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const patchMainImaging = useAppStore((s) => s.patchMainImaging);
   const patchAimbotImaging = useAppStore((s) => s.patchAimbotImaging);
-  const togglePreviewAimbotCamera = useAppStore((s) => s.togglePreviewAimbotCamera);
-  const setActiveRenderBackendId = useAppStore((s) => s.setActiveRenderBackendId);
+  const setActiveRenderBackendId = useAppStore((s) => s.requestRenderBackendSwitch);
 
   const [qualityDetailsOpen, setQualityDetailsOpen] = useState(false);
   const [rtDetailsOpen, setRtDetailsOpen] = useState(false);
@@ -71,13 +166,13 @@ export function QuickGraphicsPopover({
   const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
   const shortBackend = formatRenderBackendLabel(activeRenderBackendId);
   const hasHardwareRt = capabilities.canUseNativeSimRender;
-  const hasNativeGpuPicker = capabilities.isElectronShell && availableGpus.length > 0;
+  const hasNativeGpuPicker = availableGpus.length > 0;
+  const detectedGpuLabel = formatDetectedGpuName(renderStats.gpuName);
   const rtMode = getRayTracingMode(renderQuality);
+  const aimbotMs = resolveAimbotExposureMs(renderQuality);
 
-  const handleToggleAimbot = () => {
-    if (onToggleAimbotPreview) onToggleAimbotPreview();
-    else togglePreviewAimbotCamera();
-  };
+  const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
+  const handleDownload = () => notifyDesktopClientDownload(pushToast);
 
   return (
     <ArenaChamferFrame
@@ -86,16 +181,12 @@ export function QuickGraphicsPopover({
       accentColor={SM_THEME.blue}
       showBrackets
       style={maxHeightPx ? { maxHeight: `${maxHeightPx}px` } : undefined}
-      className={`w-[468px] max-w-[94vw] ${
-        maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'
-      } flex flex-col p-3 ${className}`}
+      className={`w-[468px] max-w-[94vw] ${maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'} flex flex-col p-3 ${className}`}
       data-quick-graphics-popover
     >
       {/* Header Row + Live Telemetry Pill */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
-        <span className="text-[13px] font-bold text-[#F1F6FC]">
-          {hasHardwareRt ? '画质与光追' : '画质设置'}
-        </span>
+        <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-[3px] border border-[#344C68] bg-[#101C2B]/85 px-2 py-0.5 font-mono text-[10.5px]">
             <span className="font-bold text-[#F4C461]">{fpsRounded} FPS</span>
@@ -121,67 +212,62 @@ export function QuickGraphicsPopover({
         <section className="space-y-1.5">
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">体育馆</div>
-            <NativeSegmentedSelector<VenueId>
-              height={25}
-              value={venueId}
-              options={VENUE_OPTIONS}
-              onChange={setVenueId}
-            />
+            <NativeSegmentedSelector<VenueId> height={25} value={venueId} options={VENUE_OPTIONS} onChange={setVenueId} />
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[#B4C6DA]">渲染后端</span>
-              <CapabilityGateBadge
-                requiredCapability="canUseNativeSimRender"
-                labelReady="SimRender 可用"
-                labelLocked="SimRender 需本地引擎"
-                compact
-                showActions={false}
-              />
-            </div>
-            <NativeSegmentedSelector<RenderBackendId>
+            <div className="text-[11px] text-[#B4C6DA]">渲染后端</div>
+            <CapabilitySegmentedBar<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
               options={getRenderBackendOptions(capabilities)}
               onChange={setActiveRenderBackendId}
+              tipPlacement="bottom"
+              onWakeup={handleWakeup}
+              onDownload={handleDownload}
             />
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#B4C6DA]">{hasNativeGpuPicker ? '渲染显卡' : '当前显卡'}</span>
-              {!hasNativeGpuPicker && (
-                <span className="font-mono text-[10.5px] text-[#7CE6FC] truncate max-w-[300px]">
-                  {renderStats.gpuName || '自动检测'}
-                </span>
-              )}
-            </div>
-            {hasNativeGpuPicker && (
+            <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
+            {hasNativeGpuPicker ? (
               <select
+                aria-label="当前显卡"
                 value={renderQuality.selectedAdapterId ?? ''}
                 onChange={(e) => patchRenderQuality({ selectedAdapterId: e.target.value || null })}
-                className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
               >
-                <option value="">自动选择 GPU</option>
+                <option value="">自动选择显卡</option>
                 {availableGpus.map((gpu) => (
                   <option key={gpu.id} value={gpu.id}>
-                    {gpu.name} (
-                    {gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor}
-                    )
+                    {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
                   </option>
                 ))}
               </select>
+            ) : (
+              <DesktopClientHoverTip
+                disabled
+                placement="bottom"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className="w-full cursor-not-allowed"
+              >
+                <select
+                  aria-label="当前显卡"
+                  disabled
+                  value={detectedGpuLabel}
+                  onChange={() => {}}
+                  className="pointer-events-none w-full h-[26px] px-2 rounded-[3px] bg-[#0B121F]/75 border border-[#253852] text-[11px] text-[#7E96B2] opacity-75"
+                >
+                  <option value={detectedGpuLabel}>{detectedGpuLabel}</option>
+                </select>
+              </DesktopClientHoverTip>
             )}
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#B4C6DA]">帧率上限</span>
-              <span className="font-mono text-[10.5px] text-[#95ABC6]">
-                {renderQuality.maxFps > 0 ? `上限 ${renderQuality.maxFps} FPS` : '跟随屏幕刷新率'}
-              </span>
-            </div>
+            <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
             <NativeSegmentedSelector<number>
               height={24}
               value={renderQuality.maxFps}
@@ -193,7 +279,7 @@ export function QuickGraphicsPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* GROUP 2: Quality Preset + Reflections / Hardware RT */}
+        {/* GROUP 2: Quality Preset + Ray Tracing */}
         <section className="space-y-1.5">
           <div className="space-y-1">
             <div className="flex items-center justify-between">
@@ -215,55 +301,24 @@ export function QuickGraphicsPopover({
             />
             {qualityDetailsOpen && (
               <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-[11px] text-[#B4C6DA]">
-                    <span>渲染分辨率倍率</span>
-                    <span className="font-mono text-[#7CE6FC]">
-                      {Math.round(renderQuality.renderScale * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={1.5}
-                    step={0.05}
-                    value={renderQuality.renderScale}
-                    onChange={(e) => patchRenderQuality({ renderScale: Number(e.target.value) })}
-                    className="w-full accent-[#00B4D8] cursor-pointer"
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
+                  <NativeSegmentedSelector<number>
+                    height={24}
+                    value={snapRenderScale(renderQuality.renderScale)}
+                    options={RENDER_SCALE_OPTIONS}
+                    onChange={(renderScale) => patchRenderQuality({ renderScale })}
                   />
-                </label>
+                </div>
                 <div className="grid grid-cols-2 gap-x-3">
-                  <TacticalToggleSwitch
-                    title="实时阴影"
-                    compact
-                    checked={renderQuality.shadows}
-                    onChange={(shadows) => patchRenderQuality({ shadows })}
-                  />
-                  <TacticalToggleSwitch
-                    title="泛光 Bloom"
-                    compact
-                    checked={renderQuality.bloom}
-                    onChange={(bloom) => patchRenderQuality({ bloom })}
-                  />
-                  <TacticalToggleSwitch
-                    title="多重采样 MSAA"
-                    compact
-                    checked={renderQuality.msaa}
-                    onChange={(msaa) => patchRenderQuality({ msaa })}
-                  />
-                  <TacticalToggleSwitch
-                    title="平面反射"
-                    compact
-                    checked={renderQuality.planarReflections}
-                    onChange={(planarReflections) => patchRenderQuality({ planarReflections })}
-                  />
+                  <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
+                  <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
+                  <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
+                  <TacticalToggleSwitch title="平面反射" compact checked={renderQuality.planarReflections} onChange={(planarReflections) => patchRenderQuality({ planarReflections })} />
                 </div>
                 {!hasNativeGpuPicker && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
-                    <div className="flex items-center justify-between text-[10.5px] text-[#95ABC6]">
-                      <span>显卡电源偏好</span>
-                      <span className="text-[#6F88A6]">切换后端或刷新后生效</span>
-                    </div>
+                    <div className="text-[10.5px] text-[#95ABC6]">显卡电源偏好</div>
                     <NativeSegmentedSelector<GpuPreference>
                       height={23}
                       value={renderQuality.gpuPreference}
@@ -278,53 +333,35 @@ export function QuickGraphicsPopover({
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#EEF4FC]">
-                {hasHardwareRt ? '光线追踪与反射' : '画面反射'}
-              </span>
+              <span className="text-[11px] font-semibold text-[#EEF4FC]">光线追踪</span>
               <button
                 type="button"
                 onClick={() => setRtDetailsOpen((v) => !v)}
                 className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
               >
-                {rtDetailsOpen
-                  ? hasHardwareRt
-                    ? '▾ 光追细节'
-                    : '▾ 显示细节'
-                  : hasHardwareRt
-                    ? '▸ 光追细节'
-                    : '▸ 显示细节'}
+                {rtDetailsOpen ? '▾ 光追细节' : '▸ 光追细节'}
               </button>
             </div>
-            <NativeSegmentedSelector<RayTracingMode>
+            <CapabilitySegmentedBar<RayTracingMode>
               height={25}
               accentColor={SM_THEME.amber}
               value={rtMode}
-              options={
-                hasHardwareRt
-                  ? [
-                      { value: 'off', label: '关闭' },
-                      { value: 'sim', label: '平面反射' },
-                      { value: 'hw', label: '硬件光追' },
-                    ]
-                  : [
-                      { value: 'off', label: '关闭' },
-                      { value: 'sim', label: '平面反射' },
-                    ]
-              }
+              options={getRayTracingOptions(hasHardwareRt)}
               onChange={(mode) => applyRayTracingMode(mode, patchRenderQuality)}
+              tipPlacement="top"
+              onWakeup={handleWakeup}
+              onDownload={handleDownload}
             />
             {rtDetailsOpen && (
-              <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1">
-                <TacticalToggleSwitch
-                  title="场地头顶血条"
-                  compact
-                  checked={renderQuality.showOverheadHealthBars}
-                  onChange={(showOverheadHealthBars) =>
-                    patchRenderQuality({ showOverheadHealthBars })
-                  }
-                />
-                <div className="text-[10.5px] text-[#7E97B3]">
-                  当前显卡：{renderStats.gpuName || '自动'} · Draw Calls {renderStats.drawCalls}
+              <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] text-[10.5px] text-[#8DA5BF] space-y-1">
+                <div>
+                  当前管线：
+                  <span className="text-[#DCE8F5]">
+                    {renderQuality.rayTracing ? '硬件光追（本地渲染器）' : renderQuality.planarReflections ? '平面反射 + PBR' : '标准光栅化'}
+                  </span>
+                </div>
+                <div>
+                  当前显卡：{detectedGpuLabel} · Draw Calls {renderStats.drawCalls}
                 </div>
               </div>
             )}
@@ -333,10 +370,10 @@ export function QuickGraphicsPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* GROUP 3: Imaging Presets & Independent Exposure + Aimbot Camera Preview */}
+        {/* GROUP 3: Imaging Preset & Independent Exposure */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#EEF4FC]">成像预设与独立曝光</span>
+            <span className="text-[11px] font-semibold text-[#EEF4FC]">成像预设</span>
             <button
               type="button"
               onClick={() => setImagingDetailsOpen((v) => !v)}
@@ -345,110 +382,44 @@ export function QuickGraphicsPopover({
               {imagingDetailsOpen ? '▾ 成像细节' : '▸ 成像细节'}
             </button>
           </div>
-
           <NativeSegmentedSelector<IspProfile>
             height={25}
-            accentColor="#38C8E8"
+            accentColor="#00D4FF"
             value={renderQuality.mainImaging.ispProfile}
             options={ISP_PROFILE_OPTIONS_COMPACT}
-            onChange={(isp) => applyMainIsp(isp, patchMainImaging)}
+            onChange={(isp) => applyImagingPreset(isp, renderQuality, patchRenderQuality)}
           />
-
           <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-[#B4C6DA]">主视角曝光 EV</span>
-                <span className="font-mono font-semibold text-[#7CE6FC]">
-                  {renderQuality.mainImaging.exposureEv >= 0 ? '+' : ''}
-                  {renderQuality.mainImaging.exposureEv.toFixed(1)} EV
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-6}
-                max={3}
-                step={0.1}
-                value={renderQuality.mainImaging.exposureEv}
-                onChange={(e) => patchMainImaging({ exposureEv: Number(e.target.value) })}
-                className="w-full accent-[#00B4D8] cursor-pointer"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-[#F4C461]">自瞄低曝光 EV（海康工业相机）</span>
-                <span className="font-mono font-semibold text-[#F4C461]">
-                  {renderQuality.aimbotImaging.exposureEv >= 0 ? '+' : ''}
-                  {renderQuality.aimbotImaging.exposureEv.toFixed(1)} EV
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-6}
-                max={3}
-                step={0.1}
-                value={renderQuality.aimbotImaging.exposureEv}
-                onChange={(e) => patchAimbotImaging({ exposureEv: Number(e.target.value) })}
-                className="w-full accent-[#F4A261] cursor-pointer"
-              />
-            </label>
-
+            <TacticalNumberSlider
+              label="主视角曝光"
+              labelClassName="w-[82px]"
+              min={-4.0}
+              max={2.0}
+              step={0.1}
+              precision={1}
+              unit="EV"
+              value={renderQuality.mainImaging.exposureEv}
+              onChange={(exposureEv) => patchMainImaging({ exposureEv })}
+            />
+            <TacticalNumberSlider
+              label="自瞄曝光"
+              labelClassName="w-[82px]"
+              min={0.5}
+              max={20.0}
+              step={0.1}
+              precision={1}
+              unit="ms"
+              value={aimbotMs}
+              onChange={(ms) => applyAimbotExposureMs(ms, renderQuality, patchRenderQuality)}
+            />
             {imagingDetailsOpen && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-[#1D3048]">
-                <label className="space-y-0.5">
-                  <div className="flex justify-between text-[10.5px] text-[#95ABC6]">
-                    <span>主画面对比度</span>
-                    <span className="font-mono text-[#DCE8F5]">
-                      {renderQuality.mainImaging.contrast.toFixed(2)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2}
-                    step={0.02}
-                    value={renderQuality.mainImaging.contrast}
-                    onChange={(e) => patchMainImaging({ contrast: Number(e.target.value) })}
-                    className="w-full accent-[#00B4D8]"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <div className="flex justify-between text-[10.5px] text-[#95ABC6]">
-                    <span>自瞄对比度</span>
-                    <span className="font-mono text-[#F4C461]">
-                      {renderQuality.aimbotImaging.contrast.toFixed(2)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2}
-                    step={0.02}
-                    value={renderQuality.aimbotImaging.contrast}
-                    onChange={(e) => patchAimbotImaging({ contrast: Number(e.target.value) })}
-                    className="w-full accent-[#F4A261]"
-                  />
-                </label>
+              <div className="pt-1.5 border-t border-[#1D3048] space-y-1.5">
+                <TacticalNumberSlider label="主画面对比度" labelClassName="w-[82px]" min={0.5} max={2.0} step={0.02} precision={2} value={renderQuality.mainImaging.contrast} onChange={(contrast) => patchMainImaging({ contrast })} />
+                <TacticalNumberSlider label="自瞄对比度" labelClassName="w-[82px]" min={0.5} max={2.0} step={0.02} precision={2} value={renderQuality.aimbotImaging.contrast} onChange={(contrast) => patchAimbotImaging({ contrast })} />
+                <TacticalNumberSlider label="画面饱和度" labelClassName="w-[82px]" min={0.0} max={2.0} step={0.05} precision={2} value={renderQuality.mainImaging.saturation} onChange={(saturation) => patchMainImaging({ saturation })} />
               </div>
             )}
           </div>
-
-          <TacticalActionBtn
-            variant={renderQuality.previewAimbotCamera ? 'amber' : 'primary'}
-            className="w-full py-2 text-[12px]"
-            onClick={handleToggleAimbot}
-          >
-            {renderQuality.previewAimbotCamera ? (
-              <Eye className="w-3.5 h-3.5" />
-            ) : (
-              <Camera className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {renderQuality.previewAimbotCamera
-                ? '退出自瞄预览（当前：海康视角）'
-                : '预览自瞄画面（海康视角）'}
-            </span>
-          </TacticalActionBtn>
         </section>
       </div>
     </ArenaChamferFrame>

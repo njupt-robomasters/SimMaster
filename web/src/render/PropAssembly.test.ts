@@ -18,10 +18,19 @@ import {
   PROP_TRANSFORM_COUNT,
   PropAssembly,
   configurePropRoleMaterial,
+  createCrystalSleevePhysicalMaterial,
   updatePropEmissiveMaterials,
   type PropLightTarget,
 } from './PropAssembly';
-import { normalizeRenderPropState } from './ThreeJsRenderBackend';
+import {
+  DEFAULT_BLOOM_RADIUS,
+  DEFAULT_BLOOM_STRENGTH,
+  DEFAULT_BLOOM_THRESHOLD,
+  WEBGL_EMITTER_OUTPUT_FRAG,
+  WEBGL_PEAK_BLOOM_HIGHPASS_FRAG,
+  computePeakBloomExcess,
+  normalizeRenderPropState,
+} from './ThreeJsRenderBackend';
 
 const REST_PROPS: RenderPropState = {
   redBaseOpening: 0,
@@ -162,7 +171,20 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const outpostGreenDart = mkTarget(6, 0, 0);
     const outpostArmorRed = mkTarget(4, 0, 0);
     const baseHpCore = mkTarget(3, 0, 0);
-    const baseCrystalSleeve = mkTarget(10, 0, 0);
+    const baseCrystalSleeveMat = createCrystalSleevePhysicalMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Crystal sleeve' }),
+      0,
+    );
+    const baseCrystalSleeve: PropLightTarget = {
+      material: baseCrystalSleeveMat,
+      lightRole: 10,
+      team: 0,
+      slot: 0,
+      joint: 0,
+      baseColor: baseCrystalSleeveMat.color.clone(),
+      baseEmissive: baseCrystalSleeveMat.emissive.clone(),
+      baseEmissiveIntensity: baseCrystalSleeveMat.emissiveIntensity,
+    };
     const coreLed = mkTarget(8, 1, 0);
 
     updatePropEmissiveMaterials(
@@ -186,34 +208,35 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       0.25,
     );
 
-    // Energy rune blade & bullseye for red slot 2 are crisply lit & restrained (no white-clip blowout); blue bullseye is off
-    expect(runeBladeLit.material.emissiveIntensity).toBeGreaterThan(5);
-    expect(runeBladeLit.material.emissiveIntensity).toBeLessThan(10);
-    expect(runeBullseyeLit.material.emissiveIntensity).toBeGreaterThan(7);
-    expect(runeBullseyeLit.material.emissiveIntensity).toBeLessThan(11);
+    // Energy rune blade & bullseye for red slot 2 clear the peak-channel bloom threshold (1.85); blue bullseye is off
+    expect(runeBladeLit.material.emissiveIntensity).toBeCloseTo(10.5, 2);
+    expect(runeBullseyeLit.material.emissiveIntensity).toBeCloseTo(13.0, 2);
     expect(runeBullseyeOff.material.emissiveIntensity).toBe(0);
 
-    // Outpost green dart indicator (lightRole === 6) MUST stay crisp emerald green, NOT red & NOT blown out!
+    // Outpost green dart indicator (lightRole === 6) MUST stay crisp emerald green, NOT red!
     expect(outpostGreenDart.material.emissive.g).toBeGreaterThan(0.9);
     expect(outpostGreenDart.material.emissive.r).toBeLessThan(0.1);
-    expect(outpostGreenDart.material.emissiveIntensity).toBeGreaterThan(5);
-    expect(outpostGreenDart.material.emissiveIntensity).toBeLessThan(10);
+    expect(outpostGreenDart.material.emissiveIntensity).toBeCloseTo(11.0, 2);
 
-    // Outpost armor LEDs (role 4) are saturated calibrated team red
+    // Outpost armor LEDs (role 4) are saturated calibrated team red driving studio bloom
     expect(outpostArmorRed.material.emissive.r).toBeGreaterThan(0.9);
-    expect(outpostArmorRed.material.emissiveIntensity).toBeGreaterThanOrEqual(8);
-    expect(outpostArmorRed.material.emissiveIntensity).toBeLessThan(12);
+    expect(outpostArmorRed.material.emissiveIntensity).toBeCloseTo(13.0, 2);
 
-    // Base HP core (role 3) scales smoothly and crystal sleeve (role 10) stays translucent
-    expect(baseHpCore.material.emissiveIntensity).toBeGreaterThan(3);
-    expect(baseCrystalSleeve.material.transparent).toBe(true);
-    expect(baseCrystalSleeve.material.opacity).toBeGreaterThan(0.2);
-    expect(baseCrystalSleeve.material.opacity).toBeLessThan(0.6);
+    // Base HP core (role 3) scales smoothly and crystal sleeve (role 10) is MeshPhysicalMaterial below bloom threshold (1.85)
+    expect(baseHpCore.material.emissiveIntensity).toBeGreaterThan(6);
+    expect(baseCrystalSleeve.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    const physSleeve = baseCrystalSleeve.material as THREE.MeshPhysicalMaterial;
+    expect(physSleeve.clearcoat).toBe(1.0);
+    expect(physSleeve.ior).toBeCloseTo(1.49, 2);
+    expect(physSleeve.roughness).toBeCloseTo(0.12, 2);
+    expect(physSleeve.transparent).toBe(true);
+    expect(physSleeve.opacity).toBeGreaterThan(0.24);
+    expect(physSleeve.opacity).toBeLessThan(0.42);
+    expect(physSleeve.emissiveIntensity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
 
     // Core inner pedestal accent LEDs (role 8) stay steady calibrated team blue
     expect(coreLed.material.emissive.b).toBeGreaterThan(0.9);
-    expect(coreLed.material.emissiveIntensity).toBeGreaterThan(3.5);
-    expect(coreLed.material.emissiveIntensity).toBeLessThan(8);
+    expect(coreLed.material.emissiveIntensity).toBeCloseTo(7.5, 2);
   });
 
   it('keeps energy mechanism and tech core outer ring completely dark and non-flashing when idle or on Main Menu OrbitMenu', () => {
@@ -258,8 +281,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       // Tech core 36-slot outer ring stays 100% unlit on idle (matching native props.hlsli:162)
       expect(coreRing0.material.emissiveIntensity).toBe(0);
       expect(coreRing12.material.emissiveIntensity).toBe(0);
-      // Inner pedestal bar stays steady & restrained
-      expect(coreBar8.material.emissiveIntensity).toBeCloseTo(4.6, 2);
+      // Inner pedestal bar stays steady & calibrated
+      expect(coreBar8.material.emissiveIntensity).toBeCloseTo(7.5, 2);
     }
 
     // 2. Active energy blade MUST stay steady (zero distracting strobe oscillation over time)
@@ -271,9 +294,9 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const bladeAtT1 = redBlade0.material.emissiveIntensity;
     const bullseyeAtT1 = redBullseye0.material.emissiveIntensity;
     const hubAtT1 = redHub.material.emissiveIntensity;
-    expect(bladeAtT1).toBeGreaterThan(5);
-    expect(hubAtT1).toBeGreaterThan(2);
-    expect(hubAtT1).toBeLessThan(6);
+    expect(bladeAtT1).toBeCloseTo(10.5, 2);
+    expect(bullseyeAtT1).toBeCloseTo(13.0, 2);
+    expect(hubAtT1).toBeCloseTo(6.5, 2);
 
     updatePropEmissiveMaterials(
       targets,
@@ -431,5 +454,32 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(g11.node.position.z).toBeCloseTo(-0.6, 5);
     // Accumulated world scale of joint_11: 0.5 * 0.5 = 0.25
     expect(g11.node.scale.x).toBeCloseTo(0.25, 5);
+  });
+
+  it('extracts symmetric peak-channel soft-knee studio bloom for Red/Blue/Green LEDs with zero floor/concrete bleed', () => {
+    expect(DEFAULT_BLOOM_THRESHOLD).toBeCloseTo(1.85, 3);
+    expect(DEFAULT_BLOOM_STRENGTH).toBeCloseTo(0.17, 3);
+    expect(DEFAULT_BLOOM_RADIUS).toBeCloseTo(0.36, 3);
+    expect(WEBGL_PEAK_BLOOM_HIGHPASS_FRAG).toContain('max(c.r, max(c.g, c.b))');
+    expect(WEBGL_PEAK_BLOOM_HIGHPASS_FRAG).toContain('min(energy, 16.0)');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('smoothstep(1.1, 4.2, peak)');
+
+    // Pure Red Base LED (peak=12.5) and pure Blue Base LED (peak=12.5) extract identical 10.65 excess!
+    const redOut = computePeakBloomExcess(12.5, 0.005 * 12.5, 0.002 * 12.5);
+    const blueOut = computePeakBloomExcess(0.006 * 12.5, 0.055 * 12.5, 12.5);
+    expect(redOut[0]).toBeCloseTo(10.65, 2);
+    expect(blueOut[2]).toBeCloseTo(10.65, 2);
+
+    // Extreme HDR spikes clamp cleanly at 16.0 excess
+    const clampedOut = computePeakBloomExcess(0, 0, 50.0);
+    expect(clampedOut[2]).toBeCloseTo(16.0, 3);
+
+    // Non-emissive white floor paint (~1.02), concrete deck (~0.55), and dark armor (~0.32) produce strictly 0.000 bloom
+    expect(computePeakBloomExcess(1.02, 1.02, 1.02)).toEqual([0, 0, 0]);
+    expect(computePeakBloomExcess(0.55, 0.55, 0.55)).toEqual([0, 0, 0]);
+    expect(computePeakBloomExcess(0.32, 0.32, 0.32)).toEqual([0, 0, 0]);
+    // Base crystal sleeve at max HP (1.60) sits softly inside knee (>0, << active LED) without blowout
+    const sleeveOut = computePeakBloomExcess(1.6, 0.01, 0.01);
+    expect(sleeveOut[0]).toBeLessThan(0.1);
   });
 });

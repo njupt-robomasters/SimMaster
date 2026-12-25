@@ -1,5 +1,4 @@
 import React from 'react';
-import { X } from 'lucide-react';
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
 import type { ArenaHudMemberInfo } from '../hudTypes';
 import { formatRttMs, type RosterSlotMeta } from '../hudUtils';
@@ -10,6 +9,7 @@ import {
   type RoundEditorState,
   type ValueEditorState,
 } from './ScoreboardInlineEditors';
+import { RobotPrecisionRefereeMenu } from './RobotPrecisionRefereeMenu';
 
 export type { RoundEditorState, ValueEditorState } from './ScoreboardInlineEditors';
 
@@ -26,6 +26,8 @@ export interface RobotContextMenuState {
 export interface ScoreboardPopoversProps {
   snapshot: MatchSnapshot;
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
+  canManageRoom?: boolean;
+  localRobotId?: number | null;
   hoverInfo: HoverPopoverState | null;
   ctxMenu: RobotContextMenuState | null;
   valEditor: ValueEditorState | null;
@@ -41,12 +43,12 @@ export interface ScoreboardPopoversProps {
   onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
 }
 
-const LEVEL_BUTTONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
-
-/** Renders the active scoreboard popover (hover detail, robot context menu, value editor, or round editor). */
+/** Renders the active scoreboard popover (hover detail, Host/Admin precision referee menu, value editor, or round editor). */
 export function ScoreboardPopovers({
   snapshot,
   membersByRobotId,
+  canManageRoom = true,
+  localRobotId = null,
   hoverInfo,
   ctxMenu,
   valEditor,
@@ -77,18 +79,19 @@ export function ScoreboardPopovers({
         <RobotHoverPopup hoverInfo={hoverInfo} unit={hoveredUnit} member={hoveredMember} />
       )}
 
-      {ctxMenu && (
-        <RobotContextMenuPopup
+      {ctxMenu && canManageRoom && (
+        <RobotPrecisionRefereeMenu
           ctxMenu={ctxMenu}
           unit={ctxUnit}
           member={ctxMember}
+          localRobotId={localRobotId}
           onClose={onCloseCtxMenu}
           onRefereeAction={onRefereeAction}
           onMemberAction={onMemberAction}
         />
       )}
 
-      {valEditor && (
+      {valEditor && canManageRoom && (
         <ValueEditorPopup
           snapshot={snapshot}
           valEditor={valEditor}
@@ -98,7 +101,7 @@ export function ScoreboardPopovers({
         />
       )}
 
-      {roundEditor && (
+      {roundEditor && canManageRoom && (
         <RoundEditorPopup
           roundEditor={roundEditor}
           onClose={onCloseRoundEditor}
@@ -177,171 +180,6 @@ function RobotHoverPopup({
             热量 {Math.round(unit.currentHeat)}/{unit.heatLimit}
           </span>
           <span>增益 {unit.buffs.length}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RobotContextMenuPopup({
-  ctxMenu,
-  unit,
-  member,
-  onClose,
-  onRefereeAction,
-  onMemberAction,
-}: {
-  ctxMenu: RobotContextMenuState;
-  unit?: MatchRobotSnapshot;
-  member?: ArenaHudMemberInfo;
-  onClose: () => void;
-  onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
-  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
-}) {
-  const { robotId } = ctxMenu.meta;
-
-  return (
-    <div
-      className="pointer-events-auto fixed z-50 w-[244px] rounded-[4px] border p-2.5 shadow-2xl"
-      style={{
-        left: ctxMenu.pos.left,
-        top: ctxMenu.pos.top,
-        background: 'rgba(11, 17, 28, 0.97)',
-        borderColor: 'rgba(0, 180, 216, 0.58)',
-      }}
-      data-robot-context-menu
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="text-[12px] font-bold text-[#F4F8FC]">{ctxMenu.meta.fullLabel}</div>
-          <div className="text-[10.5px] text-[#8FA8C6]">
-            {member
-              ? `玩家：${member.displayName}${member.isHost ? ' ★房主' : member.isAdmin ? ' ◆管理' : ''}`
-              : unit
-                ? unit.isOnline
-                  ? '状态：在线'
-                  : '离线（保留场上车体）'
-                : '玩家：未上场'}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded p-0.5 text-[#95ABC6] hover:bg-slate-800 hover:text-white"
-          aria-label="关闭菜单"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Penalty and revive controls */}
-      <div className="mt-2 grid grid-cols-3 gap-1.5">
-        <button
-          type="button"
-          disabled={unit?.isRedCardEjected}
-          onClick={() => onRefereeAction?.('yellow-card', robotId)}
-          className="rounded-[3px] border border-[#8F6A2E] bg-[#5C431C] py-1 text-[10.8px] font-bold text-[#E8C37D] hover:brightness-110 disabled:opacity-40"
-        >
-          {unit && unit.yellowCards > 0 ? `黄牌 (${unit.yellowCards}/3)` : '黄牌 5s'}
-        </button>
-        <button
-          type="button"
-          disabled={unit?.isRedCardEjected}
-          onClick={() => onRefereeAction?.('red-card', robotId)}
-          className="rounded-[3px] bg-[#E03B34] py-1 text-[10.8px] font-bold text-white hover:brightness-110 disabled:opacity-40"
-        >
-          红牌罚下
-        </button>
-        <button
-          type="button"
-          onClick={() => onRefereeAction?.('revive', robotId)}
-          className="rounded-[3px] bg-[#F2F5F8] py-1 text-[10.8px] font-bold text-[#151922] hover:brightness-95"
-        >
-          复活
-        </button>
-      </div>
-
-      {/* Quick HP actions */}
-      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          onClick={() => onRefereeAction?.('damage', robotId, 50)}
-          className="rounded-[3px] border border-rose-500/45 bg-rose-950/60 py-1 text-[10.5px] font-semibold text-rose-200 hover:bg-rose-900/60"
-        >
-          扣血 -50
-        </button>
-        <button
-          type="button"
-          onClick={() => onRefereeAction?.('full-hp', robotId, unit?.maxHp ?? 200)}
-          className="rounded-[3px] border border-emerald-500/45 bg-emerald-950/60 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
-        >
-          满血
-        </button>
-      </div>
-
-      {/* Level 1-10 quick controls */}
-      {ctxMenu.meta.supportsLevel && (
-        <div className="mt-2 space-y-1.5 border-t border-[#253852] pt-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] text-[#9FB6CF]">修改等级 (1–10)</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, Math.max(1, (unit?.level ?? 1) - 1))}
-                className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
-              >
-                −
-              </button>
-              <span className="font-mono text-[11px] font-bold text-[#F4C461]">
-                Lv.{unit?.level ?? 1}
-              </span>
-              <button
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, Math.min(10, (unit?.level ?? 1) + 1))}
-                className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
-              >
-                +
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            {LEVEL_BUTTONS.map((lv) => (
-              <button
-                key={lv}
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, lv)}
-                className="rounded-[2px] border border-[#364D6B] bg-[#1D2A3C] py-0.5 font-mono text-[10px] font-bold text-[#DCE8F5] hover:border-amber-300/70 hover:text-amber-200"
-              >
-                {lv}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Room member management */}
-      {(member || onMemberAction) && (
-        <div className="mt-2 space-y-1.5 border-t border-[#253852] pt-2">
-          <button
-            type="button"
-            onClick={() => {
-              onMemberAction?.('toggle-admin', robotId);
-              onClose();
-            }}
-            className="w-full rounded-[3px] border border-[#8F6A2E] bg-[#3B2E1A] py-1 text-[10.8px] font-semibold text-[#E8C37D] hover:brightness-110"
-          >
-            {member?.isAdmin ? '撤销管理员' : '设为管理员'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onMemberAction?.('kick', robotId);
-              onClose();
-            }}
-            className="w-full rounded-[3px] border border-[#D9424A] border-l-[3px] bg-[#2B313B] py-1 text-[10.8px] font-semibold text-[#F2F5F8] hover:brightness-110"
-          >
-            踢出战车
-          </button>
         </div>
       )}
     </div>

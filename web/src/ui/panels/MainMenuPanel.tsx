@@ -7,9 +7,16 @@ import {
   ChamferPanel,
   ControlHintStrip,
   SegmentedControl,
-  triggerLocalEngineWakeup,
 } from '@/ui/common';
-import { APP_BUILD_VERSION } from '@/version';
+import {
+  invokeLocalClientWakeup,
+  notifyDesktopClientDownload,
+} from '@/ui/settings/graphicsPresetUtils';
+import {
+  APP_BUILD_DATE,
+  APP_BUILD_VERSION,
+  formatCompactBrowserVersion,
+} from '@/version';
 
 export interface MainMenuPanelProps {
   /** Direct callback that opens SettingsOverlay with Stage 2 already expanded */
@@ -202,8 +209,8 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
           {/* Center Stacked Borderless Navigation */}
           <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2">
             <MainMenuNavItem
-              title={isEn ? 'Create Room' : '创建房间'}
-              subtitle={isEn ? 'Select arena · Solo or multiplayer' : '选择赛场 · 单机或联机'}
+              title={isEn ? 'Start Match' : '开始比赛'}
+              subtitle={isEn ? 'Pick arena · Solo or host room' : '选择赛场 · 单机或开房'}
               onClick={() => setScreen('solo-setup')}
             />
 
@@ -231,12 +238,12 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
             <MainMenuNavItem
               title={t('mainMenu.Settings')}
-              subtitle={isEn ? 'Graphics · Controls · Audio' : '画质 · 操控 · 音频'}
+              subtitle={isEn ? 'Language · Identity · Assets · Logs' : '语言 · 身份 · 资产 · 日志'}
               onClick={() => {
                 if (onOpenSettings) {
                   onOpenSettings();
                 } else {
-                  setSettingsTab('graphics');
+                  setSettingsTab('system');
                   openOverlay('settings');
                 }
               }}
@@ -305,20 +312,15 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                   </span>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerLocalEngineWakeup(commands.wakeupLocalEngine);
-                    pushToast('info', isEn ? 'Launching local engine…' : '正在唤醒本地引擎…');
-                  }}
-                  className="group inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[3px] bg-[#0A111D]/62 hover:bg-[#111E31]/82 border border-[#23364D]/80 hover:border-[#3A6084] text-[11.5px] text-[#8DA6C2] hover:text-[#E2EFFA] transition-all cursor-pointer"
+                <div
+                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[4px] bg-[#0A111D]/72 border border-[#23364D]/85 text-[11.5px] text-[#8DA6C2]"
                   style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }}
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       isEngineConnecting
                         ? 'bg-[#00D4FF] animate-pulse shadow-[0_0_6px_rgba(0,212,255,0.8)]'
-                        : 'bg-[#59728E] group-hover:bg-[#00D4FF] transition-colors'
+                        : 'bg-[#59728E]'
                     }`}
                   />
                   <span>
@@ -331,19 +333,44 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                         : '本地引擎未连接'}
                   </span>
                   {!isEngineConnecting && (
-                    <span className="text-[11px] text-[#6ECAE4]/80 group-hover:text-[#7CE6FC] transition-colors">
-                      {isEn ? 'Launch ↗' : '唤醒 ↗'}
-                    </span>
+                    <>
+                      <span aria-hidden="true" className="h-3 w-px bg-[#28405B]" />
+                      <button
+                        type="button"
+                        onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
+                        className="text-[11px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
+                      >
+                        {isEn ? 'Launch' : '唤起'}
+                      </button>
+                      <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                      <button
+                        type="button"
+                        onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
+                        className="text-[11px] font-semibold text-[#9EB8D4] hover:text-white transition-colors cursor-pointer"
+                      >
+                        {isEn ? 'Download' : '下载'}
+                      </button>
+                    </>
                   )}
-                </button>
+                </div>
               )}
             </div>
           </nav>
 
-          {/* Bottom-Left Software Version Stamp (Single canonical instance) */}
-          <div className="flex items-center gap-2.5 text-[12px] pl-0.5" data-app-version>
-            <span className="text-[#8098B4]">{isEn ? 'Version' : '软件版本'}</span>
-            <span className="sm-mono font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
+          {/* Bottom-Left Diagnostics Stamp (Version · Build Date · Compact Browser) */}
+          <div
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 sm-mono text-[11px] leading-tight text-[#7D95B2]"
+            data-app-version
+          >
+            <span className="font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
+            {APP_BUILD_DATE && (
+              <>
+                <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                <span className="text-[#95ABC6]" data-app-build-date>{APP_BUILD_DATE}</span>
+              </>
+            )}
+            <span aria-hidden="true" className="text-[#3C5675]">·</span>
+            <span className="text-[#8DA6C2]" data-app-browser>{formatCompactBrowserVersion()}</span>
           </div>
         </aside>
 

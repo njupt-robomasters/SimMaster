@@ -31,13 +31,27 @@ export interface GpuAdapterInfo {
 }
 
 export interface CameraImagingPreset {
-  /** Exposure compensation in EV (-6.0 .. +3.0). Low exposure for aimbot e.g. -3.5 EV */
+  /** Exposure compensation in EV (-6.0 .. +3.0). Low exposure for aimbot e.g. -3.0 EV */
   exposureEv: number;
+  /** Optional real industrial camera exposure time in milliseconds (0.5 .. 20.0 ms). */
+  exposureMs?: number;
   contrast: number;
   saturation: number;
   gamma: number;
   bloomStrength: number;
   ispProfile: IspProfile;
+}
+
+/** Standard Hikvision industrial camera exposure conversion (16.0 ms ≈ 0 EV). */
+export function exposureMsToEv(exposureMs: number): number {
+  const safeMs = Number.isFinite(exposureMs) ? Math.max(0.1, exposureMs) : 2.0;
+  return Number(Math.log2(safeMs / 16.0).toFixed(3));
+}
+
+/** Inverse conversion from exposure EV to Hikvision industrial camera milliseconds. */
+export function exposureEvToMs(exposureEv: number): number {
+  const safeEv = Number.isFinite(exposureEv) ? exposureEv : -3.0;
+  return Number((16.0 * Math.pow(2, safeEv)).toFixed(2));
 }
 
 export interface RenderQualityConfig {
@@ -55,7 +69,9 @@ export interface RenderQualityConfig {
   mainImaging: CameraImagingPreset;
   /** Aimbot industrial camera imaging preset (shares base quality, independent exposure/ISP) */
   aimbotImaging: CameraImagingPreset;
-  /** 1-click toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
+  /** Industrial aimbot camera exposure time in milliseconds (0.5 .. 20.0 ms, synced with aimbotImaging.exposureEv) */
+  aimbotExposureMs?: number;
+  /** Toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
   previewAimbotCamera: boolean;
   showOverheadHealthBars: boolean;
   /** Optional procedural robot plate surface finish (defaults to carbon weave) */
@@ -72,7 +88,7 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   planarReflections: true,
   bloom: true,
   rayTracing: false,
-  maxFps: 120,
+  maxFps: 60,
   gpuPreference: 'high-performance',
   selectedAdapterId: null,
   mainImaging: {
@@ -84,13 +100,15 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
     ispProfile: 'clean',
   },
   aimbotImaging: {
-    exposureEv: -4.0,
+    exposureEv: -3.0,
+    exposureMs: 2.0,
     contrast: 1.18,
     saturation: 1.12,
     gamma: 1.0,
     bloomStrength: 0.06,
     ispProfile: 'hikvision-low-exp',
   },
+  aimbotExposureMs: 2.0,
   previewAimbotCamera: false,
   showOverheadHealthBars: true,
 };

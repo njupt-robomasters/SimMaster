@@ -108,6 +108,7 @@ export class LocalEngineBridge {
           engineVersion: snap.engineVersion ?? '0.13.0',
           enginePid: snap.enginePid ?? 0,
           osPlatform: snap.osPlatform ?? 'windows',
+          ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
           capabilities: mergedCaps,
           lease: snap.lease,
           gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
@@ -140,6 +141,7 @@ export class LocalEngineBridge {
     // 3. Engine state pushes (MCU telemetry, sensors, LAN server, Electron SHM surface)
     const unsubPush = this.localEngine.onStatePush((push) => {
       const s = useAppStore.getState();
+      if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
       if (push.mcuBoards) s.setMcuBoards(push.mcuBoards);
       if (push.sensors) s.setSensorsStatus(push.sensors);
       if (push.lanWebServer) s.setLanWebServerStatus(push.lanWebServer);
@@ -206,6 +208,16 @@ export class LocalEngineBridge {
 
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
     const store = useAppStore.getState();
+    const prevBackendId = store.activeRenderBackendId;
+    const resolved = defaultRenderBackendRegistry.selectBestBackend(backendId, store.capabilities);
+
+    if (
+      resolved === prevBackendId &&
+      (resolved !== 'simrender-shm' || store.simRenderStatus.running)
+    ) {
+      return;
+    }
+
     if (backendId === 'simrender-shm') {
       if (!store.capabilities.canUseNativeSimRender) {
         store.pushToast('warning', 'SimRender 本地热切需要本地桌面客户端并连接本地引擎');
@@ -230,7 +242,7 @@ export class LocalEngineBridge {
         );
         return;
       }
-    } else if (store.activeRenderBackendId === 'simrender-shm') {
+    } else if (prevBackendId === 'simrender-shm') {
       if (this.shell.isElectron()) {
         await this.shell.closeSimRenderShm();
       }
@@ -241,8 +253,10 @@ export class LocalEngineBridge {
       }
     }
 
-    const resolved = defaultRenderBackendRegistry.selectBestBackend(backendId, store.capabilities);
-    store.setActiveRenderBackendId(resolved);
+    const latestStore = useAppStore.getState();
+    if (latestStore.activeRenderBackendId !== resolved) {
+      latestStore.setActiveRenderBackendId(resolved);
+    }
     offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
   }
 

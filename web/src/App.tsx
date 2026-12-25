@@ -20,19 +20,25 @@ import { ArenaViewport } from '@/ui/ArenaViewport';
 
 export const OPEN_SETTINGS_EXPANDED_EVENT = 'simmaster:open-settings-expanded';
 
+const TOP_POPOVER_SELECTOR =
+  '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
   const openOverlays = useAppStore((s) => s.openOverlays);
   const bootDecision = useAppStore((s) => s.bootDecision);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
-  const openOverlay = useAppStore((s) => s.openOverlay);
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(null);
-  const [settingsExpandedOnOpen, setSettingsExpandedOnOpen] = useState(false);
 
-  const handleOpenSettingsExpanded = useCallback(() => {
-    setSettingsExpandedOnOpen(true);
+  const handleOpenSystemPreferences = useCallback(() => {
     const st = useAppStore.getState();
-    st.setSettingsTab('graphics');
+    st.setSettingsTab('system');
     st.openOverlay('settings');
   }, []);
 
@@ -43,16 +49,151 @@ function SimMasterShell() {
   }, []);
 
   useEffect(() => {
-    if (!openOverlays.settings) {
-      setSettingsExpandedOnOpen(false);
-    }
-  }, [openOverlays.settings]);
-
-  useEffect(() => {
-    const onDirectOpen = () => handleOpenSettingsExpanded();
+    const onDirectOpen = () => handleOpenSystemPreferences();
     window.addEventListener(OPEN_SETTINGS_EXPANDED_EVENT, onDirectOpen);
     return () => window.removeEventListener(OPEN_SETTINGS_EXPANDED_EVENT, onDirectOpen);
-  }, [handleOpenSettingsExpanded]);
+  }, [handleOpenSystemPreferences]);
+
+  // Unified screen-aware ESC router:
+  // - Main Menu: ESC does NOTHING (blocks ArenaViewport's InputAdapter from opening settings)
+  // - Create Room / Join Match / Standalone System Page: ESC cleanly returns to Main Menu
+  // - Inside Arena: 1st ESC (when no other modal is open) opens ArenaEscConfirmModal; 2nd ESC dismisses it
+  useEffect(() => {
+    const onEscapeCapture = (e: KeyboardEvent) => {
+      if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || isEditableEventTarget(e.target)) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.querySelector(TOP_POPOVER_SELECTOR)) {
+        return;
+      }
+
+      const st = useAppStore.getState();
+
+      if (st.openOverlays.identityModal) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('identityModal');
+        return;
+      }
+      if (st.openOverlays.settings) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('settings');
+        return;
+      }
+      if (st.openOverlays.playerSettings) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('playerSettings');
+        return;
+      }
+      if (st.openOverlays.oscilloscope) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('oscilloscope');
+        return;
+      }
+      if (st.openOverlays.vt13) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('vt13');
+        return;
+      }
+      if (st.openOverlays.touchEditor) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('touchEditor');
+        return;
+      }
+
+      if (st.screen === 'menu') {
+        e.stopImmediatePropagation();
+        return;
+      }
+
+      if (st.screen === 'solo-setup') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.setScreen('menu');
+        return;
+      }
+
+      if (st.screen === 'lobby') {
+        const subModal =
+          typeof document !== 'undefined'
+            ? document.querySelector<HTMLElement>('.fixed.inset-0.z-50')
+            : null;
+        if (subModal) {
+          const closeBtn = subModal.querySelector<HTMLButtonElement>('button[aria-label]');
+          if (closeBtn) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeBtn.click();
+          }
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.setScreen('menu');
+        return;
+      }
+
+      if (st.screen === 'room') {
+        const subModal =
+          typeof document !== 'undefined'
+            ? document.querySelector<HTMLElement>('.fixed.inset-0.z-50')
+            : null;
+        if (subModal) {
+          const closeBtn = subModal.querySelector<HTMLButtonElement>('button[aria-label]');
+          if (closeBtn) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeBtn.click();
+          }
+          return;
+        }
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const onEscapeBubble = (e: KeyboardEvent) => {
+      if (
+        (e.key !== 'Escape' && e.code !== 'Escape') ||
+        e.repeat ||
+        e.defaultPrevented ||
+        isEditableEventTarget(e.target)
+      ) {
+        return;
+      }
+      const st = useAppStore.getState();
+      if (st.screen !== 'arena') return;
+      if (
+        st.openOverlays.settings ||
+        st.openOverlays.playerSettings ||
+        st.openOverlays.oscilloscope ||
+        st.openOverlays.vt13 ||
+        st.openOverlays.identityModal ||
+        st.openOverlays.touchEditor
+      ) {
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(`${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window]`)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      st.openOverlay('settings');
+    };
+
+    window.addEventListener('keydown', onEscapeCapture, true);
+    window.addEventListener('keydown', onEscapeBubble);
+    return () => {
+      window.removeEventListener('keydown', onEscapeCapture, true);
+      window.removeEventListener('keydown', onEscapeBubble);
+    };
+  }, []);
 
   const showNonBlockingSwitchBar = Boolean(loadProgress && !loadProgress.isBlocking);
 
@@ -64,7 +205,7 @@ function SimMasterShell() {
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
       {screen !== 'arena' && (
         <div className="relative z-10 w-full h-full pointer-events-auto">
-          {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSettingsExpanded} />}
+          {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} />}
           {screen === 'solo-setup' && <SoloSetupPanel />}
           {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
         </div>
@@ -76,18 +217,8 @@ function SimMasterShell() {
       {/* Global Overlays & Diagnostics */}
       {openOverlays.settings && (
         <SettingsOverlay
-          key={settingsExpandedOnOpen ? 'settings-expanded' : 'settings-rail'}
           isOpen={openOverlays.settings}
-          defaultExpanded={settingsExpandedOnOpen}
-          onClose={() => {
-            setSettingsExpandedOnOpen(false);
-            closeOverlay('settings');
-          }}
-          onOpenPlayerSettings={() => {
-            setSettingsExpandedOnOpen(false);
-            closeOverlay('settings');
-            openOverlay('playerSettings');
-          }}
+          onClose={() => closeOverlay('settings')}
         />
       )}
       {openOverlays.identityModal && <IdentityModal />}

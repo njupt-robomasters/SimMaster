@@ -333,7 +333,8 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       expect(session.getLatestMatchSnapshot().autoAimTelemetry?.active).toBe(false);
     }
 
-    // Place Blue 103 straight in front of Red 3 (facing -X -> Red at (+2,0), Blue at (-2,0))
+    // Force Blue 103 online (unpiloted robots default offline) and place straight in front of Red 3
+    session.applyRefereeCommand('force_login_robot', 103);
     fb.setRobotPoseDirect(3, vec3(2, 0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
     fb.setGimbalAngles(3, Math.PI, 0);
     fb.setRobotPoseDirect(103, vec3(-2, 0.15, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));

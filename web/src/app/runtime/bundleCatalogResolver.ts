@@ -165,11 +165,37 @@ export function parseVisualKey(
     : null;
 }
 
+const manifestBlobUrlCache = new WeakMap<AssetManifest, string>();
+
+export function waitMs(durationMs: number): Promise<void> {
+  if (durationMs <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, durationMs);
+  });
+}
+
 export function waitOneAnimationFrame(): Promise<void> {
   if (typeof requestAnimationFrame !== 'function') return Promise.resolve();
   return new Promise((resolve) => {
     requestAnimationFrame(() => resolve());
   });
+}
+
+function getCachedManifestBlobUrl(manifest: AssetManifest): string | null {
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return null;
+  }
+  const existing = manifestBlobUrlCache.get(manifest);
+  if (existing) return existing;
+  try {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(manifest)], { type: 'application/json' }),
+    );
+    manifestBlobUrlCache.set(manifest, url);
+    return url;
+  } catch {
+    return null;
+  }
 }
 
 export async function resolveAssetObjectUrl(
@@ -178,6 +204,13 @@ export async function resolveAssetObjectUrl(
   assets: AssetManager,
 ): Promise<string> {
   const clean = relPath.replace(/^\.?\/*assets\//i, '').replace(/^\/+/, '');
+  if (clean === 'manifest.json') {
+    const loadedManifest = assets.getManifest();
+    if (loadedManifest) {
+      const cachedUrl = getCachedManifestBlobUrl(loadedManifest);
+      if (cachedUrl) return cachedUrl;
+    }
+  }
   for (const [profileId, pkg] of customPackages.entries()) {
     const prefix = `robots/${profileId}/`;
     if (clean.startsWith(prefix)) {
@@ -255,18 +288,28 @@ export function createRestoreProgressTracker(params: {
   venueId: VenueId;
   visualReadyTimeoutMs: number;
   initialCounts?: { cachedFileCount?: number; totalFileCount?: number };
+  /**
+   * When `true`, real GPU backend / asset decode / yielded shader prewarm milestones drive
+   * monotonic progress (10% -> 15% -> 30% -> 45%..70% -> 75%..95% -> 100%) with zero synthetic
+   * timers or premature jumps to 85%.
+   */
+  realPipelineDriven?: boolean;
+  /** Duration in ms to hold at 100% so CSS progress fill finishes cleanly before fade-out. */
+  completeHoldMs?: number;
   waitForVisualReady: (arenaId: ArenaId, venueId: VenueId, timeoutMs: number) => Promise<boolean>;
   emitProgress: (progress: AssetLoadProgress | null) => void;
   onFinished: (tracker: RestoreProgressTracker) => void;
   onTimeoutWarn: (message: string) => void;
 }): RestoreProgressTracker {
   const { arenaId, venueId, visualReadyTimeoutMs, initialCounts } = params;
+  const realPipelineDriven = Boolean(params.realPipelineDriven);
+  const completeHoldMs = Math.max(0, params.completeHoldMs ?? (realPipelineDriven ? 180 : 0));
   const arenaBundle = arenaIdToBundle(arenaId);
   const arenaLabel = getArenaDisplayLabel(arenaId);
   let disposed = false;
   let currentPercent = 0;
-  let currentLabel = '初始化 3D 渲染引擎...';
-  let currentFile = 'WebGPU / WebGL2 渲染管线';
+  let currentLabel = realPipelineDriven ? '校验本地缓存与清单...' : '初始化 3D 渲染引擎...';
+  let currentFile = realPipelineDriven ? 'manifest.json' : 'WebGPU / WebGL2 渲染管线';
   let cachedFiles = Math.max(1, initialCounts?.cachedFileCount ?? 1);
   let totalFiles = Math.max(cachedFiles, initialCounts?.totalFileCount ?? cachedFiles);
 
@@ -276,7 +319,10 @@ export function createRestoreProgressTracker(params: {
     if (typeof patch.totalFileCount === 'number' && patch.totalFileCount > 0) {
       totalFiles = Math.max(cachedFiles, patch.totalFileCount);
     }
-    if (typeof patch.percent === 'number' && patch.percent > currentPercent) currentPercent = patch.percent;
+    if (typeof patch.percent === 'number') {
+      const clamped = Math.max(0, Math.min(100, patch.percent));
+      if (clamped > currentPercent) currentPercent = clamped;
+    }
     if (patch.phaseLabel) currentLabel = patch.phaseLabel;
     if (patch.currentFile !== undefined) currentFile = patch.currentFile;
     params.emitProgress(
@@ -292,41 +338,58 @@ export function createRestoreProgressTracker(params: {
     );
   };
 
-  advance({ percent: 20, phaseLabel: '初始化 3D 渲染引擎...', currentFile: 'WebGPU / WebGL2 渲染管线' });
-  const stage2Timer = setTimeout(() => {
-    if (!disposed && currentPercent < 55) {
-      advance({
-        percent: 55,
-        phaseLabel: `读取本地缓存赛场 · ${arenaLabel}`,
-        currentFile: `arenas/${arenaId}/field.glb`,
-      });
-    }
-  }, 220);
-
+  let stage2Timer: ReturnType<typeof setTimeout> | null = null;
+  let stage3Timer: ReturnType<typeof setTimeout> | null = null;
   let creepInterval: ReturnType<typeof setInterval> | null = null;
-  const stage3Timer = setTimeout(() => {
-    if (disposed) return;
-    if (currentPercent < 85) {
-      advance({
-        percent: 85,
-        phaseLabel: `装配道具与 3D 场馆 · ${arenaLabel}`,
-        currentFile: `arenas/${arenaId}/field.glb`,
-      });
-    }
-    creepInterval = setInterval(() => {
-      if (!disposed && currentPercent < 98) {
+
+  if (realPipelineDriven) {
+    advance({
+      percent: 10,
+      phaseLabel: `校验本地缓存 · ${arenaLabel}`,
+      currentFile: 'manifest.json',
+    });
+  } else {
+    advance({ percent: 20, phaseLabel: '初始化 3D 渲染引擎...', currentFile: 'WebGPU / WebGL2 渲染管线' });
+    stage2Timer = setTimeout(() => {
+      if (!disposed && currentPercent < 55) {
         advance({
-          percent: Math.min(98, currentPercent + 3),
-          phaseLabel: `正在装配 3D 赛场 · ${arenaLabel}`,
+          percent: 55,
+          phaseLabel: `读取本地缓存赛场 · ${arenaLabel}`,
           currentFile: `arenas/${arenaId}/field.glb`,
         });
       }
-    }, 280);
-  }, 550);
+    }, 220);
+
+    stage3Timer = setTimeout(() => {
+      if (disposed) return;
+      if (currentPercent < 85) {
+        advance({
+          percent: 85,
+          phaseLabel: `装配道具与 3D 场馆 · ${arenaLabel}`,
+          currentFile: `arenas/${arenaId}/field.glb`,
+        });
+      }
+      creepInterval = setInterval(() => {
+        if (!disposed && currentPercent < 98) {
+          advance({
+            percent: Math.min(98, currentPercent + 3),
+            phaseLabel: `正在装配 3D 赛场 · ${arenaLabel}`,
+            currentFile: `arenas/${arenaId}/field.glb`,
+          });
+        }
+      }, 280);
+    }, 550);
+  }
 
   const stopTimers = () => {
-    clearTimeout(stage2Timer);
-    clearTimeout(stage3Timer);
+    if (stage2Timer) {
+      clearTimeout(stage2Timer);
+      stage2Timer = null;
+    }
+    if (stage3Timer) {
+      clearTimeout(stage3Timer);
+      stage3Timer = null;
+    }
     if (creepInterval) {
       clearInterval(creepInterval);
       creepInterval = null;
@@ -351,6 +414,9 @@ export function createRestoreProgressTracker(params: {
         phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
         currentFile: `arenas/${arenaId}/field.glb`,
       });
+      if (completeHoldMs > 0) {
+        await waitMs(completeHoldMs);
+      }
       await waitOneAnimationFrame();
     } else {
       params.onTimeoutWarn(`Instant-restore visual-ready wait timed out (${visualReadyTimeoutMs}ms) for ${arenaId}`);
@@ -392,7 +458,14 @@ export async function runBlockingColdBootPreload(params: {
           maxPercent: 95,
           clearOnComplete: false,
         })
-      : await assets.loadStage0Core({ blocking: true, maxPercent: 95, clearOnComplete: false }).catch(() => null);
+      : await assets
+          .loadStage0Core({
+            blocking: true,
+            forceManifestRefresh: false,
+            maxPercent: 95,
+            clearOnComplete: false,
+          })
+          .catch(() => null);
 
   const displayBytes =
     loadResult && loadResult.downloadedBytes > 0 ? loadResult.downloadedBytes : loadResult?.cachedBytes ?? 0;

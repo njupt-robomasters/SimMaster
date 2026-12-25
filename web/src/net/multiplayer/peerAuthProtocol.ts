@@ -1,0 +1,439 @@
+import type {
+  DataChannelIndex,
+  IdentityChallenge,
+  LobbyRules,
+  PeerConnectionPath,
+  RoomMemberView,
+  SignedIdentityResponse,
+} from '@/contracts';
+import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentityService';
+import {
+  APP_VERSION,
+  HelloRejectCode,
+  decodeEnvelope,
+  encodeEnvelope,
+  getEnvelopePayloadKind,
+  validateHelloReq,
+  validateHelloResp,
+  type DecodedNetEnvelope,
+  type MatchTickMsg,
+  type NetEnvelopePayload,
+  type PropPoseStateMsg,
+  type RobotParametersStateMsg,
+  type RoomMetaMsg,
+  type WorldFrameMsg,
+} from '../ProtoCodec';
+import type {
+  NormalizedRemoteRobotPose,
+  RemoteRobotSyncAdapter,
+  RemoteSyncSource,
+} from '../RemoteRobotSyncAdapter';
+import { tryDecodeMigrationFrame, type MigrationControlMessage } from '../migration/migrationFrames';
+import {
+  WebRtcRoomTransport,
+  type PeerPathDiagnosis,
+  type WebRtcRoomTransportOptions,
+} from '../WebRtcRoomTransport';
+import { LanWsClient } from '../LanWsClient';
+
+const AUTH_CHALLENGE_TTL_MS = 30_000;
+const MAX_PENDING_AUTH_CHALLENGES = 64;
+
+/** 4-byte ASCII prefix (`SMA1`) for Ch3 cryptographic identity handshake packets. */
+const AUTH_FRAME_MAGIC = new Uint8Array([0x53, 0x4d, 0x41, 0x31]);
+
+export type AuthFrameMessage =
+  | { type: 'auth.challenge'; challenge: IdentityChallenge }
+  | { type: 'auth.response'; response: SignedIdentityResponse };
+
+export interface PeerAuthContext {
+  isHost: boolean;
+  transportKind: 'none' | 'webrtc' | 'lan-ws';
+  roomId: string | null;
+  roomCode: string | null;
+  allowDirectControl: boolean;
+  members: readonly RoomMemberView[];
+  actingHostPeerId: string | null;
+  originalHostPublicId: string | null;
+  sendCh3Bytes: (bytes: Uint8Array, peerId?: string) => void;
+  updateMembersAndError: (patch: { members?: RoomMemberView[]; lastError?: string | null }) => void;
+  onHostPeerAccepted: (peerId: string) => void;
+  onHostPeerVerified: (peerId: string) => void;
+}
+
+export interface InboundTransportDispatchContext {
+  isHost: boolean;
+  transportKind: 'none' | 'webrtc' | 'lan-ws';
+  engineConnected: boolean;
+  relayToEngine: (peerId: string, channel: DataChannelIndex, bytes: Uint8Array) => void;
+  handleMigrationControl: (peerId: string, msg: MigrationControlMessage) => Promise<void>;
+  getPeerAuthContext: () => PeerAuthContext;
+  remoteSync: RemoteRobotSyncAdapter;
+  acceptMatchTick: (tick: MatchTickMsg) => boolean;
+  mergePropState: (prop: PropPoseStateMsg) => void;
+  acceptRoomMeta: (meta: RoomMetaMsg) => {
+    accepted: boolean;
+    robotParameters?: RobotParametersStateMsg;
+    rules?: LobbyRules;
+  };
+  applyRobotParameters: (params: RobotParametersStateMsg) => void;
+  applyLobbyRules: (rules: LobbyRules) => void;
+  setHandshakeError: (reason: string) => void;
+  onWorldFrame: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void;
+  onMatchTick: (tick: MatchTickMsg, peerId: string) => void;
+  onEnvelope: (peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void;
+}
+
+export function encodeAuthFrame(msg: AuthFrameMessage): Uint8Array {
+  const body = utf8ToBytes(JSON.stringify(msg));
+  const out = new Uint8Array(AUTH_FRAME_MAGIC.length + body.length);
+  out.set(AUTH_FRAME_MAGIC, 0);
+  out.set(body, AUTH_FRAME_MAGIC.length);
+  return out;
+}
+
+export function tryDecodeAuthFrame(bytes: Uint8Array): AuthFrameMessage | null {
+  if (bytes.byteLength <= AUTH_FRAME_MAGIC.length) return null;
+  for (let i = 0; i < AUTH_FRAME_MAGIC.length; i++) {
+    if (bytes[i] !== AUTH_FRAME_MAGIC[i]) return null;
+  }
+  try {
+    const parsed = JSON.parse(bytesToUtf8(bytes.slice(AUTH_FRAME_MAGIC.length))) as AuthFrameMessage;
+    return parsed && (parsed.type === 'auth.challenge' || parsed.type === 'auth.response') ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildHelloReqPayload(
+  identity: LocalIdentityRecord,
+  roomCode: string,
+  localEngineConnected: boolean,
+  platformId: string,
+): NetEnvelopePayload {
+  return {
+    helloReq: {
+      appVersion: APP_VERSION,
+      accountId: identity.publicPlayerId,
+      displayName: identity.displayName,
+      platformKind: localEngineConnected ? 'desktop' : 'web',
+      platformId,
+      roomCode,
+    },
+  };
+}
+
+export function createPendingPeerMember(peerId: string, allowDirectControl: boolean): RoomMemberView {
+  return {
+    peerId,
+    publicPlayerId: '',
+    displayName: `Peer ${peerId.slice(0, 6)}`,
+    role: allowDirectControl ? 0 : 1,
+    robotId: 0,
+    profileId: 'wheel_leg',
+    isReady: false,
+    isOwner: false,
+    isOriginalOwner: false,
+    isActingHost: false,
+    isAdmin: false,
+    isOnline: true,
+    isVerifiedIdentity: false,
+    connectionPath: 'connecting',
+    rttMs: -1,
+    hasLocalEngine: false,
+  };
+}
+
+export async function openWebRtcRoomTransport(params: {
+  roomCode: string;
+  password?: string;
+  iceServers: RTCIceServer[];
+  mqttRelayUrls: string[];
+  nostrRelayUrls: string[];
+  strategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
+  onAssign: (transport: WebRtcRoomTransport | null) => void;
+  onPeerJoin: (peerId: string) => void;
+  onPeerLeave: (peerId: string) => void;
+  onMessage: (peerId: string, ch: DataChannelIndex, bytes: Uint8Array) => void;
+  onPeerPathUpdated: (peerId: string, diagnosis: PeerPathDiagnosis) => void;
+}): Promise<WebRtcRoomTransport> {
+  const transport = new WebRtcRoomTransport(
+    {
+      roomCode: params.roomCode,
+      password: params.password,
+      iceServers: params.iceServers,
+      mqttRelayUrls: params.mqttRelayUrls,
+      nostrRelayUrls: params.nostrRelayUrls,
+      strategyLoader: params.strategyLoader,
+    },
+    {
+      onPeerJoin: params.onPeerJoin,
+      onPeerLeave: params.onPeerLeave,
+      onMessage: params.onMessage,
+      onPeerPathUpdated: params.onPeerPathUpdated,
+    },
+  );
+  params.onAssign(transport);
+  try {
+    await transport.connect();
+  } catch (err) {
+    params.onAssign(null);
+    throw err;
+  }
+  return transport;
+}
+
+export async function openLanWsClient(params: {
+  lanAddress: string;
+  lanPort: number;
+  identity: LocalIdentityRecord;
+  roomCode: string;
+  localEngineConnected: boolean;
+  clientId: string;
+  onChannelFrame: (channel: DataChannelIndex, payload: Uint8Array) => void;
+  onRttUpdate: (rttMs: number) => void;
+  onDisconnected: (client: LanWsClient, err?: string) => void;
+}): Promise<LanWsClient> {
+  const lanClient = new LanWsClient(
+    {},
+    {
+      onChannelFrame: params.onChannelFrame,
+      onRttUpdate: params.onRttUpdate,
+      onStateChange: (state, err) => {
+        if (state === 'disconnected') params.onDisconnected(lanClient, err);
+      },
+    },
+  );
+  await lanClient.connect(params.lanAddress, params.lanPort);
+  lanClient.sendEnvelope(
+    buildHelloReqPayload(params.identity, params.roomCode, params.localEngineConnected, params.clientId),
+    3,
+  );
+  return lanClient;
+}
+
+/**
+ * Manages Ch3 `HelloReq/HelloResp` handshake validation, `SMA1` anti-impersonation auth,
+ * and inbound transport frame routing across Ch0..Ch3.
+ */
+export class PeerAuthProtocol {
+  private readonly pendingChallenges = new Map<string, IdentityChallenge>();
+  private readonly rejectedPeers = new Set<string>();
+
+  constructor(private readonly identity: IdentityService) {}
+
+  clear(): void {
+    this.pendingChallenges.clear();
+    this.rejectedPeers.clear();
+  }
+
+  handlePeerLeave(peerId: string): void {
+    this.pendingChallenges.delete(peerId);
+    this.rejectedPeers.delete(peerId);
+  }
+
+  async dispatchInboundBytes(
+    ctx: InboundTransportDispatchContext,
+    peerId: string,
+    channel: DataChannelIndex,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    if (ctx.isHost && ctx.engineConnected) ctx.relayToEngine(peerId, channel, bytes);
+
+    if (channel === 1 || channel === 3) {
+      const migrationMsg = tryDecodeMigrationFrame(bytes);
+      if (migrationMsg) {
+        await ctx.handleMigrationControl(peerId, migrationMsg);
+        return;
+      }
+    }
+
+    if (channel === 3) {
+      const authMsg = tryDecodeAuthFrame(bytes);
+      if (authMsg) {
+        await this.handleAuthFrame(ctx.getPeerAuthContext(), peerId, authMsg);
+        return;
+      }
+    }
+
+    let envelope: DecodedNetEnvelope;
+    try {
+      envelope = decodeEnvelope(bytes);
+    } catch {
+      return;
+    }
+
+    const payloadKind = getEnvelopePayloadKind(envelope);
+    if (!payloadKind) return;
+    if (this.rejectedPeers.has(peerId) && payloadKind !== 'helloReq') return;
+
+    const syncSource: RemoteSyncSource = ctx.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
+
+    if (envelope.worldFrame) {
+      const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, Date.now(), syncSource, peerId);
+      if (!res.accepted) return;
+      ctx.onWorldFrame(envelope.worldFrame, res.robots, syncSource, peerId);
+    } else if (envelope.clientFrame) {
+      if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, Date.now(), syncSource, peerId)) return;
+    } else if (envelope.matchTick) {
+      if (!ctx.acceptMatchTick(envelope.matchTick)) return;
+      ctx.onMatchTick(envelope.matchTick, peerId);
+    } else if (envelope.propOverride?.state) {
+      ctx.mergePropState(envelope.propOverride.state);
+    } else if (envelope.helloReq && ctx.isHost) {
+      this.handleInboundHelloReq(ctx.getPeerAuthContext(), peerId, envelope);
+    } else if (envelope.helloResp && !ctx.isHost) {
+      const check = validateHelloResp(envelope.helloResp);
+      if (!check.ok) ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
+    } else if (envelope.roomMeta) {
+      const metaRes = ctx.acceptRoomMeta(envelope.roomMeta);
+      if (!metaRes.accepted) return;
+      if (metaRes.robotParameters) ctx.applyRobotParameters(metaRes.robotParameters);
+      if (metaRes.rules) ctx.applyLobbyRules(metaRes.rules);
+    }
+
+    ctx.onEnvelope(peerId, channel, envelope);
+  }
+
+  handleInboundHelloReq(ctx: PeerAuthContext, peerId: string, envelope: DecodedNetEnvelope): void {
+    const req = envelope.helloReq;
+    const versionCheck = validateHelloReq(req);
+    if (!versionCheck.ok) {
+      this.rejectHello(ctx, peerId, versionCheck.rejectCode, `Rejected peer ${peerId}: ${versionCheck.reason ?? 'APP_VERSION_MISMATCH'}`);
+      return;
+    }
+    if (ctx.roomCode && req?.roomCode && req.roomCode !== ctx.roomCode) {
+      this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
+      return;
+    }
+
+    this.rejectedPeers.delete(peerId);
+    const hasLocalEngine = req?.platformKind === 'desktop';
+    const allowCombat = ctx.allowDirectControl || hasLocalEngine;
+    const existingMember = ctx.members.find((m) => m.peerId === peerId);
+
+    const updatedMembers: RoomMemberView[] = existingMember
+      ? ctx.members.map((m) =>
+          m.peerId === peerId
+            ? {
+                ...m,
+                publicPlayerId: req?.accountId ?? m.publicPlayerId,
+                displayName: req?.displayName || m.displayName,
+                hasLocalEngine,
+                role: allowCombat ? m.role : 1,
+                robotId: allowCombat ? m.robotId : 0,
+              }
+            : m,
+        )
+      : [
+          ...ctx.members,
+          {
+            peerId,
+            publicPlayerId: req?.accountId ?? '',
+            displayName: req?.displayName || `Peer ${peerId.slice(0, 6)}`,
+            role: allowCombat ? 0 : 1,
+            robotId: 0,
+            profileId: 'wheel_leg',
+            isReady: false,
+            isOwner: false,
+            isAdmin: false,
+            isOnline: true,
+            isVerifiedIdentity: false,
+            connectionPath: 'connecting' as PeerConnectionPath,
+            rttMs: -1,
+            hasLocalEngine,
+          },
+        ];
+    ctx.updateMembersAndError({ members: updatedMembers });
+
+    ctx.sendCh3Bytes(
+      encodeEnvelope({
+        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
+      }),
+      peerId,
+    );
+
+    const now = Date.now();
+    for (const [k, existingChallenge] of this.pendingChallenges.entries()) {
+      if (now - existingChallenge.issuedAtMs > AUTH_CHALLENGE_TTL_MS) this.pendingChallenges.delete(k);
+    }
+    if (!this.pendingChallenges.has(peerId) && this.pendingChallenges.size >= MAX_PENDING_AUTH_CHALLENGES) {
+      const oldestKey = this.pendingChallenges.keys().next().value;
+      if (oldestKey) this.pendingChallenges.delete(oldestKey);
+    }
+
+    const challenge = this.identity.createChallenge(ctx.roomId ?? 'room');
+    this.pendingChallenges.set(peerId, challenge);
+    ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
+    ctx.onHostPeerAccepted(peerId);
+  }
+
+  async handleAuthFrame(ctx: PeerAuthContext, peerId: string, msg: AuthFrameMessage): Promise<void> {
+    if (msg.type === 'auth.challenge' && !ctx.isHost) {
+      if (
+        !msg.challenge ||
+        typeof msg.challenge.nonce !== 'string' ||
+        msg.challenge.nonce.length === 0 ||
+        msg.challenge.nonce.includes(':owner-return:')
+      ) {
+        return;
+      }
+      if (ctx.transportKind === 'webrtc' && ctx.actingHostPeerId && peerId !== ctx.actingHostPeerId) return;
+      const id = this.identity.getIdentity();
+      if (!id) return;
+      const response = await this.identity.signChallenge(id, msg.challenge);
+      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response }), peerId);
+      return;
+    }
+
+    if (msg.type === 'auth.response' && ctx.isHost) {
+      const expected = this.pendingChallenges.get(peerId);
+      if (!expected) return;
+      this.pendingChallenges.delete(peerId);
+
+      if (Date.now() - expected.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
+        this.rejectedPeers.add(peerId);
+        ctx.updateMembersAndError({
+          members: ctx.members.filter((m) => m.peerId !== peerId),
+          lastError: `Rejected peer ${peerId}: identity challenge expired`,
+        });
+        return;
+      }
+
+      const verification = await this.identity.verifyChallengeSignatureDetailed(msg.response, expected.nonce);
+      if (!verification.valid) {
+        this.rejectedPeers.add(peerId);
+        ctx.updateMembersAndError({
+          members: ctx.members.filter((m) => m.peerId !== peerId),
+          lastError: `Rejected peer ${peerId}: identity signature verification failed (${verification.reason ?? 'UNKNOWN'})`,
+        });
+        return;
+      }
+
+      ctx.updateMembersAndError({
+        members: ctx.members.map((m) =>
+          m.peerId === peerId
+            ? {
+                ...m,
+                publicPlayerId: msg.response.proof.publicPlayerId,
+                displayName: msg.response.proof.displayName || m.displayName,
+                isVerifiedIdentity: true,
+                isOriginalOwner: msg.response.proof.publicPlayerId === ctx.originalHostPublicId,
+              }
+            : m,
+        ),
+      });
+      ctx.onHostPeerVerified(peerId);
+    }
+  }
+
+  private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, lastError: string): void {
+    this.rejectedPeers.add(peerId);
+    ctx.sendCh3Bytes(
+      encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, assignedPeerId: '' } }),
+      peerId,
+    );
+    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
+  }
+}

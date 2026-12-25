@@ -492,7 +492,7 @@ function tuneRobotMaterial(
       mat.metalness = 0.0;
       mat.roughness = 0.22;
       mat.emissive.copy(COL_TEAM_RED);
-      mat.emissiveIntensity = 11.0;
+      mat.emissiveIntensity = 12.0;
       mat.toneMapped = true;
       break;
     }
@@ -502,7 +502,7 @@ function tuneRobotMaterial(
       mat.metalness = 0.0;
       mat.roughness = 0.28;
       mat.emissive.copy(COL_TEAM_RED);
-      mat.emissiveIntensity = 7.2;
+      mat.emissiveIntensity = 9.0;
       mat.toneMapped = true;
       break;
     }
@@ -737,7 +737,6 @@ function disposeObjectTree(root: THREE.Object3D): void {
 export class RobotVisualRigManager {
   private readonly loader: AssetModelLoader;
   private readonly container: THREE.Group;
-  private readonly isWebGpu: boolean;
   private readonly maxAnisotropy: number;
   private readonly finishTextures: ProceduralFinishTextures;
 
@@ -754,11 +753,10 @@ export class RobotVisualRigManager {
   constructor(
     loader: AssetModelLoader,
     parentScene: THREE.Scene,
-    isWebGpu = false,
+    _isWebGpu = false,
     maxAnisotropy = 16,
   ) {
     this.loader = loader;
-    this.isWebGpu = isWebGpu;
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.finishTextures = createProceduralFinishTextures(this.maxAnisotropy);
 
@@ -773,7 +771,7 @@ export class RobotVisualRigManager {
    */
   setEnvironment(envMap: THREE.Texture | null): void {
     this.envMap = envMap;
-    if (!this.isWebGpu || !envMap) return;
+    if (!envMap) return;
     for (const inst of this.instances.values()) {
       for (const m of inst.metallicMats) {
         m.envMap = envMap;
@@ -1133,7 +1131,7 @@ export class RobotVisualRigManager {
           if (copy.map) {
             copy.map.anisotropy = this.maxAnisotropy;
           }
-          if (this.isWebGpu && this.envMap && (group === 'cnc' || group === 'motor' || group === 'plate')) {
+          if (this.envMap && (group === 'cnc' || group === 'motor' || group === 'plate')) {
             copy.envMap = this.envMap;
           }
           if (group === 'plate') {
@@ -1278,9 +1276,9 @@ export class RobotVisualRigManager {
   ): void {
     const teamCol = robot.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
     const state = robot.ledState;
-    const baseArmor = previewAimbotCamera ? 26.0 : 11.0;
-    const baseBar = previewAimbotCamera ? 18.0 : 7.2;
-    const baseAux = previewAimbotCamera ? 18.0 : 7.2;
+    const baseArmor = previewAimbotCamera ? 26.0 : 12.0;
+    const baseBar = previewAimbotCamera ? 18.0 : 9.0;
+    const baseAux = previewAimbotCamera ? 18.0 : 9.0;
 
     // 1. Armor plate LEDs (deep crisp crimson/blue in gameplay, boosted in Hikvision -4 EV preview)
     let armorOn = robot.isAlive && state !== RobotLedState.Off;

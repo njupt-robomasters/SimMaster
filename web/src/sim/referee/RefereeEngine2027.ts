@@ -11,15 +11,12 @@ import {
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
-  createRefereeRuntimeState,
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isInfantryId,
   isOutpostRotationStoppedState,
   isPracticeStage,
   MATCH_STAGE,
-  resetRoundRuntimeState,
-  stopOutpostRotationState,
   teamIndex,
   type ControlZoneInternal,
   type RefereeActionResult,
@@ -30,6 +27,7 @@ import {
   type RuneSideState,
   type ShotPermission,
 } from './refereeInternalTypes';
+import { createRefereeRuntimeState, resetRoundRuntimeState } from './refereeStateFactory';
 import {
   addBuffState,
   applyBaseDamageState,
@@ -47,13 +45,6 @@ import {
   tryFireState,
 } from './refereeCombatAndEconomy';
 import {
-  advanceHeatState,
-  advancePeriodicGoldState,
-  advanceRobotTimersState,
-  awardDisadvantageCompensationState,
-} from './refereeTimersAndHeat';
-import {
-  advanceRuneState,
   computeRuneRing,
   hitPowerRuneState,
   resetPracticeRuneState,
@@ -62,71 +53,64 @@ import {
   updatePowerRuneHoldState,
   updateRuneOpportunitiesState,
 } from './refereePowerRune';
+import { buildMatchSnapshot } from './refereeSnapshots';
 import {
-  buildMatchSnapshot,
-  checkImmediateWinnerState,
-  determineTimedWinnerState,
-} from './refereeSnapshots';
-import {
-  advanceTerritoriesState,
   recordOutpostDestroyedState,
-  splitAtFieldBoundary,
   updateFortressesState,
   updateHighGroundState,
 } from './refereeTerritoriesAndFortress';
+import { updateFieldState } from './refereeZonesAndRfid';
+import { advanceRefereeState, clearWarmupFieldState } from './refereeLifecycle';
 import {
-  advanceFieldState,
-  collectSentryAmmo,
-  updateFieldState,
-} from './refereeZonesAndRfid';
+  CUSTOM_MAX_HP_MAX,
+  CUSTOM_MAX_HP_MIN,
+  CUSTOM_POWER_LIMIT_MAX_W,
+  CUSTOM_POWER_LIMIT_MIN_W,
+  executeRefereeCommandState,
+  resetRobotToRuleDefaultsState,
+} from './refereeCommands';
+
+export interface RefereeEngineOptions {
+  /**
+   * When true, all roster robots initialize offline (`isOnline = false`, `participated = false`)
+   * until a real player logs in or Host/Admin force-activates them.
+   * Defaults to `false` so standalone rule-math unit tests remain backward-compatible.
+   */
+  defaultRobotsOffline?: boolean;
+}
 
 /**
  * 1:1 TypeScript implementation of the 2027 RoboMaster Official Referee State Machine.
- * Orchestrates match lifecycle & delegates domain rules to dedicated submodules:
- * - `refereeInternalTypes.ts`
- * - `refereeTerritoriesAndFortress.ts`
- * - `refereeZonesAndRfid.ts`
- * - `refereePowerRune.ts`
- * - `refereeCombatAndEconomy.ts`
- * - `refereeTimersAndHeat.ts`
- * - `refereeSnapshots.ts`
+ * Orchestrates match lifecycle, precision Host/Admin referee commands, and delegates
+ * domain rules to dedicated submodules inside `sim/referee/`.
  */
 export class RefereeEngine2027 {
   private readonly state: RefereeRuntimeState;
+  private readonly defaultRobotsOffline: boolean;
 
-  constructor(arenaId: ArenaId, rng: () => number = Math.random) {
-    this.state = createRefereeRuntimeState(arenaId, rng);
+  constructor(
+    arenaId: ArenaId,
+    rng: () => number = Math.random,
+    options?: RefereeEngineOptions,
+  ) {
+    this.defaultRobotsOffline = options?.defaultRobotsOffline ?? false;
+    this.state = createRefereeRuntimeState(arenaId, rng, this.defaultRobotsOffline);
   }
 
   get onSupplyDelivered(): ((robotId: number, ammo: number, healHp: number) => void) | undefined {
     return this.state.onSupplyDelivered;
   }
-
   set onSupplyDelivered(
     handler: ((robotId: number, ammo: number, healHp: number) => void) | undefined,
   ) {
     this.state.onSupplyDelivered = handler;
   }
 
-  get arenaId(): ArenaId {
-    return this.state.rules.arenaId;
-  }
-
-  get currentStage(): MatchStage {
-    return this.state.stage;
-  }
-
-  get openBaseBitmask(): number {
-    return this.state.openBaseMask;
-  }
-
-  get isPractice(): boolean {
-    return isPracticeStage(this.state);
-  }
-
-  getRuneMotion(): RuneMotionState {
-    return { ...this.state.runeMotion };
-  }
+  get arenaId(): ArenaId { return this.state.rules.arenaId; }
+  get currentStage(): MatchStage { return this.state.stage; }
+  get openBaseBitmask(): number { return this.state.openBaseMask; }
+  get isPractice(): boolean { return isPracticeStage(this.state); }
+  getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
 
   getRuneSides(): [RuneSideState, RuneSideState] {
     return [
@@ -138,11 +122,9 @@ export class RefereeEngine2027 {
   isOutpostRotationStopped(team: 'red' | 'blue'): boolean {
     return isOutpostRotationStoppedState(this.state, team);
   }
-
   isBaseInvulnerable(team: 'red' | 'blue'): boolean {
     return isBaseInvulnerableState(this.state, team);
   }
-
   getLogisticsLambda(team: 'red' | 'blue'): number {
     return getLogisticsLambdaForTeam(this.state, team);
   }
@@ -165,8 +147,11 @@ export class RefereeEngine2027 {
     robot.isOnline = online;
     if (online) {
       robot.participated = true;
+      robot.forcedLogin = false;
+      this.state.sequence++;
       return;
     }
+    robot.forcedLogin = false;
     robot.rfidMask = 0n;
     robot.atSupply = false;
     robot.canBuyHere = false;
@@ -178,6 +163,7 @@ export class RefereeEngine2027 {
       updateHighGroundState(this.state, callbacks);
       updateFortressesState(this.state, callbacks);
     }
+    this.state.sequence++;
   }
 
   setRobotChassisTelemetry(
@@ -187,7 +173,7 @@ export class RefereeEngine2027 {
   ): void {
     const robot = this.state.robots.get(robotId);
     if (!robot) return;
-    robot.measuredPowerWatts = Math.max(0, measuredPowerWatts);
+    robot.measuredPowerWatts = Math.max(robot.forcedLogin ? 5.0 : 0, Math.max(0, measuredPowerWatts));
     robot.superCapEnergyRatio = clamp(superCapEnergyRatio, 0, 1);
   }
 
@@ -256,7 +242,7 @@ export class RefereeEngine2027 {
   skipToStage(target: MatchStage): void {
     if (this.state.rules.isFreeRoam) return;
     if (target === MATCH_STAGE.InProgress) {
-      this.clearWarmupField();
+      clearWarmupFieldState(this.state);
       this.state.stage = MATCH_STAGE.InProgress;
       this.state.phaseRemaining = this.state.rules.matchSeconds;
       this.state.matchRemaining = this.state.rules.matchSeconds;
@@ -292,11 +278,24 @@ export class RefereeEngine2027 {
     }
   }
 
-  resetMatch(): void {
+  resetRobot(robotId: number, options?: { isPilotedPlayer?: boolean }): boolean {
+    return resetRobotToRuleDefaultsState(this.state, robotId, options);
+  }
+
+  resetMatch(preservedOnlineRobotIds?: Iterable<number>): void {
     this.state.stage = MATCH_STAGE.NotStarted;
     this.state.pausedFrom = MATCH_STAGE.InProgress;
     this.state.phaseRemaining = 0;
-    resetRoundRuntimeState(this.state);
+    resetRoundRuntimeState(this.state, this.defaultRobotsOffline);
+    if (preservedOnlineRobotIds) {
+      for (const id of preservedOnlineRobotIds) {
+        const robot = this.state.robots.get(id);
+        if (!robot) continue;
+        robot.isOnline = true;
+        robot.participated = true;
+        robot.forcedLogin = false;
+      }
+    }
     this.state.resetSequence++;
     this.state.sequence++;
   }
@@ -314,90 +313,50 @@ export class RefereeEngine2027 {
     this.state.sequence++;
   }
 
-  applyChassisOverpower(robotId: number): boolean {
-    return applyChassisOverpowerState(this.state, robotId);
-  }
-
-  issueYellowCard(robotId: number): boolean {
-    return issueYellowCardState(this.state, robotId);
-  }
-
-  issueRedCard(robotId: number): boolean {
-    return issueRedCardState(this.state, robotId);
-  }
+  applyChassisOverpower(robotId: number): boolean { return applyChassisOverpowerState(this.state, robotId); }
+  issueYellowCard(robotId: number): boolean { return issueYellowCardState(this.state, robotId); }
+  issueRedCard(robotId: number): boolean { return issueRedCardState(this.state, robotId); }
 
   tryFire(
     robotId: number,
     muzzleSpeedMps: number,
-    options?: {
-      heavy?: boolean;
-      shotId?: number;
-      protectHeat?: boolean;
-      measuredDischarge?: boolean;
-    },
+    options?: { heavy?: boolean; shotId?: number; protectHeat?: boolean; measuredDischarge?: boolean },
   ): ShotPermission {
     return tryFireState(this.state, robotId, muzzleSpeedMps, options);
   }
 
-  applyRobotDamage(
-    attackerId: number,
-    victimId: number,
-    rawDamage = INFANTRY_17MM_RAW_DAMAGE,
-  ): number {
+  applyRobotDamage(attackerId: number, victimId: number, rawDamage = INFANTRY_17MM_RAW_DAMAGE): number {
     return applyRobotDamageState(this.state, attackerId, victimId, rawDamage);
   }
-
   applyBaseDamage(defender: 'red' | 'blue', rawDamage: number, attackerId?: number): number {
     return applyBaseDamageState(this.state, defender, rawDamage, attackerId);
   }
-
   applyOutpostDamage(defender: 'red' | 'blue', rawDamage: number, attackerId?: number): number {
     return applyOutpostDamageState(this.state, defender, rawDamage, attackerId);
   }
 
   buyAmmo(
     robotId: number,
-    options: {
-      atSupplyOrBuffPoint?: boolean;
-      remote?: boolean;
-      isOutOfCombat?: boolean;
-      amount?: number;
-    } = {},
+    options: { atSupplyOrBuffPoint?: boolean; remote?: boolean; isOutOfCombat?: boolean; amount?: number } = {},
   ): boolean {
     return buyAmmoState(this.state, robotId, options);
   }
 
-  buyRemoteHealth(robotId: number): RefereeActionResult {
-    return buyRemoteHealthState(this.state, robotId);
-  }
+  buyRemoteHealth(robotId: number): RefereeActionResult { return buyRemoteHealthState(this.state, robotId); }
+  beginRespawn(robotId: number): boolean { return beginRespawnState(this.state, robotId); }
+  buyRespawn(robotId: number): RefereeActionResult { return buyRespawnState(this.state, robotId); }
+  respawnOutsideMatch(robotId: number): boolean { return respawnOutsideMatchState(this.state, robotId); }
 
-  beginRespawn(robotId: number): boolean {
-    return beginRespawnState(this.state, robotId);
-  }
-
-  buyRespawn(robotId: number): RefereeActionResult {
-    return buyRespawnState(this.state, robotId);
-  }
-
-  respawnOutsideMatch(robotId: number): boolean {
-    return respawnOutsideMatchState(this.state, robotId);
-  }
-
-  addBuff(
-    robotId: number,
-    buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number },
-  ): void {
+  addBuff(robotId: number, buff: Omit<RefereeBuffState, 'totalSeconds'> & { totalSeconds?: number }): void {
     addBuffState(this.state, robotId, buff);
   }
 
   updatePowerRuneHold(robotId: number, holdingFKey: boolean, dt: number): boolean {
     return updatePowerRuneHoldState(this.state, robotId, holdingFKey, dt);
   }
-
   selectPracticeRune(robotId: number, large: boolean): boolean {
     return selectPracticeRuneState(this.state, robotId, large);
   }
-
   triggerPowerRune(robotId: number): boolean {
     return triggerPowerRuneState(this.state, robotId);
   }
@@ -433,127 +392,15 @@ export class RefereeEngine2027 {
   }
 
   advance(elapsedSeconds: number): void {
-    if (
-      elapsedSeconds <= 0 ||
-      !Number.isFinite(elapsedSeconds) ||
-      this.state.stage === MATCH_STAGE.Paused
-    ) {
-      return;
-    }
+    advanceRefereeState(this.state, elapsedSeconds);
+  }
 
-    const callbacks = createCombatCallbacks(this.state);
-    let remaining = elapsedSeconds;
-    while (remaining > 1e-9) {
-      const timed =
-        !this.state.rules.isFreeRoam &&
-        this.state.stage !== MATCH_STAGE.NotStarted &&
-        this.state.stage !== MATCH_STAGE.Settlement;
-      let step = this.state.stage === MATCH_STAGE.Settlement ? remaining : Math.min(remaining, 0.05);
-      if (this.state.rules.arenaId === 'rmuc2027_7v7' && this.state.stage !== MATCH_STAGE.Settlement) {
-        step = splitAtFieldBoundary(this.state, step);
-      }
-      if (timed) {
-        step = Math.min(step, Math.max(0, this.state.phaseRemaining));
-      }
-
-      this.state.fieldClockSeconds += step;
-      if (this.state.stage === MATCH_STAGE.InProgress && !this.state.rules.isFreeRoam) {
-        this.advanceRunning(step);
-      } else {
-        if (this.isPractice) advanceFieldState(this.state, step);
-        advanceRobotTimersState(this.state, step);
-        if (this.isPractice) advanceTerritoriesState(this.state, step, callbacks);
-        advanceHeatState(this.state, step);
-      }
-      advanceRuneState(this.state, step, callbacks);
-      updateRuneOpportunitiesState(this.state);
-
-      remaining -= step;
-      if (!timed || this.state.stage === MATCH_STAGE.Settlement) continue;
-      this.state.phaseRemaining = Math.max(0, this.state.phaseRemaining - step);
-      if (this.state.phaseRemaining <= 1e-9) {
-        this.advancePhase();
-      }
-    }
+  applyCommand(action: string, targetId?: number, value?: number): void {
+    this.executeRefereeCommand(action, targetId, value);
   }
 
   executeRefereeCommand(action: string, targetId?: number, value?: number): void {
-    switch (action) {
-      case 'start':
-        this.startMatch();
-        break;
-      case 'self-check':
-        this.skipToStage(MATCH_STAGE.SelfCheck);
-        break;
-      case 'countdown-5s':
-        this.skipToStage(MATCH_STAGE.Countdown5s);
-        break;
-      case 'start-running':
-      case 'skip-to-match':
-        this.skipToStage(MATCH_STAGE.InProgress);
-        break;
-      case 'pause':
-        this.pause();
-        break;
-      case 'resume':
-        this.resume();
-        break;
-      case 'reset':
-        this.resetMatch();
-        break;
-      case 'abort':
-        this.abortMatch(value === 1 ? 'red' : value === 2 ? 'blue' : undefined);
-        break;
-      case 'yellow-card':
-        if (targetId !== undefined) this.issueYellowCard(targetId);
-        break;
-      case 'red-card':
-        if (targetId !== undefined) this.issueRedCard(targetId);
-        break;
-      case 'overpower':
-        if (targetId !== undefined) this.applyChassisOverpower(targetId);
-        break;
-      case 'damage':
-        if (targetId !== undefined) {
-          const dmg = value ?? INFANTRY_17MM_RAW_DAMAGE;
-          const attacker = targetId < 100 ? 103 : 3;
-          this.applyRobotDamage(attacker, targetId, dmg);
-        }
-        break;
-      case 'add-gold': {
-        const team = targetId === 2 ? this.state.blue : this.state.red;
-        team.gold = Math.max(0, team.gold + (value ?? 200));
-        this.state.sequence++;
-        break;
-      }
-      case 'trigger-rune':
-        if (targetId !== undefined) this.triggerPowerRune(targetId);
-        break;
-      case 'set-base-shield':
-        this.setBaseShield(targetId === 2 ? 'blue' : 'red', (value ?? 1) > 0);
-        this.state.sequence++;
-        break;
-      case 'destroy-outpost':
-        this.recordOutpostDestroyed(targetId === 2 ? 'blue' : 'red');
-        this.state.sequence++;
-        break;
-      case 'revive':
-        if (targetId !== undefined) {
-          const robot = this.state.robots.get(targetId);
-          if (robot && !robot.ejected) {
-            robot.hp = robot.maxHp;
-            robot.respawnRemaining = 0;
-            robot.respawnTotal = 0;
-            robot.heat = 0;
-            robot.heatLockActive = false;
-            robot.weaknessRemaining = 0;
-            this.state.sequence++;
-          }
-        }
-        break;
-      default:
-        break;
-    }
+    executeRefereeCommandState(this.state, this, action, targetId, value);
   }
 
   getSnapshot(): MatchSnapshot {
@@ -574,123 +421,13 @@ export class RefereeEngine2027 {
   getRobotInternal(robotId: number): Readonly<RobotInternalState> | undefined {
     return this.state.robots.get(robotId);
   }
-
-  // --- Match Lifecycle Helpers ---
-
-  private advanceRunning(step: number): void {
-    const prevRemaining = this.state.matchRemaining;
-    this.state.matchElapsed += step;
-    this.state.matchRemaining = Math.max(0, this.state.matchRemaining - step);
-
-    advancePeriodicGoldState(this.state, prevRemaining, this.state.matchRemaining);
-    advanceFieldState(this.state, step);
-
-    if (this.state.rules.arenaId === 'rmuc2027_7v7') {
-      const r7 = this.state.robots.get(7);
-      const b7 = this.state.robots.get(107);
-      if (r7) collectSentryAmmo(this.state, r7);
-      if (b7) collectSentryAmmo(this.state, b7);
-    }
-
-    advanceRobotTimersState(this.state, step);
-    advanceTerritoriesState(this.state, step, createCombatCallbacks(this.state));
-    advanceHeatState(this.state, step);
-    awardDisadvantageCompensationState(this.state);
-
-    if (this.state.rules.arenaId === 'rmuc2027_7v7' && this.state.matchElapsed >= 180 - 1e-8) {
-      stopOutpostRotationState(this.state, 'red', 'blue');
-    }
-
-    if (checkImmediateWinnerState(this.state)) return;
-
-    if (this.state.matchRemaining <= 1e-9) {
-      this.state.stage = MATCH_STAGE.Settlement;
-      this.state.phaseRemaining = 0;
-      this.state.winner = determineTimedWinnerState(this.state);
-      if (this.state.winner === 'red') this.state.redScore++;
-      else if (this.state.winner === 'blue') this.state.blueScore++;
-      this.state.sequence++;
-    }
-  }
-
-  private advancePhase(): void {
-    switch (this.state.stage) {
-      case MATCH_STAGE.Preparation:
-        this.state.stage = MATCH_STAGE.SelfCheck;
-        this.state.phaseRemaining = this.state.rules.selfCheckSeconds;
-        for (const r of this.state.robots.values()) {
-          if (!r.ejected) {
-            r.hp = r.maxHp;
-            r.respawnRemaining = 0;
-            r.respawnTotal = 0;
-          }
-        }
-        break;
-      case MATCH_STAGE.SelfCheck:
-        this.state.stage = MATCH_STAGE.Countdown5s;
-        this.state.phaseRemaining = this.state.rules.countdownSeconds;
-        break;
-      case MATCH_STAGE.Countdown5s:
-        this.clearWarmupField();
-        this.state.stage = MATCH_STAGE.InProgress;
-        updateRuneOpportunitiesState(this.state);
-        this.state.phaseRemaining = this.state.rules.matchSeconds;
-        this.state.matchRemaining = this.state.rules.matchSeconds;
-        break;
-      case MATCH_STAGE.InProgress:
-        this.state.stage = MATCH_STAGE.Settlement;
-        this.state.phaseRemaining = 0;
-        if (!this.state.winner) {
-          this.state.winner = determineTimedWinnerState(this.state);
-          if (this.state.winner === 'red') this.state.redScore++;
-          else if (this.state.winner === 'blue') this.state.blueScore++;
-        }
-        break;
-      default:
-        this.state.phaseRemaining = 0;
-        break;
-    }
-    this.state.sequence++;
-  }
-
-  private clearWarmupField(): void {
-    const prev = Array.from(this.state.robots.values()).map((r) => ({
-      id: r.id,
-      profileId: r.profileId,
-      isOnline: r.isOnline,
-      participated: r.participated,
-      ejected: r.ejected,
-      chassisPriority: r.chassisPriority,
-      weaponPriority: r.weaponPriority,
-    }));
-    resetRoundRuntimeState(this.state);
-    for (const old of prev) {
-      const r = this.state.robots.get(old.id);
-      if (!r) continue;
-      r.profileId = old.profileId;
-      r.isOnline = old.isOnline;
-      r.participated = old.participated;
-      r.ejected = old.ejected;
-      if (isInfantryId(r.id)) {
-        r.chassisPriority = old.chassisPriority;
-        r.weaponPriority = old.weaponPriority;
-        applyRobotAttributes(
-          r,
-          getInfantryAttributes2027(
-            this.state.rules.arenaId,
-            r.level,
-            old.chassisPriority,
-            old.weaponPriority,
-          ),
-          false,
-        );
-      }
-      r.hp = r.ejected ? 0 : r.maxHp;
-    }
-  }
 }
 
 export {
+  CUSTOM_MAX_HP_MAX,
+  CUSTOM_MAX_HP_MIN,
+  CUSTOM_POWER_LIMIT_MAX_W,
+  CUSTOM_POWER_LIMIT_MIN_W,
   MATCH_STAGE,
   computeRuneRing,
   HERO_42MM_RAW_DAMAGE,

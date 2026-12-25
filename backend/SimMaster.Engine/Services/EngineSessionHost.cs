@@ -175,14 +175,22 @@ public sealed class EngineSessionHost : IAsyncDisposable
         LanWebServer: GetLanWebServerStatus(),
         SimRender: _simRender.GetStatus(),
         Sensors: GetSensorsStatus(),
-        McuBoards: GetMcuBoardsSnapshot());
+        McuBoards: GetMcuBoardsSnapshot(),
+        SystemUserName: ResolveSystemUserName());
 
     public EngineStatePushPayload BuildFullStateSnapshot() => new(
         Match: BuildMatchSnapshot(),
         McuBoards: GetMcuBoardsSnapshot(),
         Sensors: GetSensorsStatus(),
         LanWebServer: GetLanWebServerStatus(),
-        SimRender: _simRender.GetStatus());
+        SimRender: _simRender.GetStatus(),
+        SystemUserName: ResolveSystemUserName());
+
+    private static string? ResolveSystemUserName()
+    {
+        var userName = Environment.UserName?.Trim();
+        return string.IsNullOrEmpty(userName) ? null : userName;
+    }
 
     public LanWebServerStatusDto GetLanWebServerStatus() =>
         _lanWebServer?.GetStatus() ?? new LanWebServerStatusDto(false, 0, [], 0);
