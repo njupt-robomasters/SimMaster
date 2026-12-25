@@ -1,0 +1,935 @@
+import type {
+  AssetCacheSummary,
+  AssetFileEntry,
+  AssetLoadProgress,
+  AssetManifest,
+} from '@/contracts';
+import { AssetStorage, type AssetStorageBackend, type CachedAssetMeta } from './assetDb';
+import { basenameOfPath, normalizeAssetPath } from './format';
+
+export interface AssetLoggerSink {
+  debug?(category: string, message: string): void;
+  info?(category: string, message: string): void;
+  warn?(category: string, message: string): void;
+  error?(category: string, message: string): void;
+}
+
+export interface AssetManagerOptions {
+  manifestUrl?: string;
+  assetBaseUrl?: string;
+  concurrency?: number;
+  dbName?: string;
+  cacheName?: string;
+  forceMemory?: boolean;
+  /** Optionally verify downloaded payload SHA-256 via WebCrypto when available. */
+  verifyDownloadedHash?: boolean;
+  /** Sliding window duration in ms for real-time speed calculation. */
+  speedWindowMs?: number;
+  fetchImpl?: typeof fetch;
+  logger?: AssetLoggerSink;
+}
+
+export interface LoadBundleOptions {
+  blocking?: boolean;
+  signal?: AbortSignal;
+  phaseLabel?: string;
+  /** Re-fetch manifest with `no-store` before checking hashes (default: true). */
+  forceManifestRefresh?: boolean;
+  /** Override concurrency for this load (useful for low-priority Stage 3 prefetch). */
+  concurrency?: number;
+  /** Suppress throwing on error/abort (used for silent Stage 3 audio prefetch). */
+  silent?: boolean;
+}
+
+export interface PrefetchAudioOptions {
+  signal?: AbortSignal;
+  deferToIdle?: boolean;
+  concurrency?: number;
+}
+
+export interface BundleLoadResult {
+  bundleIds: string[];
+  totalFileCount: number;
+  cachedFileCount: number;
+  updatedFileCount: number;
+  downloadedFileCount: number;
+  downloadedBytes: number;
+  cancelled: boolean;
+  failedFiles: string[];
+}
+
+interface SpeedSample {
+  t: number;
+  bytes: number;
+}
+
+interface ObjectUrlRecord {
+  url: string;
+  sha256: string;
+}
+
+type ProgressListener = (progress: AssetLoadProgress | null) => void;
+
+const DEFAULT_MANIFEST_URL = './assets/asset-manifest.json';
+const DEFAULT_ASSET_BASE_URL = './assets';
+const DEFAULT_CONCURRENCY = 4;
+const DEFAULT_SPEED_WINDOW_MS = 1500;
+const PROGRESS_THROTTLE_MS = 45;
+
+function createAbortError(message = 'Asset load cancelled'): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException(message, 'AbortError');
+  }
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  return (err as { name?: string }).name === 'AbortError';
+}
+
+function linkAbortSignals(
+  externalSignal: AbortSignal | undefined,
+  internalController: AbortController,
+): () => void {
+  if (!externalSignal) return () => {};
+  if (externalSignal.aborted) {
+    internalController.abort(externalSignal.reason);
+    return () => {};
+  }
+  const onAbort = () => internalController.abort(externalSignal.reason);
+  externalSignal.addEventListener('abort', onAbort, { once: true });
+  return () => externalSignal.removeEventListener('abort', onAbort);
+}
+
+async function computeSha256Hex(buffer: ArrayBuffer): Promise<string | null> {
+  try {
+    if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle?.digest) {
+      return null;
+    }
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
+    const bytes = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  } catch {
+    return null;
+  }
+}
+
+function combineChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function scheduleIdle(fn: () => void): void {
+  const g = globalThis as typeof globalThis & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    g.requestIdleCallback(fn, { timeout: 2500 });
+  } else {
+    setTimeout(fn, 250);
+  }
+}
+
+export class AssetManager {
+  private readonly manifestUrl: string;
+  private readonly assetBaseUrl: string;
+  private readonly concurrency: number;
+  private readonly verifyDownloadedHash: boolean;
+  private readonly speedWindowMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly storage: AssetStorage;
+  private logger?: AssetLoggerSink;
+
+  private manifest: AssetManifest | null = null;
+  private filesByPath = new Map<string, AssetFileEntry>();
+  private filesByBundle = new Map<string, AssetFileEntry[]>();
+
+  private readonly progressListeners = new Set<ProgressListener>();
+  private currentProgress: AssetLoadProgress | null = null;
+  private activeLoadController: AbortController | null = null;
+
+  private readonly objectUrls = new Map<string, ObjectUrlRecord>();
+  private readonly speedSamples: SpeedSample[] = [];
+  private lastProgressEmitMs = 0;
+
+  constructor(options: AssetManagerOptions = {}) {
+    this.manifestUrl = options.manifestUrl ?? DEFAULT_MANIFEST_URL;
+    this.assetBaseUrl = (options.assetBaseUrl ?? DEFAULT_ASSET_BASE_URL).replace(/\/+$/, '');
+    this.concurrency = Math.max(1, Math.min(8, options.concurrency ?? DEFAULT_CONCURRENCY));
+    this.verifyDownloadedHash = options.verifyDownloadedHash ?? false;
+    this.speedWindowMs = Math.max(250, options.speedWindowMs ?? DEFAULT_SPEED_WINDOW_MS);
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.logger = options.logger;
+    this.storage = new AssetStorage({
+      dbName: options.dbName,
+      cacheName: options.cacheName,
+      forceMemory: options.forceMemory,
+    });
+  }
+
+  setLogger(logger: AssetLoggerSink): void {
+    this.logger = logger;
+  }
+
+  getStorageBackend(): AssetStorageBackend {
+    return this.storage.getBackend();
+  }
+
+  getManifest(): AssetManifest | null {
+    return this.manifest;
+  }
+
+  getAssetUrl(relPath: string): string {
+    const normalized = normalizeAssetPath(relPath);
+    return `${this.assetBaseUrl}/${normalized}`;
+  }
+
+  getProgress(): AssetLoadProgress | null {
+    return this.currentProgress;
+  }
+
+  onProgress(listener: ProgressListener): () => void {
+    this.progressListeners.add(listener);
+    listener(this.currentProgress);
+    return () => {
+      this.progressListeners.delete(listener);
+    };
+  }
+
+  cancelActiveLoad(): void {
+    if (this.activeLoadController && !this.activeLoadController.signal.aborted) {
+      this.activeLoadController.abort(createAbortError('Cancelled by user'));
+    }
+  }
+
+  async loadManifest(forceRefresh = true, signal?: AbortSignal): Promise<AssetManifest> {
+    if (this.manifest && !forceRefresh) {
+      return this.manifest;
+    }
+
+    this.logger?.debug?.('AssetManager', `Fetching manifest: ${this.manifestUrl}`);
+    const response = await this.fetchImpl(this.manifestUrl, {
+      cache: 'no-store',
+      signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch asset manifest (${response.status} ${response.statusText})`);
+    }
+
+    const parsed = (await response.json()) as AssetManifest;
+    if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.files) || !parsed.bundles) {
+      throw new Error('Invalid asset manifest format');
+    }
+
+    this.manifest = parsed;
+    this.filesByPath.clear();
+    this.filesByBundle.clear();
+
+    for (const rawFile of parsed.files) {
+      const normalized = normalizeAssetPath(rawFile.path);
+      const entry: AssetFileEntry = {
+        ...rawFile,
+        path: normalized,
+      };
+      this.filesByPath.set(normalized, entry);
+      const list = this.filesByBundle.get(entry.bundleId);
+      if (list) {
+        list.push(entry);
+      } else {
+        this.filesByBundle.set(entry.bundleId, [entry]);
+      }
+    }
+
+    this.logger?.info?.(
+      'AssetManager',
+      `Manifest v${parsed.appVersion} loaded (${parsed.files.length} files, ${Object.keys(parsed.bundles).length} bundles)`,
+    );
+    return parsed;
+  }
+
+  resolveBundleDependencies(bundleId: string): string[] {
+    if (!this.manifest) {
+      throw new Error('Asset manifest not loaded');
+    }
+    const ordered: string[] = [];
+    const visited = new Set<string>();
+    const visiting = new Set<string>();
+
+    const visit = (id: string) => {
+      if (visited.has(id)) return;
+      if (visiting.has(id)) {
+        throw new Error(`Circular bundle dependency detected involving "${id}"`);
+      }
+      const bundle = this.manifest!.bundles[id];
+      if (!bundle) {
+        throw new Error(`Unknown asset bundle "${id}"`);
+      }
+      visiting.add(id);
+      for (const dep of bundle.dependencies) {
+        visit(dep);
+      }
+      visiting.delete(id);
+      visited.add(id);
+      ordered.push(id);
+    };
+
+    visit(bundleId);
+    return ordered;
+  }
+
+  /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers, arena manifest, short SFX). */
+  async loadStage0Core(options: LoadBundleOptions = {}): Promise<BundleLoadResult> {
+    await this.storage.init();
+    const forceManifestRefresh = options.forceManifestRefresh ?? true;
+    await this.loadManifest(forceManifestRefresh, options.signal);
+
+    const coreBundles = Object.values(this.manifest!.bundles)
+      .filter((bundle) => bundle.stage === 0)
+      .map((bundle) => bundle.id);
+
+    if (coreBundles.length === 0 && this.manifest!.bundles.core) {
+      coreBundles.push('core');
+    }
+
+    return this.loadBundleIds(coreBundles, {
+      blocking: options.blocking ?? true,
+      signal: options.signal,
+      phaseLabel: options.phaseLabel ?? '加载核心资源',
+      concurrency: options.concurrency,
+      silent: options.silent,
+      primaryBundleId: coreBundles[0] ?? 'core',
+      canCancel: false,
+    });
+  }
+
+  /** Stage 1/2: Load a bundle and all transitive dependencies, supporting hot-switch cancellation. */
+  async loadBundleWithDeps(
+    bundleId: string,
+    options: LoadBundleOptions = {},
+  ): Promise<BundleLoadResult> {
+    await this.storage.init();
+    const forceManifestRefresh = options.forceManifestRefresh ?? true;
+    await this.loadManifest(forceManifestRefresh, options.signal);
+
+    const resolvedIds = this.resolveBundleDependencies(bundleId);
+    const blocking = options.blocking ?? true;
+    return this.loadBundleIds(resolvedIds, {
+      blocking,
+      signal: options.signal,
+      phaseLabel:
+        options.phaseLabel ?? (blocking ? `加载资源包 · ${bundleId}` : `后台切换资源 · ${bundleId}`),
+      concurrency: options.concurrency,
+      silent: options.silent,
+      primaryBundleId: bundleId,
+      canCancel: !blocking || Boolean(options.signal),
+    });
+  }
+
+  /** Stage 3: Silent low-priority background prefetch of BGM MP3 bundles. */
+  async prefetchStage3Audio(options: PrefetchAudioOptions = {}): Promise<BundleLoadResult | null> {
+    const run = async (): Promise<BundleLoadResult | null> => {
+      try {
+        await this.storage.init();
+        if (!this.manifest) {
+          await this.loadManifest(true, options.signal);
+        }
+        const audioBundles = Object.values(this.manifest!.bundles)
+          .filter((bundle) => bundle.stage === 3)
+          .map((bundle) => bundle.id);
+
+        if (audioBundles.length === 0) return null;
+
+        const allDeps: string[] = [];
+        const seen = new Set<string>();
+        for (const id of audioBundles) {
+          for (const dep of this.resolveBundleDependencies(id)) {
+            if (!seen.has(dep)) {
+              seen.add(dep);
+              allDeps.push(dep);
+            }
+          }
+        }
+
+        return await this.loadBundleIds(allDeps, {
+          blocking: false,
+          signal: options.signal,
+          phaseLabel: '后台预取音频资源',
+          concurrency: options.concurrency ?? 2,
+          silent: true,
+          primaryBundleId: audioBundles[0],
+          canCancel: true,
+          emitProgress: false,
+        });
+      } catch (err) {
+        if (!isAbortError(err)) {
+          this.logger?.warn?.('AssetManager', `Stage 3 audio prefetch skipped: ${String(err)}`);
+        }
+        return null;
+      }
+    };
+
+    if (options.deferToIdle) {
+      return new Promise<BundleLoadResult | null>((resolve) => {
+        scheduleIdle(() => {
+          void run().then(resolve);
+        });
+      });
+    }
+    return run();
+  }
+
+  private async loadBundleIds(
+    bundleIds: string[],
+    opts: {
+      blocking: boolean;
+      signal?: AbortSignal;
+      phaseLabel: string;
+      concurrency?: number;
+      silent?: boolean;
+      primaryBundleId: string;
+      canCancel: boolean;
+      emitProgress?: boolean;
+    },
+  ): Promise<BundleLoadResult> {
+    const emitProgress = opts.emitProgress ?? true;
+
+    // Collect unique file entries preserving bundle order.
+    const uniqueFiles: AssetFileEntry[] = [];
+    const seenPaths = new Set<string>();
+    for (const id of bundleIds) {
+      const bundleFiles = this.filesByBundle.get(id) ?? [];
+      for (const file of bundleFiles) {
+        if (!seenPaths.has(file.path)) {
+          seenPaths.add(file.path);
+          uniqueFiles.push(file);
+        }
+      }
+    }
+
+    const totalFileCount = uniqueFiles.length;
+    let cachedFileCount = 0;
+    let updatedFileCount = 0;
+    let downloadedFileCount = 0;
+    let downloadedBytes = 0;
+    const failedFiles: string[] = [];
+
+    const toFetch: Array<{ entry: AssetFileEntry; isUpdate: boolean }> = [];
+
+    // Phase 1: Hash freshness check against IndexedDB metadata + blob presence.
+    for (const entry of uniqueFiles) {
+      const meta = await this.storage.getMeta(entry.path);
+      if (meta && meta.sha256 === entry.sha256 && (await this.storage.hasBlob(entry.path))) {
+        cachedFileCount += 1;
+      } else {
+        toFetch.push({ entry, isUpdate: Boolean(meta && meta.sha256 !== entry.sha256) });
+      }
+    }
+
+    const totalBytesToDownload = toFetch.reduce((sum, item) => sum + item.entry.sizeBytes, 0);
+
+    // Fast path: 100% cache hit, 0 network requests for asset blobs.
+    if (toFetch.length === 0) {
+      this.logger?.info?.(
+        'AssetManager',
+        `Bundle [${bundleIds.join(', ')}] ready from cache (${cachedFileCount}/${totalFileCount} hits, 0 B transferred)`,
+      );
+      if (emitProgress) {
+        this.emitProgress(
+          {
+            phaseLabel: opts.phaseLabel,
+            bundleId: opts.primaryBundleId,
+            currentFile: '',
+            downloadedBytes: 0,
+            totalBytes: 0,
+            percent: 100,
+            speedBytesPerSec: 0,
+            cachedFileCount,
+            totalFileCount,
+            updatedFileCount: 0,
+            isBlocking: opts.blocking,
+            canCancel: false,
+            error: null,
+          },
+          true,
+        );
+        this.clearProgress();
+      }
+      return {
+        bundleIds,
+        totalFileCount,
+        cachedFileCount,
+        updatedFileCount: 0,
+        downloadedFileCount: 0,
+        downloadedBytes: 0,
+        cancelled: false,
+        failedFiles: [],
+      };
+    }
+
+    // Abort previous active load only when emitting foreground progress.
+    const controller = new AbortController();
+    const unlinkExternal = linkAbortSignals(opts.signal, controller);
+    const ownsActiveController = emitProgress;
+    if (ownsActiveController) {
+      this.cancelActiveLoad();
+      this.activeLoadController = controller;
+      this.speedSamples.length = 0;
+      this.lastProgressEmitMs = 0;
+    }
+
+    let currentFile = basenameOfPath(toFetch[0].entry.path);
+    const pushProgress = (force = false, error: string | null = null) => {
+      if (!emitProgress) return;
+      const clampedTotal = Math.max(totalBytesToDownload, downloadedBytes);
+      const bytePercent = clampedTotal > 0 ? (downloadedBytes / clampedTotal) * 100 : 0;
+      const filePercent =
+        totalFileCount > 0
+          ? ((cachedFileCount + downloadedFileCount) / totalFileCount) * 100
+          : 100;
+      const percent = Math.min(100, Math.round((clampedTotal > 0 ? bytePercent : filePercent) * 10) / 10);
+
+      this.emitProgress(
+        {
+          phaseLabel: opts.phaseLabel,
+          bundleId: opts.primaryBundleId,
+          currentFile,
+          downloadedBytes,
+          totalBytes: clampedTotal,
+          percent,
+          speedBytesPerSec: this.computeSpeed(),
+          cachedFileCount,
+          totalFileCount,
+          updatedFileCount,
+          isBlocking: opts.blocking,
+          canCancel: opts.canCancel,
+          error,
+        },
+        force,
+      );
+    };
+
+    pushProgress(true);
+
+    const workerCount = Math.min(opts.concurrency ?? this.concurrency, toFetch.length);
+    let cursor = 0;
+    let cancelled = false;
+    let fatalError: unknown = null;
+
+    const runWorker = async () => {
+      while (cursor < toFetch.length) {
+        if (controller.signal.aborted) {
+          cancelled = true;
+          return;
+        }
+        const index = cursor;
+        cursor += 1;
+        const { entry, isUpdate } = toFetch[index];
+        currentFile = entry.path;
+        pushProgress(false);
+
+        try {
+          const bytes = await this.downloadWithStreaming(entry, controller.signal, (deltaBytes) => {
+            downloadedBytes += deltaBytes;
+            this.recordSpeedSample(deltaBytes);
+            pushProgress(false);
+          });
+
+          if (this.verifyDownloadedHash) {
+            const actualSha = await computeSha256Hex(bytes);
+            if (actualSha && actualSha !== entry.sha256) {
+              throw new Error(`SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actualSha}`);
+            }
+          }
+
+          const blob = new Blob([bytes], {
+            type: entry.contentType || 'application/octet-stream',
+          });
+          const meta: CachedAssetMeta = {
+            path: entry.path,
+            sha256: entry.sha256,
+            sizeBytes: bytes.byteLength,
+            bundleId: entry.bundleId,
+            contentType: entry.contentType || 'application/octet-stream',
+            cachedAtMs: Date.now(),
+          };
+          await this.storage.put(meta, blob);
+
+          // Invalidate cached blob URL if this file was updated so next read uses fresh bytes.
+          if (isUpdate) {
+            this.revokeObjectUrl(entry.path);
+            updatedFileCount += 1;
+          }
+          downloadedFileCount += 1;
+          pushProgress(true);
+        } catch (err) {
+          if (isAbortError(err) || controller.signal.aborted) {
+            cancelled = true;
+            return;
+          }
+          failedFiles.push(entry.path);
+          if (opts.silent) {
+            this.logger?.warn?.('AssetManager', `Failed to fetch ${entry.path}: ${String(err)}`);
+          } else {
+            fatalError = err;
+            controller.abort(err);
+            return;
+          }
+        }
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    } finally {
+      unlinkExternal();
+      if (ownsActiveController && this.activeLoadController === controller) {
+        this.activeLoadController = null;
+      }
+    }
+
+    if (fatalError && !opts.silent) {
+      const message = fatalError instanceof Error ? fatalError.message : String(fatalError);
+      this.logger?.error?.('AssetManager', `Bundle [${bundleIds.join(', ')}] failed: ${message}`);
+      pushProgress(true, message);
+      throw fatalError;
+    }
+
+    if (cancelled) {
+      this.logger?.info?.('AssetManager', `Bundle [${bundleIds.join(', ')}] load cancelled`);
+      if (emitProgress) {
+        this.clearProgress();
+      }
+      return {
+        bundleIds,
+        totalFileCount,
+        cachedFileCount,
+        updatedFileCount,
+        downloadedFileCount,
+        downloadedBytes,
+        cancelled: true,
+        failedFiles,
+      };
+    }
+
+    this.logger?.info?.(
+      'AssetManager',
+      `Bundle [${bundleIds.join(', ')}] loaded: ${downloadedFileCount} fetched, ${updatedFileCount} updated, ${cachedFileCount} cached (${downloadedBytes} B)`,
+    );
+
+    if (emitProgress) {
+      this.emitProgress(
+        {
+          phaseLabel: opts.phaseLabel,
+          bundleId: opts.primaryBundleId,
+          currentFile: '',
+          downloadedBytes,
+          totalBytes: Math.max(totalBytesToDownload, downloadedBytes),
+          percent: 100,
+          speedBytesPerSec: this.computeSpeed(),
+          cachedFileCount,
+          totalFileCount,
+          updatedFileCount,
+          isBlocking: opts.blocking,
+          canCancel: false,
+          error: null,
+        },
+        true,
+      );
+      this.clearProgress();
+    }
+
+    return {
+      bundleIds,
+      totalFileCount,
+      cachedFileCount,
+      updatedFileCount,
+      downloadedFileCount,
+      downloadedBytes,
+      cancelled: false,
+      failedFiles,
+    };
+  }
+
+  private async downloadWithStreaming(
+    entry: AssetFileEntry,
+    signal: AbortSignal,
+    onChunkBytes: (deltaBytes: number) => void,
+  ): Promise<ArrayBuffer> {
+    const url = this.getAssetUrl(entry.path);
+    const response = await this.fetchImpl(url, {
+      cache: 'no-store',
+      signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} loading ${entry.path}`);
+    }
+
+    const body = response.body;
+    if (body && typeof body.getReader === 'function') {
+      const reader = body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+
+      try {
+        while (true) {
+          if (signal.aborted) {
+            await reader.cancel().catch(() => {});
+            throw createAbortError();
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            total += value.byteLength;
+            onChunkBytes(value.byteLength);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      return combineChunks(chunks, total).buffer as ArrayBuffer;
+    }
+
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > 0) {
+      onChunkBytes(buffer.byteLength);
+    }
+    return buffer;
+  }
+
+  private recordSpeedSample(bytes: number): void {
+    const now = performance.now();
+    this.speedSamples.push({ t: now, bytes });
+    const cutoff = now - this.speedWindowMs;
+    while (this.speedSamples.length > 0 && this.speedSamples[0].t < cutoff) {
+      this.speedSamples.shift();
+    }
+  }
+
+  private computeSpeed(): number {
+    if (this.speedSamples.length === 0) return 0;
+    const now = performance.now();
+    const cutoff = now - this.speedWindowMs;
+    while (this.speedSamples.length > 0 && this.speedSamples[0].t < cutoff) {
+      this.speedSamples.shift();
+    }
+    if (this.speedSamples.length === 0) return 0;
+    const totalBytes = this.speedSamples.reduce((sum, s) => sum + s.bytes, 0);
+    const spanMs = Math.max(100, now - this.speedSamples[0].t);
+    return (totalBytes * 1000) / spanMs;
+  }
+
+  private emitProgress(progress: AssetLoadProgress, force: boolean): void {
+    const now = performance.now();
+    if (!force && now - this.lastProgressEmitMs < PROGRESS_THROTTLE_MS) {
+      return;
+    }
+    this.lastProgressEmitMs = now;
+    this.currentProgress = progress;
+    for (const listener of this.progressListeners) {
+      listener(progress);
+    }
+  }
+
+  private clearProgress(): void {
+    this.currentProgress = null;
+    for (const listener of this.progressListeners) {
+      listener(null);
+    }
+  }
+
+  async getBlob(relPath: string): Promise<Blob | null> {
+    const normalized = normalizeAssetPath(relPath);
+    const cached = await this.storage.getBlob(normalized);
+    if (cached) return cached;
+
+    const entry = this.filesByPath.get(normalized);
+    if (!entry) return null;
+
+    const response = await this.fetchImpl(this.getAssetUrl(normalized), { cache: 'no-store' });
+    if (!response.ok) return null;
+    const bytes = await response.arrayBuffer();
+    const blob = new Blob([bytes], { type: entry.contentType || 'application/octet-stream' });
+    await this.storage.put(
+      {
+        path: entry.path,
+        sha256: entry.sha256,
+        sizeBytes: bytes.byteLength,
+        bundleId: entry.bundleId,
+        contentType: entry.contentType || 'application/octet-stream',
+        cachedAtMs: Date.now(),
+      },
+      blob,
+    );
+    return blob;
+  }
+
+  async getArrayBuffer(relPath: string): Promise<ArrayBuffer | null> {
+    const blob = await this.getBlob(relPath);
+    if (!blob) return null;
+    return blob.arrayBuffer();
+  }
+
+  async getText(relPath: string): Promise<string | null> {
+    const blob = await this.getBlob(relPath);
+    if (!blob) return null;
+    return blob.text();
+  }
+
+  async getJson<T = unknown>(relPath: string): Promise<T | null> {
+    const text = await this.getText(relPath);
+    if (text === null) return null;
+    return JSON.parse(text) as T;
+  }
+
+  async getObjectUrl(relPath: string): Promise<string | null> {
+    const normalized = normalizeAssetPath(relPath);
+    const meta = await this.storage.getMeta(normalized);
+    const existing = this.objectUrls.get(normalized);
+    if (existing && (!meta || existing.sha256 === meta.sha256)) {
+      return existing.url;
+    }
+
+    const blob = await this.getBlob(normalized);
+    if (!blob) return null;
+
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return this.getAssetUrl(normalized);
+    }
+
+    if (existing) {
+      URL.revokeObjectURL(existing.url);
+    }
+    const latestMeta = meta ?? (await this.storage.getMeta(normalized));
+    const url = URL.createObjectURL(blob);
+    this.objectUrls.set(normalized, { url, sha256: latestMeta?.sha256 ?? '' });
+    return url;
+  }
+
+  revokeObjectUrl(relPath: string): void {
+    const normalized = normalizeAssetPath(relPath);
+    const record = this.objectUrls.get(normalized);
+    if (!record) return;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(record.url);
+    }
+    this.objectUrls.delete(normalized);
+  }
+
+  async getCacheSummary(): Promise<AssetCacheSummary> {
+    const allMeta = await this.storage.getAllMeta();
+    const metaByPath = new Map<string, CachedAssetMeta>();
+    for (const meta of allMeta) {
+      metaByPath.set(meta.path, meta);
+    }
+
+    const bundleSummaries: AssetCacheSummary['bundles'] = [];
+    let totalCachedBytes = 0;
+    let totalCachedFiles = 0;
+
+    if (this.manifest) {
+      for (const bundle of Object.values(this.manifest.bundles)) {
+        const files = this.filesByBundle.get(bundle.id) ?? [];
+        let cachedFiles = 0;
+        let cachedBytes = 0;
+        for (const file of files) {
+          const meta = metaByPath.get(file.path);
+          if (meta && meta.sha256 === file.sha256) {
+            cachedFiles += 1;
+            cachedBytes += meta.sizeBytes;
+          }
+        }
+        totalCachedFiles += cachedFiles;
+        totalCachedBytes += cachedBytes;
+        bundleSummaries.push({
+          bundleId: bundle.id,
+          cachedFiles,
+          totalFiles: files.length,
+          cachedBytes,
+          totalBytes: bundle.totalBytes,
+          isComplete: files.length > 0 ? cachedFiles === files.length : true,
+        });
+      }
+    } else {
+      const grouped = new Map<string, { files: number; bytes: number }>();
+      for (const meta of allMeta) {
+        totalCachedFiles += 1;
+        totalCachedBytes += meta.sizeBytes;
+        const entry = grouped.get(meta.bundleId) ?? { files: 0, bytes: 0 };
+        entry.files += 1;
+        entry.bytes += meta.sizeBytes;
+        grouped.set(meta.bundleId, entry);
+      }
+      for (const [bundleId, stats] of grouped.entries()) {
+        bundleSummaries.push({
+          bundleId,
+          cachedFiles: stats.files,
+          totalFiles: stats.files,
+          cachedBytes: stats.bytes,
+          totalBytes: stats.bytes,
+          isComplete: true,
+        });
+      }
+    }
+
+    return {
+      totalCachedBytes,
+      totalCachedFiles,
+      bundles: bundleSummaries,
+    };
+  }
+
+  async getCachedBundleIds(): Promise<string[]> {
+    const summary = await this.getCacheSummary();
+    return summary.bundles.filter((b) => b.isComplete && b.totalFiles > 0).map((b) => b.bundleId);
+  }
+
+  async clearCache(bundleId?: string): Promise<number> {
+    if (!bundleId) {
+      for (const path of Array.from(this.objectUrls.keys())) {
+        this.revokeObjectUrl(path);
+      }
+      const removed = await this.storage.clearAll();
+      this.logger?.info?.('AssetManager', `Cleared all cached assets (${removed} entries)`);
+      return removed;
+    }
+
+    const allMeta = await this.storage.getAllMeta();
+    const pathsToDelete = allMeta
+      .filter((meta) => meta.bundleId === bundleId)
+      .map((meta) => meta.path);
+
+    for (const path of pathsToDelete) {
+      this.revokeObjectUrl(path);
+    }
+    await this.storage.deletePaths(pathsToDelete);
+    this.logger?.info?.('AssetManager', `Cleared bundle "${bundleId}" (${pathsToDelete.length} entries)`);
+    return pathsToDelete.length;
+  }
+
+  dispose(): void {
+    this.cancelActiveLoad();
+    for (const path of Array.from(this.objectUrls.keys())) {
+      this.revokeObjectUrl(path);
+    }
+    this.progressListeners.clear();
+    this.storage.dispose();
+  }
+}
+
+export const assetManager = new AssetManager();

@@ -1,0 +1,67 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { AssetLoadProgress } from '@/contracts';
+import { AssetLoadingOverlay } from '../AssetLoadingOverlay';
+
+describe('AssetLoadingOverlay', () => {
+  it('renders nothing when progress is null', () => {
+    const html = renderToStaticMarkup(<AssetLoadingOverlay progress={null} />);
+    expect(html).toBe('');
+  });
+
+  it('renders Stage 0 full-screen blocking launch screen with live telemetry', () => {
+    const progress: AssetLoadProgress = {
+      phaseLabel: '加载核心资源',
+      bundleId: 'core',
+      currentFile: 'i18n/zh-CN.json',
+      downloadedBytes: 512 * 1024,
+      totalBytes: 1024 * 1024,
+      percent: 50,
+      speedBytesPerSec: 2.5 * 1024 * 1024,
+      cachedFileCount: 12,
+      totalFileCount: 26,
+      updatedFileCount: 1,
+      isBlocking: true,
+      canCancel: false,
+      error: null,
+    };
+
+    const html = renderToStaticMarkup(<AssetLoadingOverlay progress={progress} />);
+    expect(html).toContain('SIMMASTER 2027');
+    expect(html).toContain('加载核心资源');
+    expect(html).toContain('512.0 KB / 1.00 MB');
+    expect(html).toContain('50%');
+    expect(html).toContain('2.5 MB/s');
+    expect(html).toContain('i18n/zh-CN.json');
+    expect(html).toContain('缓存 12/26');
+    expect(html).toContain('更新 1');
+  });
+
+  it('renders Stage 2 non-blocking switch bar with cancel button', () => {
+    const progress: AssetLoadProgress = {
+      phaseLabel: '后台切换资源 · arena_rmuc2027_7v7',
+      bundleId: 'arena_rmuc2027_7v7',
+      currentFile: 'arenas/rmuc2027_7v7/field.glb',
+      downloadedBytes: 3 * 1024 * 1024,
+      totalBytes: 12 * 1024 * 1024,
+      percent: 25,
+      speedBytesPerSec: 4.2 * 1024 * 1024,
+      cachedFileCount: 4,
+      totalFileCount: 16,
+      updatedFileCount: 0,
+      isBlocking: false,
+      canCancel: true,
+      error: null,
+    };
+
+    const html = renderToStaticMarkup(
+      <AssetLoadingOverlay progress={progress} onCancel={() => {}} />,
+    );
+    expect(html).toContain('arena_rmuc2027_7v7');
+    expect(html).toContain('3.00 MB / 12.00 MB');
+    expect(html).toContain('25%');
+    expect(html).toContain('4.2 MB/s');
+    expect(html).toContain('取消');
+  });
+});
