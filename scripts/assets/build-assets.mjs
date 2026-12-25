@@ -22,6 +22,7 @@ import { MeshoptEncoder } from 'meshoptimizer';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const CONFIG_PATH = path.join(__dirname, 'asset-pipeline.config.json');
+const DEFAULT_NIR905_PATH = path.join(__dirname, 'nir905-materials.json');
 const WEBP_WORKER_PY = path.join(__dirname, 'webp_worker.py');
 
 const MIME_MAP = {
@@ -269,41 +270,204 @@ async function compressGlb(io, webpClient, srcPath, dstPath, cfg, convertedPngSe
   };
 }
 
-async function maybeMergeNir905Calibration(relPosix, rawBuf, calibrationDir) {
+function validateNir905ParamBlock(label, params) {
+  if (!params || typeof params !== 'object') {
+    throw new Error(`[assets:build] Invalid nir905 block for "${label}": expected object`);
+  }
+  const bounds = {
+    rho_d: [0, 1],
+    k_s: [0, 255],
+    sigma_s: [0.005, 1.0],
+    alpha: [0.1, 3.0],
+    g_retro: [0, 1],
+    t_glass: [0, 1],
+  };
+  const out = {};
+  for (const [key, [min, max]] of Object.entries(bounds)) {
+    const val = params[key];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max) {
+      throw new Error(
+        `[assets:build] Invalid nir905.${key} for "${label}": ${String(val)} outside [${min}, ${max}]`
+      );
+    }
+    out[key] = val;
+  }
+  if (params.ior !== undefined) {
+    if (typeof params.ior !== 'number' || !Number.isFinite(params.ior) || params.ior < 1.0 || params.ior > 2.5) {
+      throw new Error(`[assets:build] Invalid nir905.ior for "${label}": ${String(params.ior)} outside [1, 2.5]`);
+    }
+    out.ior = params.ior;
+  }
+  return out;
+}
+
+function parseFlagValue(args, flagName) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flagName && i + 1 < args.length) {
+      return args[i + 1];
+    }
+    if (args[i].startsWith(`${flagName}=`)) {
+      return args[i].slice(flagName.length + 1);
+    }
+  }
+  return null;
+}
+
+export async function loadNir905Calibration(defaultPath = DEFAULT_NIR905_PATH, overridePath = null) {
+  let merged = {
+    schemaVersion: 1,
+    sensorModel: 'livox_mid360_905nm',
+    wavelengthNm: 905,
+    venueProfile: 'rmuc2027_default',
+    presets: {},
+    materialGroupDefaults: {},
+    profiles: {},
+  };
+  let loadedAny = false;
+  const sources = [];
+
+  const applyFile = async (filePath, required) => {
+    let raw;
+    try {
+      raw = await fs.readFile(filePath, 'utf8');
+    } catch (err) {
+      if (required) {
+        throw new Error(`[assets:build] Failed to read --nir-calibration file "${filePath}": ${err.message}`);
+      }
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    loadedAny = true;
+    sources.push(path.basename(filePath));
+    if (typeof parsed.venueProfile === 'string' && parsed.venueProfile.trim()) {
+      merged.venueProfile = parsed.venueProfile.trim();
+    }
+    if (parsed.presets && typeof parsed.presets === 'object') {
+      for (const [presetId, patch] of Object.entries(parsed.presets)) {
+        const base = merged.presets[presetId] ?? {
+          rho_d: 0.35,
+          k_s: 0,
+          sigma_s: 0.1,
+          alpha: 0.82,
+          g_retro: 0,
+          t_glass: 0,
+        };
+        merged.presets[presetId] = validateNir905ParamBlock(`presets.${presetId}`, { ...base, ...patch });
+      }
+    }
+    if (parsed.materialGroupDefaults && typeof parsed.materialGroupDefaults === 'object') {
+      merged.materialGroupDefaults = {
+        ...merged.materialGroupDefaults,
+        ...parsed.materialGroupDefaults,
+      };
+    }
+    if (parsed.profiles && typeof parsed.profiles === 'object') {
+      for (const [profileId, entries] of Object.entries(parsed.profiles)) {
+        merged.profiles[profileId] = {
+          ...(merged.profiles[profileId] ?? {}),
+          ...entries,
+        };
+      }
+    }
+  };
+
+  await applyFile(defaultPath, false);
+  if (overridePath) {
+    await applyFile(path.resolve(overridePath), true);
+  }
+
+  if (!loadedAny) return null;
+  const canonicalJson = JSON.stringify(merged);
+  return {
+    ...merged,
+    sources,
+    configSha256: sha256Buffer(Buffer.from(canonicalJson, 'utf8')),
+  };
+}
+
+function resolveNirEntry(entry, presets, label) {
+  if (typeof entry === 'string') {
+    const preset = presets[entry];
+    if (!preset) {
+      throw new Error(`[assets:build] Unknown nir905 preset "${entry}" referenced by ${label}`);
+    }
+    return { ...preset, presetId: entry };
+  }
+  return validateNir905ParamBlock(label, entry);
+}
+
+export async function maybeMergeNir905Calibration(relPosix, rawBuf, calibrationDir, nirCalibration = null) {
   if (!relPosix.endsWith('materials.json')) return rawBuf;
   const json = JSON.parse(rawBuf.toString('utf8'));
   const profileId = json.profileId;
-  if (!profileId) return rawBuf;
+  if (!profileId || !json.materials || typeof json.materials !== 'object') return rawBuf;
 
+  let appliedCount = 0;
+
+  // 1. Declarative baseline from nir905-materials.json / --nir-calibration
+  if (nirCalibration) {
+    const presets = nirCalibration.presets ?? {};
+    const groupDefaults = nirCalibration.materialGroupDefaults ?? {};
+    const profileOverrides = nirCalibration.profiles?.[profileId] ?? {};
+
+    for (const [matKey, matEntry] of Object.entries(json.materials)) {
+      if (!matEntry || typeof matEntry !== 'object') continue;
+      if (profileOverrides[matKey] !== undefined) {
+        matEntry.nir905 = resolveNirEntry(profileOverrides[matKey], presets, `${profileId}.${matKey}`);
+        appliedCount++;
+      } else if (typeof matEntry.materialGroup === 'string' && groupDefaults[matEntry.materialGroup]) {
+        const presetName = groupDefaults[matEntry.materialGroup];
+        matEntry.nir905 = resolveNirEntry(presetName, presets, `${profileId}.${matKey}(group=${matEntry.materialGroup})`);
+        appliedCount++;
+      }
+    }
+  }
+
+  // 2. Highest-precedence per-profile file in scripts/assets/calibration/<profileId>.nir905.json
   const calPath = path.join(calibrationDir, `${profileId}.nir905.json`);
   try {
     const calRaw = await fs.readFile(calPath, 'utf8');
     const cal = JSON.parse(calRaw);
-    if (cal.materials && json.materials) {
+    if (cal.materials && typeof cal.materials === 'object') {
       for (const [matKey, nirParams] of Object.entries(cal.materials)) {
         if (json.materials[matKey]) {
-          json.materials[matKey].nir905 = nirParams;
+          json.materials[matKey].nir905 = resolveNirEntry(
+            nirParams,
+            nirCalibration?.presets ?? {},
+            `${profileId}.calibration.${matKey}`
+          );
+          appliedCount++;
         }
       }
     }
-    json.nir905CalibrationApplied = true;
-    return Buffer.from(JSON.stringify(json, null, 2), 'utf8');
   } catch {
-    return rawBuf;
+    // Optional per-profile file not present
   }
+
+  if (appliedCount === 0) return rawBuf;
+  json.nir905CalibrationApplied = true;
+  if (nirCalibration) {
+    json.nir905Calibration = {
+      schemaVersion: nirCalibration.schemaVersion,
+      venueProfile: nirCalibration.venueProfile,
+      configSha256: nirCalibration.configSha256,
+    };
+  }
+  return Buffer.from(JSON.stringify(json, null, 2), 'utf8');
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  const srcArgIdx = args.indexOf('--src');
+  const srcOverride = parseFlagValue(args, '--src');
+  const nirCalibrationOverride = parseFlagValue(args, '--nir-calibration');
   const config = JSON.parse(await fs.readFile(CONFIG_PATH, 'utf8'));
 
-  const srcDir =
-    srcArgIdx >= 0
-      ? path.resolve(args[srcArgIdx + 1])
-      : path.resolve(REPO_ROOT, process.env.SIMMASTER_ASSETS_SRC || config.defaultSourceDir);
+  const srcDir = srcOverride
+    ? path.resolve(srcOverride)
+    : path.resolve(REPO_ROOT, process.env.SIMMASTER_ASSETS_SRC || config.defaultSourceDir);
   const outDir = path.resolve(REPO_ROOT, config.outputDir);
   const calibrationDir = path.resolve(REPO_ROOT, config.calibrationDir);
+  const nirCalibration = await loadNir905Calibration(DEFAULT_NIR905_PATH, nirCalibrationOverride);
 
   await MeshoptEncoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
@@ -316,6 +480,11 @@ async function main() {
   try {
     console.log(`[assets:build] Source: ${srcDir}`);
     console.log(`[assets:build] Output: ${outDir}`);
+    if (nirCalibration) {
+      console.log(
+        `[assets:build] NIR-905 calibration: profile=${nirCalibration.venueProfile} (${Object.keys(nirCalibration.presets).length} presets, sources=${nirCalibration.sources.join(' + ')})`
+      );
+    }
     await fs.rm(outDir, { recursive: true, force: true });
     await fs.mkdir(outDir, { recursive: true });
 
@@ -391,7 +560,7 @@ async function main() {
       } else {
         const rawBuf = await fs.readFile(item.fullPath);
         totalSrcBytes += rawBuf.byteLength;
-        outBuf = await maybeMergeNir905Calibration(item.relPath, rawBuf, calibrationDir);
+        outBuf = await maybeMergeNir905Calibration(item.relPath, rawBuf, calibrationDir, nirCalibration);
         const dstPath = path.join(outDir, outRelPosix);
         await fs.mkdir(path.dirname(dstPath), { recursive: true });
         await fs.writeFile(dstPath, outBuf);
@@ -443,6 +612,18 @@ async function main() {
       generatedAtIso: new Date().toISOString(),
       maxSingleFileBytes,
       totalBytes: totalOutBytes,
+      ...(nirCalibration
+        ? {
+            nir905Calibration: {
+              schemaVersion: nirCalibration.schemaVersion,
+              sensorModel: nirCalibration.sensorModel,
+              wavelengthNm: nirCalibration.wavelengthNm,
+              venueProfile: nirCalibration.venueProfile,
+              presetCount: Object.keys(nirCalibration.presets).length,
+              configSha256: nirCalibration.configSha256,
+            },
+          }
+        : {}),
       bundles: bundlesOut,
       files: manifestFiles,
     };
@@ -466,7 +647,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isDirectInvocation =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+
+if (isDirectInvocation) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

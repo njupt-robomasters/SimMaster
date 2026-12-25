@@ -1,3 +1,6 @@
+/
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
@@ -16,4 +19,14 @@
 /assets/manifest.json
   ! Cache-Control
   Cache-Control: no-cache, no-store, must-revalidate
+  Access-Control-Allow-Origin: *
+
+/assets/arenas/manifest.json
+  ! Cache-Control
+  Cache-Control: no-cache, no-store, must-revalidate
+  Access-Control-Allow-Origin: *
+
+/assets/i18n/*.json
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
   Access-Control-Allow-Origin: *
