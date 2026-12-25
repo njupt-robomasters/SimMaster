@@ -1,0 +1,405 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Diagnostics;
+using SimMaster.Core;
+using SimMaster.Engine.Protocol;
+using SimMaster.Sensors;
+using SkiaSharp;
+
+namespace SimMaster.Engine.Services;
+
+/// <summary>
+/// Parsed 32-byte little-endian SMIC industrial camera binary header.
+/// </summary>
+public readonly record struct SmicFrameHeader(
+    uint Magic,
+    SmicCodec Codec,
+    uint Width,
+    uint Height,
+    ulong TimestampNs,
+    uint Seq,
+    uint PayloadLength);
+
+public readonly record struct IndustrialBridgeStats(
+    long TotalFrames,
+    long DecodedFrames,
+    long DroppedFrames,
+    uint LastSeq,
+    int LastWidth,
+    int LastHeight,
+    SmicCodec LastCodec,
+    double MeasuredFps,
+    double BandwidthMbps,
+    long TotalBytesReceived);
+
+public static class SmicFrameParser
+{
+    public const int MaxDimension = 4096;
+    public const int MaxPayloadBytes = 32 * 1024 * 1024;
+
+    public static bool TryParse(
+        ReadOnlySpan<byte> frame,
+        out SmicFrameHeader header,
+        out ReadOnlySpan<byte> payload,
+        out string? error)
+    {
+        header = default;
+        payload = default;
+
+        if (frame.Length < EngineProtocolConstants.SmicHeaderBytes)
+        {
+            error = $"SMIC frame too short ({frame.Length} < {EngineProtocolConstants.SmicHeaderBytes} bytes).";
+            return false;
+        }
+
+        var magic = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(0, 4));
+        if (magic != EngineProtocolConstants.SmicMagic)
+        {
+            error = $"Invalid SMIC magic 0x{magic:X8}, expected 0x{EngineProtocolConstants.SmicMagic:X8}.";
+            return false;
+        }
+
+        var rawCodec = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(4, 4));
+        if (rawCodec is not ((uint)SmicCodec.Mjpeg or (uint)SmicCodec.H264 or (uint)SmicCodec.Rgba8))
+        {
+            error = $"Unsupported SMIC codec {rawCodec}.";
+            return false;
+        }
+
+        var width = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(8, 4));
+        var height = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(12, 4));
+        if (width < 2 || height < 2 || width > MaxDimension || height > MaxDimension)
+        {
+            error = $"Invalid SMIC frame dimensions {width}x{height}.";
+            return false;
+        }
+
+        var timestampNs = BinaryPrimitives.ReadUInt64LittleEndian(frame.Slice(16, 8));
+        var seq = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(24, 4));
+        var payloadLength = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(28, 4));
+
+        if (payloadLength > MaxPayloadBytes)
+        {
+            error = $"SMIC payload length {payloadLength} exceeds maximum {MaxPayloadBytes}.";
+            return false;
+        }
+
+        long available = frame.Length - EngineProtocolConstants.SmicHeaderBytes;
+        if (payloadLength > available)
+        {
+            error = $"SMIC payload truncated: header claims {payloadLength} bytes, only {available} available.";
+            return false;
+        }
+
+        header = new SmicFrameHeader(
+            magic,
+            (SmicCodec)rawCodec,
+            width,
+            height,
+            timestampNs,
+            seq,
+            payloadLength);
+        payload = frame.Slice(EngineProtocolConstants.SmicHeaderBytes, (int)payloadLength);
+        error = null;
+        return true;
+    }
+
+    public static byte[] Encode(SmicCodec codec, uint width, uint height, ulong timestampNs, uint seq, ReadOnlySpan<byte> payload)
+    {
+        var packet = new byte[EngineProtocolConstants.SmicHeaderBytes + payload.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0, 4), EngineProtocolConstants.SmicMagic);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(4, 4), (uint)codec);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8, 4), width);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(12, 4), height);
+        BinaryPrimitives.WriteUInt64LittleEndian(packet.AsSpan(16, 8), timestampNs);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(24, 4), seq);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(28, 4), (uint)payload.Length);
+        payload.CopyTo(packet.AsSpan(EngineProtocolConstants.SmicHeaderBytes));
+        return packet;
+    }
+}
+
+/// <summary>
+/// Decodes compressed (MJPEG / optional H264) or raw RGBA8 SMIC binary frames received from
+/// Three.js secondary industrial camera over WebSocket and bridges them into SimMaster.Sensors.CameraStream
+/// (for UVC MJPEG/YUY2 and Hikvision USB3 Vision RGB8/BGR8/BayerRG8 -> WSL/Linux).
+/// </summary>
+public sealed class IndustrialCameraBridge
+{
+    public delegate bool CustomDecoder(ReadOnlySpan<byte> payload, int width, int height, byte[] destBgra);
+
+    private readonly object _gate = new();
+    private readonly Queue<(long TimestampTicks, int Bytes)> _window = new();
+    private readonly CustomDecoder? _customMjpegDecoder;
+    private readonly CustomDecoder? _customH264Decoder;
+
+    private CameraStream? _targetStream;
+    private byte[] _bgraScratch = [];
+    private byte[]? _latestMjpeg;
+    private long _latestMjpegTimestampNs;
+    private long _totalFrames;
+    private long _decodedFrames;
+    private long _droppedFrames;
+    private long _totalBytes;
+    private long _windowBytes;
+    private bool _hasLastSeq;
+    private uint _lastSeq;
+    private int _lastWidth;
+    private int _lastHeight;
+    private SmicCodec _lastCodec;
+    private double _measuredFps;
+    private double _bandwidthMbps;
+
+    public event Action<IndustrialFrame>? FrameDecoded;
+    public event Action<ReadOnlyMemory<byte>, SmicFrameHeader>? MjpegFrameReceived;
+
+    public IndustrialCameraBridge(
+        CameraStream? targetStream = null,
+        CustomDecoder? customMjpegDecoder = null,
+        CustomDecoder? customH264Decoder = null)
+    {
+        _targetStream = targetStream;
+        _customMjpegDecoder = customMjpegDecoder;
+        _customH264Decoder = customH264Decoder;
+    }
+
+    public void AttachStream(CameraStream? stream)
+    {
+        lock (_gate)
+        {
+            _targetStream = stream;
+        }
+    }
+
+    public byte[]? GetLatestMjpegCopy(out long timestampNs)
+    {
+        lock (_gate)
+        {
+            timestampNs = _latestMjpegTimestampNs;
+            return _latestMjpeg is null ? null : _latestMjpeg.ToArray();
+        }
+    }
+
+    public IndustrialBridgeStats GetStats()
+    {
+        lock (_gate)
+        {
+            PruneWindowUnlocked(Stopwatch.GetTimestamp());
+            return new IndustrialBridgeStats(
+                TotalFrames: _totalFrames,
+                DecodedFrames: _decodedFrames,
+                DroppedFrames: _droppedFrames,
+                LastSeq: _lastSeq,
+                LastWidth: _lastWidth,
+                LastHeight: _lastHeight,
+                LastCodec: _lastCodec,
+                MeasuredFps: _measuredFps,
+                BandwidthMbps: _bandwidthMbps,
+                TotalBytesReceived: _totalBytes);
+        }
+    }
+
+    public bool IngestFrame(ReadOnlySpan<byte> frame, out SmicFrameHeader header, out string? error)
+    {
+        if (!SmicFrameParser.TryParse(frame, out header, out var payload, out error))
+            return false;
+
+        var nowTicks = Stopwatch.GetTimestamp();
+        int width = (int)header.Width;
+        int height = (int)header.Height;
+        long timestampNs = header.TimestampNs > long.MaxValue ? long.MaxValue : (long)header.TimestampNs;
+
+        CameraStream? stream;
+        byte[]? decodedBgra = null;
+        byte[]? mjpegCopy = null;
+
+        lock (_gate)
+        {
+            if (_hasLastSeq && header.Seq > _lastSeq + 1)
+                _droppedFrames += header.Seq - _lastSeq - 1;
+            _hasLastSeq = true;
+            _lastSeq = header.Seq;
+            _lastWidth = width;
+            _lastHeight = height;
+            _lastCodec = header.Codec;
+            _totalFrames++;
+            _totalBytes += frame.Length;
+
+            RecordWindowUnlocked(nowTicks, frame.Length);
+            stream = _targetStream;
+        }
+
+        int requiredBgraBytes = checked(width * height * 4);
+        switch (header.Codec)
+        {
+            case SmicCodec.Rgba8:
+                if (payload.Length < requiredBgraBytes)
+                {
+                    error = $"SMIC RGBA8 payload too small ({payload.Length} < {requiredBgraBytes}).";
+                    return false;
+                }
+                decodedBgra = EnsureScratch(requiredBgraBytes);
+                ConvertRgbaToBgra(payload[..requiredBgraBytes], decodedBgra.AsSpan(0, requiredBgraBytes));
+                break;
+
+            case SmicCodec.Mjpeg:
+                mjpegCopy = payload.ToArray();
+                lock (_gate)
+                {
+                    _latestMjpeg = mjpegCopy;
+                    _latestMjpegTimestampNs = timestampNs;
+                }
+                MjpegFrameReceived?.Invoke(mjpegCopy, header);
+
+                var mjpegScratch = EnsureScratch(requiredBgraBytes);
+                if (TryDecodeMjpegToBgra(payload, width, height, mjpegScratch))
+                {
+                    decodedBgra = mjpegScratch;
+                }
+                break;
+
+            case SmicCodec.H264:
+                if (_customH264Decoder is not null)
+                {
+                    var h264Scratch = EnsureScratch(requiredBgraBytes);
+                    if (_customH264Decoder(payload, width, height, h264Scratch))
+                    {
+                        decodedBgra = h264Scratch;
+                    }
+                }
+                break;
+        }
+
+        if (decodedBgra is not null)
+        {
+            lock (_gate) _decodedFrames++;
+
+            var industrialFrame = new IndustrialFrame(width, height, timestampNs, decodedBgra);
+            FrameDecoded?.Invoke(industrialFrame);
+
+            if (stream is not null)
+            {
+                PublishToCameraStream(stream, industrialFrame);
+            }
+        }
+
+        return true;
+    }
+
+    private byte[] EnsureScratch(int requiredBytes)
+    {
+        lock (_gate)
+        {
+            if (_bgraScratch.Length < requiredBytes)
+                _bgraScratch = new byte[requiredBytes];
+            return _bgraScratch;
+        }
+    }
+
+    private static void ConvertRgbaToBgra(ReadOnlySpan<byte> rgba, Span<byte> bgra)
+    {
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            bgra[i] = rgba[i + 2];     // B
+            bgra[i + 1] = rgba[i + 1]; // G
+            bgra[i + 2] = rgba[i];     // R
+            bgra[i + 3] = rgba[i + 3]; // A
+        }
+    }
+
+    private bool TryDecodeMjpegToBgra(ReadOnlySpan<byte> jpegBytes, int expectedWidth, int expectedHeight, byte[] destBgra)
+    {
+        if (_customMjpegDecoder is not null)
+            return _customMjpegDecoder(jpegBytes, expectedWidth, expectedHeight, destBgra);
+
+        if (jpegBytes.Length < 4)
+            return false;
+
+        try
+        {
+            using var skData = SKData.CreateCopy(jpegBytes);
+            using var codec = SKCodec.Create(skData);
+            if (codec is null) return false;
+
+            var targetInfo = new SKImageInfo(expectedWidth, expectedHeight, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            using var decoded = new SKBitmap(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            var result = codec.GetPixels(decoded.Info, decoded.GetPixels());
+            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+                return false;
+
+            if (decoded.Width == expectedWidth && decoded.Height == expectedHeight)
+            {
+                var span = decoded.GetPixelSpan();
+                var copyLen = Math.Min(span.Length, expectedWidth * expectedHeight * 4);
+                span[..copyLen].CopyTo(destBgra);
+                return true;
+            }
+
+            using var resized = decoded.Resize(targetInfo, SKFilterQuality.Low);
+            if (resized is null) return false;
+            var resizedSpan = resized.GetPixelSpan();
+            var len = Math.Min(resizedSpan.Length, expectedWidth * expectedHeight * 4);
+            resizedSpan[..len].CopyTo(destBgra);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void PublishToCameraStream(CameraStream stream, IndustrialFrame frame)
+    {
+        if (!stream.Streaming) return;
+        var current = stream.Settings;
+        if (current.Width == frame.Width && current.Height == frame.Height)
+        {
+            stream.Publish(frame);
+            return;
+        }
+
+        // If incoming dimensions are valid even industrial bounds, align CameraStream cleanly.
+        if (frame.Width is >= 64 and <= 1440 && (frame.Width & 1) == 0 &&
+            frame.Height is >= 64 and <= 1080 && (frame.Height & 1) == 0)
+        {
+            stream.Update(s => s with { Width = frame.Width, Height = frame.Height });
+            stream.Publish(frame);
+        }
+    }
+
+    private void RecordWindowUnlocked(long nowTicks, int bytes)
+    {
+        _window.Enqueue((nowTicks, bytes));
+        _windowBytes += bytes;
+        PruneWindowUnlocked(nowTicks);
+    }
+
+    private void PruneWindowUnlocked(long nowTicks)
+    {
+        var windowTicks = Stopwatch.Frequency; // 1 second rolling window
+        while (_window.Count > 0 && nowTicks - _window.Peek().TimestampTicks > windowTicks)
+        {
+            var expired = _window.Dequeue();
+            _windowBytes -= expired.Bytes;
+        }
+
+        if (_window.Count == 0)
+        {
+            _measuredFps = 0;
+            _bandwidthMbps = 0;
+            return;
+        }
+
+        var spanSeconds = Math.Max(0.05, (nowTicks - _window.Peek().TimestampTicks) / (double)Stopwatch.Frequency);
+        if (_window.Count == 1)
+        {
+            _measuredFps = 1.0;
+            _bandwidthMbps = _windowBytes * 8.0 / 1_000_000.0;
+        }
+        else
+        {
+            _measuredFps = Math.Round(_window.Count / spanSeconds, 2);
+            _bandwidthMbps = Math.Round((_windowBytes * 8.0) / spanSeconds / 1_000_000.0, 3);
+        }
+    }
+}

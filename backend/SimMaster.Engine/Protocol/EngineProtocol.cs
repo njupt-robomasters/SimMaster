@@ -1,0 +1,457 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace SimMaster.Engine.Protocol;
+
+/// <summary>
+/// Wire constants and DTOs synchronized with web/src/contracts/LocalEngineProtocol.ts,
+/// EngineCapabilities.ts, IRenderBackend.ts, ISimulationSession.ts, and NetworkTypes.ts.
+/// </summary>
+public static class EngineProtocolConstants
+{
+    public const string EngineVersion = "0.13.0";
+    public const int ProtocolVersion = 1;
+    public const int DefaultPort = 18740;
+    public const int DefaultLanWebServerPort = 18088;
+    public const uint SmicMagic = 0x534D4943u; // "SMIC"
+    public const int SmicHeaderBytes = 32;
+}
+
+public enum SmicCodec : uint
+{
+    Mjpeg = 1,
+    H264 = 2,
+    Rgba8 = 3
+}
+
+public static class EngineJson
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
+    };
+}
+
+public sealed record HealthResponseDto(
+    bool Ok,
+    string EngineVersion,
+    int Pid,
+    int ProtocolVersion,
+    int Port);
+
+public sealed record IncomingEngineEnvelope(
+    string? Id,
+    string Type,
+    JsonElement Payload);
+
+public sealed record OutgoingEngineEnvelope<T>(
+    string? Id,
+    string Type,
+    T Payload);
+
+public sealed record EngineHelloPayload(
+    int ProtocolVersion,
+    string AppVersion,
+    string ClientId,
+    string ClientKind,
+    string ClientLabel,
+    string? Token = null);
+
+public sealed record EngineCapabilitiesDto(
+    bool LocalEngineConnected,
+    bool IsElectronShell,
+    bool CanRunRenodeMcu,
+    bool CanBridgeWslSensors,
+    bool CanOfflineLanMdns,
+    bool CanHostLanWebServer,
+    bool CanUseNativeSimRender,
+    bool AllowDirectControlInRoom,
+    IReadOnlyList<string> AvailableRenderBackends,
+    bool HasWebGpu,
+    bool IsSecureContext);
+
+public sealed record ControlLeaseStateDto(
+    string? ActiveControllerClientId,
+    string? ActiveControllerKind,
+    string? ActiveControllerLabel,
+    bool IsSelfActiveController,
+    int ConnectedClientsCount,
+    long LeaseEpoch);
+
+public sealed record GpuAdapterInfoDto(
+    string Id,
+    string Name,
+    string Vendor,
+    string Kind,
+    bool? IsActive = null);
+
+public sealed record LanWebServerStatusDto(
+    bool Enabled,
+    int Port,
+    IReadOnlyList<string> Urls,
+    int ConnectedClients);
+
+public sealed record SimRenderStatusDto(
+    bool Available,
+    bool Running,
+    string ShmName,
+    int Width,
+    int Height,
+    string BackendName,
+    string ActiveGpu);
+
+public sealed record SensorsBridgeStatusDto(
+    bool Enabled,
+    int UsbipPort,
+    bool UsbipListening,
+    string CameraMode,
+    int CameraWidth,
+    int CameraHeight,
+    double CameraFps,
+    string CameraSource,
+    double CameraBandwidthMbps,
+    bool CdcSerialAttached,
+    bool Mid360UdpEnabled,
+    string Mid360TargetHost,
+    int Mid360TargetPort,
+    long Mid360PointsPerSec,
+    string SelectedWslDistro,
+    IReadOnlyList<string> AvailableWslDistros,
+    string? LastError);
+
+public sealed record McuBoardTelemetryDto(
+    string BoardId,
+    string BoardName,
+    string Role,
+    string FirmwarePath,
+    bool Running,
+    double SimSpeedRatio,
+    int Mips,
+    int GdbPort,
+    bool GdbConnected,
+    double CanTxRateHz,
+    double CanRxRateHz,
+    long UartTxBytes,
+    long UartRxBytes,
+    string? FaultText);
+
+public sealed record EngineWelcomePayload(
+    int ProtocolVersion,
+    string EngineVersion,
+    int EnginePid,
+    string OsPlatform,
+    EngineCapabilitiesDto Capabilities,
+    ControlLeaseStateDto Lease,
+    IReadOnlyList<GpuAdapterInfoDto> Gpus,
+    LanWebServerStatusDto LanWebServer,
+    SimRenderStatusDto SimRender,
+    SensorsBridgeStatusDto Sensors,
+    IReadOnlyList<McuBoardTelemetryDto> McuBoards);
+
+public sealed record EngineControlTakeoverReq(
+    string ClientId,
+    string? Reason = null);
+
+public sealed record ControlRejectedPayload(
+    string RequestType,
+    string Reason,
+    string? ActiveControllerClientId,
+    long LeaseEpoch);
+
+public sealed record DirectControlInputDto(
+    double MoveForward,
+    double MoveRight,
+    double GimbalYawDeltaRad,
+    double GimbalPitchDeltaRad,
+    bool FirePrimary,
+    bool FireSecondary,
+    bool SpinTop,
+    bool Jump,
+    bool CrouchOrFold,
+    bool BoostCap,
+    int CameraMode,
+    double FreeFlyUp,
+    bool FreeFlyFast);
+
+public sealed record EngineSimInputPayload(
+    DirectControlInputDto Input,
+    long Seq);
+
+public sealed record SimStartArenaPayload(
+    string ArenaId,
+    string? VenueId,
+    string? ProfileId,
+    int RobotId);
+
+public sealed record SimPlayerActionPayload(
+    string Action,
+    int? Amount = null,
+    int? RobotId = null);
+
+public sealed record SimRefereeCommandPayload(
+    string Action,
+    int? TargetId = null,
+    int? Value = null);
+
+public sealed record McuLoadFirmwarePayload(
+    string? ProfileId,
+    string BoardId,
+    string FirmwarePath,
+    int? Mips = null);
+
+public sealed record McuResetBoardPayload(
+    string BoardId,
+    string? Action = null);
+
+public sealed record McuOpenOcdTogglePayload(
+    bool Enabled,
+    string? BoardId = null,
+    int? GdbPort = null,
+    int? TclPort = null);
+
+public sealed record McuVt13Payload(
+    int Mode = 0,
+    float LeftX = 0,
+    float LeftY = 0,
+    float RightX = 0,
+    float RightY = 0,
+    float Wheel = 0,
+    bool Pause = false,
+    bool Fn1 = false,
+    bool Fn2 = false,
+    bool Trigger = false,
+    short MouseX = 0,
+    short MouseY = 0,
+    short MouseZ = 0,
+    bool MouseLeft = false,
+    bool MouseRight = false,
+    bool MouseMiddle = false,
+    ushort Keys = 0,
+    bool Disconnected = false);
+
+public sealed record McuTelemetryEventPayload(
+    IReadOnlyList<McuBoardTelemetryDto> Boards);
+
+public sealed record SensorsConfigurePayload(
+    bool? Enabled = null,
+    string? CameraMode = null,
+    int? CameraWidth = null,
+    int? CameraHeight = null,
+    int? CameraFps = null,
+    string? CameraSource = null,
+    string? SelectedWslDistro = null,
+    bool? Mid360UdpEnabled = null,
+    string? Mid360TargetHost = null,
+    int? Mid360TargetPort = null,
+    bool? CdcSerialEnabled = null,
+    int? UsbipPort = null);
+
+public sealed record SensorsWslListResponseDto(
+    IReadOnlyList<string> Distros,
+    string SelectedDistro);
+
+public sealed record LanDiscoverRequestPayload(
+    bool? LanVisible = null);
+
+public sealed record LanHostRoomPayload(
+    string? RoomId = null,
+    string? RoomName = null,
+    int Port = 0,
+    string? ArenaId = null,
+    string? Format = null,
+    int MemberCount = 1,
+    bool HasPassword = false,
+    string? RoomCode = null,
+    bool LanVisible = true);
+
+public sealed record RoomDirectoryEntryDto(
+    string RoomId,
+    string RoomCode,
+    string RoomName,
+    string HostName,
+    string ArenaId,
+    string VenueId,
+    string Format,
+    int MemberCount,
+    int MaxMembers,
+    bool HasPassword,
+    bool AllowDirectControl,
+    string Source,
+    string? LanAddress,
+    int? LanPort,
+    double? RttMs,
+    long LastSeenMs);
+
+public sealed record EngineLanDiscoverPayload(
+    IReadOnlyList<RoomDirectoryEntryDto> Rooms);
+
+public sealed record EngineNetRelayPayload(
+    string PeerId,
+    int Channel,
+    string DataBase64);
+
+public sealed record LanWebServerTogglePayload(
+    bool Enabled,
+    int? Port = null);
+
+public sealed record CameraImagingPresetDto(
+    double ExposureEv,
+    double Contrast,
+    double Saturation,
+    double Gamma,
+    double BloomStrength,
+    string IspProfile);
+
+public sealed record RenderQualityConfigDto(
+    string Preset,
+    double RenderScale,
+    bool Shadows,
+    bool Msaa,
+    bool PlanarReflections,
+    bool Bloom,
+    bool RayTracing,
+    int MaxFps,
+    string GpuPreference,
+    string? SelectedAdapterId,
+    CameraImagingPresetDto? MainImaging = null,
+    CameraImagingPresetDto? AimbotImaging = null,
+    bool PreviewAimbotCamera = false,
+    bool ShowOverheadHealthBars = true);
+
+public sealed record EngineSimRenderConfigurePayload(
+    bool Enabled,
+    int Width,
+    int Height,
+    string? AdapterId = null,
+    RenderQualityConfigDto? Quality = null);
+
+public sealed record EngineLogsBundleResp(
+    string EngineLogText,
+    string RenodeLogText,
+    string SimRenderLogText,
+    string GeneratedAtIso);
+
+public sealed record MatchBuffDto(
+    int Kind,
+    double Value,
+    double RemainingSeconds,
+    double TotalSeconds);
+
+public sealed record MatchRobotSnapshotDto(
+    int RobotId,
+    string Team,
+    string ProfileId,
+    int Hp,
+    int MaxHp,
+    int Level,
+    double Experience,
+    int AmmoRemaining,
+    int AmmoReserve,
+    double CurrentHeat,
+    int HeatLimit,
+    double CoolingRate,
+    int ChassisPowerWatts,
+    int ChassisPowerLimitWatts,
+    double SuperCapEnergyRatio,
+    double ChassisCutSeconds,
+    double OverpowerRemainingSeconds,
+    double RespawnRemainingSeconds,
+    double RespawnTotalSeconds,
+    double InvulnerableSeconds,
+    double WeaknessRemainingSeconds,
+    double FireLockRemainingSeconds,
+    bool IsAlive,
+    bool IsOnline,
+    bool IsDisabled,
+    bool IsHeatLocked,
+    bool IsRedCardEjected,
+    int YellowCards,
+    bool InSupplyZone,
+    long DamageDealt,
+    int Kills,
+    uint RfidMask1,
+    uint RfidMask2,
+    IReadOnlyList<MatchBuffDto> Buffs);
+
+public sealed record MatchTerritorySnapshotDto(
+    string Team,
+    int Kind,
+    string FullOwner,
+    string TemporaryOwner,
+    double CaptureProgressSeconds,
+    double FullControlProgressSeconds,
+    string HighGroundHolder);
+
+public sealed record MatchRuneSnapshotDto(
+    double AngleRad,
+    int Direction,
+    int RedStage,
+    int BlueStage,
+    int RedLitMask,
+    int BlueLitMask,
+    double RedRemainingSec,
+    double BlueRemainingSec,
+    bool IsLarge,
+    bool IsStopped);
+
+public sealed record SightGraphicPrimitiveDto(
+    uint Name,
+    int Type,
+    int Layer,
+    int Color,
+    int Width,
+    int X,
+    int Y,
+    int EndX,
+    int EndY,
+    int Radius,
+    int StartAngle,
+    int EndAngle,
+    int FontSize,
+    string Text);
+
+public sealed record MatchSnapshotDto(
+    long Sequence,
+    long ResetSequence,
+    string ArenaId,
+    int Stage,
+    double PhaseRemainingSeconds,
+    double ElapsedSeconds,
+    int RedGold,
+    int BlueGold,
+    int RedBaseHp,
+    int BlueBaseHp,
+    int RedOutpostHp,
+    int BlueOutpostHp,
+    int RedScore,
+    int BlueScore,
+    int RedControl,
+    int BlueControl,
+    int WinnerTeam,
+    int WinReasonCode,
+    int CurrentRound,
+    int TotalRounds,
+    IReadOnlyList<MatchRobotSnapshotDto> Robots,
+    IReadOnlyList<MatchTerritorySnapshotDto> Territories,
+    MatchRuneSnapshotDto Rune,
+    IReadOnlyList<SightGraphicPrimitiveDto> CustomUiGraphics,
+    double MuzzleSpeedMps);
+
+public sealed record EngineStatePushPayload(
+    MatchSnapshotDto? Match = null,
+    IReadOnlyList<McuBoardTelemetryDto>? McuBoards = null,
+    SensorsBridgeStatusDto? Sensors = null,
+    LanWebServerStatusDto? LanWebServer = null,
+    SimRenderStatusDto? SimRender = null);
+
+public sealed record EnginePongPayload(
+    long ServerTimeMs,
+    long UptimeMs);
+
+public sealed record EngineErrorPayload(
+    string Code,
+    string Message,
+    string? RequestType = null);

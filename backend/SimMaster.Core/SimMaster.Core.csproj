@@ -20,8 +20,17 @@
       <BuildPython Condition="'$(OS)' == 'Windows_NT'">python</BuildPython>
       <BuildPython Condition="'$(BuildPython)' == ''">python3</BuildPython>
       <VersionSource>$(IntermediateOutputPath)AppVersionInfo.g.cs</VersionSource>
+      <BuildVersionScript>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', '..', 'scripts', 'build_version.py'))</BuildVersionScript>
     </PropertyGroup>
-    <Exec Command="$(BuildPython) ../../scripts/build_version.py &quot;$(VersionSource)&quot;" />
+    <Exec Condition="Exists('$(BuildVersionScript)')" Command="$(BuildPython) &quot;$(BuildVersionScript)&quot; &quot;$(VersionSource)&quot;" />
+    <ItemGroup Condition="!Exists('$(BuildVersionScript)')">
+      <_FallbackVersionLines Include="namespace SimMaster.Core%3B" />
+      <_FallbackVersionLines Include="public static class AppVersionInfo" />
+      <_FallbackVersionLines Include="{" />
+      <_FallbackVersionLines Include="    public static string Version =&gt; &quot;0.13.0&quot;%3B" />
+      <_FallbackVersionLines Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile Condition="!Exists('$(BuildVersionScript)')" File="$(VersionSource)" Lines="@(_FallbackVersionLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
       <Compile Include="$(VersionSource)" />
     </ItemGroup>

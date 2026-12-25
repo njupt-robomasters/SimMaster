@@ -1,0 +1,75 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.8.34330.188
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Core", "SimMaster.Core\SimMaster.Core.csproj", "{11A2B3C4-0001-4000-8000-000000000001}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Physics", "SimMaster.Physics\SimMaster.Physics.csproj", "{11A2B3C4-0002-4000-8000-000000000002}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.GameSim", "SimMaster.GameSim\SimMaster.GameSim.csproj", "{11A2B3C4-0003-4000-8000-000000000003}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Referee", "SimMaster.Referee\SimMaster.Referee.csproj", "{11A2B3C4-0004-4000-8000-000000000004}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Mcu", "SimMaster.Mcu\SimMaster.Mcu.csproj", "{11A2B3C4-0005-4000-8000-000000000005}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Net", "SimMaster.Net\SimMaster.Net.csproj", "{11A2B3C4-0006-4000-8000-000000000006}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Sensors", "SimMaster.Sensors\SimMaster.Sensors.csproj", "{11A2B3C4-0007-4000-8000-000000000007}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.OpenOcd", "SimMaster.OpenOcd\SimMaster.OpenOcd.csproj", "{11A2B3C4-0008-4000-8000-000000000008}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Engine", "SimMaster.Engine\SimMaster.Engine.csproj", "{11A2B3C4-0009-4000-8000-000000000009}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimMaster.Engine.Tests", "SimMaster.Engine.Tests\SimMaster.Engine.Tests.csproj", "{11A2B3C4-0010-4000-8000-000000000010}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{11A2B3C4-0001-4000-8000-000000000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0001-4000-8000-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0001-4000-8000-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0001-4000-8000-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0002-4000-8000-000000000002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0002-4000-8000-000000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0002-4000-8000-000000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0002-4000-8000-000000000002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0003-4000-8000-000000000003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0003-4000-8000-000000000003}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0003-4000-8000-000000000003}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0003-4000-8000-000000000003}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0004-4000-8000-000000000004}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0004-4000-8000-000000000004}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0004-4000-8000-000000000004}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0004-4000-8000-000000000004}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0005-4000-8000-000000000005}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0005-4000-8000-000000000005}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0005-4000-8000-000000000005}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0005-4000-8000-000000000005}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0006-4000-8000-000000000006}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0006-4000-8000-000000000006}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0006-4000-8000-000000000006}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0006-4000-8000-000000000006}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0007-4000-8000-000000000007}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0007-4000-8000-000000000007}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0007-4000-8000-000000000007}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0007-4000-8000-000000000007}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0008-4000-8000-000000000008}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0008-4000-8000-000000000008}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0008-4000-8000-000000000008}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0008-4000-8000-000000000008}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0009-4000-8000-000000000009}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0009-4000-8000-000000000009}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0009-4000-8000-000000000009}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0009-4000-8000-000000000009}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A2B3C4-0010-4000-8000-000000000010}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A2B3C4-0010-4000-8000-000000000010}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A2B3C4-0010-4000-8000-000000000010}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A2B3C4-0010-4000-8000-000000000010}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

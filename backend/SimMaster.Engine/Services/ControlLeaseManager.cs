@@ -1,0 +1,215 @@
+using SimMaster.Engine.Protocol;
+
+namespace SimMaster.Engine.Services;
+
+public sealed record ConnectedClientInfo(
+    string ClientId,
+    string ClientKind,
+    string ClientLabel,
+    DateTimeOffset ConnectedAtUtc);
+
+public sealed record LeaseChangeResult(
+    bool LeaseChanged,
+    long LeaseEpoch,
+    string? PreviousControllerClientId,
+    string? ActiveControllerClientId,
+    int ConnectedClientsCount);
+
+public sealed record TakeoverResult(
+    bool Succeeded,
+    string? Error,
+    long LeaseEpoch,
+    string? PreviousControllerClientId,
+    string? ActiveControllerClientId);
+
+/// <summary>
+/// Manages the single active controller lease across all connected browser and Electron clients.
+/// First connected client automatically acquires control; subsequent clients join as read-only
+/// followers and may atomically take over control without interrupting running subsystems.
+/// </summary>
+public sealed class ControlLeaseManager
+{
+    private readonly object _gate = new();
+    private readonly List<ConnectedClientInfo> _clients = [];
+    private string? _activeControllerClientId;
+    private long _leaseEpoch;
+    private string? _lastTakeoverReason;
+    private DateTimeOffset? _lastTakeoverUtc;
+
+    public string? ActiveControllerClientId
+    {
+        get { lock (_gate) return _activeControllerClientId; }
+    }
+
+    public long LeaseEpoch
+    {
+        get { lock (_gate) return _leaseEpoch; }
+    }
+
+    public int ConnectedClientsCount
+    {
+        get { lock (_gate) return _clients.Count; }
+    }
+
+    public string? LastTakeoverReason
+    {
+        get { lock (_gate) return _lastTakeoverReason; }
+    }
+
+    public DateTimeOffset? LastTakeoverUtc
+    {
+        get { lock (_gate) return _lastTakeoverUtc; }
+    }
+
+    public static string NormalizeClientKind(string? clientKind) =>
+        string.Equals(clientKind?.Trim(), "electron", StringComparison.OrdinalIgnoreCase)
+            ? "electron"
+            : "browser";
+
+    public LeaseChangeResult RegisterClient(string clientId, string? clientKind, string? clientLabel)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+            throw new ArgumentException("Client ID must not be empty.", nameof(clientId));
+
+        var id = clientId.Trim();
+        var kind = NormalizeClientKind(clientKind);
+        var label = string.IsNullOrWhiteSpace(clientLabel)
+            ? (kind == "electron" ? "Electron Desktop" : "Web Browser")
+            : clientLabel.Trim();
+
+        lock (_gate)
+        {
+            var prevActive = _activeControllerClientId;
+            var existingIdx = _clients.FindIndex(c => string.Equals(c.ClientId, id, StringComparison.Ordinal));
+            var info = new ConnectedClientInfo(id, kind, label, DateTimeOffset.UtcNow);
+            if (existingIdx >= 0)
+            {
+                _clients[existingIdx] = info with { ConnectedAtUtc = _clients[existingIdx].ConnectedAtUtc };
+            }
+            else
+            {
+                _clients.Add(info);
+            }
+
+            var leaseChanged = false;
+            if (_activeControllerClientId is null)
+            {
+                _activeControllerClientId = id;
+                _leaseEpoch++;
+                leaseChanged = true;
+            }
+            else if (existingIdx < 0)
+            {
+                // Connected count changed so followers & controller should observe updated lease state.
+                leaseChanged = true;
+            }
+
+            return new LeaseChangeResult(
+                LeaseChanged: leaseChanged,
+                LeaseEpoch: _leaseEpoch,
+                PreviousControllerClientId: prevActive,
+                ActiveControllerClientId: _activeControllerClientId,
+                ConnectedClientsCount: _clients.Count);
+        }
+    }
+
+    public TakeoverResult Takeover(string clientId, string? reason = null)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+            return new TakeoverResult(false, "Client ID is required.", LeaseEpoch, ActiveControllerClientId, ActiveControllerClientId);
+
+        var id = clientId.Trim();
+        lock (_gate)
+        {
+            var target = _clients.FirstOrDefault(c => string.Equals(c.ClientId, id, StringComparison.Ordinal));
+            if (target is null)
+            {
+                return new TakeoverResult(false, $"Client '{id}' is not connected.", _leaseEpoch, _activeControllerClientId, _activeControllerClientId);
+            }
+
+            var prev = _activeControllerClientId;
+            _activeControllerClientId = target.ClientId;
+            _leaseEpoch++;
+            _lastTakeoverReason = string.IsNullOrWhiteSpace(reason) ? "user-requested" : reason.Trim();
+            _lastTakeoverUtc = DateTimeOffset.UtcNow;
+
+            return new TakeoverResult(
+                Succeeded: true,
+                Error: null,
+                LeaseEpoch: _leaseEpoch,
+                PreviousControllerClientId: prev,
+                ActiveControllerClientId: _activeControllerClientId);
+        }
+    }
+
+    public LeaseChangeResult UnregisterClient(string clientId)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            lock (_gate)
+                return new LeaseChangeResult(false, _leaseEpoch, _activeControllerClientId, _activeControllerClientId, _clients.Count);
+        }
+
+        var id = clientId.Trim();
+        lock (_gate)
+        {
+            var prev = _activeControllerClientId;
+            var removed = _clients.RemoveAll(c => string.Equals(c.ClientId, id, StringComparison.Ordinal)) > 0;
+            if (!removed)
+            {
+                return new LeaseChangeResult(false, _leaseEpoch, prev, _activeControllerClientId, _clients.Count);
+            }
+
+            if (string.Equals(_activeControllerClientId, id, StringComparison.Ordinal))
+            {
+                _activeControllerClientId = _clients.Count > 0 ? _clients[0].ClientId : null;
+                _leaseEpoch++;
+            }
+
+            return new LeaseChangeResult(
+                LeaseChanged: true,
+                LeaseEpoch: _leaseEpoch,
+                PreviousControllerClientId: prev,
+                ActiveControllerClientId: _activeControllerClientId,
+                ConnectedClientsCount: _clients.Count);
+        }
+    }
+
+    public bool IsActiveController(string? clientId)
+    {
+        if (string.IsNullOrWhiteSpace(clientId)) return false;
+        lock (_gate)
+        {
+            return _activeControllerClientId is not null
+                && string.Equals(_activeControllerClientId, clientId.Trim(), StringComparison.Ordinal);
+        }
+    }
+
+    public ControlLeaseStateDto GetStateForClient(string? clientId)
+    {
+        lock (_gate)
+        {
+            var active = _activeControllerClientId is null
+                ? null
+                : _clients.FirstOrDefault(c => string.Equals(c.ClientId, _activeControllerClientId, StringComparison.Ordinal));
+
+            var isSelf = !string.IsNullOrWhiteSpace(clientId)
+                && _activeControllerClientId is not null
+                && string.Equals(_activeControllerClientId, clientId.Trim(), StringComparison.Ordinal);
+
+            return new ControlLeaseStateDto(
+                ActiveControllerClientId: active?.ClientId,
+                ActiveControllerKind: active?.ClientKind,
+                ActiveControllerLabel: active?.ClientLabel,
+                IsSelfActiveController: isSelf,
+                ConnectedClientsCount: _clients.Count,
+                LeaseEpoch: _leaseEpoch);
+        }
+    }
+
+    public IReadOnlyList<ConnectedClientInfo> GetConnectedClients()
+    {
+        lock (_gate)
+            return _clients.ToArray();
+    }
+}
