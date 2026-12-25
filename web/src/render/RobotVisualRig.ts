@@ -1,0 +1,1130 @@
+import * as THREE from 'three';
+import {
+  RobotLedState,
+  type CameraMode,
+  type RenderRobotState,
+} from '@/contracts';
+import { AssetModelLoader, normalizeAssetPath } from './AssetModelLoader';
+import {
+  mujocoGimbalToThreeQuat,
+  mujocoPosToThree,
+  mujocoQuatToThree,
+} from './CoordinateTransform';
+
+interface RobotManifestJson {
+  profileId: string;
+  visualPath?: string;
+  materialsPath?: string;
+  physicsPath?: string;
+  standingPose?: {
+    baseHeightM?: number;
+    bodyHeightM?: number;
+    collisionRadiusM?: number;
+    collisionHeightM?: number;
+    jointAnglesRad?: Record<string, number>;
+  };
+  joints?: {
+    gimbalYaw?: { link?: string; joint?: string };
+    gimbalPitch?: { link?: string; joint?: string };
+  };
+  mounts?: {
+    fpv?: { mountLink?: string };
+  };
+}
+
+interface RobotLinkBinding {
+  joint: string;
+  axis: [number, number, number];
+  scale: number;
+  slide: boolean;
+  rest: number;
+}
+
+interface RobotMaterialsJson {
+  profileId?: string;
+  materials?: Record<string, { partId: string; materialGroup: string }>;
+  links?: Record<string, RobotLinkBinding>;
+}
+
+interface LoadedRobotProfile {
+  profileId: string;
+  manifest: RobotManifestJson;
+  materialsCfg: RobotMaterialsJson;
+  xmlPivotsThree: Map<string, THREE.Vector3>;
+  templateRoot: THREE.Object3D;
+  bodyHeightM: number;
+  gimbalYawJointName: string | null;
+  gimbalPitchJointName: string | null;
+  fpvMountLinkName: string | null;
+}
+
+interface BoundLinkRuntime {
+  nodeName: string;
+  pivotNode: THREE.Object3D;
+  restPos: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  joint: string;
+  axis: THREE.Vector3;
+  scale: number;
+  slide: boolean;
+  rest: number;
+  isFpvMount: boolean;
+}
+
+interface OverheadBarHandle {
+  sprite: THREE.Sprite;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
+  texture: THREE.CanvasTexture;
+  lastKey: string;
+}
+
+interface RobotInstance {
+  robotId: number;
+  profileId: string;
+  root: THREE.Group;
+  visualContainer: THREE.Group;
+  isPlaceholderVisual: boolean;
+  placeholderTurret: THREE.Group | null;
+  placeholderArmorMats: THREE.MeshStandardMaterial[];
+  placeholderWireMat: THREE.MeshBasicMaterial | null;
+  links: BoundLinkRuntime[];
+  armorLedMats: THREE.MeshStandardMaterial[];
+  healthBarMats: THREE.MeshStandardMaterial[];
+  auxLedMats: THREE.MeshStandardMaterial[];
+  stickerMats: THREE.MeshStandardMaterial[];
+  appliedStickerNum: number;
+  bodyHeightM: number;
+  overheadBar: OverheadBarHandle;
+  healthStripCanvas: HTMLCanvasElement | null;
+  healthStripTex: THREE.CanvasTexture | null;
+  lastHealthStripKey: string;
+}
+
+const VALID_STICKER_NUMBERS = new Set([1, 2, 3, 4, 5, 7]);
+
+const COL_TEAM_RED = new THREE.Color(1.0, 0.035, 0.02);
+const COL_TEAM_BLUE = new THREE.Color(0.02, 0.25, 1.0);
+const COL_GOLD = new THREE.Color(1.0, 0.72, 0.06);
+const COL_CYAN = new THREE.Color(0.02, 0.92, 1.0);
+const COL_AMBER = new THREE.Color(1.0, 0.62, 0.02);
+const COL_GREEN = new THREE.Color(0.04, 1.0, 0.22);
+const COL_RED_ALERT = new THREE.Color(1.0, 0.08, 0.04);
+const COL_OFF = new THREE.Color(0.0, 0.0, 0.0);
+
+const _tmpQuat = new THREE.Quaternion();
+const _tmpEmissive = new THREE.Color();
+
+function parseRobotXmlBodyPivots(xml: string): Map<string, THREE.Vector3> {
+  const pivots = new Map<string, THREE.Vector3>();
+  const bodyRe = /<body\b([^>]*?)>/g;
+  let match: RegExpExecArray | null;
+  while ((match = bodyRe.exec(xml)) !== null) {
+    const attrs = match[1];
+    const nameMatch = /\bname\s*=\s*["']([^"']+)["']/.exec(attrs);
+    const posMatch = /\bpos\s*=\s*["']([^"']+)["']/.exec(attrs);
+    if (!nameMatch || !posMatch) continue;
+    const nums = posMatch[1].trim().split(/\s+/).map(Number);
+    if (nums.length === 3 && nums.every(Number.isFinite)) {
+      pivots.set(
+        nameMatch[1],
+        mujocoPosToThree({ x: nums[0], y: nums[1], z: nums[2] }),
+      );
+    }
+  }
+  return pivots;
+}
+
+/**
+ * Clamp PBR roughness for Specular AA (prevents subpixel specular sparkle on dark CNC/carbon surfaces)
+ * and tune material finishes purely from `materials.json` `materialGroup`.
+ */
+function tuneRobotMaterial(
+  mat: THREE.MeshStandardMaterial,
+  group: string,
+): void {
+  switch (group) {
+    case 'plate': {
+      // Carbon fiber weave plate: deep charcoal with controlled specular AA roughness
+      mat.color.setRGB(0.065, 0.072, 0.084);
+      mat.metalness = 0.16;
+      mat.roughness = Math.max(0.38, mat.roughness || 0.42);
+      mat.envMapIntensity = 1.1;
+      break;
+    }
+    case 'cnc': {
+      // Anodized / machined aluminum CNC parts
+      mat.color.setRGB(0.11, 0.125, 0.145);
+      mat.metalness = 0.78;
+      mat.roughness = Math.max(0.32, mat.roughness || 0.44);
+      mat.envMapIntensity = 1.25;
+      break;
+    }
+    case 'motor': {
+      mat.color.setRGB(0.14, 0.15, 0.17);
+      mat.metalness = 0.82;
+      mat.roughness = Math.max(0.34, mat.roughness || 0.38);
+      mat.envMapIntensity = 1.15;
+      break;
+    }
+    case 'rubber': {
+      mat.color.setRGB(0.055, 0.06, 0.068);
+      mat.metalness = 0.02;
+      mat.roughness = Math.max(0.76, mat.roughness || 0.84);
+      mat.envMapIntensity = 0.7;
+      break;
+    }
+    case 'armor_body': {
+      mat.color.setRGB(0.045, 0.05, 0.058);
+      mat.metalness = 0.08;
+      mat.roughness = Math.max(0.50, mat.roughness || 0.56);
+      mat.envMapIntensity = 0.9;
+      break;
+    }
+    case 'sticker': {
+      mat.color.setRGB(0.95, 0.95, 0.95);
+      mat.metalness = 0.0;
+      mat.roughness = 0.62;
+      mat.envMapIntensity = 0.8;
+      break;
+    }
+    case 'armor_led': {
+      mat.color.setRGB(0.12, 0.12, 0.14);
+      mat.metalness = 0.0;
+      mat.roughness = 0.22;
+      mat.emissive.copy(COL_TEAM_RED);
+      mat.emissiveIntensity = 8.5;
+      mat.toneMapped = true;
+      break;
+    }
+    case 'health_bar':
+    case 'aux_led': {
+      mat.color.setRGB(0.09, 0.09, 0.10);
+      mat.metalness = 0.0;
+      mat.roughness = 0.28;
+      mat.emissive.copy(COL_TEAM_RED);
+      mat.emissiveIntensity = 5.5;
+      mat.toneMapped = true;
+      break;
+    }
+    default: {
+      // Specular AA baseline floor for any custom material group
+      mat.roughness = Math.max(0.28, mat.roughness);
+      break;
+    }
+  }
+  mat.needsUpdate = true;
+}
+
+function createCanvas2D(width: number, height: number): HTMLCanvasElement {
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+  return { width, height, getContext: () => null } as unknown as HTMLCanvasElement;
+}
+
+function createOverheadBar(): OverheadBarHandle {
+  const canvas = createCanvas2D(256, 56);
+  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.68, 0.148, 1);
+  sprite.renderOrder = 20;
+
+  return { sprite, canvas, ctx, texture, lastKey: '' };
+}
+
+function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): void {
+  const isRespawning = robot.ledState === RobotLedState.Respawning;
+  const offline = !robot.isAlive && !isRespawning;
+  const ratio = THREE.MathUtils.clamp(
+    isRespawning ? robot.respawnProgress : robot.hpRatio,
+    0,
+    1,
+  );
+  const ratioBucket = Math.round(ratio * 100);
+  const unit = robot.stickerNumber;
+  const key = `${robot.team}|${unit}|${ratioBucket}|${offline ? 1 : 0}|${isRespawning ? 1 : 0}|${Math.round(robot.maxHp)}`;
+  if (key === handle.lastKey) return;
+  handle.lastKey = key;
+
+  const ctx = handle.ctx;
+  if (!ctx) return;
+  const w = handle.canvas.width;
+  const h = handle.canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const isBlue = robot.team === 'blue';
+  const primary = offline
+    ? '#5b6472'
+    : isRespawning
+      ? '#16d660'
+      : isBlue
+        ? '#1898f6'
+        : '#eb343d';
+  const bright = offline
+    ? '#768294'
+    : isRespawning
+      ? '#5ef58f'
+      : isBlue
+        ? '#52c8ff'
+        : '#ff5c62';
+  const border = offline
+    ? 'rgba(130, 144, 165, 0.65)'
+    : isRespawning
+      ? 'rgba(72, 238, 128, 0.9)'
+      : isBlue
+        ? 'rgba(105, 194, 250, 0.85)'
+        : 'rgba(245, 112, 118, 0.85)';
+
+  // Outer translucent tactical housing
+  const r = 8;
+  ctx.fillStyle = 'rgba(10, 15, 24, 0.88)';
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(3, 3, w - 6, h - 6, r);
+  ctx.fill();
+  ctx.stroke();
+
+  // Left faction unit badge
+  const badgeX = 9;
+  const badgeY = 9;
+  const badgeW = 46;
+  const badgeH = h - 18;
+  const gradBadge = ctx.createLinearGradient(badgeX, badgeY, badgeX, badgeY + badgeH);
+  gradBadge.addColorStop(0, bright);
+  gradBadge.addColorStop(1, primary);
+  ctx.fillStyle = gradBadge;
+  ctx.beginPath();
+  ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 5);
+  ctx.fill();
+
+  ctx.fillStyle = offline ? '#cbd5e1' : '#ffffff';
+  ctx.font = 'bold 24px ui-sans-serif, system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const badgeText = unit === 7 ? 'AI' : String(unit);
+  ctx.fillText(badgeText, badgeX + badgeW * 0.5, badgeY + badgeH * 0.54);
+
+  // Right segmented HP / respawn track
+  const trackX = 63;
+  const trackY = 12;
+  const trackW = w - trackX - 11;
+  const trackH = h - 24;
+
+  ctx.fillStyle = 'rgba(24, 32, 46, 0.95)';
+  ctx.beginPath();
+  ctx.roundRect(trackX, trackY, trackW, trackH, 4);
+  ctx.fill();
+
+  const fillW = Math.max(0, Math.round(trackW * ratio));
+  if (fillW > 0) {
+    const gradFill = ctx.createLinearGradient(trackX, trackY, trackX, trackY + trackH);
+    gradFill.addColorStop(0, bright);
+    gradFill.addColorStop(1, primary);
+    ctx.fillStyle = gradFill;
+    ctx.beginPath();
+    ctx.roundRect(trackX, trackY, fillW, trackH, 4);
+    ctx.fill();
+  }
+
+  // Segment ticks (every 100 HP, clamped 4..10 ticks)
+  const segments = Math.max(4, Math.min(10, Math.round(Math.max(100, robot.maxHp) / 100)));
+  ctx.strokeStyle = 'rgba(8, 12, 20, 0.72)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < segments; i++) {
+    const sx = trackX + (trackW * i) / segments;
+    ctx.beginPath();
+    ctx.moveTo(sx, trackY + 1);
+    ctx.lineTo(sx, trackY + trackH - 1);
+    ctx.stroke();
+  }
+
+  handle.texture.needsUpdate = true;
+}
+
+function buildWireframePlaceholder(
+  team: 'red' | 'blue',
+  bodyHeightM: number,
+): {
+  group: THREE.Group;
+  turret: THREE.Group;
+  armorMats: THREE.MeshStandardMaterial[];
+  wireMat: THREE.MeshBasicMaterial;
+} {
+  const group = new THREE.Group();
+  const teamCol = team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
+
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: team === 'red' ? 0xff4540 : 0x3088ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.75,
+  });
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0x161b24,
+    roughness: 0.55,
+    metalness: 0.3,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: 0x11151d,
+    emissive: teamCol.clone(),
+    emissiveIntensity: 7.5,
+    roughness: 0.25,
+    metalness: 0.0,
+  });
+
+  // Chassis wireframe + translucent inner hull
+  const chassisH = Math.max(0.16, bodyHeightM * 0.38);
+  const chassisGeo = new THREE.BoxGeometry(0.48, chassisH, 0.44);
+  const chassisCore = new THREE.Mesh(chassisGeo, coreMat);
+  chassisCore.position.y = chassisH * 0.5;
+  group.add(chassisCore);
+
+  const chassisWire = new THREE.Mesh(chassisGeo, wireMat);
+  chassisWire.position.y = chassisH * 0.5;
+  group.add(chassisWire);
+
+  // Four glowing armor indicator bars around the chassis
+  const armorBarGeo = new THREE.BoxGeometry(0.025, 0.075, 0.14);
+  const barOffsets: Array<[number, number, number, number]> = [
+    [0.25, chassisH * 0.5, 0, 0],
+    [-0.25, chassisH * 0.5, 0, 0],
+    [0, chassisH * 0.5, 0.23, Math.PI * 0.5],
+    [0, chassisH * 0.5, -0.23, Math.PI * 0.5],
+  ];
+  for (const [x, y, z, ry] of barOffsets) {
+    const bar = new THREE.Mesh(armorBarGeo, armorMat);
+    bar.position.set(x, y, z);
+    bar.rotation.y = ry;
+    group.add(bar);
+  }
+
+  // Turret + forward barrel wireframe
+  const turret = new THREE.Group();
+  turret.position.y = chassisH + 0.08;
+  const turretGeo = new THREE.BoxGeometry(0.24, 0.16, 0.22);
+  turret.add(new THREE.Mesh(turretGeo, wireMat));
+
+  const barrelGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.34, 8);
+  barrelGeo.rotateZ(-Math.PI * 0.5);
+  const barrel = new THREE.Mesh(barrelGeo, armorMat);
+  barrel.position.set(0.24, 0.01, 0);
+  turret.add(barrel);
+
+  group.add(turret);
+
+  return { group, turret, armorMats: [armorMat], wireMat };
+}
+
+function disposeObjectTree(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry?.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        m?.dispose();
+      }
+    }
+  });
+}
+
+/**
+ * Purely data-driven robot visual manager.
+ * Loads any robot package via `robots/<profileId>/robot.json` + `materials.json` + `robot.glb`,
+ * renders instant tactical wireframe placeholders while streaming, and seamlessly hot-swaps
+ * to full articulated GLB rigs with 2027 LI01 9-state LEDs, stickers, and overhead HP bars.
+ */
+export class RobotVisualRigManager {
+  private readonly loader: AssetModelLoader;
+  private readonly container: THREE.Group;
+  private readonly profiles = new Map<string, LoadedRobotProfile>();
+  private readonly loadingProfiles = new Map<string, Promise<LoadedRobotProfile | null>>();
+  private readonly stickerTextures = new Map<number, THREE.Texture>();
+  private readonly loadingStickers = new Set<number>();
+  private readonly instances = new Map<number, RobotInstance>();
+
+  constructor(loader: AssetModelLoader, parentScene: THREE.Scene) {
+    this.loader = loader;
+    this.container = new THREE.Group();
+    this.container.name = 'RobotsRoot';
+    parentScene.add(this.container);
+  }
+
+  /** Preload a robot profile (`robot.json`, `materials.json`, `physics/robot.xml`, `robot.glb`). */
+  async ensureRobotModel(profileId: string): Promise<void> {
+    if (!profileId || this.profiles.has(profileId)) return;
+    await this.loadProfileInternal(profileId);
+  }
+
+  private loadProfileInternal(profileId: string): Promise<LoadedRobotProfile | null> {
+    const existing = this.loadingProfiles.get(profileId);
+    if (existing) return existing;
+
+    const promise = (async (): Promise<LoadedRobotProfile | null> => {
+      try {
+        const baseDir = `robots/${profileId}`;
+        const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
+        const materialsRel = normalizeAssetPath(
+          `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
+        );
+        const visualRel = normalizeAssetPath(
+          `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
+        );
+        const physicsRel = normalizeAssetPath(
+          `${baseDir}/${manifest.physicsPath ?? 'physics/robot.xml'}`,
+        );
+
+        const [materialsCfg, gltf, xmlText] = await Promise.all([
+          this.loader.loadJson<RobotMaterialsJson>(materialsRel),
+          this.loader.loadGlb(visualRel),
+          this.loader.loadText(physicsRel).catch(() => ''),
+        ]);
+
+        const xmlPivotsThree = xmlText ? parseRobotXmlBodyPivots(xmlText) : new Map<string, THREE.Vector3>();
+        const templateRoot = gltf.scene;
+        templateRoot.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+
+        const loaded: LoadedRobotProfile = {
+          profileId,
+          manifest,
+          materialsCfg,
+          xmlPivotsThree,
+          templateRoot,
+          bodyHeightM: manifest.standingPose?.bodyHeightM ?? 0.56,
+          gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
+          gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
+          fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
+        };
+
+        this.profiles.set(profileId, loaded);
+        return loaded;
+      } catch (err) {
+        console.warn(`[RobotVisualRig] Failed to load robot profile '${profileId}':`, err);
+        return null;
+      } finally {
+        this.loadingProfiles.delete(profileId);
+      }
+    })();
+
+    this.loadingProfiles.set(profileId, promise);
+    return promise;
+  }
+
+  private ensureStickerTexture(stickerNum: number): THREE.Texture | null {
+    const normalized = VALID_STICKER_NUMBERS.has(stickerNum) ? stickerNum : 3;
+    const cached = this.stickerTextures.get(normalized);
+    if (cached) return cached;
+    if (!this.loadingStickers.has(normalized)) {
+      this.loadingStickers.add(normalized);
+      this.loader
+        .loadTexture(`robots/common/stickers/${normalized}.png`, {
+          srgb: true,
+          flipY: false,
+          anisotropy: 8,
+        })
+        .then((tex) => {
+          this.stickerTextures.set(normalized, tex);
+        })
+        .catch(() => {
+          // Keep embedded atlas slice fallback cleanly
+        })
+        .finally(() => {
+          this.loadingStickers.delete(normalized);
+        });
+    }
+    return null;
+  }
+
+  /**
+   * Synchronize all active robots in the current frame:
+   *  - Spawn/despawn instances by `robotId`
+   *  - Seamless wireframe placeholder -> decoded GLB hot-swap
+   *  - Update world pose, articulated links, 2027 LI01 9-state LEDs, stickers, and overhead HP bars
+   */
+  syncRobots(
+    robots: readonly RenderRobotState[],
+    timestampMs: number,
+    showOverheadHealthBars: boolean,
+    cameraMode: CameraMode,
+    previewAimbotCamera: boolean,
+  ): void {
+    const seenIds = new Set<number>();
+    const timeSec = timestampMs * 0.001;
+
+    for (const r of robots) {
+      seenIds.add(r.robotId);
+      const profile = this.profiles.get(r.profileId);
+
+      // Kick off background profile fetch if not cached yet
+      if (!profile && r.profileId && !r.isPlaceholder) {
+        void this.loadProfileInternal(r.profileId);
+      }
+
+      const wantPlaceholder = Boolean(r.isPlaceholder) || !profile;
+      let inst = this.instances.get(r.robotId);
+
+      if (!inst) {
+        inst = this.createInstance(r, wantPlaceholder ? null : profile ?? null);
+        this.instances.set(r.robotId, inst);
+        this.container.add(inst.root);
+      } else if (
+        inst.profileId !== r.profileId ||
+        inst.isPlaceholderVisual !== wantPlaceholder
+      ) {
+        // Seamless hot-swap between wireframe placeholder <-> full GLB or profile switch
+        this.rebuildInstanceVisual(inst, r, wantPlaceholder ? null : profile ?? null);
+      }
+
+      // World pose in MuJoCo Z-up -> Three.js Y-up
+      mujocoPosToThree(r.position, inst.root.position);
+      mujocoQuatToThree(r.orientation, inst.root.quaternion);
+
+      // Hide own robot/mount in FPV or aimbot camera preview so chassis doesn't clip lens
+      const hideEntireSelf = r.isLocalPlayer && previewAimbotCamera;
+      const hideFpvMount = r.isLocalPlayer && cameraMode === 2;
+      inst.visualContainer.visible = !hideEntireSelf;
+
+      if (inst.isPlaceholderVisual) {
+        if (inst.placeholderTurret) {
+          mujocoGimbalToThreeQuat(r.gimbalYawRad, r.gimbalPitchRad, inst.placeholderTurret.quaternion);
+        }
+        const teamCol = r.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
+        if (inst.placeholderWireMat) {
+          inst.placeholderWireMat.color.set(r.team === 'red' ? 0xff4540 : 0x3088ff);
+        }
+        for (const mat of inst.placeholderArmorMats) {
+          mat.emissive.copy(r.ledState === RobotLedState.Off ? COL_OFF : teamCol);
+          mat.emissiveIntensity = r.ledState === RobotLedState.Off ? 0 : 7.5;
+        }
+      } else if (profile) {
+        // Drive every link strictly from `materials.json` `links`
+        for (const link of inst.links) {
+          let q = r.joints[link.joint];
+          if (q === undefined) {
+            if (profile.gimbalYawJointName && link.joint === profile.gimbalYawJointName) {
+              q = r.gimbalYawRad;
+            } else if (profile.gimbalPitchJointName && link.joint === profile.gimbalPitchJointName) {
+              q = r.gimbalPitchRad;
+            } else {
+              q = link.rest;
+            }
+          }
+          const scaled = q * link.scale;
+          if (link.slide) {
+            link.pivotNode.position.copy(link.restPos).addScaledVector(link.axis, scaled);
+          } else {
+            _tmpQuat.setFromAxisAngle(link.axis, scaled);
+            link.pivotNode.quaternion.copy(link.restQuat).multiply(_tmpQuat);
+          }
+          if (link.isFpvMount) {
+            link.pivotNode.visible = !hideFpvMount;
+          }
+        }
+
+        // Update armor plate sticker number
+        this.applyStickerNumber(inst, r.stickerNumber);
+
+        // Update 2027 LI01 9-state LEDs + tail health strip
+        this.updateRobotLeds(inst, r, timeSec);
+      }
+
+      // 3D overhead billboard health/respawn bar
+      const showBar = showOverheadHealthBars && !hideEntireSelf && !hideFpvMount;
+      inst.overheadBar.sprite.visible = showBar;
+      if (showBar) {
+        inst.overheadBar.sprite.position.set(0, inst.bodyHeightM + 0.24, 0);
+        redrawOverheadBar(inst.overheadBar, r);
+      }
+    }
+
+    // Despawn robots no longer present in frame
+    for (const [robotId, inst] of this.instances) {
+      if (!seenIds.has(robotId)) {
+        this.disposeInstance(inst);
+        this.instances.delete(robotId);
+      }
+    }
+  }
+
+  private createInstance(
+    robot: RenderRobotState,
+    profile: LoadedRobotProfile | null,
+  ): RobotInstance {
+    const root = new THREE.Group();
+    root.name = `Robot_${robot.robotId}`;
+    const visualContainer = new THREE.Group();
+    root.add(visualContainer);
+
+    const overheadBar = createOverheadBar();
+    root.add(overheadBar.sprite);
+
+    const inst: RobotInstance = {
+      robotId: robot.robotId,
+      profileId: robot.profileId,
+      root,
+      visualContainer,
+      isPlaceholderVisual: !profile,
+      placeholderTurret: null,
+      placeholderArmorMats: [],
+      placeholderWireMat: null,
+      links: [],
+      armorLedMats: [],
+      healthBarMats: [],
+      auxLedMats: [],
+      stickerMats: [],
+      appliedStickerNum: -1,
+      bodyHeightM: profile?.bodyHeightM ?? 0.56,
+      overheadBar,
+      healthStripCanvas: null,
+      healthStripTex: null,
+      lastHealthStripKey: '',
+    };
+
+    this.populateInstanceVisual(inst, robot, profile);
+    return inst;
+  }
+
+  private rebuildInstanceVisual(
+    inst: RobotInstance,
+    robot: RenderRobotState,
+    profile: LoadedRobotProfile | null,
+  ): void {
+    // Clean old visual children while preserving root & overheadBar
+    while (inst.visualContainer.children.length > 0) {
+      const child = inst.visualContainer.children[0];
+      inst.visualContainer.remove(child);
+      if (inst.isPlaceholderVisual) {
+        disposeObjectTree(child);
+      } else {
+        // Cloned GLB materials are per-instance; geometries are shared with cached template
+        child.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) m?.dispose();
+          }
+        });
+      }
+    }
+
+    inst.profileId = robot.profileId;
+    inst.isPlaceholderVisual = !profile;
+    inst.placeholderTurret = null;
+    inst.placeholderArmorMats = [];
+    inst.placeholderWireMat = null;
+    inst.links = [];
+    inst.armorLedMats = [];
+    inst.healthBarMats = [];
+    inst.auxLedMats = [];
+    inst.stickerMats = [];
+    inst.appliedStickerNum = -1;
+    inst.bodyHeightM = profile?.bodyHeightM ?? 0.56;
+
+    this.populateInstanceVisual(inst, robot, profile);
+  }
+
+  private populateInstanceVisual(
+    inst: RobotInstance,
+    robot: RenderRobotState,
+    profile: LoadedRobotProfile | null,
+  ): void {
+    if (!profile) {
+      const ph = buildWireframePlaceholder(robot.team, inst.bodyHeightM);
+      inst.visualContainer.add(ph.group);
+      inst.placeholderTurret = ph.turret;
+      inst.placeholderArmorMats = ph.armorMats;
+      inst.placeholderWireMat = ph.wireMat;
+      return;
+    }
+
+    // Clone scene graph and clone per-robot materials so team LEDs, stickers & health bars are independent
+    const cloned = profile.templateRoot.clone(true);
+    const matMap = profile.materialsCfg.materials ?? {};
+    const clonedMatCache = new Map<THREE.Material, THREE.Material>();
+
+    cloned.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+
+      const remap = (src: THREE.Material): THREE.Material => {
+        const already = clonedMatCache.get(src);
+        if (already) return already;
+        const copy = src.clone();
+        clonedMatCache.set(src, copy);
+
+        if (copy instanceof THREE.MeshStandardMaterial) {
+          const entry = matMap[copy.name];
+          const group = entry?.materialGroup ?? inferMaterialGroupFromName(copy.name);
+          tuneRobotMaterial(copy, group);
+          if (group === 'armor_led') inst.armorLedMats.push(copy);
+          else if (group === 'health_bar') inst.healthBarMats.push(copy);
+          else if (group === 'aux_led') inst.auxLedMats.push(copy);
+          else if (group === 'sticker') inst.stickerMats.push(copy);
+        }
+        return copy;
+      };
+
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map(remap);
+      } else if (obj.material) {
+        obj.material = remap(obj.material);
+      }
+    });
+
+    // Attach dynamic health strip texture to health_bar materials
+    if (inst.healthBarMats.length > 0 && !inst.healthStripTex) {
+      const stripCanvas = createCanvas2D(64, 4);
+      const stripTex = new THREE.CanvasTexture(stripCanvas);
+      stripTex.colorSpace = THREE.SRGBColorSpace;
+      stripTex.minFilter = THREE.LinearFilter;
+      stripTex.magFilter = THREE.LinearFilter;
+      stripTex.wrapS = THREE.ClampToEdgeWrapping;
+      stripTex.wrapT = THREE.ClampToEdgeWrapping;
+      inst.healthStripCanvas = stripCanvas;
+      inst.healthStripTex = stripTex;
+    }
+    if (inst.healthStripTex) {
+      for (const m of inst.healthBarMats) {
+        m.emissiveMap = inst.healthStripTex;
+        m.needsUpdate = true;
+      }
+    }
+
+    // Bind articulated links purely from `materials.json` `links`
+    const linksCfg = profile.materialsCfg.links ?? {};
+    const namedNodes = new Map<string, THREE.Object3D>();
+    cloned.traverse((obj) => {
+      if (obj.name) namedNodes.set(obj.name, obj);
+    });
+
+    for (const [linkName, cfg] of Object.entries(linksCfg)) {
+      const node = namedNodes.get(linkName);
+      if (!node) continue;
+
+      const axis = new THREE.Vector3(cfg.axis[0], cfg.axis[1], cfg.axis[2]);
+      if (axis.lengthSq() < 1e-12) continue;
+      axis.normalize();
+
+      // If quantization folded mesh bounding-box offset + scale into a leaf node, insert a true pivot group
+      let pivotNode: THREE.Object3D = node;
+      const xmlPivot = profile.xmlPivotsThree.get(linkName);
+      const hasNonUnitScale =
+        Math.abs(node.scale.x - 1) > 1e-3 ||
+        Math.abs(node.scale.y - 1) > 1e-3 ||
+        Math.abs(node.scale.z - 1) > 1e-3;
+      const pivotDiffers = xmlPivot ? node.position.distanceToSquared(xmlPivot) > 1e-7 : false;
+
+      if (xmlPivot && (hasNonUnitScale || pivotDiffers) && node.parent) {
+        const parent = node.parent;
+        const pivotGroup = new THREE.Group();
+        pivotGroup.name = `${linkName}__pivot`;
+        pivotGroup.position.copy(xmlPivot);
+        parent.add(pivotGroup);
+        parent.remove(node);
+        node.position.sub(xmlPivot);
+        pivotGroup.add(node);
+        pivotNode = pivotGroup;
+      }
+
+      inst.links.push({
+        nodeName: linkName,
+        pivotNode,
+        restPos: pivotNode.position.clone(),
+        restQuat: pivotNode.quaternion.clone(),
+        joint: cfg.joint,
+        axis,
+        scale: Number.isFinite(cfg.scale) ? cfg.scale : 1,
+        slide: Boolean(cfg.slide),
+        rest: Number.isFinite(cfg.rest) ? cfg.rest : 0,
+        isFpvMount: Boolean(profile.fpvMountLinkName && linkName === profile.fpvMountLinkName),
+      });
+    }
+
+    inst.visualContainer.add(cloned);
+  }
+
+  private applyStickerNumber(inst: RobotInstance, stickerNumber: number): void {
+    if (inst.stickerMats.length === 0) return;
+    const normalized = VALID_STICKER_NUMBERS.has(stickerNumber) ? stickerNumber : 3;
+    const dedicatedTex = this.ensureStickerTexture(normalized);
+
+    if (dedicatedTex && inst.appliedStickerNum !== normalized) {
+      for (const mat of inst.stickerMats) {
+        mat.map = dedicatedTex;
+        mat.needsUpdate = true;
+      }
+      inst.appliedStickerNum = normalized;
+      return;
+    }
+
+    // While individual PNG loads, slice the embedded 6-column atlas texture cleanly
+    if (inst.appliedStickerNum !== -normalized && !dedicatedTex) {
+      const col = normalized === 7 ? 5 : normalized - 1;
+      for (const mat of inst.stickerMats) {
+        if (mat.map) {
+          const atlasSlice = mat.map.clone();
+          atlasSlice.needsUpdate = true;
+          atlasSlice.repeat.set(0.984 / 6, 1);
+          atlasSlice.offset.set((col + 0.008) / 6, 0);
+          mat.map = atlasSlice;
+          mat.needsUpdate = true;
+        }
+      }
+      inst.appliedStickerNum = -normalized;
+    }
+  }
+
+  /**
+   * Drive 2027 official LI01 9-state LED indicator (`RobotLedState` 0..8)
+   * across `armor_led`, `health_bar`, and `aux_led` material groups.
+   */
+  private updateRobotLeds(
+    inst: RobotInstance,
+    robot: RenderRobotState,
+    timeSec: number,
+  ): void {
+    const teamCol = robot.team === 'red' ? COL_TEAM_RED : COL_TEAM_BLUE;
+    const state = robot.ledState;
+
+    // 1. Armor plate LEDs (critical for Hikvision aimbot detection!)
+    let armorOn = robot.isAlive && state !== RobotLedState.Off;
+    let armorIntensity = 9.0;
+    if (state === RobotLedState.CriticalOffline) {
+      const blink = Math.floor(timeSec * 6) % 2 === 0;
+      armorOn = blink;
+      armorIntensity = 4.0;
+    } else if (state === RobotLedState.Respawning) {
+      armorOn = false;
+    }
+
+    for (const mat of inst.armorLedMats) {
+      if (armorOn) {
+        mat.emissive.copy(teamCol);
+        mat.emissiveIntensity = armorIntensity;
+      } else {
+        mat.emissive.copy(COL_OFF);
+        mat.emissiveIntensity = 0;
+      }
+    }
+
+    // 2. Auxiliary LEDs & tail health bar color/pattern per LI01 9 states
+    let auxCol = teamCol;
+    let auxIntensity = 5.5;
+    let barCol = teamCol;
+    let barIntensity = 6.0;
+    let barFraction = THREE.MathUtils.clamp(robot.hpRatio, 0, 1);
+    let wavePhase = -1;
+
+    switch (state) {
+      case RobotLedState.Normal:
+        auxCol = teamCol;
+        auxIntensity = robot.isAlive ? 5.2 : 0;
+        barCol = teamCol;
+        barIntensity = robot.isAlive ? 5.8 : 0;
+        break;
+
+      case RobotLedState.Buff: {
+        // Gold buff pulse (4 Hz)
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * Math.PI * 8));
+        auxCol = COL_GOLD;
+        auxIntensity = 7.2 * pulse;
+        barCol = teamCol;
+        barIntensity = 5.8;
+        break;
+      }
+
+      case RobotLedState.Invulnerable: {
+        // Bright cyan rapid pulse (8 Hz)
+        const on = (timeSec * 8) % 1 < 0.55;
+        auxCol = COL_CYAN;
+        auxIntensity = on ? 8.5 : 1.2;
+        barCol = COL_CYAN;
+        barIntensity = on ? 7.0 : 2.5;
+        break;
+      }
+
+      case RobotLedState.CriticalOffline: {
+        // Fast red offline blink (6 Hz)
+        const on = (timeSec * 6) % 1 < 0.5;
+        auxCol = COL_RED_ALERT;
+        auxIntensity = on ? 8.0 : 0.0;
+        barCol = COL_RED_ALERT;
+        barIntensity = on ? 7.5 : 0.0;
+        barFraction = 1.0;
+        break;
+      }
+
+      case RobotLedState.Off:
+        auxCol = COL_OFF;
+        auxIntensity = 0;
+        barCol = COL_OFF;
+        barIntensity = 0;
+        barFraction = 0;
+        break;
+
+      case RobotLedState.Warning: {
+        // Amber warning blink (3 Hz)
+        const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(timeSec * Math.PI * 6));
+        auxCol = COL_AMBER;
+        auxIntensity = 7.0 * pulse;
+        barCol = COL_AMBER;
+        barIntensity = 5.5;
+        break;
+      }
+
+      case RobotLedState.Healing: {
+        // Green healing wave
+        auxCol = COL_GREEN;
+        auxIntensity = 6.5;
+        barCol = COL_GREEN;
+        barIntensity = 6.5;
+        wavePhase = (timeSec / 1.1) % 1;
+        break;
+      }
+
+      case RobotLedState.Respawning: {
+        // Green respawn progress fill
+        auxCol = COL_GREEN;
+        auxIntensity = 5.8;
+        barCol = COL_GREEN;
+        barIntensity = 6.2;
+        barFraction = THREE.MathUtils.clamp(robot.respawnProgress, 0, 1);
+        break;
+      }
+
+      case RobotLedState.Penalty: {
+        // Rapid amber/red penalty flash (8 Hz)
+        const phase = Math.floor(timeSec * 8) % 2 === 0;
+        _tmpEmissive.copy(phase ? COL_AMBER : COL_RED_ALERT);
+        auxCol = _tmpEmissive;
+        auxIntensity = 8.0;
+        barCol = _tmpEmissive;
+        barIntensity = 7.5;
+        barFraction = 1.0;
+        break;
+      }
+    }
+
+    for (const mat of inst.auxLedMats) {
+      mat.emissive.copy(auxCol);
+      mat.emissiveIntensity = auxIntensity;
+    }
+
+    for (const mat of inst.healthBarMats) {
+      mat.emissive.copy(barCol);
+      mat.emissiveIntensity = barIntensity;
+    }
+
+    this.redrawHealthStrip(inst, barFraction, wavePhase, state === RobotLedState.Respawning);
+  }
+
+  private redrawHealthStrip(
+    inst: RobotInstance,
+    fraction: number,
+    wavePhase: number,
+    leftToRight: boolean,
+  ): void {
+    const canvas = inst.healthStripCanvas;
+    const tex = inst.healthStripTex;
+    if (!canvas || !tex) return;
+    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    if (!ctx) return;
+
+    const fracBucket = Math.round(fraction * 32);
+    const waveBucket = wavePhase >= 0 ? Math.round(wavePhase * 16) : -1;
+    const key = `${fracBucket}|${waveBucket}|${leftToRight ? 1 : 0}`;
+    if (key === inst.lastHealthStripKey) return;
+    inst.lastHealthStripKey = key;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#080808';
+    ctx.fillRect(0, 0, w, h);
+
+    if (fraction <= 0.001) {
+      tex.needsUpdate = true;
+      return;
+    }
+
+    if (leftToRight || wavePhase >= 0) {
+      const litW = Math.round(w * fraction);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, litW, h);
+      if (wavePhase >= 0 && litW > 2) {
+        const waveX = wavePhase * litW;
+        const grad = ctx.createLinearGradient(waveX - 12, 0, waveX + 12, 0);
+        grad.addColorStop(0, 'rgba(180,255,200,0.4)');
+        grad.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+        grad.addColorStop(1, 'rgba(180,255,200,0.4)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, litW, h);
+      }
+    } else {
+      // Symmetrical fill outward from center (official RoboMaster tail strip)
+      const halfLit = Math.round(w * 0.5 * fraction);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(w * 0.5) - halfLit, 0, halfLit * 2, h);
+    }
+
+    tex.needsUpdate = true;
+  }
+
+  private disposeInstance(inst: RobotInstance): void {
+    this.container.remove(inst.root);
+    if (inst.isPlaceholderVisual) {
+      disposeObjectTree(inst.visualContainer);
+    } else {
+      inst.visualContainer.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) m?.dispose();
+        }
+      });
+    }
+    inst.overheadBar.texture.dispose();
+    (inst.overheadBar.sprite.material as THREE.SpriteMaterial).dispose();
+    inst.healthStripTex?.dispose();
+  }
+
+  dispose(): void {
+    for (const inst of this.instances.values()) {
+      this.disposeInstance(inst);
+    }
+    this.instances.clear();
+    this.profiles.clear();
+    this.loadingProfiles.clear();
+    this.stickerTextures.clear();
+    this.loadingStickers.clear();
+  }
+}
+
+function inferMaterialGroupFromName(name: string): string {
+  const dot = name.lastIndexOf('.');
+  if (dot >= 0 && dot + 1 < name.length) {
+    return name.slice(dot + 1);
+  }
+  return '';
+}
