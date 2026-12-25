@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_STUN_URLS,
+  DEFAULT_TURN_CONFIG,
+  TurnCredentialResolver,
+  mintLocalTurnCredentials,
+  resolveIceServers,
+} from '../TurnCredentialResolver';
+
+describe('TurnCredentialResolver', () => {
+  it('provides domestic-friendly STUN defaults', () => {
+    expect(DEFAULT_STUN_URLS).toContain('stun:stun.miwifi.com:3478');
+    expect(DEFAULT_STUN_URLS).toContain('stun:stun.qq.com:3478');
+    expect(DEFAULT_STUN_URLS).toContain('stun:stun.cloudflare.com:3478');
+    expect(DEFAULT_STUN_URLS).toContain('stun:stun.l.google.com:19302');
+  });
+
+  it('Mode 2 (host-local-secret): mints RFC draft-uberti-behave-turn-rest HMAC-SHA1 credentials with 1h expiry', async () => {
+    const fixedNowMs = 1_760_000_000_000; // Unix sec 1760000000
+
+    // Mint via WebCrypto HMAC-SHA1
+    const mintedWebCrypto = await mintLocalTurnCredentials({
+      turnUrls: ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349'],
+      sharedSecret: 'super-secret-coturn-key',
+      peerId: 'sm1_a9f4c28e1b0d',
+      ttlSeconds: 3600,
+      nowMs: fixedNowMs,
+    });
+
+    expect(mintedWebCrypto.expiresAtUnixSec).toBe(1_760_003_600);
+    expect(mintedWebCrypto.username).toBe('1760003600:sm1_a9f4c28e1b0d');
+    expect(mintedWebCrypto.ttlSeconds).toBe(3600);
+    expect(mintedWebCrypto.urls).toEqual([
+      'turn:turn.example.com:3478?transport=udp',
+      'turns:turn.example.com:5349',
+    ]);
+    // SHA-1 digest is 20 bytes -> 28-char Base64 string ending with '='
+    expect(mintedWebCrypto.credential).toMatch(/^[A-Za-z0-9+/]{27}=$/);
+
+    // Verify pure-JS HMAC-SHA1 fallback (non-HTTPS LAN host) produces the exact bit-for-bit same credential
+    const mintedFallback = await mintLocalTurnCredentials({
+      turnUrls: ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349'],
+      sharedSecret: 'super-secret-coturn-key',
+      peerId: 'sm1_a9f4c28e1b0d',
+      ttlSeconds: 3600,
+      nowMs: fixedNowMs,
+      subtle: null,
+    });
+    expect(mintedFallback.credential).toBe(mintedWebCrypto.credential);
+    expect(mintedFallback.username).toBe(mintedWebCrypto.username);
+
+    // Resolve complete ICE server list via TurnCredentialResolver and confirm caching
+    const resolver = new TurnCredentialResolver({
+      ...DEFAULT_TURN_CONFIG,
+      mode: 'host-local-secret',
+      turnUrls: ['turn:turn.example.com:3478'],
+      sharedSecret: 'super-secret-coturn-key',
+      ttlSeconds: 3600,
+    });
+
+    const resolved1 = await resolver.resolve({ peerId: 'sm1_a9f4c28e1b0d', nowMs: fixedNowMs });
+    expect(resolved1.turnActive).toBe(true);
+    expect(resolved1.expiresAtUnixSec).toBe(1_760_003_600);
+    expect(resolved1.iceServers.length).toBe(DEFAULT_STUN_URLS.length + 1);
+    const turnEntry = resolved1.iceServers[resolved1.iceServers.length - 1];
+    expect(turnEntry.username).toBe('1760003600:sm1_a9f4c28e1b0d');
+    expect(turnEntry.credential).toBe(mintedWebCrypto.credential);
+
+    // Cached 30 minutes later -> same credential
+    const resolvedCached = await resolver.resolve({
+      peerId: 'sm1_a9f4c28e1b0d',
+      nowMs: fixedNowMs + 1800 * 1000,
+    });
+    expect(resolvedCached.expiresAtUnixSec).toBe(1_760_003_600);
+
+    // Within 60s refresh window -> freshly minted expiry
+    const resolvedRefreshed = await resolver.resolve({
+      peerId: 'sm1_a9f4c28e1b0d',
+      nowMs: fixedNowMs + 3550 * 1000,
+    });
+    expect(resolvedRefreshed.expiresAtUnixSec).toBe(1_760_007_150);
+  });
+
+  it('Mode 1 (cf-functions): fetches temporary credentials and degrades safely on 503', async () => {
+    const mockFetchOk = (async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe('/api/turn-credentials');
+      expect(init?.method).toBe('POST');
+      return new Response(
+        JSON.stringify({
+          iceServers: [
+            {
+              urls: ['turn:cf.example.com:3478'],
+              username: '1760003600:sm1_test',
+              credential: 'abc123==',
+            },
+          ],
+          expiresAtUnixSec: 1760003600,
+          ttlSeconds: 3600,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const okRes = await resolveIceServers(
+      { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions', cfEndpointUrl: '/api/turn-credentials' },
+      { peerId: 'sm1_test', fetchImpl: mockFetchOk }
+    );
+    expect(okRes.turnActive).toBe(true);
+    expect(okRes.iceServers.some((s) => s.username === '1760003600:sm1_test')).toBe(true);
+
+    const mockFetch503 = (async () =>
+      new Response(JSON.stringify({ error: 'TURN_NOT_CONFIGURED' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    const degraded = await resolveIceServers(
+      { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' },
+      { peerId: 'sm1_test', fetchImpl: mockFetch503 }
+    );
+    expect(degraded.turnActive).toBe(false);
+    expect(degraded.error).toBe('TURN_NOT_CONFIGURED');
+    expect(degraded.iceServers.length).toBe(DEFAULT_STUN_URLS.length);
+  });
+});

@@ -1,0 +1,228 @@
+import { describe, expect, it } from 'vitest';
+import {
+  APP_VERSION,
+  AmmoType,
+  HelloRejectCode,
+  ProtoVersionMismatchError,
+  RoomCommandKind,
+  decodeEnvelope,
+  encodeEnvelope,
+  getChannelForEnvelope,
+  validateHelloReq,
+  validateHelloResp,
+} from '../ProtoCodec';
+
+describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
+  it('round-trips HelloReq and enforces strict APP_VERSION = 0.13.0 gate', () => {
+    const encoded = encodeEnvelope({
+      helloReq: {
+        appVersion: APP_VERSION,
+        accountId: 'sm1_a9f4c28e1b0d',
+        displayName: 'Pilot Red-3',
+        authToken: 'tok-xyz',
+        platformKind: 'web',
+        platformId: 'cli_01',
+        roomCode: '482913',
+      },
+    });
+
+    const decoded = decodeEnvelope(encoded);
+    expect(decoded.payload).toBe('helloReq');
+    expect(decoded.helloReq?.appVersion).toBe('0.13.0');
+    expect(decoded.helloReq?.accountId).toBe('sm1_a9f4c28e1b0d');
+    expect(decoded.helloReq?.displayName).toBe('Pilot Red-3');
+    expect(decoded.helloReq?.roomCode).toBe('482913');
+    expect(validateHelloReq(decoded.helloReq).ok).toBe(true);
+
+    // Strict version gate throws on mismatch by default
+    expect(() =>
+      encodeEnvelope({
+        helloReq: { appVersion: '0.12.9', accountId: 'sm1_000000000000' },
+      })
+    ).toThrow(ProtoVersionMismatchError);
+
+    // Host validation rejects mismatched versions cleanly
+    const badWire = encodeEnvelope(
+      { helloReq: { appVersion: '0.12.9', accountId: 'sm1_000000000000' } },
+      { enforceVersionGate: false }
+    );
+    const badDecoded = decodeEnvelope(badWire);
+    const check = validateHelloReq(badDecoded.helloReq);
+    expect(check.ok).toBe(false);
+    expect(check.rejectCode).toBe(HelloRejectCode.APP_VERSION_MISMATCH);
+
+    expect(
+      validateHelloResp({ accepted: true, serverAppVersion: APP_VERSION, assignedPeerId: 'p1' }).ok
+    ).toBe(true);
+    expect(
+      validateHelloResp({ accepted: true, serverAppVersion: '0.12.0', assignedPeerId: 'p1' }).ok
+    ).toBe(false);
+  });
+
+  it('round-trips MatchTick including robots, negative ammo debt, buffs, territories, and power rune', () => {
+    const wire = encodeEnvelope({
+      matchTick: {
+        stage: 4,
+        phaseRemainingSeconds: 235.5,
+        redGold: 450,
+        blueGold: 320,
+        redBaseHp: 5000,
+        blueBaseHp: 4250,
+        redOutpostHp: 1500,
+        blueOutpostHp: 750,
+        redScore: 12,
+        blueScore: 8,
+        sequence: 9012,
+        resetSequence: 3,
+        currentRound: 1,
+        totalRounds: 3,
+        serverUnixMs: 1760000000123,
+        robots: [
+          {
+            robotId: 3,
+            hp: 200,
+            maxHp: 200,
+            heatLimit: 240,
+            ammoRemaining: -5, // Negative ammo debt deducted on next supply
+            reserve: 120,
+            level: 2,
+            currentHeat: 42.5,
+            chassisPowerWatts: 65,
+            chassisCutSeconds: 5.0,
+            overpowerRemainingSeconds: 2.5,
+            online: true,
+          },
+        ],
+        robotBuffs: [
+          {
+            robotId: 3,
+            buffKind: 2,
+            value: 1.5,
+            remainingSeconds: 15,
+            outpostSide: 1,
+          },
+        ],
+        territories: [
+          {
+            team: 0,
+            territoryKind: 1,
+            fullOwner: 0,
+            temporaryOwner: 1,
+            captureProgressSeconds: 4.5,
+            fullControlProgressSeconds: 12.0,
+            redActive: true,
+            blueActive: false,
+            highGroundHolder: 1,
+          },
+        ],
+        rune: {
+          angle: 1.25,
+          direction: -1,
+          stopped: false,
+          red: { stage: 2, large: true, lit: 0b10101, remaining: 8.5 },
+        },
+      },
+    });
+
+    const decoded = decodeEnvelope(wire);
+    expect(decoded.payload).toBe('matchTick');
+    expect(decoded.matchTick?.stage).toBe(4);
+    expect(decoded.matchTick?.redGold).toBe(450);
+    expect(decoded.matchTick?.sequence).toBe(9012);
+    expect(decoded.matchTick?.robots?.[0].robotId).toBe(3);
+    expect(decoded.matchTick?.robots?.[0].ammoRemaining).toBe(-5);
+    expect(decoded.matchTick?.robots?.[0].overpowerRemainingSeconds).toBe(2.5);
+    expect(decoded.matchTick?.territories?.[0].temporaryOwner).toBe(1);
+    expect(decoded.matchTick?.rune?.direction).toBe(-1);
+    expect(decoded.matchTick?.rune?.red?.lit).toBe(0b10101);
+  });
+
+  it('round-trips WorldFrame with packed robot bytes, joint arrays, and Z-up ores', () => {
+    const packed = new Uint8Array([1, 2, 3, 4, 22, 99, 255, 0, 128, 64]);
+    const wire = encodeEnvelope({
+      worldFrame: {
+        serverTimeUs: 9876543210,
+        packedRobots: packed,
+        mapId: 3,
+        manualOverrideMask: 0b101,
+        baseOpenMask: 0b10,
+        joints: [
+          {
+            robotId: 3,
+            angles: [0.45, -0.12, 1.5],
+            profileId: 'standard_infantry',
+          },
+        ],
+        ores: [
+          {
+            oreId: 2001,
+            oreLevel: 2,
+            position: { x: 14.0, y: 7.5, z: 0.25 },
+            orientation: { x: 0, y: 0, z: 0.7071, w: 0.7071 },
+            holderRobotId: 0,
+          },
+        ],
+      },
+    });
+
+    const decoded = decodeEnvelope(wire);
+    expect(decoded.payload).toBe('worldFrame');
+    expect(decoded.worldFrame?.serverTimeUs).toBe(9876543210);
+    expect(decoded.worldFrame?.packedRobots).toBeInstanceOf(Uint8Array);
+    expect(Array.from(decoded.worldFrame?.packedRobots ?? [])).toEqual(Array.from(packed));
+    expect(decoded.worldFrame?.joints?.[0].profileId).toBe('standard_infantry');
+    expect(decoded.worldFrame?.joints?.[0].angles?.[0]).toBeCloseTo(0.45, 5);
+    expect(decoded.worldFrame?.ores?.[0].oreId).toBe(2001);
+    expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);
+  });
+
+  it('round-trips FireShot with Z-up muzzle kinematics and measuredDischarge flag', () => {
+    const wire = encodeEnvelope({
+      fireShot: {
+        shotId: 77,
+        shooterId: 103,
+        delayMs: 14,
+        muzzlePos: { x: 12.25, y: 6.5, z: 0.42 },
+        muzzleVel: { x: -24.5, y: 1.2, z: 0.85 },
+        ammoType: AmmoType.AMMO_17MM,
+        serverTimeMs: 1760000012345,
+        protectHeat: true,
+        measuredDischarge: true,
+      },
+    });
+
+    const decoded = decodeEnvelope(wire);
+    expect(decoded.payload).toBe('fireShot');
+    expect(decoded.fireShot?.shotId).toBe(77);
+    expect(decoded.fireShot?.shooterId).toBe(103);
+    expect(decoded.fireShot?.muzzlePos?.x).toBeCloseTo(12.25, 5);
+    expect(decoded.fireShot?.muzzleVel?.x).toBeCloseTo(-24.5, 5);
+    expect(decoded.fireShot?.measuredDischarge).toBe(true);
+    expect(decoded.fireShot?.protectHeat).toBe(true);
+  });
+
+  it('maps envelopes accurately to the 4 canonical WebRTC/LiteNetLib channels', () => {
+    expect(getChannelForEnvelope('clientFrame')).toBe(0);
+    expect(getChannelForEnvelope('worldFrame')).toBe(0);
+    expect(getChannelForEnvelope('matchTick')).toBe(1);
+    expect(getChannelForEnvelope('roomPing')).toBe(1);
+    expect(getChannelForEnvelope('restingShots')).toBe(1);
+    expect(getChannelForEnvelope('fireShot')).toBe(2);
+    expect(getChannelForEnvelope('hitReport')).toBe(2);
+    expect(getChannelForEnvelope('helloReq')).toBe(3);
+    expect(getChannelForEnvelope('roomMeta')).toBe(3);
+    expect(getChannelForEnvelope('sightState')).toBe(3);
+
+    const cmdWire = encodeEnvelope({
+      roomCommand: {
+        kind: RoomCommandKind.SELECT_VEHICLE,
+        targetPeerId: 'peer-1',
+        value: 3,
+        text: 'hero_2027',
+      },
+    });
+    const cmdDecoded = decodeEnvelope(cmdWire);
+    expect(cmdDecoded.roomCommand?.kind).toBe(RoomCommandKind.SELECT_VEHICLE);
+    expect(cmdDecoded.roomCommand?.text).toBe('hero_2027');
+  });
+});
