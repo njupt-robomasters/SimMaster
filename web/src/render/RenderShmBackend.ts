@@ -765,7 +765,7 @@ export class RenderShmBackend implements IRenderBackend {
     // Prefer fire-and-forget sendEnvelope (no reqId -> no 60Hz render.status reply storm).
     if (typeof this.engineClient.sendEnvelope === 'function') {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastFrameEnvelopeMs < 15) return;
+      if (now - this.lastFrameEnvelopeMs < 6) return;
       this.lastFrameEnvelopeMs = now;
       this.engineClient.sendEnvelope({
         type: 'render.configure',

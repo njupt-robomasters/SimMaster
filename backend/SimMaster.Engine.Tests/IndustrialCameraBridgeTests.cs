@@ -152,4 +152,120 @@ public sealed class IndustrialCameraBridgeTests
         Assert.True(stats.MeasuredFps > 0);
         Assert.True(stats.BandwidthMbps > 0);
     }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(7, 5)]
+    [InlineData(15, 9)]
+    [InlineData(33, 17)]
+    [InlineData(1440, 1080)]
+    public void SimdPixelConversions_MatchScalarReferenceBitForBit_AcrossOddAndFullResDimensions(int width, int height)
+    {
+        int pixelCount = width * height;
+        var rgba = new byte[pixelCount * 4];
+        for (int i = 0; i < rgba.Length; i++)
+            rgba[i] = (byte)((i * 73 + 19) & 0xFF);
+
+        // 1. Verify SIMD RGBA -> BGRA swizzle matches scalar reference bit-for-bit
+        var bgraSimd = new byte[pixelCount * 4];
+        IndustrialCameraBridge.ConvertRgbaToBgra(rgba, bgraSimd);
+        for (int p = 0; p < pixelCount; p++)
+        {
+            int o = p * 4;
+            Assert.Equal(rgba[o + 2], bgraSimd[o]);
+            Assert.Equal(rgba[o + 1], bgraSimd[o + 1]);
+            Assert.Equal(rgba[o], bgraSimd[o + 2]);
+            Assert.Equal(rgba[o + 3], bgraSimd[o + 3]);
+        }
+
+        var frame = new IndustrialFrame(width, height, 1000L, bgraSimd);
+
+        // 2. Verify SIMD BayerRG8 matches scalar reference bit-for-bit (including odd widths)
+        var bayer = CameraPixels.Convert(frame, CameraFormat.BayerRG8);
+        Assert.Equal(pixelCount, bayer.Length);
+        for (int y = 0; y < height; y++)
+        {
+            int offset = 2 - (y & 1);
+            int end = (y + 1) * width;
+            for (int i = y * width; i < end; i += 2)
+            {
+                Assert.Equal(bgraSimd[i * 4 + offset], bayer[i]);
+                if (i + 1 < end)
+                    Assert.Equal(bgraSimd[i * 4 + offset + 3], bayer[i + 1]);
+            }
+        }
+
+        // 3. Verify Rgb8 / Bgr8 / Mono8 / Yuy2 exactness on non-trivial sizes
+        if (width <= 64)
+        {
+            var rgb = CameraPixels.Convert(frame, CameraFormat.Rgb8);
+            var bgr = CameraPixels.Convert(frame, CameraFormat.Bgr8);
+            var mono = CameraPixels.Convert(frame, CameraFormat.Mono8);
+            Assert.Equal(pixelCount * 3, rgb.Length);
+            Assert.Equal(pixelCount * 3, bgr.Length);
+            Assert.Equal(pixelCount, mono.Length);
+            for (int i = 0; i < pixelCount; i++)
+            {
+                Assert.Equal(bgraSimd[4 * i + 2], rgb[3 * i]);
+                Assert.Equal(bgraSimd[4 * i + 1], rgb[3 * i + 1]);
+                Assert.Equal(bgraSimd[4 * i], rgb[3 * i + 2]);
+                Assert.Equal(bgraSimd[4 * i], bgr[3 * i]);
+                Assert.Equal(bgraSimd[4 * i + 1], bgr[3 * i + 1]);
+                Assert.Equal(bgraSimd[4 * i + 2], bgr[3 * i + 2]);
+                byte expectedMono = (byte)((29 * bgraSimd[4 * i] + 150 * bgraSimd[4 * i + 1] + 77 * bgraSimd[4 * i + 2] + 128) >> 8);
+                Assert.Equal(expectedMono, mono[i]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Bridge_FullRes1440x1080Rgba8Throughput_SustainsHighFpsWithSimd()
+    {
+        const int w = 1440;
+        const int h = 1080;
+        var stream = new CameraStream { Settings = new IndustrialCameraSettings(w, h, 120, 2000, 0) };
+        stream.SetStreaming(true);
+        var bridge = new IndustrialCameraBridge(stream);
+
+        var rgba = new byte[w * h * 4];
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            rgba[i] = 220;
+            rgba[i + 1] = 30;
+            rgba[i + 2] = 15;
+            rgba[i + 3] = 255;
+        }
+        var packet = SmicFrameParser.Encode(SmicCodec.Rgba8, w, h, 1_000_000UL, 1, rgba);
+        byte[]? bayerScratch = null;
+
+        // Warmup JIT
+        Assert.True(bridge.IngestFrame(packet, out _, out var warmErr), warmErr);
+        var warmFrame = await stream.ReadAsync(CancellationToken.None);
+        CameraPixels.ConvertInto(warmFrame, CameraFormat.BayerRG8, ref bayerScratch);
+        stream.Return(warmFrame);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        const int frames = 20;
+        for (uint seq = 2; seq < 2 + frames; seq++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(24, 4), seq);
+            Assert.True(bridge.IngestFrame(packet, out _, out var err), err);
+            var f = await stream.ReadAsync(CancellationToken.None);
+            try
+            {
+                int len = CameraPixels.ConvertInto(f, CameraFormat.BayerRG8, ref bayerScratch);
+                Assert.Equal(w * h, len);
+                Assert.Equal(220, bayerScratch![0]); // R
+                Assert.Equal(30, bayerScratch![1]);  // G
+            }
+            finally
+            {
+                stream.Return(f);
+            }
+        }
+        sw.Stop();
+
+        double avgMs = sw.Elapsed.TotalMilliseconds / frames;
+        Assert.True(avgMs < 20.0, $"Expected fast 1440x1080 RGBA8->BGRA->BayerRG8 throughput, got {avgMs:F2} ms/frame");
+    }
 }

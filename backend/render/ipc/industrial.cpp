@@ -1,7 +1,9 @@
 #include "industrial.hpp"
 #include "payload.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <stdexcept>
 
 using namespace Diligent;
@@ -43,28 +45,46 @@ json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json
         exposure < 10 || exposure > 1000000 || gain < 0 || gain > 48 || owner.empty() || arenaId.empty())
         throw std::invalid_argument("Invalid industrial camera parameters");
 
-    auto next = std::make_unique<OffscreenTargets>();
-    next->ensure(g, static_cast<unsigned>(w), static_cast<unsigned>(h), true);
-    const uint32_t nextRevision = revision + 1;
-    const auto name = "simmaster_cam_" + std::to_string(platform::processId()) + "_" + std::to_string(nextRevision);
-    platform::SharedFramebuffer nextPixels;
-    if (!nextPixels.create(name, next->width, next->height)) {
-        next->releaseAll(g);
-        throw std::runtime_error("Camera framebuffer allocation failed");
+    const unsigned uw = static_cast<unsigned>(w);
+    const unsigned uh = static_cast<unsigned>(h);
+    const bool reuseSurface = targets && targets->width == uw && targets->height == uh &&
+                              pixels.isValid() && pixels.width() == uw && pixels.height() == uh;
+    if (!reuseSurface) {
+        auto next = std::make_unique<OffscreenTargets>();
+        next->ensure(g, uw, uh, true);
+        const uint32_t nextRevision = revision + 1;
+        const auto name = "simmaster_cam_" + std::to_string(platform::processId()) + "_" + std::to_string(nextRevision);
+        platform::SharedFramebuffer nextPixels;
+        if (!nextPixels.create(name, next->width, next->height)) {
+            next->releaseAll(g);
+            throw std::runtime_error("Camera framebuffer allocation failed");
+        }
+        if (targets) targets->releaseAll(g);
+        targets = std::move(next);
+        pixels.swap(nextPixels);
+        nextPixels.destroy();
+        revision = nextRevision;
+        pending = false;
     }
-    if (targets) targets->releaseAll(g);
-    targets = std::move(next);
-    pixels.swap(nextPixels);
-    nextPixels.destroy();
-    revision = nextRevision;
     view.owner = owner;
     arena = arenaId;
     profile.imaging = Imaging::preset(2);
     profile.imaging.gainDb = static_cast<float>(gain);
     profile.exposureMs = static_cast<float>(exposure * .001);
+    if (const auto *ae = params.find("autoExposure"))
+        profile.imaging.automatic = ae->asBool(false);
+    if (const auto *ev = params.find("exposureEv")) {
+        const double evVal = ev->asDouble(0.0);
+        if (std::isfinite(evVal))
+            profile.imaging.ev = std::clamp(static_cast<float>(evVal), -6.f, 6.f);
+    }
+    if (const auto *fov = params.find("fovDeg")) {
+        const double fovVal = fov->asDouble(profile.imaging.fovDeg);
+        if (std::isfinite(fovVal))
+            profile.imaging.fovDeg = std::clamp(static_cast<float>(fovVal), 20.f, 120.f);
+    }
     camera.setFovDeg(profile.imaging.fovDeg);
     fps = rate;
-    pending = false;
     return json::Object{{"enabled", true}, {"sharedMemory", shmDescriptor(pixels, revision)}};
 }
 
@@ -78,6 +98,16 @@ void IndustrialCamera::pose(const json::Value &params) {
     view.forward = vectorParam(params, "forward");
     view.right = vectorParam(params, "right");
     view.up = vectorParam(params, "up");
+    if (const auto *fov = params.find("fovDeg")) {
+        const double fovVal = fov->asDouble(profile.imaging.fovDeg);
+        if (std::isfinite(fovVal)) {
+            const float clamped = std::clamp(static_cast<float>(fovVal), 20.f, 120.f);
+            if (std::abs(clamped - profile.imaging.fovDeg) > 1e-3f) {
+                profile.imaging.fovDeg = clamped;
+                camera.setFovDeg(clamped);
+            }
+        }
+    }
     pending = true;
     lastPose = Clock::now();
 }

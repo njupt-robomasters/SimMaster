@@ -8,6 +8,7 @@ import {
 import {
   codecNameToSmicCodec,
   packSmicFrame,
+  packSmicFrameInto,
   smicCodecToName,
   unpackSmicFrame,
 } from './SmicPacker';
@@ -112,5 +113,38 @@ describe('SmicPacker (32-byte little-endian SMIC protocol)', () => {
       payload: new Uint8Array(16),
     }).subarray(0, SMIC_HEADER_BYTES + 8);
     expect(() => unpackSmicFrame(truncated)).toThrow(RangeError);
+  });
+
+  it('reuses backing buffer via packSmicFrameInto without per-frame allocations when capacity suffices', () => {
+    const p1: IndustrialFramePacket = {
+      seq: 7,
+      timestampNs: 1000n,
+      width: 16,
+      height: 8,
+      codec: 'rgba',
+      payload: new Uint8Array(16 * 8 * 4).fill(0xab),
+    };
+    const r1 = packSmicFrameInto(p1, null);
+    expect(r1.packet.byteLength).toBe(SMIC_HEADER_BYTES + p1.payload.byteLength);
+
+    const p2: IndustrialFramePacket = {
+      seq: 8,
+      timestampNs: 2000n,
+      width: 8,
+      height: 4,
+      codec: 'rgba',
+      payload: new Uint8Array(8 * 4 * 4).fill(0x55),
+    };
+    const r2 = packSmicFrameInto(p2, r1.buffer);
+    // Exact same backing ArrayBuffer reused with tightly sliced view!
+    expect(r2.buffer).toBe(r1.buffer);
+    expect(r2.packet.buffer).toBe(r1.buffer.buffer);
+    expect(r2.packet.byteLength).toBe(SMIC_HEADER_BYTES + p2.payload.byteLength);
+
+    const unpacked = unpackSmicFrame(r2.packet);
+    expect(unpacked.seq).toBe(8);
+    expect(unpacked.width).toBe(8);
+    expect(unpacked.height).toBe(4);
+    expect(unpacked.payload[0]).toBe(0x55);
   });
 });

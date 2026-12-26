@@ -252,7 +252,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const sensorsConfigureBefore = activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure').length;
     expect(sensorsConfigureBefore).toBe(0);
 
-    // Push device-driven GenICam update from Engine: ExposureTime=4000us (4ms), Gain=12dB, 1280x720@90fps (capped to 60 for Web capture)
+    // Push device-driven GenICam update from Engine: ExposureTime=4000us (4ms), Gain=12dB, 1280x720@90fps (supported up to 120 FPS)
     activeSocket!.emitServer({
       type: 'sensors.status',
       payload: makeSensorsStatus({
@@ -287,13 +287,14 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(expAfter).toBeCloseTo((4.0 / 16.0) * Math.pow(10, 12.0 / 20.0), 4);
     expect(computeImagingExposure(rq1.aimbotImaging)).toBeCloseTo(expAfter, 6);
 
-    // Verify IndustrialCameraStreamer.configure received 1280x720 @ 60fps cap
+    // Verify IndustrialCameraStreamer.configure received 1280x720 @ 90fps (within 10..120fps Web ceiling)
     const lastCfg = configuredCalls[configuredCalls.length - 1];
     expect(lastCfg).toBeDefined();
     expect(lastCfg.enabled).toBe(true);
     expect(lastCfg.width).toBe(1280);
     expect(lastCfg.height).toBe(720);
-    expect(lastCfg.targetFps).toBe(60);
+    expect(lastCfg.targetFps).toBe(90);
+    expect(lastCfg.codec).toBe('rgba');
     expect(qualityCalls.some((q) => q.aimbotImaging.exposureMs === 4 && q.aimbotImaging.gainDb === 12)).toBe(true);
 
     // Push revision=2 with AutoExposure=true and extreme/odd values -> clamped cleanly
@@ -326,7 +327,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const lastCfg2 = configuredCalls[configuredCalls.length - 1];
     expect(lastCfg2.width).toBe(1280); // even clamped
     expect(lastCfg2.height).toBe(64);  // min 64 even
-    expect(lastCfg2.targetFps).toBe(60);
+    expect(lastCfg2.targetFps).toBe(120); // 240 clamped to 120fps ceiling
 
     // STRICT ONE-WAY GUARANTEE: zero sensors.configure messages bounced back to Engine!
     const sensorsConfigureAfter = activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure').length;
@@ -341,7 +342,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const norm = normalizeCameraLiveSettings({
       width: 129,
       height: 97,
-      frameRate: 120,
+      frameRate: 240, // clamps to 120 fps ceiling
       exposureUs: 5, // 0.005 ms -> clamps to 0.01 ms
       gainDb: -4,    // clamps to 0 dB
       autoExposure: false,
@@ -350,7 +351,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     });
     expect(norm.width).toBe(128);
     expect(norm.height).toBe(96);
-    expect(norm.frameRate).toBe(60);
+    expect(norm.frameRate).toBe(120);
     expect(norm.exposureMs).toBe(0.01);
     expect(norm.gainDb).toBe(0);
 

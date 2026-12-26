@@ -41,8 +41,25 @@ export function smicCodecToName(codec: number): IndustrialFramePacket['codec'] |
  * 32..end: payload bytes
  */
 export function packSmicFrame(packet: IndustrialFramePacket): Uint8Array {
+  return packSmicFrameInto(packet, null).packet;
+}
+
+/**
+ * Zero-allocation SMIC packer reusing a caller-owned scratch buffer across frames.
+ * Returns both the tightly sized packet view (`subarray(0, 32 + payloadLength)`) and
+ * the backing buffer to retain for subsequent calls.
+ */
+export function packSmicFrameInto(
+  packet: IndustrialFramePacket,
+  reusableBuffer?: Uint8Array | null,
+): { packet: Uint8Array; buffer: Uint8Array } {
   const payloadLen = packet.payload.byteLength;
-  const out = new Uint8Array(SMIC_HEADER_BYTES + payloadLen);
+  const totalBytes = SMIC_HEADER_BYTES + payloadLen;
+  const backing =
+    reusableBuffer && reusableBuffer.byteLength >= totalBytes
+      ? reusableBuffer
+      : new Uint8Array(totalBytes);
+  const out = backing.byteLength === totalBytes ? backing : backing.subarray(0, totalBytes);
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
 
   view.setUint32(0, SMIC_MAGIC, true);
@@ -54,7 +71,7 @@ export function packSmicFrame(packet: IndustrialFramePacket): Uint8Array {
   view.setUint32(28, payloadLen >>> 0, true);
 
   out.set(packet.payload, SMIC_HEADER_BYTES);
-  return out;
+  return { packet: out, buffer: backing };
 }
 
 /**

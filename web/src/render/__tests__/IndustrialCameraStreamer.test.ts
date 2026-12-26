@@ -1188,4 +1188,156 @@ describe('IndustrialCameraStreamer offscreen exposure, ACES/sRGB post-pass & zer
     // Every allocated GPUBuffer is destroyed on dispose()
     expect(createdBuffers.every((b) => b.destroyed)).toBe(true);
   });
+
+  it('WT-86 WebGL2 async double-buffered PBO readback: uses GPU uFlipY, non-blocking clientWaitSync, zero sync readRenderTargetPixels stall, and cleans up PBO/syncs on resize & dispose', () => {
+    const w = 160;
+    const h = 120;
+    const streamer = new IndustrialCameraStreamer();
+    streamer.configure({
+      enabled: true,
+      width: w,
+      height: h,
+      targetFps: 60,
+      codec: 'rgba',
+      jpegQuality: 0.8,
+      exposureEv: -3.0,
+      reusePayloadBuffer: true,
+    });
+
+    const receivedFirstPixels: Array<[number, number, number, number]> = [];
+    streamer.subscribe((pkt) => {
+      receivedFirstPixels.push([pkt.payload[0], pkt.payload[1], pkt.payload[2], pkt.payload[3]]);
+    });
+
+    interface FakePbo {
+      id: number;
+      data: Uint8Array;
+      deleted: boolean;
+    }
+    interface FakeSync {
+      id: number;
+      ready: boolean;
+      deleted: boolean;
+    }
+
+    const pbos: FakePbo[] = [];
+    const syncs: FakeSync[] = [];
+    let boundPbo: FakePbo | null = null;
+    let frameCounter = 0;
+
+    const mockGl2 = {
+      PIXEL_PACK_BUFFER: 0x88eb,
+      STREAM_READ: 0x88e1,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      SYNC_GPU_COMMANDS_COMPLETE: 0x9117,
+      ALREADY_SIGNALED: 0x911a,
+      CONDITION_SATISFIED: 0x911c,
+      TIMEOUT_EXPIRED: 0x911b,
+      WAIT_FAILED: 0x911d,
+      createBuffer: vi.fn(() => {
+        const pbo: FakePbo = { id: pbos.length + 1, data: new Uint8Array(0), deleted: false };
+        pbos.push(pbo);
+        return pbo;
+      }),
+      deleteBuffer: vi.fn((b: FakePbo) => {
+        b.deleted = true;
+      }),
+      bindBuffer: vi.fn((_target: number, b: FakePbo | null) => {
+        boundPbo = b;
+      }),
+      bufferData: vi.fn((_target: number, size: number) => {
+        if (boundPbo) boundPbo.data = new Uint8Array(size);
+      }),
+      readPixels: vi.fn((_x: number, _y: number, rw: number, rh: number, _fmt: number, _type: number, offset: number) => {
+        expect(offset).toBe(0);
+        expect(boundPbo).not.toBeNull();
+        frameCounter += 1;
+        boundPbo!.data.fill(0);
+        // Tag pixel 0 with frameCounter so we verify exact slot order & top-down data
+        boundPbo!.data[0] = frameCounter * 40;
+        boundPbo!.data[1] = 15;
+        boundPbo!.data[2] = 200;
+        boundPbo!.data[3] = 255;
+        expect(boundPbo!.data.byteLength).toBe(rw * rh * 4);
+      }),
+      fenceSync: vi.fn(() => {
+        const s: FakeSync = { id: syncs.length + 1, ready: false, deleted: false };
+        syncs.push(s);
+        return s;
+      }),
+      clientWaitSync: vi.fn((s: FakeSync, _flags: number, timeout: number) => {
+        expect(timeout).toBe(0); // Strictly non-blocking!
+        return s.ready ? 0x911a : 0x911b;
+      }),
+      deleteSync: vi.fn((s: FakeSync) => {
+        s.deleted = true;
+      }),
+      getBufferSubData: vi.fn((_target: number, _offset: number, dst: Uint8ClampedArray) => {
+        expect(boundPbo).not.toBeNull();
+        dst.set(boundPbo!.data);
+      }),
+      flush: vi.fn(),
+    };
+
+    const readRenderTargetPixelsSpy = vi.fn();
+    let currentTarget: THREE.WebGLRenderTarget | null = null;
+    let lastPostFlipY = -1;
+    const mockWebGlRenderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      toneMappingExposure: 1.0,
+      getContext: () => mockGl2,
+      getRenderTarget: () => currentTarget,
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => {
+        currentTarget = t;
+      },
+      clear: vi.fn(),
+      render: vi.fn((sc: THREE.Scene) => {
+        const mesh = sc.children[0] as THREE.Mesh | undefined;
+        const mat = mesh?.material as THREE.ShaderMaterial | undefined;
+        if (mat?.uniforms?.uFlipY) {
+          lastPostFlipY = mat.uniforms.uFlipY.value as number;
+        }
+      }),
+      readRenderTargetPixels: readRenderTargetPixelsSpy,
+    } as unknown as THREE.WebGLRenderer;
+
+    const scene = new THREE.Scene();
+
+    try {
+      // Tick 1 (1000 ms): submits async DMA into PBO[0] with GPU uFlipY=1.0, zero sync stall
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, mockWebGlRenderer, 1000, null, 3);
+      expect(pbos).toHaveLength(2);
+      expect(syncs).toHaveLength(1);
+      expect(lastPostFlipY).toBe(1.0);
+      expect(boundPbo).toBeNull(); // PIXEL_PACK_BUFFER cleanly unbound!
+      expect(readRenderTargetPixelsSpy).not.toHaveBeenCalled();
+      expect(receivedFirstPixels).toHaveLength(0);
+
+      // Tick 2 (1016.0 ms — 0.67 ms early VSync jitter at 60 FPS!):
+      // Sync 0 completes -> drains PBO[0] AND submits PBO[1] without skipping a beat!
+      syncs[0].ready = true;
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, mockWebGlRenderer, 1016.0, null, 3);
+      expect(syncs[0].deleted).toBe(true);
+      expect(syncs).toHaveLength(2);
+      expect(receivedFirstPixels).toEqual([[40, 15, 200, 255]]);
+      expect(boundPbo).toBeNull();
+
+      // Tick 3 (1032.2 ms): Sync 1 completes -> drains PBO[1] & reuses PBO[0]
+      syncs[1].ready = true;
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, mockWebGlRenderer, 1032.2, null, 3);
+      expect(syncs[1].deleted).toBe(true);
+      expect(receivedFirstPixels).toEqual([
+        [40, 15, 200, 255],
+        [80, 15, 200, 255],
+      ]);
+      expect(readRenderTargetPixelsSpy).not.toHaveBeenCalled();
+    } finally {
+      streamer.dispose();
+    }
+
+    // All PBO buffers and pending sync objects are cleanly deleted on dispose()
+    expect(pbos.every((b) => b.deleted)).toBe(true);
+    expect(syncs.every((s) => s.deleted)).toBe(true);
+  });
 });

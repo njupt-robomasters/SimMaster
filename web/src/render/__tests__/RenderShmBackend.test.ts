@@ -472,4 +472,50 @@ describe('RenderShmBackend', () => {
 
     backend.dispose();
   });
+
+  it('forwards industrialCamera mount pose in render.configure frame envelope while keeping JS industrial source null', async () => {
+    const sentEnvelopes: Array<{ type: string; payload: unknown }> = [];
+    const transport: RenderEngineTransport = {
+      isConnected: () => true,
+      sendRequest: vi.fn(async () => ({
+        available: true,
+        running: true,
+        shmName: 'simmaster_fb_1',
+        width: 1280,
+        height: 720,
+        backendName: 'Render · D3D12',
+        activeGpu: 'RTX Test',
+      }) as never),
+      sendEnvelope: vi.fn((env) => {
+        sentEnvelopes.push(env);
+        return true;
+      }),
+      onStatePush: () => () => {},
+    };
+
+    const backend = new RenderShmBackend({ engineClient: transport });
+    await backend.init(createMockCanvas(1280, 720), DEFAULT_RENDER_QUALITY);
+    expect(backend.getIndustrialCameraSource()).toBeNull();
+
+    const frameWithIndustrial: RenderFrameState = {
+      ...createSampleFrame('rmuc2027_7v7'),
+      industrialCamera: {
+        position: { x: 0.2, y: 0, z: 0.55 },
+        target: { x: 4.2, y: 0, z: 0.55 },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 56,
+        nearM: 0.04,
+        farM: 120,
+      },
+    };
+    backend.render(frameWithIndustrial);
+
+    expect(sentEnvelopes).toHaveLength(1);
+    expect(sentEnvelopes[0].type).toBe('render.configure');
+    expect((sentEnvelopes[0].payload as { frame?: RenderFrameState }).frame?.industrialCamera).toEqual(
+      frameWithIndustrial.industrialCamera,
+    );
+
+    backend.dispose();
+  });
 });

@@ -883,6 +883,10 @@ export class LocalEngineClient {
     if (!decodeSmicHeader(frame)) {
       throw new Error('Invalid SMIC binary frame header or length');
     }
+    const buffered = (this.ws as unknown as { bufferedAmount?: number }).bufferedAmount;
+    if (typeof buffered === 'number' && buffered > 16 * 1024 * 1024) {
+      return false;
+    }
     try {
       this.ws.send(frame);
       return true;

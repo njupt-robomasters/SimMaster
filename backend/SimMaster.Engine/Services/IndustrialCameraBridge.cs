@@ -1,6 +1,10 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using SimMaster.Core;
 using SimMaster.Engine.Protocol;
 using SimMaster.Sensors;
@@ -142,12 +146,21 @@ public sealed class IndustrialCameraBridge
     private long _totalBytes;
     private long _windowBytes;
     private bool _hasLastSeq;
+    private bool _lastFrameWasNative;
     private uint _lastSeq;
+    private ulong _lastNativeSeq;
     private int _lastWidth;
     private int _lastHeight;
     private SmicCodec _lastCodec;
     private double _measuredFps;
     private double _bandwidthMbps;
+
+    private static readonly Vector256<byte> RgbaToBgraMask256 = Vector256.Create(
+        (byte)2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+
+    private static readonly Vector128<byte> RgbaToBgraMask128 = Vector128.Create(
+        (byte)2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
 
     public event Action<IndustrialFrame>? FrameDecoded;
     public event Action<ReadOnlyMemory<byte>, SmicFrameHeader>? MjpegFrameReceived;
@@ -213,9 +226,10 @@ public sealed class IndustrialCameraBridge
 
         lock (_gate)
         {
-            if (_hasLastSeq && header.Seq > _lastSeq + 1)
+            if (_hasLastSeq && !_lastFrameWasNative && header.Seq > _lastSeq + 1)
                 _droppedFrames += header.Seq - _lastSeq - 1;
             _hasLastSeq = true;
+            _lastFrameWasNative = false;
             _lastSeq = header.Seq;
             _lastWidth = width;
             _lastHeight = height;
@@ -318,51 +332,127 @@ public sealed class IndustrialCameraBridge
         return true;
     }
 
-    private static void ConvertRgbaToBgra(ReadOnlySpan<byte> rgba, Span<byte> bgra)
+    /// <summary>
+    /// Zero-copy native BGRA8 ingress for Diligent RT (<c>render.exe</c>) shared-memory camera frames.
+    /// Bypasses WebSocket framing, RGBA->BGRA swizzling, and JPEG encode/decode completely.
+    /// </summary>
+    public bool IngestNativeBgraFrame(int width, int height, long timestampNs, ulong seq, byte[] bgraPixels)
     {
-        for (int i = 0; i < rgba.Length; i += 4)
+        if (width < 2 || height < 2 || width > SmicFrameParser.MaxDimension || height > SmicFrameParser.MaxDimension)
+            return false;
+        int requiredBytes = checked(width * height * 4);
+        if (bgraPixels is null || bgraPixels.Length < requiredBytes)
+            return false;
+
+        var nowTicks = Stopwatch.GetTimestamp();
+        CameraStream? stream;
+        lock (_gate)
         {
-            bgra[i] = rgba[i + 2];     // B
-            bgra[i + 1] = rgba[i + 1]; // G
-            bgra[i + 2] = rgba[i];     // R
-            bgra[i + 3] = rgba[i + 3]; // A
+            if (_hasLastSeq && _lastFrameWasNative && seq > _lastNativeSeq + 1)
+                _droppedFrames += (long)(seq - _lastNativeSeq - 1);
+            _hasLastSeq = true;
+            _lastFrameWasNative = true;
+            _lastNativeSeq = seq;
+            _lastSeq = unchecked((uint)seq);
+            _lastWidth = width;
+            _lastHeight = height;
+            _lastCodec = SmicCodec.Rgba8;
+            _totalFrames++;
+            _decodedFrames++;
+            _totalBytes += requiredBytes;
+            RecordWindowUnlocked(nowTicks, requiredBytes);
+            stream = _targetStream;
+        }
+
+        var industrialFrame = new IndustrialFrame(width, height, timestampNs, bgraPixels);
+        FrameDecoded?.Invoke(industrialFrame);
+        if (stream is not null)
+        {
+            PublishToCameraStream(stream, industrialFrame);
+        }
+        return true;
+    }
+
+    internal static void ConvertRgbaToBgra(ReadOnlySpan<byte> rgba, Span<byte> bgra)
+    {
+        int len = Math.Min(rgba.Length, bgra.Length) & ~3;
+        if (len <= 0) return;
+
+        ref byte src = ref MemoryMarshal.GetReference(rgba);
+        ref byte dst = ref MemoryMarshal.GetReference(bgra);
+        int i = 0;
+
+        if (Avx2.IsSupported && len >= 32)
+        {
+            var mask = RgbaToBgraMask256;
+            int simdEnd = len - 32;
+            for (; i <= simdEnd; i += 32)
+            {
+                var v = Vector256.LoadUnsafe(ref src, (nuint)i);
+                Avx2.Shuffle(v, mask).StoreUnsafe(ref dst, (nuint)i);
+            }
+        }
+        if (Vector128.IsHardwareAccelerated && len - i >= 16)
+        {
+            var mask = RgbaToBgraMask128;
+            int simdEnd = len - 16;
+            for (; i <= simdEnd; i += 16)
+            {
+                var v = Vector128.LoadUnsafe(ref src, (nuint)i);
+                Vector128.Shuffle(v, mask).StoreUnsafe(ref dst, (nuint)i);
+            }
+        }
+        for (; i < len; i += 4)
+        {
+            byte r = Unsafe.Add(ref src, i);
+            byte g = Unsafe.Add(ref src, i + 1);
+            byte b = Unsafe.Add(ref src, i + 2);
+            byte a = Unsafe.Add(ref src, i + 3);
+            Unsafe.Add(ref dst, i) = b;
+            Unsafe.Add(ref dst, i + 1) = g;
+            Unsafe.Add(ref dst, i + 2) = r;
+            Unsafe.Add(ref dst, i + 3) = a;
         }
     }
 
-    private bool TryDecodeMjpegToBgra(ReadOnlySpan<byte> jpegBytes, int expectedWidth, int expectedHeight, byte[] destBgra)
+    private unsafe bool TryDecodeMjpegToBgra(ReadOnlySpan<byte> jpegBytes, int expectedWidth, int expectedHeight, byte[] destBgra)
     {
         if (_customMjpegDecoder is not null)
             return _customMjpegDecoder(jpegBytes, expectedWidth, expectedHeight, destBgra);
 
-        if (jpegBytes.Length < 4)
+        if (jpegBytes.Length < 4 || destBgra.Length < checked(expectedWidth * expectedHeight * 4))
             return false;
 
         try
         {
-            using var skData = SKData.CreateCopy(jpegBytes);
-            using var codec = SKCodec.Create(skData);
-            if (codec is null) return false;
-
-            var targetInfo = new SKImageInfo(expectedWidth, expectedHeight, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            using var decoded = new SKBitmap(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            var result = codec.GetPixels(decoded.Info, decoded.GetPixels());
-            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
-                return false;
-
-            if (decoded.Width == expectedWidth && decoded.Height == expectedHeight)
+            fixed (byte* pJpeg = jpegBytes)
             {
-                var span = decoded.GetPixelSpan();
-                var copyLen = Math.Min(span.Length, expectedWidth * expectedHeight * 4);
-                span[..copyLen].CopyTo(destBgra);
+                using var skData = SKData.Create((nint)pJpeg, jpegBytes.Length);
+                using var codec = SKCodec.Create(skData);
+                if (codec is null) return false;
+
+                var targetInfo = new SKImageInfo(expectedWidth, expectedHeight, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                if (codec.Info.Width == expectedWidth && codec.Info.Height == expectedHeight)
+                {
+                    fixed (byte* pDst = destBgra)
+                    {
+                        var directResult = codec.GetPixels(targetInfo, (nint)pDst);
+                        return directResult is SKCodecResult.Success or SKCodecResult.IncompleteInput;
+                    }
+                }
+
+                using var decoded = new SKBitmap(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                var result = codec.GetPixels(decoded.Info, decoded.GetPixels());
+                if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+                    return false;
+
+                using var resized = decoded.Resize(targetInfo, SKFilterQuality.Low);
+                if (resized is null) return false;
+                var resizedSpan = resized.GetPixelSpan();
+                var len = Math.Min(resizedSpan.Length, expectedWidth * expectedHeight * 4);
+                resizedSpan[..len].CopyTo(destBgra);
                 return true;
             }
-
-            using var resized = decoded.Resize(targetInfo, SKFilterQuality.Low);
-            if (resized is null) return false;
-            var resizedSpan = resized.GetPixelSpan();
-            var len = Math.Min(resizedSpan.Length, expectedWidth * expectedHeight * 4);
-            resizedSpan[..len].CopyTo(destBgra);
-            return true;
         }
         catch
         {
