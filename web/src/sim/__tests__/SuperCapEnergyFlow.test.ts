@@ -195,8 +195,9 @@ function makeSnapshot(overrides: Partial<WebMatchSnapshot> = {}): WebMatchSnapsh
 
 function makeLocalAssetFetch(): typeof fetch {
   return (async (input: RequestInfo | URL) => {
-    const raw = String(input).replace(/^\.\/assets\//, '');
-    const fullPath = path.join(ASSETS_ROOT, raw);
+    const raw = typeof input === 'string' ? input : input.toString();
+    const cleaned = raw.replace(/^\.?\/*assets\//i, '').replace(/^\/+/, '');
+    const fullPath = path.join(ASSETS_ROOT, ...cleaned.split('/'));
     if (!fs.existsSync(fullPath)) {
       return new Response('Not Found', { status: 404 });
     }
@@ -211,10 +212,11 @@ class InProcessMujocoWorker {
   onmessageerror: ((ev: MessageEvent) => void) | null = null;
   readonly engine = new MujocoDirectEngine();
   readonly stepRequests: WorkerStepRequest[] = [];
+  private loadPromise: Promise<void> = Promise.resolve();
 
   postMessage(msg: MujocoWorkerInbound): void {
     if (msg.type === 'load-scene') {
-      void this.engine.loadScene(msg).then((resp) => {
+      this.loadPromise = this.engine.loadScene(msg).then((resp) => {
         this.onmessage?.({ data: resp } as MessageEvent<MujocoWorkerOutbound>);
       });
     } else if (msg.type === 'step') {
@@ -228,6 +230,10 @@ class InProcessMujocoWorker {
     } else if (msg.type === 'dispose') {
       this.engine.dispose();
     }
+  }
+
+  async waitForSceneLoaded(): Promise<void> {
+    await this.loadPromise;
   }
 
   terminate(): void {
@@ -364,9 +370,11 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     try {
       await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3);
       await session.getPhysicsBridge().waitForPendingLoad();
-      // Allow microtask queue for loadScene promise resolution
-      await new Promise((r) => setTimeout(r, 20));
-      expect(session.getPhysicsBridge().isWasmReady()).toBe(true);
+      await worker.waitForSceneLoaded();
+      expect(
+        session.getPhysicsBridge().isWasmReady(),
+        session.getPhysicsBridge().getPhysicsError()?.reason,
+      ).toBe(true);
 
       const driveInput: DirectControlInput = {
         moveForward: 1,
@@ -448,8 +456,11 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
     try {
       await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
       await session.getPhysicsBridge().waitForPendingLoad();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(session.getPhysicsBridge().isWasmReady()).toBe(true);
+      await worker.waitForSceneLoaded();
+      expect(
+        session.getPhysicsBridge().isWasmReady(),
+        session.getPhysicsBridge().getPhysicsError()?.reason,
+      ).toBe(true);
 
       session.getRefereeEngine().skipToStage(MatchStage.InProgress);
       session.stepFrame(0.016);

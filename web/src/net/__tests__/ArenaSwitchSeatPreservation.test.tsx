@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_LOBBY_RULES,
+  createDefaultMatchFormations,
+  resolveRobotFormationPose,
   type ArenaId,
   type CameraMode,
 } from '@/contracts';
@@ -258,9 +260,12 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(useAppStore.getState().cameraMode).toBe(2);
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getLocalRobotId()).toBe(3);
+      const expectedLabSpawn = resolveRobotFormationPose('lab_flat', 3, createDefaultMatchFormations())!;
       const poseLab = session.getPhysicsBridge().getRobotState(3)!;
+      expect(poseLab.position.x).toBeCloseTo(expectedLabSpawn.position.x, 2);
+      expect(poseLab.position.y).toBeCloseTo(expectedLabSpawn.position.y, 2);
       expect(poseLab.position.x).toBeCloseTo(2.0, 2);
-      expect(poseLab.position.y).toBeCloseTo(-0.9, 2);
+      expect(poseLab.position.y).toBeCloseTo(0.9, 2);
     } finally {
       session.dispose();
       await mp.dispose();

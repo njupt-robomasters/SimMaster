@@ -38,6 +38,8 @@ export interface ElectionCandidateInput {
   hasLocalEngine: boolean;
   /** Optional member role (`0 = player`, `1 = spectator`); defaults to `0` (player) when omitted. */
   role?: number;
+  /** Optional room cryptographic verification status; defaults to `true` when omitted. */
+  isVerified?: boolean;
   reachablePeers: Record<string, number>;
 }
 
@@ -206,7 +208,7 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
   }
 
   const total = candidates.length;
-  const summaries: CandidateScoreSummary[] = candidates.map((c) => {
+  const entries = candidates.map((c) => {
     let coveredCount = 1, maxRttMs = 0, rttSum = 0, rttCount = 0;
     const unreachablePeerIds: string[] = [];
     for (const p of candidates) {
@@ -222,16 +224,22 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
       }
     }
     unreachablePeerIds.sort(compareStringsLex);
-    return {
+    const summary: CandidateScoreSummary = {
       peerId: c.peerId, publicPlayerId: c.publicPlayerId, hasLocalEngine: c.hasLocalEngine,
       isSpectator: typeof c.role === 'number' && c.role !== 0,
       coveredCount, totalCandidates: total, isFullMesh: coveredCount === total,
       maxRttMs, avgRttMs: rttCount > 0 ? rttSum / rttCount : 0, unreachablePeerIds,
     };
+    return { summary, isVerified: c.isVerified !== false };
   });
 
   const requireEngine = Boolean(input.requireLocalEngine);
-  summaries.sort((a, b) => {
+  entries.sort((ea, eb) => {
+    // Cryptographically verified room members strictly outrank unverified newcomers
+    // so a mid-handshake partition can never elect an unverified peer that other halves reject (SEC-2.2).
+    if (ea.isVerified !== eb.isVerified) return ea.isVerified ? -1 : 1;
+    const a = ea.summary;
+    const b = eb.summary;
     if (a.coveredCount !== b.coveredCount) return b.coveredCount - a.coveredCount;
     if (requireEngine && a.hasLocalEngine !== b.hasLocalEngine) return a.hasLocalEngine ? -1 : 1;
     // Combat players (`role === 0`) are strictly prioritized over spectators (`role !== 0`).
@@ -245,6 +253,7 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
     return pubCmp !== 0 ? pubCmp : compareStringsLex(a.peerId, b.peerId);
   });
 
+  const summaries = entries.map((e) => e.summary);
   const winner = summaries[0];
   return {
     winner,
@@ -346,6 +355,22 @@ export function buildElectionCandidates(params: {
     if (m.peerId) memberByPeer.set(m.peerId, m);
   }
 
+  const hasVerifiedRoster =
+    params.knownMembers.some((m) => m.isVerifiedIdentity) ||
+    Boolean(state.knownVerifiedPeers && state.knownVerifiedPeers.size > 0);
+  const isCandidateVerified = (peerId: string, publicPlayerId: string, member?: RoomMemberView): boolean => {
+    if (!hasVerifiedRoster) return true;
+    if (member?.isVerifiedIdentity) return true;
+    if (
+      peerId === state.selfPeerId &&
+      state.originalHostPublicId !== null &&
+      state.selfPublicId === state.originalHostPublicId
+    ) {
+      return true;
+    }
+    return isKnownVerifiedRoomPeer(state, peerId, publicPlayerId || undefined);
+  };
+
   const filteredSelf = filterReachable(params.directReachablePeers, state.selfPeerId);
   const selfMember = memberByPeer.get(state.selfPeerId);
   candidateMap.set(state.selfPeerId, {
@@ -353,6 +378,7 @@ export function buildElectionCandidates(params: {
     publicPlayerId: state.selfPublicId,
     hasLocalEngine: params.localHasEngine,
     role: selfMember?.role ?? 0,
+    isVerified: isCandidateVerified(state.selfPeerId, state.selfPublicId, selfMember),
     reachablePeers: filteredSelf,
   });
   gossipReportedPeerIds.add(state.selfPeerId);
@@ -364,11 +390,13 @@ export function buildElectionCandidates(params: {
     }
     if (isExcluded(peerId) || peerId === state.selfPeerId) continue;
     const knownMember = memberByPeer.get(peerId);
+    const pubId = rec.msg.publicPlayerId || knownMember?.publicPlayerId || '';
     candidateMap.set(peerId, {
       peerId,
-      publicPlayerId: rec.msg.publicPlayerId || knownMember?.publicPlayerId || '',
+      publicPlayerId: pubId,
       hasLocalEngine: rec.msg.hasLocalEngine,
       role: knownMember?.role ?? rec.msg.role ?? 0,
+      isVerified: isCandidateVerified(peerId, pubId, knownMember),
       reachablePeers: filterReachable(rec.msg.reachablePeers, peerId),
     });
     gossipReportedPeerIds.add(peerId);
@@ -385,11 +413,13 @@ export function buildElectionCandidates(params: {
   for (const peerId of discoveredPeerIds) {
     if (isExcluded(peerId) || candidateMap.has(peerId)) continue;
     const member = memberByPeer.get(peerId);
+    const pubId = member?.publicPlayerId ?? '';
     candidateMap.set(peerId, {
       peerId,
-      publicPlayerId: member?.publicPlayerId ?? '',
+      publicPlayerId: pubId,
       hasLocalEngine: member?.hasLocalEngine ?? false,
       role: member?.role ?? 0,
+      isVerified: isCandidateVerified(peerId, pubId, member),
       reachablePeers: {},
     });
   }

@@ -1475,7 +1475,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     // Distinct WebGPU cache keys per outpost prevent cross-outpost NodeBuilderState poisoning
     expect(redMat.customProgramCacheKey()).not.toBe(blueMat.customProgramCacheKey());
-    expect(blueMat.customProgramCacheKey()).toContain(`prop-emissive-map:${blueMat.emissiveMap!.id}`);
+    expect(redMat.customProgramCacheKey()).toContain(`prop-emissive-map:t0:r16:s0:${redMat.emissiveMap!.id}`);
+    expect(blueMat.customProgramCacheKey()).toContain(`prop-emissive-map:t1:r16:s0:${blueMat.emissiveMap!.id}`);
 
     // Even if tracker starts with a smaller value (e.g. 500), official 1000 HP denominator is enforced!
     const tracker = { baseMaxHp: 10000, outpostMaxHp: 500 };
@@ -1523,12 +1524,12 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(sampleRow(48)).toBe(0); // upper half dark
     expect(sampleRow(60)).toBe(0); // top dark
 
-    // Cache key tracks active emissiveMap ID; flipping owner at same 500 HP still swaps ping-pong slot
+    // Cache key tracks both per-prop instance scope and active emissiveMap ID; flipping owner at same 500 HP still swaps ping-pong slot
     const texBeforeFlip = blueMat.emissiveMap!;
     const keyBeforeFlip = blueMat.customProgramCacheKey();
-    expect(keyBeforeFlip).toContain(`prop-emissive-map:${texBeforeFlip.id}`);
+    expect(keyBeforeFlip).toContain(`prop-emissive-map:t1:r16:s0:${texBeforeFlip.id}`);
     expect(blueTexAt1000).toBeDefined();
-    expect(blueKeyAt1000).toContain('prop-emissive-map:');
+    expect(blueKeyAt1000).toContain(`prop-emissive-map:t1:r16:s0:${blueTexAt1000.id}`);
 
     updateArenaPropEmissiveMaterials(
       [redTarget, blueTarget],
