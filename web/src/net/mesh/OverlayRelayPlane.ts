@@ -516,10 +516,13 @@ export class OverlayRelayPlane {
     if (this.callbacks.isIngressRelayAllowed && !this.callbacks.isIngressRelayAllowed(ingressPeerId, decoded.originId)) {
       return true;
     }
-    // 4. Reject if ingress neighbor's advertised role is `spectator`.
-    const ingressLsa = this.lsaByOrigin.get(ingressPeerId);
-    if (ingressLsa && !canRelayCoreTraffic(ingressLsa.role)) {
-      return true;
+    // 4. Reject transit frames relayed by a `spectator` neighbor while still allowing a leaf
+    //    spectator's own first-hop originated packets (`originId === ingressPeerId`).
+    if (decoded.originId !== ingressPeerId) {
+      const ingressLsa = this.lsaByOrigin.get(ingressPeerId);
+      if (ingressLsa && !canRelayCoreTraffic(ingressLsa.role)) {
+        return true;
+      }
     }
 
     const decision = this.router.decideForward(

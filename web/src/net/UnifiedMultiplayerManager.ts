@@ -18,7 +18,11 @@ import {
   RemoteRobotSyncAdapter,
   type LocalRobotPoseInput, type NormalizedRemoteRobotPose, type RemoteSyncSource,
 } from './RemoteRobotSyncAdapter';
-import { HostMigrationController, DEFAULT_HOST_TIMEOUT_MS } from './HostMigrationController';
+import {
+  HostMigrationController,
+  DEFAULT_HOST_TIMEOUT_MS,
+  type AuthoritativeRoomCheckpoint,
+} from './HostMigrationController';
 import { TurnCredentialResolver, turnCredentialResolver as defaultTurnResolver } from './TurnCredentialResolver';
 import { RelayPool, relayPool as defaultRelayPool } from './RelayPool';
 import {
@@ -123,6 +127,7 @@ export class UnifiedMultiplayerManager {
   private readonly envelopeListeners = new Set<(peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void>();
   private readonly worldFrameListeners = new Set<(frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void>();
   private readonly matchTickListeners = new Set<(tick: MatchTickMsg, peerId: string) => void>();
+  private readonly checkpointListeners = new Set<(checkpoint: AuthoritativeRoomCheckpoint, appliedMatchTick?: MatchTickMsg) => void>();
   private readonly migrationEventListeners = new Set<(event: HostMigrationEvent) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
@@ -164,10 +169,11 @@ export class UnifiedMultiplayerManager {
         onAuthorityTransition: (migSnap, isLocalActingHost, prevActingHostPeerId) => {
           this.handleAuthorityTransition(migSnap, isLocalActingHost, prevActingHostPeerId);
         },
-        onHostCheckpointApplied: (cp) => {
+        onHostCheckpointApplied: (cp, appliedMatchTick) => {
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
             this.markGuestJoinedByHost();
           }
+          safeNotifyListeners(this.checkpointListeners, (l) => l(cp, appliedMatchTick));
         },
         onStateDriftDetected: () => {
           this.requestStateSync();
@@ -357,6 +363,7 @@ export class UnifiedMultiplayerManager {
   onEnvelope(l: (peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void): () => void { this.envelopeListeners.add(l); return () => this.envelopeListeners.delete(l); }
   onWorldFrame(l: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void): () => void { this.worldFrameListeners.add(l); return () => this.worldFrameListeners.delete(l); }
   onMatchTick(l: (tick: MatchTickMsg, peerId: string) => void): () => void { this.matchTickListeners.add(l); return () => this.matchTickListeners.delete(l); }
+  onAuthoritativeCheckpoint(l: (checkpoint: AuthoritativeRoomCheckpoint, appliedMatchTick?: MatchTickMsg) => void): () => void { this.checkpointListeners.add(l); return () => this.checkpointListeners.delete(l); }
   onHostMigrationEvent(l: (event: HostMigrationEvent) => void): () => void { this.migrationEventListeners.add(l); return () => this.migrationEventListeners.delete(l); }
 
   async refreshDiscovery(): Promise<void> {
@@ -1116,7 +1123,7 @@ export class UnifiedMultiplayerManager {
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers.length = 0;
     this.stateListeners.clear(); this.envelopeListeners.clear();
-    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.migrationEventListeners.clear();
+    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.checkpointListeners.clear(); this.migrationEventListeners.clear();
   }
 
   private isInActiveRoom(): boolean {
@@ -1550,11 +1557,13 @@ export class UnifiedMultiplayerManager {
         onIndirectPeerLeave: (peerId) => {
           this.handleTransportPeerLeave(peerId, true);
         },
-        isIngressRelayAllowed: (ingressPeerId) => {
+        isIngressRelayAllowed: (ingressPeerId, originPeerId) => {
           if (this.peerAuth.isRejectedPeer(ingressPeerId)) return false;
-          const member = this.snapshot.members.find((m) => m.peerId === ingressPeerId);
-          if (member && member.isVerifiedIdentity && !member.isOwner && !member.isActingHost && !member.isAdmin && member.role !== 0) {
-            return false;
+          if (ingressPeerId !== originPeerId) {
+            const member = this.snapshot.members.find((m) => m.peerId === ingressPeerId);
+            if (member && member.isVerifiedIdentity && !member.isOwner && !member.isActingHost && !member.isAdmin && member.role !== 0) {
+              return false;
+            }
           }
           return true;
         },
