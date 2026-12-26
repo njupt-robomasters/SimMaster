@@ -517,9 +517,55 @@ export class RefereeEngine2027 {
     robot.canBuyHere = false;
     robot.captureSeconds = 0;
     robot.captureHoldSeconds = 0;
-    robot.buffs = robot.buffs.filter((b) => !b.isSustainedActive);
     this.state.lastCard.delete(robotId);
     this.state.crossings.delete(robotId);
+
+    const isNonMatchStage =
+      this.state.stage !== MATCH_STAGE.InProgress &&
+      this.state.stage !== MATCH_STAGE.Settlement &&
+      !(this.state.stage === MATCH_STAGE.Paused && this.state.pausedFrom === MATCH_STAGE.InProgress);
+
+    if (isNonMatchStage) {
+      // Non-match stages (NotStarted / Preparation / SelfCheck / Countdown5s):
+      // going offline reverts the seat cleanly to 未参战 (unjoined), clearing lingering death/respawn/heat/buffs.
+      robot.participated = false;
+      robot.respawnRemaining = 0;
+      robot.respawnTotal = 0;
+      robot.invulnerableRemaining = 0;
+      robot.invulnerableTotal = 0;
+      robot.invulnerableElapsed = 0;
+      robot.invulnerableFromReadBarRespawn = false;
+      robot.weaknessRemaining = 0;
+      robot.weaknessTotal = 0;
+      robot.respawnPowerBoostRemaining = 0;
+      robot.heat = 0;
+      robot.heatAtLock = 0;
+      robot.heatLockActive = false;
+      robot.fireLockRemaining = 0;
+      robot.fireLockTotal = 0;
+      robot.pendingAmmo = 0;
+      robot.pendingAmmoDelay = 0;
+      robot.pendingHealAmount = 0;
+      robot.pendingHealCost = 0;
+      robot.pendingHealDelay = 0;
+      robot.offlineDamageAccumulator = 0;
+      robot.healingAccumulator = 0;
+      robot.chassisCutSeconds = 0;
+      robot.overpowerRemainingSeconds = 0;
+      robot.screenBlockSeconds = 0;
+      robot.measuredPowerWatts = 0;
+      robot.damageDealt = 0;
+      robot.kills = 0;
+      robot.experience = 0;
+      robot.respawnCount = 0;
+      robot.buffs = [];
+      if (!robot.ejected) {
+        robot.hp = robot.maxHp;
+      }
+    } else {
+      robot.buffs = robot.buffs.filter((b) => !b.isSustainedActive);
+    }
+
     if (this.state.rules.arenaId === 'rmuc2027_7v7') {
       const callbacks = createCombatCallbacks(this.state);
       updateHighGroundState(this.state, callbacks);

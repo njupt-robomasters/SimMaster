@@ -57,6 +57,8 @@ export interface MatchRobotSnapshot {
   fireLockRemainingSeconds: number;
   isAlive: boolean;
   isOnline: boolean;
+  /** Whether this robot slot has participated in the current match (reset to false on non-match offline). */
+  hasParticipated?: boolean;
   isDisabled: boolean;
   isHeatLocked: boolean;
   isRedCardEjected: boolean;

@@ -266,18 +266,24 @@ export function deriveSupplyModalsState(params: {
       !robot.isRedCardEjected &&
       snapshot.stage !== MatchStage.Settlement,
   );
-  const showRespawnModal = isDeadOverlay || activeModal === 'respawn';
+  // Show RespawnCardModal strictly while the local robot is actually dead & eligible to respawn,
+  // preventing stale activeModal='respawn' from lingering after revive, reset, arena switch, or logout.
+  const showRespawnModal = isDeadOverlay || (activeModal === 'respawn' && isDeadOverlay);
   const timedRespawn = !is1v1;
+  const isPaused = snapshot.stage === MatchStage.Paused;
   const respawnCost = computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
   const respawnRemaining = Math.max(0, robot?.respawnRemainingSeconds ?? 0);
   const respawnTotal = Math.max(1, robot?.respawnTotalSeconds ?? 15);
-  const respawnReady = !timedRespawn || respawnRemaining <= 0.05;
+  const respawnReady = !isPaused && (isPractice || !timedRespawn || respawnRemaining <= 0.05);
   const respawnPct = respawnReady
     ? 100
     : Math.max(0, Math.min(100, ((respawnTotal - respawnRemaining) / respawnTotal) * 100));
   const canBuyImmediateRespawn = Boolean(
     is7v7 &&
       robot &&
+      !robot.isAlive &&
+      robot.isOnline &&
+      !robot.isRedCardEjected &&
       (isPractice || teamGold >= respawnCost) &&
       snapshot.stage !== MatchStage.Settlement &&
       snapshot.stage !== MatchStage.Paused,

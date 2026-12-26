@@ -73,6 +73,7 @@ function areRosterCardPropsEqual(
     pu.level === nu.level &&
     pu.ammoRemaining === nu.ammoRemaining &&
     pu.isOnline === nu.isOnline &&
+    pu.hasParticipated === nu.hasParticipated &&
     pu.isAlive === nu.isAlive &&
     pu.isDisabled === nu.isDisabled &&
     pu.isHeatLocked === nu.isHeatLocked &&
@@ -110,18 +111,21 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
 
   const showSpectatorSelection = isSelected && !isLocalPlayer;
 
+  const explicitParticipated = unit?.hasParticipated;
   const hasEverJoined = Boolean(
     isLocalPlayer ||
       member ||
       (unit &&
         (unit.isOnline ||
-          unit.damageDealt > 0 ||
-          unit.kills > 0 ||
-          unit.experience > 0 ||
-          unit.yellowCards > 0 ||
-          unit.isRedCardEjected ||
-          unit.buffs.length > 0 ||
-          unit.hp < unit.maxHp)),
+          (explicitParticipated !== false &&
+            (explicitParticipated === true ||
+              unit.damageDealt > 0 ||
+              unit.kills > 0 ||
+              unit.experience > 0 ||
+              unit.yellowCards > 0 ||
+              unit.isRedCardEjected ||
+              unit.buffs.length > 0 ||
+              unit.hp < unit.maxHp)))),
   );
 
   const isStandbyPlaceholder = Boolean(

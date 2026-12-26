@@ -271,7 +271,13 @@ export function ArenaViewport() {
 
   const handlePlayerAction = useCallback(
     (action: PlayerActionKind, amount?: number) => {
-      simMasterRuntime.session.sendPlayerAction(action, amount);
+      const st = useAppStore.getState();
+      if (st.commands.sendPlayerAction) {
+        st.commands.sendPlayerAction(action, amount);
+      } else {
+        simMasterRuntime.session.sendPlayerAction(action, amount);
+        st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
+      }
       audioManager.playSfx('ui-confirm');
       if (action === 'upright-robot') useAppStore.getState().pushToast('success', '已执行战车扶正');
       else if (action === 'trigger-power-rune') pushNotice('已触发能量机关激活', 'success', true);
@@ -363,12 +369,20 @@ export function ArenaViewport() {
     return adapter;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const anyModalOpen =
-    !isArenaScreen || openOverlays.settings || openOverlays.playerSettings ||
-    openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' || bigMapOpen;
-
   const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
   const localMatchRobot = !isSpectator ? snapshot.robots.find((r) => r.robotId === selectedRobotId) : undefined;
+  const isDeadRespawnOverlayOpen = Boolean(
+    isArenaScreen &&
+      localMatchRobot &&
+      !localMatchRobot.isAlive &&
+      localMatchRobot.isOnline &&
+      !localMatchRobot.isRedCardEjected &&
+      snapshot.stage !== MatchStage.Settlement,
+  );
+  const anyModalOpen =
+    !isArenaScreen || openOverlays.settings || openOverlays.playerSettings ||
+    openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
+    bigMapOpen || isDeadRespawnOverlayOpen;
   const localOutOfCombatSeconds = localMatchRobot?.outOfCombatSeconds ?? 0;
   const pendingDelivery = useMemo<PendingDeliveryState | null>(() => {
     if (!localMatchRobot) return null;
@@ -613,6 +627,13 @@ export function ArenaViewport() {
   }, [activeRenderBackendId, inputAdapter]);
 
   useEffect(() => { if (!isArenaScreen) { setSupplyModal('none'); setBigMapOpen(false); } controllerRef.current?.syncOrbitMenuMode(isArenaScreen); }, [isArenaScreen]);
+  useEffect(() => {
+    if (isSpectator || snapshot.stage === MatchStage.Settlement || isDeadRespawnOverlayOpen) {
+      setSupplyModal('none');
+    } else {
+      setSupplyModal((cur) => (cur === 'respawn' ? 'none' : cur));
+    }
+  }, [isSpectator, snapshot.stage, snapshot.resetSequence, isDeadRespawnOverlayOpen]);
   useEffect(() => controllerRef.current?.bindArmorHitFeedback(selectedRobotId), [selectedRobotId]);
   const prevArenaIdRef = useRef(arenaId);
   useEffect(() => {
@@ -925,7 +946,17 @@ export function ArenaViewport() {
             onSupplyModalChange={setSupplyModal}
             onBigMapOpenChange={setBigMapOpen}
             onToggleAimbotPreview={handleToggleAimbotPreview}
-            onRematch={() => { void simMasterRuntime.session.startArena(arenaId, venueId, selectedProfileId, isSpectator ? 0 : selectedRobotId); useAppStore.getState().pushToast('success', '已重新开始本局仿真'); }}
+            onRematch={() => {
+              const st = useAppStore.getState();
+              if (st.commands.applyRefereeCommand) {
+                st.commands.applyRefereeCommand('reset');
+              } else {
+                simMasterRuntime.session.applyRefereeCommand('reset');
+                st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
+              }
+              setSupplyModal('none');
+              st.pushToast('success', '已重新开始本局仿真');
+            }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
             topLeftSlot={<HudRoomPanel inline hostMigration={hudHostMigration} localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
             rightDockSlot={

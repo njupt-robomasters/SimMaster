@@ -197,6 +197,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         fireLockRemainingSeconds: r.matchLockActive ? state.matchRemaining : r.fireLockRemaining,
         isAlive: alive,
         isOnline: r.isOnline,
+        hasParticipated: r.participated,
         isDisabled: !alive || !r.isOnline || r.ejected || fireLocked || r.chassisCutSeconds > 0,
         isHeatLocked: r.heatLockActive,
         isRedCardEjected: r.ejected,

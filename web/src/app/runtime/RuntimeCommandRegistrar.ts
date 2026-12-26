@@ -3,6 +3,7 @@ import type {
   CameraMode,
   HostMigrationEvent,
   MatchStartingFormations,
+  PlayerActionKind,
   RenderPropState,
   RoomMemberView,
   VenueId,
@@ -14,9 +15,11 @@ import { offlineLogger } from '@/logging';
 import {
   FieldDevice,
   FieldOperation,
+  PlayerActionType,
   buildMatchTickFromSnapshot,
   probeRelay,
   saveRelayPool,
+  type PlayerActionReqMsg,
   type PropPoseStateMsg,
   type RelayPool,
   type TurnCredentialResolver,
@@ -82,10 +85,23 @@ function buildSessionAndArenaCommands(
   deps: RuntimeCommandRegistrarDeps,
 ): Partial<AppCommandBus> {
   let seatSwitchChain: Promise<void> = Promise.resolve();
+  let playerActionReqId = 0;
   const runSerializedSeatSwitch = (task: () => Promise<void>): Promise<void> => {
     const next = seatSwitchChain.then(task, task);
     seatSwitchChain = next.catch(() => {});
     return next;
+  };
+  const publishHostMatchTick = () => {
+    const mpSnap = deps.multiplayer.getSnapshot();
+    if (!mpSnap.roomId || mpSnap.status === 'idle' || !mpSnap.isHost) return;
+    const latest = deps.session.getLatestMatchSnapshot();
+    const fence = deps.multiplayer.getAuthorityFence();
+    const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
+      metaRevision: fence.metaRevision,
+      arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
+      referee: deps.session.getRefereeEngine(),
+    });
+    deps.multiplayer.publishAuthoritativeMatchTick(tick);
   };
 
   return {
@@ -179,6 +195,71 @@ function buildSessionAndArenaCommands(
     selectCameraMode: (mode) => {
       deps.session.setCameraMode(mode);
       useAppStore.getState().setCameraMode(mode);
+    },
+
+    sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
+      if (action === 'upright-robot' || action === 'return-to-spawn') {
+        deps.session.sendPlayerAction(action, amount);
+        useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        return;
+      }
+
+      const st = useAppStore.getState();
+      const sessionRobotId = !deps.session.isSpectatorMode() ? deps.session.getLocalRobotId() : 0;
+      const storeRobotId = st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
+      const robotId = sessionRobotId > 0 ? sessionRobotId : storeRobotId;
+      if (robotId <= 0) return;
+
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp && !mpSnap.isHost) {
+        let req: PlayerActionReqMsg | null = null;
+        switch (action) {
+          case 'buy-ammo':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.BUY_AMMO, amount };
+            break;
+          case 'buy-hp':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.BUY_HP, amount };
+            break;
+          case 'confirm-respawn':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.CONFIRM_RESPAWN };
+            break;
+          case 'buy-respawn':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.BUY_RESPAWN };
+            break;
+          case 'remote-ammo':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.REMOTE_AMMO, amount };
+            break;
+          case 'trigger-power-rune':
+            req = { reqId: ++playerActionReqId, robotId, action: PlayerActionType.TRIGGER_POWER_RUNE };
+            break;
+          case 'toggle-chassis-priority':
+          case 'toggle-weapon-priority': {
+            const internal = deps.session.getRefereeEngine().getRobotInternal(robotId);
+            const curChassis = internal?.chassisPriority === 'power' ? 1 : 0;
+            const curWeapon = internal?.weaponPriority === 'burst' ? 1 : 0;
+            req = {
+              reqId: ++playerActionReqId,
+              robotId,
+              action: PlayerActionType.SELECT_PERFORMANCE,
+              chassisPriority: action === 'toggle-chassis-priority' ? (curChassis === 1 ? 0 : 1) : curChassis,
+              weaponPriority: action === 'toggle-weapon-priority' ? (curWeapon === 1 ? 0 : 1) : curWeapon,
+            };
+            break;
+          }
+        }
+        if (req) {
+          deps.multiplayer.sendPlayerActionIntent(req);
+        }
+        return;
+      }
+
+      deps.session.sendPlayerAction(action, amount);
+      const latest = deps.session.getLatestMatchSnapshot();
+      useAppStore.getState().setMatchSnapshot(latest);
+      if (inMp && mpSnap.isHost) {
+        publishHostMatchTick();
+      }
     },
 
     applyRefereeCommand: (action, targetId, value) => {
@@ -426,6 +507,7 @@ function buildSessionAndArenaCommands(
             await deps.session.setLocalPlayerSeat(nextRobotId, profileId, nextCamMode);
             s.setCameraMode(nextCamMode);
             s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+            publishHostMatchTick();
           } else {
             await deps.startSoloSession({
               arenaId: s.arenaId,
@@ -495,6 +577,7 @@ function buildSessionAndArenaCommands(
           await deps.session.setLocalPlayerSeat(nextRobotId, cfg.profileId, nextCamMode);
           s.setCameraMode(nextCamMode);
           s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+          publishHostMatchTick();
           return;
         }
 
