@@ -41,10 +41,56 @@ export const APP_BUILD_VERSION: string =
     ? __SIMMASTER_BUILD_VERSION__.trim()
     : formatGitBuildVersion({ fallbackPackageVersion: FALLBACK_PACKAGE_VERSION });
 
-export const APP_BUILD_DATE: string =
+/**
+ * Formats an ISO-8601 build timestamp into the user's local computer timezone
+ * with an explicit UTC offset suffix, e.g. `2026-12-27 01:55 UTC+8` or `2026-12-26 23:25 UTC+5:30`.
+ * Falls back to returning the trimmed input when given a non-ISO string.
+ */
+export function formatBuildTimestampLocal(
+  raw: string | null | undefined,
+  utcOffsetMinutesOverride?: number,
+): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+
+  // Only convert strings carrying an explicit ISO timestamp/timezone (e.g. `2026-12-26T17:55:00.000Z`).
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed;
+  }
+
+  const offsetMin =
+    typeof utcOffsetMinutesOverride === 'number' && Number.isFinite(utcOffsetMinutesOverride)
+      ? Math.trunc(utcOffsetMinutesOverride)
+      : -parsed.getTimezoneOffset();
+
+  const shifted = new Date(parsed.getTime() + offsetMin * 60_000);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const y = shifted.getUTCFullYear();
+  const mo = pad2(shifted.getUTCMonth() + 1);
+  const d = pad2(shifted.getUTCDate());
+  const h = pad2(shifted.getUTCHours());
+  const mi = pad2(shifted.getUTCMinutes());
+
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const absMin = Math.abs(offsetMin);
+  const offH = Math.floor(absMin / 60);
+  const offM = absMin % 60;
+  const tzTag = offM === 0 ? `UTC${sign}${offH}` : `UTC${sign}${offH}:${pad2(offM)}`;
+
+  return `${y}-${mo}-${d} ${h}:${mi} ${tzTag}`;
+}
+
+export const APP_BUILD_DATE_ISO: string =
   typeof __SIMMASTER_BUILD_DATE__ === 'string' && __SIMMASTER_BUILD_DATE__.trim().length > 0
     ? __SIMMASTER_BUILD_DATE__.trim()
     : '';
+
+export const APP_BUILD_DATE: string = formatBuildTimestampLocal(APP_BUILD_DATE_ISO);
 
 /**
  * Unique per-build fingerprint injected at build time (`<version>#<timestamp36>`),

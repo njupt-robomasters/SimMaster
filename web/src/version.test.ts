@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APP_BUILD_DATE,
   APP_BUILD_ID,
   APP_BUILD_VERSION,
   FALLBACK_PACKAGE_VERSION,
+  formatBuildTimestampLocal,
   formatGitBuildVersion,
 } from './version';
 
@@ -95,5 +97,21 @@ describe('formatGitBuildVersion', () => {
     expect(APP_BUILD_VERSION).toMatch(/^(v?\d+\.\d+\.\d+[^\s]*|[0-9a-f]{6,40})(-dirty)?$/);
     expect(APP_BUILD_ID.length).toBeGreaterThan(0);
     expect(APP_BUILD_ID.startsWith(APP_BUILD_VERSION)).toBe(true);
+    expect(APP_BUILD_DATE).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC[+-]\d+(?::\d{2})?$/);
+  });
+});
+
+describe('formatBuildTimestampLocal', () => {
+  it('converts UTC ISO-8601 build timestamps into local time with UTC offset label', () => {
+    expect(formatBuildTimestampLocal('2026-12-26T17:55:12.345Z', 480)).toBe('2026-12-27 01:55 UTC+8');
+    expect(formatBuildTimestampLocal('2026-12-26T17:55:12.345Z', 0)).toBe('2026-12-26 17:55 UTC+0');
+    expect(formatBuildTimestampLocal('2026-12-26T17:55:12.345Z', -300)).toBe('2026-12-26 12:55 UTC-5');
+    expect(formatBuildTimestampLocal('2026-12-26T17:55:12.345Z', 330)).toBe('2026-12-26 23:25 UTC+5:30');
+  });
+
+  it('returns empty string for blank inputs and preserves non-ISO fallback strings', () => {
+    expect(formatBuildTimestampLocal('')).toBe('');
+    expect(formatBuildTimestampLocal(null)).toBe('');
+    expect(formatBuildTimestampLocal('2026-12-27 01:55')).toBe('2026-12-27 01:55');
   });
 });

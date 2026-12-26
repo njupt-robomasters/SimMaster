@@ -31,7 +31,7 @@ function readFallbackPackageVersion(): string {
       // Try next package.json candidate
     }
   }
-  return '0.13.0';
+  return '0.1.0';
 }
 
 function resolveGitBuildVersion(): string {
@@ -56,9 +56,7 @@ function resolveGitBuildVersion(): string {
 }
 
 function resolveBuildDate(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return new Date().toISOString();
 }
 
 function resolveBuildId(buildVersion: string): string {
