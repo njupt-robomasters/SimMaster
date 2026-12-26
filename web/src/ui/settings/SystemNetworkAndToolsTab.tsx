@@ -1,16 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import React, { useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Network,
   Radio,
   RefreshCw,
   RotateCcw,
   Save,
-  Server,
   Trash2,
   Wifi,
 } from 'lucide-react';
@@ -24,28 +20,19 @@ import {
   NativeSegmentedSelector,
   SM_THEME,
   TacticalActionBtn,
-  TacticalToggleSwitch,
 } from '@/ui/arena/arenaTheme';
-import { DesktopClientActions, isRunningInsideDesktopApp } from '@/ui/common/DesktopClientActions';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
 
-export interface SystemNetworkAndToolsTabProps {
-  onCopyText: (text: string, toastMsg: string) => void;
-}
-
 /**
- * Tab 3 (`工具与网络`): Signaling servers (MQTT / Nostr), collapsible TURN relay configuration,
- * and Desktop LAN Web sharing (compact single-line Desktop action bar in pure Web mode).
+ * Tab 3 (`工具与网络`): Signaling servers (MQTT / Nostr) and collapsible TURN relay configuration.
  */
-export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTabProps) {
+export function SystemNetworkAndToolsTab() {
   const { t } = useI18n();
 
   const relays = useAppStore((s) => s.relays);
   const turnConfig = useAppStore((s) => s.turnConfig);
-  const capabilities = useAppStore((s) => s.capabilities);
-  const lanWebServerStatus = useAppStore((s) => s.lanWebServerStatus);
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
   const setRelays = useAppStore((s) => s.setRelays);
@@ -58,36 +45,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
   const [newRelayKind, setNewRelayKind] = useState<'mqtt' | 'nostr'>('mqtt');
   const [newRelayUrl, setNewRelayUrl] = useState('');
   const [probingAll, setProbingAll] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState('');
   const [turnExpanded, setTurnExpanded] = useState(() => turnConfig.mode !== 'none');
-
-  const isDesktopApp = isRunningInsideDesktopApp(capabilities.isElectronShell);
-  const primaryLanUrl =
-    lanWebServerStatus.urls[0] ??
-    (lanWebServerStatus.port > 0 ? `http://127.0.0.1:${lanWebServerStatus.port}` : '');
-
-  useEffect(() => {
-    if (!lanWebServerStatus.enabled || !primaryLanUrl) {
-      setQrDataUrl('');
-      return;
-    }
-    let cancelled = false;
-    void QRCode.toDataURL(primaryLanUrl, {
-      margin: 1,
-      width: 120,
-      color: { dark: '#0B121F', light: '#F8FAFC' },
-    })
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setQrDataUrl('');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [lanWebServerStatus.enabled, primaryLanUrl]);
 
   const handleProbeRelay = async (id: string, url: string) => {
     updateRelayProbe(id, 'checking', null);
@@ -127,12 +85,6 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
   const handleSaveRelaysExplicit = () => {
     setRelays(relays.map((r) => ({ ...r })));
     pushToast('success', t('web.network.savedToast'));
-  };
-
-  const handleCopyLanUrl = (url: string) => {
-    onCopyText(url, t('web.network.lanShareCopiedToast'));
-    setCopiedUrl(url);
-    window.setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 1500);
   };
 
   const handleTurnModeChange = (mode: TurnConfig['mode']) => {
@@ -321,7 +273,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
         </ArenaChamferFrame>
       </div>
 
-      {/* Right column: Compact Collapsible TURN Relay Config + LAN Web Sharing */}
+      {/* Right column: Compact Collapsible TURN Relay Config */}
       <div className="min-h-0 overflow-y-auto sm-scroll pr-1 space-y-4">
         <ArenaChamferFrame
           cutSize={10}
@@ -452,99 +404,6 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                   className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
-            </div>
-          )}
-        </ArenaChamferFrame>
-
-        {/* LAN Web Sharing: toggle + QR in Desktop app; compact single-line Desktop action bar in pure Web */}
-        <ArenaChamferFrame
-          cutSize={10}
-          accentEdge="left"
-          accentColor={capabilities.canHostLanWebServer ? SM_THEME.greenBright : '#4A6584'}
-          surfaceColor={CARD_SURFACE}
-          borderColor={CARD_BORDER}
-          className={capabilities.canHostLanWebServer ? 'p-4 space-y-3' : 'px-4 py-3'}
-          data-system-lan-share-section
-        >
-          {capabilities.canHostLanWebServer ? (
-            <>
-              <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-[#36D97C]" />
-                <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
-                  {t('web.network.lanShareTitle')}
-                </h2>
-              </div>
-
-              <TacticalToggleSwitch
-                compact
-                title={t('web.network.lanShareToggle', lanWebServerStatus.port)}
-                description={t('web.network.lanShareDesc')}
-                disabled={!capabilities.canHostLanWebServer}
-                checked={lanWebServerStatus.enabled}
-                onChange={(enabled) => void commands.toggleLanWebServer?.(enabled)}
-              />
-
-              {lanWebServerStatus.enabled ? (
-                <div className="pt-2 border-t border-[#22354D] space-y-2.5">
-                  <div className="flex items-start gap-3">
-                    {qrDataUrl && (
-                      <img
-                        src={qrDataUrl}
-                        alt="LAN Web Share QR"
-                        className="w-[88px] h-[88px] rounded-[2px] bg-white p-1 shrink-0"
-                      />
-                    )}
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="text-[11px] text-[#7FE8AE]">
-                        {t('web.network.lanShareClients', lanWebServerStatus.connectedClients)}
-                      </div>
-                      {(lanWebServerStatus.urls.length > 0
-                        ? lanWebServerStatus.urls
-                        : [primaryLanUrl]
-                      )
-                        .filter(Boolean)
-                        .map((url) => (
-                          <div key={url} className="flex items-center gap-1.5">
-                            <code className="flex-1 px-2 py-1 rounded-[2px] bg-[#070C15] border border-[#263C56] font-mono text-[11px] text-[#38C8E8] truncate">
-                              {url}
-                            </code>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyLanUrl(url)}
-                              className="p-1.5 rounded bg-[#142538] hover:bg-[#1C334D] border border-[#334964] text-[#DCE8F5] cursor-pointer shrink-0"
-                              title={t('web.network.lanShareCopyTitle')}
-                            >
-                              {copiedUrl === url ? (
-                                <Check className="w-3 h-3 text-[#36D97C]" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                            </button>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-[11.5px] text-[#8DA6C2]">
-                  {t('web.network.lanShareOffHint')}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <Server className="w-4 h-4 text-[#6F8AA8] shrink-0" />
-                <span className="text-[13px] font-semibold text-[#E5F0FB] whitespace-nowrap">
-                  {t('web.network.lanShareTitle')}
-                </span>
-                <span className="px-1.5 py-0.5 rounded-[2px] bg-[#132033] border border-[#2A405C] text-[10px] text-[#8FA8C4] whitespace-nowrap">
-                  {isDesktopApp
-                    ? t('web.network.lanShareEnginePending')
-                    : t('web.capability.requiresLocalEngine')}
-                </span>
-              </div>
-              {!isDesktopApp && <DesktopClientActions size="sm" />}
             </div>
           )}
         </ArenaChamferFrame>

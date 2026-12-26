@@ -91,9 +91,9 @@ public sealed class SecurityHardeningTests : IDisposable
             Assert.Equal("CLIENT_ID_CONFLICT", err.Code);
 
             // Attacker MUST NOT be active controller -> privileged command rejected!
-            await SendEnvelopeAsync(attackerWs, "a-lan", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
-            var rejected = await ReceiveTypeAsync(attackerWs, "control.rejected", e => e.Id == "a-lan");
-            Assert.Equal("a-lan", rejected.Id);
+            await SendEnvelopeAsync(attackerWs, "a-priv", "render.simRenderConfigure", new EngineSimRenderConfigurePayload(false, 1280, 720));
+            var rejected = await ReceiveTypeAsync(attackerWs, "control.rejected", e => e.Id == "a-priv");
+            Assert.Equal("a-priv", rejected.Id);
 
             // Victim's connection mapping MUST still be intact (victim still receives replies!)
             await SendEnvelopeAsync(victimWs, "v-ping", "engine.ping", new { });

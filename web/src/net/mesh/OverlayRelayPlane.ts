@@ -221,7 +221,7 @@ export function tryDecodeOverlayFrame(bytes: Uint8Array, nowMs = Date.now()): De
 }
 
 export function mapPeerPathToOverlayTransport(path: PeerConnectionPath): LinkTransportKind {
-  if (path === 'lan-direct' || path === 'offline-lan' || path === 'local-host') return 'lan';
+  if (path === 'lan-direct' || path === 'local-host') return 'lan';
   if (path === 'ipv6-direct') return 'ipv6';
   if (path === 'turn-relay') return 'turn';
   return 'ipv4-direct';

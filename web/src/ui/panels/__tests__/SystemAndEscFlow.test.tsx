@@ -655,25 +655,15 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
       if (cur) useAppStore.getState().setIdentity({ ...cur, displayName: name });
     });
     const saveRelaysSpy = vi.fn();
-    const toggleLanSpy = vi.fn().mockResolvedValue(undefined);
 
     useAppStore.getState().registerCommands({
       createIdentity: createIdentitySpy,
       renameIdentity: renameIdentitySpy,
       saveRelays: saveRelaysSpy,
-      toggleLanWebServer: toggleLanSpy,
     });
     useAppStore.getState().patchCapabilities({
       localEngineConnected: true,
-      canHostLanWebServer: true,
-      canOfflineLanMdns: true,
       isSecureContext: true,
-    });
-    useAppStore.getState().setLanWebServerStatus({
-      enabled: false,
-      port: 18088,
-      urls: ['http://192.168.1.25:18088'],
-      connectedClients: 0,
     });
 
     const container = mount(React.createElement(SettingsOverlay, { isOpen: true }));
@@ -726,17 +716,17 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(renameIdentitySpy).toHaveBeenCalledWith('CaptainHero');
     expect(useAppStore.getState().identity?.displayName).toBe('CaptainHero');
 
-    // Switch to Tab 3: 工具与网络 -> Signaling servers, collapsible TURN relay, LAN web share (NO bloated status card or lecture bullets!)
+    // Switch to Tab 3: 工具与网络 -> Signaling servers & collapsible TURN relay (NO LAN web share or bloated status card!)
     click(container.querySelector('[data-system-tab="network"]'));
     expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
     expect(container.querySelector('[data-system-turn-section]')).not.toBeNull();
-    expect(container.querySelector('[data-system-lan-share-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-lan-share-section]')).toBeNull();
     expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
     const networkText = container.querySelector('[data-system-tab-panel="network"]')?.textContent ?? '';
     expect(networkText).toContain('信令服务器');
     expect(networkText).toContain('TURN 中继配置');
-    expect(networkText).toContain('局域网网页共享');
+    expect(networkText).not.toContain('局域网网页共享');
     expect(networkText).not.toContain('中继服务器列表');
     expect(networkText).not.toContain('本机联机网络状态');
     expect(networkText).not.toContain('已启用中继');
@@ -749,11 +739,6 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(useAppStore.getState().relays.some((r) => r.url === 'wss://custom.relay.example/mqtt')).toBe(true);
     click(container.querySelector('[data-save-relays-btn]'));
     expect(saveRelaysSpy).toHaveBeenCalled();
-
-    // Toggle desktop LAN web sharing
-    const lanSwitch = container.querySelector('[data-system-lan-share-section] button[role="switch"]');
-    click(lanSwitch);
-    expect(toggleLanSpy).toHaveBeenCalledWith(true);
 
     // Strictly verify Arena ESC NEVER opens SystemPreferencesPage (only minimalist ArenaEscConfirmModal!)
     act(() => root!.unmount());

@@ -24,7 +24,6 @@ import {
 import {
   classifyLobbyActionErrorKind,
   formatArenaBadge,
-  RoomSourceBadge,
 } from './lobbyBadges';
 
 export const LOBBY_INITIAL_SCAN_MIN_MS = 1600;
@@ -313,15 +312,14 @@ export function LobbyRoomBrowserView({
   const renderRoomRow = (room: RoomDirectoryEntry) => {
     const rowKey = `${room.source}:${room.roomId}`;
     const isJoiningThisRow = joiningKey === rowKey;
-    const isLan = room.source !== 'webrtc-public';
 
     return (
       <ChamferPanel
         key={rowKey}
-        accent={isLan ? 'emerald' : 'cyan'}
+        accent="cyan"
         accentEdge="left"
-        accentColor={isLan ? '#2ECC71' : '#00B4D8'}
-        borderColor={isLan ? '#365A52' : '#304662'}
+        accentColor="#00B4D8"
+        borderColor="#304662"
         surfaceColor="rgba(17, 27, 42, 0.80)"
         cutSize={8}
         data-lobby-room-row={room.roomId}
@@ -341,7 +339,6 @@ export function LobbyRoomBrowserView({
             <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#0F1622] border border-[#334964] text-[#D2E2F2] shrink-0">
               {formatArenaBadge(room.format, isEn)}
             </span>
-            {isLan && <RoomSourceBadge source={room.source} isEn={isEn} />}
           </div>
           <div className="flex flex-wrap items-center gap-2.5 text-[11px] sm-mono leading-none text-[#9BB0C9]">
             <span className="font-semibold text-[#7CE6FC] tracking-wider">#{room.roomCode}</span>
@@ -547,8 +544,8 @@ export function LobbyRoomBrowserView({
                       </p>
                       <p className="text-[11px] text-[#667F9B]">
                         {isEn
-                          ? 'Scanning LAN & online lobbies automatically, or enter a 6-digit room code on the right'
-                          : '正在自动扫描局域网与公开房间，也可在右侧输入 6 位房间号直连'}
+                          ? 'Scanning public rooms automatically, or enter a 6-digit room code on the right'
+                          : '正在自动扫描公开房间，也可在右侧输入 6 位房间号直连'}
                       </p>
                     </>
                   ) : (

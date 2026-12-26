@@ -9,7 +9,6 @@ import {
   type PeerConnectionPath,
   type RoomDirectoryEntry,
   type RoomMemberView,
-  type RoomSourceKind,
   type VenueId,
 } from '@/contracts';
 import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
@@ -52,7 +51,7 @@ export type MultiplayerStatus = 'idle' | 'hosting' | 'joining' | 'connected' | '
 export interface MultiplayerSnapshot {
   status: MultiplayerStatus;
   isHost: boolean;
-  transportKind: 'none' | 'webrtc' | 'lan-ws';
+  transportKind: 'none' | 'webrtc';
   roomId: string | null;
   roomCode: string | null;
   roomName: string;
@@ -142,14 +141,7 @@ export interface UnifiedMultiplayerOptions {
 export interface MergeDirectoryOptions {
   nowMs?: number;
   staleMs?: number;
-  preferOfflineLan?: boolean;
 }
-
-const SOURCE_PRIORITY: Record<RoomSourceKind, number> = {
-  'mdns-offline': 0,
-  'lan-ws': 1,
-  'webrtc-public': 2,
-};
 
 /** Generates a 1-click room share code (`SMROOM-<6digit>` or `SMROOM-<6digit>-<relayBase64Url>`). */
 export function encodeRoomShareCode(roomCode: string, customRelays?: CustomRelayHints): string {
@@ -206,19 +198,17 @@ export function parseRoomShareCode(input: string): ParsedRoomShareCode | null {
   };
 }
 
-/** Merges WebRTC public rooms, mDNS offline rooms, and LAN WS rooms into a deduplicated directory. */
+/** Merges discovered WebRTC public rooms into a deduplicated directory sorted by RTT & freshness. */
 export function mergeRoomDirectories(
   entries: readonly RoomDirectoryEntry[],
   options: MergeDirectoryOptions = {},
 ): RoomDirectoryEntry[] {
   const nowMs = options.nowMs ?? Date.now();
   const staleMs = options.staleMs ?? 20_000;
-  const preferOfflineLan = options.preferOfflineLan ?? true;
 
   const byKey = new Map<string, RoomDirectoryEntry>();
   const keyByRoomCode = new Map<string, string>();
   const isMergeableCode = (c: string | undefined): c is string => typeof c === 'string' && /^[1-9]\d{5}$/.test(c);
-  const isSyntheticLanId = (id: string): boolean => id.startsWith('lan-') || id.startsWith('mdns-') || id.startsWith('mdns_');
 
   for (const entry of entries) {
     if (!entry || typeof entry.roomId !== 'string' || !entry.roomId) continue;
@@ -240,33 +230,16 @@ export function mergeRoomDirectories(
 
     const fresher = entry.lastSeenMs >= existing.lastSeenMs ? entry : existing;
     const older = fresher === entry ? existing : entry;
-    const preferredSource: RoomSourceKind = preferOfflineLan
-      ? SOURCE_PRIORITY[entry.source] <= SOURCE_PRIORITY[existing.source]
-        ? entry.source
-        : existing.source
-      : entry.source === 'lan-ws' || existing.source === 'lan-ws'
-        ? 'lan-ws'
-        : fresher.source;
 
     const validRtts = [existing.rttMs, entry.rttMs].filter(
       (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     );
-    const canonicalRoomId =
-      existing.roomId === entry.roomId
-        ? existing.roomId
-        : !isSyntheticLanId(fresher.roomId)
-          ? fresher.roomId
-          : !isSyntheticLanId(older.roomId)
-            ? older.roomId
-            : fresher.roomId;
 
     byKey.set(mergeKey, {
       ...older,
       ...fresher,
-      roomId: canonicalRoomId,
-      source: preferredSource,
-      lanAddress: fresher.lanAddress ?? older.lanAddress,
-      lanPort: fresher.lanPort ?? older.lanPort,
+      roomId: fresher.roomId,
+      source: 'webrtc-public',
       rttMs: validRtts.length > 0 ? Math.min(...validRtts) : undefined,
       lastSeenMs: Math.max(existing.lastSeenMs, entry.lastSeenMs),
     });
@@ -274,8 +247,6 @@ export function mergeRoomDirectories(
   }
 
   return Array.from(byKey.values()).sort((a, b) => {
-    const srcDiff = SOURCE_PRIORITY[a.source] - SOURCE_PRIORITY[b.source];
-    if (srcDiff !== 0) return srcDiff;
     const rttA = typeof a.rttMs === 'number' && Number.isFinite(a.rttMs) && a.rttMs >= 0 ? a.rttMs : Number.MAX_SAFE_INTEGER;
     const rttB = typeof b.rttMs === 'number' && Number.isFinite(b.rttMs) && b.rttMs >= 0 ? b.rttMs : Number.MAX_SAFE_INTEGER;
     if (rttA !== rttB) return rttA - rttB;
@@ -347,54 +318,7 @@ export function createHostMember(
   };
 }
 
-export function createLanHostMember(entry: RoomDirectoryEntry): RoomMemberView {
-  return {
-    peerId: 'lan-host',
-    publicPlayerId: '',
-    displayName: entry.hostName || entry.lanAddress || 'lan-host',
-    role: 0,
-    robotId: 0,
-    profileId: 'wheel_leg',
-    isReady: true,
-    isOwner: true,
-    isOriginalOwner: true,
-    isActingHost: true,
-    isAdmin: true,
-    isOnline: true,
-    isVerifiedIdentity: false,
-    connectionPath: 'offline-lan',
-    rttMs: typeof entry.rttMs === 'number' && Number.isFinite(entry.rttMs) && entry.rttMs >= 0 ? entry.rttMs : -1,
-    hasLocalEngine: true,
-  };
-}
-
-export function createFallbackLanRoomEntry(
-  lanAddress: string,
-  lanPort: number,
-  rttMs?: number | null,
-): RoomDirectoryEntry {
-  return {
-    roomId: `lan-${lanAddress}:${lanPort}`,
-    roomCode: '000000',
-    roomName: `LAN ${lanAddress}:${lanPort}`,
-    hostName: lanAddress,
-    arenaId: 'rmul2027_3v3',
-    venueId: 'default_studio',
-    format: '3V3',
-    memberCount: 1,
-    maxMembers: 14,
-    hasPassword: false,
-    allowDirectControl: true,
-    source: 'lan-ws',
-    lanAddress,
-    lanPort,
-    rttMs: rttMs ?? undefined,
-    lastSeenMs: Date.now(),
-  };
-}
-
 export function createInitialMultiplayerSnapshot(
-  mdnsRooms: readonly RoomDirectoryEntry[],
   caps: EngineCapabilities,
   hostMigration: HostMigrationSnapshot,
 ): MultiplayerSnapshot {
@@ -417,7 +341,7 @@ export function createInitialMultiplayerSnapshot(
     rules,
     seatEligibility: evaluateSeatEligibility(rules, caps),
     members: [],
-    directory: mergeRoomDirectories(mdnsRooms, { preferOfflineLan: caps.canOfflineLanMdns }),
+    directory: [],
     activeIceConfig: null,
     localConnectionPath: 'connecting',
     lastError: null,

@@ -388,7 +388,7 @@ export class WebRtcRoomTransport {
         this.callbacks.onSelfIdReady?.(this.localSelfId);
       }
       this.callbacks.onWarning?.(
-        'WebCrypto crypto.subtle unavailable (plain HTTP LAN context); skipping Trystero WebRTC signaling and falling back to BroadcastChannel / LanWsClient.'
+        'WebCrypto crypto.subtle unavailable (plain HTTP context); skipping Trystero WebRTC signaling and falling back to BroadcastChannel.'
       );
       return;
     }

@@ -672,12 +672,6 @@ export class LocalEngineBridge {
             capabilities: mergedCaps,
             lease: snap.lease,
             gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
-            lanWebServer: snap.lanWebServer ?? {
-              enabled: false,
-              port: 18088,
-              urls: [],
-              connectedClients: 0,
-            },
             simRender: snap.simRender ?? {
               available: false,
               running: false,
@@ -737,13 +731,12 @@ export class LocalEngineBridge {
     });
     this.cleanupFns.push(unsubEngine);
 
-    // 3. Engine state pushes (MCU telemetry, sensors, LAN server, Electron SHM surface)
+    // 3. Engine state pushes (MCU telemetry, sensors, Electron SHM surface)
     const unsubPush = this.localEngine.onStatePush((push) => {
       const s = useAppStore.getState();
       if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
       if (push.mcuBoards) s.setMcuBoards(push.mcuBoards);
       if (push.sensors) s.setSensorsStatus(push.sensors);
-      if (push.lanWebServer) s.setLanWebServerStatus(push.lanWebServer);
       if (push.simRender) {
         s.setSimRenderStatus(push.simRender);
         if (
@@ -2456,30 +2449,6 @@ export class LocalEngineBridge {
       latestStore.setActiveRenderBackendId(resolved);
     }
     offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
-  }
-
-  async toggleLanWebServer(enabled: boolean): Promise<void> {
-    try {
-      const status = await this.localEngine.toggleLanWebServer(enabled);
-      useAppStore.getState().setLanWebServerStatus(status);
-      useAppStore
-        .getState()
-        .pushToast(
-          'success',
-          enabled ? `局域网网页共享已开启（端口 ${status.port}）` : '局域网网页共享已关闭',
-          3200,
-          'engine:lan-web',
-        );
-    } catch (err) {
-      useAppStore
-        .getState()
-        .pushToast(
-          'error',
-          `局域网共享切换失败：${localizeRuntimeError(err, '请检查端口占用')}`,
-          4200,
-          'engine:lan-web',
-        );
-    }
   }
 
   async toggleMcuGdb(boardId: string, enabled: boolean): Promise<void> {

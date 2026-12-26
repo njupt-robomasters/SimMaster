@@ -26,18 +26,14 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task HealthAndWsLifecycle_HelloWelcome_TakeoverSeamless_SmicBinary_LanToggle_LogsBundle()
+    public async Task HealthAndWsLifecycle_HelloWelcome_TakeoverSeamless_SmicBinary_LogsBundle()
     {
         var repoRoot = TestPaths.FindRepoRoot();
-        var webDist = Path.Combine(_tempRoot, "dist-web");
-        Directory.CreateDirectory(webDist);
-        await File.WriteAllTextAsync(Path.Combine(webDist, "index.html"), "<html>SimMaster</html>");
 
         var options = new EngineCliOptions
         {
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
-            WebDistDir = webDist,
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -68,7 +64,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, preflightResp.StatusCode);
         Assert.Equal("true", preflightResp.Headers.GetValues("Access-Control-Allow-Private-Network").First());
 
-        // 2. Client 1 connects -> hello -> welcome (automatically ActiveController, LAN web server OFF)
+        // 2. Client 1 connects -> hello -> welcome (automatically ActiveController)
         using var ws1 = new ClientWebSocket();
         await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
 
@@ -88,7 +84,6 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.True(welcome1.Lease.IsSelfActiveController);
         Assert.Equal("browser-1", welcome1.Lease.ActiveControllerClientId);
         Assert.Equal(1, welcome1.Lease.LeaseEpoch);
-        Assert.False(welcome1.LanWebServer.Enabled);
         Assert.NotEmpty(welcome1.Gpus);
 
         // Client 1 enables sensors (USB/IP on ephemeral port 0) so we verify takeover does NOT interrupt it!
@@ -126,7 +121,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.True(welcome2.Capabilities.IsElectronShell);
 
         // Follower attempting write gets control.rejected
-        await SendEnvelopeAsync(ws2, "req-deny", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
+        await SendEnvelopeAsync(ws2, "req-deny", "render.simRenderConfigure", new EngineSimRenderConfigurePayload(false, 1280, 720));
         var rejectedEnv = await ReceiveTypeAsync(ws2, "control.rejected");
         Assert.Equal("req-deny", rejectedEnv.Id);
 
@@ -164,30 +159,12 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
 
-        // 6. Client 2 (now active controller) toggles LAN Web Server ON (port 0) and OFF
-        await SendEnvelopeAsync(ws2, "req-lan-on", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
-        var lanOn = (await ReceiveTypeAsync(ws2, "lan.webServerStatus", e => e.Id == "req-lan-on"))
-            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
-        Assert.True(lanOn.Enabled);
-        Assert.True(lanOn.Port > 0);
-        Assert.NotEmpty(lanOn.Urls);
-
-        await SendEnvelopeAsync(ws2, "req-lan-off", "lan.webServerToggle", new LanWebServerTogglePayload(false));
-        var lanOff = (await ReceiveTypeAsync(ws2, "lan.webServerStatus", e => e.Id == "req-lan-off"))
-            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
-        Assert.False(lanOff.Enabled);
-
-        // 7. Verify logs.bundleRequest + lan.discover + sensors.wslList + mcu.vt13/openOcdToggle + render.simRenderConfigure + net.relayFrame
+        // 6. Verify logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.simRenderConfigure + net.relayFrame
         await SendEnvelopeAsync(ws2, "req-logs", "logs.bundleRequest", new { });
         var logsResp = (await ReceiveTypeAsync(ws2, "logs.bundleResponse", e => e.Id == "req-logs"))
             .Payload.Deserialize<EngineLogsBundleResp>(EngineJson.Options)!;
         Assert.Contains("SimMaster.Engine", logsResp.EngineLogText);
         Assert.False(string.IsNullOrWhiteSpace(logsResp.GeneratedAtIso));
-
-        await SendEnvelopeAsync(ws2, "req-disc", "lan.discover", new LanDiscoverRequestPayload(LanVisible: false));
-        var roomsResp = (await ReceiveTypeAsync(ws2, "lan.rooms", e => e.Id == "req-disc"))
-            .Payload.Deserialize<EngineLanDiscoverPayload>(EngineJson.Options)!;
-        Assert.NotNull(roomsResp.Rooms);
 
         await SendEnvelopeAsync(ws2, "req-wsl", "sensors.wslList", new { });
         var wslResp = (await ReceiveTypeAsync(ws2, "sensors.wslList", e => e.Id == "req-wsl"))
@@ -241,7 +218,6 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var resolvedPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
         Assert.Equal(Path.GetFullPath(resourcesRoot), resolvedPaths.AppRootDir);
         Assert.Equal(Path.GetFullPath(renodeDir), EngineAssetLocator.DiscoverRenodeDir(null, resolvedPaths.AppRootDir, null));
-        Assert.Equal(Path.GetFullPath(webDir), EngineAssetLocator.DiscoverWebDistDir(null, resolvedPaths.AppRootDir, null));
 
         var discoveredAssets = SimMaster.Core.AssetSlotLocator.Discover(engineDir);
         Assert.Equal(Path.GetFullPath(assetsDir), discoveredAssets.AssetsRootDir);
@@ -431,20 +407,16 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task OpenOcdMultiBoardState_LanHostRoomPortPreference_AndBoundedDispose()
+    public async Task OpenOcdMultiBoardState_AndBoundedDispose()
     {
         Assert.Equal(15_000, McuHilSessionCoordinator.DefaultBootTimeoutMs);
 
         var repoRoot = TestPaths.FindRepoRoot();
-        var webDist = Path.Combine(_tempRoot, "dist-web");
-        Directory.CreateDirectory(webDist);
-        await File.WriteAllTextAsync(Path.Combine(webDist, "index.html"), "<html>SimMaster</html>");
 
         var options = new EngineCliOptions
         {
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
-            WebDistDir = webDist,
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
@@ -481,18 +453,6 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.False(ocdDown.Boards.First(b => b.BoardId == "up").GdbConnected);
         Assert.Equal(3355, ocdDown.Boards.First(b => b.BoardId == "down").GdbPort);
         Assert.Null(ocdDown.Boards.First(b => b.BoardId == "down").FaultText);
-
-        // lan.hostRoom with Port <= 0 prefers active LanWebServer port instead of loopback 18740.
-        await SendEnvelopeAsync(ws, "lan-on", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
-        var lanStatus = (await ReceiveTypeAsync(ws, "lan.webServerStatus", e => e.Id == "lan-on"))
-            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
-        Assert.True(lanStatus.Enabled && lanStatus.Port > 0);
-
-        await SendEnvelopeAsync(ws, null, "lan.hostRoom", new LanHostRoomPayload(RoomId: "rm1", RoomName: "Test", Port: 0, ArenaId: "lab_flat", LanVisible: false));
-        await SendEnvelopeAsync(ws, "ping-after-host", "engine.ping", new { });
-        _ = await ReceiveTypeAsync(ws, "engine.pong", e => e.Id == "ping-after-host");
-        Assert.NotNull(server.Session.HostedBeacon);
-        Assert.Equal(lanStatus.Port, server.Session.HostedBeacon!.Port);
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
 
@@ -639,12 +599,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task LanHostRoomUpdatesLanProbeMetadata_AndMid360TextEnvelopePushesSmldAndImuToFeed()
+    public async Task Mid360TextEnvelopePushesSmldAndImuToFeed()
     {
         var repoRoot = TestPaths.FindRepoRoot();
-        var webDist = Path.Combine(_tempRoot, "dist-web");
-        Directory.CreateDirectory(webDist);
-        await File.WriteAllTextAsync(Path.Combine(webDist, "index.html"), "<html>SimMaster</html>");
 
         using var udpReceiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         int udpPort = ((IPEndPoint)udpReceiver.Client.LocalEndPoint!).Port;
@@ -653,7 +610,6 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         {
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
-            WebDistDir = webDist,
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
@@ -673,61 +629,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await SendEnvelopeAsync(followWs, "h-follow", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follow-glue", "browser", "Follower"));
         _ = await ReceiveTypeAsync(followWs, "engine.welcome", e => e.Id == "h-follow");
 
-        // 1. Enable LAN Web Server and send lan.hostRoom -> /lan-room lan.probe returns live hosted room metadata!
-        await SendEnvelopeAsync(ctrlWs, "lan-on", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
-        var lanStatus = (await ReceiveTypeAsync(ctrlWs, "lan.webServerStatus", e => e.Id == "lan-on"))
-            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
-        Assert.True(lanStatus.Enabled && lanStatus.Port > 0);
-
-        await SendEnvelopeAsync(ctrlWs, null, "lan.hostRoom", new LanHostRoomPayload(
-            RoomId: "rm-live-99",
-            RoomName: "RMUC Live Practice",
-            Port: 0,
-            ArenaId: "rmul2027_3v3",
-            Format: "3V3",
-            MemberCount: 3,
-            HasPassword: true,
-            RoomCode: "884422",
-            LanVisible: false));
-        await SendEnvelopeAsync(ctrlWs, "p1", "engine.ping", new { });
-        _ = await ReceiveTypeAsync(ctrlWs, "engine.pong", e => e.Id == "p1");
-
-        using (var probeWs = new ClientWebSocket())
-        {
-            await probeWs.ConnectAsync(new Uri($"ws://127.0.0.1:{lanStatus.Port}/lan-room"), CancellationToken.None);
-            var probeBytes = JsonSerializer.SerializeToUtf8Bytes(new { type = "lan.probe", payload = new { } }, EngineJson.Options);
-            await probeWs.SendAsync(probeBytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
-
-            var roomInfoEnv = await ReceiveTypeAsync(probeWs, "lan.roomInfo");
-            var info = roomInfoEnv.Payload.Deserialize<LanRoomInfoPayload>(EngineJson.Options)!;
-            Assert.Equal("rm-live-99", info.RoomId);
-            Assert.Equal("884422", info.RoomCode);
-            Assert.Equal("RMUC Live Practice", info.RoomName);
-            Assert.Equal("rmul2027_3v3", info.ArenaId);
-            Assert.Equal("3V3", info.Format);
-            Assert.True(info.HasPassword);
-            Assert.Equal(3, info.MemberCount);
-            await probeWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
-        }
-
-        // lan.stopHost clears hosted room info back to default fallback metadata
-        await SendEnvelopeAsync(ctrlWs, null, "lan.stopHost", new { });
-        await SendEnvelopeAsync(ctrlWs, "p2", "engine.ping", new { });
-        _ = await ReceiveTypeAsync(ctrlWs, "engine.pong", e => e.Id == "p2");
-
-        using (var probeWs2 = new ClientWebSocket())
-        {
-            await probeWs2.ConnectAsync(new Uri($"ws://127.0.0.1:{lanStatus.Port}/lan-room"), CancellationToken.None);
-            var probeBytes = JsonSerializer.SerializeToUtf8Bytes(new { type = "lan.probe", payload = new { } }, EngineJson.Options);
-            await probeWs2.SendAsync(probeBytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
-
-            var roomInfoEnv2 = await ReceiveTypeAsync(probeWs2, "lan.roomInfo");
-            var info2 = roomInfoEnv2.Payload.Deserialize<LanRoomInfoPayload>(EngineJson.Options)!;
-            Assert.NotEqual("rm-live-99", info2.RoomId);
-            await probeWs2.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
-        }
-
-        // 2. Enable MID-360 bridge and verify sensors.mid360Frame text envelope (smldBase64 + points + IMU)
+        // Enable MID-360 bridge and verify sensors.mid360Frame text envelope (smldBase64 + points + IMU)
         await SendEnvelopeAsync(ctrlWs, "cfg-mid360", "sensors.configure", new SensorsConfigurePayload(
             Mid360UdpEnabled: true,
             Mid360TargetHost: "127.0.0.1",

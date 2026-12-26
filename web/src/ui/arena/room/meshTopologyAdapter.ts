@@ -126,7 +126,7 @@ export function formatSeatBadge(robotId: number, role: number): SeatBadgeInfo {
 }
 
 export function mapConnectionPathToTransport(path: PeerConnectionPath): LinkTransportKind {
-  if (path === 'lan-direct' || path === 'offline-lan' || path === 'local-host') return 'lan';
+  if (path === 'lan-direct' || path === 'local-host') return 'lan';
   if (path === 'ipv6-direct') return 'ipv6';
   return path === 'ipv4-stun' ? 'ipv4-direct' : 'turn';
 }

@@ -112,9 +112,7 @@ const LOCKED_ROOM: RoomDirectoryEntry = {
   roomCode: '778899',
   roomName: '队内加密训练房',
   hasPassword: true,
-  source: 'mdns-offline',
-  lanAddress: '192.168.1.42',
-  lanPort: 18740,
+  source: 'webrtc-public',
 };
 
 const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
@@ -137,7 +135,6 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
     leaseEpoch: 1,
   },
   gpus: [],
-  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
   simRender: {
     available: false,
     running: false,
@@ -744,11 +741,11 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
       rttMs: 28,
       lastSeenMs: 1_700_000_000_000,
     };
-    const lanNoDirectRoom: RoomDirectoryEntry = {
-      roomId: 'room-lan-clean',
+    const labNoDirectRoom: RoomDirectoryEntry = {
+      roomId: 'room-lab-clean',
       roomCode: '778899',
-      roomName: '实验平地局域网房',
-      hostName: 'LanHostHidden',
+      roomName: '实验平地训练房',
+      hostName: 'LabHostHidden',
       arenaId: 'lab_flat',
       venueId: 'default_studio',
       format: 'LAB',
@@ -756,9 +753,7 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
       maxMembers: 14,
       hasPassword: true,
       allowDirectControl: false,
-      source: 'mdns-offline',
-      lanAddress: '192.168.1.42',
-      lanPort: 18740,
+      source: 'webrtc-public',
       rttMs: 2,
       lastSeenMs: 1_700_000_000_000,
     };
@@ -770,7 +765,7 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
       rttMs: undefined,
     };
 
-    useAppStore.getState().setRooms([publicRoom, lanNoDirectRoom, publicNoRttRoom]);
+    useAppStore.getState().setRooms([publicRoom, labNoDirectRoom, publicNoRttRoom]);
     useAppStore.getState().enterMultiplayer();
     const container = await mount(<UnifiedMultiplayerLobby />);
 
@@ -787,17 +782,16 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     expect(pubRow!.textContent).not.toContain('28 ms');
     expect(pubRow!.textContent).not.toContain('--');
 
-    const lanRow = container.querySelector('[data-lobby-room-row="room-lan-clean"]');
-    expect(lanRow).not.toBeNull();
-    expect(lanRow!.textContent).toContain('实验平地局域网房');
-    expect(lanRow!.textContent).toContain('局域网联机');
-    expect(lanRow!.textContent).toContain('平地');
-    expect(lanRow!.textContent).toContain('#778899');
-    expect(lanRow!.textContent).toContain('禁止直控');
-    expect(lanRow!.textContent).not.toContain('LanHostHidden');
-    expect(lanRow!.textContent).not.toContain('1/14');
-    expect(lanRow!.textContent).not.toContain('2 ms');
-    expect(lanRow!.textContent).not.toContain('--');
+    const labRow = container.querySelector('[data-lobby-room-row="room-lab-clean"]');
+    expect(labRow).not.toBeNull();
+    expect(labRow!.textContent).toContain('实验平地训练房');
+    expect(labRow!.textContent).toContain('平地');
+    expect(labRow!.textContent).toContain('#778899');
+    expect(labRow!.textContent).toContain('禁止直控');
+    expect(labRow!.textContent).not.toContain('LabHostHidden');
+    expect(labRow!.textContent).not.toContain('1/14');
+    expect(labRow!.textContent).not.toContain('2 ms');
+    expect(labRow!.textContent).not.toContain('--');
 
     const noRttRow = container.querySelector('[data-lobby-room-row="room-pub-nortt"]');
     expect(noRttRow).not.toBeNull();

@@ -43,8 +43,6 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
       localEngineConnected: true,
       canRunRenodeMcu: true,
       canBridgeWslSensors: true,
-      canOfflineLanMdns: true,
-      canHostLanWebServer: true,
       canUseNativeSimRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
     },
@@ -65,7 +63,6 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
         isActive: true,
       },
     ],
-    lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
     simRender: {
       available: true,
       running: false,

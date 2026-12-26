@@ -37,7 +37,6 @@ import {
   type BroadcastChannelLike,
 } from '../BroadcastChannelRoomTransport';
 import { WebRtcLobbyDirectory, WebRtcRoomTransport } from '../WebRtcRoomTransport';
-import { LanWsClient, decodeLanChannelFrame, encodeLanChannelFrame, probeLanServer } from '../LanWsClient';
 import { LocalEngineClient, type EngineWebSocketLike } from '../LocalEngineClient';
 import {
   APP_VERSION,
@@ -211,7 +210,7 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
     await hostMgr.dispose();
   });
 
-  it('sends lan.hostRoom on hostRoom() and lan.stopHost on leaveRoom() when LocalEngineClient is connected, and probes LAN /ws & /lan-room', async () => {
+  it('never sends removed lan.hostRoom or lan.stopHost RPCs to LocalEngineClient on hostRoom() / leaveRoom()', async () => {
     const engineRequests: Array<{ type: string; payload: Record<string, unknown> }> = [];
 
     class FakeEngineWs implements EngineWebSocketLike {
@@ -242,7 +241,7 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                   engineVersion: APP_VERSION,
                   enginePid: 4242,
                   osPlatform: 'windows',
-                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true, canOfflineLanMdns: true },
+                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true },
                   lease: {
                     activeControllerClientId: 'host-cli',
                     activeControllerKind: 'browser',
@@ -252,7 +251,6 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
                   simRender: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: '', activeGpu: '' },
                   sensors: {
                     enabled: false, usbipPort: 3240, usbipListening: false, cameraMode: 'uvc-mjpeg',
@@ -277,7 +275,7 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
     await engine.connectToPort(18740);
 
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
-    await hostIdSvc.createIdentity('LanHostPilot');
+    await hostIdSvc.createIdentity('HostPilot');
 
     const MockBc = createMockBroadcastChannelHub();
     const mgr = new UnifiedMultiplayerManager({
@@ -285,127 +283,26 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
       localEngineClient: engine,
       webrtcStrategyLoader: blockedWebRtcLoader,
       enableBroadcastChannel: true,
-      broadcastChannelName: 'simmaster-test-lan-host',
+      broadcastChannelName: 'simmaster-test-no-lan-host',
       BroadcastChannelImpl: MockBc,
       hostMigrationConfig: { enableTimers: false },
     });
 
     await mgr.hostRoom({
-      roomName: 'Desktop LAN 3V3',
+      roomName: 'Desktop WebRTC 3V3',
       arenaId: 'rmul2027_3v3',
       venueId: 'default_studio',
       roomCode: '333444',
       password: 'secret',
       broadcastInLobby: false,
     });
-    expect(engineRequests.some((r) => r.type === 'lan.hostRoom' && r.payload.roomCode === '333444' && r.payload.hasPassword === true)).toBe(true);
+    expect(engineRequests.some((r) => r.type === 'lan.hostRoom')).toBe(false);
 
     await mgr.leaveRoom();
-    expect(engineRequests.some((r) => r.type === 'lan.stopHost')).toBe(true);
+    expect(engineRequests.some((r) => r.type === 'lan.stopHost')).toBe(false);
 
     await mgr.dispose();
     engine.disconnect();
-
-    // Verify probeLanServer + LanWsClient match LanWebServerHost.cs (/lan-room & /ws: lan.probe -> lan.roomInfo, zero-echo binary relay)
-    const relaySockets = new Set<FakeLanServerSocket>();
-    class FakeLanServerSocket implements EngineWebSocketLike {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-      constructor(_url: string) {
-        relaySockets.add(this);
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-        });
-      }
-      send(data: string | Uint8Array | ArrayBuffer): void {
-        if (typeof data === 'string') {
-          const parsed = JSON.parse(data) as { type: string; payload?: { timestampMs?: number } };
-          if (parsed.type === 'lan.probe' || parsed.type === 'lan.join') {
-            queueMicrotask(() => {
-              this.onmessage?.({
-                data: JSON.stringify({
-                  type: 'lan.roomInfo',
-                  payload: {
-                    roomId: 'lan-room-88',
-                    roomCode: '888999',
-                    roomName: 'Lab 7V7 LAN',
-                    hostName: 'DesktopHost',
-                    arenaId: 'rmuc2027_7v7',
-                    venueId: 'default_studio',
-                    format: '7V7',
-                    memberCount: 2,
-                    maxMembers: 14,
-                    hasPassword: false,
-                    allowDirectControl: true,
-                    source: 'lan-ws',
-                    lanPort: 18088,
-                    lastSeenMs: Date.now(),
-                  } satisfies Partial<RoomDirectoryEntry>,
-                }),
-              });
-            });
-          } else if (parsed.type === 'lan.ping') {
-            queueMicrotask(() => {
-              this.onmessage?.({
-                data: JSON.stringify({
-                  type: 'lan.pong',
-                  payload: { timestampMs: parsed.payload?.timestampMs ?? Date.now() },
-                }),
-              });
-            });
-          }
-          return;
-        }
-        // Binary zero-echo relay to all OTHER connected sockets (matching LanWebServerHost.cs!)
-        for (const other of relaySockets) {
-          if (other !== this && other.readyState === 1) {
-            queueMicrotask(() => other.onmessage?.({ data }));
-          }
-        }
-      }
-      close(): void {
-        this.readyState = 3;
-        relaySockets.delete(this);
-      }
-    }
-
-    const probed = await probeLanServer('192.168.1.99', 18088, {
-      wsPath: '/lan-room',
-      WebSocketImpl: FakeLanServerSocket,
-    });
-    expect(probed.reachable).toBe(true);
-    expect(probed.roomEntry?.roomCode).toBe('888999');
-    expect(probed.roomEntry?.arenaId).toBe('rmuc2027_7v7');
-
-    const recvA: number[] = [];
-    const recvB: number[] = [];
-    const clientA = new LanWsClient({ wsPath: '/lan-room', WebSocketImpl: FakeLanServerSocket, pingIntervalMs: 60_000 }, {
-      onChannelFrame: (ch) => recvA.push(ch),
-    });
-    const clientB = new LanWsClient({ wsPath: '/lan-room', WebSocketImpl: FakeLanServerSocket, pingIntervalMs: 60_000 }, {
-      onChannelFrame: (ch) => recvB.push(ch),
-    });
-    await clientA.connect('192.168.1.99', 18088);
-    await clientB.connect('192.168.1.99', 18088);
-    await new Promise((r) => setTimeout(r, 20));
-    recvA.length = 0;
-    recvB.length = 0;
-
-    clientA.sendChannel(2, new Uint8Array([1, 2, 3, 4]));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(recvA).toEqual([]); // Zero echo back to sender!
-    expect(recvB).toEqual([2]);
-
-    const raw = encodeLanChannelFrame(2, new Uint8Array([9, 8]));
-    expect(decodeLanChannelFrame(raw)?.channel).toBe(2);
-
-    clientA.disconnect();
-    clientB.disconnect();
   });
 });
 

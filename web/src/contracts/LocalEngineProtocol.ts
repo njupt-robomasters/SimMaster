@@ -8,7 +8,6 @@ import type {
   SensorSerialNodeInfo,
   SightGraphicPrimitive,
 } from './ISimulationSession';
-import type { RoomDirectoryEntry } from './NetworkTypes';
 
 export const LOCAL_ENGINE_DEFAULT_PORT = 18740;
 export const LOCAL_ENGINE_PORT_RANGE = [18740, 18741, 18742, 18743, 18744] as const;
@@ -79,12 +78,8 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.clearCustomUi',
   'sensors.configure',
   'sensors.wslList',
-  'lan.discover',
-  'lan.hostRoom',
-  'lan.stopHost',
   'net.relayFrame',
   'render.simRenderConfigure',
-  'lan.webServerToggle',
   'logs.bundleRequest',
 ] as const;
 
@@ -107,8 +102,6 @@ export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
   'mcu.telemetry',
   'sensors.status',
   'sensors.wslList',
-  'lan.rooms',
-  'lan.webServerStatus',
   'net.relayFrame',
   'render.simRenderStatus',
   'logs.bundleResponse',
@@ -147,18 +140,6 @@ export interface EngineErrorPayload {
   requestType?: string | null;
 }
 
-export interface LanWebServerStatus {
-  enabled: boolean;
-  port: number;
-  urls: string[];
-  connectedClients: number;
-}
-
-export interface LanWebServerTogglePayload {
-  enabled: boolean;
-  port?: number | null;
-}
-
 export interface SimRenderAdapterDetail {
   index: number;
   name: string;
@@ -191,7 +172,6 @@ export interface EngineWelcomePayload {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  lanWebServer: LanWebServerStatus;
   simRender: SimRenderStatus;
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
@@ -494,22 +474,6 @@ export interface SensorsWslListResponse {
   selectedDistro: string;
 }
 
-export interface LanDiscoverRequestPayload {
-  lanVisible?: boolean | null;
-}
-
-export interface LanHostRoomPayload {
-  roomId?: string | null;
-  roomName?: string | null;
-  port?: number;
-  arenaId?: string | null;
-  format?: string | null;
-  memberCount?: number;
-  hasPassword?: boolean;
-  roomCode?: string | null;
-  lanVisible?: boolean;
-}
-
 export interface EngineNetRelayPayload {
   peerId: string;
   channel: 0 | 1 | 2 | 3;
@@ -533,15 +497,10 @@ export interface EngineSimRenderConfigurePayload {
   quality?: RenderQualityConfig;
 }
 
-export interface EngineLanDiscoverPayload {
-  rooms: RoomDirectoryEntry[];
-}
-
 export interface EngineStatePushPayload {
   match?: MatchSnapshot;
   mcuBoards?: McuBoardTelemetry[];
   sensors?: SensorsBridgeStatus;
-  lanWebServer?: LanWebServerStatus;
   simRender?: SimRenderStatus;
   systemUserName?: string;
 }
@@ -568,12 +527,8 @@ export interface LocalEngineClientPayloadMap {
   'mcu.clearCustomUi': McuClearCustomUiPayload;
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
-  'lan.discover': LanDiscoverRequestPayload;
-  'lan.hostRoom': LanHostRoomPayload;
-  'lan.stopHost': Record<string, never>;
   'net.relayFrame': EngineNetRelayPayload;
   'render.simRenderConfigure': EngineSimRenderConfigurePayload;
-  'lan.webServerToggle': LanWebServerTogglePayload;
   'logs.bundleRequest': Record<string, never>;
 }
 
@@ -589,8 +544,6 @@ export interface LocalEngineServerPayloadMap {
   'mcu.telemetry': McuTelemetryEventPayload;
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
-  'lan.rooms': EngineLanDiscoverPayload;
-  'lan.webServerStatus': LanWebServerStatus;
   'net.relayFrame': EngineNetRelayPayload;
   'render.simRenderStatus': SimRenderStatus;
   'logs.bundleResponse': EngineLogsBundleResp;

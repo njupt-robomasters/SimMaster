@@ -853,7 +853,7 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
 
     // Pure Web English localization sweep across SystemPreferencesPage General & Network tabs
     act(() => {
-      useAppStore.getState().patchCapabilities({ isElectronShell: false, canHostLanWebServer: false });
+      useAppStore.getState().patchCapabilities({ isElectronShell: false });
     });
     rerender(<SystemPreferencesPage onClose={() => {}} defaultTab="general" />, 'en-US');
     expect(container.textContent).toContain('General & Cache');
@@ -866,9 +866,7 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
     click(container.querySelector('[data-system-tab="network"]'));
     expect(container.textContent).toContain('Signaling Servers');
     expect(container.textContent).toContain('TURN Relay');
-    expect(container.textContent).toContain('LAN Web Sharing');
-    expect(container.textContent).toContain('Launch Desktop');
-    expect(container.textContent).toContain('Download Desktop');
+    expect(container.querySelector('[data-system-lan-share-section]')).toBeNull();
     expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
   });
 });

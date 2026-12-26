@@ -9,7 +9,7 @@ namespace SimMaster.Engine.Services;
 
 /// <summary>
 /// Discovers shared assets (manifest.json, arenas, robots, venues), portable Renode runtime,
-/// built frontend web distribution directory, and SimRender native asset compatibility.
+/// and SimRender native asset compatibility.
 /// Catalog-driven robot resolution without hardcoded profile IDs.
 /// </summary>
 public static class EngineAssetLocator
@@ -90,27 +90,6 @@ public static class EngineAssetLocator
             fallbackBare ??= full;
         }
         return fallbackBare;
-    }
-
-    public static string? DiscoverWebDistDir(string? explicitWebDistDir, string appRoot, string? repoRoot)
-    {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(explicitWebDistDir)) candidates.Add(explicitWebDistDir);
-        candidates.Add(Path.Combine(appRoot, "app", "web"));
-        candidates.Add(Path.Combine(appRoot, "dist-web"));
-        if (!string.IsNullOrWhiteSpace(repoRoot))
-        {
-            candidates.Add(Path.Combine(repoRoot, "web", "dist"));
-            candidates.Add(Path.Combine(repoRoot, "tmp", "preview", "web"));
-            candidates.Add(Path.Combine(repoRoot, "dist-web"));
-        }
-
-        foreach (var dir in candidates)
-        {
-            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
-                return Path.GetFullPath(dir);
-        }
-        return null;
     }
 
     public static IReadOnlyList<RobotPackageDescriptor> EnumerateRobotDescriptors(AssetSlotPaths assets)

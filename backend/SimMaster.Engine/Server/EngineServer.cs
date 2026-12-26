@@ -57,7 +57,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     {
         _options = options;
         _session = new EngineSessionHost(options);
-        _session.AttachTransport(this, HandleWebSocketConnectionAsync);
+        _session.AttachTransport(this);
     }
 
     public async Task StartAsync(CancellationToken ct = default)
@@ -149,7 +149,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
         app.Use(async (context, next) =>
         {
-            LanWebServerHost.ApplyCorsAndPnaHeaders(context.Response);
+            ApplyCorsAndPnaHeaders(context.Response);
             if (HttpMethods.IsOptions(context.Request.Method))
             {
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
@@ -407,6 +407,15 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         catch (ObjectDisposedException) { }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
+    }
+
+    private static void ApplyCorsAndPnaHeaders(HttpResponse response)
+    {
+        response.Headers["Access-Control-Allow-Origin"] = "*";
+        response.Headers["Access-Control-Allow-Methods"] = "GET, POST, HEAD, OPTIONS";
+        response.Headers["Access-Control-Allow-Headers"] = "*";
+        response.Headers["Access-Control-Allow-Private-Network"] = "true";
+        response.Headers["Access-Control-Max-Age"] = "86400";
     }
 
     private static bool IsAddressInUse(Exception ex)

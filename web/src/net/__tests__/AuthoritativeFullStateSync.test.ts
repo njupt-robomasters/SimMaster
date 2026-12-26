@@ -14,7 +14,7 @@ import {
   type RoomMemberView,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
-import { bytesToBase64Url, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
   APP_VERSION,
   AmmoType,
@@ -35,7 +35,6 @@ import {
   type MqttLobbyWebSocketLike,
 } from '../WebRtcRoomTransport';
 import { LocalEngineClient } from '../LocalEngineClient';
-import { LanWsClient, encodeLanChannelFrame } from '../LanWsClient';
 import { TurnCredentialResolver } from '../TurnCredentialResolver';
 import {
   DEFAULT_HOST_TIMEOUT_MS,
@@ -781,7 +780,7 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     await adminMgr.dispose();
   });
 
-  it('4. Phase 2 resilience: DEFAULT_HOST_TIMEOUT_MS=8000, dual-host split-brain deterministic step-down, and multi-client LAN-WS distinct peer IDs', async () => {
+  it('4. Phase 2 resilience: DEFAULT_HOST_TIMEOUT_MS=8000 and dual-host split-brain deterministic step-down', async () => {
     expect(DEFAULT_HOST_TIMEOUT_MS).toBe(8000);
 
     // Dual-host split-brain: HostA (epoch 1, degraded, 1 member) vs HostB (epoch 2, healthy, 3 members, higher metaRevision)
@@ -881,41 +880,6 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     expect(ctrlA.getSnapshot().authorityEpoch).toBe(2);
     ctrlA.stop();
     ctrlB.stop();
-
-    // Multi-client LAN-WS peer ID preservation
-    const receivedFromLan: Array<{ ch: DataChannelIndex; peerId?: string }> = [];
-    class MockLanRelayWs {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-      constructor() {
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-          // Deliver two distinct peer frames via lan.relayFrame after connect() attaches onmessage
-          setTimeout(() => {
-            const helloA = encodeEnvelope({ helloReq: { appVersion: APP_VERSION, accountId: '1000-0000-0001', displayName: 'LanA' } });
-            const helloB = encodeEnvelope({ helloReq: { appVersion: APP_VERSION, accountId: '1000-0000-0002', displayName: 'LanB' } });
-            this.onmessage?.({ data: JSON.stringify({ type: 'lan.relayFrame', payload: { peerId: 'lan-peer-A', channel: 3, dataB64: bytesToBase64Url(helloA) } }) });
-            this.onmessage?.({ data: JSON.stringify({ type: 'lan.relayFrame', payload: { peerId: 'lan-peer-B', channel: 3, dataB64: bytesToBase64Url(helloB) } }) });
-            this.onmessage?.({ data: encodeLanChannelFrame(0, new Uint8Array([1, 2, 3])) });
-          }, 5);
-        });
-      }
-      send(): void {}
-      close(): void { this.readyState = 3; }
-    }
-    const lanClient = new LanWsClient(
-      { wsPath: '/lan-room', pingIntervalMs: 60_000, WebSocketImpl: MockLanRelayWs as never },
-      { onChannelFrame: (ch, _payload, peerId) => receivedFromLan.push({ ch, peerId }) },
-    );
-    await lanClient.connect('127.0.0.1', 18088);
-    await wait(30);
-    expect(receivedFromLan.map((r) => r.peerId)).toEqual(['lan-peer-A', 'lan-peer-B', undefined]);
-    lanClient.disconnect();
   });
 
   it('5. Public Room Discovery: dual-tab BroadcastChannel advertise/refresh/withdraw, TURN-failure resilience on repeat startLobbyDiscovery(), private->public toggle, and direct MQTT WS pub/sub', async () => {

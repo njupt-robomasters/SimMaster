@@ -20,13 +20,7 @@ import {
   type McuHilStatusPayload,
 } from '../LocalEngineClient';
 import { bytesToBase64 } from '@/identity/cryptoPrimitives';
-import {
-  LanWsClient,
-  buildLanWsUrl,
-  decodeLanChannelFrame,
-  encodeLanChannelFrame,
-} from '../LanWsClient';
-import { APP_VERSION, encodeEnvelope } from '../ProtoCodec';
+import { APP_VERSION } from '../ProtoCodec';
 
 describe('LocalEngineClient & SMIC framing', () => {
   it('encodes and decodes 32-byte little-endian SMIC binary frames accurately', () => {
@@ -43,7 +37,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(header?.payloadLength).toBe(jpegBytes.byteLength);
   });
 
-  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, LAN toggle, SimRender, logs, and relay', async () => {
+  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, SimRender, logs, and relay', async () => {
     const sentMessages: Array<string | Uint8Array> = [];
 
     class FakeEngineWs implements EngineWebSocketLike {
@@ -90,8 +84,6 @@ describe('LocalEngineClient & SMIC framing', () => {
               localEngineConnected: true,
               canRunRenodeMcu: true,
               canBridgeWslSensors: true,
-              canOfflineLanMdns: true,
-              canHostLanWebServer: true,
               canUseNativeSimRender: true,
             },
             lease: {
@@ -103,7 +95,6 @@ describe('LocalEngineClient & SMIC framing', () => {
               leaseEpoch: 1,
             },
             gpus: [],
-            lanWebServer: { enabled: false, port: 18090, urls: [], connectedClients: 0 },
             simRender: {
               available: true,
               running: false,
@@ -150,21 +141,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                   isSelfActiveController: true,
                   connectedClientsCount: 2,
                   leaseEpoch: 2,
-                },
-              }),
-            });
-          });
-        } else if (req.type === 'lan.webServerToggle') {
-          queueMicrotask(() => {
-            this.onmessage?.({
-              data: JSON.stringify({
-                id: req.id,
-                type: 'lan.webserver.status',
-                payload: {
-                  enabled: true,
-                  port: 18090,
-                  urls: ['http://192.168.1.50:18090'],
-                  connectedClients: 0,
                 },
               }),
             });
@@ -225,10 +201,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     const lease = await client.requestTakeover('user_clicked_takeover');
     expect(lease.isSelfActiveController).toBe(true);
     expect(lease.leaseEpoch).toBe(2);
-
-    const lanStatus = await client.toggleLanWebServer(true, 18090);
-    expect(lanStatus.enabled).toBe(true);
-    expect(lanStatus.urls).toContain('http://192.168.1.50:18090');
 
     const srStatus = await client.configureSimRender({ enabled: true, width: 1920, height: 1080 });
     expect(srStatus.running).toBe(true);
@@ -364,7 +336,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                   leaseEpoch: 1,
                 },
                 gpus: [],
-                lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
                 simRender: {
                   available: false,
                   running: false,
@@ -411,14 +382,14 @@ describe('LocalEngineClient & SMIC framing', () => {
       WebSocketImpl: FakePushWs,
     });
 
-    const statePushes: Array<{ lanPort?: number; boardCount?: number }> = [];
+    const statePushes: Array<{ simRunning?: boolean; boardCount?: number }> = [];
     const relayEvents: InboundNetRelayEvent[] = [];
     const hilStatuses: McuHilStatusPayload[] = [];
     const hilPoses: McuHilPosePayload[] = [];
 
     client.onStatePush((push) => {
       statePushes.push({
-        lanPort: push.lanWebServer?.port,
+        simRunning: push.simRender?.running,
         boardCount: push.mcuBoards?.length,
       });
     });
@@ -431,7 +402,7 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     // 1. Canonical "engine.statePush" works; removed legacy alias "engine.state" is ignored
     activeSocket!.emitServer('engine.statePush', {
-      lanWebServer: { enabled: true, port: 18088, urls: ['http://192.168.1.2:18088'], connectedClients: 1 },
+      simRender: { available: true, running: true, shmName: 'sm-shm', width: 1280, height: 720, backendName: 'D3D12', activeGpu: 'RTX' },
     });
     activeSocket!.emitServer('engine.statePush', {
       mcuBoards: [
@@ -455,7 +426,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
     activeSocket!.emitServer('engine.state', { mcuBoards: [] });
     expect(statePushes).toHaveLength(2);
-    expect(client.getSnapshot().lanWebServer?.enabled).toBe(true);
+    expect(client.getSnapshot().simRender?.running).toBe(true);
     expect(client.getSnapshot().mcuBoards).toHaveLength(1);
 
     // 2. Canonical "net.relayFrame" works; removed legacy alias "net.relay" is ignored
@@ -555,7 +526,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     client.disconnect();
     expect(client.getLatestMcuHilPose()).toBeNull();
     expect(client.getSnapshot().mcuHilStatus).toBeNull();
-    expect(client.getSnapshot().lanWebServer).toBeNull();
+    expect(client.getSnapshot().simRender).toBeNull();
     expect(client.getSnapshot().mcuBoards).toEqual([]);
   });
 
@@ -599,7 +570,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  lanWebServer: { enabled: false, port: 0, urls: [], connectedClients: 0 },
                   simRender: {
                     available: false,
                     running: false,
@@ -633,14 +603,14 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'lan.webServerToggle') {
+        } else if (req.type === 'render.simRenderConfigure') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({
                 id: req.id,
                 type: 'control.rejected',
                 payload: {
-                  requestType: 'lan.webServerToggle',
+                  requestType: 'render.simRenderConfigure',
                   reason: 'Client is in read-only follower mode.',
                   activeControllerClientId: 'other-tab',
                   leaseEpoch: 1,
@@ -694,9 +664,9 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
 
     await client.connectToPort(18740);
-    await expect(client.toggleLanWebServer(true)).rejects.toThrow(/read-only follower/i);
-    // Snapshot lanWebServer must remain intact (NOT overwritten by control.rejected payload)
-    expect(client.getSnapshot().lanWebServer?.enabled).toBe(false);
+    await expect(client.configureSimRender({ enabled: true, width: 1280, height: 720 })).rejects.toThrow(/read-only follower/i);
+    // Snapshot simRender must remain intact (NOT overwritten by control.rejected payload)
+    expect(client.getSnapshot().simRender?.running).toBe(false);
 
     // Correlated sensors.status reply updates both snapshot and statePushListeners on caller!
     await client.sendRequest('sensors.configure', { enabled: true });
@@ -707,7 +677,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     client.disconnect();
   });
 
-  it('encodes/decodes SMLD frames, enforces 20s timeout for mcu.startHil/mcu.loadFirmware, and exposes typed LAN/WSL/MCU/MID360 helpers', async () => {
+  it('encodes/decodes SMLD frames, enforces 20s timeout for mcu.startHil/mcu.loadFirmware, and exposes typed WSL/MCU/MID360 helpers', async () => {
     const smld = encodeSmldFrame(
       0,
       987654321n,
@@ -780,7 +750,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
                   simRender: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'SimRender', activeGpu: '' },
                   sensors: {
                     enabled: false,
@@ -875,8 +844,6 @@ describe('LocalEngineClient & SMIC framing', () => {
       expect(wsl.distros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
       expect(client.getSnapshot().sensors?.availableWslDistros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
 
-      expect(client.lanHostRoom({ roomId: 'r1', roomName: 'LAN Test', arenaId: 'lab_flat', port: 18088 })).toBe(true);
-      expect(client.lanStopHost()).toBe(true);
       expect(client.sendMid360Frame(smld)).toBe(true);
       expect(sentBin).toHaveLength(1);
       expect(
@@ -955,7 +922,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
                   simRender: {
                     available: true,
                     running: false,
@@ -1024,79 +990,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(openedSockets).toBe(1);
     expect(w4.enginePid).toBe(5555);
     expect(client.getCapabilities().canUseNativeSimRender).toBe(true);
-
-    client.disconnect();
-  });
-});
-
-describe('LanWsClient', () => {
-  it('builds pure non-HTTPS ws:// LAN URLs and round-trips framed Proto3 envelopes & RTT pong', async () => {
-    expect(buildLanWsUrl('192.168.1.50', 18090)).toBe('ws://192.168.1.50:18090/ws');
-    expect(buildLanWsUrl('fe80::1', 18090)).toBe('ws://[fe80::1]:18090/ws');
-
-    const rawFrame = encodeLanChannelFrame(2, new Uint8Array([10, 20, 30]));
-    const decoded = decodeLanChannelFrame(rawFrame);
-    expect(decoded?.channel).toBe(2);
-    expect(Array.from(decoded?.payload ?? [])).toEqual([10, 20, 30]);
-
-    const receivedEnvelopes: string[] = [];
-    let measuredRtt = -1;
-
-    class FakeLanWs implements EngineWebSocketLike {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-
-      constructor(_url: string) {
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-        });
-      }
-
-      send(data: string | Uint8Array | ArrayBuffer): void {
-        if (data instanceof Uint8Array) {
-          const parsed = decodeLanChannelFrame(data);
-          if (parsed && parsed.channel === 1) {
-            // Reply with a RoomPong envelope on channel 1
-            const pongWire = encodeEnvelope({
-              roomPong: { timestampMs: Date.now(), pingSeq: 1 },
-            });
-            queueMicrotask(() => {
-              this.onmessage?.({ data: encodeLanChannelFrame(1, pongWire) });
-            });
-          }
-        }
-      }
-
-      close(): void {
-        this.readyState = 3;
-      }
-    }
-
-    const client = new LanWsClient(
-      { WebSocketImpl: FakeLanWs, pingIntervalMs: 60_000 },
-      {
-        onEnvelope: (_ch, env) => {
-          if (env.payload) receivedEnvelopes.push(env.payload);
-        },
-        onRttUpdate: (rtt) => {
-          measuredRtt = rtt;
-        },
-      }
-    );
-
-    await client.connect('192.168.1.50', 18090);
-    expect(client.isConnected()).toBe(true);
-    expect(client.connectionPath).toBe('offline-lan');
-
-    // Allow microtask RoomPong delivery
-    await new Promise((r) => setTimeout(r, 20));
-    expect(receivedEnvelopes).toContain('roomPong');
-    expect(measuredRtt).toBeGreaterThanOrEqual(0.5);
 
     client.disconnect();
   });

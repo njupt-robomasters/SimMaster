@@ -48,7 +48,6 @@ const INTERNAL_ENUM_NAMES = [
   'ipv6-direct',
   'ipv4-stun',
   'turn-relay',
-  'offline-lan',
   'connecting',
   'solo-local',
   'multihop',

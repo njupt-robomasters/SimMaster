@@ -134,7 +134,6 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
     expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
     expect(formatConnectionPath('ipv4-stun').shortLabel).toBe('IPv4打洞');
     expect(formatConnectionPath('turn-relay').shortLabel).toBe('TURN');
-    expect(formatConnectionPath('offline-lan').shortLabel).toBe('离线LAN');
   });
 });
 

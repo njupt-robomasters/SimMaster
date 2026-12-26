@@ -28,7 +28,7 @@ class MemoryStorage implements StorageLike {
 }
 
 describe('UnifiedMultiplayerManager helpers', () => {
-  it('deduplicates WebRTC public + mDNS offline + LAN WS rooms strictly by roomId', () => {
+  it('deduplicates WebRTC public rooms strictly by roomId / roomCode and keeps lowest RTT & fresher metadata', () => {
     const now = 1_760_000_100_000;
     const entries: RoomDirectoryEntry[] = [
       {
@@ -59,9 +59,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
         maxMembers: 6,
         hasPassword: false,
         allowDirectControl: false,
-        source: 'mdns-offline',
-        lanAddress: '192.168.10.22',
-        lanPort: 7777,
+        source: 'webrtc-public',
         rttMs: 2,
         lastSeenMs: now - 500,
       },
@@ -101,12 +99,10 @@ describe('UnifiedMultiplayerManager helpers', () => {
     const merged = mergeRoomDirectories(entries, { nowMs: now, staleMs: 15_000 });
     expect(merged).toHaveLength(2);
 
-    // Deduplicated shared room retains LAN address, best RTT, fresher memberCount/rule, and local source priority
+    // Deduplicated shared room retains best RTT and fresher memberCount/rule
     const shared = merged.find((r) => r.roomId === 'room_shared_01');
     expect(shared).toBeDefined();
-    expect(shared?.source).toBe('mdns-offline');
-    expect(shared?.lanAddress).toBe('192.168.10.22');
-    expect(shared?.lanPort).toBe(7777);
+    expect(shared?.source).toBe('webrtc-public');
     expect(shared?.memberCount).toBe(4);
     expect(shared?.allowDirectControl).toBe(false);
     expect(shared?.rttMs).toBe(2);

@@ -261,7 +261,6 @@ export interface AppCommandBus {
   probeRelay?: (relayId: string, url: string) => Promise<{ ok: boolean; latencyMs: number | null }>;
   saveRelays?: (relays: RelayEndpointConfig[]) => void;
   saveTurnConfig?: (config: TurnConfig) => void;
-  toggleLanWebServer?: (enabled: boolean) => Promise<void> | void;
 
   // Identity
   createIdentity?: (displayName: string) => Promise<PlayerIdentityRecord>;
@@ -312,8 +311,6 @@ export type EngineCapabilityKey = keyof Pick<
   | 'isElectronShell'
   | 'canRunRenodeMcu'
   | 'canBridgeWslSensors'
-  | 'canOfflineLanMdns'
-  | 'canHostLanWebServer'
   | 'canUseNativeSimRender'
   | 'allowDirectControlInRoom'
   | 'hasWebGpu'

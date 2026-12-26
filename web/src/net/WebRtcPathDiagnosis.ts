@@ -32,7 +32,7 @@ export interface PeerConnectionPathLabelSpec {
 
 /**
  * Canonical localized member-roster path labels matching `UnifiedMultiplayerLobby.tsx`
- * and SimMaster's 6 connection transport classes (`局域网直连` / `IPv6` / `IPv4打洞` / `TURN` / `离线LAN`).
+ * and SimMaster's WebRTC connection transport classes (`局域网直连` / `IPv6` / `IPv4打洞` / `TURN`).
  */
 export const PEER_CONNECTION_PATH_LABELS: Readonly<
   Record<PeerConnectionPath, PeerConnectionPathLabelSpec>
@@ -42,7 +42,6 @@ export const PEER_CONNECTION_PATH_LABELS: Readonly<
   'ipv6-direct': { zh: 'IPv6', en: 'IPv6 Direct' },
   'ipv4-stun': { zh: 'IPv4打洞', en: 'IPv4 STUN' },
   'turn-relay': { zh: 'TURN', en: 'TURN Relay' },
-  'offline-lan': { zh: '离线LAN', en: 'Offline LAN' },
   connecting: { zh: '连接中', en: 'Connecting' },
 });
 
@@ -70,7 +69,7 @@ export function getPeerConnectionPathLabel(
 
 /**
  * Formats a member roster connection path badge including latency in milliseconds when valid
- * (e.g. `局域网直连 2.4ms`, `IPv6 18.5ms`, `IPv4打洞 32ms`, `TURN 68ms`, `离线LAN 1.5ms`).
+ * (e.g. `局域网直连 2.4ms`, `IPv6 18.5ms`, `IPv4打洞 32ms`, `TURN 68ms`).
  */
 export function formatMemberPathBadge(
   path: PeerConnectionPath,

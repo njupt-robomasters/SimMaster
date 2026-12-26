@@ -38,12 +38,8 @@ public sealed class EngineEnvelopeRouter
         "mcu.clearCustomUi",
         "sensors.configure",
         "sensors.wslList",
-        "lan.discover",
-        "lan.hostRoom",
-        "lan.stopHost",
         "net.relayFrame",
         "render.simRenderConfigure",
-        "lan.webServerToggle",
         "logs.bundleRequest"
     };
 
@@ -60,8 +56,6 @@ public sealed class EngineEnvelopeRouter
         "mcu.telemetry",
         "sensors.status",
         "sensors.wslList",
-        "lan.rooms",
-        "lan.webServerStatus",
         "net.relayFrame",
         "render.simRenderStatus",
         "logs.bundleResponse"
@@ -254,20 +248,6 @@ public sealed class EngineEnvelopeRouter
                     await _sensors.HandleWslListAsync(connectionClientId, reqId, _host.Messenger, ct).ConfigureAwait(false);
                     break;
 
-                case "lan.discover":
-                    await _host.HandleLanDiscoverAsync(connectionClientId, DeserializeOrDefault<LanDiscoverRequestPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
-                    break;
-
-                case "lan.hostRoom":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    _host.HandleLanHostRoom(DeserializeOrDefault<LanHostRoomPayload>(envelope.Payload));
-                    break;
-
-                case "lan.stopHost":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    _host.HandleLanStopHost();
-                    break;
-
                 case "net.relayFrame":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandleNetRelayFrameAsync(connectionClientId, DeserializeOrDefault<EngineNetRelayPayload>(envelope.Payload), ct).ConfigureAwait(false);
@@ -276,11 +256,6 @@ public sealed class EngineEnvelopeRouter
                 case "render.simRenderConfigure":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await RouteSimRenderMessageAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
-                    break;
-
-                case "lan.webServerToggle":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    await _host.HandleLanWebServerToggleAsync(connectionClientId, DeserializeOrDefault<LanWebServerTogglePayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "logs.bundleRequest":

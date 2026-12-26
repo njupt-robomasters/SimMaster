@@ -462,26 +462,7 @@ describe('Join Match Instant Auto-Discovery', () => {
     await hostDir.stop();
   });
 
-  it('automatically triggers Desktop LAN mDNS discovery when LocalEngineClient connects after lobby entry and pushes rooms into store', async () => {
-    const lanRoom: RoomDirectoryEntry = {
-      roomId: 'room_mdns_lan_01',
-      roomCode: '314159',
-      roomName: '实验室局域网 mDNS 房间',
-      hostName: 'DesktopHost',
-      arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
-      format: '7V7',
-      memberCount: 4,
-      maxMembers: 14,
-      hasPassword: false,
-      allowDirectControl: true,
-      source: 'mdns-offline',
-      lanAddress: '192.168.1.88',
-      lanPort: 18088,
-      rttMs: 2,
-      lastSeenMs: Date.now(),
-    };
-
+  it('never issues removed LAN mDNS discovery RPCs when LocalEngineClient connects during lobby browsing', async () => {
     const receivedTypes: string[] = [];
 
     class FakeDesktopEngineWs implements EngineWebSocketLike {
@@ -517,7 +498,6 @@ describe('Join Match Instant Auto-Discovery', () => {
                   capabilities: {
                     ...DEFAULT_WEB_CAPABILITIES,
                     localEngineConnected: true,
-                    canOfflineLanMdns: true,
                   },
                   lease: {
                     activeControllerClientId: 'desktop-1',
@@ -528,7 +508,6 @@ describe('Join Match Instant Auto-Discovery', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
                   simRender: {
                     available: false,
                     running: false,
@@ -562,25 +541,6 @@ describe('Join Match Instant Auto-Discovery', () => {
               }),
             });
           });
-        } else if (msg.type === 'lan.discover') {
-          // Simulate C# HandleLanDiscoverAsync returning [] immediately, then async mDNS lan.rooms push!
-          queueMicrotask(() => {
-            this.onmessage?.({
-              data: JSON.stringify({
-                id: msg.id,
-                type: 'lan.rooms',
-                payload: { rooms: [] },
-              }),
-            });
-          });
-          setTimeout(() => {
-            this.onmessage?.({
-              data: JSON.stringify({
-                type: 'lan.rooms',
-                payload: { rooms: [lanRoom] },
-              }),
-            });
-          }, 30);
         }
       }
 
@@ -603,16 +563,13 @@ describe('Join Match Instant Auto-Discovery', () => {
     });
     bindMultiplayerStoreSync(mgr);
 
-    // 1. User enters Join Match BEFORE Desktop Engine finishes connecting
     await mgr.startLobbyDiscovery();
-    expect(receivedTypes).not.toContain('lan.discover');
-
-    // 2. Desktop Engine connects asynchronously -> UnifiedMultiplayerManager auto-fires lan.discover!
     await engine.connectToPort(18740);
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 40));
 
-    expect(receivedTypes).toContain('lan.discover');
-    expect(useAppStore.getState().rooms.some((r) => r.roomId === 'room_mdns_lan_01')).toBe(true);
+    expect(receivedTypes).toContain('engine.hello');
+    expect(receivedTypes).not.toContain('lan.discover');
+    expect(receivedTypes).not.toContain('lan.hostRoom');
 
     await mgr.dispose();
     engine.disconnect();
