@@ -79,7 +79,8 @@
             "JOIN_REJECT_ROOM_LOCKED": 1,
             "JOIN_REJECT_WRONG_PASSWORD": 2,
             "JOIN_REJECT_MEMBERSHIP_ENDED": 3,
-            "JOIN_REJECT_MISSING_ROBOT": 4
+            "JOIN_REJECT_MISSING_ROBOT": 4,
+            "JOIN_REJECT_ROOM_CHANGED": 5
           }
         },
         "SeatRejectCode": {
@@ -131,6 +132,10 @@
             "natType": {
               "type": "string",
               "id": 8
+            },
+            "resumeRoomId": {
+              "type": "string",
+              "id": 9
             }
           }
         },

@@ -1,0 +1,115 @@
+import type { RoomMemberView } from '@/contracts';
+import type { AuthoritativeRoomCheckpoint } from '../migration/migrationFrames';
+import { JoinRejectCode } from '../ProtoCodec';
+
+type MembershipSnapshot = NonNullable<AuthoritativeRoomCheckpoint['membership']>;
+const RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_DEPARTED = 128;
+
+/** Room-scoped admission records. A disconnected member never occupies a robot seat. */
+export class RoomMembership {
+  private readonly departed = new Map<string, { isAdmin: boolean; expiresAtMs: number }>();
+  private readonly kicked = new Set<string>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  clear(): void {
+    this.departed.clear();
+    this.kicked.clear();
+  }
+
+  remember(member?: RoomMemberView): void {
+    if (!member?.isVerifiedIdentity || !member.publicPlayerId || this.kicked.has(member.publicPlayerId)) return;
+    this.departed.delete(member.publicPlayerId);
+    if (this.departed.size >= MAX_DEPARTED) {
+      const oldest = this.departed.keys().next().value;
+      if (oldest) this.departed.delete(oldest);
+    }
+    this.departed.set(member.publicPlayerId, {
+      isAdmin: member.isAdmin && !member.isOwner && !member.isActingHost,
+      expiresAtMs: this.now() + RETENTION_MS,
+    });
+  }
+
+  kick(publicPlayerId: string): void {
+    this.departed.delete(publicPlayerId);
+    this.kicked.add(publicPlayerId);
+  }
+
+  revokeAdmins(): void {
+    for (const record of this.departed.values()) record.isAdmin = false;
+  }
+
+  isKicked(publicPlayerId: string): boolean {
+    return this.kicked.has(publicPlayerId);
+  }
+
+  hasDeparted(publicPlayerId: string): boolean {
+    const record = this.departed.get(publicPlayerId);
+    return Boolean(record && record.expiresAtMs > this.now());
+  }
+
+  /** Consume the grant exactly once, after signature verification and all admission checks. */
+  admit(publicPlayerId: string, resuming: boolean): boolean {
+    const record = this.departed.get(publicPlayerId);
+    this.departed.delete(publicPlayerId);
+    return Boolean(resuming && record?.isAdmin && record.expiresAtMs > this.now());
+  }
+
+  capture(): MembershipSnapshot | undefined {
+    const now = this.now();
+    const departed: MembershipSnapshot['departed'] = [];
+    for (const [publicPlayerId, record] of this.departed) {
+      const remainingMs = record.expiresAtMs - now;
+      if (remainingMs <= 0) this.departed.delete(publicPlayerId);
+      else departed.push({ publicPlayerId, isAdmin: record.isAdmin, remainingMs });
+    }
+    if (!departed.length && !this.kicked.size) return undefined;
+    return { departed, kicked: Array.from(this.kicked) };
+  }
+
+  restore(snapshot: MembershipSnapshot | undefined): void {
+    this.departed.clear();
+    if (!snapshot) return;
+    if (Array.isArray(snapshot.kicked)) {
+      for (const id of snapshot.kicked) {
+        if (typeof id === 'string' && id) this.kicked.add(id);
+      }
+    }
+    if (!Array.isArray(snapshot.departed)) return;
+    const now = this.now();
+    for (const record of snapshot.departed.slice(-MAX_DEPARTED)) {
+      const id = record?.publicPlayerId;
+      if (typeof id !== 'string' || !id || this.kicked.has(id)) continue;
+      if (!Number.isFinite(record.remainingMs) || record.remainingMs <= 0) continue;
+      // Remaining lifetime is relative to each machine's clock, including after a host change.
+      this.departed.set(id, {
+        isAdmin: record.isAdmin === true, expiresAtMs: now + Math.min(record.remainingMs, RETENTION_MS),
+      });
+    }
+  }
+}
+
+interface AdmissionContext {
+  roomId: string | null;
+  originalHostPublicId: string | null;
+  allowJoin: boolean;
+  maxMembers: number;
+  members: readonly RoomMemberView[];
+  membership: RoomMembership;
+}
+
+/** Run at Hello and again after asynchronous verification, before releasing any stale peer. */
+export function checkAdmission(ctx: AdmissionContext, peerId: string, publicId: string, resumeRoomId?: string) {
+  if (resumeRoomId && resumeRoomId !== ctx.roomId) return JoinRejectCode.ROOM_CHANGED;
+  if (ctx.membership.isKicked(publicId)) return JoinRejectCode.MEMBERSHIP_ENDED;
+  const verified = ctx.members.filter((m) => m.isVerifiedIdentity);
+  if (verified.some((m) => m.peerId === peerId && m.publicPlayerId === publicId)) return JoinRejectCode.NONE;
+  const previous = verified.find((m) => m.publicPlayerId === publicId);
+  const original = publicId === ctx.originalHostPublicId;
+  const returning = resumeRoomId && (previous || original || ctx.membership.hasDeparted(publicId));
+  if (!ctx.allowJoin && !returning) return JoinRejectCode.ROOM_LOCKED;
+  const count = verified.filter((m) => m.isOnline && m !== previous).length;
+  if (ctx.maxMembers > 0 && count >= ctx.maxMembers && !(returning && original)) return JoinRejectCode.ROOM_LOCKED;
+  return JoinRejectCode.NONE;
+}

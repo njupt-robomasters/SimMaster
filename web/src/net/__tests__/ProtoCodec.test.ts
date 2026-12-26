@@ -3,6 +3,7 @@ import {
   APP_VERSION,
   AmmoType,
   HelloRejectCode,
+  JoinRejectCode,
   ProtoVersionMismatchError,
   RoomCommandKind,
   decodeEnvelope,
@@ -20,6 +21,8 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
       ['5A0952078201044E415434', { roomMeta: { members: [{ natType: 'NAT4' }] } }],
       ['BA03060A044E415433', { memberNetworkUpdate: { natType: 'NAT3' } }],
       ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
+      ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
+      ['9202020805', { joinRejected: { code: JoinRejectCode.ROOM_CHANGED } }],
     ];
     for (const [hex, payload] of vectors) {
       const bytes = Uint8Array.from(hex.match(/../g)!, pair => parseInt(pair, 16));

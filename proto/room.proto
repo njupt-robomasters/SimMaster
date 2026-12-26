@@ -21,6 +21,7 @@ enum JoinRejectCode {
   JOIN_REJECT_WRONG_PASSWORD = 2;
   JOIN_REJECT_MEMBERSHIP_ENDED = 3;
   JOIN_REJECT_MISSING_ROBOT = 4;
+  JOIN_REJECT_ROOM_CHANGED = 5;
 }
 
 enum SeatRejectCode {
@@ -46,6 +47,7 @@ message HelloReq {
   string platform_id = 6;
   string room_code = 7;
   string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
+  string resume_room_id = 9; // Pin an automatic reconnect to the original room instance.
 }
 
 message HelloResp {

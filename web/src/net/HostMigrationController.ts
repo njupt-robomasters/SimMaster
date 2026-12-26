@@ -456,6 +456,7 @@ export class HostMigrationController {
   }
 
   requestOriginalHostReturn(actingHostPeerId?: string): boolean {
+    if (this.callbacks.canAssumeAuthority?.() === false) return false;
     return this.ownerReturn.requestReturn(this.state, this.authorityOps(), actingHostPeerId);
   }
 
@@ -484,7 +485,7 @@ export class HostMigrationController {
     const s = this.state;
     // A joining guest that has NEVER completed an authoritative Host handshake/checkpoint
     // (`authorityEpoch === 0 && actingHostPeerId === null`) MUST NEVER self-elect as Acting Host.
-    if (!s.active || (s.authorityEpoch === 0 && s.actingHostPeerId === null)) {
+    if (!s.active || this.callbacks.canAssumeAuthority?.() === false || (s.authorityEpoch === 0 && s.actingHostPeerId === null)) {
       return {
         winner: null,
         status: 'degraded-partial-mesh',
