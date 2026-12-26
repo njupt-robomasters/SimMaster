@@ -16,7 +16,7 @@ import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
   ArenaHudRoot, getRobotFullLabel, yawFromQuatZUp,
-  type ArenaHudMemberInfo, type HitMarkerState, type HudNoticeEntry,
+  type HitMarkerState, type HudNoticeEntry,
   type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState,
   type ScoreboardEditTarget, type SupplyModalMode,
 } from '@/ui/hud';
@@ -28,6 +28,7 @@ import {
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel, type HostMigrationStatus } from '@/ui/arena/HudRoomPanel';
+import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import type {
   OfficialHudUiPrefs,
@@ -666,23 +667,24 @@ export function ArenaViewport() {
 
   const penaltyState = useMemo(() => derivePenaltyScreenState(localMatchRobot as ExtendedPenaltyRobotSnapshot | undefined), [localMatchRobot]);
   const hudHostMigration = useMemo(() => deriveHudHostMigration(hostMigration, roomMembers), [hostMigration, roomMembers]);
-  const membersByRobotId = useMemo(() => {
-    const map = new Map<number, ArenaHudMemberInfo>();
-    for (const m of roomMembers) {
-      if (m.role !== 0 || m.robotId <= 0) continue;
-      const existing = map.get(m.robotId);
-      if (existing && existing.isOnline && !m.isOnline) continue;
-      map.set(m.robotId, {
-        robotId: m.robotId,
-        displayName: m.displayName,
-        isOnline: m.isOnline,
-        isHost: Boolean(m.isActingHost || m.isOwner),
-        isAdmin: Boolean(m.isAdmin),
-        rttMs: Number.isFinite(m.rttMs) ? m.rttMs : undefined,
-      });
-    }
-    return map;
-  }, [roomMembers]);
+  const activeMpSelfPeerId = simMasterRuntime.multiplayer.getSelfPeerId?.();
+  const liveOverlayTopology = simMasterRuntime.multiplayer.getOverlayTopologySnapshot?.() ?? null;
+  const liveOverlayRevisionKey = liveOverlayTopology
+    ? `${liveOverlayTopology.selfId}:${liveOverlayTopology.revision}`
+    : null;
+  const liveOverlayRef = useRef(liveOverlayTopology);
+  liveOverlayRef.current = liveOverlayTopology;
+  const membersByRobotId = useMemo(
+    () =>
+      buildHudMembersByRobotId({
+        members: roomMembers,
+        localPublicPlayerId: identity?.publicPlayerId,
+        activeMpSelfPeerId,
+        hostMigration,
+        topologyOverride: liveOverlayRevisionKey ? liveOverlayRef.current : null,
+      }),
+    [roomMembers, identity?.publicPlayerId, activeMpSelfPeerId, hostMigration, liveOverlayRevisionKey],
+  );
 
   const handleScoreEdit = useCallback(
     (target: ScoreboardEditTarget, value: number, extra?: number) => {

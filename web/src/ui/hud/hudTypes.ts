@@ -3,11 +3,13 @@ import type {
   CameraMode,
   MatchRobotSnapshot,
   MatchSnapshot,
+  PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
   SimPerformanceStats,
   TeamSide,
 } from '@/contracts';
+import type { PeerLinkBadge } from '@/ui/arena/room/meshTopologyAdapter';
 
 export type HudNoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -178,12 +180,18 @@ export interface PenaltyScreenState {
 
 export interface ArenaHudMemberInfo {
   robotId: number;
+  peerId?: string;
+  publicPlayerId?: string;
   displayName: string;
   isOnline: boolean;
+  isOwner?: boolean;
+  isActingHost?: boolean;
   isHost?: boolean;
   isAdmin?: boolean;
   isSelf?: boolean;
+  connectionPath?: PeerConnectionPath;
   rttMs?: number;
+  linkBadge?: PeerLinkBadge;
 }
 
 export interface ArenaHudRootProps {

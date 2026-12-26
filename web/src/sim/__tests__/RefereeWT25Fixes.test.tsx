@@ -388,7 +388,8 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
     hostEl!.remove();
     hostEl = null;
 
-    // 3. Regular logged-in MP player (`canManageRoom: false`, `isSpectator: false`, `localRobotId: 3`) NEVER gets hover popup on ANY robot!
+    // 3. Regular logged-in MP player (`canManageRoom: false`, `isSpectator: false`, `localRobotId: 3`)
+    // DOES see hover card (for player identity/UID/RTT/link), while STRICTLY hiding ALL private combat telemetry & buffs!
     const playerContainer = mount(
       React.createElement(TopScoreboardBar, {
         snapshot,
@@ -408,7 +409,15 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
       act(() => {
         card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       });
-      expect(playerContainer.querySelector('[data-robot-hover-popup]')).toBeNull();
+      const playerPopup = playerContainer.querySelector('[data-robot-hover-popup]');
+      expect(playerPopup).not.toBeNull();
+      expect(playerPopup!.querySelector('[data-hover-referee-telemetry]')).toBeNull();
+      expect(playerPopup!.textContent).not.toContain('血量');
+      expect(playerPopup!.textContent).not.toContain('热量');
+      expect(playerPopup!.textContent).not.toContain('冷却');
+      expect(playerPopup!.textContent).not.toContain('功率');
+      expect(playerPopup!.textContent).not.toContain('弹量');
+      expect(playerPopup!.textContent).not.toContain('增益');
     }
   });
 });
