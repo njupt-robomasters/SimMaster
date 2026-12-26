@@ -198,12 +198,17 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               />
               <div className="min-w-0">
                 <span
-                  className="inline-block text-[17px] sm:text-[18px] font-black italic uppercase tracking-[0.16em] leading-none bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent pr-1"
+                  data-brand-tagline
+                  className={`block w-fit font-bold leading-snug bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent pr-1 ${
+                    isEn
+                      ? 'text-[11.5px] sm:text-[12.5px] tracking-[0.02em]'
+                      : 'text-[15.5px] sm:text-[17px] tracking-[0.16em]'
+                  }`}
                   style={{
                     filter: 'drop-shadow(0 1px 6px rgba(180, 215, 245, 0.18))',
                   }}
                 >
-                  ROBOMASTER
+                  {t('web.brand.tagline')}
                 </span>
                 <h1 className="text-[48px] sm:text-[54px] font-black leading-[1.02] tracking-[0.03em] text-[#F5F9FD] mt-0.5">
                   SimMaster
