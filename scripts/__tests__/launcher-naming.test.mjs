@@ -660,7 +660,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
             'bash',
             [
               '-c',
-              `set -e; REPO_ROOT="${tmpRepo}"; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpShPath}"); resolve_or_extract_unpacked_web_dir`,
+              `set -e; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpShPath}"); REPO_ROOT="${tmpRepo}"; resolve_or_extract_unpacked_web_dir`,
             ],
             { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
           ).trim();
