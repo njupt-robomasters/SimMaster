@@ -1,3 +1,4 @@
+import { ownsResumeSession } from './SessionTab';
 import type {
   ArenaId,
   AssetManifest,
@@ -35,6 +36,7 @@ export type {
 } from '@/contracts/SessionPersistenceTypes';
 
 export const SESSION_STORAGE_KEY = 'SIMMASTER_SESSION_V2';
+export const RESUME_STORAGE_KEY = 'SIMMASTER_RESUME_V1';
 export const BUILD_STAMP_STORAGE_KEY = 'SIMMASTER_BUILD_STAMP_V1';
 export const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes tolerance
@@ -336,8 +338,14 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
     hadCompletedInitialLoad: r.hadCompletedInitialLoad,
   };
 
-  if (typeof r.roomCode === 'string' && r.roomCode.length > 0) {
+  if (typeof r.lastRobotId === 'number' && Number.isInteger(r.lastRobotId) && r.lastRobotId > 0) {
+    state.lastRobotId = r.lastRobotId;
+  }
+  if (typeof r.roomCode === 'string' && /^\d{6}$/.test(r.roomCode)) {
     state.roomCode = r.roomCode;
+    if (typeof r.roomId === 'string' && r.roomId.length > 0) state.roomId = r.roomId;
+    if (typeof r.roomPlayerId === 'string' && r.roomPlayerId) state.roomPlayerId = r.roomPlayerId;
+    if (typeof r.hasPassword === 'boolean') state.hasPassword = r.hasPassword;
   }
   if (typeof r.roomName === 'string' && r.roomName.length > 0) {
     state.roomName = r.roomName;
@@ -406,11 +414,7 @@ export function detectNavigationType(): SessionNavigationType {
   return 'unknown';
 }
 
-/**
- * Active tab session restoration is permitted ONLY on a genuine same-tab reload (`'reload'`)
- * or when Navigation Timing is unavailable (`'unknown'`, e.g. jsdom unit tests).
- * Fresh opens (`'navigate'`) and history traversal (`'back_forward'`) MUST always start on Main Menu.
- */
+/** Distinguish same-tab reload from a cloned sessionStorage snapshot in a new tab. */
 export function isReloadNavigation(navigationType?: SessionNavigationType): boolean {
   const resolved = navigationType ?? detectNavigationType();
   return resolved === 'reload' || resolved === 'unknown';
@@ -522,11 +526,7 @@ export function clearBuildStamp(adapter?: SessionStorageAdapter): void {
   }
 }
 
-/**
- * Persists the active UI/arena session strictly in tab-scoped `sessionStorage` so only
- * same-tab reloads (F5 / Ctrl+R) restore the current screen. Never writes active match
- * state to `localStorage`, and scrubs any legacy `localStorage` session key if present.
- */
+/** Each tab writes its own state. Only the primary tab can replace the cross-visit record. */
 export function savePersistedSession(
   state: PersistedSessionState,
   adapter?: SessionStorageAdapter,
@@ -543,8 +543,10 @@ export function savePersistedSession(
       // Ignore quota / privacy mode errors
     }
   }
-  if (local) {
+  if (local && ownsResumeSession()) {
     try {
+      local.setItem(RESUME_STORAGE_KEY, serialized);
+      wrote = true;
       local.removeItem(SESSION_STORAGE_KEY);
     } catch {
       // Ignore storage access errors
@@ -553,33 +555,31 @@ export function savePersistedSession(
   return wrote;
 }
 
-/**
- * Loads the persisted tab session strictly from `sessionStorage` on genuine reload navigations.
- * Never falls back to `localStorage` (preventing fresh tabs/windows from jumping into stale matches).
- */
+/** Prefer tab-local navigation, then fall back to the primary tab's last completed visit. */
 export function loadPersistedSession(
   adapter?: SessionStorageAdapter,
   options?: LoadPersistedSessionOptions,
 ): PersistedSessionState | null {
-  const requireReload = options?.requireReloadNavigation ?? true;
-  if (requireReload && !isReloadNavigation(options?.navigationType)) {
-    return null;
-  }
-
-  const { session } = resolveStorages(adapter);
-  if (!session) return null;
-
+  const primary = ownsResumeSession();
+  if ((!primary || options?.requireReloadNavigation) && !isReloadNavigation(options?.navigationType)) return null;
+  const { local, session } = resolveStorages(adapter);
+  let tab: PersistedSessionState | null = null;
   try {
-    return parsePersistedSession(session.getItem(SESSION_STORAGE_KEY));
+    tab = parsePersistedSession(session?.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    // localStorage may still be accessible.
+  }
+  if (tab) return tab.roomCode && !primary ? null : tab;
+  if (!primary || options?.requireReloadNavigation) return null;
+  try {
+    return parsePersistedSession(local?.getItem(RESUME_STORAGE_KEY));
   } catch {
     return null;
   }
 }
 
 /**
- * Synchronously reads a fresh, completed tab-scoped persisted session suitable for zero-flash
- * t = 0 ms store and simulation hydration on same-tab browser refresh (F5).
- * Returns `null` on fresh tab/window opens, non-reload navigations, incomplete loads, expiry, or corruption.
+ * Synchronously read a fresh, completed visit for initial store and simulation hydration.
  */
 export function loadFreshPersistedSession(
   adapter?: SessionStorageAdapter,
@@ -600,7 +600,7 @@ export function loadFreshPersistedSession(
 }
 
 /**
- * Clears persisted session state from `sessionStorage` and scrubs any legacy `localStorage` entry.
+ * Clear the current tab and its owned cross-visit record.
  */
 export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
   if (!adapter) {
@@ -613,6 +613,7 @@ export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
     // Ignore storage access errors
   }
   try {
+    if (ownsResumeSession()) local?.removeItem(RESUME_STORAGE_KEY);
     local?.removeItem(SESSION_STORAGE_KEY);
   } catch {
     // Ignore storage access errors

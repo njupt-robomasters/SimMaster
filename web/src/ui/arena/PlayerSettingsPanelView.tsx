@@ -10,6 +10,7 @@ import {
   type TeamSide,
 } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
+import { loadFreshPersistedSession } from '@/app/SessionPersistence';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -319,6 +320,8 @@ export function PlayerSettingsPanelView({
 
   const pickDefaultSeat = () => {
     if (loggedIn) return selectedRobotId;
+    const last = loadFreshPersistedSession()?.lastRobotId;
+    if (last && allSeats.includes(last) && !isSentryBlocked(last)) return last;
     const preferred = redSeats.find((id) => id === 3 && !isSentryBlocked(id));
     if (preferred !== undefined) return preferred;
     const firstAllowed = allSeats.find((id) => !isSentryBlocked(id));
@@ -374,13 +377,7 @@ export function PlayerSettingsPanelView({
     if (!isOpen) return;
     const hydrated = readHydratedPlayerPanelPrefs();
     lastAppliedPrefs = hydrated;
-    const defaultSeat =
-      (redSeats.includes(3) ? 3 : undefined) ??
-      allSeats.find((id) => allowManualSentryControl || id % 100 !== 7) ??
-      redSeats[0] ??
-      3;
-    const activeSeat = loggedIn ? selectedRobotId : defaultSeat;
-    setSelectedSlotId(activeSeat);
+    setSelectedSlotId(pickDefaultSeat());
     setSensitivity(hydrated.sensitivity);
     if (!controlledUiPrefs) setLocalUiPrefs(hydrated.uiPrefs);
     const liveInternal = loggedIn
@@ -412,7 +409,7 @@ export function PlayerSettingsPanelView({
 
   const getSeatOccupant = (robotId: number) =>
     roomMembers.find(
-      (m) => m.role === 0 && m.robotId === robotId && (!identity || m.publicPlayerId !== identity.publicPlayerId),
+      (m) => m.isOnline && m.role === 0 && m.robotId === robotId && (!identity || m.publicPlayerId !== identity.publicPlayerId),
     );
 
   const activeSeatForPerf = loggedIn ? selectedRobotId : selectedSlotId;

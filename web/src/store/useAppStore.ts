@@ -411,10 +411,10 @@ export function readHydratedSessionInitials() {
     arenaId: persisted.arenaId,
     venueId: persisted.venueId,
     selectedProfileId: persisted.selectedProfileId,
-    selectedTeam: persisted.selectedTeam,
-    selectedRobotId: persisted.selectedRobotId,
+    selectedTeam: persisted.roomCode ? 'spectator' as const : persisted.selectedTeam,
+    selectedRobotId: persisted.roomCode ? 0 : persisted.selectedRobotId,
     controlSource: persisted.controlSource,
-    cameraMode: persisted.cameraMode,
+    cameraMode: persisted.roomCode ? 3 as const : persisted.cameraMode,
   };
 }
 

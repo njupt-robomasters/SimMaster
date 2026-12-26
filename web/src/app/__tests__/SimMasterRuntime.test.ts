@@ -183,6 +183,9 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     window.sessionStorage.clear();
     clearPersistedSession();
     useAppStore.getState().resetStore();
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -245,6 +248,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(toasts.some((t) => t.message.includes('release/win-x64'))).toBe(false);
     expect(toasts.some((t) => t.message.includes('dist-preview'))).toBe(false);
 
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -268,6 +272,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // Splash still closed cleanly after timeout fallback
     expect(events[events.length - 1]).toBeNull();
 
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -338,6 +343,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     );
     expect(events[events.length - 1]).toBeNull();
 
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -382,6 +388,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     await new Promise((r) => setTimeout(r, 120));
     expect(events[events.length - 1]).toBeNull();
 
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -543,7 +550,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsubProgressE();
     expect(switchEventsE[switchEventsE.length - 1]).toBeNull();
 
-    runtime.session.dispose();
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -572,6 +579,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // Reverted back to previously rendered arena cleanly
     expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
 
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -666,7 +674,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     await new Promise((r) => setTimeout(r, 35));
     unsubProgress();
     expect(progressEvents[progressEvents.length - 1]).toBeNull();
-    runtime.session.dispose();
+    await runtime.dispose();
 
     // 2. Persisted 3V3 Spectator & 1V1 sessions also match synchronously at t = 0 ms (never lab_flat)
     for (const [arenaId, team, robotId, cam] of [
@@ -704,7 +712,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       } else {
         expect(snap.robots.find((r) => r.robotId === robotId)?.isOnline).toBe(true);
       }
-      rt.session.dispose();
+      await rt.dispose();
     }
 
     // 3. Incomplete persisted session (hadCompletedInitialLoad=false) does NOT synchronously hydrate 'arena'
@@ -796,11 +804,11 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     unsub();
     detachViewport();
-    runtime.session.dispose();
+    await runtime.dispose();
     manager.dispose();
   });
 
-  it('fresh tab/open NEVER jumps into an old match from legacy localStorage or non-reload navigate, and triggers silent clean-slate on build stamp change', async () => {
+  it('silently drops legacy state on build change and restores a fresh arena after browser restart', async () => {
     const manifest = makeTestManifest();
     const { manager } = makeMockAssetManager(manifest);
     const clearCacheSpy = vi.spyOn(manager, 'clearCache');
@@ -861,9 +869,9 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(BUILD_STAMP_STORAGE_KEY)).toBeTruthy();
     expect(loadBuildStamp()?.buildVersion).toBe('new-build#2');
-    runtime1.session.dispose();
+    await runtime1.dispose();
 
-    // Case 2: Non-reload 'navigate' into '/' MUST stay on Main Menu even if sessionStorage had an 'arena' entry!
+    // A new browser process loses sessionStorage. Reopening should still restore the seat.
     useAppStore.getState().resetStore();
     clearCacheSpy.mockClear();
     saveBuildStamp({
@@ -890,6 +898,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       hadCompletedInitialLoad: true,
     });
 
+    window.sessionStorage.clear();
     const navSpy = vi
       .spyOn(performance, 'getEntriesByType')
       .mockImplementation((type: string) =>
@@ -913,10 +922,10 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsub2();
     navSpy.mockRestore();
 
-    expect(useAppStore.getState().screen).toBe('menu');
+    expect(useAppStore.getState()).toMatchObject({ screen: 'arena', selectedRobotId: 3, cameraMode: 1 });
     expect(clearCacheSpy).not.toHaveBeenCalled();
 
-    runtime2.session.dispose();
+    await runtime2.dispose();
     manager.dispose();
   });
 
@@ -1022,7 +1031,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     unsubReady();
     unsubProgress();
-    runtime.session.dispose();
+    await runtime.dispose();
     manager.dispose();
   });
 
@@ -1093,9 +1102,9 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(frame0Cold).not.toBeNull();
     expect(frame0Cold?.isBlocking).toBe(true);
 
-    warmRuntime.session.dispose();
-    updateRuntime.session.dispose();
-    coldRuntime.session.dispose();
+    await warmRuntime.dispose();
+    await updateRuntime.dispose();
+    await coldRuntime.dispose();
     manager.dispose();
   });
 });

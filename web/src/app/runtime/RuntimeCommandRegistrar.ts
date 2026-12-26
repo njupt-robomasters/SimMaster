@@ -1493,6 +1493,12 @@ export function formatMultiplayerErrorToast(rawError: string): {
   if (rawError === 'JOIN_REJECTED_WRONG_PASSWORD') {
     return { kind: 'warning', message: '房间密码错误，请核对后重试' };
   }
+  if (rawError === 'JOIN_REJECTED_ROOM_CHANGED') {
+    return { kind: 'warning', message: '原房间已关闭，请重新选择房间' };
+  }
+  if (rawError === 'JOIN_REJECTED_MEMBERSHIP_ENDED') {
+    return { kind: 'warning', message: '你已被移出该房间' };
+  }
   if (
     rawError === 'JOIN_REJECTED_ROOM_LOCKED' ||
     rawError.includes('ROOM_LOCKED') ||
@@ -1805,9 +1811,10 @@ export function bindMultiplayerStoreSync(
         source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
-    } else if (mpSnap.status === 'idle') {
+    } else if (mpSnap.status === 'idle' || !mpSnap.roomId) {
       lastSyncedRoomArenaKey = null;
       s.setCurrentRoom(null);
+      if (mpSnap.status === 'error' && s.screen === 'arena') s.setScreen('lobby');
     }
 
     if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError) {

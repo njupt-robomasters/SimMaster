@@ -17,6 +17,7 @@ import {
   purgeLegacyLocalSession,
   saveBuildStamp,
   savePersistedSession,
+  RESUME_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   toPersistedScreen,
   type PersistedSessionState,
@@ -326,7 +327,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     }
   });
 
-  it('saves strictly to tab-scoped sessionStorage (never localStorage), scrubs legacy localStorage, and gates restore on reload navigation', () => {
+  it('prefers the current tab, restores completed visits after closing the browser and discards stale legacy data', () => {
     const manifest = makeManifest();
     const local = createMemoryStorage();
     const session = createMemoryStorage();
@@ -346,31 +347,31 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     expect(purged?.screen).toBe('arena');
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
 
-    // savePersistedSession writes ONLY to sessionStorage and removes any legacy localStorage key
+    // The new resume key is distinct from the old cross-tab slot.
     local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
     expect(savePersistedSession(stateMenu, { local, session })).toBe(true);
     expect(session.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
 
-    // Same-tab reload ('reload') restores tab session; fresh open ('navigate') or 'back_forward' does NOT!
-    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
+    const saved = { ...stateArena, roomId: 'room_482916_live', roomPlayerId: 'player', lastRobotId: 3 };
+    savePersistedSession(saved, { local, session });
+    expect(JSON.parse(local.getItem(RESUME_STORAGE_KEY)!)).toEqual(saved);
     expect(isReloadNavigation('reload')).toBe(true);
     expect(isReloadNavigation('navigate')).toBe(false);
     expect(isReloadNavigation('back_forward')).toBe(false);
-    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })?.screen).toBe('arena');
-    expect(loadPersistedSession({ local, session }, { navigationType: 'navigate' })).toBeNull();
-    expect(loadPersistedSession({ local, session }, { navigationType: 'back_forward' })).toBeNull();
-    expect(
-      loadFreshPersistedSession(
-        { local, session },
-        { nowMs: stateArena.savedAtMs + 1000, navigationType: 'navigate' },
-      ),
-    ).toBeNull();
-
-    // Corrupted sessionStorage returns null without falling back to localStorage or throwing
-    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateMenu));
+    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })).toEqual(saved);
+    session.removeItem(SESSION_STORAGE_KEY);
+    expect(loadFreshPersistedSession({ local, session }, {
+      nowMs: saved.savedAtMs + 1000, navigationType: 'navigate',
+    })).toEqual(saved);
+    expect(loadPersistedSession({ local, session }, { navigationType: 'navigate', requireReloadNavigation: true })).toBeNull();
+    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateMenu));
+    expect(loadPersistedSession({ local, session }, { navigationType: 'back_forward' })).toEqual(stateMenu);
     session.setItem(SESSION_STORAGE_KEY, '{corrupted-json!!!');
-    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })).toBeNull();
+    expect(loadPersistedSession({ local, session })).toEqual(saved);
+    expect(loadFreshPersistedSession({ local, session }, {
+      nowMs: saved.savedAtMs + DEFAULT_SESSION_MAX_AGE_MS + 1,
+    })).toBeNull();
 
     // Invalid enum / field validation checks
     expect(parsePersistedSession('')).toBeNull();
@@ -410,6 +411,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     clearPersistedSession({ local, session });
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(session.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(local.getItem(RESUME_STORAGE_KEY)).toBeNull();
   });
 
   it('maps AppScreen solo-setup <-> PersistedScreen solo cleanly', () => {

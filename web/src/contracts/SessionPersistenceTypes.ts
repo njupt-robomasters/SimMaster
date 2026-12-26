@@ -19,8 +19,12 @@ export interface PersistedSessionState {
   selectedRobotId: number;
   controlSource: ControlSource;
   cameraMode: CameraMode;
+  lastRobotId?: number;
+  roomId?: string;
   roomCode?: string;
   roomName?: string;
+  roomPlayerId?: string;
+  hasPassword?: boolean;
   wasRoomOwner?: boolean;
   hadCompletedInitialLoad: boolean;
 }
@@ -42,7 +46,7 @@ export type SessionNavigationType = 'navigate' | 'reload' | 'back_forward' | 'pr
 export interface LoadPersistedSessionOptions {
   /** Override detected browser Navigation Timing type for deterministic tests. */
   navigationType?: SessionNavigationType;
-  /** Require a same-tab reload navigation (default `true`; fresh `'navigate'` returns `null`). */
+  /** Optional strict reload-only lookup for callers that explicitly need this behavior. */
   requireReloadNavigation?: boolean;
 }
 

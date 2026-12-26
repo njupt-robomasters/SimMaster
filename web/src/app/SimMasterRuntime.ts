@@ -39,6 +39,7 @@ import {
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
+import { resumeRoom } from './runtime/RoomRestore';
 import {
   bindMultiplayerStoreSync, joinRoomByCodeAndSync, registerRuntimeCommands,
   type StartSoloCommandParams,
@@ -125,6 +126,7 @@ export class SimMasterRuntime {
   private latestManifestHash = '';
   private latestAppVersion = '0.13.0';
   private unsubscribePersist: (() => void) | null = null;
+  private readonly lifetime = new AbortController();
   private unsubscribeBgmSync: (() => void) | null = null;
   private lastBgmStageKey: string | null = null;
   private unsubscribeAssetProgress: (() => void) | null = null;
@@ -144,8 +146,7 @@ export class SimMasterRuntime {
       typeof options.buildVersion === 'string' && options.buildVersion.trim().length > 0;
     this.buildVersion = this.explicitBuildVersion ? options.buildVersion!.trim() : APP_BUILD_ID;
 
-    // Hydrate `WebLocalSession` synchronously at t = 0 ms from tab-scoped reload session
-    // so same-tab F5 reloads into `'arena'` NEVER construct or flash a `'lab_flat'` HUD snapshot!
+    // Hydrate the saved arena synchronously. A network seat must first be accepted by the room.
     purgeLegacyLocalSession();
     const rawPersisted = loadFreshPersistedSession();
     const rawBuildVersion = rawPersisted?.buildVersion;
@@ -159,7 +160,7 @@ export class SimMasterRuntime {
     const initialArenaId: ArenaId = persisted?.arenaId ?? storeState.arenaId;
     const initialVenueId: VenueId = persisted?.venueId ?? storeState.venueId;
     const initialProfileId = persisted?.selectedProfileId ?? storeState.selectedProfileId;
-    const initialTeam = persisted?.selectedTeam ?? storeState.selectedTeam;
+    const initialTeam = persisted?.roomCode ? 'spectator' : persisted?.selectedTeam ?? storeState.selectedTeam;
     const initialRobotId =
       initialTeam === 'spectator' ? 0 : (persisted?.selectedRobotId ?? storeState.selectedRobotId);
     const rawInitialCameraMode: CameraMode =
@@ -243,6 +244,20 @@ export class SimMasterRuntime {
 
   getLastLoadProgress(): AssetLoadProgress | null {
     return this.lastLoadProgress;
+  }
+
+  async dispose(): Promise<void> {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.unsubscribePersist?.();
+    this.unsubscribeBgmSync?.();
+    this.unsubscribeAssetProgress?.();
+    this.cancelActiveAssetLoad();
+    this.sessionBridge.stop();
+    this.engineBridge.dispose();
+    this.localEngine.disconnect();
+    this.session.dispose();
+    await this.multiplayer.dispose();
   }
 
   isArenaRestoreSessionPending(): boolean {
@@ -595,6 +610,10 @@ export class SimMasterRuntime {
       this.startRestoreVisualProgress(earlyPersisted.arenaId, earlyPersisted.venueId);
     }
 
+    if (earlyPersisted?.roomCode && !existingId) {
+      const recovered = await identityService.restoreFromVault().catch(() => null);
+      if (recovered) useAppStore.getState().setIdentity(recovered);
+    }
     await this.engineBridge.initLoggerEnvironment(this.latestAppVersion);
 
     await this.runStartupAssetOrchestration();
@@ -1057,6 +1076,7 @@ export class SimMasterRuntime {
 
   private async runStartupAssetOrchestration(): Promise<void> {
     let shouldNotifyVersionUpdated = false;
+    let roomToResume: PersistedSessionState | undefined;
     try {
       const initialBlockingProgress = this.getInitialBlockingSplashProgress();
       if (initialBlockingProgress && !this.lastLoadProgress) {
@@ -1103,9 +1123,6 @@ export class SimMasterRuntime {
               })()
             : null;
       } else {
-        // Fresh tab/window open: NEVER restore a match from localStorage, but DO detect cross-visit
-        // build/manifest updates via the lightweight build stamp (or purged legacy localStorage key)
-        // so stale non-identity caches wipe silently on Main Menu without showing a modal.
         const stampBaseline = buildStamp
           ? {
               buildVersion: buildStamp.buildVersion,
@@ -1143,6 +1160,13 @@ export class SimMasterRuntime {
             ? evaluateBootRestore(null, manifest)
             : null;
       }
+      if (decision?.mode === 'cold-boot' && decision.reason === 'cache-missing' && freshPersisted && manifest) {
+        // A cache eviction changes the amount of work to do, not the destination of this visit.
+        await this.assets.loadBundlesWithDeps(required, { blocking: true, forceManifestRefresh: false });
+        decision = evaluateBootRestore(freshPersisted, manifest, {
+          ...(shouldCheckBuildVersion ? { currentBuildVersion: this.buildVersion } : {}),
+        });
+      }
       const wasNonMenuScreen = Boolean(
         persisted && fromPersistedScreen(persisted.screen) !== 'menu',
       );
@@ -1169,7 +1193,11 @@ export class SimMasterRuntime {
       useAppStore.getState().setBootDecision(decision);
 
       if (decision?.mode === 'instant-restore' && decision.skipSplash) {
-        const t = decision.targetState;
+        const saved = decision.targetState;
+        if (saved.roomCode && (saved.screen === 'arena' || saved.screen === 'room')) roomToResume = saved;
+        const t = roomToResume
+          ? { ...saved, selectedTeam: 'spectator' as const, selectedRobotId: 0, cameraMode: 3 as const }
+          : saved;
         const st = useAppStore.getState();
         st.setArenaId(t.arenaId); st.setVenueId(t.venueId); st.setSelectedProfileId(t.selectedProfileId);
         st.setSelectedTeam(t.selectedTeam); st.setSelectedRobotId(t.selectedRobotId);
@@ -1215,7 +1243,7 @@ export class SimMasterRuntime {
             percent: 85, phaseLabel: `装配道具与 3D 场馆 · ${getArenaDisplayLabel(t.arenaId)}`, currentFile: `arenas/${t.arenaId}/field.glb`,
           });
         }
-        const restoredScreen = fromPersistedScreen(t.screen);
+        const restoredScreen = roomToResume ? 'arena' : fromPersistedScreen(t.screen);
         if (restoredScreen === 'arena') {
           await this.handleStartSolo({
             arenaId: t.arenaId, venueId: t.venueId, profileId: t.selectedProfileId,
@@ -1399,7 +1427,12 @@ export class SimMasterRuntime {
         manifestHash: this.latestManifestHash,
         savedAtMs: Date.now(),
       });
-      this.enableSessionPersistence();
+      if (roomToResume && useAppStore.getState().screen === 'arena') {
+        // Retain the verified record through a second refresh while ICE or owner return is pending.
+        void resumeRoom(this.multiplayer, roomToResume, this.lifetime.signal).finally(() => this.enableSessionPersistence());
+      } else {
+        this.enableSessionPersistence();
+      }
       void this.assets.prefetchStage3Audio();
       this.syncBgmForCurrentContext();
     }
@@ -1514,12 +1547,24 @@ export class SimMasterRuntime {
   }
 
   private enableSessionPersistence(): void {
-    if (this.unsubscribePersist) return;
+    if (this.unsubscribePersist || this.lifetime.signal.aborted) return;
+    let lastRobotId = loadFreshPersistedSession()?.lastRobotId;
     this.unsubscribePersist = attachSessionPersistence(
       () => {
         const s = useAppStore.getState();
-        const key = `${s.screen}|${s.arenaId}|${s.venueId}|${s.selectedProfileId}|${s.selectedTeam}|${s.selectedRobotId}|${s.controlSource}|${s.cameraMode}|${s.currentRoom?.roomCode ?? ''}|${this.buildVersion}`;
-        const state: PersistedSessionState & { buildVersion?: string } = {
+        const inArena = s.screen === 'arena' || s.screen === 'room';
+        const room = inArena ? s.currentRoom : null;
+        const playerId = s.identity?.publicPlayerId;
+        const member = room && playerId && s.roomMembers.find((m) => m.publicPlayerId === playerId && m.isVerifiedIdentity && m.isOnline);
+        const verifiedRoom = member && room && room.roomId !== 'room_' + room.roomCode ? room : null;
+        const wasRoomOwner = Boolean(member && (s.hostMigration?.originalHostPublicId
+          ? s.hostMigration.originalHostPublicId === playerId : member.isOriginalOwner));
+        if (inArena && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0 &&
+            (!room || (member && member.robotId === s.selectedRobotId))) lastRobotId = s.selectedRobotId;
+        const key = [s.screen, s.arenaId, s.venueId, s.selectedProfileId, s.selectedTeam, s.selectedRobotId,
+          s.controlSource, s.cameraMode, lastRobotId, verifiedRoom?.roomId, verifiedRoom?.roomName,
+          verifiedRoom?.hasPassword, playerId, wasRoomOwner, this.buildVersion].join('|');
+        const state: PersistedSessionState = {
           schemaVersion: 2,
           appVersion: this.latestAppVersion,
           buildVersion: this.buildVersion,
@@ -1533,16 +1578,12 @@ export class SimMasterRuntime {
           selectedRobotId: s.selectedRobotId,
           controlSource: s.controlSource,
           cameraMode: s.cameraMode,
-          roomCode: s.currentRoom?.roomCode,
-          roomName: s.currentRoom?.roomName,
+          lastRobotId,
           hadCompletedInitialLoad: true,
-          wasRoomOwner: Boolean(
-            s.identity?.publicPlayerId &&
-              (s.hostMigration?.actingHostPublicId === s.identity.publicPlayerId ||
-                s.roomMembers.some(
-                  (m) => m.isOwner && m.publicPlayerId === s.identity?.publicPlayerId,
-                )),
-          ),
+          ...(verifiedRoom && {
+            roomId: verifiedRoom.roomId, roomCode: verifiedRoom.roomCode, roomName: verifiedRoom.roomName,
+            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, wasRoomOwner,
+          }),
         };
         return { key, state };
       },
