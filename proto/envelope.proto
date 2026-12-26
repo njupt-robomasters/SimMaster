@@ -18,6 +18,7 @@ message NetEnvelope {
     RoomEvent room_event = 52;
     TickPart tick_part = 53;
     SightState sight_state = 54;
+    MemberNetworkUpdate member_network_update = 55;
 
     ClientFrame client_frame = 12;
     WorldFrame world_frame = 13;

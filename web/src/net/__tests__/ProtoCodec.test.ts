@@ -10,9 +10,38 @@ import {
   getChannelForEnvelope,
   validateHelloReq,
   validateHelloResp,
+  type NetEnvelopePayload,
 } from '../ProtoCodec';
 
 describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
+  it('matches the C# NAT vectors on Ch3, including a legacy hello', () => {
+    const vectors: [string, NetEnvelopePayload][] = [
+      ['0A100A06302E31332E3042064E4154312D33', { helloReq: { appVersion: APP_VERSION, natType: 'NAT1-3' } }],
+      ['5A0952078201044E415434', { roomMeta: { members: [{ natType: 'NAT4' }] } }],
+      ['BA03060A044E415433', { memberNetworkUpdate: { natType: 'NAT3' } }],
+      ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
+    ];
+    for (const [hex, payload] of vectors) {
+      const bytes = Uint8Array.from(hex.match(/../g)!, pair => parseInt(pair, 16));
+      expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
+      const decoded = decodeEnvelope(bytes);
+      expect(decoded).toMatchObject(payload);
+      expect(getChannelForEnvelope(decoded.payload)).toBe(3);
+      if (payload.helloReq) expect(decoded.helloReq?.natType).toBe(payload.helloReq.natType);
+    }
+  });
+
+  it('discards unknown classifications without dropping the rest of a legacy handshake or roster', () => {
+    const invalid = 'untrusted' as never;
+    const hello = decodeEnvelope(encodeEnvelope({ helloReq: { appVersion: APP_VERSION, natType: invalid } }));
+    expect(hello.helloReq?.natType).toBeUndefined();
+    expect(validateHelloReq(hello.helloReq).ok).toBe(true);
+    const meta = decodeEnvelope(encodeEnvelope({ roomMeta: { members: [{ peerId: 'p', natType: invalid }] } }));
+    expect(meta.roomMeta?.members?.[0].peerId).toBe('p');
+    expect(meta.roomMeta?.members?.[0].natType).toBeUndefined();
+    expect(decodeEnvelope(encodeEnvelope({ memberNetworkUpdate: { natType: invalid } })).memberNetworkUpdate).toBeUndefined();
+  });
+
   it('round-trips HelloReq and enforces strict APP_VERSION = 0.13.0 gate', () => {
     const encoded = encodeEnvelope({
       helloReq: {

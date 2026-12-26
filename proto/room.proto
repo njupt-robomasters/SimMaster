@@ -45,6 +45,7 @@ message HelloReq {
   string platform_kind = 5;
   string platform_id = 6;
   string room_code = 7;
+  string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
 }
 
 message HelloResp {
@@ -71,6 +72,12 @@ message RoomMember {
   reserved 13;
   bool is_online = 14;
   string address = 15;
+  string nat_type = 16;
+}
+
+// Ch3: attached by the host to the authenticated sender, never a client-selected peer.
+message MemberNetworkUpdate {
+  string nat_type = 1;
 }
 
 message LobbyRulesState {

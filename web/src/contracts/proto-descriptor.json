@@ -127,6 +127,10 @@
             "roomCode": {
               "type": "string",
               "id": 7
+            },
+            "natType": {
+              "type": "string",
+              "id": 8
             }
           }
         },
@@ -213,6 +217,10 @@
             "address": {
               "type": "string",
               "id": 15
+            },
+            "natType": {
+              "type": "string",
+              "id": 16
             }
           },
           "reserved": [
@@ -221,6 +229,14 @@
               13
             ]
           ]
+        },
+        "MemberNetworkUpdate": {
+          "fields": {
+            "natType": {
+              "type": "string",
+              "id": 1
+            }
+          }
         },
         "LobbyRulesState": {
           "fields": {
@@ -2514,6 +2530,7 @@
                 "roomEvent",
                 "tickPart",
                 "sightState",
+                "memberNetworkUpdate",
                 "clientFrame",
                 "worldFrame",
                 "hitReport",
@@ -2566,6 +2583,10 @@
             "sightState": {
               "type": "SightState",
               "id": 54
+            },
+            "memberNetworkUpdate": {
+              "type": "MemberNetworkUpdate",
+              "id": 55
             },
             "clientFrame": {
               "type": "ClientFrame",

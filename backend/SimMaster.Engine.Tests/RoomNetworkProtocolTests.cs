@@ -1,0 +1,29 @@
+using Google.Protobuf;
+using SimMaster.Proto;
+using Xunit;
+
+namespace SimMaster.Engine.Tests;
+
+public sealed class RoomNetworkProtocolTests
+{
+    // Identical vectors are encoded and decoded by protobufjs in ProtoCodec.test.ts.
+    [Theory]
+    [InlineData("0A100A06302E31332E3042064E4154312D33", "NAT1-3")]
+    [InlineData("5A0952078201044E415434", "NAT4")]
+    [InlineData("BA03060A044E415433", "NAT3")]
+    [InlineData("0A080A06302E31332E30", "")]
+    public void RoundTripsMemberNetworkClassification(string wireHex, string expected)
+    {
+        var bytes = Convert.FromHexString(wireHex);
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var classification = packet.PayloadCase switch
+        {
+            NetEnvelope.PayloadOneofCase.HelloReq => packet.HelloReq.NatType,
+            NetEnvelope.PayloadOneofCase.RoomMeta => Assert.Single(packet.RoomMeta.Members).NatType,
+            NetEnvelope.PayloadOneofCase.MemberNetworkUpdate => packet.MemberNetworkUpdate.NatType,
+            _ => throw new InvalidOperationException("Unexpected network packet"),
+        };
+        Assert.Equal(expected, classification);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+}
