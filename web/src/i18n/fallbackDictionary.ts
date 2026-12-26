@@ -40,8 +40,8 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
 
   // Unified Multiplayer Lobby & Network
   'web.lobby.membersRatio': '{0}/{1} 人',
-  'web.lobby.directAllowed': '直控允许',
-  'web.lobby.directLocked': '仅固件',
+  'web.lobby.directAllowed': '允许直控',
+  'web.lobby.directLocked': '禁止直控',
   'web.lobby.joinRoom': '加入',
   'web.lobby.roomPassword': '房间密码',
   'web.lobby.relayProbe': '测速探测',
@@ -105,7 +105,8 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.identity.tabCreate': '创建身份',
   'web.identity.tabProfile': '当前身份',
   'web.identity.displayName': '显示昵称',
-  'web.identity.displayNamePlaceholder': '例如：华南虎-步兵03',
+  'web.identity.displayNamePlaceholder': '请输入昵称',
+  'web.identity.nicknameRequired': '请输入昵称',
   'web.identity.importBtn': '验证并导入身份',
   'web.identity.createdToast': '身份已创建：{0}',
   'web.identity.importedToast': '身份已导入：{0}',
@@ -213,8 +214,8 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
 
   // Unified Multiplayer Lobby & Network
   'web.lobby.membersRatio': '{0}/{1} online',
-  'web.lobby.directAllowed': 'Direct OK',
-  'web.lobby.directLocked': 'Firmware Only',
+  'web.lobby.directAllowed': 'Direct Allowed',
+  'web.lobby.directLocked': 'No Direct Control',
   'web.lobby.joinRoom': 'Join',
   'web.lobby.roomPassword': 'Room Password',
   'web.lobby.relayProbe': 'Probe Latency',
@@ -278,7 +279,8 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.identity.tabCreate': 'Create Identity',
   'web.identity.tabProfile': 'My Identity',
   'web.identity.displayName': 'Display Name',
-  'web.identity.displayNamePlaceholder': 'e.g. Tiger-Infantry03',
+  'web.identity.displayNamePlaceholder': 'Enter nickname',
+  'web.identity.nicknameRequired': 'Please enter a nickname',
   'web.identity.importBtn': 'Verify & Import',
   'web.identity.createdToast': 'Identity created: {0}',
   'web.identity.importedToast': 'Identity imported: {0}',

@@ -60,6 +60,53 @@ export const RETICLE_LABEL_COLOR = '#EEF3FA';
 export const RETICLE_VALUE_COLOR = '#FFFFFF';
 export const RETICLE_ALERT_COLOR = '#FF5252';
 export const RETICLE_RESERVE_COLOR = '#00EE8B';
+export const RETICLE_HEAT_NORMAL_COLOR = '#91F2D2';
+export const RETICLE_HEAT_WARM_COLOR = '#F6D455';
+export const RETICLE_HEAT_HOT_COLOR = '#F54248';
+
+export type HeatRingColorTier = 'normal' | 'yellow' | 'red';
+
+export interface HeatRingVisualState {
+  /** Clamped heat progress arc sweep ratio (`Math.min(1, Math.max(0, currentHeat / heatLimit))`). */
+  sweepRatio: number;
+  /** Strictly follows `Q1 / Q0`: `> 0.75` red, `> 0.50` yellow, `<= 0.50` normal mint-white. */
+  tier: HeatRingColorTier;
+  color: string;
+  /** True strictly while `Q1 > Q0` (drives centered `热量超限` banner and red glow pulse). */
+  isHeatExceeded: boolean;
+}
+
+/**
+ * Exact 1:1 `Crosshair.UpdateSingleShooter` heat arc & overheat banner state:
+ * - Arc sweep length always follows `clamp(Q1 / Q0, 0, 1)` (never pinned to 1.0 once `Q1 <= Q0`).
+ * - Arc color strictly follows `Q1 / Q0` (`> 0.75` red, `> 0.50` yellow, `<= 0.50` mint-white).
+ * - Center `热量超限` banner is shown strictly while `Q1 > Q0` (FPV blackout & fire lock remain
+ *   controlled independently by referee `isHeatLocked` until `Q1 <= 0`).
+ */
+export function computeHeatRingState(
+  currentHeat: number,
+  heatLimit: number,
+  isMatchFinished = false,
+): HeatRingVisualState {
+  const safeHeat = Number.isFinite(currentHeat) ? Math.max(0, currentHeat) : 0;
+  const safeLimit = Number.isFinite(heatLimit) && heatLimit > 0 ? heatLimit : 100;
+  const sweepRatio = Math.min(1, Math.max(0, safeHeat / safeLimit));
+  const isHeatExceeded = !isMatchFinished && safeHeat > safeLimit;
+  const tier: HeatRingColorTier =
+    sweepRatio > 0.75 ? 'red' : sweepRatio > 0.5 ? 'yellow' : 'normal';
+  const color =
+    tier === 'red'
+      ? RETICLE_HEAT_HOT_COLOR
+      : tier === 'yellow'
+        ? RETICLE_HEAT_WARM_COLOR
+        : RETICLE_HEAT_NORMAL_COLOR;
+  return {
+    sweepRatio,
+    tier,
+    color,
+    isHeatExceeded,
+  };
+}
 
 export const RETICLE_LABEL_FONT =
   '400 12.5px "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif';
@@ -274,23 +321,19 @@ function areHeatReticlePropsEqual(
   const nr = next.robot;
   if (pr === nr) return true;
   if (!pr || !nr) return false;
-  const prevRawHeat = Math.max(0, pr.currentHeat);
-  const nextRawHeat = Math.max(0, nr.currentHeat);
-  const prevRawLimit = Math.max(1, pr.heatLimit);
-  const nextRawLimit = Math.max(1, nr.heatLimit);
-  const prevOverheat = Boolean(pr.isHeatLocked || prevRawHeat > prevRawLimit);
-  const nextOverheat = Boolean(nr.isHeatLocked || nextRawHeat > nextRawLimit);
+  const prevHeatState = computeHeatRingState(pr.currentHeat, pr.heatLimit, Boolean(prev.isMatchFinished));
+  const nextHeatState = computeHeatRingState(nr.currentHeat, nr.heatLimit, Boolean(next.isMatchFinished));
   const prevFireLock = Math.max(0, pr.fireLockRemainingSeconds);
   const nextFireLock = Math.max(0, nr.fireLockRemainingSeconds);
   const prevLocked = prevFireLock > 0.05;
   const nextLocked = nextFireLock > 0.05;
   return (
-    Math.round(prevRawHeat * 10) === Math.round(nextRawHeat * 10) &&
-    Math.round(prevRawLimit) === Math.round(nextRawLimit) &&
+    Math.round(prevHeatState.sweepRatio * 1000) === Math.round(nextHeatState.sweepRatio * 1000) &&
+    prevHeatState.tier === nextHeatState.tier &&
+    prevHeatState.isHeatExceeded === nextHeatState.isHeatExceeded &&
     Math.trunc(pr.ammoRemaining) === Math.trunc(nr.ammoRemaining) &&
     Math.max(0, Math.trunc(pr.ammoReserve)) === Math.max(0, Math.trunc(nr.ammoReserve)) &&
     pr.isHeatLocked === nr.isHeatLocked &&
-    prevOverheat === nextOverheat &&
     prevLocked === nextLocked &&
     (prevLocked ? Math.round(prevFireLock * 10) : 0) ===
       (nextLocked ? Math.round(nextFireLock * 10) : 0) &&
@@ -499,16 +542,16 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   // Extract primitive display values before useEffect so 25 Hz robot snapshot object churn
   // never triggers full-viewport 2D canvas clear+repaint when reticle telemetry is static.
   const hasRobot = Boolean(robot);
-  const rawHeat = Math.max(0, robot?.currentHeat ?? 0);
+  const rawHeat = hasRobot ? Math.max(0, robot?.currentHeat ?? 0) : 0;
   const rawHeatLimit = Math.max(1, robot?.heatLimit ?? 100);
-  const heatQ = Math.round(rawHeat * 10);
-  const heatLimit = Math.max(1, Math.round(rawHeatLimit));
+  const heatRingState = computeHeatRingState(rawHeat, rawHeatLimit, isMatchFinished);
+  const heatSweepRatio = heatRingState.sweepRatio;
+  const heatSweepKey = Math.round(heatSweepRatio * 1000);
+  const heatColorTier = heatRingState.tier;
+  const heatColor = heatRingState.color;
+  const isHeatExceeded = hasRobot && heatRingState.isHeatExceeded;
   const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
   const ammoReserve = Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
-  const isHeatLocked = Boolean(robot?.isHeatLocked);
-  const isOverheated = Boolean(
-    !isMatchFinished && hasRobot && (isHeatLocked || rawHeat > rawHeatLimit),
-  );
   const rawFireLock = Math.max(0, robot?.fireLockRemainingSeconds ?? 0);
   const isFireLocked = !isMatchFinished && rawFireLock > 0.05;
   const fireLockQ = isFireLocked ? Math.round(rawFireLock * 10) : 0;
@@ -673,10 +716,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
         }
 
         // Full 360-degree barrel heat ring (r = 76)
-        const currentHeat = heatQ / 10;
-        const heatRatio = Math.max(0, Math.min(1, currentHeat / heatLimit));
-        const overheated = isOverheated;
-
         ctx.lineCap = 'butt';
         ctx.strokeStyle = 'rgba(18, 26, 36, 0.40)';
         ctx.lineWidth = 7.5;
@@ -696,25 +735,23 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
         ctx.arc(cx, cy, innerR - 4.0, 0, Math.PI * 2);
         ctx.stroke();
 
-        if (heatRatio > 0.001 || overheated) {
-          const isHot = overheated || heatRatio >= 0.75;
-          const isWarm = heatRatio >= 0.5;
-          const pulse = overheated ? 0.65 + 0.35 * Math.sin(nowMs * 0.014) : 1;
-          if (overheated) needNextFrame = true;
+        if (heatSweepRatio > 0.001) {
+          const isHot = heatColorTier === 'red';
+          const isWarm = heatColorTier === 'yellow';
+          const pulse = isHeatExceeded ? 0.65 + 0.35 * Math.sin(nowMs * 0.014) : 1;
+          if (isHeatExceeded) needNextFrame = true;
 
-          const color = isHot ? '#F54248' : isWarm ? '#F6D455' : '#91F2D2';
           const glow = isHot
             ? `rgba(255, 59, 66, ${(0.38 * pulse).toFixed(3)})`
             : isWarm
               ? 'rgba(246, 212, 85, 0.30)'
               : 'rgba(200, 238, 250, 0.28)';
-          const sweepRatio = overheated ? 1 : heatRatio;
-          const endDeg = -90 + 360 * sweepRatio;
+          const endDeg = -90 + 360 * heatSweepRatio;
 
           ctx.strokeStyle = glow;
           ctx.lineWidth = isHot ? 12.5 : 11;
           drawArc(ctx, cx, cy, innerR, innerR, -90, endDeg);
-          ctx.strokeStyle = color;
+          ctx.strokeStyle = heatColor;
           ctx.lineWidth = 8;
           drawArc(ctx, cx, cy, innerR, innerR, -90, endDeg);
         }
@@ -722,7 +759,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
         // Fire-lock recovery ring (r = innerR + 14)
         const fireLockRem = fireLockQ / 10;
         const locked = isFireLocked;
-        if (locked && !overheated) {
+        if (locked && !isHeatExceeded) {
           const lockRadius = innerR + 14;
           const progress = Math.max(0, Math.min(1, 1 - fireLockRem / Math.max(2, fireLockRem)));
           ctx.strokeStyle = 'rgba(18, 26, 36, 0.45)';
@@ -731,7 +768,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
           ctx.arc(cx, cy, lockRadius, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = '#F54248';
+          ctx.strokeStyle = RETICLE_HEAT_HOT_COLOR;
           ctx.lineWidth = 8;
           drawArc(ctx, cx, cy, lockRadius, lockRadius, -90, -90 + 360 * progress);
 
@@ -742,7 +779,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
           ctx.fillText(`已超限，锁定 ${fireLockSec}s`, cx, cy + innerR + 28);
         }
 
-        if (overheated) {
+        if (isHeatExceeded) {
           ctx.font = '700 15px "Microsoft YaHei UI", sans-serif';
           ctx.fillStyle = '#FF5258';
           ctx.textAlign = 'center';
@@ -836,10 +873,11 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     isMatchFinished,
     isEn,
     hasRobot,
-    heatQ,
-    heatLimit,
-    isHeatLocked,
-    isOverheated,
+    heatSweepRatio,
+    heatSweepKey,
+    heatColorTier,
+    heatColor,
+    isHeatExceeded,
     isFireLocked,
     fireLockQ,
     fireLockSec,

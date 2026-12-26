@@ -23,6 +23,9 @@ import {
   RETICLE_BOX_HEIGHT_5_ROW,
   RETICLE_BOX_RIGHT_OFFSET_X,
   RETICLE_BOX_STROKE_STYLE,
+  RETICLE_HEAT_HOT_COLOR,
+  RETICLE_HEAT_NORMAL_COLOR,
+  RETICLE_HEAT_WARM_COLOR,
   RETICLE_LABEL_COLOR,
   RETICLE_LABEL_FONT,
   RETICLE_NUMERIC_FONT,
@@ -33,6 +36,7 @@ import {
   RETICLE_TEXT_SHADOW_BLUR,
   RETICLE_TEXT_SHADOW_COLOR,
   RETICLE_VALUE_COLOR,
+  computeHeatRingState,
   computeReticleBoxLayout,
   computeReticleConcaveLeftX,
 } from '../HeatReticleCanvas';
@@ -134,6 +138,15 @@ type PathOp =
   | { kind: 'moveTo'; x: number; y: number }
   | { kind: 'lineTo'; x: number; y: number }
   | { kind: 'arcTo'; x1: number; y1: number; x2: number; y2: number; r: number }
+  | {
+      kind: 'ellipse';
+      x: number;
+      y: number;
+      rx: number;
+      ry: number;
+      startAngle: number;
+      endAngle: number;
+    }
   | { kind: 'closePath' };
 
 interface RecordedFillStroke {
@@ -199,7 +212,19 @@ function createRecordingCanvasContext() {
       currentPath.push({ kind: 'closePath' });
     }),
     arc: vi.fn(),
-    ellipse: vi.fn(),
+    ellipse: vi.fn(
+      (
+        x: number,
+        y: number,
+        rx: number,
+        ry: number,
+        _rotation: number,
+        startAngle: number,
+        endAngle: number,
+      ) => {
+        currentPath.push({ kind: 'ellipse', x, y, rx, ry, startAngle, endAngle });
+      },
+    ),
     fill: vi.fn(() => {
       draws.push({
         op: 'fill',
@@ -694,5 +719,146 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
       '50',
     ]);
     expect(recorder.texts[1].fillStyle).toBe(RETICLE_VALUE_COLOR);
+  });
+
+  it('implements official Crosshair.UpdateSingleShooter overheat arc sweep, strict Q1/Q0 color thresholds, and Q1 > Q0-only 热量超限 banner', () => {
+    // 1. Unit check exact boundary thresholds: > 0.75 red, > 0.50 & <= 0.75 yellow, <= 0.50 mint-white
+    expect(computeHeatRingState(125, 100)).toEqual({
+      sweepRatio: 1,
+      tier: 'red',
+      color: RETICLE_HEAT_HOT_COLOR,
+      isHeatExceeded: true,
+    });
+    expect(computeHeatRingState(100, 100)).toEqual({
+      sweepRatio: 1,
+      tier: 'red',
+      color: RETICLE_HEAT_HOT_COLOR,
+      isHeatExceeded: false,
+    });
+    expect(computeHeatRingState(76, 100)).toEqual({
+      sweepRatio: 0.76,
+      tier: 'red',
+      color: RETICLE_HEAT_HOT_COLOR,
+      isHeatExceeded: false,
+    });
+    expect(computeHeatRingState(75, 100)).toEqual({
+      sweepRatio: 0.75,
+      tier: 'yellow',
+      color: RETICLE_HEAT_WARM_COLOR,
+      isHeatExceeded: false,
+    });
+    expect(computeHeatRingState(51, 100)).toEqual({
+      sweepRatio: 0.51,
+      tier: 'yellow',
+      color: RETICLE_HEAT_WARM_COLOR,
+      isHeatExceeded: false,
+    });
+    expect(computeHeatRingState(50, 100)).toEqual({
+      sweepRatio: 0.5,
+      tier: 'normal',
+      color: RETICLE_HEAT_NORMAL_COLOR,
+      isHeatExceeded: false,
+    });
+    expect(computeHeatRingState(0, 100)).toEqual({
+      sweepRatio: 0,
+      tier: 'normal',
+      color: RETICLE_HEAT_NORMAL_COLOR,
+      isHeatExceeded: false,
+    });
+
+    // 2. Canvas render parity across overheat & cooldown while referee isHeatLocked remains true
+    const renderHeatSample = (overrides: Partial<MatchRobotSnapshot>) => {
+      if (mountedRoot) {
+        act(() => {
+          mountedRoot!.unmount();
+        });
+        mountedRoot = null;
+      }
+      if (mountedContainer) {
+        mountedContainer.remove();
+        mountedContainer = null;
+      }
+      const recorder = createRecordingCanvasContext();
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+      vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
+
+      mountElement(
+        React.createElement(HeatReticleCanvas, {
+          robot: makeRobot(overrides),
+          muzzleSpeedMps: 24,
+          visible: true,
+          showOuterArcs: false,
+        }),
+      );
+
+      const coreHeatArc = recorder.draws.find(
+        (d) =>
+          d.op === 'stroke' &&
+          d.lineWidth === 8 &&
+          d.path.some((p) => p.kind === 'ellipse' && p.rx === 76 && p.ry === 76),
+      );
+      const ellipseOp = coreHeatArc?.path.find(
+        (p): p is Extract<PathOp, { kind: 'ellipse' }> => p.kind === 'ellipse',
+      );
+      const sweepRatio = ellipseOp
+        ? (ellipseOp.endAngle - ellipseOp.startAngle) / (Math.PI * 2)
+        : 0;
+      return {
+        color: coreHeatArc?.style ?? null,
+        sweepRatio,
+        texts: recorder.texts.map((t) => t.text),
+      };
+    };
+
+    // Q1 > Q0 (120 / 100, isHeatLocked=true): full 100% red arc + center 热量超限 banner
+    const exceeded = renderHeatSample({ currentHeat: 120, heatLimit: 100, isHeatLocked: true });
+    expect(exceeded.sweepRatio).toBeCloseTo(1.0, 5);
+    expect(exceeded.color).toBe(RETICLE_HEAT_HOT_COLOR);
+    expect(exceeded.texts).toContain('热量超限');
+
+    // Q1 === Q0 (100 / 100, isHeatLocked=true): full 100% red arc, 热量超限 immediately HIDDEN
+    const atLimit = renderHeatSample({ currentHeat: 100, heatLimit: 100, isHeatLocked: true });
+    expect(atLimit.sweepRatio).toBeCloseTo(1.0, 5);
+    expect(atLimit.color).toBe(RETICLE_HEAT_HOT_COLOR);
+    expect(atLimit.texts).not.toContain('热量超限');
+
+    // Cooldown Q1 = 80 / 100 while STILL isHeatLocked=true: smoothly shrinks to 0.80 (red), NO 热量超限
+    const coolRed = renderHeatSample({ currentHeat: 80, heatLimit: 100, isHeatLocked: true });
+    expect(coolRed.sweepRatio).toBeCloseTo(0.8, 5);
+    expect(coolRed.color).toBe(RETICLE_HEAT_HOT_COLOR);
+    expect(coolRed.texts).not.toContain('热量超限');
+
+    // Cooldown Q1 = 65 / 100 while STILL isHeatLocked=true: smoothly shrinks to 0.65 (yellow), NO 热量超限
+    const coolYellow = renderHeatSample({ currentHeat: 65, heatLimit: 100, isHeatLocked: true });
+    expect(coolYellow.sweepRatio).toBeCloseTo(0.65, 5);
+    expect(coolYellow.color).toBe(RETICLE_HEAT_WARM_COLOR);
+    expect(coolYellow.texts).not.toContain('热量超限');
+
+    // Cooldown Q1 = 35 / 100 while STILL isHeatLocked=true: smoothly shrinks to 0.35 (mint-white), NO 热量超限
+    const coolNormal = renderHeatSample({ currentHeat: 35, heatLimit: 100, isHeatLocked: true });
+    expect(coolNormal.sweepRatio).toBeCloseTo(0.35, 5);
+    expect(coolNormal.color).toBe(RETICLE_HEAT_NORMAL_COLOR);
+    expect(coolNormal.texts).not.toContain('热量超限');
+
+    // Cooldown Q1 = 0 / 100: zero progress arc drawn, NO 热量超限
+    const coolZero = renderHeatSample({ currentHeat: 0, heatLimit: 100, isHeatLocked: true });
+    expect(coolZero.color).toBeNull();
+    expect(coolZero.sweepRatio).toBe(0);
+    expect(coolZero.texts).not.toContain('热量超限');
+
+    // Fire-lock / permanent lock (fireLockRemainingSeconds > 0) stays intact once Q1 <= Q0
+    const fireLocked = renderHeatSample({
+      currentHeat: 40,
+      heatLimit: 100,
+      isHeatLocked: true,
+      fireLockRemainingSeconds: 18,
+    });
+    expect(fireLocked.sweepRatio).toBeCloseTo(0.4, 5);
+    expect(fireLocked.color).toBe(RETICLE_HEAT_NORMAL_COLOR);
+    expect(fireLocked.texts).toContain('已超限，锁定 18s');
+    expect(fireLocked.texts).not.toContain('热量超限');
   });
 });
