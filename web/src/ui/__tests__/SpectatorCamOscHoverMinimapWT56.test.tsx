@@ -347,7 +347,7 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
       scopeBtn.click();
     });
     expect(useAppStore.getState().openOverlays.oscilloscope).toBe(true);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
 
     // 3. Logging out back to spectator IMMEDIATELY auto-closes oscilloscope!
     act(() => {
@@ -567,7 +567,7 @@ describe('WT-56 #5 & #6: Independent Oscilloscope vs 3D Position Indicators Wind
     });
     expect(useAppStore.getState().openOverlays.positionIndicators).toBe(true);
     expect(useAppStore.getState().openOverlays.oscilloscope).toBe(false);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
 
     // 5. Logging out immediately auto-closes BOTH positionIndicators and oscilloscope
     act(() => {

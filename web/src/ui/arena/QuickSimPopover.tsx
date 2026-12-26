@@ -236,7 +236,7 @@ export function QuickSimPopover({
       ? engineOsPlatform === 'windows' || sensorsStatus.availableWslDistros.length > 0
       : undefined;
 
-  let headerRateText = '未运行';
+  let headerRateText = '启动中…';
   let headerRateColor: string = SM_THEME.gold;
   if (mcuRuntime.phase === 'starting') {
     headerRateText = '启动中…';
@@ -725,15 +725,7 @@ export function QuickSimPopover({
                 onChange={handleElfFileSelected}
               />
               {orderedMcuBoards.length === 0 ? (
-                mcuRuntime.phase === 'starting' ? (
-                  <div
-                    className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] flex items-center gap-2 text-[11px] text-[#F4C461]"
-                    data-mcu-starting-banner
-                  >
-                    <span className="w-2 h-2 rounded-full bg-[#F4C461] animate-pulse shrink-0" />
-                    <span>单片机仿真启动中…</span>
-                  </div>
-                ) : mcuRuntime.phase === 'error' ? (
+                mcuRuntime.phase === 'error' ? (
                   <div
                     className="p-2.5 rounded-[4px] bg-[#E63946]/15 border border-[#E63946]/70 flex items-start gap-2 text-[11px] text-[#FFB2B9]"
                     data-mcu-error-banner
@@ -743,10 +735,11 @@ export function QuickSimPopover({
                   </div>
                 ) : (
                   <div
-                    className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] text-[11px] text-[#95ABC6]"
-                    data-mcu-empty-banner
+                    className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] flex items-center gap-2 text-[11px] text-[#F4C461]"
+                    data-mcu-starting-banner
                   >
-                    当前未运行电控仿真
+                    <span className="w-2 h-2 rounded-full bg-[#F4C461] animate-pulse shrink-0" />
+                    <span>单片机仿真启动中…</span>
                   </div>
                 )
               ) : (
@@ -754,7 +747,7 @@ export function QuickSimPopover({
                   <McuBoardCard
                     key={board.boardId}
                     board={board}
-                    isStarting={mcuRuntime.phase === 'starting'}
+                    isStarting={mcuRuntime.phase === 'starting' || mcuRuntime.phase === 'idle'}
                     disabled={busyBoardId === board.boardId}
                     activeFlashBoardId={flashingBoardId}
                     elfPathDraft={firmwareDrafts[board.boardId] ?? board.firmwarePath ?? ''}
@@ -1157,7 +1150,6 @@ export function QuickSimPopover({
               data-quick-sim-oscilloscope-btn
               onClick={() => {
                 if (!isLoggedInRobot) return;
-                if (!openOverlays.oscilloscope) onClose();
                 toggleOverlay('oscilloscope');
               }}
             >
@@ -1173,7 +1165,6 @@ export function QuickSimPopover({
               data-quick-sim-position-indicators-btn
               onClick={() => {
                 if (!isLoggedInRobot) return;
-                if (!openOverlays.positionIndicators) onClose();
                 toggleOverlay('positionIndicators');
               }}
             >

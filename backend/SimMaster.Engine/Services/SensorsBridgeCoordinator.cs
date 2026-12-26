@@ -677,7 +677,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         && _usbIpServer is not null
                         && req.UsbipPort.Value > 0
                         && _usbIpServer.Port != req.UsbipPort.Value;
-                    var hostChanged = _usbIpBoundHost is not null && !_usbIpBoundHost.Equals(route.Host);
+                    var expectedBindHost = ResolveUsbIpBindHost(route);
+                    var hostChanged = _usbIpBoundHost is not null && !_usbIpBoundHost.Equals(expectedBindHost);
                     var forceRecreate = explicitPortChanged || hostChanged || (distroChanged && _usbIpServer is not null);
 
                     await EnsureUsbIpServerUnlockedAsync(route, selectedDistro, requestedUsbipPort, forceRecreate).ConfigureAwait(false);
@@ -900,6 +901,11 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         return (SensorRoute.Local, selectedDistro);
     }
 
+    private IPAddress ResolveUsbIpBindHost(SensorRoute route) =>
+        // On Windows -> WSL2, auto-mount exclusively uses outbound ConnectReverseAsync(),
+        // so binding the listening socket to 127.0.0.1 avoids Windows Defender Firewall popups.
+        (_options.LoopbackOnly || SupportsWsl) ? IPAddress.Loopback : route.Host;
+
     private async Task EnsureUsbIpServerUnlockedAsync(SensorRoute route, string selectedDistro, int requestedPort, bool forceRecreate)
     {
         if (forceRecreate && _usbIpServer is not null)
@@ -911,7 +917,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         if (_usbIpServer is not null)
             return;
 
-        var bindHost = _options.LoopbackOnly ? IPAddress.Loopback : route.Host;
+        var bindHost = ResolveUsbIpBindHost(route);
         UsbIpServer created;
         try
         {

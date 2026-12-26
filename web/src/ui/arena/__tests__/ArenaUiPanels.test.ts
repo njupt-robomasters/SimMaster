@@ -1408,7 +1408,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(startingChromeHtml).toContain('启动中…');
-    expect(startingChromeHtml).toContain(`color:${SM_THEME.blueBright}`);
+    expect(startingChromeHtml).toContain(`color:${SM_THEME.gold}`);
 
     const idleChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {
@@ -1416,8 +1416,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         controlSourceOverride: 'mcu',
       }),
     );
-    expect(idleChromeHtml).toContain('未运行');
-    expect(idleChromeHtml).toContain(`color:${SM_THEME.textSecondary}`);
+    expect(idleChromeHtml).toContain('启动中…');
+    expect(idleChromeHtml).toContain(`color:${SM_THEME.gold}`);
 
     const errorChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {
