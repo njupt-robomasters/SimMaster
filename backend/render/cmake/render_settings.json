@@ -824,6 +824,7 @@
     }
   },
   "logMaxTotalMbOptions": [
+    10,
     50,
     200,
     500,

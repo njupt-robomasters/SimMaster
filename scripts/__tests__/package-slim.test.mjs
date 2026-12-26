@@ -395,7 +395,7 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
 });
 
 test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md alongside index.html and _headers', async () => {
-  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-web-legal-'));
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-legal-'));
   try {
     const webSource = path.join(tmpRoot, 'web-src');
     const releaseDir = path.join(tmpRoot, 'release');

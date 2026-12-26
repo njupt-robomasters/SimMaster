@@ -137,7 +137,7 @@ public sealed record SensorRoute(IPAddress Host, IPAddress Client)
     /// <summary>
     /// For Windows -> WSL2 NAT links where the WSL gateway and eth0 are in different /24 blocks
     /// (e.g. 172.22.16.1 vs 172.22.20.48/20), adds a temporary same-/24 secondary IPv4 alias on eth0
-    /// so Livox Viewer 2 discovers and streams from the radar out of the box.
+    /// so Livox SDK2 / ROS2 MID-360 drivers discover and stream from the radar out of the box.
     /// </summary>
     public static async Task<(IPAddress EffectiveHostIp, WslSubnetAlias? CreatedAlias)> EnsureWslSameSlash24AliasAsync(
         string distro,

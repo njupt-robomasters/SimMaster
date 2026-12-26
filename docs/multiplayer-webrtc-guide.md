@@ -1,12 +1,12 @@
-# WebRTC 与局域网多人联机部署指南
+# WebRTC 多人联机部署指南
 
-SimMaster 支持纯浏览器无服务器 WebRTC 联机与本地桌面端无公网离线局域网联机。全端共享单一 Proto3 联机契约（[`proto/`](../proto/README.md)，握手强校验版本 `0.13.0`）。
+SimMaster 浏览器端与桌面端共用统一的无服务器 WebRTC 联机架构：通过直连 MQTT WSS / Nostr 信令交换建连信息，优先建立同局域网直连（LAN ICE）或公网直连（IPv6 / IPv4 STUN），在受限网络下自动回退至核心成员转发或 TURN 中继。全端共享单一 Proto3 联机契约（[`proto/`](../proto/README.md)，握手强校验版本 `0.13.0`）。
 
 ## 联机协议与通道设计
 
 ### 4 条逻辑传输通道
 
-WebRTC DataChannel 与局域网通道一一对应：
+每条对等连接复用 4 条专用 WebRTC DataChannel：
 
 | 通道 | 标签 | 传输语义 | 用途 |
 | --- | --- | --- | --- |
@@ -29,17 +29,17 @@ WebRTC DataChannel 与局域网通道一一对应：
 
 ## 建房、发现与加入方式
 
-联机大厅自动汇聚三类房间来源并按房间去重：
+联机大厅通过以下方式发现并加入房间：
 
-1. **WebRTC 公开大厅与 6 位房间号**：创建房间自动生成 6 位数字房间号与 `SMROOM-...` 分享码（可内嵌自定义 MQTT/Nostr 信令地址），支持二维码扫码、分享链接与桌面端 `simmaster://join?code=XXXXXX` 协议直达。
-2. **离线局域网 mDNS**：连接本地引擎后通过 RFC 6762/6763（`_simmaster._udp.local.`，组播 `224.0.0.251:5353`）自动发现同局域网房间，无需互联网。
-3. **局域网直连 WebSocket**：由房主开启本地引擎的局域网共享服后，同网段设备可直接通过 `ws://<LAN-IP>:<port>/ws` 加入。
+1. **WebRTC 公开大厅与 6 位房间号**：通过直连 MQTT WSS 大厅频道实时同步在线房间列表；创建房间自动生成 6 位数字房间号与 `SMROOM-...` 分享码（可内嵌自定义 MQTT/Nostr 信令地址），支持二维码扫码、分享链接与桌面端 `simmaster://join?code=XXXXXX` 协议直达。
+2. **局域网直连传输**：同局域网设备在完成信令握手后，WebRTC ICE 自动优选局域网主机候选地址（`lan-direct`）直连通信，游戏数据直接在局域网内低延迟转发。
+3. **同机多标签页协作**：同一浏览器的多个标签页支持通过本地 `BroadcastChannel` 快速发现与互通，便于本机双视角调试。
 
 > **直控规则门禁**：当房间规则关闭「允许游戏直控（`allowDirectControl = false`）」时，只有连接本地引擎并具备单片机仿真能力的客户端可进入参赛席位；纯浏览器访客将自动进入观战席，并可随时通过桌面端接管。
 
 ## 信令中继池配置
 
-WebRTC 建连阶段通过 Trystero 使用公开 WSS 信令中继交换 SDP 与 ICE 候选（游戏业务数据不经过信令服务器）：
+WebRTC 建连阶段通过直连 MQTT WSS（以及可选 Nostr WSS 信令池）交换 SDP 与 ICE 候选（游戏业务数据均经 WebRTC DataChannel 传输，不经过信令服务器）：
 
 - **默认 MQTT WSS 中继**：`wss://broker.emqx.io:8084/mqtt`、`wss://broker.hivemq.com:8884/mqtt`、`wss://test.mosquitto.org:8881/mqtt`
 - **默认 Nostr WSS 中继**：`wss://relay.damus.io`、`wss://nos.lol`、`wss://yabu.me/v2`、`wss://relay.nostr.band`、`wss://relay.primal.net`
@@ -52,11 +52,10 @@ WebRTC 建连阶段通过 Trystero 使用公开 WSS 信令中继交换 SDP 与 I
 
 客户端默认配置国内外 STUN 节点（`stun.miwifi.com:3478`、`stun.qq.com:3478`、`stun.cloudflare.com:3478`、`stun.l.google.com:19302`），并通过 `RTCPeerConnection.getStats()` 实时诊断每条对等链路的实际路径与 RTT：
 
-- `lan-direct`：同局域网直连（RFC 1918 / Link-Local / `.local` mDNS）
+- `lan-direct`：同局域网 ICE 直连（RFC 1918 / Link-Local / 浏览器本地主机候选）
 - `ipv6-direct`：公网 IPv6 端到端直连
 - `ipv4-stun`：IPv4 NAT 穿透直连（`srflx` / `prflx`）
 - `turn-relay`：对称型 NAT / 严格防火墙下的 TURN 中继转发
-- `offline-lan`：本地引擎离线局域网通道
 
 ### 自建 `coturn` 服务器
 
@@ -105,12 +104,12 @@ WebRTC 房间采用全网格连接与确定性房主容错机制（`SMM1` 控制
 2. **自动选举接管**：若房主心跳超时 `3.5 s`，在线成员基于可达人数最多、平均 RTT 最低等确定性规则选出代理房主，递增 `authorityEpoch` 并无缝续跑比赛；若存在部分节点不可达，界面展示局部网状降级提示。
 3. **原房主安全回归**：原创建者（绑定原始 `publicPlayerId`）重连后发起回归请求，由当前代理房主下发加密挑战，验签通过后移交最新检查点与权威控制权。
 
-## 纯离线局域网模式（桌面端 / 本地引擎）
+## 局域网与内网部署建议
 
-在无互联网的赛场或实验室局域网中：
+在赛场或实验室局域网环境中：
 
-1. **桌面端之间**：直接开启本地引擎，建房后通过 mDNS 自动广播，同网段桌面客户端在联机大厅即可发现并加入。
-2. **桌面端分享给手机 / 平板 / 其他电脑浏览器**：在桌面端设置中手动开启「局域网网页共享服」（默认关闭，默认端口 `18088`）。开启后引擎会输出本机局域网 HTTP 地址（如 `http://192.168.x.x:18088`），同网段设备扫码或直接访问即可加载完整网页端并通过 `/ws` 联机。
+1. **同局域网低延迟直连**：同网段成员建房或入房后，WebRTC ICE 会自动协商 `lan-direct` 局域网直连通道，实际对局流量仅在局域网内传输。
+2. **封闭内网自建信令与中继**：在无公网或受限校园网环境中，可在内网服务器部署轻量 MQTT WSS Broker（如 EMQX / Mosquitto）及 `coturn`，在网络设置中填写内网信令与 TURN 地址后，生成的 `SMROOM-...` 分享码会自动携带自定义配置。
 
 ## 常见网络问题排查
 

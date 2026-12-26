@@ -18,7 +18,6 @@ public sealed record RobotPackageDiagnostic(string Path, string Message);
 public sealed class RobotVehicleCatalog
 {
     public const string DefaultPackageId = "wheel_leg";
-    public const string TunnelPackageId = "tunnel_sentry";
     private static readonly ConditionalWeakTable<AssetSlotPaths, RobotVehicleCatalog> Catalogs = new();
     private static readonly Lazy<RobotVehicleCatalog> Current = new(() => For(AssetSlotLocator.Discover()));
     private readonly Dictionary<string, RobotVehiclePackage> _byId = new(StringComparer.OrdinalIgnoreCase);

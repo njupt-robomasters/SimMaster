@@ -143,6 +143,56 @@ public sealed class Mid360DecoupledBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Mid360Bridge_NeverBindsWildcardBroadcastOnLoopbackOrWindows_AndRespondsToUnicastDiscovery()
+    {
+        // Policy matrix: never bind 0.0.0.0 when ephemeral, loopback, or on Windows (avoids Defender Firewall prompt).
+        Assert.False(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: true, IPAddress.Parse("192.168.1.10"), isWindows: false));
+        Assert.False(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Loopback, isWindows: false));
+        Assert.False(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Loopback, isWindows: true));
+        Assert.False(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Parse("172.22.16.1"), isWindows: true));
+        Assert.True(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Parse("192.168.1.10"), isWindows: false));
+
+        var feed = new Mid360Feed();
+        using var bridge = new Mid360Bridge(
+            feed,
+            count: 1,
+            target: IPAddress.Loopback,
+            local: IPAddress.Loopback,
+            ephemeral: false,
+            basePortOffset: 3100,
+            ownsSource: true);
+
+        Assert.False(bridge.BroadcastListening);
+        Assert.Null(bridge.BroadcastDiscoveryEndpoint);
+        Assert.True(IPAddress.IsLoopback(bridge.DiscoveryEndpoint(0).Address));
+        Assert.NotEqual(IPAddress.Any, bridge.DiscoveryEndpoint(0).Address);
+        Assert.True(IPAddress.IsLoopback(bridge.CommandEndpoint(0).Address));
+        Assert.NotEqual(IPAddress.Any, bridge.CommandEndpoint(0).Address);
+
+        // Send a standards-compliant Livox Ethernet v0 0x0000 discovery request directly to the loopback discovery socket.
+        var req = new byte[24];
+        req[0] = 0xAA;
+        BinaryPrimitives.WriteUInt16LittleEndian(req.AsSpan(2, 2), (ushort)req.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(req.AsSpan(4, 4), 1u);
+        BinaryPrimitives.WriteUInt16LittleEndian(req.AsSpan(8, 2), 0x0000);
+        BinaryPrimitives.WriteUInt16LittleEndian(req.AsSpan(18, 2), Mid360Protocol.Crc16(req.AsSpan(0, 18)));
+        BinaryPrimitives.WriteUInt32LittleEndian(req.AsSpan(20, 4), Mid360Protocol.Crc32(ReadOnlySpan<byte>.Empty));
+
+        using var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        await probe.SendAsync(req, bridge.DiscoveryEndpoint(0));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var ack = await probe.ReceiveAsync(cts.Token);
+        Assert.True(ack.Buffer.Length >= 48);
+        Assert.Equal((byte)0xAA, ack.Buffer[0]);
+        Assert.Equal(0x0000, BinaryPrimitives.ReadUInt16LittleEndian(ack.Buffer.AsSpan(8, 2)));
+        Assert.Equal((byte)1, ack.Buffer[10]); // ACK
+        Assert.Equal((byte)0, ack.Buffer[24]); // ret_code == 0
+        Assert.Equal((byte)9, ack.Buffer[25]); // MID-360 dev_type
+        Assert.Equal(bridge.CommandPort, BinaryPrimitives.ReadUInt16LittleEndian(ack.Buffer.AsSpan(46, 2)));
+    }
+
+    [Fact]
     public async Task EngineWs_SmldBinaryFeed_StreamsRealMid360UdpAndMeasuresRealRate_AndRefereeSyncRelays()
     {
         var repoRoot = TestPaths.FindRepoRoot();

@@ -189,6 +189,7 @@ public sealed class Mid360Bridge : IDisposable
     public int PointPort => devices.Count > 0 ? Endpoint(devices[0].Points).Port : 0;
     public int ImuPort => devices.Count > 0 ? Endpoint(devices[0].Imu).Port : 0;
     public bool BroadcastListening => broadcastDiscovery != null;
+    internal IPEndPoint? BroadcastDiscoveryEndpoint => broadcastDiscovery is not null ? Endpoint(broadcastDiscovery) : null;
     internal IPEndPoint DiscoveryEndpoint(int index) => Endpoint(devices[index].Discovery);
     internal IPEndPoint CommandEndpoint(int index) => Endpoint(devices[index].Command);
     internal IPEndPoint StateEndpoint(int index) => Endpoint(devices[index].State);
@@ -225,7 +226,7 @@ public sealed class Mid360Bridge : IDisposable
             }
             SourceAddresses = devices.Select(d => Endpoint(d.Command).Address.ToString()).ToArray();
             ConfigJson = Config(target);
-            if (!ephemeral)
+            if (ShouldBindWildcardBroadcastDiscovery(ephemeral, local))
                 broadcastDiscovery = TryBindBroadcastDiscovery(Endpoint(devices[0].Discovery).Port);
             foreach (var device in devices)
             {
@@ -245,6 +246,18 @@ public sealed class Mid360Bridge : IDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// Determines whether an auxiliary wildcard (<c>0.0.0.0</c>) UDP discovery listener is required.
+    /// Never binds <c>0.0.0.0</c> for ephemeral or loopback sessions, or on Windows where wildcard binds
+    /// trigger Windows Defender Firewall prompts and Winsock2 already delivers unicast, subnet-broadcast,
+    /// and limited-broadcast packets directly to the interface-bound <see cref="Device.Discovery"/> socket.
+    /// </summary>
+    internal static bool ShouldBindWildcardBroadcastDiscovery(bool ephemeral, IPAddress local) =>
+        ShouldBindWildcardBroadcastDiscovery(ephemeral, local, OperatingSystem.IsWindows());
+
+    internal static bool ShouldBindWildcardBroadcastDiscovery(bool ephemeral, IPAddress local, bool isWindows) =>
+        !ephemeral && !IPAddress.IsLoopback(local) && !isWindows;
 
     private UdpClient? TryBindBroadcastDiscovery(int port)
     {

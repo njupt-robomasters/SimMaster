@@ -182,12 +182,26 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(25L * 1024L * 1024L, server.Session.Logger.MaxTotalBytes);
         Assert.Equal(14, server.Session.Logger.RetentionDays);
 
+        var rolledDesktopLog = Path.Combine(options.LogDir, "desktop_20261225-000000.log");
+        var activeDesktopLog = Path.Combine(options.LogDir, "desktop.log");
+        File.WriteAllText(rolledDesktopLog, "2026-12-25 00:00:01.000 INFO  [DESKTOP] Rolled startup log\n");
+        File.SetLastWriteTimeUtc(rolledDesktopLog, DateTime.UtcNow.AddMinutes(-5));
+        File.WriteAllText(activeDesktopLog, "2026-12-25 00:05:01.000 WARN  [DESKTOP] Active GPU/SHM diagnostic line\n");
+        File.SetLastWriteTimeUtc(activeDesktopLog, DateTime.UtcNow);
+
         await SendEnvelopeAsync(ws2, "req-logs", "logs.bundleRequest", new { });
         var logsResp = (await ReceiveTypeAsync(ws2, "logs.bundleResponse", e => e.Id == "req-logs"))
             .Payload.Deserialize<EngineLogsBundleResp>(EngineJson.Options)!;
         Assert.Contains("SimMaster.Engine", logsResp.EngineLogText);
         Assert.Contains("INFO  [BOOT]", logsResp.EngineLogText);
         Assert.DoesNotContain("[SimMaster]", logsResp.EngineLogText);
+        Assert.NotNull(logsResp.DesktopLogText);
+        Assert.Contains("Rolled startup log", logsResp.DesktopLogText!);
+        Assert.Contains("Active GPU/SHM diagnostic line", logsResp.DesktopLogText!);
+        Assert.True(
+            logsResp.DesktopLogText!.IndexOf("Rolled startup log", StringComparison.Ordinal)
+            < logsResp.DesktopLogText!.IndexOf("Active GPU/SHM diagnostic line", StringComparison.Ordinal),
+            "Desktop log tail should preserve chronological order across rotated files.");
         Assert.False(string.IsNullOrWhiteSpace(logsResp.GeneratedAtIso));
 
         await SendEnvelopeAsync(ws2, "req-wsl", "sensors.wslList", new { });

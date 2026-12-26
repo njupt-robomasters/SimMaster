@@ -486,6 +486,7 @@ export interface EngineLogsBundleResp {
   renodeLogText: string;
   renderLogText: string;
   generatedAtIso: string;
+  desktopLogText?: string;
 }
 
 export interface EngineLogsSetPolicyPayload {

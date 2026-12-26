@@ -346,7 +346,8 @@ public sealed record EngineLogsBundleResp(
     string EngineLogText,
     string RenodeLogText,
     string RenderLogText,
-    string GeneratedAtIso);
+    string GeneratedAtIso,
+    string? DesktopLogText = null);
 
 public sealed record EngineLogsSetPolicyPayload(
     string? Level = null,

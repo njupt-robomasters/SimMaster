@@ -40,7 +40,7 @@ describe('RelayResilienceAdvisor — Three-Stage Last-Relay-Leave & TURN-Unavail
     expect(symNoTurn.turnIndicator).toBe('amber');
     expect(symNoTurn.severity).toBe('warning');
     expect(symNoTurn.message).toBe(LOBBY_NO_TURN_SYMMETRIC_WARNING);
-    expect(symNoTurn.message).toBe('当前无 TURN 兜底，若可中继成员全部离开可能断链');
+    expect(symNoTurn.message).toBe('当前无 TURN 备用中继，若可中继成员全部离开可能断链');
   });
 
   it('Stage 2 (In-match < 2s Rescue): recovers via alternate core relay, direct ICE renegotiation, or seamless TURN keepalive', () => {
@@ -125,7 +125,7 @@ describe('RelayResilienceAdvisor — Three-Stage Last-Relay-Leave & TURN-Unavail
     expect(isolated.shouldTriggerHostMigration).toBe(false);
     expect(isolated.matchInterrupted).toBe(true);
     expect(isolated.diagnosticMessage).toBe(TOTAL_ISOLATION_DIAGNOSTIC_MESSAGE);
-    expect(isolated.diagnosticMessage).toBe('无法直连且当前无可用中继与 TURN 兜底');
+    expect(isolated.diagnosticMessage).toBe('无法直连且当前无可用中继与 TURN 备用中继');
     expect(isolated.diagnosticMessage).not.toContain('房间');
     expect(isolated.suggestions).toEqual([...TOTAL_ISOLATION_SUGGESTIONS]);
     expect(isolated.suggestions).toEqual(['开启 IPv6', '配置自定义 TURN', '切换网络']);

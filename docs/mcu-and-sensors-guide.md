@@ -27,7 +27,7 @@
 
 | 车型 | 控制板 | 芯片与默认预算 | 遥控器 | 裁判链路 | 算法虚拟串口 |
 | --- | --- | --- | --- | --- | --- |
-| 轮腿 `wheel_leg` | `up`、`down` 双 C 板 | STM32F407（168 MIPS） | `up.USART6` | `down.USART1`（115200 8N1，CAN1 转发上板） | `up.CDC1` (`/dev/ttyACM0`) |
+| 轮腿 `wheel_leg` | 上板 (`up`) / 下板 (`down`) · 双 C板 | STM32F407（168 MIPS） | `up.USART6` | `down.USART1`（115200 8N1，CAN1 转发上板） | 上板 `CDC1`（`up.CDC1`，`/dev/ttyACM0`） |
 | 过洞 `tunnel_sentry` | `main` 单 MC02 | STM32H723（45 MIPS） | `main.USART1` | `main.FDCAN1` 中继（收 `0x000` / 发 `0x001`） | `main.CDC1` + `main.CDC2` |
 
 板卡每 `1 ms` 与进程内原生 MuJoCo 锁步同步，VT13 每 `14 ms` 投递 21 字节遥控帧。可在面板实时调节轮地摩擦（默认 `0.90`）、电池开路电压（默认 `25.2 V`）、电池内阻（默认 `40 mΩ`）、超电开关、无限功率模式及弹速极差/弹道散布。
@@ -81,7 +81,7 @@
 ### 3. Livox MID-360 激光雷达（标准 UDP 协议）
 
 - 采用标准 Livox Ethernet v0 端口族：发现 `56000`、控制 `56100`、状态推送 `56200`、点云 `56300`、IMU `56400`，按 `1 Hz` 广播发现通告并接收前端或本地 `SMLD`（`0x534D4C44`）点云帧封包发送。
-- **WSL2 自动子网配置**：Windows → WSL2 环境下开启雷达开关时，引擎自动为目标 WSL2 网卡配置与雷达 IP 同 `/24` 的临时副地址，在 Livox Viewer 2 中选择该网卡即可直接发现设备与点云；关闭开关或退出程序时自动清理。
+- **WSL2 自动子网配置**：Windows → WSL2 环境下开启雷达开关时，引擎自动为目标 WSL2 网卡配置与雷达 IP 同 `/24` 的临时副地址，在 Livox SDK2 / ROS2 MID-360 驱动中绑定该网卡接口即可直接发现设备与点云；关闭开关或退出程序时自动清理。
 
 ### 4. 挂载机制与 Docker 透传
 
@@ -123,4 +123,4 @@ python3 SimSensors.py lidar check --duration 3
 
 - `SimMaster.Engine` 通过 4 字节长度前缀 JSON-RPC 2.0 托管 `render` 子进程。
 - Electron 壳通过 `koffi` 直接只读映射 64 字节 v2 `SMFB` 双缓冲共享帧内存并同步至主视口，零重启即可与 Three.js WebGPU/WebGL2 双向切换。
-- 在系统设置中可随时导出包含前端日志、`SimMaster.Engine`、Renode 与 `render` 日志的合并诊断 `.zip` 包。
+- 在系统设置中可随时导出包含前端日志、桌面壳日志、`SimMaster.Engine`、Renode 与 `render` 日志的合并诊断 `.zip` 包。

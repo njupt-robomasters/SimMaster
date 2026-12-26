@@ -3,8 +3,8 @@ import { canRelayCoreTraffic, type MeshNodeId, type MeshNodeRole, type TopologyG
 export const LAST_RELAY_RESCUE_BUDGET_MS = 2000;
 export const DEFAULT_RESCUE_DEADLINE_MS = 1800;
 
-export const LOBBY_NO_TURN_SYMMETRIC_WARNING = '当前无 TURN 兜底，若可中继成员全部离开可能断链';
-export const TOTAL_ISOLATION_DIAGNOSTIC_MESSAGE = '无法直连且当前无可用中继与 TURN 兜底';
+export const LOBBY_NO_TURN_SYMMETRIC_WARNING = '当前无 TURN 备用中继，若可中继成员全部离开可能断链';
+export const TOTAL_ISOLATION_DIAGNOSTIC_MESSAGE = '无法直连且当前无可用中继与 TURN 备用中继';
 export const TOTAL_ISOLATION_SUGGESTIONS = ['开启 IPv6', '配置自定义 TURN', '切换网络'] as const;
 const HOST_MIGRATION_MESSAGE = '房主暂时离线，其余成员仍保持互通，已触发自动移交房主以继续比赛';
 

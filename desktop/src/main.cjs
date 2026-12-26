@@ -30,6 +30,7 @@ const {
   parseUpdatedFromArg,
   cleanupUpdateBackup,
 } = require('./updater.cjs');
+const { createDesktopLogger } = require('./logger.cjs');
 
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
 
@@ -44,18 +45,14 @@ if (cli.configDir) {
   app.setPath('userData', cli.configDir);
 }
 
+const desktopLogger = createDesktopLogger({ logDir });
+
 function appendLog(level, message) {
-  const line = `[${new Date().toISOString()}] [${level}] ${message}\n`;
-  if (level === 'ERROR') {
+  const line = desktopLogger.append(level, message);
+  if (String(level || '').trim().toUpperCase() === 'ERROR') {
     process.stderr.write(line);
   } else {
     process.stdout.write(line);
-  }
-  try {
-    fs.mkdirSync(logDir, { recursive: true });
-    fs.appendFileSync(path.join(logDir, 'desktop.log'), line, 'utf8');
-  } catch {
-    // Ignore file logging failures in read-only locations
   }
 }
 
@@ -602,8 +599,8 @@ function resolveEngineLaunchSpec() {
 function resolveDotnetExecutable(repoRoot, resourcesPath) {
   const candidates = [
     path.join(resourcesPath, 'runtime', 'dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
-    path.resolve(repoRoot, '..', 'SimMaster', 'tools', 'windows', 'dotnet', 'dotnet.exe'),
-    path.resolve(repoRoot, '..', 'SimMaster', 'tools', 'linux', 'dotnet', 'dotnet'),
+    path.join(repoRoot, 'tools', 'windows', 'dotnet', 'dotnet.exe'),
+    path.join(repoRoot, 'tools', 'linux', 'dotnet', 'dotnet'),
     'dotnet',
   ];
   for (const cand of candidates) {

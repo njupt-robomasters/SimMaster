@@ -430,17 +430,24 @@ test('resolveEffectiveGpuPreference derives boot preference from selectedAdapter
   }
 });
 
-test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 regression invariants', () => {
+test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax check and P1 regression invariants', () => {
   const mainPath = path.resolve(__dirname, '../src/main.cjs');
   const preloadPath = path.resolve(__dirname, '../src/preload.cjs');
   const configPath = path.resolve(__dirname, '../src/config.cjs');
+  const loggerPath = path.resolve(__dirname, '../src/logger.cjs');
   execFileSync(process.execPath, ['--check', mainPath], { stdio: 'pipe' });
   execFileSync(process.execPath, ['--check', preloadPath], { stdio: 'pipe' });
   execFileSync(process.execPath, ['--check', configPath], { stdio: 'pipe' });
+  execFileSync(process.execPath, ['--check', loggerPath], { stdio: 'pipe' });
 
   const mainSrc = fs.readFileSync(mainPath, 'utf8');
   const preloadSrc = fs.readFileSync(preloadPath, 'utf8');
   const configSrc = fs.readFileSync(configPath, 'utf8');
+  assert.doesNotMatch(mainSrc, /['"]\.\.['"],\s*['"]SimMaster['"]/);
+  assert.match(mainSrc, /path\.join\(repoRoot,\s*'tools',\s*'windows',\s*'dotnet',\s*'dotnet\.exe'\)/);
+  assert.match(mainSrc, /path\.join\(repoRoot,\s*'tools',\s*'linux',\s*'dotnet',\s*'dotnet'\)/);
+  assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
+  assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
   assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*effectiveGpuPreference,\s*process\.platform\)/);
   assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*nextEffectivePref,\s*process\.platform\)/);

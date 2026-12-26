@@ -1,6 +1,6 @@
 # SimMaster
 
-RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与 Windows / Linux 离线桌面客户端，提供 3D 赛场物理仿真、2027 官方裁判规则、WebRTC 与局域网多人联机、真单片机（Renode + OpenOCD）联调及算法外设桥接。
+RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与 Windows / Linux 离线桌面客户端，提供 3D 赛场物理仿真、2027 官方裁判规则、WebRTC 多人联机（局域网直连 / 公网穿透与中继）、真单片机（Renode + OpenOCD）联调及算法外设桥接。
 
 ## 核心能力对比
 
@@ -10,8 +10,8 @@ RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与 Win
 | **物理与裁判** | Web Worker `mujoco-js` WASM 物理仿真、2027 官方 7V7 / 3V3 / 1V1 / 平地裁判与全套 HUD、慢机仅本车降速隔离 | 额外提供单车 1 kHz 进程内原生 MuJoCo HIL 锁步，支持与真单片机实时闭环 |
 | **操控与自瞄** | 键鼠直控、Gamepad 手柄、移动端虚拟摇杆与可拖拽布局编辑器、网页简化自瞄与弹道预测、`.zip` 战车包拖拽导入 | 完整支持真单片机仿真（便携 Renode 1.17.1、STM32F407 / H723）、虚拟 VT13 遥控器、100 Hz 示波器与 OpenOCD 虚拟 SWD/GDB/Tcl |
 | **算法外设桥接** | 浏览器工业相机独立曝光预览 | Windows → WSL2 与原生 Linux USB/IP（UVC / 海康 USB3 Vision / STM32 CDC-ACM 虚拟串口）与 Livox MID-360 UDP 点云/IMU |
-| **多人联机** | 无服务器 WebRTC 4 通道 Proto3（`0.13.0`）、MQTT/Nostr 信令池、双模式 TURN、路径诊断、全网格房主迁移、无账号 PKCS#8 PEM 身份 | 额外支持无公网离线局域网 mDNS 自动发现、手动开启局域网网页共享服与 `simmaster://` 协议唤醒 |
-| **诊断与缓存** | 4 阶段 SHA-256 压缩资产缓存、IndexedDB 滚动日志与 `.zip` 离线诊断包导出 | 额外提供本地引擎/Renode/`render` 合并日志导出与单一操作权租约无缝接管 |
+| **多人联机** | 无服务器 WebRTC 4 通道 Proto3（`0.13.0`）、直连 MQTT / Nostr WSS 信令池、局域网直连 ICE 与双模式 TURN、路径诊断、全网格房主迁移、无账号 PKCS#8 PEM 身份 | 与网页端共享同一套 WebRTC 联机体系，额外支持 `simmaster://` 协议直达房间与单片机席位直连联调 |
+| **诊断与缓存** | 4 阶段 SHA-256 压缩资产缓存、IndexedDB 滚动日志与 `.zip` 离线诊断包导出 | 额外提供桌面壳 / 本地引擎 / Renode / `render` 合并日志导出与单一操作权租约无缝接管 |
 
 ## 系统架构
 
@@ -20,7 +20,7 @@ flowchart LR
   subgraph Client["统一前端 (web/ · React 19 + TS + Zustand)"]
     UI["HUD / 控制台 / 移动端触控"]
     SIM["SimMasterRuntime & WebLocalSession\n(MuJoCo WASM + 2027 裁判 + 自瞄)"]
-    NET["UnifiedMultiplayerManager\n(Proto3 0.13.0 · WebRTC / LAN WS)"]
+    NET["UnifiedMultiplayerManager\n(Proto3 0.13.0 · Direct-MQTT / WebRTC)"]
     REN["IRenderBackend 抽象层"]
   end
 
@@ -34,7 +34,6 @@ flowchart LR
     ENG["SimMaster.Engine (.NET 8)\nWS 127.0.0.1:18740 · 单一控制租约"]
     MCU["Renode 1.17.1 + OpenOCD\n1 kHz 进程内 MuJoCo HIL"]
     SENS["SimMaster.Sensors\nUSB/IP (UVC/U3V/CDC) + MID-360 UDP"]
-    LAN["mDNS 离线发现\n+ 手动局域网 Web 服"]
   end
 
   UI --> SIM
@@ -45,7 +44,6 @@ flowchart LR
   NET -. 本机 WS .-> ENG
   ENG --> MCU
   ENG --> SENS
-  ENG --> LAN
   ENG --> SIMR
 ```
 
@@ -124,12 +122,12 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 - **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`。
 - **Linux**：解压 `SimMaster-<ver>-linux-x64.zip`，执行 `./SimMaster`。
 
-离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `Render`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真、原生渲染热切与局域网联机。
+离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `Render`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理与单片机仿真、算法外设桥接及原生渲染热切。
 
 ## 专题文档
 
 - [机器人包制作、校验与导入指南](docs/robot-package-guide.md)
-- [WebRTC 与局域网多人联机部署指南](docs/multiplayer-webrtc-guide.md)
+- [WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)
 - [单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)
 
 ## 许可协议与版权声明

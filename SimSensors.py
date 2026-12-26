@@ -697,10 +697,10 @@ def find_same_slash24_local_ip(lidar_ip: str, local_ips: list[str] | None = None
     return None
 
 
-def print_viewer2_subnet_hint(lidar_ip: str, my_ip: str) -> None:
+def print_lidar_subnet_hint(lidar_ip: str, my_ip: str) -> None:
     matched = find_same_slash24_local_ip(lidar_ip) or (my_ip if same_slash24(lidar_ip, my_ip) else None)
     if matched:
-        print(style(f'检测到同 /24 网卡地址 {matched}（雷达 IP {lidar_ip}），在 Livox Viewer 2 左上角选择 {matched} 即可发现雷达。', '32'))
+        print(style(f'检测到同 /24 网卡地址 {matched}（雷达 IP {lidar_ip}），在 Livox SDK2 / ROS2 MID-360 驱动中绑定 {matched} 即可发现雷达并接收点云。', '32'))
         return
     peer = suggest_slash24_ip(lidar_ip)
     print(style(f'提示：当前未检测到与雷达 IP {lidar_ip} 同 /24 的本地网卡地址。', '33'))
@@ -795,7 +795,7 @@ def cmd_lidar(args) -> int:
     lidar_ip = str(primary['ip'])
     cmd_port = int(primary['cmdPort'])
     my_ip = local_ip_for(lidar_ip, cmd_port)
-    print_viewer2_subnet_hint(lidar_ip, my_ip)
+    print_lidar_subnet_hint(lidar_ip, my_ip)
     my_ip_bytes = socket.inet_aton(my_ip)
     port_offset = cmd_port - 56100
 

@@ -690,8 +690,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
         var renderCombined = string.IsNullOrWhiteSpace(renderFile)
             ? renderMem
             : string.IsNullOrWhiteSpace(renderMem) ? renderFile : $"{renderFile}\n{renderMem}";
+        var desktopCombined = RollingLogBuffer.ReadLatestLogFilesTail(_paths.LogsDir, "desktop*.log");
 
-        var resp = new EngineLogsBundleResp(engineCombined, _renodeLogs.SnapshotText(), renderCombined, DateTimeOffset.UtcNow.ToString("O"));
+        var resp = new EngineLogsBundleResp(
+            engineCombined,
+            _renodeLogs.SnapshotText(),
+            renderCombined,
+            DateTimeOffset.UtcNow.ToString("O"),
+            desktopCombined);
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
