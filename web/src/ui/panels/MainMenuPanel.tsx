@@ -150,7 +150,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
     if (cached && cached.length > 0) {
       return pickRandomSplash(cached, { previous: getLastShownSplash(language) });
     }
-    return defaultSplash;
+    return typeof window === 'undefined' ? defaultSplash : '';
   });
 
   const hydratedSplashLocaleRef = useRef<SupportedLanguage | null>(
@@ -187,17 +187,17 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
       readFallbackText: (relPath) =>
         assetManager.getManifest() ? assetManager.getText(relPath) : Promise.resolve(null),
     }).then((loaded) => {
-      if (cancelled || loaded.length === 0) return;
+      if (cancelled) return;
+      const effectivePool = loaded.length > 0 ? loaded : [defaultSplash];
       hydratedSplashLocaleRef.current = language;
-
-      const isSingleDefault = loaded.length === 1 && loaded[0] === activeSplashRef.current;
-      if (isSingleDefault) {
+      setSplashPool(effectivePool);
+      if (activeSplashRef.current && effectivePool.includes(activeSplashRef.current)) {
+        rememberShownSplash(language, activeSplashRef.current);
         return;
       }
 
-      const next = pickRandomSplash(loaded, { previous: getLastShownSplash(language) });
+      const next = pickRandomSplash(effectivePool, { previous: getLastShownSplash(language) });
       rememberShownSplash(language, next);
-      setSplashPool(loaded);
       setActiveSplash(next);
     });
 
@@ -331,7 +331,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             </div>
 
             {splashEnabled && (
-              <p className="pl-0.5">
+              <p className="pl-0.5 min-h-[22px]">
                 <button
                   type="button"
                   data-main-menu-splash
@@ -339,7 +339,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                   title="点击换一句"
                   className="text-left text-[14px] font-medium leading-relaxed tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
                 >
-                  {activeSplash || defaultSplash}
+                  {activeSplash || (typeof window === 'undefined' ? defaultSplash : '\u00A0')}
                 </button>
               </p>
             )}

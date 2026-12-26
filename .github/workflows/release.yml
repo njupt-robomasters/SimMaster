@@ -1,21 +1,14 @@
-name: CI and Release
+name: Release
 
 on:
   push:
-    branches:
-      - main
-      - master
     tags:
       - 'v*'
-  pull_request:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -29,7 +22,7 @@ env:
   MUJOCO_VERSION: '3.17.0'
 
 jobs:
-  web-and-desktop-ci:
+  web-and-desktop-build:
     name: Web & Desktop (tsc / test / build)
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -73,14 +66,12 @@ jobs:
         run: node --test scripts/__tests__/launcher-naming.test.mjs scripts/__tests__/package-slim.test.mjs
 
       - name: Verify web build outputs
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           test -s build/web/index.html
           test -s build/web/_headers
           test -s build/web-build-version.txt
 
       - name: Upload web build artifact for release packaging
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: web-build
@@ -90,7 +81,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  engine-ci:
+  engine-build:
     name: Engine .NET 8 (${{ matrix.rid }})
     timeout-minutes: 25
     strategy:
@@ -147,7 +138,6 @@ jobs:
         run: node scripts/build-engine.mjs --rid ${{ matrix.rid }} --configuration Release --test --publish build/backend/${{ matrix.rid }}/publish
 
       - name: Verify staged portable Renode and MuJoCo runtimes
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           set -euo pipefail
@@ -167,7 +157,6 @@ jobs:
           done
 
       - name: Upload published engine artifact for release packaging
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: engine-${{ matrix.rid }}
@@ -175,7 +164,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  render-ci:
+  render-build:
     name: Render C++17 (${{ matrix.rid }})
     timeout-minutes: 45
     strategy:
@@ -319,7 +308,6 @@ jobs:
           fi
 
       - name: Upload Render artifact for release packaging
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: render-${{ matrix.rid }}
@@ -333,9 +321,8 @@ jobs:
   package-web:
     name: Package Web ZIP
     timeout-minutes: 15
-    if: startsWith(github.ref, 'refs/tags/v')
     needs:
-      - web-and-desktop-ci
+      - web-and-desktop-build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -368,11 +355,10 @@ jobs:
   package-desktop:
     name: Package Desktop (${{ matrix.rid }})
     timeout-minutes: 25
-    if: startsWith(github.ref, 'refs/tags/v')
     needs:
-      - web-and-desktop-ci
-      - engine-ci
-      - render-ci
+      - web-and-desktop-build
+      - engine-build
+      - render-build
     strategy:
       fail-fast: false
       matrix:

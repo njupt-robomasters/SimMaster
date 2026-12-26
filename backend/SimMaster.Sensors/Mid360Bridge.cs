@@ -517,15 +517,17 @@ public sealed class Mid360Bridge : IDisposable
                 if (Send(device.Points, packet.AsSpan(0, length), settings.PointHost))
                 {
                     Interlocked.Increment(ref pointPackets);
-                    Interlocked.Add(ref pointsSent, batchCount);
                     sentInScan += batchCount;
                 }
                 if ((i / Mid360Protocol.PointsPerPacket + 1) % 32 == 0) await Task.Yield();
             }
             if (sentInScan > 0)
             {
-                Interlocked.Increment(ref scansSent);
+                // Update trailing rate window before publishing PointsSent/ScansSent so readers
+                // observing PointsSent > 0 never race ahead of MeasuredPointsPerSec / MeasuredScanHz.
                 RecordSentScan(sentInScan);
+                Interlocked.Increment(ref scansSent);
+                Interlocked.Add(ref pointsSent, sentInScan);
             }
             device.Frame++;
         }

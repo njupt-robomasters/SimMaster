@@ -134,7 +134,7 @@ public sealed class Mid360DecoupledBridgeTests : IDisposable
 
         // Wait briefly for telemetry accounting
         var deadline = DateTime.UtcNow.AddSeconds(2);
-        while (bridge.PointsSent < 120 && DateTime.UtcNow < deadline)
+        while ((bridge.PointsSent < 120 || bridge.ScansSent < 1 || bridge.MeasuredPointsPerSec <= 0) && DateTime.UtcNow < deadline)
             await Task.Delay(10);
 
         Assert.Equal(2, bridge.PointPackets);

@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
-import { I18nProvider } from '@/i18n';
+import { I18nProvider, loadSplashSlogans } from '@/i18n';
 import { AssetLoadingOverlay } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
@@ -84,6 +84,9 @@ type DesktopShellUpdateBridge = {
 };
 
 function SimMasterShell() {
+  useEffect(() => {
+    void loadSplashSlogans('zh-CN');
+  }, []);
   const screen = useAppStore((s) => s.screen);
   const isLoggedInRobot = useAppStore(
     (s) => s.selectedTeam !== 'spectator' && s.selectedRobotId > 0,

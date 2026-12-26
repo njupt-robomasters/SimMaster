@@ -267,6 +267,48 @@ describe('MainMenuPanel splash slogans UX (Chinese-only, click-to-cycle, no imme
     expect(window.sessionStorage.getItem(`${SPLASH_LAST_STORAGE_PREFIX}zh-CN`)).toBe(remountShown);
   });
 
+  it('never flashes default fallback before showing the single loaded slogan on a cold browser refresh', async () => {
+    const rawTxt = fs.readFileSync(ZH_SPLASH_PATH, 'utf8');
+    let resolveFetch!: (res: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    rememberShownSplash('zh-CN', EXPECTED_ZH_SLOGANS[0]);
+
+    hostEl = document.createElement('div');
+    document.body.appendChild(hostEl);
+    root = createRoot(hostEl);
+
+    act(() => {
+      root!.render(
+        React.createElement(I18nProvider, {
+          language: 'zh-CN',
+          loadDictionary: async () => ({}),
+          children: React.createElement(MainMenuPanel),
+        }),
+      );
+    });
+
+    // While splashes.zh-CN.txt is still in-flight, button reserves height without flashing fallback slogan
+    const splashBtn = hostEl.querySelector<HTMLButtonElement>('[data-main-menu-splash]');
+    expect(splashBtn).not.toBeNull();
+    expect(splashBtn!.textContent?.trim()).toBe('');
+
+    await act(async () => {
+      resolveFetch(new Response(rawTxt, { status: 200, headers: { 'Content-Type': 'text/plain' } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const shown = splashBtn!.textContent?.trim() ?? '';
+    expect(EXPECTED_ZH_SLOGANS).toContain(shown);
+    expect(shown).not.toBe(EXPECTED_ZH_SLOGANS[0]);
+  });
+
   it('does NOT render any splash slogan line or fetch splash files in en-US locale', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       return new Response('should not be called', { status: 200 });
