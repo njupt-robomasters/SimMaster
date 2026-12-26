@@ -1,4 +1,4 @@
-import type { MatchStage, SightGraphicPrimitive } from '@/contracts';
+import type { MatchStage, RobotPowerRails, SightGraphicPrimitive } from '@/contracts';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { clamp } from '../math3d';
 import {
@@ -292,6 +292,41 @@ export function isPracticeStage(state: RefereeRuntimeState): boolean {
     effective === MATCH_STAGE.SelfCheck ||
     effective === MATCH_STAGE.Countdown5s
   );
+}
+
+/** 1:1 legacy `.NET` `MatchStateSnapshot.InMatch`: official arena in InProgress (or Paused from InProgress). */
+export function isInMatchStage(state: RefereeRuntimeState): boolean {
+  if (state.rules.isFreeRoam) return false;
+  const effective = state.stage === MATCH_STAGE.Paused ? state.pausedFrom : state.stage;
+  return effective === MATCH_STAGE.InProgress;
+}
+
+/**
+ * Computes exact real-time 2027 3-rail power output booleans (`chassis`, `gimbal`, `shooter`)
+ * matching legacy `.NET` `RefereeState.From` + `RobotMatchUnitState.HasShooterPower` 1:1.
+ */
+export function computeRobotPowerRails(
+  state: RefereeRuntimeState,
+  robot: RobotInternalState,
+  effectiveReserveAmmo?: number,
+): RobotPowerRails {
+  const alive = isRobotAlive(robot);
+  const baseOn = state.stage !== MATCH_STAGE.Settlement && alive && robot.isOnline;
+  const chassisPowerOn = baseOn && robot.chassisCutSeconds <= 0 && robot.overpowerRemainingSeconds <= 0;
+  const gimbalPowerOn = baseOn;
+  const shooterFireLocked = isFireLocked(robot) || robot.weaknessRemaining > 0;
+  const reserve =
+    effectiveReserveAmmo !== undefined
+      ? effectiveReserveAmmo
+      : state.stage !== MATCH_STAGE.Settlement &&
+          state.fortressOwner[teamIndex(robot.team)] === robot.id &&
+          alive &&
+          robot.weaknessRemaining <= 0
+        ? robot.ammoReserve
+        : 0;
+  const availableAmmo = robot.ammoRemaining + reserve;
+  const shooterPowerOn = baseOn && !shooterFireLocked && (!isInMatchStage(state) || availableAmmo > 0);
+  return { chassisPowerOn, gimbalPowerOn, shooterPowerOn };
 }
 
 export function isOutpostRotationStoppedState(

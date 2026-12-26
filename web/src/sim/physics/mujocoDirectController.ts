@@ -143,9 +143,13 @@ export function applyDirectController(
 
   const wishLen = Math.hypot(inFwd, inRight);
   const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
-  const turn = state.isSpinning
-    ? 0
-    : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
+  if (!driveActive) {
+    state.followYawRateRadS = 0;
+  }
+  const turn =
+    !driveActive || state.isSpinning
+      ? 0
+      : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
 
   // IMPORTANT: Fetch `qpos`, `qvel`, `ctrl`, `xfrc_applied` AFTER `followAim()`!
   // `followAim()` invokes `mj_fwdPosition` and `isTurnBlocked` (`data.contact`), so any
@@ -344,6 +348,16 @@ function applyGimbalAndFold(
 ): void {
   const { manifest, arenaId, bindings, state, data } = ctx;
   const { qpos, qvel, ctrl } = data;
+  const gimbalPowered = req.gimbalPowered ?? true;
+
+  if (!gimbalPowered) {
+    if (bindings.gimbalYawActId >= 0) ctrl[bindings.gimbalYawActId] = 0;
+    if (bindings.gimbalPitchActId >= 0) ctrl[bindings.gimbalPitchActId] = 0;
+    if (bindings.foldBinding) {
+      for (const actId of bindings.allRobotActIds) ctrl[actId] = 0;
+    }
+    return;
+  }
 
   if (req.wantFold !== undefined) state.wantFold = req.wantFold;
   const inTunnel =

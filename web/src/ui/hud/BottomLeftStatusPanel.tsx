@@ -324,7 +324,13 @@ function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatus
         ? '0 0 8px rgba(168,253,45,0.56)'
         : '0 0 8px rgba(234,59,54,0.62)';
     return (
-      <div key={item.key} className="flex items-center gap-[8px]" data-module-item={item.key} data-module-state={item.state}>
+      <div
+        key={item.key}
+        className="flex items-center gap-[8px]"
+        data-module-item={item.key}
+        data-module-state={item.state}
+        data-module-online={item.online ? 'true' : 'false'}
+      >
         <span className={`inline-block h-[16px] w-[5px] shrink-0 rounded-[0.5px] ${isOffline || isWarning ? 'animate-pulse' : ''}`} style={{ background: slashBg, transform: 'skewX(-20deg)', boxShadow: glow }} />
         <span className="text-[16px] font-medium leading-none tracking-[0.01em] whitespace-nowrap" style={{ color: '#F2F6FA', textShadow: '0 1px 2.5px rgba(0,0,0,0.92)' }}>
           {item.label}

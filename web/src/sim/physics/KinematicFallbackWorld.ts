@@ -73,6 +73,8 @@ interface InternalRobotBody {
   energy: ChassisEnergy2027;
   chassisPowerLimitW: number;
   externalCutSeconds: number;
+  drivePowered: boolean;
+  gimbalPowered: boolean;
   assignedSpawnPose: RobotSpawnPose;
 }
 
@@ -235,6 +237,8 @@ export class KinematicFallbackWorld {
       energy: new ChassisEnergy2027(),
       chassisPowerLimitW: manifest.directDrive.powerLimit?.maxPowerW ?? 80,
       externalCutSeconds: 0,
+      drivePowered: true,
+      gimbalPowered: true,
       assignedSpawnPose: {
         position: vec3(spawn.position.x, spawn.position.y, 0),
         yawRad: spawn.yawRad,
@@ -281,11 +285,19 @@ export class KinematicFallbackWorld {
     this.applySuspensionAndFoldJoints(body);
   }
 
-  setChassisPowerLimit(robotId: number, limitW: number, cutSeconds = 0): void {
+  setChassisPowerLimit(
+    robotId: number,
+    limitW: number,
+    cutSeconds = 0,
+    drivePowered?: boolean,
+    gimbalPowered?: boolean,
+  ): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
     b.chassisPowerLimitW = Math.max(10, limitW);
     b.externalCutSeconds = Math.max(0, cutSeconds);
+    if (drivePowered !== undefined) b.drivePowered = drivePowered;
+    if (gimbalPowered !== undefined) b.gimbalPowered = gimbalPowered;
   }
 
   uprightRobot(robotId: number): void {
@@ -408,24 +420,26 @@ export class KinematicFallbackWorld {
     const ext = input as ExtendedDirectControlInput;
     const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
     if (isDrivingMode) {
-      const yawDelta = Number.isFinite(input.gimbalYawDeltaRad) ? input.gimbalYawDeltaRad : 0;
-      const pitchDelta = Number.isFinite(input.gimbalPitchDeltaRad) ? input.gimbalPitchDeltaRad : 0;
-      const baseYaw = Number.isFinite(b.gimbalWorldYawRad) ? b.gimbalWorldYawRad : b.yawRad;
-      const basePitch = Number.isFinite(b.gimbalPitchRad) ? b.gimbalPitchRad : 0;
-      b.gimbalWorldYawRad = wrapAngleRad(baseYaw - yawDelta);
-      const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
-      const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
-      b.gimbalPitchRad = clamp(basePitch + pitchDelta, minPitch, maxPitch);
+      if (b.gimbalPowered) {
+        const yawDelta = Number.isFinite(input.gimbalYawDeltaRad) ? input.gimbalYawDeltaRad : 0;
+        const pitchDelta = Number.isFinite(input.gimbalPitchDeltaRad) ? input.gimbalPitchDeltaRad : 0;
+        const baseYaw = Number.isFinite(b.gimbalWorldYawRad) ? b.gimbalWorldYawRad : b.yawRad;
+        const basePitch = Number.isFinite(b.gimbalPitchRad) ? b.gimbalPitchRad : 0;
+        b.gimbalWorldYawRad = wrapAngleRad(baseYaw - yawDelta);
+        const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
+        const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
+        b.gimbalPitchRad = clamp(basePitch + pitchDelta, minPitch, maxPitch);
+        if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
+        else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
+        // Update 3D turret/barrel joints immediately from live mouse aim (0-frame gimbal visual lag).
+        this.updateGimbalJoints(b, 0, b.wantFold);
+      }
       if (ext.legStance) b.legStance = ext.legStance;
-      if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
-      else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
-      // Update 3D turret/barrel joints immediately from live mouse aim (0-frame gimbal visual lag).
-      this.updateGimbalJoints(b, 0, b.wantFold);
     }
 
     if (localDtSec > 0) {
       const speed = Math.hypot(b.linearVelocity.x, b.linearVelocity.y);
-      const driveCutActive = b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
+      const driveCutActive = !b.drivePowered || b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
       const reqW =
         (isDrivingMode ? Math.hypot(input.moveForward, input.moveRight) * b.manifest.directDrive.maxSpeedMps * 14 : 0) +
         Math.abs(b.angularVelocity.z) * 4.0;
@@ -588,8 +602,8 @@ export class KinematicFallbackWorld {
     const kin = b.manifest.kinematics;
     const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
 
-    // 1. Update gimbal world yaw & pitch ONLY in driving camera modes (1=FPV, 2=TPV)
-    if (isDrivingMode) {
+    // 1. Update gimbal world yaw & pitch ONLY in driving camera modes (1=FPV, 2=TPV) when gimbal rail is powered
+    if (isDrivingMode && b.gimbalPowered) {
       b.gimbalWorldYawRad = wrapAngleRad(b.gimbalWorldYawRad - input.gimbalYawDeltaRad);
       const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
       const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
@@ -598,9 +612,9 @@ export class KinematicFallbackWorld {
 
     // 2. Check tunnel low-profile clearance & crouch/fold intent
     const inTunnel = needsLowProfileTunnel(this.arenaId, b.position.x, b.position.y, b.position.z);
-    if (inTunnel) b.gimbalPitchRad = 0;
+    if (inTunnel && b.gimbalPowered) b.gimbalPitchRad = 0;
 
-    if (isDrivingMode) {
+    if (isDrivingMode && b.gimbalPowered) {
       if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
       else if (kin.fold) b.wantFold = input.crouchOrFold;
     }
@@ -630,7 +644,7 @@ export class KinematicFallbackWorld {
     }
 
     // 4. Chassis drive & signed spin-top kinematics
-    const driveCutActive = b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
+    const driveCutActive = !b.drivePowered || b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
     const boostMult = isDrivingMode && input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;
     const maxSpeed = Math.max(0.5, (this.parameters.directControlMoveSpeedMps || cfg.maxSpeedMps) * boostMult);
     const inFwd = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
@@ -816,7 +830,9 @@ export class KinematicFallbackWorld {
     }
 
     // 8. Update fold linkage / wheel-leg five-bar joints & gimbal joints
-    this.updateGimbalJoints(b, dt, b.wantFold || inTunnel);
+    if (b.gimbalPowered) {
+      this.updateGimbalJoints(b, dt, b.wantFold || inTunnel);
+    }
     this.applySuspensionAndFoldJoints(b);
 
     return b.energy.snapshot.trippedNow;

@@ -1,4 +1,4 @@
-import { MatchStage, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
+import { MatchStage, resolveRobotPowerRails, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
@@ -96,7 +96,15 @@ export function buildMatchTickFromSnapshot(
       ...(ref ? { isFortressActive: ref.isFortressActive(r.robotId) } : {}),
       experience: i32(r.experience),
       online: r.isOnline,
+      locked: Boolean(
+        r.isHeatLocked ||
+          r.fireLockRemainingSeconds > 0 ||
+          r.weaknessRemainingSeconds > 0 ||
+          (internal && (internal.matchLockActive || internal.heatLockActive || internal.fireLockRemaining > 0)),
+      ),
       disabled: r.isDisabled,
+      isLoggedOut: !r.isOnline,
+      isFortressActive: r.ammoReserve > 0,
       combat: r.outOfCombatSeconds,
       respawn: r.respawnRemainingSeconds,
       invulnerable: r.invulnerableSeconds,
@@ -1186,13 +1194,16 @@ export class MultiplayerSessionBridge {
     }
 
     if (respawned) {
-      const revived = ref.getSnapshot().robots.find((r) => r.robotId === robotId);
+      const postSnap = ref.getSnapshot();
+      const revived = postSnap.robots.find((r) => r.robotId === robotId);
       if (revived) {
+        const rails = resolveRobotPowerRails(revived, postSnap);
         this.session.getPhysicsBridge().setChassisPowerLimit(
           revived.robotId,
           revived.chassisPowerLimitWatts,
           revived.chassisCutSeconds,
-          revived.isAlive && !revived.isRedCardEjected && revived.chassisCutSeconds <= 0,
+          rails.chassisPowerOn,
+          rails.gimbalPowerOn,
         );
       }
     }

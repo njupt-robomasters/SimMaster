@@ -137,12 +137,14 @@ internal static class McuHilBridgeSupport
 
         var robots = dto.Robots ?? [];
         var units = new List<RobotMatchUnitState>(robots.Count);
+        MatchRobotSnapshotDto? matchedRobotDto = null;
         long summedRedDamage = 0;
         long summedBlueDamage = 0;
 
         foreach (var r in robots)
         {
             var rSlot = Enum.IsDefined(typeof(RobotSlotId), r.RobotId) ? (RobotSlotId)r.RobotId : slot;
+            if (rSlot == slot) matchedRobotDto = r;
             bool isBlueRobot = (int)rSlot >= 100 || string.Equals(r.Team, "blue", StringComparison.OrdinalIgnoreCase);
             if (isBlueRobot) summedBlueDamage += Math.Max(0, r.DamageDealt);
             else summedRedDamage += Math.Max(0, r.DamageDealt);
@@ -177,7 +179,7 @@ internal static class McuHilBridgeSupport
                 IsOnline: r.IsOnline,
                 Level: Math.Max(1, r.Level),
                 HasEverJoined: r.HasParticipated ?? r.IsOnline,
-                ChassisCutSeconds: FiniteNonNeg(r.ChassisCutSeconds))
+                ChassisCutSeconds: Math.Max(FiniteNonNeg(r.ChassisCutSeconds), FiniteNonNeg(r.OverpowerRemainingSeconds)))
             {
                 Heat = FiniteNonNeg(r.CurrentHeat),
                 HeatLimit = Math.Max(0, r.HeatLimit),
@@ -333,6 +335,17 @@ internal static class McuHilBridgeSupport
         ushort dartInfo = rawDartInfo.HasValue ? (ushort)Math.Clamp(rawDartInfo.Value, 0, ushort.MaxValue) : (ushort)0;
 
         var state = RefereeState.From(match, slot, posGltf, yawRad);
+        if (matchedRobotDto is not null)
+        {
+            var p = state.Ports;
+            state = state with
+            {
+                Ports = new PowerPorts(
+                    Chassis: p.Chassis && (matchedRobotDto.ChassisPowerOn ?? true),
+                    Gimbal: p.Gimbal && (matchedRobotDto.GimbalPowerOn ?? true),
+                    Shooter: p.Shooter && (matchedRobotDto.ShooterPowerOn ?? true))
+            };
+        }
         return state with
         {
             UnixTimeUs = unixTimeUs ?? (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000UL,

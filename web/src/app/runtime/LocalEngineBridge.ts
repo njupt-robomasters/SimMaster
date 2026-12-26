@@ -217,6 +217,9 @@ export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): Ma
       kills: Math.max(0, safeInt(r.kills)),
       rfidMask1: safeUint32(r.rfidMask1),
       rfidMask2: safeUint32(r.rfidMask2),
+      ...(r.chassisPowerOn !== undefined ? { chassisPowerOn: Boolean(r.chassisPowerOn) } : {}),
+      ...(r.gimbalPowerOn !== undefined ? { gimbalPowerOn: Boolean(r.gimbalPowerOn) } : {}),
+      ...(r.shooterPowerOn !== undefined ? { shooterPowerOn: Boolean(r.shooterPowerOn) } : {}),
       ...(r.outOfCombatSeconds !== undefined ? { outOfCombatSeconds: Math.max(0, safeFinite(r.outOfCombatSeconds)) } : {}),
       buffs: (r.buffs ?? []).map((b) => ({
         ...b,

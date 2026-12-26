@@ -432,7 +432,10 @@ public sealed record MatchRobotSnapshotDto(
     IReadOnlyList<MatchBuffDto> Buffs,
     double? BaseCoolingRate = null,
     bool? HasParticipated = null,
-    double? OutOfCombatSeconds = null);
+    double? OutOfCombatSeconds = null,
+    bool? ChassisPowerOn = null,
+    bool? GimbalPowerOn = null,
+    bool? ShooterPowerOn = null);
 
 public sealed record MatchTerritorySnapshotDto(
     string Team,

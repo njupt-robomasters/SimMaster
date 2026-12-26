@@ -66,6 +66,12 @@ export interface MatchRobotSnapshot {
   isDisabled: boolean;
   isHeatLocked: boolean;
   isRedCardEjected: boolean;
+  /** Real-time 2027 24V chassis power rail state (`0x0201` bit 1). */
+  chassisPowerOn?: boolean;
+  /** Real-time 2027 24V gimbal power rail state (`0x0201` bit 0). */
+  gimbalPowerOn?: boolean;
+  /** Real-time 2027 24V shooter (17mm/42mm) power rail state (`0x0201` bit 2). */
+  shooterPowerOn?: boolean;
   yellowCards: number;
   screenBlockSeconds?: number;
   /** Yellow-card HP deduction percentage for active screen block (e.g. 15 or 30). */
@@ -309,6 +315,54 @@ export type PlayerActionKind =
   | 'return-to-spawn'
   | 'toggle-chassis-priority'
   | 'toggle-weapon-priority';
+
+export interface RobotPowerRails {
+  chassisPowerOn: boolean;
+  gimbalPowerOn: boolean;
+  shooterPowerOn: boolean;
+}
+
+/**
+ * Resolves exact 2027 RoboMaster 3-rail power states (1:1 legacy `.NET` `RefereeState.From` +
+ * `MatchModels.HasShooterPower`), honoring explicit snapshot booleans with full backward-compatible
+ * derivation when deserializing older or partial snapshots.
+ */
+export function resolveRobotPowerRails(
+  robot: MatchRobotSnapshot | undefined,
+  snapshot?: Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>,
+): RobotPowerRails {
+  if (!robot) {
+    return { chassisPowerOn: false, gimbalPowerOn: false, shooterPowerOn: false };
+  }
+  const stage = snapshot?.stage;
+  const isFinished = stage === 5; // MatchStage.Settlement
+  const effectiveStage =
+    stage === 6 && snapshot?.pausedFromStage !== undefined
+      ? snapshot.pausedFromStage
+      : stage;
+  const inMatch =
+    snapshot !== undefined &&
+    snapshot.arenaId !== 'lab_flat' &&
+    effectiveStage === 4; // MatchStage.InProgress
+
+  const baseOn = !isFinished && robot.isOnline && robot.isAlive && !robot.isRedCardEjected;
+  const chassisCut = robot.chassisCutSeconds > 0 || robot.overpowerRemainingSeconds > 0;
+  const fireLocked =
+    robot.isHeatLocked ||
+    robot.fireLockRemainingSeconds > 0 ||
+    robot.weaknessRemainingSeconds > 0;
+  const availableAmmo = robot.ammoRemaining + robot.ammoReserve;
+
+  const derivedChassis = baseOn && !chassisCut;
+  const derivedGimbal = baseOn;
+  const derivedShooter = baseOn && !fireLocked && (!inMatch || availableAmmo > 0);
+
+  return {
+    chassisPowerOn: derivedChassis && (robot.chassisPowerOn ?? true),
+    gimbalPowerOn: derivedGimbal && (robot.gimbalPowerOn ?? true),
+    shooterPowerOn: derivedShooter && (robot.shooterPowerOn ?? true),
+  };
+}
 
 export interface ISimulationSession {
   readonly mode: SessionMode;
