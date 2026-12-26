@@ -26,14 +26,17 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     private sealed class WsClientConnection
     {
         public string ClientId;
+        public string? ClientKind;
+        public readonly bool IsLoopback;
         public readonly string ConnectionToken = Guid.NewGuid().ToString("N");
         public readonly WebSocket Socket;
         public readonly SemaphoreSlim SendGate = new(1, 1);
 
-        public WsClientConnection(string clientId, WebSocket socket)
+        public WsClientConnection(string clientId, WebSocket socket, bool isLoopback)
         {
             ClientId = clientId;
             Socket = socket;
+            IsLoopback = isLoopback;
         }
     }
 
@@ -209,37 +212,91 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     private async Task HandleWebSocketConnectionAsync(WebSocket ws, HttpContext ctx, CancellationToken ct)
     {
         var tempId = $"anon-{Guid.NewGuid():N}";
-        var conn = new WsClientConnection(tempId, ws);
+        var isLoopback = ctx.Connection.RemoteIpAddress is null || IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress);
+        var conn = new WsClientConnection(tempId, ws, isLoopback);
         _connections[tempId] = conn;
 
-        ClientIdBindResult TryRebindClientId(string requestedClientId)
+        ClientIdBindResult TryRebindClientId(string requestedClientId, string requestedClientKind)
         {
+            var normalizedKind = ControlLeaseManager.NormalizeClientKind(requestedClientKind);
             if (string.IsNullOrWhiteSpace(requestedClientId))
+            {
+                conn.ClientKind = normalizedKind;
                 return new ClientIdBindResult(Accepted: true);
+            }
 
             var normalized = requestedClientId.Trim();
             if (string.Equals(conn.ClientId, normalized, StringComparison.Ordinal))
+            {
+                conn.ClientKind = normalizedKind;
                 return new ClientIdBindResult(Accepted: true);
+            }
+
+            WebSocket? supersededSocket = null;
+            ClientIdBindResult result;
 
             lock (_rebindGate)
             {
                 var replacedClosed = false;
+                var supersededActive = false;
                 if (_connections.TryGetValue(normalized, out var existing) && !ReferenceEquals(existing, conn))
                 {
                     if (existing.Socket.State is WebSocketState.Open or WebSocketState.Connecting)
                     {
-                        return new ClientIdBindResult(Accepted: false);
+                        var canSupersedeDesktop =
+                            string.Equals(normalizedKind, "electron", StringComparison.Ordinal)
+                            && string.Equals(existing.ClientKind, "electron", StringComparison.Ordinal)
+                            && conn.IsLoopback
+                            && existing.IsLoopback;
+                        if (!canSupersedeDesktop)
+                        {
+                            return new ClientIdBindResult(Accepted: false);
+                        }
+                        // Fast loopback Electron reconnect/reload: gracefully supersede stale socket
+                        // instead of deadlocking the desktop shell in a CLIENT_ID_CONFLICT retry loop.
+                        supersededActive = true;
+                        supersededSocket = existing.Socket;
                     }
-                    // Previous socket is already closed/aborted (legitimate reconnect): allow safe takeover.
-                    replacedClosed = true;
+                    else
+                    {
+                        // Previous socket is already closed/aborted (legitimate reconnect): allow safe takeover.
+                        replacedClosed = true;
+                    }
                 }
 
                 var oldId = conn.ClientId;
                 _connections.TryRemove(KeyValuePair.Create(oldId, conn));
                 conn.ClientId = normalized;
+                conn.ClientKind = normalizedKind;
                 _connections[normalized] = conn;
-                return new ClientIdBindResult(Accepted: true, ReplacedClosedConnection: replacedClosed);
+                result = new ClientIdBindResult(
+                    Accepted: true,
+                    ReplacedClosedConnection: replacedClosed,
+                    SupersededPreviousConnection: supersededActive);
             }
+
+            if (supersededSocket is not null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (supersededSocket.State == WebSocketState.Open)
+                        {
+                            await supersededSocket.CloseAsync(
+                                WebSocketCloseStatus.NormalClosure,
+                                "Superseded by newer desktop connection",
+                                CancellationToken.None).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                        }
+                    }
+                    catch
+                    {
+                        try { supersededSocket.Abort(); } catch { }
+                    }
+                });
+            }
+
+            return result;
         }
 
         var recvBuffer = new byte[64 * 1024];

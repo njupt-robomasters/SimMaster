@@ -341,7 +341,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public async Task HandleTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
-        Func<string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, ClientIdBindResult> tryBindClientId,
         string rawJson,
         CancellationToken ct = default)
     {

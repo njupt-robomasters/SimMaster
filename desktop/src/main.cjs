@@ -103,9 +103,9 @@ let rendererReady = false;
 const pendingDeepLinks = [];
 const pendingIncomingHandoffs = [];
 const shmReader = new NativeSharedFramebufferReader();
-const SHM_FRAME_ACK_WATCHDOG_MS = 200;
-let shmFrameInFlight = false;
-let shmFrameSentAtMs = 0;
+const SHM_FRAME_ACK_WATCHDOG_MS = 250;
+const SHM_MAX_IN_FLIGHT = 2;
+const shmFrameSentTimes = [];
 let lastShmFrame = null;
 let lastSimRenderConfig = null;
 let lastSimRenderFrameState = null;
@@ -819,16 +819,29 @@ async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN
 }
 
 function resetShmIpcState() {
-  shmFrameInFlight = false;
-  shmFrameSentAtMs = 0;
+  shmFrameSentTimes.length = 0;
   lastShmFrame = null;
+}
+
+function pruneStaleShmInFlight(nowMs) {
+  while (
+    shmFrameSentTimes.length > 0 &&
+    nowMs - shmFrameSentTimes[0] >= SHM_FRAME_ACK_WATCHDOG_MS
+  ) {
+    shmFrameSentTimes.shift();
+  }
+}
+
+function canSendShmFrame() {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  pruneStaleShmInFlight(Date.now());
+  return shmFrameSentTimes.length < SHM_MAX_IN_FLIGHT;
 }
 
 function sendShmFrameWithBackpressure(frame) {
   if (!frame || !mainWindow || mainWindow.isDestroyed()) return;
   lastShmFrame = frame;
-  shmFrameInFlight = true;
-  shmFrameSentAtMs = Date.now();
+  shmFrameSentTimes.push(Date.now());
   mainWindow.webContents.send('simmaster:shm-frame', frame);
 }
 
@@ -840,9 +853,7 @@ function startShmFramePump(fps) {
     },
     fps,
     {
-      canSend: () =>
-        Boolean(mainWindow && !mainWindow.isDestroyed()) &&
-        (!shmFrameInFlight || Date.now() - shmFrameSentAtMs >= SHM_FRAME_ACK_WATCHDOG_MS),
+      canSend: canSendShmFrame,
     },
   );
 }
@@ -1049,23 +1060,26 @@ function registerIpcHandlers() {
       desktopConfig,
       lastEnumeratedGpuAdapters,
     );
+    const shouldRelaunch = payload.relaunch !== false;
     effectiveGpuPreference = nextEffectivePref;
     saveDesktopConfig(configDir, desktopConfig);
     appendLog(
       'INFO',
-      `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; relaunching.`,
+      `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; ${shouldRelaunch ? 'relaunching.' : 'deferred restart.'}`,
     );
 
-    setTimeout(() => {
-      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-        gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
-        app.relaunch({ args: buildRelaunchArgs(process.argv.slice(1)) });
-        app.exit(0);
-      });
-    }, 80);
+    if (shouldRelaunch) {
+      setTimeout(() => {
+        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+          gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
+          app.relaunch({ args: buildRelaunchArgs(process.argv.slice(1)) });
+          app.exit(0);
+        });
+      }, 80);
+    }
     return {
       ok: true,
-      relaunching: true,
+      relaunching: shouldRelaunch,
       gpuPreference: nextPref,
       effectiveGpuPreference: nextEffectivePref,
       selectedAdapterId: nextAdapter,
@@ -1112,11 +1126,18 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('simmaster:shm-frame-ack', () => {
-    shmFrameInFlight = false;
+    if (shmFrameSentTimes.length > 0) {
+      shmFrameSentTimes.shift();
+    }
+    if (shmReader.isOpen && canSendShmFrame()) {
+      setImmediate(() => {
+        shmReader.pumpNow();
+      });
+    }
   });
 
   ipcMain.on('simmaster:shm-frame-replay', () => {
-    shmFrameInFlight = false;
+    shmFrameSentTimes.length = 0;
     if (lastShmFrame && mainWindow && !mainWindow.isDestroyed()) {
       sendShmFrameWithBackpressure(lastShmFrame);
     }

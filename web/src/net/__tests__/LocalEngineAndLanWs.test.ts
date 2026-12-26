@@ -904,6 +904,129 @@ describe('LocalEngineClient & SMIC framing', () => {
       globalThis.setTimeout = realSetTimeout;
     }
   });
+
+  it('coalesces concurrent connectToPort & probeAndConnect calls into a single WS handshake without colliding clientId', async () => {
+    let openedSockets = 0;
+    const helloIds: string[] = [];
+
+    class SingleFlightFakeWs implements EngineWebSocketLike {
+      readyState = 0;
+      binaryType = 'arraybuffer';
+      onopen: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+
+      constructor(_url: string) {
+        openedSockets += 1;
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        }, 10);
+      }
+
+      send(data: string | Uint8Array | ArrayBuffer): void {
+        if (typeof data !== 'string') return;
+        const req = JSON.parse(data) as { id?: string; type: string; payload: { clientId?: string } };
+        if (req.type === 'engine.hello') {
+          helloIds.push(req.payload.clientId ?? '');
+          setTimeout(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: req.id,
+                type: 'engine.welcome',
+                payload: {
+                  protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineVersion: APP_VERSION,
+                  enginePid: 5555,
+                  osPlatform: 'windows',
+                  capabilities: {
+                    ...DEFAULT_WEB_CAPABILITIES,
+                    localEngineConnected: true,
+                    isElectronShell: true,
+                    canUseNativeSimRender: true,
+                  },
+                  lease: {
+                    activeControllerClientId: req.payload.clientId ?? 'cli-sf',
+                    activeControllerKind: 'electron',
+                    activeControllerLabel: 'SimMaster Desktop',
+                    isSelfActiveController: true,
+                    connectedClientsCount: 1,
+                    leaseEpoch: 1,
+                  },
+                  gpus: [],
+                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
+                  simRender: {
+                    available: true,
+                    running: false,
+                    shmName: '',
+                    width: 0,
+                    height: 0,
+                    backendName: 'SimRender · D3D12',
+                    activeGpu: 'RTX 3060',
+                  },
+                  sensors: {
+                    enabled: false,
+                    usbipPort: 3240,
+                    usbipListening: false,
+                    cameraMode: 'uvc-mjpeg',
+                    cameraWidth: 1280,
+                    cameraHeight: 720,
+                    cameraFps: 60,
+                    cameraSource: 'threejs-stream',
+                    cameraBandwidthMbps: 0,
+                    cdcSerialAttached: false,
+                    mid360UdpEnabled: false,
+                    mid360TargetHost: '127.0.0.1',
+                    mid360TargetPort: 56301,
+                    mid360PointsPerSec: 0,
+                    selectedWslDistro: '',
+                    availableWslDistros: [],
+                    lastError: null,
+                  },
+                  mcuBoards: [],
+                } satisfies EngineWelcomePayload,
+              }),
+            });
+          }, 10);
+        }
+      }
+
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+
+    const client = new LocalEngineClient({
+      clientId: 'cli_desktop_singleflight',
+      clientKind: 'electron',
+      WebSocketImpl: SingleFlightFakeWs,
+      probeTimeoutMs: 500,
+    });
+
+    // Fire 3 overlapping boot callers (simulating probeElectronEngineWithBackoff + onEngineEndpoint + probeAndConnect)
+    const [w1, w2, w3] = await Promise.all([
+      client.connectToPort(18740),
+      client.connectToPort(18740),
+      client.probeAndConnect({ mode: 'auto-silent' }),
+    ]);
+
+    expect(openedSockets).toBe(1);
+    expect(helloIds).toEqual(['cli_desktop_singleflight']);
+    expect(w1.enginePid).toBe(5555);
+    expect(w2.enginePid).toBe(5555);
+    expect(w3?.enginePid).toBe(5555);
+    expect(client.isConnected()).toBe(true);
+    expect(client.getCapabilities().canUseNativeSimRender).toBe(true);
+
+    // Calling connectToPort on the already-connected port is an idempotent no-op (never disconnects!)
+    const w4 = await client.connectToPort(18740);
+    expect(openedSockets).toBe(1);
+    expect(w4.enginePid).toBe(5555);
+    expect(client.getCapabilities().canUseNativeSimRender).toBe(true);
+
+    client.disconnect();
+  });
 });
 
 describe('LanWsClient', () => {

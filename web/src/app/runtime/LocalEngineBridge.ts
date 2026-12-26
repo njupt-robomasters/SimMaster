@@ -262,6 +262,8 @@ export class LocalEngineBridge {
   private handledHandoffIds = new Set<string>();
   private parkedAudioByHandoff = false;
   private gpuInfoSynced = false;
+  private bootElectronGpuPref: GpuPreference | null = null;
+  private bootElectronAdapterId: string | null = null;
   private appliedElectronGpuPref: GpuPreference | null = null;
   private appliedElectronAdapterId: string | null = null;
   private wasEngineConnected = false;
@@ -330,6 +332,7 @@ export class LocalEngineBridge {
       checkDesktopUpdates: () => this.checkDesktopUpdates(),
       downloadAndInstallDesktopUpdate: () => this.downloadAndInstallDesktopUpdate(),
       openDesktopManualDownload: (url) => this.openManualDownload(url),
+      restartDesktopForGpuChange: () => this.restartDesktopForGpuChange(),
     });
 
     // 1. Desktop shell capability detection, GPU list enumeration, updater & deep links/handoff
@@ -384,7 +387,7 @@ export class LocalEngineBridge {
       }
       if (rawBridge?.onEngineEndpoint) {
         const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
-          if (this.disposed || this.localEngine.isConnected()) return;
+          if (this.disposed || this.isEngineConnectedOrConnecting()) return;
           if (typeof ep?.port === 'number' && ep.port > 0) {
             this.clearRetryTimer();
             void this.localEngine.connectToPort(ep.port).catch(() => {});
@@ -405,7 +408,9 @@ export class LocalEngineBridge {
         gpuInfo.selectedAdapterId !== undefined
           ? gpuInfo.selectedAdapterId
           : s.renderQuality.selectedAdapterId;
-      // Record persisted Electron GPU settings BEFORE patching store so hydration never triggers a relaunch.
+      // Record persisted Electron GPU settings BEFORE patching store so hydration never triggers a restart notice.
+      this.bootElectronGpuPref = syncedPref;
+      this.bootElectronAdapterId = syncedAdapter;
       this.appliedElectronGpuPref = syncedPref;
       this.appliedElectronAdapterId = syncedAdapter;
       this.gpuInfoSynced = true;
@@ -883,13 +888,25 @@ export class LocalEngineBridge {
     void this.probeElectronEngineWithBackoff(0);
   }
 
+  private isEngineConnectedOrConnecting(): boolean {
+    if (this.localEngine.isConnected()) return true;
+    if (typeof (this.localEngine as { isConnecting?: () => boolean }).isConnecting === 'function') {
+      if ((this.localEngine as { isConnecting: () => boolean }).isConnecting()) return true;
+    }
+    const status =
+      typeof this.localEngine.getSnapshot === 'function'
+        ? this.localEngine.getSnapshot()?.status
+        : undefined;
+    return status === 'handshaking' || status === 'probing';
+  }
+
   private async probeElectronEngineWithBackoff(attempt: number): Promise<void> {
-    if (this.disposed || this.localEngine.isConnected()) return;
+    if (this.disposed || this.isEngineConnectedOrConnecting()) return;
 
     const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
     try {
       const ep = await rawBridge?.getEngineEndpoint?.();
-      if (this.disposed || this.localEngine.isConnected()) return;
+      if (this.disposed || this.isEngineConnectedOrConnecting()) return;
       if (ep && typeof ep.port === 'number' && ep.port > 0) {
         try {
           await this.localEngine.connectToPort(ep.port);
@@ -902,11 +919,11 @@ export class LocalEngineBridge {
       // Ignore IPC failures and fall back to port range scan.
     }
 
-    if (this.disposed || this.localEngine.isConnected()) return;
+    if (this.disposed || this.isEngineConnectedOrConnecting()) return;
     const welcome = await this.localEngine
       .probeAndConnect({ mode: attempt === 0 ? 'auto-silent' : 'manual-full' })
       .catch(() => null);
-    if (welcome || this.disposed || this.localEngine.isConnected()) return;
+    if (welcome || this.disposed || this.isEngineConnectedOrConnecting()) return;
 
     if (attempt < ELECTRON_BOOT_RETRY_DELAYS_MS.length) {
       const delayMs = ELECTRON_BOOT_RETRY_DELAYS_MS[attempt];
@@ -1275,6 +1292,55 @@ export class LocalEngineBridge {
     }
   }
 
+  private resolveEffectiveGpuConfig(quality: RenderQualityConfig): {
+    effectivePref: GpuPreference;
+    adapterLabel: string;
+    isAlreadyActive: boolean;
+  } {
+    const st = useAppStore.getState();
+    const matched = quality.selectedAdapterId
+      ? st.availableGpus.find((g) => g.id === quality.selectedAdapterId)
+      : undefined;
+    const effectivePref: GpuPreference =
+      matched?.kind === 'discrete'
+        ? 'high-performance'
+        : matched?.kind === 'integrated'
+          ? 'low-power'
+          : quality.gpuPreference;
+
+    const adapterLabel =
+      matched?.name ??
+      (quality.selectedAdapterId
+        ? quality.selectedAdapterId
+        : effectivePref === 'high-performance'
+          ? '高性能显卡'
+          : effectivePref === 'low-power'
+            ? '节能核显'
+            : '自动选择显卡');
+
+    const activeNameCandidates = [
+      st.simRenderStatus.running ? st.simRenderStatus.activeGpu : '',
+      st.renderStats.gpuName,
+    ]
+      .map((s) => (s || '').trim().toLowerCase())
+      .filter((s) => s.length > 0 && s !== 'auto' && s !== 'detecting...');
+
+    const matchedNameLower = matched?.name?.trim().toLowerCase() ?? '';
+    const matchesActiveByName = Boolean(
+      matchedNameLower &&
+        activeNameCandidates.some(
+          (cand) => cand.includes(matchedNameLower) || matchedNameLower.includes(cand),
+        ),
+    );
+    const isAlreadyActive = Boolean(
+      matched &&
+        (matched.isActive === true || matchesActiveByName) &&
+        effectivePref === (this.bootElectronGpuPref ?? effectivePref),
+    );
+
+    return { effectivePref, adapterLabel, isAlreadyActive };
+  }
+
   applyGpuPreference(quality: RenderQualityConfig): void {
     if (!this.shell.isElectron() || !this.gpuInfoSynced) return;
     const prefChanged = quality.gpuPreference !== this.appliedElectronGpuPref;
@@ -1283,22 +1349,85 @@ export class LocalEngineBridge {
 
     this.appliedElectronGpuPref = quality.gpuPreference;
     this.appliedElectronAdapterId = quality.selectedAdapterId;
+
+    const st = useAppStore.getState();
+    const { effectivePref, adapterLabel, isAlreadyActive } = this.resolveEffectiveGpuConfig(quality);
+    const revertedToBoot =
+      quality.gpuPreference === this.bootElectronGpuPref &&
+      quality.selectedAdapterId === this.bootElectronAdapterId;
+
     offlineLogger.info(
       'GPU',
-      `Applying desktop GPU config: pref=${quality.gpuPreference} adapter=${quality.selectedAdapterId ?? 'auto'}`,
+      `Saving desktop GPU preference (no auto-restart): pref=${effectivePref} adapter=${quality.selectedAdapterId ?? 'auto'} alreadyActive=${isAlreadyActive}`,
     );
+
+    // Always persist quietly without abruptly terminating the Electron window.
     void this.shell
-      .setGpuPreferenceAndRestart(quality.gpuPreference, quality.selectedAdapterId)
-      .then((res) => {
-        if (res?.relaunching) {
-          useAppStore
-            .getState()
-            .pushToast('info', '显卡配置已保存，正在重启桌面端…', 4000, 'engine:gpu-restart');
-        }
-      })
+      .saveGpuPreference(effectivePref, quality.selectedAdapterId)
       .catch((err) => {
         offlineLogger.warn('GPU', `Failed to save GPU preference: ${String(err)}`);
       });
+
+    if (revertedToBoot) {
+      st.setPendingGpuRestart(null);
+      return;
+    }
+
+    if (isAlreadyActive) {
+      st.setPendingGpuRestart(null);
+      st.pushToast('info', `当前已在使用 ${adapterLabel}，无需重启`, 3200, 'engine:gpu-restart');
+      return;
+    }
+
+    st.setPendingGpuRestart({
+      adapterId: quality.selectedAdapterId,
+      adapterLabel,
+      gpuPreference: effectivePref,
+      restarting: false,
+    });
+    st.pushToast(
+      'info',
+      '已保存显卡偏好，点击「立即重启生效」即可应用',
+      4200,
+      'engine:gpu-restart',
+    );
+  }
+
+  async restartDesktopForGpuChange(): Promise<void> {
+    if (!this.shell.isElectron()) return;
+    const st = useAppStore.getState();
+    const pending = st.pendingGpuRestart;
+    const targetPref = pending?.gpuPreference ?? st.renderQuality.gpuPreference;
+    const targetAdapterId = pending ? pending.adapterId : st.renderQuality.selectedAdapterId;
+    const adapterLabel = pending?.adapterLabel ?? '所选显卡';
+
+    st.setPendingGpuRestart({
+      adapterId: targetAdapterId,
+      adapterLabel,
+      gpuPreference: targetPref,
+      restarting: true,
+    });
+    st.pushToast('info', '正在保存配置并重启 SimMaster 桌面端…', 4500, 'engine:gpu-restart');
+
+    try {
+      const res = await this.shell.setGpuPreferenceAndRestart(targetPref, targetAdapterId);
+      if (!res?.relaunching) {
+        useAppStore.getState().setPendingGpuRestart({
+          adapterId: targetAdapterId,
+          adapterLabel,
+          gpuPreference: targetPref,
+          restarting: false,
+        });
+      }
+    } catch (err) {
+      offlineLogger.warn('GPU', `Failed to restart desktop for GPU change: ${String(err)}`);
+      useAppStore.getState().setPendingGpuRestart({
+        adapterId: targetAdapterId,
+        adapterLabel,
+        gpuPreference: targetPref,
+        restarting: false,
+      });
+    }
   }
 
   private waitForSimRenderStatusPush(

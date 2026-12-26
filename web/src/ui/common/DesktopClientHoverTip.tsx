@@ -156,7 +156,9 @@ export function DesktopClientHoverTip({
 
   useEffect(() => clearTimer, []);
 
-  if (!disabled || isRunningInsideDesktopApp(isElectronShell)) return <>{children}</>;
+  if (!disabled || isRunningInsideDesktopApp(isElectronShell)) {
+    return className ? <div className={className}>{children}</div> : <>{children}</>;
+  }
 
   const handleWakeup = () => {
     if (onWakeup) {

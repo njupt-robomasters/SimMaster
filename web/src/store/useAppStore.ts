@@ -89,6 +89,7 @@ import {
   type McuRuntimePhase,
   type McuRuntimeTelemetry,
   type OverlayId,
+  type PendingGpuRestartState,
   type RobotCatalogEntry,
   type SettingsOverlayMode,
   type SettingsTabId,
@@ -198,6 +199,7 @@ export interface AppStoreState {
   activeRenderBackendId: RenderBackendId;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
+  pendingGpuRestart: PendingGpuRestartState | null;
 
   // Catalogs & Selection
   arenaCatalog: ArenaCatalogEntry[];
@@ -291,6 +293,7 @@ export interface AppStoreState {
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
+  setPendingGpuRestart: (pending: PendingGpuRestartState | null) => void;
 
   // Actions — Setup & Catalog
   setArenaCatalog: (arenas: ArenaCatalogEntry[]) => void;
@@ -448,6 +451,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
+    pendingGpuRestart: null as PendingGpuRestartState | null,
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
@@ -903,6 +907,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setRenderStats: (renderStats) => set({ renderStats }),
   setAvailableGpus: (availableGpus) => set({ availableGpus }),
+  setPendingGpuRestart: (pendingGpuRestart) => set({ pendingGpuRestart }),
 
   setArenaCatalog: (arenaCatalog) => set({ arenaCatalog }),
   setVenueCatalog: (venueCatalog) => set({ venueCatalog }),

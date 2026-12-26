@@ -4,7 +4,10 @@ using SimMaster.Engine.Protocol;
 
 namespace SimMaster.Engine.Services;
 
-public readonly record struct ClientIdBindResult(bool Accepted, bool ReplacedClosedConnection = false);
+public readonly record struct ClientIdBindResult(
+    bool Accepted,
+    bool ReplacedClosedConnection = false,
+    bool SupersededPreviousConnection = false);
 
 /// <summary>
 /// Routes canonical WebSocket JSON envelopes and enforces single active controller lease guards.
@@ -112,7 +115,7 @@ public sealed class EngineEnvelopeRouter
     public async Task RouteTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
-        Func<string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, ClientIdBindResult> tryBindClientId,
         string rawJson,
         CancellationToken ct = default)
     {
@@ -283,7 +286,7 @@ public sealed class EngineEnvelopeRouter
     private async Task HandleHelloAsync(
         string currentClientId,
         string connectionOwnerToken,
-        Func<string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, ClientIdBindResult> tryBindClientId,
         JsonElement payload,
         string? reqId,
         CancellationToken ct)
@@ -298,7 +301,7 @@ public sealed class EngineEnvelopeRouter
 
         var resolvedId = string.IsNullOrWhiteSpace(hello.ClientId) ? currentClientId : hello.ClientId.Trim();
         var kind = ControlLeaseManager.NormalizeClientKind(hello.ClientKind);
-        var bindResult = tryBindClientId(resolvedId);
+        var bindResult = tryBindClientId(resolvedId, kind);
         if (!bindResult.Accepted
             || !_lease.TryRegisterClient(
                 resolvedId,
@@ -306,7 +309,7 @@ public sealed class EngineEnvelopeRouter
                 hello.ClientLabel,
                 connectionOwnerToken,
                 out var reg,
-                replaceExistingOwner: bindResult.ReplacedClosedConnection))
+                replaceExistingOwner: bindResult.ReplacedClosedConnection || bindResult.SupersededPreviousConnection))
         {
             _host.LogWarn("WS", $"Rejected colliding clientId '{resolvedId}' from connection '{currentClientId}': already bound to another active connection.");
             await _host.SendReplyAsync(
@@ -319,6 +322,11 @@ public sealed class EngineEnvelopeRouter
                 reqId,
                 ct).ConfigureAwait(false);
             return;
+        }
+
+        if (bindResult.SupersededPreviousConnection)
+        {
+            _host.LogInfo("WS", $"Superseded stale loopback desktop connection for clientId '{resolvedId}'.");
         }
 
         _host.LogInfo("WS", $"Client hello: id={resolvedId}, kind={kind}, label={hello.ClientLabel}, active={reg.ActiveControllerClientId}, epoch={reg.LeaseEpoch}, total={reg.ConnectedClientsCount}");

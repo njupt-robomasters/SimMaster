@@ -42,10 +42,18 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   getGpuList: () => ipcRenderer.invoke('simmaster:get-gpu-list'),
 
+  saveGpuPreference: (pref, adapterId = null) =>
+    ipcRenderer.invoke('simmaster:set-gpu-preference', {
+      gpuPreference: pref,
+      selectedAdapterId: adapterId,
+      relaunch: false,
+    }),
+
   setGpuPreferenceAndRestart: (pref, adapterId = null) =>
     ipcRenderer.invoke('simmaster:set-gpu-preference', {
       gpuPreference: pref,
       selectedAdapterId: adapterId,
+      relaunch: true,
     }),
 
   openSimRenderShm: (shmName, width, height, slotBytes, options = {}) =>

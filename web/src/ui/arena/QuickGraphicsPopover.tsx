@@ -138,21 +138,24 @@ function CapabilitySegmentedBar<T extends string>({
             )}
           </button>
         );
-        const item =
-          opt.requiresDesktopClient && opt.disabled ? (
-            <DesktopClientHoverTip
-              disabled
-              placement="left"
-              description={DESKTOP_CLIENT_REQUIRED_TIP}
-              onWakeup={onWakeup}
-              onDownload={onDownload}
-              className="flex-1 min-w-0 flex"
-            >
-              {btn}
-            </DesktopClientHoverTip>
-          ) : (
-            <div className="flex-1 min-w-0 flex">{btn}</div>
-          );
+        const item = (
+          <div className="flex-1 min-w-0 flex">
+            {opt.requiresDesktopClient && opt.disabled ? (
+              <DesktopClientHoverTip
+                disabled
+                placement="left"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={onWakeup}
+                onDownload={onDownload}
+                className="w-full flex"
+              >
+                {btn}
+              </DesktopClientHoverTip>
+            ) : (
+              btn
+            )}
+          </div>
+        );
         return (
           <React.Fragment key={opt.value}>
             {idx > 0 && (
@@ -220,6 +223,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
   const availableGpus = useAppStore((s) => s.availableGpus);
+  const pendingGpuRestart = useAppStore((s) => s.pendingGpuRestart);
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
@@ -351,19 +355,57 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
             {hasNativeGpuPicker ? (
-              <select
-                aria-label="当前显卡"
-                value={renderQuality.selectedAdapterId ?? ''}
-                onChange={(e) => patchRenderQuality({ selectedAdapterId: e.target.value || null })}
-                className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
-              >
-                <option value="">自动选择显卡</option>
-                {nativeGpus.map((gpu) => (
-                  <option key={gpu.id} value={gpu.id}>
-                    {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-1.5">
+                <select
+                  aria-label="当前显卡"
+                  value={renderQuality.selectedAdapterId ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value || null;
+                    const matched = nextId ? nativeGpus.find((g) => g.id === nextId) : undefined;
+                    const nextPref: GpuPreference | undefined =
+                      matched?.kind === 'discrete'
+                        ? 'high-performance'
+                        : matched?.kind === 'integrated'
+                          ? 'low-power'
+                          : nextId === null
+                            ? 'auto'
+                            : undefined;
+                    patchRenderQuality({
+                      selectedAdapterId: nextId,
+                      ...(nextPref ? { gpuPreference: nextPref } : {}),
+                    });
+                  }}
+                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
+                >
+                  <option value="">自动选择显卡</option>
+                  {nativeGpus.map((gpu) => (
+                    <option key={gpu.id} value={gpu.id}>
+                      {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
+                    </option>
+                  ))}
+                </select>
+                {pendingGpuRestart && (
+                  <div
+                    data-gpu-restart-notice
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] bg-[#241B0B]/90 border border-[#D4942A]/75 text-[10.5px] text-[#FDECC8]"
+                  >
+                    <span className="min-w-0 truncate">
+                      {pendingGpuRestart.restarting
+                        ? '正在保存配置并重启 SimMaster 桌面端…'
+                        : `已选择 ${pendingGpuRestart.adapterLabel}，需重启桌面端生效`}
+                    </span>
+                    <button
+                      type="button"
+                      data-gpu-restart-btn
+                      disabled={pendingGpuRestart.restarting}
+                      onClick={() => void commands.restartDesktopForGpuChange?.()}
+                      className="shrink-0 px-2 py-0.5 rounded-[3px] bg-[#D4942A]/25 border border-[#F5B041] text-[#FFF4D6] hover:bg-[#D4942A]/40 font-semibold cursor-pointer disabled:opacity-55 disabled:cursor-wait"
+                    >
+                      {pendingGpuRestart.restarting ? '重启中…' : '立即重启生效'}
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <DesktopClientHoverTip
                 disabled

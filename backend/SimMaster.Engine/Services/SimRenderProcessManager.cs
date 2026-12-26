@@ -74,6 +74,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
     private JsonElement? _queuedFrame;
     private bool _framePumpActive;
+    private string _lastCameraSignature = string.Empty;
+    private string _lastRobotsSignature = string.Empty;
     private string _lastProjectilesSignature = string.Empty;
     private string _lastPropsSignature = string.Empty;
     private int _lastRestingCount;
@@ -563,6 +565,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
         int cameraMode = frame.TryGetProperty("cameraMode", out var cmEl) && cmEl.TryGetInt32(out var cm) ? cm : 3;
 
+        var batch = new List<(string Method, JsonObject Params)>(4);
+
         // 2. Camera pose (MuJoCo Z-up -> SimRender glTF Y-up)
         JsonElement? camEl = null;
         if (previewAimbot && frame.TryGetProperty("industrialCamera", out var indCam) && indCam.ValueKind == JsonValueKind.Object)
@@ -572,14 +576,24 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
         if (camEl.HasValue && TryBuildCameraSetJson(camEl.Value, out var camParams))
         {
-            await SendNotificationUnlockedAsync("camera.set", camParams, ct).ConfigureAwait(false);
+            var camSig = camParams.ToJsonString();
+            if (!string.Equals(camSig, _lastCameraSignature, StringComparison.Ordinal))
+            {
+                _lastCameraSignature = camSig;
+                batch.Add(("camera.set", camParams));
+            }
         }
 
         // 3. Robots state (MuJoCo Z-up -> SimRender glTF Y-up)
         if (frame.TryGetProperty("robots", out var robotsEl) && robotsEl.ValueKind == JsonValueKind.Array)
         {
             var robotsParams = BuildRobotsSetStatesJson(robotsEl, cameraMode, showOverheadBars);
-            await SendNotificationUnlockedAsync("robots.setStates", robotsParams, ct).ConfigureAwait(false);
+            var robotsSig = robotsParams.ToJsonString();
+            if (!string.Equals(robotsSig, _lastRobotsSignature, StringComparison.Ordinal))
+            {
+                _lastRobotsSignature = robotsSig;
+                batch.Add(("robots.setStates", robotsParams));
+            }
         }
 
         // 4. Projectiles state (active + resting)
@@ -590,7 +604,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             {
                 _lastProjectilesSignature = sig;
                 _lastRestingCount = restingCount;
-                await SendNotificationUnlockedAsync("projectiles.setStates", projParams, ct).ConfigureAwait(false);
+                batch.Add(("projectiles.setStates", projParams));
             }
         }
 
@@ -602,8 +616,13 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             if (!string.Equals(sig, _lastPropsSignature, StringComparison.Ordinal))
             {
                 _lastPropsSignature = sig;
-                await SendNotificationUnlockedAsync("props.setState", propsParams, ct).ConfigureAwait(false);
+                batch.Add(("props.setState", propsParams));
             }
+        }
+
+        if (batch.Count > 0)
+        {
+            await SendNotificationsBatchUnlockedAsync(batch, ct).ConfigureAwait(false);
         }
     }
 
@@ -913,6 +932,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         lock (_stateGate)
         {
             _activeArenaId = arenaId;
+            _lastCameraSignature = string.Empty;
+            _lastRobotsSignature = string.Empty;
             _lastProjectilesSignature = string.Empty;
             _lastPropsSignature = string.Empty;
             _lastRestingCount = 0;
@@ -1237,6 +1258,43 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                     }
                 }
             }
+        }
+    }
+
+    private async Task SendNotificationsBatchUnlockedAsync(
+        IReadOnlyList<(string Method, JsonObject Params)> notifications,
+        CancellationToken ct)
+    {
+        var stream = _stream;
+        if (stream is null || notifications.Count == 0) return;
+
+        using var ms = new MemoryStream(notifications.Count * 256);
+        var lenPrefix = new byte[4];
+        foreach (var (method, parameters) in notifications)
+        {
+            var payload = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = method,
+                ["params"] = parameters
+            };
+            var utf8 = System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString());
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lenPrefix, utf8.Length);
+            ms.Write(lenPrefix, 0, 4);
+            ms.Write(utf8, 0, utf8.Length);
+        }
+
+        var buffer = ms.GetBuffer();
+        var length = (int)ms.Length;
+        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_stream is null) return;
+            await _stream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
         }
     }
 
@@ -1699,6 +1757,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             _pendingConfig = null;
             _lastAppliedSettingsSig = string.Empty;
             _shmName = string.Empty;
+            _lastCameraSignature = string.Empty;
+            _lastRobotsSignature = string.Empty;
             _lastProjectilesSignature = string.Empty;
             _lastPropsSignature = string.Empty;
             _lastRestingCount = 0;

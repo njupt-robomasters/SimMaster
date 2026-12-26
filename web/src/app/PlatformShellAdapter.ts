@@ -226,6 +226,15 @@ export class PlatformShellAdapter {
     };
   }
 
+  async saveGpuPreference(
+    preference: GpuPreference,
+    adapterId?: string | null,
+  ): Promise<{ ok: boolean; relaunching?: boolean } | null> {
+    const bridge = this.bridgeResolver();
+    if (!bridge?.isElectron || !bridge.saveGpuPreference) return null;
+    return bridge.saveGpuPreference(preference, adapterId);
+  }
+
   async setGpuPreferenceAndRestart(
     preference: GpuPreference,
     adapterId?: string | null,
