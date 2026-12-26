@@ -54,7 +54,9 @@
       - 同一本地端口映射一致（锥型 NAT）：若桌面端本地引擎能以**零 Windows 防火墙弹窗**的方式完成 RFC 3489/5780 过滤探测则精确区分 `NAT1` / `NAT2` / `NAT3`（务必先验证不会触发防火墙弹窗，否则禁止绑定外网监听端口）；纯浏览器受 WebRTC API 限制无法发 `CHANGE-REQUEST` 时，诚实展示锥型探测结论（如 `NAT1-3` 或明确标注说明，绝不瞎编错误等级），并在诊断详情/Tooltip 给出简明中文含义与穿透建议；
     - **协议与状态全员同步**：按 `AGENTS.md` 单源同更原则，在 `proto/room.proto`（`HelloReq` / `RoomMember` 及轻量成员属性更新消息）、`web/src/contracts/NetworkTypes.ts`（`RoomMemberView.natType` + `RoomDirectoryEntry.natSummary`）、`web/src/net/ProtoCodec.ts` 与 C# Proto 侧同步扩展字段（含契约单测）；各端入房时携带已测结果、探测异步完成后再增量上报房主，房主汇总写入权威 `RoomMeta.members` 广播全房（含房主迁移时随快照继承），确保**所有人互相可见**；
     - **大厅信标与连接页聚合**：房主在 `buildHostedLobbyEntry()`（`web/src/net/multiplayer/multiplayerStateSync.ts`）汇总当前在线成员的各 NAT 类型人数写入 `RoomDirectoryEntry.natSummary`（同步经 `WebRtcLobbyDirectory` MQTT 信标与 `BroadcastChannelLobbyDirectory` 广播，做好旧版无该字段时的兼容）；`web/src/ui/panels/lobby/LobbyRoomBrowserView.tsx` 在顶部展示本机 NAT 状态与一键重测按钮，在每个房间卡片展示各 NAT 类型人数（仅显示人数 > 0 的项，如 `NAT1 1人 · NAT3 2人 · NAT4 1人`；待探测时简洁展示，不拥挤换行）；
-    - **系统设置 STUN 打洞诊断（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）**：新增紧凑可折叠/直显的「STUN 打洞与 NAT 诊断」卡片，点击「开始检测」展示本机 NAT 类型、逐条 STUN 反射 IP:端口/耗时、IPv6 公网状态、TURN `relay` 可用性（如已配）及一句直白的跨网联机结论；
+    - **系统设置「工具与网络」布局改版与 STUN 打洞诊断（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）**：
+      - 右侧 STUN/TURN 中继配置卡片**取消折叠**（常驻展开），将 **STUN 服务器输入框始终固定放在最前面**（三种模式下位置都不跳动），选中 `CF Functions` 或 `自建 TURN` 时在其**后方**顺次追加对应的几行配置字段；
+      - 在同区/下方新增「STUN 打洞与 NAT 诊断」面板，点击「开始检测」展示本机 NAT 类型、逐条 STUN 反射 IP:端口/耗时、IPv6 公网状态、TURN `relay` 可用性（如已配）及一句直白的跨网联机结论；
     - **房内成员列表呈现（`web/src/ui/arena/room/RoomMembersAndAdminsSection.tsx`）**：在成员行展示紧凑等宽标签（如 `NAT1` / `NAT2` / `NAT3` / `NAT4` / `NAT1-3`），本机行也显示自己的 NAT 标签；配色克制（`NAT1`/`NAT2` 青绿、`NAT3`/`NAT1-3` 中性青蓝、`NAT4` 柔和暖橙，悬停 Tooltip 说明类型与联机穿透建议），零视觉拥挤或溢出换行。
 - [⏳ 待完成] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
   - **实测现象**：用户实测同一局域网联机正常；但跨网测试时，两端网络经测均属于 **IP 和端口受限锥型（NAT3 / Port-Restricted Cone）**，无论哪一端开房，另一端加入均在发现房主后失败并提示 `JOIN_TIMEOUT_ICE_FAILED`（“已发现房主，但 P2P 连接穿透失败”）。理论上双端 NAT3 仅靠 STUN Trickle-ICE 即可直连打洞，双方向全失败高度提示存在信令/ICE 实现缺陷、STUN/候选收集问题或超时/诊断盲区。
