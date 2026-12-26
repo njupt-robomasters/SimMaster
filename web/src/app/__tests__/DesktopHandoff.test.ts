@@ -243,7 +243,8 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     const requestingHtml = renderToStaticMarkup(
       React.createElement(DesktopHandoffOverlay, { status: 'requesting', payload }),
     );
-    expect(requestingHtml).toContain('正在将当前会话移交至桌面端…');
+    expect(requestingHtml).toContain('正在唤起桌面端…');
+    expect(requestingHtml).toContain('尚未安装？前往下载');
     expect(requestingHtml).toContain('取消');
     expect(requestingHtml).not.toContain('clip-path');
 

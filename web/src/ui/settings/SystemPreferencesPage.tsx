@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { HardDrive, KeyRound, Radio } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { ControlHintStrip, PageBreadcrumbBar } from '@/ui/common';
@@ -16,14 +17,14 @@ export interface SystemPreferencesPageProps {
 
 interface SystemTabSpec {
   id: SystemPreferencesTabId;
-  label: string;
+  labelKey: 'web.system.tabGeneral' | 'web.system.tabIdentity' | 'web.system.tabNetwork';
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const SYSTEM_TABS: readonly SystemTabSpec[] = [
-  { id: 'general', label: '常规与缓存', icon: HardDrive },
-  { id: 'identity', label: '选手身份', icon: KeyRound },
-  { id: 'network', label: '工具与网络', icon: Radio },
+  { id: 'general', labelKey: 'web.system.tabGeneral', icon: HardDrive },
+  { id: 'identity', labelKey: 'web.system.tabIdentity', icon: KeyRound },
+  { id: 'network', labelKey: 'web.system.tabNetwork', icon: Radio },
 ];
 
 /**
@@ -35,6 +36,7 @@ export function SystemPreferencesPage({
   onClose,
   defaultTab = 'general',
 }: SystemPreferencesPageProps) {
+  const { t } = useI18n();
   const identity = useAppStore((s) => s.identity);
   const relays = useAppStore((s) => s.relays);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -71,7 +73,7 @@ export function SystemPreferencesPage({
 
       <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-6 pb-4 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
-          pageTitle="系统设置"
+          pageTitle={t('mainMenu.Settings')}
           showBackButton
           onBack={onClose}
           className="mb-3.5 shrink-0"
@@ -80,7 +82,7 @@ export function SystemPreferencesPage({
         {/* Crisp Multi-Tab Navigation Bar */}
         <div
           role="tablist"
-          aria-label="系统设置分类"
+          aria-label={t('web.system.tabsAria')}
           data-system-prefs-tabs
           className="shrink-0 flex flex-wrap items-center gap-2 mb-4 pb-2.5 border-b border-[#334964]/80"
         >
@@ -91,9 +93,9 @@ export function SystemPreferencesPage({
               tab.id === 'identity'
                 ? identity
                   ? identity.publicPlayerId
-                  : '未建档'
+                  : t('web.system.identityUncreated')
                 : tab.id === 'network'
-                  ? `${enabledRelaysCount} 节点`
+                  ? t('web.system.signalingNodesBadge', enabledRelaysCount)
                   : null;
 
             return (
@@ -121,7 +123,7 @@ export function SystemPreferencesPage({
                     active ? 'text-[#38C8E8]' : 'text-[#6F8AA8]'
                   }`}
                 />
-                <span className="leading-none">{tab.label}</span>
+                <span className="leading-none">{t(tab.labelKey)}</span>
                 {badgeText && (
                   <span
                     className={`inline-flex items-center h-[18px] px-1.5 rounded-[2px] font-mono text-[10px] leading-none border ${

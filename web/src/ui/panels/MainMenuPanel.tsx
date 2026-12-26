@@ -6,12 +6,10 @@ import { GlobalTopChromeView } from '@/ui/arena';
 import {
   ChamferPanel,
   ControlHintStrip,
+  DesktopClientActions,
+  isRunningInsideDesktopApp,
   SegmentedControl,
 } from '@/ui/common';
-import {
-  invokeLocalClientWakeup,
-  notifyDesktopClientDownload,
-} from '@/ui/settings/graphicsPresetUtils';
 import {
   APP_BUILD_DATE,
   APP_BUILD_VERSION,
@@ -119,10 +117,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
   const arenaId = useAppStore((s) => s.arenaId);
   const capabilities = useAppStore((s) => s.capabilities);
   const rooms = useAppStore((s) => s.rooms);
-  const isDesktopApp =
-    capabilities.isElectronShell ||
-    (typeof window !== 'undefined' &&
-      Boolean((window as Window & { simmasterDesktop?: unknown }).simmasterDesktop));
+  const isDesktopApp = isRunningInsideDesktopApp(capabilities.isElectronShell);
   const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
   const requestMultiplayerEntry = useAppStore((s) => s.requestMultiplayerEntry);
@@ -259,8 +254,8 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 title={isEn ? 'Clear Cache' : '清空缓存'}
                 subtitle={
                   isEn
-                    ? 'Clear offline cache & reload, keeps identity key'
-                    : '清空离线缓存并刷新，保留身份密钥'
+                    ? 'Clear resource cache & reload, keeps identity key'
+                    : '清空资源缓存并刷新，保留身份密钥'
                 }
                 onClick={() => setConfirmClearCache(true)}
               />
@@ -270,9 +265,13 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 data-main-menu-clear-cache-confirm
               >
                 <div className="text-[11.5px] leading-snug text-[#FFD4D8]">
-                  {isEn
-                    ? 'Clear all cached assets & temporary data and reload? Your identity private key & UID are protected.'
-                    : '确认清空全部离线资产与网页缓存并刷新？不会清除选手身份与 UID。'}
+                  {isDesktopApp
+                    ? isEn
+                      ? 'Clear all resource & local cache and reload? Your identity private key & UID are protected.'
+                      : '确认清空全部资源与本地缓存并刷新？不会清除选手身份与 UID。'
+                    : isEn
+                      ? 'Clear all resource cache & web data and reload? Your identity private key & UID are protected.'
+                      : '确认清空全部资源缓存与网页缓存并刷新？不会清除选手身份与 UID。'}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -304,27 +303,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             {/* Web-only compact desktop launch / download buttons (hidden inside Desktop App) */}
             {!isDesktopApp && (
               <div className="pt-4 pl-0.5">
-                <div
-                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[4px] bg-[#0A111D]/72 border border-[#2B4462]/85 text-[11.5px]"
-                  style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }}
-                  data-web-desktop-actions
-                >
-                  <button
-                    type="button"
-                    onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
-                    className="text-[11.5px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
-                  >
-                    {isEn ? 'Launch Desktop' : '启动桌面端'}
-                  </button>
-                  <span aria-hidden="true" className="h-3 w-px bg-[#2D4766]" />
-                  <button
-                    type="button"
-                    onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
-                    className="text-[11.5px] font-semibold text-[#A5BED9] hover:text-white transition-colors cursor-pointer"
-                  >
-                    {isEn ? 'Download Desktop' : '下载桌面端'}
-                  </button>
-                </div>
+                <DesktopClientActions size="sm" />
               </div>
             )}
           </nav>
@@ -347,11 +326,15 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 </span>
               </>
             )}
-            <span aria-hidden="true" className="text-[#3C5675]">·</span>
-            <span data-app-browser>
-              <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
-              <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
-            </span>
+            {!isDesktopApp && (
+              <>
+                <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                <span data-app-browser>
+                  <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
+                  <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
+                </span>
+              </>
+            )}
           </div>
         </aside>
 

@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Download, Zap } from 'lucide-react';
-import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
+import { AlertTriangle } from 'lucide-react';
 import { useAppStore } from '@/store';
+import {
+  DESKTOP_CLIENT_DOWNLOAD_TOAST,
+  invokeLocalClientWakeup,
+  notifyDesktopClientDownload,
+} from '@/ui/settings/graphicsPresetUtils';
+import { DesktopClientActions, isRunningInsideDesktopApp } from './DesktopClientActions';
 
 export interface DesktopClientHoverTipProps {
   children?: React.ReactNode;
@@ -17,7 +22,7 @@ export interface DesktopClientHoverTipProps {
   className?: string;
 }
 
-export const DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE = '请前往 SimMaster Releases 页面下载桌面客户端';
+export const DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE = DESKTOP_CLIENT_DOWNLOAD_TOAST;
 
 const TIP_WIDTH = 236;
 const TIP_EST_HEIGHT = 82;
@@ -89,6 +94,9 @@ export function DesktopClientHoverTip({
 }: DesktopClientHoverTipProps) {
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
+  const languagePref = useAppStore((s) => s.language);
+  const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
+  const isEn = languagePref === 'en-US';
   const [open, setOpen] = useState(defaultOpen);
   const [coords, setCoords] = useState<FloatingPos | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
@@ -148,17 +156,14 @@ export function DesktopClientHoverTip({
 
   useEffect(() => clearTimer, []);
 
-  if (!disabled) return <>{children}</>;
+  if (!disabled || isRunningInsideDesktopApp(isElectronShell)) return <>{children}</>;
 
   const handleWakeup = () => {
     if (onWakeup) {
       void onWakeup();
       return;
     }
-    const ext = commands as typeof commands & { launchLocalEngine?: () => Promise<void> | void };
-    const fn = ext.launchLocalEngine ?? commands.wakeupLocalEngine;
-    if (fn) void fn();
-    else pushToast('info', '正在切换至桌面端…');
+    invokeLocalClientWakeup(commands, pushToast, isEn);
   };
 
   const handleDownload = () => {
@@ -166,20 +171,18 @@ export function DesktopClientHoverTip({
       onDownload();
       return;
     }
-    if (commands.openDesktopDownload) {
-      commands.openDesktopDownload();
-      return;
-    }
-    if (commands.openDesktopManualDownload) {
-      commands.openDesktopManualDownload(DEFAULT_DESKTOP_RELEASES_URL);
-      return;
-    }
-    pushToast('info', DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE);
+    notifyDesktopClientDownload(pushToast, isEn, commands);
   };
 
   const resolvedDesc =
     description ??
-    (featureLabel ? `「${featureLabel}」需使用桌面端启用。` : '此功能需使用桌面端启用。');
+    (featureLabel
+      ? isEn
+        ? `"${featureLabel}" requires the SimMaster Desktop app.`
+        : `「${featureLabel}」需使用桌面端启用。`
+      : isEn
+        ? 'This feature requires the SimMaster Desktop app.'
+        : '此功能需使用桌面端启用。');
 
   const tooltipNode = open ? (
     <div
@@ -194,32 +197,22 @@ export function DesktopClientHoverTip({
           ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px`, width: `${TIP_WIDTH}px` }
           : undefined
       }
-      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-[236px] rounded-[4px] bg-[#1E1607]/96 backdrop-blur-md border border-[#F5B041]/95 shadow-[0_10px_28px_rgba(0,0,0,0.88),0_0_18px_rgba(245,176,65,0.26)] p-2 text-left`}
+      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-[236px] rounded-[5px] bg-[#0D1524]/96 backdrop-blur-md border border-[#F5B041]/75 shadow-[0_12px_30px_rgba(0,0,0,0.84),0_0_16px_rgba(245,176,65,0.16)] p-2.5 text-left`}
     >
-      <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[4px] bg-[#FACC15]" />
-      <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FEF3C7]">
+      <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[5px] bg-gradient-to-r from-[#F5B041] via-[#FACC15] to-[#00B4D8]/80" />
+      <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FDECC8]">
         <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FACC15]" />
         <span>{resolvedDesc}</span>
       </div>
-      <div className="mt-2 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={handleWakeup}
-          data-desktop-action="wakeup"
-          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#54380A] hover:bg-[#6E4A0E] border border-[#F5B041] text-[10.5px] font-semibold text-[#FFFBEB] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-        >
-          <Zap className="w-2.5 h-2.5 shrink-0 text-[#FACC15]" />
-          <span>打开桌面端</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleDownload}
-          data-desktop-action="download"
-          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#2B200D] hover:bg-[#3E2E12] border border-[#D4942A] text-[10.5px] font-semibold text-[#FDE68A] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-        >
-          <Download className="w-2.5 h-2.5 shrink-0 text-[#F5B041]" />
-          <span>下载桌面端</span>
-        </button>
+      <div className="mt-2">
+        <DesktopClientActions
+          size="xs"
+          layout="equal"
+          launchLabel={isEn ? 'Launch Desktop' : '启动桌面端'}
+          downloadLabel={isEn ? 'Download Desktop' : '下载桌面端'}
+          onWakeup={handleWakeup}
+          onDownload={handleDownload}
+        />
       </div>
     </div>
   ) : null;

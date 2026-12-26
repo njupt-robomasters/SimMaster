@@ -16,7 +16,7 @@ import { useAppStore } from '@/store';
 export type RayTracingMode = 'off' | 'planar' | 'sim' | 'hw';
 
 export const DESKTOP_CLIENT_REQUIRED_TIP = '需安装本地桌面客户端';
-export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '请前往 SimMaster Releases 页面下载桌面客户端';
+export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '已打开 SimMaster 桌面端下载页';
 
 export const VENUE_OPTIONS: Array<{ value: VenueId; label: string }> = [
   { value: 'default_studio', label: '默认体育馆' },
@@ -437,11 +437,12 @@ export function notifyDesktopClientDownload(
   const openManual = commands?.openDesktopManualDownload ?? storeCommands.openDesktopManualDownload;
   if (openManual) {
     openManual(DEFAULT_DESKTOP_RELEASES_URL);
-    return;
+  } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
   }
   pushToast(
     'info',
-    isEn ? 'Download the SimMaster Desktop client from Releases' : DESKTOP_CLIENT_DOWNLOAD_TOAST
+    isEn ? 'Opened SimMaster Desktop download page' : DESKTOP_CLIENT_DOWNLOAD_TOAST
   );
 }
 

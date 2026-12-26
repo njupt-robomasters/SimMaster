@@ -5,6 +5,8 @@ import {
   formatLogLine,
   LEGACY_LOG_LEVEL_STORAGE_KEY,
   LOG_LEVEL_STORAGE_KEY,
+  LOG_MAX_BYTES_STORAGE_KEY,
+  LOG_RETENTION_DAYS_STORAGE_KEY,
   OfflineLogger,
 } from '../OfflineLogger';
 import { LOG_DB_NAME, LOG_DB_SCHEMA_VERSION, LogStore } from '../logDb';
@@ -561,10 +563,31 @@ describe('OfflineLogger', () => {
       expect(statsAfterBurst.estimatedBytes).toBeLessThanOrEqual(4096);
 
       // Configurable 10 MB rolling retention policy
-      tightLogger.setRetentionPolicy(10 * 1024 * 1024, 7);
+      await tightLogger.setRetentionPolicy(10 * 1024 * 1024, 7);
       const policyStats = await tightLogger.getStats();
       expect(policyStats.maxBytes).toBe(10 * 1024 * 1024);
 
+      // Persistence of editable retentionDays & maxBytes across restarts
+      const persistedLogger = new OfflineLogger({
+        forceMemory: true,
+        persistLevel: true,
+        mirrorConsole: false,
+      });
+      await persistedLogger.setRetentionDays(30);
+      await persistedLogger.setMaxBytes(100 * 1024 * 1024);
+      expect(storageData.get(LOG_RETENTION_DAYS_STORAGE_KEY)).toBe('30');
+      expect(storageData.get(LOG_MAX_BYTES_STORAGE_KEY)).toBe(String(100 * 1024 * 1024));
+
+      const reloadedLogger = new OfflineLogger({
+        forceMemory: true,
+        persistLevel: true,
+        mirrorConsole: false,
+      });
+      expect(reloadedLogger.getRetentionDays()).toBe(30);
+      expect(reloadedLogger.getMaxBytes()).toBe(100 * 1024 * 1024);
+
+      reloadedLogger.dispose();
+      persistedLogger.dispose();
       tightLogger.dispose();
       logger.dispose();
     } finally {

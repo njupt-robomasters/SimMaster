@@ -355,12 +355,12 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         <button
           type="button"
           onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
-          className={`relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
+          className={`relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activePopover === 'audio'
-              ? 'bg-[#00B4D8]/22'
+              ? 'bg-[#00B4D8]/22 text-white'
               : audioEnabled
-                ? 'hover:bg-[#19304A]/85'
-                : 'bg-[#E63946]/20 hover:bg-[#E63946]/30'
+                ? 'text-white hover:bg-[#19304A]/85'
+                : 'text-[#A8BCD2] hover:bg-[#19304A]/85 hover:text-[#DCE8F5]'
           }`}
           title={audioTooltip}
           aria-label={t('web.topChrome.audioSettingsAria')}
@@ -370,7 +370,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
           {audioEnabled ? (
             <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           ) : (
-            <VolumeX className="w-3.5 h-3.5 text-[#FF5C6A]" />
+            <VolumeX className="w-3.5 h-3.5 text-[#E8848E]" />
           )}
           <span>{audioLabel}</span>
           <span className="text-[11px] text-[#A2BBD4]">▾</span>

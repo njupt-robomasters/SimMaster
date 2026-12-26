@@ -23,11 +23,14 @@ import { useAppStore } from '@/store';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
 import { RoomMembersAndAdminsSection } from '@/ui/arena/room/RoomMembersAndAdminsSection';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { ControlLeaseBanner } from '@/ui/common/ControlLeaseBanner';
+import { DesktopClientActions } from '@/ui/common/DesktopClientActions';
 import {
   DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE,
   DesktopClientHoverTip,
 } from '@/ui/common/DesktopClientHoverTip';
+import { SystemPreferencesPage } from '@/ui/settings/SystemPreferencesPage';
 import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
 import { MinimapOverlay } from '@/ui/hud/MinimapOverlay';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
@@ -35,6 +38,7 @@ import { BigMapOverlay } from '@/ui/hud/overlays/BigMapOverlay';
 import { OfficialAuxPanelsHost } from '@/ui/hud/overlays/OfficialAuxPanelsHost';
 import { UnderGoldCaptureBanners } from '@/ui/hud/overlays/UnderGoldCaptureBanners';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
+import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import {
   DESKTOP_CLIENT_DOWNLOAD_TOAST,
@@ -815,5 +819,56 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
     expect(BUILTIN_FALLBACK_ZH['web.lobby.shareCodePlaceholder']).toBeUndefined();
     expect(BUILTIN_FALLBACK_ZH['web.room.copyShareCode']).toBeUndefined();
     expect(Object.values(BUILTIN_FALLBACK_ZH).join('\n')).not.toContain('分享码');
+  });
+
+  it('DesktopClientActions hides inside Electron shell, opens Releases URL in pure Web, and SystemPreferencesPage localizes cleanly in en-US', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const container = mount(<DesktopClientActions />);
+    expect(container.querySelector('[data-web-desktop-actions]')).not.toBeNull();
+    expect(container.textContent).toContain('启动桌面端');
+    expect(container.textContent).toContain('下载桌面端');
+
+    click(container.querySelector('[data-desktop-action="download"]'));
+    expect(openSpy).toHaveBeenCalledWith(
+      DEFAULT_DESKTOP_RELEASES_URL,
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message === DESKTOP_CLIENT_DOWNLOAD_TOAST),
+    ).toBe(true);
+
+    // Electron Desktop shell MUST hide DesktopClientActions AND omit browser stamp in MainMenuPanel
+    act(() => {
+      useAppStore.getState().patchCapabilities({ isElectronShell: true });
+    });
+    rerender(<DesktopClientActions />);
+    expect(container.querySelector('[data-web-desktop-actions]')).toBeNull();
+
+    rerender(<MainMenuPanel />);
+    expect(container.querySelector('[data-app-version]')).not.toBeNull();
+    expect(container.querySelector('[data-app-browser]')).toBeNull();
+    expect(container.querySelector('[data-app-version]')?.textContent).not.toContain('浏览器');
+    expect(container.querySelector('[data-web-desktop-actions]')).toBeNull();
+
+    // Pure Web English localization sweep across SystemPreferencesPage General & Network tabs
+    act(() => {
+      useAppStore.getState().patchCapabilities({ isElectronShell: false, canHostLanWebServer: false });
+    });
+    rerender(<SystemPreferencesPage onClose={() => {}} defaultTab="general" />, 'en-US');
+    expect(container.textContent).toContain('General & Cache');
+    expect(container.textContent).toContain('Runtime Logs');
+    expect(container.textContent).toContain('Resource Cache');
+    expect(container.textContent).toContain('Retention');
+    expect(container.textContent).toContain('Size Limit');
+    expect(container.textContent).toContain('Clear Cache');
+
+    click(container.querySelector('[data-system-tab="network"]'));
+    expect(container.textContent).toContain('Signaling Servers');
+    expect(container.textContent).toContain('TURN Relay');
+    expect(container.textContent).toContain('LAN Web Sharing');
+    expect(container.textContent).toContain('Launch Desktop');
+    expect(container.textContent).toContain('Download Desktop');
+    expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
   });
 });

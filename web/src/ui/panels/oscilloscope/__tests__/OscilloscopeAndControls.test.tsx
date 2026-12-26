@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import {
   DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE,
   DesktopClientHoverTip,
@@ -296,7 +297,7 @@ describe('DesktopClientHoverTip', () => {
     vi.useRealTimers();
   });
 
-  it('opens on hover, stays open across grace delay into popover, invokes wakeup and shows friendly coming-soon download toast', () => {
+  it('opens on hover, stays open across grace delay into popover, invokes wakeup and opens Releases download page with toast', () => {
     const wakeupSpy = vi.fn();
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
@@ -321,7 +322,7 @@ describe('DesktopClientHoverTip', () => {
     const popover = container.querySelector('[data-desktop-hover-popover]')!;
     expect(popover).toBeTruthy();
     expect(popover.textContent).toContain('真单片机仿真');
-    expect(popover.textContent).toContain('打开桌面端');
+    expect(popover.textContent).toContain('启动桌面端');
     expect(popover.textContent).toContain('下载桌面端');
 
     // Mouse leaves trigger, enters popover within grace delay -> stays open
@@ -333,7 +334,7 @@ describe('DesktopClientHoverTip', () => {
     });
     expect(container.querySelector('[data-desktop-hover-popover]')).toBeTruthy();
 
-    // Click「打开桌面端」-> calls wakeupLocalEngine
+    // Click「启动桌面端」-> calls wakeupLocalEngine
     act(() => {
       container
         .querySelector('[data-desktop-action="wakeup"]')!
@@ -341,13 +342,17 @@ describe('DesktopClientHoverTip', () => {
     });
     expect(wakeupSpy).toHaveBeenCalledTimes(1);
 
-    // Click「下载桌面端」-> shows friendly coming-soon toast, NEVER calls broken external window.open
+    // Click「下载桌面端」-> opens official Releases URL cleanly in a new tab and shows clear toast
     act(() => {
       container
         .querySelector('[data-desktop-action="download"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(openSpy).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledWith(
+      DEFAULT_DESKTOP_RELEASES_URL,
+      '_blank',
+      'noopener,noreferrer',
+    );
     const toasts = useAppStore.getState().toastNotifications;
     expect(toasts.some((t) => t.message === DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE)).toBe(true);
 

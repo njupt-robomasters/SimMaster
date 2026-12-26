@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
-  Download,
   Network,
   Radio,
   RefreshCw,
@@ -12,7 +13,6 @@ import {
   Server,
   Trash2,
   Wifi,
-  Zap,
 } from 'lucide-react';
 import type { TurnConfig } from '@/contracts';
 import { useI18n } from '@/i18n';
@@ -26,10 +26,7 @@ import {
   TacticalActionBtn,
   TacticalToggleSwitch,
 } from '@/ui/arena/arenaTheme';
-import {
-  invokeLocalClientWakeup,
-  notifyDesktopClientDownload,
-} from './graphicsPresetUtils';
+import { DesktopClientActions, isRunningInsideDesktopApp } from '@/ui/common/DesktopClientActions';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
@@ -39,12 +36,11 @@ export interface SystemNetworkAndToolsTabProps {
 }
 
 /**
- * Tab 3 (`工具与网络`): Relay server list configuration & probing, STUN/TURN traversal settings,
- * desktop LAN Web sharing switch/URLs/QR, and local multiplayer network status summary.
+ * Tab 3 (`工具与网络`): Signaling servers (MQTT / Nostr), collapsible TURN relay configuration,
+ * and Desktop LAN Web sharing (compact single-line Desktop action bar in pure Web mode).
  */
 export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTabProps) {
-  const { t, language } = useI18n();
-  const isEn = language === 'en-US';
+  const { t } = useI18n();
 
   const relays = useAppStore((s) => s.relays);
   const turnConfig = useAppStore((s) => s.turnConfig);
@@ -64,9 +60,9 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
   const [probingAll, setProbingAll] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [turnExpanded, setTurnExpanded] = useState(() => turnConfig.mode !== 'none');
 
-  const enabledRelaysCount = relays.filter((r) => r.enabled).length;
-  const onlineRelaysCount = relays.filter((r) => r.enabled && r.status === 'online').length;
+  const isDesktopApp = isRunningInsideDesktopApp(capabilities.isElectronShell);
   const primaryLanUrl =
     lanWebServerStatus.urls[0] ??
     (lanWebServerStatus.port > 0 ? `http://127.0.0.1:${lanWebServerStatus.port}` : '');
@@ -113,61 +109,69 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
   const handleAddRelay = () => {
     const trimmed = newRelayUrl.trim();
     if (!isValidRelayWebSocketUrl(trimmed)) {
-      pushToast('warning', '中继地址必须以 wss:// 或 ws:// 开头');
+      pushToast('warning', t('web.network.invalidUrlToast'));
       return;
     }
     const added = addRelay(newRelayKind, trimmed);
     setNewRelayUrl('');
-    pushToast('success', `已添加中继节点：${added.url}`);
+    pushToast('success', t('web.network.addedToast', added.url));
     void handleProbeRelay(added.id, added.url);
   };
 
   const handleResetDefaultRelays = () => {
     const defaults = DEFAULT_RELAY_ENDPOINTS.map((ep) => ({ ...ep }));
     setRelays(defaults);
-    pushToast('info', '已恢复默认中继服务器列表');
+    pushToast('info', t('web.network.resetToast'));
   };
 
   const handleSaveRelaysExplicit = () => {
     setRelays(relays.map((r) => ({ ...r })));
-    pushToast('success', '已保存中继服务器配置');
+    pushToast('success', t('web.network.savedToast'));
   };
 
   const handleCopyLanUrl = (url: string) => {
-    onCopyText(url, '已复制局域网访问地址');
+    onCopyText(url, t('web.network.lanShareCopiedToast'));
     setCopiedUrl(url);
     window.setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 1500);
+  };
+
+  const handleTurnModeChange = (mode: TurnConfig['mode']) => {
+    patchTurnConfig({ mode });
+    if (mode !== 'none') {
+      setTurnExpanded(true);
+    }
   };
 
   const turnModeLabel =
     turnConfig.mode === 'cf-functions'
       ? 'CF Functions'
       : turnConfig.mode === 'host-local-secret'
-        ? '房主本机密钥'
-        : '仅 STUN';
+        ? t('web.network.turnModeHostSecret')
+        : t('web.network.turnModeStunOnly');
 
   return (
     <div
       className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-5 overflow-hidden"
       data-system-tab-panel="network"
     >
-      {/* Left column: Relay Server List + STUN/TURN Configuration */}
-      <div className="min-h-0 overflow-y-auto sm-scroll pr-1 space-y-4">
+      {/* Left column: Signaling Server List (MQTT / Nostr) */}
+      <div className="min-h-0 flex flex-col overflow-hidden">
         <ArenaChamferFrame
           cutSize={10}
           accentEdge="left"
           accentColor={SM_THEME.blue}
           surfaceColor={CARD_SURFACE}
           borderColor={CARD_BORDER}
-          className="p-4 space-y-3"
+          className="p-4 flex flex-col gap-3 flex-1 min-h-0"
           data-system-relays-section
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2">
               <Radio className="w-4 h-4 text-[#00B4D8]" />
               <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
-                中继服务器列表 (MQTT / Nostr)
+                {t('web.network.signalingTitle')}
               </h2>
+              <span className="font-mono text-[10.5px] text-[#7D95B2]">MQTT / Nostr</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <TacticalActionBtn
@@ -187,7 +191,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                 data-reset-relays-btn
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>恢复默认</span>
+                <span>{t('web.network.resetDefault')}</span>
               </TacticalActionBtn>
               <TacticalActionBtn
                 variant="primary"
@@ -196,12 +200,12 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                 data-save-relays-btn
               >
                 <Save className="w-3 h-3" />
-                <span>保存配置</span>
+                <span>{t('web.network.saveConfig')}</span>
               </TacticalActionBtn>
             </div>
           </div>
 
-          <div className="space-y-1.5 max-h-[248px] overflow-y-auto sm-scroll pr-0.5">
+          <div className="flex-1 min-h-0 overflow-y-auto sm-scroll pr-0.5 space-y-1.5">
             {relays.map((relay) => (
               <div
                 key={relay.id}
@@ -215,7 +219,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                       checked={relay.enabled}
                       onChange={() => toggleRelay(relay.id)}
                       className="accent-[#00B4D8] cursor-pointer"
-                      aria-label={`启用 ${relay.url}`}
+                      aria-label={t('web.network.enableAria', relay.url)}
                     />
                     <span className="px-1.5 py-[1px] rounded-[2px] text-[10px] font-mono uppercase bg-[#0F1B2C] border border-[#334964] text-[#9BB0C9]">
                       {relay.kind}
@@ -245,9 +249,9 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                       {relay.status === 'online' && relay.latencyMs !== null
                         ? `${relay.latencyMs} ms`
                         : relay.status === 'offline'
-                          ? '不可达'
+                          ? t('web.network.statusOffline')
                           : relay.status === 'checking'
-                            ? '探测中…'
+                            ? t('web.network.statusChecking')
                             : '--'}
                     </span>
                   </div>
@@ -261,8 +265,8 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                     type="button"
                     onClick={() => void handleProbeRelay(relay.id, relay.url)}
                     className="p-1.5 rounded hover:bg-[#17283D] text-[#9BB0C9] hover:text-[#38C8E8] cursor-pointer"
-                    title="测速探测"
-                    aria-label={`探测 ${relay.url}`}
+                    title={t('web.lobby.relayProbe')}
+                    aria-label={t('web.network.probeAria', relay.url)}
                   >
                     <Wifi className="w-3.5 h-3.5" />
                   </button>
@@ -270,8 +274,8 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                     type="button"
                     onClick={() => removeRelay(relay.id)}
                     className="p-1.5 rounded hover:bg-[#E63946]/20 text-[#9BB0C9] hover:text-[#FF7883] cursor-pointer"
-                    title="删除节点"
-                    aria-label={`删除 ${relay.url}`}
+                    title={t('web.network.deleteNodeTitle')}
+                    aria-label={t('web.network.deleteAria', relay.url)}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -280,12 +284,12 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
             ))}
           </div>
 
-          {/* Add New Relay Row */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
+          {/* Add New Signaling Server Row */}
+          <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
             <select
               value={newRelayKind}
               onChange={(e) => setNewRelayKind(e.target.value as 'mqtt' | 'nostr')}
-              aria-label="中继协议"
+              aria-label={t('web.network.protocolAria')}
               className="sm-select text-xs h-[32px]"
             >
               <option value="mqtt">MQTT</option>
@@ -311,12 +315,14 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
               onClick={handleAddRelay}
               data-add-relay-btn
             >
-              添加
+              {t('web.network.addBtn')}
             </TacticalActionBtn>
           </div>
         </ArenaChamferFrame>
+      </div>
 
-        {/* STUN / TURN Traversal Config */}
+      {/* Right column: Compact Collapsible TURN Relay Config + LAN Web Sharing */}
+      <div className="min-h-0 overflow-y-auto sm-scroll pr-1 space-y-4">
         <ArenaChamferFrame
           cutSize={10}
           accentEdge="left"
@@ -326,123 +332,153 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
           className="p-4 space-y-3"
           data-system-turn-section
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">STUN / TURN 穿透配置</h2>
-            <span className="font-mono text-[10.5px] text-[#7CE6FC]">{turnModeLabel}</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setTurnExpanded((v) => !v)}
+            aria-expanded={turnExpanded}
+            data-turn-collapse-btn
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+          >
+            <div className="flex items-center gap-2">
+              <Network className="w-4 h-4 text-[#38C8E8]" />
+              <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
+                {t('web.network.turnTitle')}
+              </h2>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[10.5px] text-[#7CE6FC]">{turnModeLabel}</span>
+              {turnExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#8AA5C2] group-hover:text-white" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#8AA5C2] group-hover:text-white" />
+              )}
+            </div>
+          </button>
 
           <NativeSegmentedSelector<TurnConfig['mode']>
             height={28}
             value={turnConfig.mode}
             options={[
-              { value: 'none', label: '仅 STUN' },
+              { value: 'none', label: t('web.network.turnModeStunOnly') },
               { value: 'cf-functions', label: 'CF Functions' },
-              { value: 'host-local-secret', label: '房主本机密钥' },
+              { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
             ]}
-            onChange={(mode) => patchTurnConfig({ mode })}
+            onChange={handleTurnModeChange}
           />
 
-          {turnConfig.mode === 'cf-functions' && (
-            <div className="space-y-1">
-              <label className="text-[11px] text-[#95ABC6]">Cloudflare Functions 端点 URL</label>
-              <input
-                type="text"
-                value={turnConfig.cfEndpointUrl}
-                onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
-                className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-              />
-            </div>
-          )}
+          {turnExpanded && (
+            <div className="space-y-2.5 pt-1 border-t border-[#22354D]/80" data-turn-details>
+              {turnConfig.mode === 'cf-functions' && (
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#95ABC6]">
+                    {t('web.network.turnCfUrl')}
+                  </label>
+                  <input
+                    type="text"
+                    value={turnConfig.cfEndpointUrl}
+                    onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
+                    className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                  />
+                </div>
+              )}
 
-          {turnConfig.mode === 'host-local-secret' && (
-            <div className="space-y-2.5">
+              {turnConfig.mode === 'host-local-secret' && (
+                <div className="space-y-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[#95ABC6]">
+                      {t('web.network.turnUrlsLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={turnConfig.turnUrls.join(', ')}
+                      onChange={(e) =>
+                        patchTurnConfig({
+                          turnUrls: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      placeholder="turn:coturn.example.com:3478?transport=udp"
+                      className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_112px] gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-[#95ABC6]">
+                        {t('web.network.turnSecretLabel')}
+                      </label>
+                      <input
+                        type="password"
+                        value={turnConfig.sharedSecret}
+                        onChange={(e) => patchTurnConfig({ sharedSecret: e.target.value })}
+                        className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-[#95ABC6]">
+                        {t('web.network.turnTtlLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={60}
+                        max={86400}
+                        value={turnConfig.ttlSeconds}
+                        onChange={(e) =>
+                          patchTurnConfig({ ttlSeconds: Number(e.target.value) || 3600 })
+                        }
+                        className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1">
-                <label className="text-[11px] text-[#95ABC6]">Coturn TURN 地址（逗号分隔）</label>
+                <label className="text-[11px] text-[#95ABC6]">
+                  {t('web.network.stunUrlsLabel')}
+                </label>
                 <input
                   type="text"
-                  value={turnConfig.turnUrls.join(', ')}
+                  value={turnConfig.stunUrls.join(', ')}
                   onChange={(e) =>
                     patchTurnConfig({
-                      turnUrls: e.target.value
+                      stunUrls: e.target.value
                         .split(',')
                         .map((s) => s.trim())
                         .filter(Boolean),
                     })
                   }
-                  placeholder="turn:coturn.example.com:3478?transport=udp"
                   className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-2">
-                <div className="space-y-1">
-                  <label className="text-[11px] text-[#95ABC6]">静态共享密钥</label>
-                  <input
-                    type="password"
-                    value={turnConfig.sharedSecret}
-                    onChange={(e) => patchTurnConfig({ sharedSecret: e.target.value })}
-                    className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] text-[#95ABC6]">有效期（秒）</label>
-                  <input
-                    type="number"
-                    min={60}
-                    max={86400}
-                    value={turnConfig.ttlSeconds}
-                    onChange={(e) =>
-                      patchTurnConfig({ ttlSeconds: Number(e.target.value) || 3600 })
-                    }
-                    className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                  />
-                </div>
-              </div>
             </div>
           )}
-
-          <div className="space-y-1">
-            <label className="text-[11px] text-[#95ABC6]">STUN 服务器（逗号分隔）</label>
-            <input
-              type="text"
-              value={turnConfig.stunUrls.join(', ')}
-              onChange={(e) =>
-                patchTurnConfig({
-                  stunUrls: e.target.value
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-              className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-            />
-          </div>
         </ArenaChamferFrame>
-      </div>
 
-      {/* Right column: Desktop LAN Web Share + Local Multiplayer Network Status */}
-      <div className="min-h-0 overflow-y-auto sm-scroll pr-1 space-y-4">
+        {/* LAN Web Sharing: toggle + QR in Desktop app; compact single-line Desktop action bar in pure Web */}
         <ArenaChamferFrame
           cutSize={10}
           accentEdge="left"
           accentColor={capabilities.canHostLanWebServer ? SM_THEME.greenBright : '#4A6584'}
           surfaceColor={CARD_SURFACE}
           borderColor={CARD_BORDER}
-          className="p-4 space-y-3"
+          className={capabilities.canHostLanWebServer ? 'p-4 space-y-3' : 'px-4 py-3'}
           data-system-lan-share-section
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Server className="w-4 h-4 text-[#36D97C]" />
-              <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">桌面端局域网网页共享</h2>
-            </div>
-          </div>
-
           {capabilities.canHostLanWebServer ? (
             <>
+              <div className="flex items-center gap-2">
+                <Server className="w-4 h-4 text-[#36D97C]" />
+                <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
+                  {t('web.network.lanShareTitle')}
+                </h2>
+              </div>
+
               <TacticalToggleSwitch
                 compact
-                title={`开启局域网网页共享 (端口 ${lanWebServerStatus.port})`}
-                description="同局域网电脑或移动设备可直接通过浏览器访问并免安装联机"
+                title={t('web.network.lanShareToggle', lanWebServerStatus.port)}
+                description={t('web.network.lanShareDesc')}
                 disabled={!capabilities.canHostLanWebServer}
                 checked={lanWebServerStatus.enabled}
                 onChange={(enabled) => void commands.toggleLanWebServer?.(enabled)}
@@ -460,7 +496,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                     )}
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="text-[11px] text-[#7FE8AE]">
-                        局域网访问地址 · 已接入 {lanWebServerStatus.connectedClients} 台客户端
+                        {t('web.network.lanShareClients', lanWebServerStatus.connectedClients)}
                       </div>
                       {(lanWebServerStatus.urls.length > 0
                         ? lanWebServerStatus.urls
@@ -476,7 +512,7 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                               type="button"
                               onClick={() => handleCopyLanUrl(url)}
                               className="p-1.5 rounded bg-[#142538] hover:bg-[#1C334D] border border-[#334964] text-[#DCE8F5] cursor-pointer shrink-0"
-                              title="复制局域网地址"
+                              title={t('web.network.lanShareCopyTitle')}
                             >
                               {copiedUrl === url ? (
                                 <Check className="w-3 h-3 text-[#36D97C]" />
@@ -491,102 +527,26 @@ export function SystemNetworkAndToolsTab({ onCopyText }: SystemNetworkAndToolsTa
                 </div>
               ) : (
                 <div className="text-[11.5px] text-[#8DA6C2]">
-                  开启后将生成局域网访问地址与二维码，支持纯内网环境零依赖联机。
+                  {t('web.network.lanShareOffHint')}
                 </div>
               )}
             </>
           ) : (
-            <div className="space-y-2.5">
-              <p className="text-[11.5px] text-[#95ABC6] leading-relaxed">
-                启动桌面端后可开启局域网网页共享与 mDNS 局域网房间自动发现，供同局域网设备直接通过浏览器访问。
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#14273C] hover:bg-[#1B3450] border border-[#325275] text-[11.5px] font-semibold text-[#7CE6FC] cursor-pointer"
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  <span>启动桌面端</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#101A2A] hover:bg-[#18283E] border border-[#2B405A] text-[11.5px] font-semibold text-[#B5CBE0] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>下载桌面端</span>
-                </button>
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Server className="w-4 h-4 text-[#6F8AA8] shrink-0" />
+                <span className="text-[13px] font-semibold text-[#E5F0FB] whitespace-nowrap">
+                  {t('web.network.lanShareTitle')}
+                </span>
+                <span className="px-1.5 py-0.5 rounded-[2px] bg-[#132033] border border-[#2A405C] text-[10px] text-[#8FA8C4] whitespace-nowrap">
+                  {isDesktopApp
+                    ? t('web.network.lanShareEnginePending')
+                    : t('web.capability.requiresLocalEngine')}
+                </span>
               </div>
+              {!isDesktopApp && <DesktopClientActions size="sm" />}
             </div>
           )}
-        </ArenaChamferFrame>
-
-        {/* Local Multiplayer Network Status & Connection Guide */}
-        <ArenaChamferFrame
-          cutSize={10}
-          accentEdge="left"
-          accentColor="#38C8E8"
-          surfaceColor={CARD_SURFACE}
-          borderColor={CARD_BORDER}
-          className="p-4 space-y-3"
-          data-system-network-status-section
-        >
-          <div className="flex items-center gap-2">
-            <Network className="w-4 h-4 text-[#38C8E8]" />
-            <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">本机联机网络状态</h2>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-            <div className="px-2.5 py-2 rounded bg-[#070C15]/85 border border-[#22354D]">
-              <div className="text-[#7A93B0]">已启用中继</div>
-              <div className="text-[#DCE8F5] font-semibold mt-0.5">
-                {enabledRelaysCount} 个
-                {onlineRelaysCount > 0 ? (
-                  <span className="text-[#36D97C] ml-1">({onlineRelaysCount} 在线)</span>
-                ) : null}
-              </div>
-            </div>
-            <div className="px-2.5 py-2 rounded bg-[#070C15]/85 border border-[#22354D]">
-              <div className="text-[#7A93B0]">NAT 穿透模式</div>
-              <div className="text-[#7CE6FC] font-semibold mt-0.5">{turnModeLabel}</div>
-            </div>
-            <div className="px-2.5 py-2 rounded bg-[#070C15]/85 border border-[#22354D]">
-              <div className="text-[#7A93B0]">安全上下文</div>
-              <div
-                className={`font-semibold mt-0.5 ${
-                  capabilities.isSecureContext ? 'text-[#36D97C]' : 'text-[#F4A261]'
-                }`}
-              >
-                {capabilities.isSecureContext ? 'HTTPS / 本地安全域' : 'HTTP 局域网模式'}
-              </div>
-            </div>
-            <div className="px-2.5 py-2 rounded bg-[#070C15]/85 border border-[#22354D]">
-              <div className="text-[#7A93B0]">局域网 mDNS 发现</div>
-              <div
-                className={`font-semibold mt-0.5 ${
-                  capabilities.canOfflineLanMdns ? 'text-[#36D97C]' : 'text-[#8DA6C2]'
-                }`}
-              >
-                {capabilities.canOfflineLanMdns ? '可用' : '需启动桌面端'}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 text-[11.5px] text-[#95ABC6] leading-relaxed pt-1 border-t border-[#22354D]">
-            <div>
-              • <strong className="text-[#DCE8F5]">公网直连与穿透</strong>：通过已启用的
-              MQTT/Nostr 中继完成信令交换，优先使用 IPv6 / 局域网直连，必要时回退至
-              STUN/TURN。
-            </div>
-            <div>
-              • <strong className="text-[#DCE8F5]">局域网免安装联机</strong>：开启桌面端局域网网页共享后，同局域网设备可直接通过浏览器扫码接入，无需访问公网。
-            </div>
-            <div>
-              • <strong className="text-[#DCE8F5]">6 位房间号直连</strong>：在主菜单进入「加入比赛」输入
-              6 位房间号即可跨端直连进场。
-            </div>
-          </div>
         </ArenaChamferFrame>
       </div>
     </div>
