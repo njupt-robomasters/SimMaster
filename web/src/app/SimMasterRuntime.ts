@@ -518,6 +518,7 @@ export class SimMasterRuntime {
     }
 
     this.engineBridge.bind();
+    this.engineBridge.probeSilently();
     this.sessionBridge.start();
     bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), this.session);
     this.enableBgmContextSync();
@@ -598,7 +599,6 @@ export class SimMasterRuntime {
 
     await this.runStartupAssetOrchestration();
     void this.engineBridge.refreshLogStats();
-    this.engineBridge.probeSilently();
     if (this.registerGlobalDiag) {
       installRuntimeDiagnostics({
         session: this.session, assets: this.assets, engineBridge: this.engineBridge,
@@ -1157,8 +1157,25 @@ export class SimMasterRuntime {
             reload: false,
           });
           // Reset in-memory store prefs and re-sync audioManager without re-persisting cleared keys.
+          // Inside Electron, preserve Electron-hydrated GPU settings so version updates never
+          // overwrite desktop-config.json with adapter=auto or trigger a bogus GPU restart prompt.
+          const currentRenderQuality = useAppStore.getState().renderQuality;
+          const bootElectronGpu = this.shell.isElectron()
+            ? this.engineBridge.getBootElectronGpuConfig()
+            : null;
+          const preservedElectronGpu = this.shell.isElectron()
+            ? {
+                gpuPreference:
+                  bootElectronGpu?.gpuPreference ?? currentRenderQuality.gpuPreference,
+                selectedAdapterId:
+                  bootElectronGpu !== null
+                    ? bootElectronGpu.selectedAdapterId
+                    : currentRenderQuality.selectedAdapterId,
+              }
+            : {};
           const defaultRenderQuality = {
             ...DEFAULT_RENDER_QUALITY,
+            ...preservedElectronGpu,
             mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
             aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
           };

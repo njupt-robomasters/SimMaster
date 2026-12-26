@@ -34,7 +34,7 @@ import {
   TacticalActionBtn,
   TacticalToggleSwitch,
 } from './arenaTheme';
-import { McuBoardCard } from './McuBoardCard';
+import { McuBoardCard, sortMcuBoardsUpperFirst } from './McuBoardCard';
 
 export interface QuickSimPopoverProps {
   onClose: () => void;
@@ -221,6 +221,11 @@ export function QuickSimPopover({
   const hasLegsCap = Boolean(activeRobot?.hasLegs);
   const sensorsUnlocked = capabilities.canBridgeWslSensors;
   const mcuUnlocked = capabilities.canRunRenodeMcu;
+  const electronEngineConnecting = Boolean(
+    capabilities.isElectronShell && !capabilities.localEngineConnected,
+  );
+  const mcuClickable = mcuUnlocked || electronEngineConnecting;
+  const orderedMcuBoards = sortMcuBoardsUpperFirst(mcuBoards);
   const isVehicleSwitchLocked =
     matchSnapshot?.stage === MatchStage.InProgress ||
     matchSnapshot?.stage === MatchStage.Paused;
@@ -624,7 +629,7 @@ export function QuickSimPopover({
             </button>
             <div className="w-full min-w-0 flex">
               <DesktopClientHoverTip
-                disabled={!mcuUnlocked}
+                disabled={!mcuUnlocked && !capabilities.isElectronShell}
                 placement="left"
                 description={DESKTOP_CLIENT_REQUIRED_TIP}
                 onWakeup={handleWakeup}
@@ -633,14 +638,38 @@ export function QuickSimPopover({
               >
                 <button
                   type="button"
-                  aria-disabled={!mcuUnlocked ? true : undefined}
-                  onClick={() => { if (mcuUnlocked) setControlSource('mcu'); }}
+                  aria-disabled={!mcuClickable ? true : undefined}
+                  title={electronEngineConnecting ? '桌面端引擎连接中… 点击立即尝试连接' : undefined}
+                  onClick={() => {
+                    if (mcuUnlocked) {
+                      setControlSource('mcu');
+                      return;
+                    }
+                    if (electronEngineConnecting) {
+                      pushToast('info', '正在连接桌面端本地引擎…', 3000, 'mcu:hil-status');
+                      void simMasterRuntime?.engineBridge
+                        ?.ensureElectronEngineConnected?.(8000)
+                        .then((connected) => {
+                          const latest = useAppStore.getState();
+                          if (connected && latest.capabilities.canRunRenodeMcu) {
+                            latest.setControlSource('mcu');
+                          } else {
+                            latest.pushToast(
+                              'warning',
+                              '桌面端本地引擎尚未就绪，请稍候重试',
+                              3200,
+                              'mcu:hil-status',
+                            );
+                          }
+                        });
+                    }
+                  }}
                   className={`w-full h-[28px] rounded-[3px] border text-[11.5px] font-semibold transition-colors ${
-                    !mcuUnlocked
+                    !mcuClickable
                       ? 'bg-[#181E29]/80 border-[#2B3544] text-[#687A90] opacity-60 cursor-not-allowed'
                       : controlSource === 'mcu'
-                        ? 'bg-[#2ECC71]/24 border-[#36D97C] text-white shadow-[inset_0_1px_0_rgba(119,241,174,0.28),0_0_10px_rgba(46,204,113,0.22)] cursor-pointer'
-                        : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#36D97C]/70 hover:text-white cursor-pointer'
+                        ? 'bg-[#00B4D8]/24 border-[#00B4D8] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.28),0_0_10px_rgba(0,180,216,0.22)] cursor-pointer'
+                        : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#4A6B92] hover:text-white cursor-pointer'
                   }`}
                 >
                   单片机仿真
@@ -695,7 +724,7 @@ export function QuickSimPopover({
                 aria-label="选择固件 ELF 文件"
                 onChange={handleElfFileSelected}
               />
-              {mcuBoards.length === 0 ? (
+              {orderedMcuBoards.length === 0 ? (
                 mcuRuntime.phase === 'starting' ? (
                   <div
                     className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] flex items-center gap-2 text-[11px] text-[#F4C461]"
@@ -721,7 +750,7 @@ export function QuickSimPopover({
                   </div>
                 )
               ) : (
-                mcuBoards.map((board) => (
+                orderedMcuBoards.map((board) => (
                   <McuBoardCard
                     key={board.boardId}
                     board={board}
