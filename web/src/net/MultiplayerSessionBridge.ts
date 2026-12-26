@@ -95,6 +95,7 @@ export function buildMatchTickFromSnapshot(
       experience: i32(r.experience),
       online: r.isOnline,
       disabled: r.isDisabled,
+      combat: r.outOfCombatSeconds,
       respawn: r.respawnRemainingSeconds,
       invulnerable: r.invulnerableSeconds,
       ...(internal ? {
@@ -330,10 +331,12 @@ export class MultiplayerSessionBridge {
   private readonly onlineRemoteRobotProfiles = new Map<number, string>();
   private readonly lastMemberProfileByRobotId = new Map<number, string>();
   private readonly localShotIds = new Set<number>();
+  private readonly remoteProjectileShotId = new Map<number, number>();
   private readonly seenFireShotKeys = new Set<string>();
   private readonly seenHitKeys = new Set<string>();
   private readonly seenRestingKeys = new Set<string>();
   private readonly sentRestingIds = new Set<number>();
+  private outboundPlayerActionReqId = 0;
 
   private unsubMpState: (() => void) | null = null;
   private roomUnsubs: Array<() => void> = [];
@@ -437,11 +440,16 @@ export class MultiplayerSessionBridge {
     }
 
     this.session.setRemoteMotionProvider(() => this.sampleRemoteMotionTargets());
+    this.session.setArmorHitFilter((hit) => {
+      const canonicalShotId = this.remoteProjectileShotId.get(hit.shotId) ?? hit.shotId;
+      return !this.seenHitKeys.has(`${hit.shooterId}:${canonicalShotId}`);
+    });
 
     this.roomUnsubs = [
       this.session.subscribeStepFrame(() => this.pumpNow(this.nowFn())),
       this.session.subscribeShotFired((shot) => this.handleLocalShotFired(shot)),
       this.session.subscribeArmorHit((hit) => this.handleLocalArmorHit(hit)),
+      this.session.subscribeOverpowerTripped((robotId) => this.handleLocalOverpowerTripped(robotId)),
       this.mp.onWorldFrame((frame, robots, source, peerId) =>
         this.handleInboundWorldFrame(frame, robots, source, peerId),
       ),
@@ -465,6 +473,7 @@ export class MultiplayerSessionBridge {
     this.roomUnsubs = [];
 
     this.session.setRemoteMotionProvider(null);
+    this.session.setArmorHitFilter(null);
     this.session.applyAuthoritativeMatchTick(null);
 
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
@@ -520,6 +529,7 @@ export class MultiplayerSessionBridge {
     if (this.lastSyncedArenaId !== snap.arenaId || this.lastSyncedArenaEpoch !== snap.arenaEpoch) {
       if (this.lastSyncedArenaId !== null) {
         this.localShotIds.clear();
+        this.remoteProjectileShotId.clear();
         this.seenFireShotKeys.clear();
         this.seenHitKeys.clear();
         this.seenRestingKeys.clear();
@@ -591,6 +601,7 @@ export class MultiplayerSessionBridge {
     this.onlineRemoteRobotProfiles.clear();
     this.lastMemberProfileByRobotId.clear();
     this.localShotIds.clear();
+    this.remoteProjectileShotId.clear();
     this.seenFireShotKeys.clear();
     this.seenHitKeys.clear();
     this.seenRestingKeys.clear();
@@ -818,19 +829,39 @@ export class MultiplayerSessionBridge {
       muzzleVel: { x: shot.velocity.x, y: shot.velocity.y, z: shot.velocity.z },
       ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       serverTimeMs: this.nowFn(),
+      protectHeat: this.session.getRobotParameters().directControlHeatProtectionEnabled,
     };
     this.mp.sendEnvelope({ fireShot: msg });
   }
 
+  private handleLocalOverpowerTripped(robotId: number): void {
+    if (!this.activeRoomId || robotId <= 0) return;
+    if (this.activeIsHost) {
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      this.pumpAuthoritativeMatchTick(this.nowFn());
+      return;
+    }
+    this.mp.sendPlayerActionIntent({
+      reqId: ++this.outboundPlayerActionReqId,
+      robotId,
+      action: PlayerActionType.CHASSIS_OVERPOWER,
+      overpower: {
+        mapId: arenaIdToWireMapId(this.session.getArenaId()),
+        resetSequence: Math.max(this.mp.getArenaEpoch(), this.session.getLatestMatchSnapshot().resetSequence),
+      },
+    });
+  }
+
   private handleLocalArmorHit(hit: ArmorHitEvent0x0206): void {
     if (!this.activeRoomId) return;
-    // Only report hits for locally originated shots (or authoritative host hits) once per (attackerId, shotId).
+    // Only report hits for locally originated shots (or authoritative host hits) once per (attackerId, canonicalShotId).
     if (!this.localShotIds.has(hit.shotId) && !this.activeIsHost) return;
-    const hitKey = `${hit.shooterId}:${hit.shotId}`;
+    const canonicalShotId = this.remoteProjectileShotId.get(hit.shotId) ?? hit.shotId;
+    const hitKey = `${hit.shooterId}:${canonicalShotId}`;
     if (!addBoundedKey(this.seenHitKeys, hitKey)) return;
 
     const msg: HitReportMsg = {
-      shotId: hit.shotId,
+      shotId: canonicalShotId,
       attackerId: hit.shooterId,
       targetType:
         hit.surfaceKind === 'power-rune-blade'
@@ -963,7 +994,8 @@ export class MultiplayerSessionBridge {
 
     const robotId = typeof req.robotId === 'number' && req.robotId > 0 ? req.robotId : sender.robotId;
     if (!isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
-    if (sender.robotId > 0 && sender.robotId !== robotId && !(sender.isAdmin || sender.isOwner || sender.isActingHost)) {
+    const isManager = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
+    if (!isManager && (sender.role !== 0 || sender.robotId <= 0 || sender.robotId !== robotId)) {
       return;
     }
 
@@ -1057,7 +1089,42 @@ export class MultiplayerSessionBridge {
     }
 
     const ammoType = shot.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm';
-    this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
+
+    // Host enforces authoritative ammo/heat/fire-lock accounting on inbound remote FireShots
+    // so Guests consume real ammo & accrue barrel heat instead of having infinite ammo/zero heat.
+    if (this.activeIsHost) {
+      const snap = this.mp.getSnapshot();
+      const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+      if (sender && sender.robotId > 0 && sender.robotId !== shooterId && !(sender.isAdmin || sender.isOwner || sender.isActingHost)) {
+        return;
+      }
+      const ref = this.session.getRefereeEngine();
+      const refRobot = ref.getRobotInternal(shooterId);
+      if (refRobot?.isOnline) {
+        const speedMps = Math.hypot(vel.x, vel.y, vel.z);
+        const perm = ref.tryFire(shooterId, speedMps, {
+          heavy: ammoType === '42mm',
+          shotId,
+          protectHeat: Boolean(shot.protectHeat),
+          measuredDischarge: Boolean(shot.measuredDischarge),
+        });
+        this.session.applyAuthoritativeMatchTick(null);
+        this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+        if (!perm.allowed) {
+          this.pumpAuthoritativeMatchTick(this.nowFn());
+          return;
+        }
+      }
+    }
+
+    const spawned = this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
+    if (shotId > 0) {
+      if (this.remoteProjectileShotId.size >= MAX_DEDUP_ENTRIES) {
+        const oldest = this.remoteProjectileShotId.keys().next().value;
+        if (oldest !== undefined) this.remoteProjectileShotId.delete(oldest);
+      }
+      this.remoteProjectileShotId.set(spawned.id, shotId);
+    }
 
     // Host relays remote peer's FireShot to all OTHER peers, strictly excluding senderPeerId (zero echo).
     if (this.activeIsHost) {

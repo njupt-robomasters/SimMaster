@@ -526,6 +526,11 @@ export function PlayerSettingsPanelView({
       onPerformanceChange(robotId, nextChassis, nextWeapon);
       return;
     }
+    const cmd = useAppStore.getState().commands.setRobotPerformance;
+    if (cmd) {
+      cmd(robotId, nextChassis, nextWeapon);
+      return;
+    }
     const session = simMasterRuntime?.session;
     const ref = session?.getRefereeEngine?.();
     if (ref?.setPerformance) {

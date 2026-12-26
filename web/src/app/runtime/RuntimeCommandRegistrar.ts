@@ -1,11 +1,13 @@
-import type {
-  ArenaId,
-  CameraMode,
-  HostMigrationEvent,
-  MatchStartingFormations,
-  RenderPropState,
-  RoomMemberView,
-  VenueId,
+import {
+  MatchStage,
+  type ArenaId,
+  type CameraMode,
+  type HostMigrationEvent,
+  type MatchStartingFormations,
+  type PlayerActionKind,
+  type RenderPropState,
+  type RoomMemberView,
+  type VenueId,
 } from '@/contracts';
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
@@ -14,11 +16,15 @@ import { offlineLogger } from '@/logging';
 import {
   FieldDevice,
   FieldOperation,
+  PlayerActionType,
   buildMatchTickFromSnapshot,
   probeRelay,
   saveRelayPool,
+  type MultiplayerSessionBridge,
+  type PlayerActionReqMsg,
   type PropPoseStateMsg,
   type RelayPool,
+  type RobotParametersStateMsg,
   type TurnCredentialResolver,
   type UnifiedMultiplayerManager,
 } from '@/net';
@@ -26,11 +32,14 @@ import { isValidRobotSeatForArena } from '@/net/sync/ArenaMapCodec';
 import {
   loadRobotZipPackage,
   type ArenaPropLocateTarget,
+  type ChassisPriority,
   type LoadedRobotZipPackage,
+  type RobotParameters,
+  type WeaponPriority,
   type WebLocalSession,
 } from '@/sim';
 import { useAppStore } from '@/store';
-import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
+import type { AppCommandBus, RobotCatalogEntry, RobotPhysicsParamsPatch } from '@/store/types';
 import { getFormatForArena } from './bundleCatalogResolver';
 import type { LocalEngineBridge } from './LocalEngineBridge';
 
@@ -49,6 +58,7 @@ export interface RuntimeCommandRegistrarDeps {
   session: WebLocalSession;
   assets: AssetManager;
   multiplayer: UnifiedMultiplayerManager;
+  sessionBridge?: MultiplayerSessionBridge;
   relayPool?: RelayPool;
   turnResolver: TurnCredentialResolver;
   engineBridge: LocalEngineBridge;
@@ -56,6 +66,101 @@ export interface RuntimeCommandRegistrarDeps {
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
   startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
   joinRoomByCode: (roomCode: string, password?: string) => Promise<void>;
+}
+
+let nextPlayerActionReqId = 0;
+
+function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps): void {
+  const latest = deps.session.getLatestMatchSnapshot();
+  const fence = deps.multiplayer.getAuthorityFence();
+  const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
+    metaRevision: fence.metaRevision,
+    arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
+    referee: deps.session.getRefereeEngine(),
+  });
+  deps.multiplayer.publishAuthoritativeMatchTick(tick);
+}
+
+function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
+  const sessionRobotId = deps.session.isSpectatorMode() ? 0 : deps.session.getLocalRobotId();
+  if (sessionRobotId > 0) return sessionRobotId;
+  const st = useAppStore.getState();
+  return st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
+}
+
+function convertRobotParamsPatch(patch: RobotPhysicsParamsPatch): {
+  simPatch: Partial<RobotParameters>;
+  protoPatch: RobotParametersStateMsg;
+} {
+  const simPatch: Partial<RobotParameters> = {};
+  const protoPatch: RobotParametersStateMsg = {};
+  const muzzle =
+    typeof patch.projectileMuzzleSpeedMps === 'number'
+      ? patch.projectileMuzzleSpeedMps
+      : typeof patch.muzzleSpeedMps === 'number'
+        ? patch.muzzleSpeedMps
+        : undefined;
+  if (muzzle !== undefined) {
+    simPatch.projectileMuzzleSpeedMps = muzzle;
+    protoPatch.projectileMuzzleSpeedMps = muzzle;
+  }
+  if (typeof patch.directControlMoveSpeedMps === 'number') {
+    simPatch.directControlMoveSpeedMps = patch.directControlMoveSpeedMps;
+    protoPatch.directControlMoveSpeedMps = patch.directControlMoveSpeedMps;
+  }
+  if (typeof patch.directControlSpinRateRadS === 'number') {
+    simPatch.directControlSpinRateRadS = patch.directControlSpinRateRadS;
+    protoPatch.directControlSpinRateRadS = patch.directControlSpinRateRadS;
+  }
+  if (typeof patch.directControlMoveAccelMps2 === 'number') {
+    simPatch.directControlMoveAccelMps2 = patch.directControlMoveAccelMps2;
+    protoPatch.directControlMoveAccelMps2 = patch.directControlMoveAccelMps2;
+  }
+  if (typeof patch.directControlSpinAccelRadS2 === 'number') {
+    simPatch.directControlSpinAccelRadS2 = patch.directControlSpinAccelRadS2;
+    protoPatch.directControlSpinAccelRadS2 = patch.directControlSpinAccelRadS2;
+  }
+  if (typeof patch.jumpHeightM === 'number') {
+    simPatch.jumpHeightM = patch.jumpHeightM;
+    protoPatch.jumpHeightM = patch.jumpHeightM;
+  }
+  if (typeof patch.wheelFriction === 'number') {
+    simPatch.wheelFriction = patch.wheelFriction;
+    protoPatch.wheelFriction = patch.wheelFriction;
+  }
+  if (typeof patch.superCapEnabled === 'boolean') {
+    simPatch.superCapEnabled = patch.superCapEnabled;
+    protoPatch.superCapEnabled = patch.superCapEnabled;
+  }
+  if (typeof patch.chassisUnlimitedPower === 'boolean') {
+    simPatch.chassisUnlimitedPower = patch.chassisUnlimitedPower;
+    protoPatch.chassisUnlimitedPower = patch.chassisUnlimitedPower;
+  }
+  if (typeof patch.directControlFireRateHz === 'number') {
+    simPatch.directControlFireRateHz = patch.directControlFireRateHz;
+    protoPatch.directControlFireRateHz = patch.directControlFireRateHz;
+  }
+  if (typeof patch.projectileSpeedRangeMps === 'number') {
+    simPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
+    protoPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
+  }
+  if (typeof patch.dispersionDistanceM === 'number') {
+    simPatch.dispersionDistanceM = patch.dispersionDistanceM;
+    protoPatch.dispersionDistanceM = patch.dispersionDistanceM;
+  }
+  if (typeof patch.directControlHeatProtectionEnabled === 'boolean') {
+    simPatch.directControlHeatProtectionEnabled = patch.directControlHeatProtectionEnabled;
+    protoPatch.directControlHeatProtectionEnabled = patch.directControlHeatProtectionEnabled;
+  }
+  if (patch.autoAimMode === 'off' || patch.autoAimMode === 'enemy' || patch.autoAimMode === 'both') {
+    simPatch.autoAimMode = patch.autoAimMode;
+    protoPatch.autoAimMode = patch.autoAimMode === 'off' ? 0 : patch.autoAimMode === 'both' ? 2 : 1;
+  }
+  if (typeof patch.autoAimFovDeg === 'number') {
+    simPatch.autoAimFovDeg = patch.autoAimFovDeg;
+    protoPatch.autoAimFovDeg = patch.autoAimFovDeg;
+  }
+  return { simPatch, protoPatch };
 }
 
 function buildEngineAndHardwareCommands(
@@ -156,24 +261,177 @@ function buildSessionAndArenaCommands(
     },
 
     updateRobotParams: async (patch) => {
+      const { simPatch, protoPatch } = convertRobotParamsPatch(patch);
+      const hasSim = Object.keys(simPatch).length > 0;
+      const hasProto = Object.keys(protoPatch).length > 0;
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
       if (inMp) {
-        if (typeof patch.muzzleSpeedMps === 'number') {
-          deps.multiplayer.updateRobotParameters({
-            projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
-          });
+        if (hasProto) {
+          deps.multiplayer.updateRobotParameters(protoPatch);
         }
-        if (mpSnap.isHost || !mpSnap.rules.followHostRobotParams) {
-          deps.session.setRobotParameters({
-            projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
-          });
+        if (hasSim && (mpSnap.isHost || !mpSnap.rules.followHostRobotParams)) {
+          deps.session.setRobotParameters(simPatch);
         }
         return;
       }
-      deps.session.setRobotParameters({
-        projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
-      });
+      if (hasSim) {
+        deps.session.setRobotParameters(simPatch);
+      }
+    },
+
+    sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+
+      // Local physical actions (G upright / return-to-spawn) respect room rules and push Ch0 pose immediately.
+      if (action === 'upright-robot' || action === 'return-to-spawn') {
+        if (inMp && action === 'upright-robot' && !mpSnap.rules.allowRobotUpright) return;
+        if (inMp && action === 'return-to-spawn' && !mpSnap.rules.allowReturnToSpawn) return;
+        deps.session.sendPlayerAction(action, amount);
+        useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        if (inMp) {
+          deps.sessionBridge?.pumpNow(Date.now(), true);
+        }
+        return;
+      }
+
+      const robotId = resolveActiveLocalRobotId(deps);
+      if (robotId <= 0) return;
+
+      // Authoritative gameplay actions on Guest route over Ch3 PlayerActionReq to Host.
+      if (inMp && !mpSnap.isHost) {
+        let req: PlayerActionReqMsg | null = null;
+        switch (action) {
+          case 'buy-ammo':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.BUY_AMMO,
+              ...(typeof amount === 'number' ? { amount } : {}),
+            };
+            break;
+          case 'buy-hp':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.BUY_HP,
+            };
+            break;
+          case 'confirm-respawn':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.CONFIRM_RESPAWN,
+            };
+            break;
+          case 'buy-respawn':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.BUY_RESPAWN,
+            };
+            break;
+          case 'remote-ammo':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.REMOTE_AMMO,
+              ...(typeof amount === 'number' ? { amount } : {}),
+            };
+            break;
+          case 'trigger-power-rune':
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.TRIGGER_POWER_RUNE,
+            };
+            break;
+          case 'toggle-chassis-priority':
+          case 'toggle-weapon-priority': {
+            const refRobot = deps.session.getRefereeEngine().getRobotInternal(robotId);
+            const curChassis: ChassisPriority = refRobot?.chassisPriority ?? 'health';
+            const curWeapon: WeaponPriority = refRobot?.weaponPriority ?? 'cooling';
+            const nextChassis: ChassisPriority =
+              action === 'toggle-chassis-priority'
+                ? curChassis === 'health'
+                  ? 'power'
+                  : 'health'
+                : curChassis;
+            const nextWeapon: WeaponPriority =
+              action === 'toggle-weapon-priority'
+                ? curWeapon === 'cooling'
+                  ? 'burst'
+                  : 'cooling'
+                : curWeapon;
+            req = {
+              reqId: ++nextPlayerActionReqId,
+              robotId,
+              action: PlayerActionType.SELECT_PERFORMANCE,
+              chassisPriority: nextChassis === 'power' ? 1 : 0,
+              weaponPriority: nextWeapon === 'burst' ? 1 : 0,
+            };
+            break;
+          }
+          default:
+            break;
+        }
+        if (req) {
+          deps.multiplayer.sendPlayerActionIntent(req);
+        }
+        return;
+      }
+
+      deps.session.sendPlayerAction(action, amount);
+      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+      if (inMp && mpSnap.isHost) {
+        publishHostMatchTickNow(deps);
+      }
+    },
+
+    selectPracticeRune: (large: boolean) => {
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp && !mpSnap.isHost) {
+        const robotId = resolveActiveLocalRobotId(deps);
+        if (robotId <= 0) return;
+        deps.multiplayer.sendPlayerActionIntent({
+          reqId: ++nextPlayerActionReqId,
+          robotId,
+          action: PlayerActionType.SELECT_PRACTICE_RUNE,
+          amount: large ? 1 : 0,
+        });
+        return;
+      }
+      deps.session.selectPracticeRune(large);
+      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+      if (inMp && mpSnap.isHost) {
+        publishHostMatchTickNow(deps);
+      }
+    },
+
+    setRobotPerformance: (robotId: number, chassisPriority: ChassisPriority, weaponPriority: WeaponPriority) => {
+      if (robotId <= 0) return false;
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp && !mpSnap.isHost) {
+        return deps.multiplayer.sendPlayerActionIntent({
+          reqId: ++nextPlayerActionReqId,
+          robotId,
+          action: PlayerActionType.SELECT_PERFORMANCE,
+          chassisPriority: chassisPriority === 'power' ? 1 : 0,
+          weaponPriority: weaponPriority === 'burst' ? 1 : 0,
+        });
+      }
+      const ok = deps.session.getRefereeEngine().setPerformance(robotId, chassisPriority, weaponPriority);
+      if (ok) {
+        deps.session.applyAuthoritativeMatchTick(null);
+        useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        if (inMp && mpSnap.isHost) {
+          publishHostMatchTickNow(deps);
+        }
+      }
+      return ok;
     },
 
     selectCameraMode: (mode) => {
@@ -184,25 +442,29 @@ function buildSessionAndArenaCommands(
     applyRefereeCommand: (action, targetId, value) => {
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      let normalizedAction =
+        action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;
+      if (normalizedAction === 'pause-toggle') {
+        normalizedAction =
+          deps.session.getLatestMatchSnapshot().stage === MatchStage.Paused ? 'resume' : 'pause';
+      }
       if (inMp && !mpSnap.isHost) {
         // Non-host Admin routes referee command over Ch3 to Acting Host without local bypass!
-        deps.multiplayer.sendRefereeCommandIntent(action, targetId, value);
+        deps.multiplayer.sendRefereeCommandIntent(normalizedAction, targetId, value);
         return;
       }
-      deps.session.applyRefereeCommand(action, targetId, value);
+      deps.session.applyRefereeCommand(normalizedAction, targetId, value);
       const latest = deps.session.getLatestMatchSnapshot();
       useAppStore.getState().setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
-        if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
+        if (
+          normalizedAction === 'reset' ||
+          normalizedAction === 'reset_match' ||
+          normalizedAction === 'reset-match'
+        ) {
           deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
         }
-        const fence = deps.multiplayer.getAuthorityFence();
-        const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
-          metaRevision: fence.metaRevision,
-          arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
-          referee: deps.session.getRefereeEngine(),
-        });
-        deps.multiplayer.publishAuthoritativeMatchTick(tick);
+        publishHostMatchTickNow(deps);
       }
     },
 
@@ -1155,6 +1417,49 @@ export function bindMultiplayerStoreSync(
         activeSession.syncResetSequence(mpSnap.arenaEpoch);
       }
 
+      // Evict local combat seat if Host rejected the seat or disabled direct control mid-room.
+      const stForSeat = useAppStore.getState();
+      const freshSeatReject = Boolean(
+        mpSnap.lastError &&
+          mpSnap.lastError !== lastSurfacedError &&
+          mpSnap.lastError.startsWith('SEAT_REJECTED'),
+      );
+      const directControlRevoked = Boolean(
+        mpSnap.seatEligibility &&
+          !mpSnap.seatEligibility.canJoinCombatSeat &&
+          stForSeat.controlSource !== 'mcu' &&
+          stForSeat.selectedTeam !== 'spectator' &&
+          stForSeat.selectedRobotId > 0,
+      );
+      if (freshSeatReject || directControlRevoked) {
+        const selfPeerId = multiplayer.getSelfPeerId?.();
+        const selfPublicId =
+          multiplayer.getActiveIdentity?.()?.publicPlayerId ?? stForSeat.identity?.publicPlayerId;
+        const selfMember = mpSnap.members.find(
+          (m) =>
+            (selfPeerId && m.peerId === selfPeerId) ||
+            (selfPublicId && m.publicPlayerId === selfPublicId),
+        );
+        const authoritativeSpectator = !selfMember || selfMember.role !== 0 || selfMember.robotId <= 0;
+        if (authoritativeSpectator && (stForSeat.selectedTeam !== 'spectator' || stForSeat.selectedRobotId > 0)) {
+          stForSeat.setSelectedTeam('spectator');
+          stForSeat.setSelectedRobotId(0);
+          stForSeat.setCameraMode(3);
+          if (
+            activeSession &&
+            stForSeat.screen === 'arena' &&
+            typeof activeSession.setLocalPlayerSeat === 'function'
+          ) {
+            void activeSession.setLocalPlayerSeat(0, stForSeat.selectedProfileId, 3).then(() => {
+              const latestStore = useAppStore.getState();
+              if (latestStore.screen === 'arena') {
+                latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+              }
+            });
+          }
+        }
+      }
+
       s.setCurrentRoom({
         roomId: mpSnap.roomId,
         roomCode: mpSnap.roomCode ?? '000000',
@@ -1199,14 +1504,21 @@ export function bindMultiplayerStoreSync(
 }
 
 /**
- * Registers all domain-grouped UI commands onto `useAppStore.commands`.
+ * Builds the domain-grouped UI command handlers bound to a runtime's session/multiplayer stack.
  */
-export function registerRuntimeCommands(deps: RuntimeCommandRegistrarDeps): void {
-  activeRegisteredSession = deps.session;
-  useAppStore.getState().registerCommands({
+export function createRuntimeCommandBus(deps: RuntimeCommandRegistrarDeps): Partial<AppCommandBus> {
+  return {
     ...buildEngineAndHardwareCommands(deps),
     ...buildSessionAndArenaCommands(deps),
     ...buildMultiplayerCommands(deps),
     ...buildIdentityAndSystemCommands(deps),
-  });
+  };
+}
+
+/**
+ * Registers all domain-grouped UI commands onto `useAppStore.commands`.
+ */
+export function registerRuntimeCommands(deps: RuntimeCommandRegistrarDeps): void {
+  activeRegisteredSession = deps.session;
+  useAppStore.getState().registerCommands(createRuntimeCommandBus(deps));
 }

@@ -132,6 +132,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly stepFrameListeners = new Set<(worldClockSec: number) => void>();
   private readonly shotFiredListeners = new Set<(shot: ProjectileInstance) => void>();
   private readonly armorHitListeners = new Set<(hit: ArmorHitEvent0x0206) => void>();
+  private readonly overpowerTrippedListeners = new Set<(robotId: number) => void>();
   private remoteMotionProvider: (() => readonly RemoteRobotMotionTarget[]) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
   private monotonicResetSequence = 0;
@@ -166,6 +167,7 @@ export class WebLocalSession implements ISimulationSession {
   private lastAutoAim: AutoAimSolution | null = null;
   private lastAutoAimTelemetry: WebAutoAimTelemetry = createIdleAutoAimTelemetry();
   private lastArmorHits: ArmorHitEvent0x0206[] = [];
+  private armorHitFilter: ((hit: ArmorHitEvent0x0206) => boolean) | null = null;
   private lastPhysicsError: PhysicsErrorInfo | null = null;
   private readonly onPhysicsErrorCallback?: (error: PhysicsErrorInfo) => void;
   private readonly reportPhysicsErrorsToStore: boolean;
@@ -400,6 +402,14 @@ export class WebLocalSession implements ISimulationSession {
     this.remoteMotionProvider = provider;
   }
 
+  /**
+   * Optional pre-referee armor hit filter (used by `MultiplayerSessionBridge` to prevent
+   * mirrored remote projectiles from double-applying damage after an authoritative `HitReport`).
+   */
+  setArmorHitFilter(filter: ((hit: ArmorHitEvent0x0206) => boolean) | null): void {
+    this.armorHitFilter = filter;
+  }
+
   subscribeStepFrame(listener: (worldClockSec: number) => void): () => void {
     this.stepFrameListeners.add(listener);
     return () => {
@@ -418,6 +428,13 @@ export class WebLocalSession implements ISimulationSession {
     this.armorHitListeners.add(listener);
     return () => {
       this.armorHitListeners.delete(listener);
+    };
+  }
+
+  subscribeOverpowerTripped(listener: (robotId: number) => void): () => void {
+    this.overpowerTrippedListeners.add(listener);
+    return () => {
+      this.overpowerTrippedListeners.delete(listener);
     };
   }
 
@@ -522,6 +539,23 @@ export class WebLocalSession implements ISimulationSession {
         !this.isSpectator && this.localRobotId > 0 && this.pilotedRobotIds.has(this.localRobotId)
           ? this.localRobotId
           : undefined;
+      // Pre-apply infantry performance changes during practice stages so chassisPowerLimitWatts
+      // updates cleanly alongside maxHp/heatLimit/coolingRate before exact tick hydration.
+      if (Array.isArray(tick.robots) && this.referee.isPractice) {
+        for (const tr of tick.robots) {
+          const rid = tr?.robotId ?? 0;
+          if (rid <= 0 || (tr.chassis === undefined && tr.weapon === undefined)) continue;
+          const existing = this.referee.getRobotInternal(rid);
+          if (!existing) continue;
+          const nextChassis =
+            tr.chassis !== undefined ? (tr.chassis === 1 ? 'power' : 'health') : existing.chassisPriority;
+          const nextWeapon =
+            tr.weapon !== undefined ? (tr.weapon === 1 ? 'burst' : 'cooling') : existing.weaponPriority;
+          if (nextChassis !== existing.chassisPriority || nextWeapon !== existing.weaponPriority) {
+            this.referee.setPerformance(rid, nextChassis, nextWeapon);
+          }
+        }
+      }
       this.referee.hydrateFromMatchTick(tick, { preserveOnlineRobotId });
       if (typeof tick.resetSequence === 'number' && Number.isSafeInteger(tick.resetSequence)) {
         this.monotonicResetSequence = Math.max(this.monotonicResetSequence, tick.resetSequence);
@@ -830,28 +864,30 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   applyRefereeCommand(action: string, targetId?: number, value?: number): void {
+    const normalizedAction =
+      action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;
     const resolvedTarget = targetId ?? (this.localRobotId > 0 ? this.localRobotId : 3);
-    if (action === 'pause-toggle') {
+    if (normalizedAction === 'pause-toggle') {
       if (this.latestMatchSnapshot.stage === MATCH_STAGE.Paused) {
         this.referee.resume();
       } else {
         this.referee.pause();
       }
-    } else if (action === 'trigger-rune-small') {
+    } else if (normalizedAction === 'trigger-rune-small') {
       this.referee.selectPracticeRune(resolvedTarget, false);
       this.referee.triggerPowerRune(resolvedTarget);
-    } else if (action === 'trigger-rune-large') {
+    } else if (normalizedAction === 'trigger-rune-large') {
       this.referee.selectPracticeRune(resolvedTarget, true);
       this.referee.triggerPowerRune(resolvedTarget);
-    } else if (action === 'teleport_spawn' || action === 'teleport-spawn') {
-      this.referee.applyCommand(action, resolvedTarget, value);
+    } else if (normalizedAction === 'teleport_spawn' || normalizedAction === 'teleport-spawn') {
+      this.referee.applyCommand(normalizedAction, resolvedTarget, value);
       this.placeRobotAtSpawn(resolvedTarget, false);
       this.syncOnlinePositions();
-    } else if (action === 'force_login_robot' || action === 'force-login-robot') {
-      this.referee.applyCommand(action, resolvedTarget, value);
+    } else if (normalizedAction === 'force_login_robot' || normalizedAction === 'force-login-robot') {
+      this.referee.applyCommand(normalizedAction, resolvedTarget, value);
       this.placeRobotAtSpawn(resolvedTarget, true);
       this.syncOnlinePositions();
-    } else if (action === 'reset_robot' || action === 'reset-robot') {
+    } else if (normalizedAction === 'reset_robot' || normalizedAction === 'reset-robot') {
       this.referee.resetRobot(resolvedTarget, { isPilotedPlayer: this.pilotedRobotIds.has(resolvedTarget) });
       if (!this.referee.getRobotInternal(resolvedTarget)?.isOnline) {
         this.physics.getFallbackWorld().removeRobot(resolvedTarget);
@@ -859,7 +895,7 @@ export class WebLocalSession implements ISimulationSession {
         this.placeRobotAtSpawn(resolvedTarget, false);
       }
       this.syncOnlinePositions();
-    } else if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
+    } else if (normalizedAction === 'reset' || normalizedAction === 'reset_match' || normalizedAction === 'reset-match') {
       const savedProfiles = new Map<number, string>();
       for (const id of this.pilotedRobotIds) {
         const prof = this.referee.getRobotInternal(id)?.profileId;
@@ -882,16 +918,16 @@ export class WebLocalSession implements ISimulationSession {
       this.syncOnlinePositions();
     } else {
       const prevStage = this.referee.currentStage;
-      this.referee.applyCommand(action, resolvedTarget, value);
-      if (action === 'set-red-base-hp') {
+      this.referee.applyCommand(normalizedAction, resolvedTarget, value);
+      if (normalizedAction === 'set-red-base-hp') {
         this.propController.clearManualOverride('red', 'base');
-      } else if (action === 'set-blue-base-hp') {
+      } else if (normalizedAction === 'set-blue-base-hp') {
         this.propController.clearManualOverride('blue', 'base');
-      } else if (action === 'set-red-outpost-hp') {
+      } else if (normalizedAction === 'set-red-outpost-hp') {
         this.propController.clearManualOverride('red', 'outpost');
-      } else if (action === 'set-blue-outpost-hp') {
+      } else if (normalizedAction === 'set-blue-outpost-hp') {
         this.propController.clearManualOverride('blue', 'outpost');
-      } else if (action === 'destroy-outpost') {
+      } else if (normalizedAction === 'destroy-outpost') {
         const isBlue = resolvedTarget === 2 || resolvedTarget >= 100;
         this.propController.clearManualOverride(isBlue ? 'blue' : 'red', 'outpost');
       }
@@ -1434,6 +1470,9 @@ export class WebLocalSession implements ISimulationSession {
     }
     if (physOut.localOverpowerTripped && this.localRobotId > 0) {
       this.referee.applyChassisOverpower(this.localRobotId);
+      for (const listener of this.overpowerTrippedListeners) {
+        try { listener(this.localRobotId); } catch { /* isolate */ }
+      }
     }
 
     // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
@@ -1532,7 +1571,10 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     // 9. Step 1 ms Ballistics at 1.0x `worldDtSec` and apply 2027 0x0206 hits to Referee
-    const armorHits = this.ballistics.step(worldDtSec, targets, computeBallisticsWorldBounds(this.arenaId));
+    const rawArmorHits = this.ballistics.step(worldDtSec, targets, computeBallisticsWorldBounds(this.arenaId));
+    const armorHits = this.armorHitFilter
+      ? rawArmorHits.filter((hit) => this.armorHitFilter!(hit))
+      : rawArmorHits;
     this.lastArmorHits = armorHits;
     applyArmorHitsToReferee(armorHits, this.referee, (hit) => {
       this.onArmorHit?.(hit);
@@ -1598,14 +1640,22 @@ export class WebLocalSession implements ISimulationSession {
       if (typeof tr.robotId === 'number' && tr.robotId > 0) tickRobotMap.set(tr.robotId, tr);
     }
 
+    const preserveLocalOnlineId =
+      !this.isSpectator && this.localRobotId > 0 && this.pilotedRobotIds.has(this.localRobotId)
+        ? this.localRobotId
+        : 0;
     const robots = base.robots.map((r) => {
       const tr = tickRobotMap.get(r.robotId);
       if (!tr) return r;
       const hp = tr.hp ?? r.hp;
       const maxHp = tr.maxHp ?? r.maxHp;
-      const isOnline = tr.online !== undefined ? Boolean(tr.online) : r.isOnline;
+      const preserveLocal = preserveLocalOnlineId > 0 && r.robotId === preserveLocalOnlineId;
+      const isOnline = preserveLocal ? true : (tr.online !== undefined ? Boolean(tr.online) : r.isOnline);
       const isRedCardEjected = tr.redCardEjected !== undefined ? Boolean(tr.redCardEjected) : r.isRedCardEjected;
       const isAlive = hp > 0 && !isRedCardEjected;
+      const isDisabled = preserveLocal
+        ? (!isAlive || isRedCardEjected || (tr.chassisCutSeconds ?? r.chassisCutSeconds) > 0 || (tr.weaknessRemaining ?? r.weaknessRemainingSeconds) > 0)
+        : (tr.disabled !== undefined ? Boolean(tr.disabled) : !isAlive || !isOnline);
       return {
         ...r,
         hp,
@@ -1627,7 +1677,7 @@ export class WebLocalSession implements ISimulationSession {
         fireLockRemainingSeconds: tr.fireLockRemainingSeconds ?? r.fireLockRemainingSeconds,
         isAlive,
         isOnline,
-        isDisabled: tr.disabled !== undefined ? Boolean(tr.disabled) : !isAlive || !isOnline,
+        isDisabled,
         isHeatLocked: tr.isHeatLocked !== undefined ? Boolean(tr.isHeatLocked) : r.isHeatLocked,
         isRedCardEjected,
         yellowCards: tr.yellowCards ?? r.yellowCards,
@@ -1639,6 +1689,7 @@ export class WebLocalSession implements ISimulationSession {
         rfidMask2: tr.rfidMask2 ?? r.rfidMask2,
         captureSeconds: tr.captureSeconds ?? r.captureSeconds,
         captureHoldSeconds: tr.captureHoldSeconds ?? r.captureHoldSeconds,
+        outOfCombatSeconds: tr.combat ?? r.outOfCombatSeconds,
         pendingAmmoDelaySeconds: tr.pendingAmmoDelay ?? r.pendingAmmoDelaySeconds,
         pendingAmmoAmount: tr.pendingAmmo ?? r.pendingAmmoAmount,
         pendingHealDelaySeconds: tr.pendingHealDelay ?? r.pendingHealDelaySeconds,
