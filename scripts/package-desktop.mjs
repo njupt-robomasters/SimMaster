@@ -1824,6 +1824,28 @@ async function main() {
   const pkgJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const appVersion = pkgJson.version || '0.13.0';
   const releaseVer = resolveReleaseVersion(appVersion);
+  if (releaseVer.endsWith('-dirty')) {
+    console.warn(`[package-desktop] WARNING: packaging a dirty working tree (${releaseVer}); commit changes first for clean release hashes.`);
+  }
+  if (!opts.dryRun && !opts.skipWeb) {
+    const webStampPath = path.join(BUILD_ROOT, 'web-build-version.txt');
+    const stampedVer = exists(webStampPath) ? fsSync.readFileSync(webStampPath, 'utf8').trim() : '';
+    const webBuilt = exists(path.join(BUILD_ROOT, 'web', 'index.html'));
+    if (!webBuilt || stampedVer !== releaseVer) {
+      console.log(
+        `[package-desktop] Rebuilding build/web to match release version ${releaseVer} (was: ${stampedVer || 'unbuilt'})...`,
+      );
+      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      const buildRes = spawnSync(npmBin, ['--prefix', 'web', 'run', 'build'], {
+        cwd: REPO_ROOT,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+      });
+      if (buildRes.status !== 0) {
+        throw new Error(`Failed to rebuild build/web for release version ${releaseVer} (exit=${buildRes.status}).`);
+      }
+    }
+  }
   let sources = resolveSources(opts.rid, opts.spec);
   if (!opts.webOnly && !opts.dryRun) {
     sources = ensureSelfContainedEngineAndRuntimes(opts, sources);

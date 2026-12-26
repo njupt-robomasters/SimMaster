@@ -39,7 +39,7 @@ function resolveGitBuildVersion(): string {
   const exactTag = runGit(repoRoot, ['describe', '--tags', '--exact-match'])?.trim() || null;
   const shortCommit = exactTag ? null : runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])?.trim() || null;
   const hasGitCommit = Boolean(exactTag || shortCommit);
-  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain']) : null;
+  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain', '--', ':(exclude)agents/']) : null;
   const dirty = Boolean(porcelain && porcelain.trim().length > 0);
   const fallbackPackageVersion = readFallbackPackageVersion();
 
@@ -80,6 +80,10 @@ function copyCloudflareHeadersPlugin(): Plugin {
       }
       fs.mkdirSync(resolvedOutDir, { recursive: true });
       fs.copyFileSync(src, path.join(resolvedOutDir, '_headers'));
+      // Record stamped build version beside build/web (without polluting publish root) so
+      // package-desktop.mjs detects stale or pre-commit `-dirty` web builds automatically.
+      const stampPath = path.resolve(resolvedOutDir, '..', 'web-build-version.txt');
+      fs.writeFileSync(stampPath, `${APP_BUILD_VERSION}\n`, 'utf8');
     },
   };
 }
