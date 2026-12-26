@@ -204,7 +204,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         isHeatLocked: r.heatLockActive,
         isRedCardEjected: r.ejected,
         yellowCards: r.yellowCards,
-        screenBlockSeconds: r.screenBlockSeconds,
+        screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
         inSupplyZone: r.atSupply,
         damageDealt: r.damageDealt,
         kills: r.kills,

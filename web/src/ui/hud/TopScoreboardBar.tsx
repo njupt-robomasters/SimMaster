@@ -77,6 +77,27 @@ export interface TopScoreboardBarProps {
   blueOutpostRebuilds?: number;
 }
 
+/**
+ * Strict robot hover inspection permission gate:
+ * - Solo mode (`canManageRoom === true`): allowed
+ * - Multiplayer Host / Acting Host / Admin (`canManageRoom === true`): allowed
+ * - Spectator (`isSpectator === true` / `viewerTeam === 'spectator'` / `localRobotId <= 0`): allowed
+ * - Regular logged-in player in multiplayer (`canManageRoom === false` && seated on a robot): DENIED
+ */
+export function deriveCanInspectRobotHover(params: {
+  canManageRoom: boolean;
+  isSpectator?: boolean;
+  viewerTeam?: TeamSide;
+  localRobotId?: number | null;
+}): boolean {
+  if (params.canManageRoom) return true;
+  if (params.isSpectator !== undefined) return params.isSpectator;
+  if (params.localRobotId !== undefined) {
+    return params.localRobotId === null || params.localRobotId <= 0;
+  }
+  return params.viewerTeam === 'spectator';
+}
+
 export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   snapshot,
   viewerTeam,
@@ -203,6 +224,19 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         ? localRobotId === null || localRobotId <= 0
         : viewerTeam === 'spectator';
   const resolvedLocalRobotId = resolvedIsSpectator ? null : (localRobotId ?? attachedRobotId);
+  const canInspectRobotHover = deriveCanInspectRobotHover({
+    canManageRoom,
+    isSpectator: resolvedIsSpectator,
+    viewerTeam,
+    localRobotId,
+  });
+  const canInspectRobotHoverRef = useRef(canInspectRobotHover);
+  canInspectRobotHoverRef.current = canInspectRobotHover;
+
+  useEffect(() => {
+    if (!canInspectRobotHover) setHoverInfo(null);
+  }, [canInspectRobotHover]);
+
   const dispatchReferee = onRefereeAction ?? onRefereeCommand;
 
   const canSeeBoth = viewerTeam === 'spectator' || showEnemyInfo || canManageRoom;
@@ -274,7 +308,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   );
 
   const handleRosterHoverStart = useCallback((meta: RosterSlotMeta, rect: DOMRect) => {
-    if (hasFloatingOpenRef.current) return;
+    if (hasFloatingOpenRef.current || !canInspectRobotHoverRef.current) return;
     setHoverInfo({ meta, pos: computeAnchoredPos(rect, 224) });
   }, []);
 
@@ -463,8 +497,9 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         snapshot={snapshot}
         membersByRobotId={membersByRobotId}
         canManageRoom={canManageRoom}
+        canInspectRobotHover={canInspectRobotHover}
         localRobotId={resolvedLocalRobotId}
-        hoverInfo={hoverInfo}
+        hoverInfo={canInspectRobotHover ? hoverInfo : null}
         ctxMenu={ctxMenu}
         valEditor={valEditor}
         roundEditor={roundEditor}

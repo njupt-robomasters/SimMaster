@@ -544,7 +544,11 @@ export class RefereeEngine2027 {
         if (typeof tr.redCardEjected === 'boolean') r.ejected = tr.redCardEjected;
         if (typeof tr.yellowCards === 'number' && Number.isFinite(tr.yellowCards)) r.yellowCards = Math.max(0, Math.round(tr.yellowCards));
         if (typeof tr.yellowWindowSeconds === 'number' && Number.isFinite(tr.yellowWindowSeconds)) r.yellowWindowSeconds = Math.max(0, tr.yellowWindowSeconds);
-        if (typeof tr.screenBlockSeconds === 'number' && Number.isFinite(tr.screenBlockSeconds)) r.screenBlockSeconds = Math.max(0, tr.screenBlockSeconds);
+        if (typeof tr.screenBlockSeconds === 'number' && Number.isFinite(tr.screenBlockSeconds)) {
+          r.screenBlockSeconds = r.ejected ? 0 : Math.max(0, tr.screenBlockSeconds);
+        } else if (r.ejected) {
+          r.screenBlockSeconds = 0;
+        }
         if (typeof tr.chassisCutSeconds === 'number' && Number.isFinite(tr.chassisCutSeconds)) r.chassisCutSeconds = Math.max(0, tr.chassisCutSeconds);
         if (typeof tr.fireLockRemainingSeconds === 'number' && Number.isFinite(tr.fireLockRemainingSeconds)) r.fireLockRemaining = Math.max(0, tr.fireLockRemainingSeconds);
         if (typeof tr.fireLockTotalSeconds === 'number' && Number.isFinite(tr.fireLockTotalSeconds)) r.fireLockTotal = Math.max(0, tr.fireLockTotalSeconds);

@@ -198,12 +198,16 @@ export function SupplyExchangeModals({
     }
   };
 
+  const isSpectatorViewer = viewerTeam === 'spectator';
+
   useEffect(() => {
-    if (activeModal === 'none' && !derived.showRespawnModal) return;
+    if (isSpectatorViewer || (activeModal === 'none' && !derived.showRespawnModal)) return;
     const onKeyDown = (e: KeyboardEvent) => modalKeyHandlerRef.current(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, derived.showRespawnModal]);
+  }, [isSpectatorViewer, activeModal, derived.showRespawnModal]);
+
+  if (isSpectatorViewer) return null;
 
   return (
     <>

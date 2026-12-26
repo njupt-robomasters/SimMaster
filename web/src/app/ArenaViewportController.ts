@@ -117,17 +117,24 @@ export function resolveRobotInputCapabilities(catalog: readonly RobotCatalogEntr
 }
 
 export function derivePenaltyScreenState(robot: ExtendedPenaltyRobotSnapshot | undefined): ViewportPenaltyScreenState | null {
-  if (!robot) return null;
+  // Blocking full-screen vision shield is ONLY active for Yellow Cards #1-#2 (`screenBlockSeconds > 0`),
+  // NEVER for Red Card ejection (including 3rd-yellow escalation).
+  if (!robot || robot.isRedCardEjected || robot.isEjected || (robot.yellowCards ?? 0) >= 3) {
+    return null;
+  }
+  const blockSec = typeof robot.screenBlockSeconds === 'number' && Number.isFinite(robot.screenBlockSeconds) ? robot.screenBlockSeconds : 0;
+  if (blockSec <= 0) return null;
   const slot = robot.robotId % 100;
   const offenderLabel = `${robot.robotId < 100 ? 'R' : 'B'}${slot}`;
   const robotName = `${robot.robotId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
-  if (robot.isRedCardEjected || robot.isEjected) {
-    return { kind: 'red', offenderLabel, robotName, penaltyPercent: 100, remainingSeconds: 0, yellowCards: robot.yellowCards };
-  }
-  const blockSec = typeof robot.screenBlockSeconds === 'number' && Number.isFinite(robot.screenBlockSeconds) ? robot.screenBlockSeconds : 0;
-  return blockSec > 0
-    ? { kind: 'yellow', offenderLabel, robotName, penaltyPercent: 15, remainingSeconds: blockSec, yellowCards: robot.yellowCards }
-    : null;
+  return {
+    kind: 'yellow',
+    offenderLabel,
+    robotName,
+    penaltyPercent: 15,
+    remainingSeconds: blockSec,
+    yellowCards: robot.yellowCards,
+  };
 }
 
 export function deriveCanManageRoom(params: {

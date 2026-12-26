@@ -114,6 +114,7 @@ export function formatRefereeNotice(
   if (!norm) return null;
 
   const en = isEnglish(ctx?.language);
+  const prefix = en ? 'Referee: ' : '裁判指令：';
   const snap = ctx?.snapshot ?? null;
   const pre = ctx?.preSnapshot ?? null;
   const finiteVal = typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -141,7 +142,9 @@ export function formatRefereeNotice(
       if (resolvedHp !== null) {
         return {
           kind: 'info',
-          message: en ? `${label} HP set to ${resolvedHp}` : `${label} 血量已调至 ${resolvedHp}`,
+          message: en
+            ? `${prefix}${label} HP set to ${resolvedHp}`
+            : `${prefix}${label} 血量已调至 ${resolvedHp}`,
           dedupeKey: `referee:hp:${robotId}`,
         };
       }
@@ -149,7 +152,9 @@ export function formatRefereeNotice(
         const deltaText = formatSignedDelta(finiteVal);
         return {
           kind: 'info',
-          message: en ? `${label} HP adjusted ${deltaText}` : `${label} 血量已调整 ${deltaText}`,
+          message: en
+            ? `${prefix}${label} HP adjusted ${deltaText}`
+            : `${prefix}${label} 血量已调整 ${deltaText}`,
           dedupeKey: `referee:hp:${robotId}`,
         };
       }
@@ -166,11 +171,11 @@ export function formatRefereeNotice(
         message:
           maxHp !== null
             ? en
-              ? `${label} HP restored to ${maxHp}`
-              : `${label} 血量已调至满血 (${maxHp})`
+              ? `${prefix}${label} HP restored to full (${maxHp})`
+              : `${prefix}${label} 血量已回满（${maxHp}）`
             : en
-              ? `${label} HP restored to full`
-              : `${label} 已恢复满血`,
+              ? `${prefix}${label} HP restored to full`
+              : `${prefix}${label} 血量已回满`,
         dedupeKey: `referee:hp:${robotId}`,
       };
     }
@@ -198,8 +203,8 @@ export function formatRefereeNotice(
         return {
           kind: 'info',
           message: en
-            ? `${label} max HP set to ${resolvedMaxHp}`
-            : `${label} 血量上限已调至 ${resolvedMaxHp}`,
+            ? `${prefix}${label} max HP set to ${resolvedMaxHp}`
+            : `${prefix}${label} 血量上限已调至 ${resolvedMaxHp}`,
           dedupeKey: `referee:max-hp:${robotId}`,
         };
       }
@@ -208,8 +213,8 @@ export function formatRefereeNotice(
         return {
           kind: 'info',
           message: en
-            ? `${label} max HP adjusted ${deltaText}`
-            : `${label} 血量上限已调整 ${deltaText}`,
+            ? `${prefix}${label} max HP adjusted ${deltaText}`
+            : `${prefix}${label} 血量上限已调整 ${deltaText}`,
           dedupeKey: `referee:max-hp:${robotId}`,
         };
       }
@@ -242,8 +247,8 @@ export function formatRefereeNotice(
         return {
           kind: 'info',
           message: en
-            ? `${label} chassis power set to ${resolvedWatts} W`
-            : `${label} 底盘功率已调至 ${resolvedWatts} W`,
+            ? `${prefix}${label} chassis power set to ${resolvedWatts} W`
+            : `${prefix}${label} 底盘功率已调至 ${resolvedWatts} W`,
           dedupeKey: `referee:power:${robotId}`,
         };
       }
@@ -252,8 +257,8 @@ export function formatRefereeNotice(
         return {
           kind: 'info',
           message: en
-            ? `${label} chassis power adjusted ${deltaText} W`
-            : `${label} 底盘功率已调整 ${deltaText} W`,
+            ? `${prefix}${label} chassis power adjusted ${deltaText} W`
+            : `${prefix}${label} 底盘功率已调整 ${deltaText} W`,
           dedupeKey: `referee:power:${robotId}`,
         };
       }
@@ -275,8 +280,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${label} heat limit set to ${resolvedHeatLimit}`
-          : `${label} 热量上限已调至 ${resolvedHeatLimit}`,
+          ? `${prefix}${label} heat limit set to ${resolvedHeatLimit}`
+          : `${prefix}${label} 热量上限已调至 ${resolvedHeatLimit}`,
         dedupeKey: `referee:heat-limit:${robotId}`,
       };
     }
@@ -297,8 +302,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${label} cooling rate set to ${resolvedCooling} /s`
-          : `${label} 冷却速率已调至 ${resolvedCooling} /s`,
+          ? `${prefix}${label} cooling rate set to ${resolvedCooling} /s`
+          : `${prefix}${label} 冷却速率已调至 ${resolvedCooling} /s`,
         dedupeKey: `referee:cooling-rate:${robotId}`,
       };
     }
@@ -309,17 +314,36 @@ export function formatRefereeNotice(
       const robotId = resolveRobotId(targetId, ctx);
       const label = formatRefereeRobotLabel(robotId, en);
       const postRobot = findRobot(snap, robotId);
+      const preRobot = findRobot(pre, robotId);
       const resolvedLevel = postRobot
         ? Math.round(postRobot.level)
         : finiteVal !== null
           ? Math.max(1, Math.min(10, Math.round(finiteVal)))
           : null;
       if (resolvedLevel === null) return null;
+      const wasDown = Boolean(preRobot && (!preRobot.isAlive || preRobot.isRedCardEjected));
+      const fullHp = postRobot ? Math.round(postRobot.maxHp) : null;
+      const hpSuffixZh =
+        fullHp !== null
+          ? wasDown
+            ? `（已复活并回满血量至 ${fullHp}）`
+            : `（血量回满至 ${fullHp}）`
+          : wasDown
+            ? '（已复活并回满血量）'
+            : '（血量回满）';
+      const hpSuffixEn =
+        fullHp !== null
+          ? wasDown
+            ? ` (revived at full HP ${fullHp})`
+            : ` (HP restored to ${fullHp})`
+          : wasDown
+            ? ' (revived at full HP)'
+            : ' (HP restored to full)';
       return {
         kind: 'info',
         message: en
-          ? `${label} level set to Lv.${resolvedLevel}`
-          : `${label} 等级已调至 Lv.${resolvedLevel}`,
+          ? `${prefix}${label} level set to Lv.${resolvedLevel}${hpSuffixEn}`
+          : `${prefix}${label} 等级已调至 Lv.${resolvedLevel}${hpSuffixZh}`,
         dedupeKey: `referee:level:${robotId}`,
       };
     }
@@ -328,9 +352,38 @@ export function formatRefereeNotice(
     case 'yellow-card': {
       const robotId = resolveRobotId(targetId, ctx);
       const label = formatRefereeRobotLabel(robotId, en);
+      const postRobot = findRobot(snap, robotId);
+      const preRobot = findRobot(pre, robotId);
+      const escalatedToRed = Boolean(
+        postRobot?.isRedCardEjected ||
+          (postRobot && postRobot.yellowCards >= 3) ||
+          (!postRobot && preRobot && !preRobot.isRedCardEjected && preRobot.yellowCards >= 2),
+      );
+      if (escalatedToRed) {
+        return {
+          kind: 'warning',
+          message: en
+            ? `${prefix}${label} reached 3 yellow cards and was ejected by red card`
+            : `${prefix}${label} 累计 3 次黄牌，已红牌罚下`,
+          dedupeKey: `referee:card:${robotId}`,
+        };
+      }
+      const cardCount =
+        postRobot && postRobot.yellowCards > 0
+          ? postRobot.yellowCards
+          : preRobot && !preRobot.isRedCardEjected
+            ? preRobot.yellowCards + 1
+            : null;
       return {
         kind: 'warning',
-        message: en ? `${label} issued yellow card` : `${label} 已判罚黄牌`,
+        message:
+          cardCount !== null
+            ? en
+              ? `${prefix}${label} issued yellow card (#${cardCount})`
+              : `${prefix}${label} 已判罚黄牌（第 ${cardCount} 次）`
+            : en
+              ? `${prefix}${label} issued yellow card`
+              : `${prefix}${label} 已判罚黄牌`,
         dedupeKey: `referee:card:${robotId}`,
       };
     }
@@ -341,7 +394,7 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'warning',
-        message: en ? `${label} ejected by red card` : `${label} 已判罚红牌罚下`,
+        message: en ? `${prefix}${label} ejected by red card` : `${prefix}${label} 已红牌罚下`,
         dedupeKey: `referee:card:${robotId}`,
       };
     }
@@ -352,7 +405,7 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'success',
-        message: en ? `${label} revived` : `${label} 已复活`,
+        message: en ? `${prefix}Revived ${label}` : `${prefix}已复活 ${label}`,
         dedupeKey: `referee:revive:${robotId}`,
       };
     }
@@ -362,7 +415,7 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'info',
-        message: en ? `${label} reset` : `${label} 已重置`,
+        message: en ? `${prefix}Reset ${label}` : `${prefix}已重置 ${label}`,
         dedupeKey: `referee:reset:${robotId}`,
       };
     }
@@ -372,7 +425,7 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'success',
-        message: en ? `${label} force-logged in` : `${label} 已强制上线`,
+        message: en ? `${prefix}Force-logged in ${label}` : `${prefix}已强制上线 ${label}`,
         dedupeKey: `referee:login:${robotId}`,
       };
     }
@@ -383,7 +436,7 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'info',
-        message: en ? `${label} returned to spawn` : `${label} 已回出生点`,
+        message: en ? `${prefix}Returned ${label} to spawn` : `${prefix}${label} 已回出生点`,
         dedupeKey: `referee:spawn:${robotId}`,
       };
     }
@@ -393,7 +446,9 @@ export function formatRefereeNotice(
       const label = formatRefereeRobotLabel(robotId, en);
       return {
         kind: 'warning',
-        message: en ? `${label} chassis overpower triggered` : `${label} 已触发底盘超功率`,
+        message: en
+          ? `${prefix}Triggered chassis overpower on ${label}`
+          : `${prefix}${label} 已触发底盘超功率`,
         dedupeKey: `referee:overpower:${robotId}`,
       };
     }
@@ -407,11 +462,11 @@ export function formatRefereeNotice(
         message:
           dmg !== null
             ? en
-              ? `${label} dealt ${dmg} damage`
-              : `${label} 已施加 ${dmg} 点伤害`
+              ? `${prefix}Dealt ${dmg} damage to ${label}`
+              : `${prefix}已对 ${label} 施加 ${dmg} 点伤害`
             : en
-              ? `${label} dealt test damage`
-              : `${label} 已施加测试伤害`,
+              ? `${prefix}Dealt test damage to ${label}`
+              : `${prefix}已对 ${label} 施加测试伤害`,
         dedupeKey: `referee:hp:${robotId}`,
       };
     }
@@ -432,8 +487,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} base HP set to ${hp}`
-          : `${isBlue ? '蓝方' : '红方'}基地血量已调至 ${hp}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} base HP set to ${hp}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}基地血量已调至 ${hp}`,
         dedupeKey: `referee:base-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -453,8 +508,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} outpost HP set to ${hp}`
-          : `${isBlue ? '蓝方' : '红方'}前哨站血量已调至 ${hp}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} outpost HP set to ${hp}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}前哨站血量已调至 ${hp}`,
         dedupeKey: `referee:outpost-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -481,8 +536,8 @@ export function formatRefereeNotice(
         return {
           kind: 'info',
           message: en
-            ? `${isBlue ? 'Blue' : 'Red'} gold set to ${resolvedGold}`
-            : `${isBlue ? '蓝方' : '红方'}金币已调至 ${resolvedGold}`,
+            ? `${prefix}${isBlue ? 'Blue' : 'Red'} gold set to ${resolvedGold}`
+            : `${prefix}${isBlue ? '蓝方' : '红方'}金币已调至 ${resolvedGold}`,
           dedupeKey: `referee:gold:${isBlue ? 'blue' : 'red'}`,
         };
       }
@@ -491,8 +546,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} gold adjusted ${deltaText}`
-          : `${isBlue ? '蓝方' : '红方'}金币已调整 ${deltaText}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} gold adjusted ${deltaText}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}金币已调整 ${deltaText}`,
         dedupeKey: `referee:gold:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -509,7 +564,9 @@ export function formatRefereeNotice(
       const clock = formatClock(resolvedSec);
       return {
         kind: 'info',
-        message: en ? `Match time remaining set to ${clock}` : `比赛剩余时间已调至 ${clock}`,
+        message: en
+          ? `${prefix}Match time remaining set to ${clock}`
+          : `${prefix}比赛剩余时间已调至 ${clock}`,
         dedupeKey: 'referee:match-time',
       };
     }
@@ -528,8 +585,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} control set to ${ctrl}`
-          : `${isBlue ? '蓝方' : '红方'}控制度已调至 ${ctrl}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} control set to ${ctrl}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}控制度已调至 ${ctrl}`,
         dedupeKey: `referee:control:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -548,8 +605,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} wins set to ${score}`
-          : `${isBlue ? '蓝方' : '红方'}胜场已调至 ${score}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} wins set to ${score}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}胜场已调至 ${score}`,
         dedupeKey: `referee:score:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -567,7 +624,9 @@ export function formatRefereeNotice(
           : Math.max(cur, 3);
       return {
         kind: 'info',
-        message: en ? `Match round set to ${cur}/${tot}` : `比赛局数已调至 第 ${cur}/${tot} 局`,
+        message: en
+          ? `${prefix}Match round set to ${cur}/${tot}`
+          : `${prefix}比赛局数已调至 第 ${cur}/${tot} 局`,
         dedupeKey: 'referee:rounds',
       };
     }
@@ -593,7 +652,7 @@ export function formatRefereeNotice(
             : 'Power Rune';
       return {
         kind: 'info',
-        message: en ? `${teamEn}${runeEn} triggered` : `已触发${teamZh}${runeZh}`,
+        message: en ? `${prefix}Triggered ${teamEn}${runeEn}` : `${prefix}已触发${teamZh}${runeZh}`,
         dedupeKey: 'referee:power-rune',
       };
     }
@@ -604,8 +663,8 @@ export function formatRefereeNotice(
       return {
         kind: 'info',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} base shield ${enabled ? 'enabled' : 'disabled'}`
-          : `${isBlue ? '蓝方' : '红方'}基地护盾已${enabled ? '开启' : '关闭'}`,
+          ? `${prefix}${isBlue ? 'Blue' : 'Red'} base shield ${enabled ? 'enabled' : 'disabled'}`
+          : `${prefix}${isBlue ? '蓝方' : '红方'}基地护盾已${enabled ? '开启' : '关闭'}`,
         dedupeKey: `referee:base-shield:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -615,8 +674,8 @@ export function formatRefereeNotice(
       return {
         kind: 'warning',
         message: en
-          ? `${isBlue ? 'Blue' : 'Red'} outpost destroyed`
-          : `${isBlue ? '蓝方' : '红方'}前哨站已摧毁`,
+          ? `${prefix}Destroyed ${isBlue ? 'Blue' : 'Red'} outpost`
+          : `${prefix}已摧毁${isBlue ? '蓝方' : '红方'}前哨站`,
         dedupeKey: `referee:outpost-hp:${isBlue ? 'blue' : 'red'}`,
       };
     }
@@ -627,21 +686,21 @@ export function formatRefereeNotice(
     case 'start-prep':
       return {
         kind: 'info',
-        message: en ? 'Entered preparation phase' : '已进入准备阶段',
+        message: en ? `${prefix}Entered preparation phase` : `${prefix}已进入准备阶段`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'self-check':
       return {
         kind: 'info',
-        message: en ? 'Entered 15s self-check' : '已进入 15 秒自检阶段',
+        message: en ? `${prefix}Entered 15s self-check` : `${prefix}已进入 15 秒自检阶段`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'countdown-5s':
       return {
         kind: 'info',
-        message: en ? 'Entered 5s countdown' : '已进入 5 秒倒计时',
+        message: en ? `${prefix}Entered 5s countdown` : `${prefix}已进入 5 秒倒计时`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -649,21 +708,21 @@ export function formatRefereeNotice(
     case 'skip-to-match':
       return {
         kind: 'success',
-        message: en ? 'Match started' : '已直接开始比赛',
+        message: en ? `${prefix}Match started` : `${prefix}已直接开始比赛`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'pause':
       return {
         kind: 'warning',
-        message: en ? 'Match paused' : '比赛已暂停',
+        message: en ? `${prefix}Match paused` : `${prefix}已暂停比赛`,
         dedupeKey: 'referee:match-stage',
       };
 
     case 'resume':
       return {
         kind: 'success',
-        message: en ? 'Match resumed' : '比赛已恢复',
+        message: en ? `${prefix}Match resumed` : `${prefix}已恢复比赛`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -676,12 +735,12 @@ export function formatRefereeNotice(
       return isNowPaused
         ? {
             kind: 'warning',
-            message: en ? 'Match paused' : '比赛已暂停',
+            message: en ? `${prefix}Match paused` : `${prefix}已暂停比赛`,
             dedupeKey: 'referee:match-stage',
           }
         : {
             kind: 'success',
-            message: en ? 'Match resumed' : '比赛已恢复',
+            message: en ? `${prefix}Match resumed` : `${prefix}已恢复比赛`,
             dedupeKey: 'referee:match-stage',
           };
     }
@@ -690,7 +749,7 @@ export function formatRefereeNotice(
     case 'reset-match':
       return {
         kind: 'info',
-        message: en ? 'Match reset' : '比赛已重置',
+        message: en ? `${prefix}Match reset` : `${prefix}已重置比赛`,
         dedupeKey: 'referee:match-stage',
       };
 
@@ -701,20 +760,20 @@ export function formatRefereeNotice(
       if (finiteVal === 2) {
         return {
           kind: 'warning',
-          message: en ? 'Red ruled loss' : '已判定红方负',
+          message: en ? `${prefix}Red ruled loss` : `${prefix}已判定红方负`,
           dedupeKey: 'referee:match-stage',
         };
       }
       if (finiteVal === 1) {
         return {
           kind: 'warning',
-          message: en ? 'Blue ruled loss' : '已判定蓝方负',
+          message: en ? `${prefix}Blue ruled loss` : `${prefix}已判定蓝方负`,
           dedupeKey: 'referee:match-stage',
         };
       }
       return {
         kind: 'warning',
-        message: en ? 'Match aborted' : '已中止比赛',
+        message: en ? `${prefix}Match aborted` : `${prefix}已中止比赛`,
         dedupeKey: 'referee:match-stage',
       };
     }
@@ -723,21 +782,21 @@ export function formatRefereeNotice(
     case 'both-yellow':
       return {
         kind: 'warning',
-        message: en ? 'Yellow card issued to both teams' : '已向双方判罚黄牌',
+        message: en ? `${prefix}Issued yellow card to both teams` : `${prefix}已向双方判罚黄牌`,
         dedupeKey: 'referee:batch-penalty',
       };
 
     case 'revive-all':
       return {
         kind: 'success',
-        message: en ? 'All robots revived' : '已复活全部战车',
+        message: en ? `${prefix}Revived all robots` : `${prefix}已复活全部战车`,
         dedupeKey: 'referee:batch-penalty',
       };
 
     case 'eject-all':
       return {
         kind: 'warning',
-        message: en ? 'All robots ejected' : '已罚下全部战车',
+        message: en ? `${prefix}Ejected all robots` : `${prefix}已罚下全部战车`,
         dedupeKey: 'referee:batch-penalty',
       };
 

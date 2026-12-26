@@ -295,7 +295,9 @@ export class InputAdapter {
     if (ctx.isMcuMode !== undefined) this.isMcuMode = ctx.isMcuMode;
     if (ctx.canActivatePowerRune !== undefined) {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
-      if (!ctx.canActivatePowerRune) this.latch.endRuneHold(this.latchCallbacks());
+    }
+    if (!this.isLoggedInPlayer || !this.canActivatePowerRune) {
+      this.latch.endRuneHold(this.latchCallbacks());
     }
     if (ctx.robotCapabilities !== undefined) this.latch.setRobotCapabilities(ctx.robotCapabilities);
     if (!this.canDriveRobot()) this.pointer.onDriverRevoked(this.pointerCallbacks());
@@ -397,7 +399,7 @@ export class InputAdapter {
   public resetTouchState(): void { this.touchState = { ...IDLE_TOUCH_STATE }; }
   public addTouchAimDelta(dxPx: number, dyPx: number): void { this.pointer.addTouchAimDelta(dxPx, dyPx, this.suspended, this.pointerCallbacks()); }
   public triggerTouchAction(action: PlayerActionKind): void {
-    if (this.suspended) return;
+    if (this.suspended || !this.isLoggedInPlayer) return;
     if (action === 'upright-robot' && !this.allowRobotUpright) return;
     this.setActiveDevice('touch');
     this.callbacks.onAction?.(action);
@@ -442,6 +444,7 @@ export class InputAdapter {
 
     const gp = this.gamepad.sample(resolvedDt, {
       onAction: (a) => {
+        if (!this.isLoggedInPlayer) return;
         if (a === 'upright-robot' && !this.allowRobotUpright) return;
         this.callbacks.onAction?.(a);
       },
@@ -588,7 +591,7 @@ export class InputAdapter {
     this.emitVt13KeysIfChanged();
     const kb = this.keyBindings;
     if (isMatchingKeyCode(code, kb.powerRuneInteract)) {
-      if (!repeat && this.canActivatePowerRune) {
+      if (!repeat && this.isLoggedInPlayer && this.canActivatePowerRune) {
         this.latch.beginRuneHold(nowMs, this.latchCallbacks());
       }
       return;
@@ -612,15 +615,35 @@ export class InputAdapter {
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
     if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
 
-    if (isMatchingKeyCode(code, kb.quickBuyAmmo)) (this.callbacks.onOpenSupply ?? (() => this.callbacks.onAction?.('buy-ammo')))();
-    else if (isMatchingKeyCode(code, kb.quickBuyHp)) (this.callbacks.onOpenRemoteExchange ?? (() => this.callbacks.onAction?.('buy-hp')))();
-    else if (isMatchingKeyCode(code, kb.quickRespawn)) (this.callbacks.onOpenBuyRespawn ?? (() => this.callbacks.onAction?.('confirm-respawn')))();
-    else if (isMatchingKeyCode(code, kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction)) this.callbacks.onConfirm?.();
-    else if (isMatchingKeyCode(code, kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction)) this.callbacks.onCancel?.();
-    else if (isMatchingKeyCode(code, kb.uprightRobot)) {
-      if (this.allowRobotUpright) this.callbacks.onAction?.('upright-robot');
+    // Robot economy / supply / respawn / upright actions are strictly ignored for spectators (not logged into a robot).
+    if (this.isLoggedInPlayer) {
+      if (isMatchingKeyCode(code, kb.quickBuyAmmo)) {
+        (this.callbacks.onOpenSupply ?? (() => this.callbacks.onAction?.('buy-ammo')))();
+        return;
+      }
+      if (isMatchingKeyCode(code, kb.quickBuyHp)) {
+        (this.callbacks.onOpenRemoteExchange ?? (() => this.callbacks.onAction?.('buy-hp')))();
+        return;
+      }
+      if (isMatchingKeyCode(code, kb.quickRespawn)) {
+        (this.callbacks.onOpenBuyRespawn ?? (() => this.callbacks.onAction?.('confirm-respawn')))();
+        return;
+      }
+      if (isMatchingKeyCode(code, kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction)) {
+        this.callbacks.onConfirm?.();
+        return;
+      }
+      if (isMatchingKeyCode(code, kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction)) {
+        this.callbacks.onCancel?.();
+        return;
+      }
+      if (isMatchingKeyCode(code, kb.uprightRobot)) {
+        if (this.allowRobotUpright) this.callbacks.onAction?.('upright-robot');
+        return;
+      }
     }
-    else if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
+
+    if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
     else if (isMatchingKeyCode(code, kb.openOscilloscope)) this.callbacks.onOpenOscilloscope?.();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();
   }

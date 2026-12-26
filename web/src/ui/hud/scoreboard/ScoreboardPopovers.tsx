@@ -26,6 +26,8 @@ export interface ScoreboardPopoversProps {
   snapshot: MatchSnapshot;
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   canManageRoom?: boolean;
+  /** Strict hover inspection gate: true ONLY for Solo, Host/ActingHost/Admin, or Spectator. */
+  canInspectRobotHover?: boolean;
   localRobotId?: number | null;
   hoverInfo: HoverPopoverState | null;
   ctxMenu: RobotContextMenuState | null;
@@ -47,6 +49,7 @@ export function ScoreboardPopovers({
   snapshot,
   membersByRobotId,
   canManageRoom = true,
+  canInspectRobotHover,
   localRobotId = null,
   hoverInfo,
   ctxMenu,
@@ -62,6 +65,9 @@ export function ScoreboardPopovers({
   onRefereeAction,
   onMemberAction,
 }: ScoreboardPopoversProps) {
+  const resolvedCanInspectHover =
+    canInspectRobotHover ??
+    (canManageRoom || localRobotId === null || localRobotId <= 0);
   const hoveredUnit = hoverInfo
     ? snapshot.robots.find((r) => r.robotId === hoverInfo.meta.robotId)
     : undefined;
@@ -74,7 +80,7 @@ export function ScoreboardPopovers({
 
   return (
     <>
-      {hoverInfo && !ctxMenu && !valEditor && !roundEditor && (
+      {hoverInfo && resolvedCanInspectHover && !ctxMenu && !valEditor && !roundEditor && (
         <RobotHoverPopup hoverInfo={hoverInfo} unit={hoveredUnit} member={hoveredMember} />
       )}
 
@@ -183,7 +189,6 @@ function RobotHoverPopup({
           <span>
             热量 {Math.round(unit.currentHeat)}/{unit.heatLimit}
           </span>
-          <span>增益 {unit.buffs.length}</span>
         </div>
       )}
     </div>

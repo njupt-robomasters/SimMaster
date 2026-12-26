@@ -1973,7 +1973,7 @@ export class WebLocalSession implements ISimulationSession {
         isHeatLocked: tr.isHeatLocked !== undefined ? Boolean(tr.isHeatLocked) : r.isHeatLocked,
         isRedCardEjected,
         yellowCards: tr.yellowCards ?? r.yellowCards,
-        screenBlockSeconds: tr.screenBlockSeconds ?? r.screenBlockSeconds,
+        screenBlockSeconds: isRedCardEjected ? 0 : (tr.screenBlockSeconds ?? r.screenBlockSeconds),
         inSupplyZone: tr.supply !== undefined ? Boolean(tr.supply) : r.inSupplyZone,
         damageDealt: tr.damage ?? r.damageDealt,
         kills: tr.kills ?? r.kills,

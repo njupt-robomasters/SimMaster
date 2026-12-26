@@ -301,6 +301,8 @@ function buildSessionAndArenaCommands(
     },
 
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
+      const robotId = resolveActiveLocalRobotId(deps);
+      if (robotId <= 0) return;
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
 
@@ -310,8 +312,7 @@ function buildSessionAndArenaCommands(
         if (inMp && action === 'return-to-spawn' && !mpSnap.rules.allowReturnToSpawn) return;
         deps.session.sendPlayerAction(action, amount);
         if (deps.engineBridge?.isMcuHilActive?.()) {
-          const activeId = !deps.session.isSpectatorMode() ? deps.session.getLocalRobotId() : undefined;
-          deps.engineBridge.sendPlayerAction?.(action, amount, activeId);
+          deps.engineBridge.sendPlayerAction?.(action, amount, robotId);
         }
         useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
         if (inMp) {
@@ -319,9 +320,6 @@ function buildSessionAndArenaCommands(
         }
         return;
       }
-
-      const robotId = resolveActiveLocalRobotId(deps);
-      if (robotId <= 0) return;
 
       // Authoritative gameplay actions on Guest route over Ch3 PlayerActionReq to Host.
       if (inMp && !mpSnap.isHost) {
@@ -519,6 +517,7 @@ function buildSessionAndArenaCommands(
       }
       const notice = formatRefereeNotice(normalizedAction, targetId, value, {
         snapshot: latest,
+        preSnapshot,
         language: stAfter.language,
         fallbackRobotId,
       });

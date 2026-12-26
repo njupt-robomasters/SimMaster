@@ -28,28 +28,28 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
       kind: 'info' | 'success' | 'warning' | 'error';
       dedupeKey: string;
     }> = [
-      { args: ['set_hp', 3, 180], expected: '红 3 步兵 血量已调至 180', kind: 'info', dedupeKey: 'referee:hp:3' },
-      { args: ['set-robot-hp', 103, 95], expected: '蓝 3 步兵 血量已调至 95', kind: 'info', dedupeKey: 'referee:hp:103' },
-      { args: ['set_max_hp', 3, 220], expected: '红 3 步兵 血量上限已调至 220', kind: 'info', dedupeKey: 'referee:max-hp:3' },
-      { args: ['set-robot-max-hp', 101, 450], expected: '蓝 1 重装 血量上限已调至 450', kind: 'info', dedupeKey: 'referee:max-hp:101' },
-      { args: ['set_power_limit', 3, 65], expected: '红 3 步兵 底盘功率已调至 65 W', kind: 'info', dedupeKey: 'referee:power:3' },
-      { args: ['set-robot-power', 107, 100], expected: '蓝 7 哨兵 底盘功率已调至 100 W', kind: 'info', dedupeKey: 'referee:power:107' },
-      { args: ['set-heat-limit', 3, 300], expected: '红 3 步兵 热量上限已调至 300', kind: 'info', dedupeKey: 'referee:heat-limit:3' },
-      { args: ['set_heat_limit', 103, 420], expected: '蓝 3 步兵 热量上限已调至 420', kind: 'info', dedupeKey: 'referee:heat-limit:103' },
-      { args: ['set-cooling-rate', 3, 60], expected: '红 3 步兵 冷却速率已调至 60 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
-      { args: ['set_cooling_rate', 101, 45], expected: '蓝 1 重装 冷却速率已调至 45 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:101' },
-      { args: ['set-cooling', 3, 0], expected: '红 3 步兵 冷却速率已调至 0 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
-      { args: ['set-level', 3, 5], expected: '红 3 步兵 等级已调至 Lv.5', kind: 'info', dedupeKey: 'referee:level:3' },
-      { args: ['set-robot-level', 1, 10], expected: '红 1 重装 等级已调至 Lv.10', kind: 'info', dedupeKey: 'referee:level:1' },
-      { args: ['yellow-card', 3, undefined], expected: '红 3 步兵 已判罚黄牌', kind: 'warning', dedupeKey: 'referee:card:3' },
-      { args: ['red-card', 3, undefined], expected: '红 3 步兵 已判罚红牌罚下', kind: 'warning', dedupeKey: 'referee:card:3' },
-      { args: ['eject-robot', 104, undefined], expected: '蓝 4 步兵 已判罚红牌罚下', kind: 'warning', dedupeKey: 'referee:card:104' },
-      { args: ['revive', 3, undefined], expected: '红 3 步兵 已复活', kind: 'success', dedupeKey: 'referee:revive:3' },
-      { args: ['revive-robot', 103, undefined], expected: '蓝 3 步兵 已复活', kind: 'success', dedupeKey: 'referee:revive:103' },
-      { args: ['reset_robot', 3, undefined], expected: '红 3 步兵 已重置', kind: 'info', dedupeKey: 'referee:reset:3' },
-      { args: ['force_login_robot', 3, undefined], expected: '红 3 步兵 已强制上线', kind: 'success', dedupeKey: 'referee:login:3' },
-      { args: ['teleport_spawn', 3, undefined], expected: '红 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:3' },
-      { args: ['return-spawn', 103, undefined], expected: '蓝 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:103' },
+      { args: ['set_hp', 3, 180], expected: '裁判指令：红 3 步兵 血量已调至 180', kind: 'info', dedupeKey: 'referee:hp:3' },
+      { args: ['set-robot-hp', 103, 95], expected: '裁判指令：蓝 3 步兵 血量已调至 95', kind: 'info', dedupeKey: 'referee:hp:103' },
+      { args: ['set_max_hp', 3, 220], expected: '裁判指令：红 3 步兵 血量上限已调至 220', kind: 'info', dedupeKey: 'referee:max-hp:3' },
+      { args: ['set-robot-max-hp', 101, 450], expected: '裁判指令：蓝 1 重装 血量上限已调至 450', kind: 'info', dedupeKey: 'referee:max-hp:101' },
+      { args: ['set_power_limit', 3, 65], expected: '裁判指令：红 3 步兵 底盘功率已调至 65 W', kind: 'info', dedupeKey: 'referee:power:3' },
+      { args: ['set-robot-power', 107, 100], expected: '裁判指令：蓝 7 哨兵 底盘功率已调至 100 W', kind: 'info', dedupeKey: 'referee:power:107' },
+      { args: ['set-heat-limit', 3, 300], expected: '裁判指令：红 3 步兵 热量上限已调至 300', kind: 'info', dedupeKey: 'referee:heat-limit:3' },
+      { args: ['set_heat_limit', 103, 420], expected: '裁判指令：蓝 3 步兵 热量上限已调至 420', kind: 'info', dedupeKey: 'referee:heat-limit:103' },
+      { args: ['set-cooling-rate', 3, 60], expected: '裁判指令：红 3 步兵 冷却速率已调至 60 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
+      { args: ['set_cooling_rate', 101, 45], expected: '裁判指令：蓝 1 重装 冷却速率已调至 45 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:101' },
+      { args: ['set-cooling', 3, 0], expected: '裁判指令：红 3 步兵 冷却速率已调至 0 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
+      { args: ['set-level', 3, 5], expected: '裁判指令：红 3 步兵 等级已调至 Lv.5（血量回满）', kind: 'info', dedupeKey: 'referee:level:3' },
+      { args: ['set-robot-level', 1, 10], expected: '裁判指令：红 1 重装 等级已调至 Lv.10（血量回满）', kind: 'info', dedupeKey: 'referee:level:1' },
+      { args: ['yellow-card', 3, undefined], expected: '裁判指令：红 3 步兵 已判罚黄牌', kind: 'warning', dedupeKey: 'referee:card:3' },
+      { args: ['red-card', 3, undefined], expected: '裁判指令：红 3 步兵 已红牌罚下', kind: 'warning', dedupeKey: 'referee:card:3' },
+      { args: ['eject-robot', 104, undefined], expected: '裁判指令：蓝 4 步兵 已红牌罚下', kind: 'warning', dedupeKey: 'referee:card:104' },
+      { args: ['revive', 3, undefined], expected: '裁判指令：已复活 红 3 步兵', kind: 'success', dedupeKey: 'referee:revive:3' },
+      { args: ['revive-robot', 103, undefined], expected: '裁判指令：已复活 蓝 3 步兵', kind: 'success', dedupeKey: 'referee:revive:103' },
+      { args: ['reset_robot', 3, undefined], expected: '裁判指令：已重置 红 3 步兵', kind: 'info', dedupeKey: 'referee:reset:3' },
+      { args: ['force_login_robot', 3, undefined], expected: '裁判指令：已强制上线 红 3 步兵', kind: 'success', dedupeKey: 'referee:login:3' },
+      { args: ['teleport_spawn', 3, undefined], expected: '裁判指令：红 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:3' },
+      { args: ['return-spawn', 103, undefined], expected: '裁判指令：蓝 3 步兵 已回出生点', kind: 'info', dedupeKey: 'referee:spawn:103' },
     ];
 
     for (const c of zhCases) {
@@ -64,19 +64,22 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
 
     // English parity
     expect(formatRefereeNotice('set-robot-hp', 3, 180, { language: 'en-US' })?.message).toBe(
-      'Red 3 Infantry HP set to 180',
+      'Referee: Red 3 Infantry HP set to 180',
     );
     expect(formatRefereeNotice('set-robot-power', 103, 65, { language: 'en-US' })?.message).toBe(
-      'Blue 3 Infantry chassis power set to 65 W',
+      'Referee: Blue 3 Infantry chassis power set to 65 W',
     );
     expect(formatRefereeNotice('set-heat-limit', 3, 300, { language: 'en-US' })?.message).toBe(
-      'Red 3 Infantry heat limit set to 300',
+      'Referee: Red 3 Infantry heat limit set to 300',
     );
     expect(formatRefereeNotice('set-cooling-rate', 3, 60, { language: 'en-US' })?.message).toBe(
-      'Red 3 Infantry cooling rate set to 60 /s',
+      'Referee: Red 3 Infantry cooling rate set to 60 /s',
     );
     expect(formatRefereeNotice('set-robot-level', 3, 5, { language: 'en-US' })?.message).toBe(
-      'Red 3 Infantry level set to Lv.5',
+      'Referee: Red 3 Infantry level set to Lv.5 (HP restored to full)',
+    );
+    expect(formatRefereeNotice('revive', 3, undefined, { language: 'en-US' })?.message).toBe(
+      'Referee: Revived Red 3 Infantry',
     );
     expect(formatRefereeRobotLabel(7, false)).toBe('红 7 哨兵');
     expect(formatRefereeRobotLabel(101, true)).toBe('Blue 1 Hero');
@@ -84,35 +87,35 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
 
   it('formats all team, field inline edit, and match flow commands without vague copy or raw slugs', () => {
     const cases: Array<[string, number | undefined, number | undefined, string, string]> = [
-      ['edit-red-base-hp', undefined, 5000, '红方基地血量已调至 5000', 'referee:base-hp:red'],
-      ['set-blue-base-hp', undefined, 3200, '蓝方基地血量已调至 3200', 'referee:base-hp:blue'],
-      ['edit-red-outpost-hp', undefined, 750, '红方前哨站血量已调至 750', 'referee:outpost-hp:red'],
-      ['set-blue-outpost-hp', undefined, 500, '蓝方前哨站血量已调至 500', 'referee:outpost-hp:blue'],
-      ['edit-red-gold', undefined, 600, '红方金币已调至 600', 'referee:gold:red'],
-      ['edit-blue-gold', undefined, 450, '蓝方金币已调至 450', 'referee:gold:blue'],
-      ['edit-match-time', undefined, 180, '比赛剩余时间已调至 3:00', 'referee:match-time'],
-      ['set-match-time', undefined, 65, '比赛剩余时间已调至 1:05', 'referee:match-time'],
-      ['edit-red-control', undefined, 50, '红方控制度已调至 50', 'referee:control:red'],
-      ['edit-blue-control', undefined, 120, '蓝方控制度已调至 120', 'referee:control:blue'],
-      ['set-red-score', undefined, 2, '红方胜场已调至 2', 'referee:score:red'],
-      ['set-rounds', 2, 3, '比赛局数已调至 第 2/3 局', 'referee:rounds'],
-      ['start-prep', undefined, undefined, '已进入准备阶段', 'referee:match-stage'],
-      ['self-check', undefined, undefined, '已进入 15 秒自检阶段', 'referee:match-stage'],
-      ['countdown-5s', undefined, undefined, '已进入 5 秒倒计时', 'referee:match-stage'],
-      ['skip-to-match', undefined, undefined, '已直接开始比赛', 'referee:match-stage'],
-      ['pause', undefined, undefined, '比赛已暂停', 'referee:match-stage'],
-      ['resume', undefined, undefined, '比赛已恢复', 'referee:match-stage'],
-      ['reset', undefined, undefined, '比赛已重置', 'referee:match-stage'],
-      ['verdict', undefined, 2, '已判定红方负', 'referee:match-stage'],
-      ['verdict', undefined, 1, '已判定蓝方负', 'referee:match-stage'],
-      ['abort', undefined, 0, '已中止比赛', 'referee:match-stage'],
-      ['both-yellow', undefined, undefined, '已向双方判罚黄牌', 'referee:batch-penalty'],
-      ['revive-all', undefined, undefined, '已复活全部战车', 'referee:batch-penalty'],
-      ['eject-all', undefined, undefined, '已罚下全部战车', 'referee:batch-penalty'],
-      ['set-base-shield', 1, 1, '红方基地护盾已开启', 'referee:base-shield:red'],
-      ['set-base-shield', 2, 0, '蓝方基地护盾已关闭', 'referee:base-shield:blue'],
-      ['destroy-outpost', 2, undefined, '蓝方前哨站已摧毁', 'referee:outpost-hp:blue'],
-      ['trigger-rune-large', 1, undefined, '已触发红方大能量机关', 'referee:power-rune'],
+      ['edit-red-base-hp', undefined, 5000, '裁判指令：红方基地血量已调至 5000', 'referee:base-hp:red'],
+      ['set-blue-base-hp', undefined, 3200, '裁判指令：蓝方基地血量已调至 3200', 'referee:base-hp:blue'],
+      ['edit-red-outpost-hp', undefined, 750, '裁判指令：红方前哨站血量已调至 750', 'referee:outpost-hp:red'],
+      ['set-blue-outpost-hp', undefined, 500, '裁判指令：蓝方前哨站血量已调至 500', 'referee:outpost-hp:blue'],
+      ['edit-red-gold', undefined, 600, '裁判指令：红方金币已调至 600', 'referee:gold:red'],
+      ['edit-blue-gold', undefined, 450, '裁判指令：蓝方金币已调至 450', 'referee:gold:blue'],
+      ['edit-match-time', undefined, 180, '裁判指令：比赛剩余时间已调至 3:00', 'referee:match-time'],
+      ['set-match-time', undefined, 65, '裁判指令：比赛剩余时间已调至 1:05', 'referee:match-time'],
+      ['edit-red-control', undefined, 50, '裁判指令：红方控制度已调至 50', 'referee:control:red'],
+      ['edit-blue-control', undefined, 120, '裁判指令：蓝方控制度已调至 120', 'referee:control:blue'],
+      ['set-red-score', undefined, 2, '裁判指令：红方胜场已调至 2', 'referee:score:red'],
+      ['set-rounds', 2, 3, '裁判指令：比赛局数已调至 第 2/3 局', 'referee:rounds'],
+      ['start-prep', undefined, undefined, '裁判指令：已进入准备阶段', 'referee:match-stage'],
+      ['self-check', undefined, undefined, '裁判指令：已进入 15 秒自检阶段', 'referee:match-stage'],
+      ['countdown-5s', undefined, undefined, '裁判指令：已进入 5 秒倒计时', 'referee:match-stage'],
+      ['skip-to-match', undefined, undefined, '裁判指令：已直接开始比赛', 'referee:match-stage'],
+      ['pause', undefined, undefined, '裁判指令：已暂停比赛', 'referee:match-stage'],
+      ['resume', undefined, undefined, '裁判指令：已恢复比赛', 'referee:match-stage'],
+      ['reset', undefined, undefined, '裁判指令：已重置比赛', 'referee:match-stage'],
+      ['verdict', undefined, 2, '裁判指令：已判定红方负', 'referee:match-stage'],
+      ['verdict', undefined, 1, '裁判指令：已判定蓝方负', 'referee:match-stage'],
+      ['abort', undefined, 0, '裁判指令：已中止比赛', 'referee:match-stage'],
+      ['both-yellow', undefined, undefined, '裁判指令：已向双方判罚黄牌', 'referee:batch-penalty'],
+      ['revive-all', undefined, undefined, '裁判指令：已复活全部战车', 'referee:batch-penalty'],
+      ['eject-all', undefined, undefined, '裁判指令：已罚下全部战车', 'referee:batch-penalty'],
+      ['set-base-shield', 1, 1, '裁判指令：红方基地护盾已开启', 'referee:base-shield:red'],
+      ['set-base-shield', 2, 0, '裁判指令：蓝方基地护盾已关闭', 'referee:base-shield:blue'],
+      ['destroy-outpost', 2, undefined, '裁判指令：已摧毁蓝方前哨站', 'referee:outpost-hp:blue'],
+      ['trigger-rune-large', 1, undefined, '裁判指令：已触发红方大能量机关', 'referee:power-rune'],
     ];
 
     for (const [action, targetId, value, expectedMsg, expectedKey] of cases) {
@@ -343,13 +346,13 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     let toasts = useAppStore.getState().toastNotifications;
     expect(toasts).toHaveLength(1);
     expect(toasts[0].kind).toBe('info');
-    expect(toasts[0].message).toBe('红 3 步兵 血量已调至 100');
+    expect(toasts[0].message).toBe('裁判指令：红 3 步兵 血量已调至 100');
 
     // 2. Clamped value reflects real post-execution maxHp/powerLimit
     cmds.applyRefereeCommand?.('set_hp', 3, 9999);
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts).toHaveLength(1);
-    expect(toasts[0].message).toBe('红 3 步兵 血量已调至 200');
+    expect(toasts[0].message).toBe('裁判指令：红 3 步兵 血量已调至 200');
 
     // 3. Scoreboard inline edit emits single exact Blue info toast (zero duplicate, never Red for Red team)
     useAppStore.getState().clearToasts();
@@ -357,14 +360,17 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts).toHaveLength(1);
     expect(toasts[0].kind).toBe('info');
-    expect(toasts[0].message).toBe('红方金币已调至 600');
+    expect(toasts[0].message).toBe('裁判指令：红方金币已调至 600');
 
     // 4. Match time & pause-toggle exact feedback
     useAppStore.getState().clearToasts();
     cmds.applyRefereeCommand?.('skip-to-match');
     cmds.applyRefereeCommand?.('set-match-time', undefined, 180);
     toasts = useAppStore.getState().toastNotifications;
-    expect(toasts.map((t) => t.message)).toEqual(['已直接开始比赛', '比赛剩余时间已调至 3:00']);
+    expect(toasts.map((t) => t.message)).toEqual([
+      '裁判指令：已直接开始比赛',
+      '裁判指令：比赛剩余时间已调至 3:00',
+    ]);
     expect(toasts.map((t) => t.kind)).toEqual(['success', 'info']);
     expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.InProgress);
 
@@ -378,8 +384,8 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     expect(sendRefereeCommandIntent).toHaveBeenCalledWith('add-gold', 1, 150);
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts.map((t) => t.message)).toEqual([
-      '蓝 3 步兵 底盘功率已调至 65 W',
-      '红方金币已调至 950',
+      '裁判指令：蓝 3 步兵 底盘功率已调至 65 W',
+      '裁判指令：红方金币已调至 950',
     ]);
     expect(toasts.every((t) => t.kind === 'info')).toBe(true);
 
@@ -388,7 +394,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     useAppStore.getState().clearToasts();
     cmds.applyRefereeCommand?.('set_hp', 3, 180);
     expect(useAppStore.getState().toastNotifications[0]?.message).toBe(
-      'Red 3 Infantry HP set to 180',
+      'Referee: Red 3 Infantry HP set to 180',
     );
     expect(useAppStore.getState().toastNotifications[0]?.kind).toBe('info');
 

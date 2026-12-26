@@ -193,6 +193,31 @@ export function setRobotLevelState(
     robot.weaponPriority,
   );
   applyRobotAttributes(robot, attrs, false);
+  // Referee set-level revives dead/ejected robots and refills HP to 100% of the new level's maxHp.
+  if (robot.ejected || !isRobotAlive(robot)) {
+    robot.ejected = false;
+    robot.yellowCards = 0;
+    robot.yellowWindowSeconds = 0;
+    robot.respawnRemaining = 0;
+    robot.respawnTotal = 0;
+    robot.screenBlockSeconds = 0;
+    robot.chassisCutSeconds = 0;
+    robot.overpowerRemainingSeconds = 0;
+    robot.weaknessRemaining = 0;
+    robot.weaknessTotal = 0;
+    robot.invulnerableRemaining = 0;
+    robot.invulnerableTotal = 0;
+    robot.invulnerableElapsed = 0;
+    robot.invulnerableFromReadBarRespawn = false;
+    robot.offlineDamageAccumulator = 0;
+    robot.heat = 0;
+    robot.heatAtLock = 0;
+    robot.heatLockActive = false;
+    robot.matchLockActive = false;
+    robot.fireLockRemaining = 0;
+    robot.fireLockTotal = 0;
+  }
+  robot.hp = robot.maxHp;
   state.sequence++;
   return true;
 }
