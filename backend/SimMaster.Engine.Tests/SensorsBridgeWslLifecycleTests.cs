@@ -126,6 +126,7 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
         var hooks = new SensorsBridgeTestHooks(
             ForceAutoMountSupported: true,
             ForceWslSupported: true,
+            UseEphemeralMid360: true,
             DetectRouteAsync: (_, _) => Task.FromResult(SensorRoute.Local),
             StartWslKeepalive: distro =>
             {
@@ -251,6 +252,7 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
         var hooks = new SensorsBridgeTestHooks(
             ForceAutoMountSupported: true,
             ForceWslSupported: true,
+            UseEphemeralMid360: true,
             DetectRouteAsync: (_, _) => Task.FromResult(SensorRoute.Local),
             StartWslKeepalive: distro =>
             {
@@ -392,6 +394,7 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
         var hooks = new SensorsBridgeTestHooks(
             ForceAutoMountSupported: true,
             ForceWslSupported: true,
+            UseEphemeralMid360: true,
             DetectRouteAsync: (_, _) =>
             {
                 detectCalls++;

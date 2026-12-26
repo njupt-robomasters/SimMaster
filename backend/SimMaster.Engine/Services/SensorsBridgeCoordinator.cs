@@ -21,6 +21,7 @@ internal interface IWslKeepaliveHandle : IDisposable
 internal sealed record SensorsBridgeTestHooks(
     bool? ForceAutoMountSupported = null,
     bool? ForceWslSupported = null,
+    bool UseEphemeralMid360 = false,
     Func<string, CancellationToken, Task<SensorRoute>>? DetectRouteAsync = null,
     Func<string, IWslKeepaliveHandle>? StartWslKeepalive = null,
     Func<SensorCommandSpec, UsbIpServer, SensorRoute, CancellationToken, Task<(int ExitCode, string StdOut, string StdErr)>>? RunMountCommandAsync = null,
@@ -1526,7 +1527,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 feed.Sensors.Count,
                 targetIp,
                 localIp,
-                ephemeral: _options.LoopbackOnly,
+                ephemeral: _options.LoopbackOnly || (_testHooks?.UseEphemeralMid360 ?? false),
                 log: msg => _logWarn("MID360", msg),
                 basePortOffset: _sensorSettings.LidarPortOffset,
                 targetPointPort: targetPort,
