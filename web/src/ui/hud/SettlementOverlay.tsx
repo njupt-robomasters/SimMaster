@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Crown, Home, RotateCcw, Undo2 } from 'lucide-react';
+import { Crown, RotateCcw } from 'lucide-react';
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 import {
@@ -19,6 +19,10 @@ export interface SettlementOverlayProps {
   viewerTeam: TeamSide;
   /** Optional stage override (1 = dramatic burst, 2 = stats panel) */
   stageOverride?: 1 | 2;
+  /** Whether local user is Host/Admin (or Solo) allowed to reset the match (defaults to true) */
+  canManageRoom?: boolean;
+  /** Whether currently in a multiplayer room (defaults to false) */
+  isMultiplayer?: boolean;
   onRematch?: () => void;
   onClose?: () => void;
   onReturnToLobby?: () => void;
@@ -595,9 +599,10 @@ export function SettlementOverlay({
   snapshot,
   viewerTeam,
   stageOverride,
+  canManageRoom = true,
+  isMultiplayer = false,
   onRematch,
   onClose,
-  onReturnToLobby,
 }: SettlementOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -647,7 +652,7 @@ export function SettlementOverlay({
   useEffect(() => {
     if ((!isSettled && stageOverride === undefined) || dismissed) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Escape') {
+      if (e.key === 'Escape' || e.code === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
         e.stopPropagation();
@@ -976,38 +981,32 @@ export function SettlementOverlay({
             </div>
           </div>
 
-          {/* Action Footer */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 border-t border-slate-600/40 pt-4">
-            <button
-              type="button"
-              onClick={onRematch}
-              className="inline-flex items-center gap-2 rounded-[4px] border border-sky-400/80 bg-sky-600/85 px-5 py-2 text-sm font-bold text-white transition hover:bg-sky-500"
+          {/* Native-Aligned Footer: ESC-only panel close + Host/Solo reset or Guest wait status */}
+          <div className="mt-5 flex flex-col items-center justify-center gap-2.5 border-t border-slate-600/40 pt-4">
+            {canManageRoom && onRematch ? (
+              <button
+                type="button"
+                onClick={onRematch}
+                data-settlement-reset-btn
+                className="inline-flex items-center gap-2 rounded-[4px] border border-sky-400/80 bg-sky-600/85 px-5 py-2 text-sm font-bold text-white transition hover:bg-sky-500 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                重置比赛
+              </button>
+            ) : isMultiplayer && !canManageRoom ? (
+              <div
+                data-settlement-wait-host
+                className="rounded-[4px] border border-amber-400/45 bg-amber-950/45 px-4 py-1.5 text-[13px] font-semibold text-amber-200"
+              >
+                等待房主重置比赛
+              </div>
+            ) : null}
+            <div
+              data-settlement-esc-hint
+              className="text-center text-[12px] font-semibold tracking-wide text-slate-400"
             >
-              <RotateCcw className="h-4 w-4" />
-              再来一局
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDismissed(true);
-                onClose?.();
-              }}
-              className="inline-flex items-center gap-2 rounded-[4px] border border-emerald-400/60 bg-emerald-950/75 px-5 py-2 text-sm font-bold text-emerald-100 transition hover:bg-emerald-900/80"
-            >
-              <Undo2 className="h-4 w-4" />
-              返回赛场
-            </button>
-            <button
-              type="button"
-              onClick={onReturnToLobby}
-              className="inline-flex items-center gap-2 rounded-[4px] border border-slate-500/70 bg-slate-800/90 px-5 py-2 text-sm font-bold text-slate-100 transition hover:bg-slate-700"
-            >
-              <Home className="h-4 w-4" />
-              返回大厅
-            </button>
-          </div>
-          <div className="mt-2 text-center text-[12px] font-semibold text-slate-400">
-            按下 ESC 关闭该面板
+              按下 ESC 关闭该面板
+            </div>
           </div>
         </div>
       )}

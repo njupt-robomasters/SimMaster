@@ -261,8 +261,24 @@ export function BigMapOverlay({
                       );
                     })}
                     {[
-                      { id: 'red-outpost', pt: p(RMUC_7V7_STRUCTURES.redOutpost), hp: snapshot.redOutpostHp, col: OFFICIAL_RED },
-                      { id: 'blue-outpost', pt: p(RMUC_7V7_STRUCTURES.blueOutpost), hp: snapshot.blueOutpostHp, col: OFFICIAL_BLUE },
+                      {
+                        id: 'red-outpost',
+                        pt: p(RMUC_7V7_STRUCTURES.redOutpost),
+                        hp: snapshot.redOutpostHp,
+                        col:
+                          (snapshot.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner ?? 'red') === 'red'
+                            ? OFFICIAL_RED
+                            : OFFICIAL_BLUE,
+                      },
+                      {
+                        id: 'blue-outpost',
+                        pt: p(RMUC_7V7_STRUCTURES.blueOutpost),
+                        hp: snapshot.blueOutpostHp,
+                        col:
+                          (snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner ?? 'blue') === 'red'
+                            ? OFFICIAL_RED
+                            : OFFICIAL_BLUE,
+                      },
                     ].map(({ id, pt, hp, col }) => {
                       const r = Math.max(9.5, 0.72 * rect.scale);
                       return (

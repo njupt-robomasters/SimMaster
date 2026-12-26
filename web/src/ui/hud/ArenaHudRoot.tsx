@@ -98,6 +98,7 @@ export function ArenaHudRoot({
   powerLimitEnabled,
   moduleLinks,
   canManageRoom = true,
+  isMultiplayer = false,
   showMinimap = true,
   onShowMinimapChange,
   showMouseStrip = true,
@@ -475,7 +476,9 @@ export function ArenaHudRoot({
         snapshot={snapshot}
         viewerTeam={viewerTeam}
         stageOverride={settlementStageOverride}
-        onRematch={onRematch}
+        canManageRoom={canManageRoom}
+        isMultiplayer={isMultiplayer}
+        onRematch={canManageRoom ? onRematch : undefined}
         onClose={onCloseSettlement}
         onReturnToLobby={onReturnToLobby}
       />

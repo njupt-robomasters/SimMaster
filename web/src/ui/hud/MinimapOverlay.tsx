@@ -248,8 +248,22 @@ export function MinimapOverlay({
           ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
         }
       };
-      drawOutpost(ro.x, ro.y, snapshot.redOutpostHp, OFFICIAL_RED);
-      drawOutpost(bo.x, bo.y, snapshot.blueOutpostHp, OFFICIAL_BLUE);
+      const redOutpostOwner =
+        snapshot.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner ?? 'red';
+      const blueOutpostOwner =
+        snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner ?? 'blue';
+      drawOutpost(
+        ro.x,
+        ro.y,
+        snapshot.redOutpostHp,
+        redOutpostOwner === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE,
+      );
+      drawOutpost(
+        bo.x,
+        bo.y,
+        snapshot.blueOutpostHp,
+        blueOutpostOwner === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE,
+      );
     }
 
     const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility, spottedRobotIds);

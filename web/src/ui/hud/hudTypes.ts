@@ -250,6 +250,8 @@ export interface ArenaHudRootProps {
   isLocalController?: boolean;
   /** Whether the local user has Host/Admin referee & scoreboard-edit privileges (defaults to true in solo/local) */
   canManageRoom?: boolean;
+  /** Whether the session is currently in a multiplayer room (defaults to false) */
+  isMultiplayer?: boolean;
   /** Whether the bottom-right minimap is expanded (`true`) or collapsed into its compact toggle bar (`false`). Never hides rightDockSlot/HudConsole. */
   showMinimap?: boolean;
   /** Bidirectional sync callback invoked whenever the minimap collapse/expand control is clicked. */

@@ -1457,4 +1457,93 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     runSuite('animator');
     runSuite('assembly');
   });
+
+  it('rebuilt 7V7 outpost (500 HP, flipped owner) renders 50% vertical LED fill, swaps ping-pong DataTexture, and refreshes WebGPU emissiveMap cache key', () => {
+    const disposables: Array<{ dispose(): void }> = [];
+    const buildBarMesh = () => {
+      const geo = new THREE.PlaneGeometry(0.1, 0.581);
+      geo.translate(0, 0.441 + 0.581 * 0.5, 0);
+      return new THREE.Mesh(geo);
+    };
+
+    const redMesh = buildBarMesh();
+    const blueMesh = buildBarMesh();
+    const redMat = new THREE.MeshStandardMaterial({ name: 'outpost_red_bar' });
+    const blueMat = new THREE.MeshStandardMaterial({ name: 'outpost_blue_bar' });
+    const redTarget = prepareInteractivePropLightTarget(redMesh, redMat, 16, 0, 0, 0, disposables);
+    const blueTarget = prepareInteractivePropLightTarget(blueMesh, blueMat, 16, 1, 0, 0, disposables);
+
+    // Distinct WebGPU cache keys per outpost prevent cross-outpost NodeBuilderState poisoning
+    expect(redMat.customProgramCacheKey()).not.toBe(blueMat.customProgramCacheKey());
+    expect(blueMat.customProgramCacheKey()).toContain(`prop-emissive-map:${blueMat.emissiveMap!.id}`);
+
+    // Even if tracker starts with a smaller value (e.g. 500), official 1000 HP denominator is enforced!
+    const tracker = { baseMaxHp: 10000, outpostMaxHp: 500 };
+
+    // 1. Both outposts intact at 1000 HP
+    updateArenaPropEmissiveMaterials(
+      [redTarget, blueTarget],
+      { ...REST_PROPS, redOutpostHp: 1000, blueOutpostHp: 1000, redOutpostOwner: 'red', blueOutpostOwner: 'blue' },
+      0.1,
+      tracker,
+      null,
+    );
+    const blueKeyAt1000 = blueMat.customProgramCacheKey();
+    const blueTexAt1000 = blueMat.emissiveMap!;
+
+    // 2. Blue outpost destroyed (0 HP) -> rebuilt as Red's outpost at 500 HP
+    updateArenaPropEmissiveMaterials(
+      [redTarget, blueTarget],
+      { ...REST_PROPS, redOutpostHp: 1000, blueOutpostHp: 0, redOutpostOwner: 'red', blueOutpostOwner: 'blue' },
+      0.2,
+      tracker,
+      null,
+    );
+    expect(blueMat.emissiveIntensity).toBe(0);
+
+    updateArenaPropEmissiveMaterials(
+      [redTarget, blueTarget],
+      { ...REST_PROPS, redOutpostHp: 1000, blueOutpostHp: 500, redOutpostOwner: 'red', blueOutpostOwner: 'red' },
+      0.3,
+      tracker,
+      null,
+    );
+
+    // Color flipped to Red primary
+    expect(blueMat.emissive.r).toBeGreaterThan(0.9);
+    expect(blueMat.emissive.b).toBeLessThan(0.1);
+    expect(blueMat.emissiveIntensity).toBeGreaterThan(0);
+
+    // Active 4x64 vertical DataTexture is EXACTLY half-lit (bottom 50% lit, top 50% dark — NOT full!)
+    const strip = blueTarget.hpDataStrip!;
+    const data = strip.buffers[strip.activeSlot];
+    const sampleRow = (y: number) => data[(y * strip.width + 0) * 4];
+    expect(sampleRow(8)).toBe(255); // bottom quarter lit
+    expect(sampleRow(24)).toBe(255); // below 50% waterline lit
+    expect(sampleRow(48)).toBe(0); // upper half dark
+    expect(sampleRow(60)).toBe(0); // top dark
+
+    // Cache key tracks active emissiveMap ID; flipping owner at same 500 HP still swaps ping-pong slot
+    const texBeforeFlip = blueMat.emissiveMap!;
+    const keyBeforeFlip = blueMat.customProgramCacheKey();
+    expect(keyBeforeFlip).toContain(`prop-emissive-map:${texBeforeFlip.id}`);
+    expect(blueTexAt1000).toBeDefined();
+    expect(blueKeyAt1000).toContain('prop-emissive-map:');
+
+    updateArenaPropEmissiveMaterials(
+      [redTarget, blueTarget],
+      { ...REST_PROPS, redOutpostHp: 1000, blueOutpostHp: 500, redOutpostOwner: 'red', blueOutpostOwner: 'blue' },
+      0.4,
+      tracker,
+      null,
+    );
+    expect(blueMat.emissiveMap).not.toBe(texBeforeFlip);
+    expect(blueMat.customProgramCacheKey()).not.toBe(keyBeforeFlip);
+
+    for (const d of disposables) d.dispose();
+    redMat.dispose();
+    blueMat.dispose();
+    redMesh.geometry.dispose();
+    blueMesh.geometry.dispose();
+  });
 });

@@ -164,6 +164,13 @@ export class AudioManager {
   private bgmSourceNode: MediaElementAudioSourceNode | null = null;
   private bgmFadeTimer: ReturnType<typeof setInterval> | null = null;
   private bgmRequestToken = 0;
+  private bgmPausedForMatchPause = false;
+
+  private cueRequestToken = 0;
+  private pendingCueSequenceToken = 0;
+  private activeCueId: CueTrackId | null = null;
+  private activeCuePromise: Promise<boolean> | null = null;
+  private activeCueCancel: (() => void) | null = null;
 
   private readonly decodedBuffers = new Map<CueTrackId, AudioBuffer>();
   private readonly listeners = new Set<AudioStateListener>();
@@ -193,6 +200,7 @@ export class AudioManager {
       this.muted = saved.muted;
       if (this.muted) {
         this.bgmRequestToken += 1;
+        this.stopActiveCueOnly();
       } else if (wasMuted && this.activeBgm) {
         this.applyGains();
         this.resumeActiveBgmAfterUnmute();
@@ -244,8 +252,9 @@ export class AudioManager {
     const wasMuted = this.muted;
     this.muted = nextMuted;
     if (nextMuted) {
-      // Invalidate any in-flight async playBgm() resolution so it cannot start after mute.
+      // Invalidate any in-flight async playBgm()/playCue() resolution so it cannot start after mute.
       this.bgmRequestToken += 1;
+      this.stopActiveCueOnly();
     }
     this.persistAndApply(options?.persist ?? true);
     if (!nextMuted && wasMuted && this.activeBgm) {
@@ -259,7 +268,7 @@ export class AudioManager {
   }
 
   private resumeActiveBgmAfterUnmute(): void {
-    if (this.muted || !this.activeBgm) return;
+    if (this.muted || !this.activeBgm || this.bgmPausedForMatchPause) return;
     if (this.bgmElement) {
       this.bgmElement.muted = false;
       this.applyGains();
@@ -274,7 +283,7 @@ export class AudioManager {
         }
       }
     } else {
-      void this.playBgm(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
+      void this.playBgmInternal(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
     }
   }
 
@@ -334,14 +343,14 @@ export class AudioManager {
       }
       this.unlocked = ctx.state === 'running';
       this.applyGains();
-      if (this.unlocked && !this.muted && this.activeBgm) {
+      if (this.unlocked && !this.muted && this.activeBgm && !this.bgmPausedForMatchPause) {
         if (this.bgmElement) {
           this.bgmElement.muted = false;
           if (this.bgmElement.paused) {
             void Promise.resolve(this.bgmElement.play()).catch(() => {});
           }
         } else {
-          void this.playBgm(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
+          void this.playBgmInternal(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
         }
       }
       this.emitState();
@@ -468,6 +477,17 @@ export class AudioManager {
     trackId: BgmTrackId,
     options: { loop?: boolean; fadeMs?: number } = {},
   ): Promise<boolean> {
+    // Switching BGM explicitly cancels any pending cue->BGM continuation and active one-shot cue.
+    this.pendingCueSequenceToken += 1;
+    this.stopActiveCueOnly();
+    this.bgmPausedForMatchPause = false;
+    return this.playBgmInternal(trackId, options);
+  }
+
+  private async playBgmInternal(
+    trackId: BgmTrackId,
+    options: { loop?: boolean; fadeMs?: number } = {},
+  ): Promise<boolean> {
     const track = AUDIO_TRACKS[trackId];
     const loop = options.loop ?? track.defaultLoop;
 
@@ -569,6 +589,13 @@ export class AudioManager {
   }
 
   stopBgm(fadeMs = 250): void {
+    this.pendingCueSequenceToken += 1;
+    this.stopActiveCueOnly();
+    this.bgmPausedForMatchPause = false;
+    this.stopBgmInternal(fadeMs);
+  }
+
+  private stopBgmInternal(fadeMs = 250): void {
     this.bgmRequestToken += 1;
     const el = this.bgmElement;
     this.activeBgm = null;
@@ -580,6 +607,71 @@ export class AudioManager {
     } else {
       this.teardownBgmElement();
     }
+  }
+
+  /** Pauses active BGM in place (for MatchStage.Paused) without switching tracks. */
+  pauseBgm(): void {
+    this.pendingCueSequenceToken += 1;
+    this.stopActiveCueOnly();
+    this.bgmRequestToken += 1;
+    this.bgmPausedForMatchPause = true;
+    if (this.bgmFadeTimer !== null) {
+      clearInterval(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+    if (this.bgmElement && !this.bgmElement.paused) {
+      try {
+        this.bgmElement.pause();
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  /** Resumes BGM paused by `pauseBgm()` when exiting MatchStage.Paused. */
+  resumeBgm(): void {
+    if (!this.bgmPausedForMatchPause) return;
+    this.bgmPausedForMatchPause = false;
+    if (this.muted || !this.activeBgm) return;
+    if (this.bgmElement) {
+      this.bgmElement.muted = false;
+      this.applyGains();
+      if (this.bgmElement.paused) {
+        try {
+          void Promise.resolve(this.bgmElement.play()).catch(() => {});
+        } catch {
+          // Ignore autoplay restrictions.
+        }
+      }
+    } else {
+      void this.playBgmInternal(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
+    }
+  }
+
+  /** Cancels any active cue playback and any pending cue-then-BGM continuation. */
+  stopCue(): void {
+    this.pendingCueSequenceToken += 1;
+    this.stopActiveCueOnly();
+  }
+
+  private stopActiveCueOnly(): void {
+    this.cueRequestToken += 1;
+    const cancel = this.activeCueCancel;
+    this.activeCueCancel = null;
+    this.activeCueId = null;
+    this.activeCuePromise = null;
+    if (cancel) {
+      try {
+        cancel();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  }
+
+  isCuePlaying(cueId?: CueTrackId): boolean {
+    if (!this.activeCueId) return false;
+    return cueId === undefined ? true : this.activeCueId === cueId;
   }
 
   private fadeOutBgmElement(el: HTMLAudioElement, durationMs: number): Promise<void> {
@@ -649,11 +741,101 @@ export class AudioManager {
   }
 
   /**
-   * Plays an official SFX cue (`countdown_5s`, `match_end`) from AssetManager.
+   * Plays an official SFX cue (`countdown_5s`, `match_end`) from AssetManager and resolves
+   * ONLY AFTER playback finishes (or is cancelled/muted).
    * Automatically falls back to procedural WebAudio synthesis if not yet loaded or unavailable.
    */
-  async playCue(cueId: CueTrackId): Promise<void> {
-    if (this.muted || this.sfxVolume <= 0) return;
+  playCue(cueId: CueTrackId): Promise<boolean> {
+    this.stopActiveCueOnly();
+    const promise = this.playCueInternal(cueId);
+    if (this.activeCueId === cueId) {
+      this.activeCuePromise = promise;
+    }
+    return promise;
+  }
+
+  /**
+   * Immediately silences active BGM, plays `cueId` to FULL completion (`onended` / `ended` /
+   * synth duration), and ONLY THEN starts `nextBgm` (if non-null and not superseded/cancelled).
+   * Matches native `WavLoopPlayer.StreamTrackSequence` 1:1.
+   */
+  async playCueThenBgm(
+    cueId: CueTrackId,
+    nextBgm: BgmTrackId | null,
+    options: { loop?: boolean; fadeMs?: number } = {},
+  ): Promise<boolean> {
+    const seqToken = ++this.pendingCueSequenceToken;
+    this.bgmPausedForMatchPause = false;
+    this.stopActiveCueOnly();
+    this.stopBgmInternal(0);
+
+    if (this.muted) {
+      if (nextBgm) {
+        this.activeBgm = nextBgm;
+        this.activeBgmLoop = options.loop ?? AUDIO_TRACKS[nextBgm].defaultLoop;
+        this.emitState();
+      }
+      return false;
+    }
+
+    if (this.sfxVolume > 0) {
+      const cuePromise = this.playCueInternal(cueId);
+      if (this.activeCueId === cueId) {
+        this.activeCuePromise = cuePromise;
+      }
+      await cuePromise;
+    }
+
+    if (seqToken !== this.pendingCueSequenceToken) return false;
+
+    if (this.muted) {
+      if (nextBgm) {
+        this.activeBgm = nextBgm;
+        this.activeBgmLoop = options.loop ?? AUDIO_TRACKS[nextBgm].defaultLoop;
+        this.emitState();
+      }
+      return false;
+    }
+
+    if (!nextBgm) return true;
+    return this.playBgmInternal(nextBgm, options);
+  }
+
+  /**
+   * Starts `nextBgm` only after any currently playing `cueId` finishes; if `cueId` has
+   * already finished (or is not playing), starts `nextBgm` immediately.
+   */
+  async playBgmAfterActiveCue(
+    cueId: CueTrackId,
+    nextBgm: BgmTrackId,
+    options: { loop?: boolean; fadeMs?: number } = {},
+  ): Promise<boolean> {
+    const seqToken = ++this.pendingCueSequenceToken;
+    this.bgmPausedForMatchPause = false;
+
+    if (!this.muted && this.activeCueId === cueId && this.activeCuePromise) {
+      await this.activeCuePromise;
+      if (seqToken !== this.pendingCueSequenceToken) return false;
+    } else {
+      this.stopActiveCueOnly();
+    }
+
+    return this.playBgmInternal(nextBgm, options);
+  }
+
+  private async playCueInternal(cueId: CueTrackId): Promise<boolean> {
+    const token = ++this.cueRequestToken;
+    if (this.muted || this.sfxVolume <= 0) return false;
+
+    this.activeCueId = cueId;
+    const clearCueRef = () => {
+      if (this.cueRequestToken === token) {
+        this.activeCueId = null;
+        this.activeCuePromise = null;
+        this.activeCueCancel = null;
+      }
+    };
+
     const track = AUDIO_TRACKS[cueId];
     const ctx = this.ensureContext();
 
@@ -662,7 +844,10 @@ export class AudioManager {
       if (!buffer && this.assetManager) {
         try {
           const bytes = await this.assetManager.getArrayBuffer(track.path);
-          if (this.muted || this.sfxVolume <= 0) return;
+          if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+            clearCueRef();
+            return false;
+          }
           if (bytes) {
             buffer = await ctx.decodeAudioData(bytes.slice(0));
             this.decodedBuffers.set(cueId, buffer);
@@ -672,17 +857,62 @@ export class AudioManager {
         }
       }
 
-      if (this.muted || this.sfxVolume <= 0) return;
+      if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+        clearCueRef();
+        return false;
+      }
 
       if (buffer) {
         try {
           const source = ctx.createBufferSource();
           source.buffer = buffer;
           source.connect(this.sfxGain);
-          source.start(0);
-          return;
+
+          return await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const durationSec =
+              typeof buffer!.duration === 'number' && Number.isFinite(buffer!.duration) && buffer!.duration > 0
+                ? buffer!.duration
+                : 0.5;
+            const fallbackMs = Math.max(50, Math.ceil(durationSec * 1000) + 120);
+            let timer: ReturnType<typeof setTimeout> | null = null;
+
+            const finish = (completed: boolean) => {
+              if (settled) return;
+              settled = true;
+              if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+              }
+              try {
+                source.onended = null;
+              } catch {
+                // Ignore read-only mock properties.
+              }
+              clearCueRef();
+              resolve(completed);
+            };
+
+            this.activeCueCancel = () => {
+              try {
+                source.stop();
+              } catch {
+                // Ignore already-stopped source errors.
+              }
+              try {
+                source.disconnect?.();
+              } catch {
+                // Ignore.
+              }
+              finish(false);
+            };
+
+            source.onended = () => finish(true);
+            timer = setTimeout(() => finish(true), fallbackMs);
+            source.start(0);
+          });
         } catch {
-          // Fall through to synthesized cue.
+          // Fall through to HTMLAudioElement / synthesized cue.
         }
       }
     }
@@ -691,21 +921,115 @@ export class AudioManager {
     if (typeof Audio !== 'undefined' && this.assetManager) {
       try {
         const url = await this.assetManager.getObjectUrl(track.path);
-        if (this.muted || this.sfxVolume <= 0) return;
+        if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+          clearCueRef();
+          return false;
+        }
         if (url) {
           const el = new Audio(url);
           el.muted = false;
           el.volume = this.sfxVolume;
-          await el.play();
-          return;
+
+          return await new Promise<boolean>((resolve) => {
+            let settled = false;
+            let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+            const onEnded = () => finish(true);
+            const onError = () => finish(false);
+
+            const detach = () => {
+              if (typeof el.removeEventListener === 'function') {
+                el.removeEventListener('ended', onEnded);
+                el.removeEventListener('error', onError);
+              }
+              try {
+                el.onended = null;
+                el.onerror = null;
+              } catch {
+                // Ignore.
+              }
+            };
+
+            const finish = (completed: boolean) => {
+              if (settled) return;
+              settled = true;
+              if (fallbackTimer !== null) {
+                clearTimeout(fallbackTimer);
+                fallbackTimer = null;
+              }
+              detach();
+              clearCueRef();
+              resolve(completed);
+            };
+
+            this.activeCueCancel = () => {
+              try {
+                el.pause();
+                el.src = '';
+              } catch {
+                // Ignore.
+              }
+              finish(false);
+            };
+
+            if (typeof el.addEventListener === 'function') {
+              el.addEventListener('ended', onEnded, { once: true });
+              el.addEventListener('error', onError, { once: true });
+            } else {
+              el.onended = onEnded;
+              el.onerror = onError;
+            }
+
+            void Promise.resolve(el.play())
+              .then(() => {
+                if (settled) return;
+                if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+                  this.activeCueCancel?.();
+                  return;
+                }
+                const durSec =
+                  typeof el.duration === 'number' && Number.isFinite(el.duration) && el.duration > 0
+                    ? el.duration
+                    : 0;
+                if (durSec > 0) {
+                  fallbackTimer = setTimeout(() => finish(true), Math.ceil(durSec * 1000) + 250);
+                } else if (typeof el.addEventListener !== 'function') {
+                  fallbackTimer = setTimeout(() => finish(true), 120);
+                }
+              })
+              .catch(() => {
+                finish(false);
+              });
+          });
         }
       } catch {
         // Fall through to procedural synthesis.
       }
     }
 
-    if (this.muted || this.sfxVolume <= 0) return;
+    if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+      clearCueRef();
+      return false;
+    }
+
     this.playSfx(cueId === 'countdown_5s' ? 'countdown-tick' : 'match-end');
+    const synthDurationMs = cueId === 'countdown_5s' ? 140 : 660;
+    return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        clearCueRef();
+        resolve(completed);
+      };
+      this.activeCueCancel = () => finish(false);
+      timer = setTimeout(() => finish(true), synthDurationMs);
+    });
   }
 
   /**
@@ -836,6 +1160,8 @@ export class AudioManager {
 
   dispose(): void {
     this.uninstallUnlock?.();
+    this.stopCue();
+    this.bgmPausedForMatchPause = false;
     this.teardownBgmElement();
     this.decodedBuffers.clear();
     this.listeners.clear();

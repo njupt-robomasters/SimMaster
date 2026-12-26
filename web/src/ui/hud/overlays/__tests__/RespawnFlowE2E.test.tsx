@@ -636,7 +636,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     expect(container.querySelector('[data-hud-modal="supply-ammo"]')).toBeNull();
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).not.toBeNull();
 
-    // Settlement hides RespawnCardModal and displays SettlementOverlay; clicking 再来一局 resets cleanly
+    // Settlement hides RespawnCardModal and displays SettlementOverlay; clicking native 重置比赛 resets cleanly
     act(() => {
       useAppStore.getState().commands.applyRefereeCommand?.('abort', undefined, 1);
     });
@@ -649,6 +649,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
         <SettlementOverlay
           snapshot={snap}
           viewerTeam="red"
+          canManageRoom
           onRematch={() => useAppStore.getState().commands.applyRefereeCommand?.('reset')}
         />
       );
@@ -660,10 +661,9 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     const burstLayer = overlayEl?.querySelector('[title="点击查看详细战绩"]') ?? null;
     clickBtn(burstLayer);
 
-    const rematchBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('再来一局'),
-    );
-    clickBtn(rematchBtn ?? null);
+    const resetBtn = document.querySelector<HTMLButtonElement>('[data-settlement-reset-btn]');
+    expect(resetBtn?.textContent).toContain('重置比赛');
+    clickBtn(resetBtn ?? null);
     expect(useAppStore.getState().matchSnapshot?.stage).toBe(MatchStage.NotStarted);
     expect(document.querySelector('[data-settlement-overlay]')).toBeNull();
 

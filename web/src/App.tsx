@@ -220,6 +220,12 @@ function SimMasterShell() {
         return;
       }
 
+      // Priority 0.5: z-[95] SettlementOverlay closes strictly via ESC without leaking to lower modals or ArenaEscConfirmModal
+      if (typeof document !== 'undefined' && document.querySelector('[data-settlement-overlay]')) {
+        consumedByFloatingEvent = e;
+        return;
+      }
+
       // Priority 1: z-[60] IdentityModal
       if (st.openOverlays.identityModal) {
         e.preventDefault();
