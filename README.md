@@ -70,6 +70,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 | `... web [--dev \| --port N \| --dir PATH \| --lan \| --no-open]` | 启动最新解包网页预览服（`release/unpacked/SimMaster-*-web/`，缺失时从 `release/dist/` 自动解包或构建打包，默认 `http://localhost:8080`，端口冲突自动顺延 `8081..8089`）并打开浏览器，或 `--dev` 启动 Vite 开发服 |
 | `... desktop [--dev]` | 启动 `release/unpacked/` 最新桌面客户端（缺失时从 `release/dist/` 自动解包），或 `--dev` 启动 Electron 开发模式 |
 | `... test` | 运行 `web/` Vitest、`desktop/` 共享内存测试与 `backend/` xUnit 测试 |
+| `... ci [--fast \| --with-simrender \| --only STEP,...]` | 本地预跑与 GitHub Actions 一致的 CI 校验（`tsc`、Vitest、前端构建、桌面端与脚本测试、`.NET 8` 引擎测试；`--fast` 跳过前端打包，`--with-simrender` 附加原生 `SimRender` Release 编译） |
 | `... package [--rid <rid> \| --web-only \| --skip-web \| --skip-zip \| --version <ver>]` | 产出 `release/dist/`（`*.zip` 与 `SHA256SUMS.txt`）与对称的 `release/unpacked/` 目录；`v*` 标签使用 `SimMaster-<tag>-*`，常规开发构建使用 `SimMaster-YYYYMMDD-HHmm-<sha>-*` |
 | `... clean [--all]` | 清理 `build/`（加 `--all` 同时清理 `release/` 与 `tmp/`） |
 | `python3 SimSensors.py [install-deps\|uvc\|hik\|serial\|lidar]` | Linux / WSL2 外设自检、预览与协议诊断工具（无参进入交互菜单） |

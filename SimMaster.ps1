@@ -161,6 +161,9 @@ Commands:
                                                release\unpacked\ and release\dist\
   build-assets [args...]                       Build shared compressed 3D assets and manifest
   test [engine args...]                        Run web, desktop, and backend unit tests
+  ci [--fast | --with-simrender | --only STEP,...]
+                                               Run local pre-push CI checks (tsc, vitest,
+                                               web build, desktop, scripts, .NET 8 tests)
   package [args...]                            Package release\dist\ (*.zip + SHA256SUMS.txt)
                                                and release\unpacked\
   clean [--all | -All]                         Remove build\ (pass --all / -All to also remove
@@ -339,6 +342,10 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
                 Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $Rest)
             }
+            'ci' {
+                Require-Tool 'node'
+                Invoke-Step 'node' (@('scripts/ci-check.mjs') + $Rest)
+            }
             'package' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $Rest) }
             'clean' {
                 $cleanAll = $false
@@ -401,6 +408,7 @@ function Start-InteractiveMenu {
         '8'  = @('test')
         '9'  = @('clean')
         '10' = @('install-deps')
+        '11' = @('ci', '--fast')
     }
 
     while ($true) {
@@ -416,12 +424,13 @@ function Start-InteractiveMenu {
         Write-Host '  8. test             运行 web / desktop / backend 单元测试'
         Write-Host '  9. clean            清理 build/ 中间编译产物'
         Write-Host ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符'
+        Write-Host ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）'
         Write-Host '  0. 退出'
         Write-Host ''
 
         $rawChoice = $null
         if (Test-ConsoleInputRedirected) {
-            Write-Host -NoNewline '请选择编号 [0-10]: '
+            Write-Host -NoNewline '请选择编号 [0-11]: '
             $rawChoice = [Console]::In.ReadLine()
             if ($null -eq $rawChoice) {
                 Write-Host ''
@@ -429,7 +438,7 @@ function Start-InteractiveMenu {
             }
         } else {
             try {
-                $rawChoice = Read-Host '请选择编号 [0-10]'
+                $rawChoice = Read-Host '请选择编号 [0-11]'
             } catch {
                 return
             }

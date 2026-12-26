@@ -737,9 +737,10 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(ensuredProfiles).toHaveLength(0);
     expect(rafQueue.length).toBeGreaterThanOrEqual(1);
 
-    // Flush the yielded animation frame -> loads robot model, syncs seat, finishes at 100% -> null
-    while (rafQueue.length > 0) {
-      rafQueue.shift()!(1032);
+    // Flush only the currently queued animation frame callbacks so a self-rescheduling render loop cannot spin
+    const pendingRaf = rafQueue.splice(0, rafQueue.length);
+    for (const cb of pendingRaf) {
+      cb(1032);
     }
     await loginPromise;
 
@@ -779,15 +780,18 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(useAppStore.getState().selectedTeam).toBe('spectator');
     expect(useAppStore.getState().selectedRobotId).toBe(0);
 
-    // Verify background idle pre-warm loads both built-in models (wheel_leg & tunnel_sentry) after 300ms
-    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
-      cb(1400);
-      return 1;
-    });
+    // Verify background idle pre-warm loads both built-in models (wheel_leg & tunnel_sentry) after 300ms.
+    // Restore async rAF (instead of invoking callbacks synchronously) so ArenaViewportController's
+    // self-rescheduling render loop never recurses synchronously into a stack overflow.
+    globalThis.requestAnimationFrame = origRaf;
     ensuredProfiles.length = 0;
-    await new Promise((r) => setTimeout(r, 380));
-    expect(ensuredProfiles).toContain('wheel_leg');
-    expect(ensuredProfiles).toContain('tunnel_sentry');
+    await vi.waitFor(
+      () => {
+        expect(ensuredProfiles).toContain('wheel_leg');
+        expect(ensuredProfiles).toContain('tunnel_sentry');
+      },
+      { timeout: 1000 },
+    );
 
     unsubProgress();
     ctrl.dispose();
