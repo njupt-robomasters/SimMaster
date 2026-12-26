@@ -10,23 +10,15 @@
 **网页端**打开浏览器即可体验 3D 赛场直控与跨网联机；**桌面端**内置便携 Renode 直接运行真实电控固件（STM32F407 / STM32H723），并通过 USB/IP 与 UDP 虚拟海康 U3V / UVC 工业相机、USB CDC 串口与 MID-360 激光雷达，无缝接入战队现有的自瞄与导航算法。
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/">
-    <img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-Web%20%E7%9B%B4%E8%BE%BE-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=18181B" alt="在线体验" />
-  </a>
-  &nbsp;
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases">
-    <img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%C2%B7%20Linux-334155?style=for-the-badge&logo=github&logoColor=white&labelColor=18181B" alt="下载桌面端" />
-  </a>
+  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.pages.dev-2ea44f?style=flat" alt="在线体验" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux-0969da?style=flat" alt="下载桌面端" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/version-v0.1.0-blue?style=flat" alt="Version v0.1.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/Version-v0.1.0-2563EB?style=flat-square&labelColor=18181B" alt="Version v0.1.0" /></a>
-  <img src="https://img.shields.io/badge/Platform-Web%20%C2%B7%20Windows%20%C2%B7%20Linux-334155?style=flat-square&labelColor=18181B" alt="Platform Web, Windows, Linux" />
-  <img src="https://img.shields.io/badge/Engine-WebGPU%20%C2%B7%20MuJoCo%20%C2%B7%20Renode%20%C2%B7%20Diligent%20RT-0284C7?style=flat-square&labelColor=18181B" alt="Engine Stack" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%C2%B7%20CC%20BY--NC--SA%204.0-334155?style=flat-square&labelColor=18181B" alt="License" /></a>
-</p>
-
-<p>
+  <a href="https://preview.simmaster.pages.dev/"><strong>在线体验</strong></a> ·
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>下载桌面端</strong></a> ·
   <a href="#赛场与双渲染引擎">赛场与画面</a> ·
   <a href="#内置开源战车">内置战车</a> ·
   <a href="#四大仿真流程">仿真流程</a> ·

@@ -10,23 +10,15 @@ An open-source simulation platform for **RoboMaster 2027** covering **direct gam
 Launch the **Web edition** in your browser for instant 3D play and cross-network multiplayer; run the **Desktop edition** with bundled portable Renode to execute real STM32F407 / STM32H723 firmware and expose virtual Hikvision U3V / UVC industrial cameras, USB CDC serial ports, and Livox MID-360 LiDAR over USB/IP & UDP straight into your team's existing vision and navigation stacks.
 
 <p>
-  <a href="https://preview.simmaster.pages.dev/">
-    <img src="https://img.shields.io/badge/Live%20Demo-Play%20in%20Browser-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=18181B" alt="Live Demo" />
-  </a>
-  &nbsp;
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases">
-    <img src="https://img.shields.io/badge/Download%20Desktop-Windows%20%C2%B7%20Linux-334155?style=for-the-badge&logo=github&logoColor=white&labelColor=18181B" alt="Download Desktop" />
-  </a>
+  <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.pages.dev-2ea44f?style=flat" alt="Web Demo" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux-0969da?style=flat" alt="Desktop Downloads" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/version-v0.1.0-blue?style=flat" alt="Version v0.1.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/Version-v0.1.0-2563EB?style=flat-square&labelColor=18181B" alt="Version v0.1.0" /></a>
-  <img src="https://img.shields.io/badge/Platform-Web%20%C2%B7%20Windows%20%C2%B7%20Linux-334155?style=flat-square&labelColor=18181B" alt="Platform Web, Windows, Linux" />
-  <img src="https://img.shields.io/badge/Engine-WebGPU%20%C2%B7%20MuJoCo%20%C2%B7%20Renode%20%C2%B7%20Diligent%20RT-0284C7?style=flat-square&labelColor=18181B" alt="Engine Stack" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%C2%B7%20CC%20BY--NC--SA%204.0-334155?style=flat-square&labelColor=18181B" alt="License" /></a>
-</p>
-
-<p>
+  <a href="https://preview.simmaster.pages.dev/"><strong>Web Demo</strong></a> ·
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><strong>Download Desktop</strong></a> ·
   <a href="#arenas--dual-rendering-engines">Arenas &amp; Visuals</a> ·
   <a href="#built-in-open-source-robots">Robots</a> ·
   <a href="#four-simulation-workflows">Workflows</a> ·
