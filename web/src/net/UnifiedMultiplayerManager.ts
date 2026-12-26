@@ -90,6 +90,9 @@ export class UnifiedMultiplayerManager {
   private bcTransport: BroadcastChannelRoomTransport | null = null;
   private lobbyDirectory: WebRtcLobbyDirectory | null = null;
   private bcLobbyDirectory: BroadcastChannelLobbyDirectory | null = null;
+  private webrtcLobbyInitPromise: Promise<void> | null = null;
+  private lobbyDiscoveryActive = false;
+  private wasEngineConnectedForLobby = false;
   private lanClient: LanWsClient | null = null;
   private lanHostRelayClient: LanWsClient | null = null;
   private hostedHasPassword = false;
@@ -150,13 +153,20 @@ export class UnifiedMultiplayerManager {
 
     const engineSnap = this.engine.getSnapshot();
     this.mdnsRooms = [...engineSnap.lanRooms];
+    this.wasEngineConnectedForLobby = engineSnap.status === 'connected';
     this.snapshot = createInitialMultiplayerSnapshot(this.mdnsRooms, engineSnap.capabilities, this.hostMigration.getSnapshot());
 
     this.unsubscribers.push(
       this.engine.subscribe((snap) => {
+        const wasConnected = this.wasEngineConnectedForLobby;
+        const isNowConnected = snap.status === 'connected';
+        this.wasEngineConnectedForLobby = isNowConnected;
         this.mdnsRooms = snap.lanRooms;
         this.recomputeSeatEligibility(snap.capabilities);
         this.rebuildDirectory();
+        if (isNowConnected && !wasConnected && this.lobbyDiscoveryActive) {
+          void this.engine.requestLanDiscovery().catch(() => {});
+        }
       }),
       this.engine.onLanRooms((rooms) => { this.mdnsRooms = rooms; this.rebuildDirectory(); }),
       this.engine.onNetRelay((ev) => this.sendRawChannelBytes(ev.channel, ev.data, ev.peerId)),
@@ -229,13 +239,16 @@ export class UnifiedMultiplayerManager {
   }
 
   async startLobbyDiscovery(): Promise<void> {
+    this.lobbyDiscoveryActive = true;
+    this.rebuildDirectory();
+
     // 1. BroadcastChannel local directory runs IMMEDIATELY and NEVER awaits TURN / WebRTC!
     const bcTask = this.ensureBcLobbyDirectory();
 
     // 2. Local desktop engine mDNS discovery runs independently.
-    if (this.engine.isConnected()) {
-      void this.engine.requestLanDiscovery().catch(() => {});
-    }
+    const lanDiscoverTask = this.engine.isConnected()
+      ? this.engine.requestLanDiscovery().catch(() => {})
+      : Promise.resolve();
 
     // 3. Auto-probe current browser LAN HTTP origin (`/lan-room`) independently.
     const lanOriginTask = this.probeCurrentOriginLanRoom().catch(() => {});
@@ -244,10 +257,11 @@ export class UnifiedMultiplayerManager {
     //    so a TURN failure or slow WAN never blocks local BroadcastChannel / LAN scanning.
     const webrtcTask = this.ensureWebRtcLobbyDirectory().catch(() => {});
 
-    await Promise.all([bcTask, lanOriginTask, webrtcTask]);
+    await Promise.all([bcTask, lanDiscoverTask, lanOriginTask, webrtcTask]);
   }
 
   async stopLobbyDiscovery(): Promise<void> {
+    this.lobbyDiscoveryActive = false;
     if (this.lobbyDirectory) {
       await this.lobbyDirectory.stop();
       this.lobbyDirectory = null;
@@ -1825,29 +1839,75 @@ export class UnifiedMultiplayerManager {
       this.lobbyDirectory.queryNow();
       return;
     }
-    let iceServers: RTCIceServer[] = [];
-    try {
-      const iceConfig = await this.turn.resolve({ peerId: this.identity.getIdentity()?.publicPlayerId ?? 'lobby' });
-      iceServers = iceConfig.iceServers;
-    } catch {
-      // Even if TURN resolution fails, direct MQTT WS lobby discovery can still operate cleanly!
-      iceServers = [];
-    }
-    const existingAfterAwait = this.getLobbyDirectory();
-    if (existingAfterAwait) {
-      existingAfterAwait.queryNow();
+    if (this.webrtcLobbyInitPromise) {
+      await this.webrtcLobbyInitPromise;
+      this.getLobbyDirectory()?.queryNow();
       return;
     }
-    const dir = new WebRtcLobbyDirectory({
-      iceServers,
-      mqttRelayUrls: this.relays.getEnabledUrls('mqtt'),
-      nostrRelayUrls: this.relays.getEnabledUrls('nostr'),
-      strategyLoader: this.webrtcStrategyLoader,
-      mqttWebSocketImpl: this.mqttWebSocketImpl,
-    });
-    this.lobbyDirectory = dir;
-    dir.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
-    await dir.start();
+
+    const initTask = (async () => {
+      let iceServers: RTCIceServer[] = [];
+      try {
+        const turnPromise = this.turn.resolve({
+          peerId: this.identity.getIdentity()?.publicPlayerId ?? 'lobby',
+        });
+        const iceConfig = await new Promise<{ iceServers: RTCIceServer[] }>((resolve) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              resolve({ iceServers: [] });
+            }
+          }, 1500);
+          void turnPromise
+            .then((cfg) => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(cfg);
+              }
+            })
+            .catch(() => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve({ iceServers: [] });
+              }
+            });
+        });
+        iceServers = iceConfig.iceServers;
+      } catch {
+        // Even if TURN resolution fails, direct MQTT WS lobby discovery can still operate cleanly!
+        iceServers = [];
+      }
+      if (!this.lobbyDiscoveryActive && !this.snapshot.isHost) {
+        return;
+      }
+      const existingAfterAwait = this.getLobbyDirectory();
+      if (existingAfterAwait) {
+        existingAfterAwait.queryNow();
+        return;
+      }
+      const dir = new WebRtcLobbyDirectory({
+        iceServers,
+        mqttRelayUrls: this.relays.getEnabledUrls('mqtt'),
+        nostrRelayUrls: this.relays.getEnabledUrls('nostr'),
+        strategyLoader: this.webrtcStrategyLoader,
+        mqttWebSocketImpl: this.mqttWebSocketImpl,
+      });
+      this.lobbyDirectory = dir;
+      dir.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
+      await dir.start();
+    })();
+
+    this.webrtcLobbyInitPromise = initTask;
+    try {
+      await initTask;
+    } finally {
+      if (this.webrtcLobbyInitPromise === initTask) {
+        this.webrtcLobbyInitPromise = null;
+      }
+    }
   }
 
   private async probeCurrentOriginLanRoom(): Promise<void> {

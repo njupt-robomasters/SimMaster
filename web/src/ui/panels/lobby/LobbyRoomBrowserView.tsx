@@ -25,6 +25,9 @@ import {
   RoomSourceBadge,
 } from './lobbyBadges';
 
+export const LOBBY_INITIAL_SCAN_MIN_MS = 1600;
+export const LOBBY_AUTO_REFRESH_INTERVAL_MS = 4000;
+
 export interface LobbyRoomBrowserViewProps {
   copiedKey: string | null;
   onCopyText: (text: string, key: string) => void;
@@ -77,6 +80,7 @@ export function LobbyRoomBrowserView({
   const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
   const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
   const commands = useAppStore((s) => s.commands);
+  const refreshRoomsCmd = useAppStore((s) => s.commands.refreshRooms);
   const setIdentity = useAppStore((s) => s.setIdentity);
   const pushToast = useAppStore((s) => s.pushToast);
   const setScreen = useAppStore((s) => s.setScreen);
@@ -95,6 +99,10 @@ export function LobbyRoomBrowserView({
   const [quickCode, setQuickCode] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [initialScanning, setInitialScanning] = useState(
+    () => useAppStore.getState().rooms.length === 0,
+  );
+  const discoveryInFlightRef = useRef(false);
   const [joiningKey, setJoiningKey] = useState<string | null>(null);
   const joiningKeyRef = useRef<string | null>(null);
 
@@ -108,21 +116,87 @@ export function LobbyRoomBrowserView({
     }
   }, [identity, platformUsername]);
 
-  // Automatically start/refresh room directory discovery upon entering Join Match.
+  // Clear the initial scanning state immediately as soon as any room arrives.
   useEffect(() => {
-    void Promise.resolve(useAppStore.getState().commands.refreshRooms?.()).catch(() => {});
-  }, []);
+    if (rooms.length > 0 && initialScanning) {
+      setInitialScanning(false);
+    }
+  }, [rooms.length, initialScanning]);
+
+  // Automatically start/refresh room directory discovery upon entering Join Match
+  // (re-arming immediately if `commands.refreshRooms` registers shortly after mount),
+  // keep a clean scanning state during the initial sweep, and gently auto-poll while open.
+  useEffect(() => {
+    let disposed = false;
+    const needsInitialScan = useAppStore.getState().rooms.length === 0;
+    let initialTimerDone = !needsInitialScan;
+    let initialPromiseDone = !needsInitialScan;
+
+    const finishInitialScanIfReady = () => {
+      if (!disposed && initialTimerDone && initialPromiseDone) {
+        setInitialScanning((cur) => (cur ? false : cur));
+      }
+    };
+
+    const initialScanTimer = needsInitialScan
+      ? window.setTimeout(() => {
+          initialTimerDone = true;
+          finishInitialScanIfReady();
+        }, LOBBY_INITIAL_SCAN_MIN_MS)
+      : null;
+
+    if (!refreshRoomsCmd) {
+      initialPromiseDone = true;
+      return () => {
+        disposed = true;
+        if (initialScanTimer !== null) window.clearTimeout(initialScanTimer);
+      };
+    }
+
+    if (needsInitialScan) {
+      setInitialScanning((cur) => (cur ? cur : true));
+    }
+
+    const runDiscovery = (isInitial: boolean) => {
+      if (disposed || discoveryInFlightRef.current) return;
+      discoveryInFlightRef.current = true;
+      void Promise.resolve(refreshRoomsCmd())
+        .catch(() => {})
+        .finally(() => {
+          discoveryInFlightRef.current = false;
+          if (isInitial && needsInitialScan) {
+            initialPromiseDone = true;
+            finishInitialScanIfReady();
+          }
+        });
+    };
+
+    runDiscovery(true);
+
+    const autoPollTimer = window.setInterval(() => {
+      runDiscovery(false);
+    }, LOBBY_AUTO_REFRESH_INTERVAL_MS);
+
+    return () => {
+      disposed = true;
+      discoveryInFlightRef.current = false;
+      if (initialScanTimer !== null) window.clearTimeout(initialScanTimer);
+      window.clearInterval(autoPollTimer);
+    };
+  }, [refreshRoomsCmd]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await commands.refreshRooms?.();
+      await refreshRoomsCmd?.();
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
     } finally {
       setRefreshing(false);
     }
   };
+
+  const isScanningRooms = initialScanning || refreshing;
 
   const handleSaveNickname = async () => {
     const nextName = nicknameDraft.trim().slice(0, 32);
@@ -449,16 +523,35 @@ export function LobbyRoomBrowserView({
 
             <div className="flex-1 min-h-0 overflow-y-auto sm-scroll pr-0.5" data-lobby-room-list>
               {rooms.length === 0 ? (
-                <div className="h-full min-h-[220px] flex flex-col items-center justify-center py-10 px-4 text-center space-y-2 rounded-[3px] bg-[#0B121F]/60 border border-[#223348]/85">
-                  <Users className="w-7 h-7 text-[#456284]" />
-                  <p className="text-[12.5px] text-[#9BB0C9]">
-                    {isEn ? 'No public rooms discovered yet' : '暂未发现可用公开房间'}
-                  </p>
-                  <p className="text-[11px] text-[#667F9B]">
-                    {isEn
-                      ? 'Click Refresh above or enter a 6-digit room code on the right to connect directly'
-                      : '可点击上方刷新列表，或在右侧输入 6 位房间号直连'}
-                  </p>
+                <div
+                  data-lobby-empty-state={isScanningRooms ? 'scanning' : 'empty'}
+                  className="h-full min-h-[220px] flex flex-col items-center justify-center py-10 px-4 text-center space-y-2 rounded-[3px] bg-[#0B121F]/60 border border-[#223348]/85"
+                >
+                  {isScanningRooms ? (
+                    <>
+                      <RefreshCw className="w-6 h-6 text-[#00B4D8] animate-spin" />
+                      <p className="text-[12.5px] text-[#C4D6EA]">
+                        {isEn ? 'Searching for public rooms…' : '正在搜索公开房间…'}
+                      </p>
+                      <p className="text-[11px] text-[#667F9B]">
+                        {isEn
+                          ? 'Scanning LAN & online lobbies automatically, or enter a 6-digit room code on the right'
+                          : '正在自动扫描局域网与公开房间，也可在右侧输入 6 位房间号直连'}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Users className="w-7 h-7 text-[#456284]" />
+                      <p className="text-[12.5px] text-[#9BB0C9]">
+                        {isEn ? 'No public rooms discovered yet' : '暂未发现可用公开房间'}
+                      </p>
+                      <p className="text-[11px] text-[#667F9B]">
+                        {isEn
+                          ? 'Auto-scanning in background · Click Refresh above or enter a 6-digit room code on the right'
+                          : '后台将持续自动扫描 · 可点击上方刷新列表，或在右侧输入 6 位房间号直连'}
+                      </p>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">{rooms.map(renderRoomRow)}</div>
