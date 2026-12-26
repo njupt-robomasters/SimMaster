@@ -82,6 +82,8 @@ export interface RenderShmBackendOptions {
   onRayFallback?: (event: RenderRayFallbackEvent) => void;
 }
 
+import type { DesktopClearCacheResult } from '@/identity/webCacheCleaner';
+
 export interface SimMasterDesktopBridge {
   readonly isElectron?: boolean;
   readonly platform?: string;
@@ -133,6 +135,7 @@ export interface SimMasterDesktopBridge {
     cb: (payload: { url: string; action: string; params: Record<string, string> }) => void
   ) => () => void;
   getEngineEndpoint?: () => Promise<{ host: string; port: number; wsUrl: string; healthUrl: string }>;
+  clearCache?: () => Promise<DesktopClearCacheResult>;
 }
 
 declare global {

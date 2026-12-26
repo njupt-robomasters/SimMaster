@@ -92,12 +92,15 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
     public EngineSessionHost(EngineCliOptions options)
     {
-        _paths = UserDataPaths.Resolve(cliConfigDir: options.ConfigDir, cliLogDir: options.LogDir);
+        _paths = UserDataPaths.Resolve(
+            cliConfigDir: options.ConfigDir,
+            cliLogDir: options.LogDir,
+            cliCacheDir: options.CacheDir);
         Directory.CreateDirectory(_paths.ConfigDir);
         Directory.CreateDirectory(_paths.LogsDir);
 
         _logger = new RollingLogger(_paths.LogsDir, SimMaster.Core.LogLevel.Info, componentName: "SimMaster.Engine", filePrefix: "SimMasterEngine");
-        LogInfo("BOOT", $"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} initializing (PID={Environment.ProcessId}, config={_paths.ConfigDir}, logs={_paths.LogsDir})");
+        LogInfo("BOOT", $"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} initializing (PID={Environment.ProcessId}, config={_paths.ConfigDir}, logs={_paths.LogsDir}, cache={_paths.CacheDir})");
 
         _assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
         _renodeDir = EngineAssetLocator.DiscoverRenodeDir(options.RenodeDir, _paths.AppRootDir, _assets.RepoRoot);
@@ -721,6 +724,192 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         LogInfo("LOGS", $"Updated log policy: level={_logger.MinLevel} maxBytes={_logger.MaxTotalBytes} retentionDays={_logger.RetentionDays}");
         await _render.NotifyLogPolicyChangedAsync(_logger.MinLevel, _logger.MaxTotalBytes, _logger.RetentionDays, ct).ConfigureAwait(false);
+    }
+
+    public async Task<CacheClearResponseDto> ClearCacheAsync(CancellationToken ct = default)
+    {
+        var cacheDir = string.IsNullOrWhiteSpace(_paths.CacheDir)
+            ? Path.Combine(_paths.ConfigDir, "cache")
+            : _paths.CacheDir;
+        var shaderCacheDir = _paths.ShaderCacheDir;
+        var physicsCacheDir = _paths.PhysicsCacheDir;
+
+        var renderStopped = false;
+        try
+        {
+            renderStopped = await _render.StopAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogWarn("CACHE", $"Stopping render before cache clear failed: {ex.Message}");
+        }
+
+        long clearedBytes = 0;
+        int deletedFiles = 0;
+        int lockedFilesCount = 0;
+
+        var (shaderBytes, shaderDeleted, shaderLocked) = DeleteDirectoryContentsSafely(shaderCacheDir);
+        clearedBytes += shaderBytes;
+        deletedFiles += shaderDeleted;
+        lockedFilesCount += shaderLocked;
+
+        var (physicsBytes, physicsDeleted, physicsLocked) = DeleteDirectoryContentsSafely(physicsCacheDir);
+        clearedBytes += physicsBytes;
+        deletedFiles += physicsDeleted;
+        lockedFilesCount += physicsLocked;
+
+        var (manifestBytes, manifestDeleted, manifestLocked) = DeleteFileSafely(_paths.CacheManifestPath);
+        clearedBytes += manifestBytes;
+        deletedFiles += manifestDeleted;
+        lockedFilesCount += manifestLocked;
+
+        // Clean up cross-process lock file without counting it as a locked failure if another live reader holds it.
+        var lockPath = Path.Combine(cacheDir, ".manifest.lock");
+        if (File.Exists(lockPath))
+        {
+            try { File.Delete(lockPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        // Remove any stray derived cache/temp files directly inside CacheDir while never touching Chromium Cache_Data or settings.json.
+        if (Directory.Exists(cacheDir) && !IsReparsePoint(cacheDir))
+        {
+            try
+            {
+                foreach (var filePath in Directory.EnumerateFiles(cacheDir))
+                {
+                    var name = Path.GetFileName(filePath);
+                    if (!IsDerivedCacheRootFile(name)) continue;
+                    var (fb, fd, fl) = DeleteFileSafely(filePath);
+                    clearedBytes += fb;
+                    deletedFiles += fd;
+                    lockedFilesCount += fl;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogWarn("CACHE", $"Enumerating cache root '{cacheDir}' failed: {ex.Message}");
+            }
+        }
+
+        var shaderCacheCleared = shaderLocked == 0 && !DirectoryHasRemainingFiles(shaderCacheDir);
+        var physicsCacheCleared = physicsLocked == 0 && !DirectoryHasRemainingFiles(physicsCacheDir);
+        var restartRequired = lockedFilesCount > 0;
+        var ok = lockedFilesCount == 0;
+
+        LogInfo(
+            "CACHE",
+            $"Cleared derived caches in '{cacheDir}': deletedFiles={deletedFiles}, clearedBytes={clearedBytes}, " +
+            $"shaderCacheCleared={shaderCacheCleared}, physicsCacheCleared={physicsCacheCleared}, " +
+            $"renderStopped={renderStopped}, lockedFiles={lockedFilesCount}");
+
+        return new CacheClearResponseDto(
+            Ok: ok,
+            ClearedBytes: clearedBytes,
+            DeletedFiles: deletedFiles,
+            RenderShaderCacheCleared: shaderCacheCleared,
+            PhysicsCacheCleared: physicsCacheCleared,
+            CacheDir: cacheDir,
+            ShaderCachePath: shaderCacheDir,
+            LockedFilesCount: lockedFilesCount,
+            RenderStopped: renderStopped,
+            RestartRequired: restartRequired);
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try { return File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint); }
+        catch { return false; }
+    }
+
+    private static bool IsDerivedCacheRootFile(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        return fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".mjb", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".dxil", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".dxbc", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".spv", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".air", StringComparison.OrdinalIgnoreCase)
+            || (fileName.StartsWith("pso_", StringComparison.OrdinalIgnoreCase)
+                && fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static (long Bytes, int Deleted, int Locked) DeleteFileSafely(string filePath)
+    {
+        if (!File.Exists(filePath)) return (0L, 0, 0);
+        long size = 0L;
+        try { size = new FileInfo(filePath).Length; } catch { }
+        try
+        {
+            File.Delete(filePath);
+            return (size, 1, 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (0L, 0, 1);
+        }
+    }
+
+    private static (long Bytes, int Deleted, int Locked) DeleteDirectoryContentsSafely(string dirPath)
+    {
+        if (!Directory.Exists(dirPath)) return (0L, 0, 0);
+        if (IsReparsePoint(dirPath)) return (0L, 0, 0);
+
+        long bytes = 0L;
+        int deleted = 0;
+        int locked = 0;
+
+        try
+        {
+            foreach (var subDir in Directory.EnumerateDirectories(dirPath))
+            {
+                var (sb, sd, sl) = DeleteDirectoryContentsSafely(subDir);
+                bytes += sb;
+                deleted += sd;
+                locked += sl;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            locked++;
+        }
+
+        try
+        {
+            foreach (var filePath in Directory.EnumerateFiles(dirPath))
+            {
+                var (fb, fd, fl) = DeleteFileSafely(filePath);
+                bytes += fb;
+                deleted += fd;
+                locked += fl;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            locked++;
+        }
+
+        if (locked == 0)
+        {
+            try { Directory.Delete(dirPath, recursive: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        return (bytes, deleted, locked);
+    }
+
+    private static bool DirectoryHasRemainingFiles(string dirPath)
+    {
+        if (!Directory.Exists(dirPath) || IsReparsePoint(dirPath)) return false;
+        try
+        {
+            return Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories).Any();
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     internal Task SendReplyAsync<T>(string clientId, string type, T payload, string? reqId, CancellationToken ct) =>

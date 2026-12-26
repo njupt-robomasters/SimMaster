@@ -191,6 +191,8 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   getEngineEndpoint: () => ipcRenderer.invoke('simmaster:get-engine-endpoint'),
 
+  clearCache: () => ipcRenderer.invoke('simmaster:clear-cache'),
+
   onEngineEndpoint: (cb) => subscribe('simmaster:engine-endpoint', cb),
 
   getUpdateState: () => ipcRenderer.invoke('simmaster:get-update-state'),

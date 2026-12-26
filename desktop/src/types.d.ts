@@ -66,6 +66,20 @@ export interface DesktopEngineEndpoint {
   executable: string | null;
 }
 
+export interface DesktopClearCacheResult {
+  ok: boolean;
+  clearedBytes: number;
+  deletedFiles: number;
+  shaderCacheCleared: boolean;
+  shaderCachePath: string | null;
+  physicsCacheCleared?: boolean;
+  browserCacheCleared?: boolean;
+  renderStopped?: boolean;
+  lockedFilesCount: number;
+  restartRequired?: boolean;
+  error?: string | null;
+}
+
 export interface SimMasterDesktopBridge {
   readonly isElectron: true;
   readonly platform: string;
@@ -91,6 +105,7 @@ export interface SimMasterDesktopBridge {
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;
   onKeyIntercept(cb: (payload: { key: string; fullscreen?: boolean; blocked?: boolean }) => void): () => void;
   getEngineEndpoint(): Promise<DesktopEngineEndpoint>;
+  clearCache(): Promise<DesktopClearCacheResult>;
   onEngineEndpoint(cb: (endpoint: DesktopEngineEndpoint) => void): () => void;
   notifyRendererReady(): void;
 }

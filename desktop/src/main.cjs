@@ -1,11 +1,17 @@
 'use strict';
 
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+
+const {
+  ELECTRON_SAFE_CLEAR_STORAGES,
+  clearDesktopCaches,
+} = require('./cache-cleaner.cjs');
 
 const {
   parseCliArgs,
@@ -41,6 +47,7 @@ const cli = parseCliArgs(process.argv.slice(1));
 // Redirect Electron userData when automated tests pass --config-dir
 const configDir = cli.configDir || app.getPath('userData');
 const logDir = cli.logDir || path.join(configDir, 'logs');
+const cacheDir = cli.cacheDir || path.join(configDir, 'cache');
 if (cli.configDir) {
   app.setPath('userData', cli.configDir);
 }
@@ -623,6 +630,7 @@ function startEmbeddedEngineIfAvailable() {
     '--exit-on-stdin-eof',
     '--config-dir', configDir,
     '--log-dir', logDir,
+    '--cache-dir', cacheDir,
   ];
   // Only pass --port when explicitly requested on CLI; otherwise allow SimMaster.Engine
   // to bind 18740 with automatic 18740..18744 fallback if the default port is busy.
@@ -762,6 +770,59 @@ function stopEmbeddedEngineSync() {
   engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
 }
 
+function requestEngineCacheClearAsync(timeoutMs = 6000) {
+  const port = engineEndpoint && Number(engineEndpoint.port);
+  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/cache/clear',
+        method: 'POST',
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              finish(JSON.parse(body));
+              return;
+            } catch {
+              finish(null);
+              return;
+            }
+          }
+          finish(null);
+        });
+      },
+    );
+    req.on('timeout', () => {
+      try {
+        req.destroy();
+      } catch {
+        // Ignore destroy errors
+      }
+      finish(null);
+    });
+    req.on('error', () => finish(null));
+    req.end();
+  });
+}
+
 async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
   const proc = engineProcess;
   if (!proc) return;
@@ -796,6 +857,59 @@ async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN
     });
   }
   engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+}
+
+function requestEngineCacheClearAsync(timeoutMs = 6000) {
+  const port = engineEndpoint && Number(engineEndpoint.port);
+  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/cache/clear',
+        method: 'POST',
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              finish(JSON.parse(body));
+              return;
+            } catch {
+              finish(null);
+              return;
+            }
+          }
+          finish(null);
+        });
+      },
+    );
+    req.on('timeout', () => {
+      try {
+        req.destroy();
+      } catch {
+        // Ignore destroy errors
+      }
+      finish(null);
+    });
+    req.on('error', () => finish(null));
+    req.end();
+  });
 }
 
 function resetShmIpcState() {
@@ -1191,6 +1305,32 @@ function registerIpcHandlers() {
   ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
 
   ipcMain.handle('simmaster:get-engine-endpoint', async () => engineEndpoint);
+
+  ipcMain.handle('simmaster:clear-cache', async () => {
+    return clearDesktopCaches({
+      configDir,
+      cacheDir,
+      userDataDir: app.getPath('userData'),
+      installDir: resolveInstallDir(),
+      platform: process.platform,
+      closeShm: () => {
+        resetShmIpcState();
+        shmReader.close();
+      },
+      requestEngineCacheClear: () => requestEngineCacheClearAsync(6000),
+      clearSessionCaches: async (storages = ELECTRON_SAFE_CLEAR_STORAGES) => {
+        const ses = session && session.defaultSession;
+        if (!ses) return;
+        await ses.clearCache();
+        if (typeof ses.clearCodeCaches === 'function') {
+          await ses.clearCodeCaches({});
+        }
+        // Strictly omit 'localstorage' & 'indexdb' so Ed25519 identity stays intact.
+        await ses.clearStorageData({ storages: [...storages] });
+      },
+      logger: appendLog,
+    });
+  });
 
   ipcMain.handle('simmaster:getSystemUsername', async () => resolveSystemUsername());
 

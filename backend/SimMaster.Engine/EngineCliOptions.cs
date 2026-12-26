@@ -14,6 +14,7 @@ public sealed record EngineCliOptions
     public string? RenderPath { get; init; }
     public string? ConfigDir { get; init; }
     public string? LogDir { get; init; }
+    public string? CacheDir { get; init; }
     public bool LoopbackOnly { get; init; }
     public bool ExitOnStdinEof { get; init; }
     public bool ShowHelp { get; init; }
@@ -29,6 +30,7 @@ public sealed record EngineCliOptions
         string? renderPath = null;
         string? configDir = null;
         string? logDir = null;
+        string? cacheDir = null;
         bool loopbackOnly = false;
         bool exitOnStdinEof = false;
         bool showHelp = false;
@@ -75,6 +77,9 @@ public sealed record EngineCliOptions
                 case "--log-dir":
                     if (TryReadNext(args, ref i, out var l)) logDir = Path.GetFullPath(l);
                     break;
+                case "--cache-dir":
+                    if (TryReadNext(args, ref i, out var cd)) cacheDir = Path.GetFullPath(cd);
+                    break;
                 default:
                     if (arg.StartsWith("--port=", StringComparison.Ordinal)
                         && int.TryParse(arg["--port=".Length..], out var eqPort)
@@ -92,6 +97,8 @@ public sealed record EngineCliOptions
                         configDir = Path.GetFullPath(arg["--config-dir=".Length..]);
                     else if (arg.StartsWith("--log-dir=", StringComparison.Ordinal))
                         logDir = Path.GetFullPath(arg["--log-dir=".Length..]);
+                    else if (arg.StartsWith("--cache-dir=", StringComparison.Ordinal))
+                        cacheDir = Path.GetFullPath(arg["--cache-dir=".Length..]);
                     break;
             }
         }
@@ -104,6 +111,7 @@ public sealed record EngineCliOptions
             RenderPath = renderPath,
             ConfigDir = configDir,
             LogDir = logDir,
+            CacheDir = cacheDir,
             LoopbackOnly = loopbackOnly,
             ExitOnStdinEof = exitOnStdinEof,
             ShowHelp = showHelp,
@@ -136,6 +144,7 @@ public sealed record EngineCliOptions
           --render-path <path>      Path to native render executable
           --config-dir <path>       Directory for persisted configuration and runtime state
           --log-dir <path>          Directory for rolling engine and subsystem log files
+          --cache-dir <path>        Directory for derived shader and physics binary caches
           --loopback-only           Restrict sensor routing and renderer helpers to loopback interfaces
           --exit-on-stdin-eof       Exit cleanly when redirected stdin closes (used by desktop shell)
           --version, -v             Print engine version and exit

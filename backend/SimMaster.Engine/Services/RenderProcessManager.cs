@@ -1882,6 +1882,33 @@ public sealed class RenderProcessManager : IAsyncDisposable
         }
     }
 
+    public async Task<bool> StopAsync(CancellationToken ct = default)
+    {
+        CancellationTokenSource? activeCts;
+        lock (_stateGate) activeCts = _sessionCts;
+        try { activeCts?.Cancel(); } catch (ObjectDisposedException) { }
+
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            bool wasRunning;
+            lock (_stateGate)
+                wasRunning = _running || _process is { HasExited: false };
+
+            if (!wasRunning && _process is null && _listener is null && _stream is null)
+                return false;
+
+            lock (_stateGate) _lastError = null;
+            await StopUnlockedAsync().ConfigureAwait(false);
+            StatusChanged?.Invoke(GetStatus());
+            return wasRunning;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);

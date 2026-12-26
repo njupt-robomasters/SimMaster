@@ -996,7 +996,8 @@ internal sealed class McuHilSessionCoordinator(
         }
 
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0 ? (RobotSlotId)ctx.RobotId : RobotSlotId.Red3Infantry;
-        var world = MujocoArenaPhysicsWorld.LoadForHil(ctx.ArenaMapId, slot, descriptor, assets, Path.Combine(paths.ConfigDir, "cache"));
+        var hilCacheDir = string.IsNullOrWhiteSpace(paths.CacheDir) ? Path.Combine(paths.ConfigDir, "cache") : paths.CacheDir;
+        var world = MujocoArenaPhysicsWorld.LoadForHil(ctx.ArenaMapId, slot, descriptor, assets, hilCacheDir);
         McuSimulation? sim = null;
         bool transferred = false;
         try

@@ -33,6 +33,20 @@ export interface ServiceWorkerContainerLike {
   getRegistrations?: () => Promise<ReadonlyArray<{ unregister(): Promise<boolean> }>>;
 }
 
+export interface DesktopClearCacheResult {
+  ok: boolean;
+  clearedBytes: number;
+  deletedFiles: number;
+  shaderCacheCleared: boolean;
+  shaderCachePath: string | null;
+  physicsCacheCleared?: boolean;
+  browserCacheCleared?: boolean;
+  renderStopped?: boolean;
+  lockedFilesCount: number;
+  restartRequired?: boolean;
+  error?: string | null;
+}
+
 export interface ClearWebCachesOptions {
   /** Optional hook to flush/clear open asset/log caches before deleting IndexedDBs. */
   beforeClear?: () => Promise<void> | void;
@@ -46,6 +60,8 @@ export interface ClearWebCachesOptions {
   caches?: CacheStorageLike | null;
   indexedDB?: IndexedDbFactoryLike | null;
   serviceWorker?: ServiceWorkerContainerLike | null;
+  /** Optional Desktop IPC cache-clear override (defaults to `window.simmasterDesktop?.clearCache`). */
+  desktopClearCache?: (() => Promise<DesktopClearCacheResult | null | undefined>) | null;
   extraIndexedDbNames?: readonly string[];
   /** Maximum wait per `deleteDatabase` request when blocked by open connections (ms). */
   idbDeleteTimeoutMs?: number;
@@ -59,8 +75,52 @@ export interface ClearWebCachesResult {
   preservedLocalStorageKeys: string[];
   removedSessionStorageKeys: string[];
   unregisteredServiceWorkers: number;
+  desktopResult: DesktopClearCacheResult | null;
   identityPreserved: boolean;
   reloaded: boolean;
+}
+
+export function formatFreedCacheBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
+}
+
+export function formatClearCacheFeedback(
+  result: ClearWebCachesResult,
+  t: (key: string, ...args: Array<string | number>) => string,
+): { kind: 'success' | 'warning' | 'info'; message: string } {
+  const desktop = result.desktopResult;
+  if (desktop) {
+    if (desktop.lockedFilesCount > 0) {
+      return {
+        kind: 'warning',
+        message: t('web.cache.clearedDesktopLockedToast', desktop.lockedFilesCount),
+      };
+    }
+    if (desktop.shaderCacheCleared) {
+      if (desktop.clearedBytes > 0) {
+        return {
+          kind: 'success',
+          message: t('web.cache.clearedDesktopWithBytesToast', formatFreedCacheBytes(desktop.clearedBytes)),
+        };
+      }
+      return {
+        kind: 'success',
+        message: t('web.cache.clearedDesktopToast'),
+      };
+    }
+    return {
+      kind: 'info',
+      message: t('web.cache.clearedWebToast'),
+    };
+  }
+  return {
+    kind: 'success',
+    message: t('web.cache.clearedWebToast'),
+  };
 }
 
 function collectStorageKeys(storage: EnumerableStorageLike): string[] {
@@ -276,7 +336,80 @@ export async function clearAllWebCachesPreservingIdentity(
     }
   }
 
-  // 6. Verify identity preservation status across all protected identity keys
+  // 5b. Clear Desktop shell & native render/physics disk caches via Electron IPC when running on Desktop
+  const desktopBridgeClear =
+    typeof window !== 'undefined' &&
+    typeof (window as Window & {
+      simmasterDesktop?: { clearCache?: () => Promise<DesktopClearCacheResult | null | undefined> };
+    }).simmasterDesktop?.clearCache === 'function'
+      ? () =>
+          (window as Window & {
+            simmasterDesktop?: { clearCache?: () => Promise<DesktopClearCacheResult | null | undefined> };
+          }).simmasterDesktop!.clearCache!()
+      : null;
+
+  const desktopClearFn =
+    options.desktopClearCache !== undefined ? options.desktopClearCache : desktopBridgeClear;
+
+  let desktopResult: DesktopClearCacheResult | null = null;
+  if (desktopClearFn) {
+    try {
+      const raw = await desktopClearFn();
+      if (raw && typeof raw === 'object') {
+        desktopResult = {
+          ok: Boolean(raw.ok),
+          clearedBytes: Number.isFinite(raw.clearedBytes) ? Math.max(0, raw.clearedBytes) : 0,
+          deletedFiles: Number.isFinite(raw.deletedFiles)
+            ? Math.max(0, Math.trunc(raw.deletedFiles))
+            : 0,
+          shaderCacheCleared: Boolean(raw.shaderCacheCleared),
+          shaderCachePath: typeof raw.shaderCachePath === 'string' ? raw.shaderCachePath : null,
+          ...(raw.physicsCacheCleared !== undefined
+            ? { physicsCacheCleared: Boolean(raw.physicsCacheCleared) }
+            : {}),
+          ...(raw.browserCacheCleared !== undefined
+            ? { browserCacheCleared: Boolean(raw.browserCacheCleared) }
+            : {}),
+          ...(raw.renderStopped !== undefined
+            ? { renderStopped: Boolean(raw.renderStopped) }
+            : {}),
+          lockedFilesCount: Number.isFinite(raw.lockedFilesCount)
+            ? Math.max(0, Math.trunc(raw.lockedFilesCount))
+            : 0,
+          ...(raw.restartRequired !== undefined
+            ? { restartRequired: Boolean(raw.restartRequired) }
+            : {}),
+          ...(typeof raw.error === 'string' && raw.error ? { error: raw.error } : {}),
+        };
+      }
+    } catch (err) {
+      desktopResult = {
+        ok: false,
+        clearedBytes: 0,
+        deletedFiles: 0,
+        shaderCacheCleared: false,
+        shaderCachePath: null,
+        lockedFilesCount: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  // 6. Verify identity preservation status across all protected identity keys (after both Web & Desktop cleanup)
+  if (localStore) {
+    try {
+      for (const [protectedKey, rawValue] of identitySnapshot) {
+        if (localStore.getItem(protectedKey) !== rawValue) {
+          localStore.setItem(protectedKey, rawValue);
+          if (!preservedLocalStorageKeys.includes(protectedKey)) {
+            preservedLocalStorageKeys.push(protectedKey);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }
   let identityPreserved = true;
   for (const [protectedKey, rawValue] of identitySnapshot) {
     if (localStore?.getItem(protectedKey) !== rawValue) {
@@ -305,6 +438,7 @@ export async function clearAllWebCachesPreservingIdentity(
     preservedLocalStorageKeys,
     removedSessionStorageKeys,
     unregisteredServiceWorkers,
+    desktopResult,
     identityPreserved,
     reloaded,
   };

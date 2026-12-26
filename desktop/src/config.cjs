@@ -24,6 +24,7 @@ function parseCliArgs(argv) {
   const result = {
     configDir: null,
     logDir: null,
+    cacheDir: null,
     url: null,
     enginePath: null,
     enginePort: null,
@@ -60,6 +61,14 @@ function parseCliArgs(argv) {
     }
     if (arg.startsWith('--log-dir=')) {
       result.logDir = path.resolve(arg.slice('--log-dir='.length));
+      continue;
+    }
+    if (arg === '--cache-dir' && argv[i + 1]) {
+      result.cacheDir = path.resolve(argv[++i]);
+      continue;
+    }
+    if (arg.startsWith('--cache-dir=')) {
+      result.cacheDir = path.resolve(arg.slice('--cache-dir='.length));
       continue;
     }
     if (arg === '--url' && argv[i + 1]) {

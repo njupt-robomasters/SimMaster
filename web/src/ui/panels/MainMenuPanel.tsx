@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ArenaId } from '@/contracts';
+import { assetManager } from '@/assets';
 import { useI18n } from '@/i18n';
+import { formatClearCacheFeedback } from '@/identity';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -140,18 +142,45 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
   const clearNonIdentityWebCaches = useAppStore((s) => s.clearNonIdentityWebCaches);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const reloadTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleConfirmClearAllCaches = async () => {
     setClearingCache(true);
     try {
-      await clearNonIdentityWebCaches({
+      const result = await clearNonIdentityWebCaches({
         beforeClear: () => commands.clearAssetCache?.(),
-        reload: true,
+        reload: false,
       });
+      const refreshedSummary = await assetManager.getCacheSummary().catch(() => null);
+      useAppStore.getState().setAssetCacheSummary(refreshedSummary);
+      const feedback = formatClearCacheFeedback(result, t);
+      pushToast(feedback.kind, feedback.message, 3200, 'asset:cache');
+      setConfirmClearCache(false);
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+      }
+      reloadTimerRef.current = window.setTimeout(() => {
+        reloadTimerRef.current = null;
+        try {
+          window.location.reload();
+        } catch {
+          // Ignore reload error in non-browser environments
+        }
+      }, 650);
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
-      setClearingCache(false);
       setConfirmClearCache(false);
+    } finally {
+      setClearingCache(false);
     }
   };
 
@@ -280,9 +309,13 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 dangerHover
                 title={isEn ? 'Clear Cache' : '清空缓存'}
                 subtitle={
-                  isEn
-                    ? 'Clear resource cache & reload, keeps identity key'
-                    : '清空资源缓存并刷新，保留身份密钥'
+                  isDesktopApp
+                    ? isEn
+                      ? 'Clear local & ray-tracing shader caches and reload, keeps identity key'
+                      : '清空本地与光追着色器缓存并刷新，保留身份密钥'
+                    : isEn
+                      ? 'Clear resource cache & reload, keeps identity key'
+                      : '清空资源缓存并刷新，保留身份密钥'
                 }
                 onClick={() => setConfirmClearCache(true)}
               />
@@ -293,9 +326,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               >
                 <div className="text-[11.5px] leading-snug text-[#FFD4D8]">
                   {isDesktopApp
-                    ? isEn
-                      ? 'Clear all resource & local cache and reload? Your identity private key & UID are protected.'
-                      : '确认清空全部资源与本地缓存并刷新？不会清除选手身份与 UID。'
+                    ? t('web.cache.confirmPromptDesktop')
                     : isEn
                       ? 'Clear all resource cache & web data and reload? Your identity private key & UID are protected.'
                       : '确认清空全部资源缓存与网页缓存并刷新？不会清除选手身份与 UID。'}
@@ -305,6 +336,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                     type="button"
                     disabled={clearingCache}
                     onClick={() => void handleConfirmClearAllCaches()}
+                    data-main-menu-confirm-clear-cache-btn
                     className="px-3 py-1 rounded-[2px] bg-[#E63946] hover:bg-[#F04956] text-[11px] font-bold text-white cursor-pointer disabled:opacity-60"
                   >
                     {clearingCache

@@ -193,6 +193,19 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
                 Port: _boundPort), EngineJson.Options);
         });
 
+        app.MapPost("/api/cache/clear", async (HttpContext ctx) =>
+        {
+            if (ctx.Connection.RemoteIpAddress is not null && !IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Results.Json(new EngineErrorPayload("FORBIDDEN", "Loopback requests only."), EngineJson.Options, statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            ctx.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            var result = await _session.ClearCacheAsync(ctx.RequestAborted).ConfigureAwait(false);
+            return Results.Json(result, EngineJson.Options);
+        });
+
         app.Map("/ws", async (HttpContext ctx) =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest)

@@ -43,6 +43,19 @@ public sealed record HealthResponseDto(
     int ProtocolVersion,
     int Port);
 
+public sealed record CacheClearResponseDto(
+    bool Ok,
+    long ClearedBytes,
+    int DeletedFiles,
+    bool RenderShaderCacheCleared,
+    bool PhysicsCacheCleared,
+    string CacheDir,
+    string ShaderCachePath,
+    int LockedFilesCount,
+    bool RenderStopped,
+    bool RestartRequired,
+    string? Error = null);
+
 public sealed record IncomingEngineEnvelope(
     string? Id,
     string Type,

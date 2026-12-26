@@ -1423,11 +1423,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
       },
     });
-    set({
+    set((s) => ({
       assetCacheSummary: null,
       logStats: null,
       physicsError: null,
-    });
+      ...(result.desktopResult?.renderStopped
+        ? {
+            renderStatus: {
+              ...s.renderStatus,
+              running: false,
+              shmName: '',
+            },
+          }
+        : {}),
+    }));
     return result;
   },
 

@@ -367,6 +367,7 @@ export function AssetCacheInspector({
   );
   const aliveRef = useRef(true);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const prevClearingRef = useRef(clearingAllCaches);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -374,6 +375,13 @@ export function AssetCacheInspector({
       aliveRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (prevClearingRef.current && !clearingAllCaches) {
+      setConfirmClear(false);
+    }
+    prevClearingRef.current = clearingAllCaches;
+  }, [clearingAllCaches]);
 
   useEffect(() => {
     if (isDesktopApp || typeof assetManager.onDownloadAllProgress !== 'function') return;
@@ -676,7 +684,9 @@ export function AssetCacheInspector({
         >
           <div className="flex items-center gap-1.5 text-[11.2px] text-[#FFD4D8] min-w-0">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#36D97C]" />
-            <span>{t('web.cache.confirmPrompt')}</span>
+            <span>
+              {isDesktopApp ? t('web.cache.confirmPromptDesktop') : t('web.cache.confirmPrompt')}
+            </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <TacticalActionBtn

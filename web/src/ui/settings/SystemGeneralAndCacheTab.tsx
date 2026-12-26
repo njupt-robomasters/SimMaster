@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
+import { assetManager } from '@/assets';
 import { useI18n, type LanguagePreference } from '@/i18n';
+import { formatClearCacheFeedback } from '@/identity';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import {
   clampLogMaxMb,
@@ -64,6 +66,16 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const [exportingLogs, setExportingLogs] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [clearingAllCaches, setClearingAllCaches] = useState(false);
+  const reloadTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const usedBytes = logStats?.estimatedBytes ?? 0;
   const activeMaxBytes = logStats?.maxBytes ?? offlineLogger.getMaxBytes();
@@ -191,12 +203,28 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     setClearingAllCaches(true);
     try {
       logUserAction('cache.clear', { scope: 'all-non-identity' });
-      await clearNonIdentityWebCaches({
+      const result = await clearNonIdentityWebCaches({
         beforeClear: () => commands.clearAssetCache?.(),
-        reload: true,
+        reload: false,
       });
+      const refreshedSummary = await assetManager.getCacheSummary().catch(() => null);
+      useAppStore.getState().setAssetCacheSummary(refreshedSummary);
+      const feedback = formatClearCacheFeedback(result, t);
+      pushToast(feedback.kind, feedback.message, 3200, 'asset:cache');
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+      }
+      reloadTimerRef.current = window.setTimeout(() => {
+        reloadTimerRef.current = null;
+        try {
+          window.location.reload();
+        } catch {
+          // Ignore reload error in non-browser environments
+        }
+      }, 650);
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
+    } finally {
       setClearingAllCaches(false);
     }
   };

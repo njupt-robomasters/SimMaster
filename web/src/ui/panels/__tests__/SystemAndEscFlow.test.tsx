@@ -2112,4 +2112,159 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
 
     bridge.dispose();
   });
+
+  it('Desktop Clear Cache invokes window.simmasterDesktop.clearCache() from both SystemPreferencesPage and MainMenuPanel, preserves Ed25519 identity, refreshes cache metrics, and shows shader cache confirmation toast', async () => {
+    const clearCacheIpc = vi.fn().mockResolvedValue({
+      ok: true,
+      clearedBytes: 8 * 1024 * 1024,
+      deletedFiles: 12,
+      shaderCacheCleared: true,
+      shaderCachePath: 'C:/Users/Test/AppData/Roaming/SimMaster/cache/shaders',
+      physicsCacheCleared: true,
+      browserCacheCleared: true,
+      renderStopped: true,
+      lockedFilesCount: 0,
+      restartRequired: false,
+    });
+    const clearAssetCacheSpy = vi.fn().mockResolvedValue(undefined);
+    const getCacheSummarySpy = vi.spyOn(assetManager, 'getCacheSummary').mockResolvedValue({
+      totalCachedBytes: 0,
+      totalCachedFiles: 0,
+      bundles: [],
+    });
+    vi.spyOn(assetManager, 'getAssetDirectorySnapshot').mockResolvedValue({
+      origin: 'file://',
+      manifestUrl: './assets/manifest.json',
+      appVersion: '0.14.0',
+      generatedAtIso: '2026-12-26T00:00:00.000Z',
+      storageBackend: 'indexeddb',
+      folders: [],
+    });
+
+    const identityPayload = JSON.stringify({
+      version: 1,
+      algorithm: 'Ed25519',
+      publicPlayerId: '9988-7766-5544',
+      displayName: 'DesktopPilot',
+      publicKeyB64: 'pub',
+      privateKeyB64: 'priv',
+      identityCode: '-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----',
+      createdAtIso: '2026-12-26T00:00:00.000Z',
+    });
+    window.localStorage.setItem('simmaster.identity', identityPayload);
+    window.localStorage.setItem('simmaster.prefs.v1', '{"temp":1}');
+    (window as { simmasterDesktop?: unknown }).simmasterDesktop = {
+      isElectron: true,
+      platform: 'win32',
+      clearCache: clearCacheIpc,
+    };
+
+    try {
+      useAppStore.getState().patchCapabilities({
+        isElectronShell: true,
+        localEngineConnected: true,
+        canUseNativeRender: true,
+      });
+      useAppStore.getState().setRenderStatus({
+        available: true,
+        running: true,
+        shmName: 'sm-live-rt',
+        width: 1280,
+        height: 720,
+        backendName: 'Render · D3D12',
+        activeGpu: 'RTX 4090',
+      });
+      useAppStore.getState().registerCommands({
+        clearAssetCache: clearAssetCacheSpy,
+      });
+
+      // 1. SystemPreferencesPage -> AssetCacheInspector "清空缓存" -> "确认清空"
+      const settingsContainer = mount(React.createElement(SettingsOverlay, { isOpen: true }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      click(settingsContainer.querySelector('[data-clear-all-web-caches-btn]'));
+      const confirmBar = settingsContainer.querySelector('[data-cache-clear-confirm]');
+      expect(confirmBar).not.toBeNull();
+      expect(confirmBar!.textContent).toContain('光追着色器缓存');
+      expect(confirmBar!.textContent).toContain('不会清除选手身份与 UID');
+
+      await act(async () => {
+        settingsContainer
+          .querySelector('[data-confirm-clear-cache-btn]')
+          ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(clearAssetCacheSpy).toHaveBeenCalledTimes(1);
+      expect(clearCacheIpc).toHaveBeenCalledTimes(1);
+      expect(getCacheSummarySpy).toHaveBeenCalled();
+      expect(window.localStorage.getItem('simmaster.identity')).toBe(identityPayload);
+      expect(window.localStorage.getItem('simmaster.prefs.v1')).toBeNull();
+      expect(useAppStore.getState().renderStatus.running).toBe(false);
+      expect(
+        useAppStore
+          .getState()
+          .toastNotifications.some(
+            (toast) =>
+              toast.kind === 'success' &&
+              toast.message.includes('光追着色器缓存') &&
+              toast.message.includes('8.00 MB'),
+          ),
+      ).toBe(true);
+
+      // Unmount SettingsOverlay so pending reload timer is cleaned up cleanly
+      act(() => root!.unmount());
+      root = null;
+      hostEl!.remove();
+      hostEl = null;
+
+      // 2. MainMenuPanel "清空缓存" -> "确认清空并刷新"
+      window.localStorage.setItem('simmaster.prefs.v1', '{"temp":2}');
+      useAppStore.getState().clearToasts();
+
+      const menuContainer = mount(React.createElement(MainMenuPanel));
+      const clearMenuBtn = Array.from(menuContainer.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('清空缓存'),
+      ) ?? null;
+      expect(clearMenuBtn).not.toBeNull();
+      expect(clearMenuBtn!.textContent).toContain('光追着色器缓存');
+      click(clearMenuBtn);
+
+      const menuConfirm = menuContainer.querySelector('[data-main-menu-clear-cache-confirm]');
+      expect(menuConfirm).not.toBeNull();
+      expect(menuConfirm!.textContent).toContain('光追着色器缓存');
+
+      await act(async () => {
+        menuContainer
+          .querySelector('[data-main-menu-confirm-clear-cache-btn]')
+          ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(clearAssetCacheSpy).toHaveBeenCalledTimes(2);
+      expect(clearCacheIpc).toHaveBeenCalledTimes(2);
+      expect(window.localStorage.getItem('simmaster.identity')).toBe(identityPayload);
+      expect(window.localStorage.getItem('simmaster.prefs.v1')).toBeNull();
+      expect(
+        useAppStore
+          .getState()
+          .toastNotifications.some(
+            (toast) =>
+              toast.kind === 'success' &&
+              toast.message.includes('光追着色器缓存') &&
+              toast.message.includes('8.00 MB'),
+          ),
+      ).toBe(true);
+    } finally {
+      delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
+      window.localStorage.removeItem('simmaster.identity');
+      window.localStorage.removeItem('simmaster.prefs.v1');
+    }
+  });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   clearAllWebCachesPreservingIdentity,
+  formatClearCacheFeedback,
   IDENTITY_STORAGE_KEY,
   IDENTITY_VAULT_DB_NAME,
   IdentityService,
@@ -10,6 +11,7 @@ import {
   loadIdentityFromVault,
   saveIdentityToVault,
   type CacheStorageLike,
+  type DesktopClearCacheResult,
   type EnumerableStorageLike,
   type IndexedDbFactoryLike,
 } from '../index';
@@ -338,5 +340,107 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     const secondRead = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
     expect(secondRead?.publicPlayerId).toBe(created.publicPlayerId);
     expect(secondRead?.privateKeyB64).toBe(created.privateKeyB64);
+  });
+
+  it('invokes Desktop IPC clearCache() (deleting render shader cache), preserves Ed25519 identity, and formats user-facing feedback', async () => {
+    const local = new InMemoryEnumerableStorage();
+    const idb = new InMemoryIndexedDbFactory();
+    const service = new IdentityService({
+      storage: local,
+      indexedDB: idb as unknown as IDBFactory,
+    });
+    const created = await service.createIdentity('Desktop Shader Pilot');
+    await new Promise((r) => setTimeout(r, 15));
+    local.setItem('simmaster.prefs.v1', JSON.stringify({ activeRenderBackendId: 'render-shm' }));
+
+    const desktopClearResult: DesktopClearCacheResult = {
+      ok: true,
+      clearedBytes: 12 * 1024 * 1024,
+      deletedFiles: 18,
+      shaderCacheCleared: true,
+      shaderCachePath: 'C:/Users/Test/AppData/Roaming/SimMaster/cache/shaders',
+      physicsCacheCleared: true,
+      browserCacheCleared: true,
+      renderStopped: true,
+      lockedFilesCount: 0,
+      restartRequired: false,
+    };
+    const desktopClearSpy = vi.fn().mockResolvedValue(desktopClearResult);
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const stubWindow = {
+      simmasterDesktop: {
+        isElectron: true,
+        clearCache: desktopClearSpy,
+      },
+    };
+    (globalThis as { window?: unknown }).window = stubWindow;
+
+    try {
+      const result = await clearAllWebCachesPreservingIdentity({
+        localStorage: local,
+        sessionStorage: new InMemoryEnumerableStorage(),
+        caches: new InMemoryCacheStorage(),
+        indexedDB: idb,
+        serviceWorker: null,
+        reload: false,
+      });
+
+      expect(desktopClearSpy).toHaveBeenCalledTimes(1);
+      expect(result.desktopResult).toEqual(desktopClearResult);
+      expect(result.identityPreserved).toBe(true);
+      expect(result.removedLocalStorageKeys).toContain('simmaster.prefs.v1');
+      expect(local.getItem(IDENTITY_STORAGE_KEY)).toBeTruthy();
+      expect(idb.dbs.has(IDENTITY_VAULT_DB_NAME)).toBe(true);
+
+      const vaultAfter = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
+      expect(vaultAfter?.publicPlayerId).toBe(created.publicPlayerId);
+      expect(vaultAfter?.privateKeyB64).toBe(created.privateKeyB64);
+
+      const feedback = formatClearCacheFeedback(result, (key, ...args) =>
+        key === 'web.cache.clearedDesktopWithBytesToast'
+          ? `已清空缓存与光追着色器缓存（释放 ${args[0]}）`
+          : key,
+      );
+      expect(feedback.kind).toBe('success');
+      expect(feedback.message).toContain('光追着色器缓存');
+      expect(feedback.message).toContain('12.0 MB');
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it('handles Desktop clearCache() IPC failure gracefully without breaking identity preservation', async () => {
+    const local = new InMemoryEnumerableStorage();
+    const idb = new InMemoryIndexedDbFactory();
+    const service = new IdentityService({
+      storage: local,
+      indexedDB: idb as unknown as IDBFactory,
+    });
+    const created = await service.createIdentity('Resilient Pilot');
+    await new Promise((r) => setTimeout(r, 15));
+
+    const result = await clearAllWebCachesPreservingIdentity({
+      localStorage: local,
+      sessionStorage: new InMemoryEnumerableStorage(),
+      caches: null,
+      indexedDB: idb,
+      serviceWorker: null,
+      desktopClearCache: async () => {
+        throw new Error('IPC channel closed');
+      },
+      reload: false,
+    });
+
+    expect(result.identityPreserved).toBe(true);
+    expect(result.desktopResult?.ok).toBe(false);
+    expect(result.desktopResult?.shaderCacheCleared).toBe(false);
+    expect(result.desktopResult?.error).toContain('IPC channel closed');
+    const vaultAfter = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
+    expect(vaultAfter?.publicPlayerId).toBe(created.publicPlayerId);
   });
 });
