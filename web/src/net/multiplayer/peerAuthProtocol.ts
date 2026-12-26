@@ -46,6 +46,7 @@ import {
 } from '../WebRtcRoomTransport';
 import type { InboundRoomMetaMember } from './multiplayerStateSync';
 import { checkAdmission, type RoomMembership } from './RoomMembership';
+import { bindPasswordChallenge, isPasswordChallenge, matchesPasswordChallenge, type RoomPassword } from './RoomPassword';
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
 const MAX_PENDING_AUTH_CHALLENGES = 64;
@@ -54,8 +55,8 @@ const MAX_PENDING_AUTH_CHALLENGES = 64;
 const AUTH_FRAME_MAGIC = new Uint8Array([0x53, 0x4d, 0x41, 0x31]);
 
 export type AuthFrameMessage =
-  | { type: 'auth.challenge'; challenge: IdentityChallenge }
-  | { type: 'auth.response'; response: SignedIdentityResponse };
+  | { type: 'auth.challenge'; challenge: IdentityChallenge; passwordProof?: string }
+  | { type: 'auth.response'; response: SignedIdentityResponse; passwordProof?: string };
 
 export interface PeerAuthContext {
   isHost: boolean;
@@ -70,6 +71,9 @@ export interface PeerAuthContext {
   originalHostPublicId: string | null;
   membership: RoomMembership;
   roomOpEpoch: number;
+  selfPeerId: string;
+  password?: RoomPassword;
+  onPasswordMismatch: () => void;
   resumeRoomId?: string;
   isPeerStale?: (peerId: string) => boolean;
   onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
@@ -173,6 +177,7 @@ export function buildHelloReqPayload(
       platformKind: localEngineConnected ? 'desktop' : 'web',
       platformId,
       roomCode,
+      supportsPasswordProof: true,
       natType,
       resumeRoomId,
     },
@@ -253,6 +258,7 @@ export async function openWebRtcRoomTransport(params: {
  */
 interface PendingHello {
   challenge: IdentityChallenge;
+  passwordProof?: string;
   accountId: string;
   resumeRoomId?: string;
   displayName: string;
@@ -263,21 +269,30 @@ interface PendingHello {
 export class PeerAuthProtocol {
   private readonly pendingChallenges = new Map<string, PendingHello>();
   private readonly rejectedPeers = new Set<string>();
+  private readonly proofPeers = new Set<string>();
+  private readonly answeredRooms = new Map<string, string>();
 
   constructor(private readonly identity: IdentityService) {}
 
   clear(): void {
     this.pendingChallenges.clear();
     this.rejectedPeers.clear();
+    this.proofPeers.clear();
+    this.answeredRooms.clear();
   }
 
   handlePeerLeave(peerId: string): void {
+    this.answeredRooms.delete(peerId);
     this.pendingChallenges.delete(peerId);
     this.rejectedPeers.delete(peerId);
   }
 
   isRejectedPeer(peerId: string): boolean {
     return this.rejectedPeers.has(peerId);
+  }
+
+  answeredChallenge(peerId: string | null, roomId: string): boolean {
+    return Boolean(peerId && this.answeredRooms.get(peerId) === roomId);
   }
 
   private isAuthoritativeHostSender(
@@ -362,6 +377,7 @@ export class PeerAuthProtocol {
       const migrationMsg = tryDecodeMigrationFrame(bytes);
       if (migrationMsg) {
         if (isRejected) return;
+        if (ctx.isHost && authCtx.password && !this.isVerifiedPeer(authCtx, peerId)) return;
         if (authCtx.resumeRoomId && migrationMsg.type !== 'host_heartbeat' && migrationMsg.type !== 'host_checkpoint') return;
         await ctx.handleMigrationControl(peerId, migrationMsg);
         return;
@@ -457,7 +473,7 @@ export class PeerAuthProtocol {
       }
     } else if (envelope.helloReq) {
       if (!ctx.isHost) return;
-      this.handleInboundHelloReq(authCtx, peerId, envelope);
+      await this.handleInboundHelloReq(authCtx, peerId, envelope);
     } else if (envelope.helloResp) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const check = validateHelloResp(envelope.helloResp);
@@ -516,7 +532,7 @@ export class PeerAuthProtocol {
     ctx.onEnvelope(peerId, channel, envelope);
   }
 
-  handleInboundHelloReq(ctx: PeerAuthContext, peerId: string, envelope: DecodedNetEnvelope): void {
+  async handleInboundHelloReq(ctx: PeerAuthContext, peerId: string, envelope: DecodedNetEnvelope): Promise<void> {
     const req = envelope.helloReq;
     const versionCheck = validateHelloReq(req);
     if (!versionCheck.ok) {
@@ -549,9 +565,15 @@ export class PeerAuthProtocol {
     // A slow Ch3 round trip can outlast the 1s rejoin retry. Keep the same proof
     // valid while it is in flight instead of issuing a new nonce every second.
     const inflight = this.pendingChallenges.get(peerId);
-    if (req?.resumeRoomId && inflight?.resumeRoomId === req.resumeRoomId &&
-        inflight.accountId === req.accountId && now - inflight.challenge.issuedAtMs <= AUTH_CHALLENGE_TTL_MS) {
-      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge: inflight.challenge }), peerId);
+    const useProof = Boolean(ctx.password && (req?.supportsPasswordProof || this.proofPeers.has(peerId) ||
+      (inflight && isPasswordChallenge(inflight.challenge))));
+    if (inflight && inflight.resumeRoomId === req?.resumeRoomId && inflight.accountId === req?.accountId &&
+        useProof === isPasswordChallenge(inflight.challenge) && now - inflight.challenge.issuedAtMs <= AUTH_CHALLENGE_TTL_MS) {
+      if (!useProof || inflight.passwordProof) {
+        ctx.sendCh3Bytes(encodeAuthFrame({
+          type: 'auth.challenge', challenge: inflight.challenge, passwordProof: inflight.passwordProof,
+        }), peerId);
+      }
       return;
     }
     for (const [k, pending] of this.pendingChallenges.entries()) {
@@ -567,18 +589,24 @@ export class PeerAuthProtocol {
     }
 
     // Keep the reported classification private until the claimed identity is verified.
-    const challenge = this.identity.createChallenge(ctx.roomId ?? 'room');
-    this.pendingChallenges.set(peerId, {
+    const initial = this.identity.createChallenge(ctx.roomId ?? 'room');
+    const challenge = useProof ? bindPasswordChallenge(initial, ctx.selfPeerId, peerId) : initial;
+    const pending: PendingHello = {
       challenge,
       accountId: req?.accountId ?? '',
       resumeRoomId: req?.resumeRoomId,
       displayName: req?.displayName || `Peer ${peerId.slice(0, 6)}`,
       hasLocalEngine,
       natType: req?.natType,
-    });
-    // Issue a clean re-challenge while keeping all non-auth packets blocked.
-    if (wasRejected) {
-      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
+    };
+    this.pendingChallenges.set(peerId, pending);
+    // Protected rooms send the positive hello and member state only after authentication.
+    if (ctx.password && useProof) {
+      pending.passwordProof = await ctx.password.sign(challenge, pending.accountId);
+      if (this.pendingChallenges.get(peerId) !== pending) return;
+    }
+    if (wasRejected || ctx.password) {
+      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge, passwordProof: pending.passwordProof }), peerId);
       return;
     }
 
@@ -648,10 +676,24 @@ export class PeerAuthProtocol {
       if (ctx.transportKind === 'webrtc' && ctx.actingHostPeerId && peerId !== ctx.actingHostPeerId) return;
       const id = this.identity.getIdentity();
       if (!id) return;
+      const bound = isPasswordChallenge(msg.challenge);
+      if (bound || msg.passwordProof !== undefined || this.proofPeers.has(peerId)) {
+        if (!bound || !ctx.password || !matchesPasswordChallenge(msg.challenge, peerId, ctx.selfPeerId) ||
+            !await ctx.password.verify(msg.passwordProof, msg.challenge, id.publicPlayerId)) {
+          if (getCtx().roomOpEpoch === ctx.roomOpEpoch) ctx.onPasswordMismatch();
+          return;
+        }
+        if (getCtx().roomOpEpoch !== ctx.roomOpEpoch) return;
+        this.proofPeers.add(peerId);
+      }
       const response = await this.identity.signChallenge(id, msg.challenge);
+      const passwordProof = bound ? await ctx.password!.sign(msg.challenge, id.publicPlayerId, response) : undefined;
       const freshCtx = getCtx();
-      if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch) return;
-      freshCtx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response }), peerId);
+      if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch ||
+          this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64 ||
+          (freshCtx.actingHostPeerId && freshCtx.actingHostPeerId !== peerId)) return;
+      if (freshCtx.password) this.answeredRooms.set(peerId, msg.challenge.roomId);
+      freshCtx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response, passwordProof }), peerId);
       return;
     }
 
@@ -672,10 +714,12 @@ export class PeerAuthProtocol {
       }
 
       const verification = await this.identity.verifyChallengeSignatureDetailed(msg.response, expected.nonce);
+      const needsProof = isPasswordChallenge(expected);
+      const proofValid = !needsProof || (verification.valid && ctx.password &&
+        await ctx.password.verify(msg.passwordProof, expected, pending.accountId, msg.response));
       const freshCtx = getCtx();
-      if (!freshCtx.isHost || this.pendingChallenges.get(peerId) !== pending) return;
+      if (!freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch || this.pendingChallenges.get(peerId) !== pending) return;
       this.pendingChallenges.delete(peerId);
-
       if (!verification.valid || (pending.accountId && pending.accountId !== msg.response.proof.publicPlayerId)) {
         this.rejectedPeers.add(peerId);
         freshCtx.updateMembersAndError({
@@ -684,6 +728,11 @@ export class PeerAuthProtocol {
         });
         return;
       }
+      if (!proofValid) {
+        this.rejectJoin(freshCtx, peerId, JoinRejectCode.WRONG_PASSWORD);
+        return;
+      }
+      if (needsProof) this.proofPeers.add(peerId);
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
       const denial = checkAdmission(freshCtx, peerId, verifiedPublicId, pending.resumeRoomId);
@@ -719,6 +768,9 @@ export class PeerAuthProtocol {
               ? {
                   ...m,
                   publicPlayerId: verifiedPublicId,
+                  hasLocalEngine,
+                  role: allowCombat ? m.role : 1,
+                  robotId: allowCombat ? m.robotId : 0,
                   isAdmin: m.isAdmin || restoreAdmin,
                   displayName: msg.response.proof.displayName || m.displayName,
                   isVerifiedIdentity: true,
@@ -751,7 +803,7 @@ export class PeerAuthProtocol {
           ];
 
       postEvictCtx.updateMembersAndError({ members: updatedMembers });
-      if (wasRejected) {
+      if (wasRejected || postEvictCtx.password) {
         postEvictCtx.sendCh3Bytes(
           encodeEnvelope({
             helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },

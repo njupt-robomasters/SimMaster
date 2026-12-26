@@ -9,6 +9,8 @@ import {
 import type { NatType } from '@/contracts/NatTypes';
 import { natTypeDetector } from './NatTypeDetector';
 import type { RoomAudioAnchor } from './sync/RoomAudioClock';
+import { RoomPassword } from './multiplayer/RoomPassword';
+import { RoomPasswordVault, type RoomBinding } from './multiplayer/RoomPasswordVault';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   HelloRejectCode, MembershipEndCode, RoomCommandKind, SeatRejectCode,
@@ -111,6 +113,10 @@ export class UnifiedMultiplayerManager {
   private readonly hostMigration: HostMigrationController;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync: MultiplayerStateSync;
+  private readonly passwordVault = new RoomPasswordVault();
+  private password?: RoomPassword;
+  private resumeBinding?: RoomBinding;
+  private pendingPassword?: { publicKeyB64: string; value: string };
 
   private webrtcTransport: WebRtcRoomTransport | null = null;
   private bcTransport: BroadcastChannelRoomTransport | null = null;
@@ -181,7 +187,7 @@ export class UnifiedMultiplayerManager {
         getLocalIdentity: () => this.identity.getIdentity(),
         getDirectReachablePeers: () => this.getCombinedConnectedPeerRtts(),
         getConnectedPeerIds: () => this.getConnectedPeerIds(),
-        canAssumeAuthority: () => !this.resumeRoomId,
+        canAssumeAuthority: () => !this.resumeRoomId && !this.pendingPassword,
         shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
         sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target),
         requestIceRestart: (ids) => this.webrtcTransport?.requestIceRestart(ids),
@@ -195,6 +201,7 @@ export class UnifiedMultiplayerManager {
         onHostCheckpointApplied: (cp, appliedMatchTick) => {
           this.stateSync.syncCheckpointAudio(cp, this.audioAuthority());
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
+            this.rememberVerifiedPassword(cp);
             const resumed = Boolean(this.resumeRoomId);
             this.resumeRoomId = undefined;
             this.markGuestJoinedByHost();
@@ -215,6 +222,10 @@ export class UnifiedMultiplayerManager {
     this.snapshot = createInitialMultiplayerSnapshot(engineSnap.capabilities, this.hostMigration.getSnapshot());
 
     this.unsubscribers.push(
+      this.identity.subscribe((id) => {
+        const ownerKey = this.resumeBinding?.publicKeyB64 ?? this.pendingPassword?.publicKeyB64;
+        if (ownerKey && ownerKey !== id?.publicKeyB64) void this.leaveRoom();
+      }),
       this.engine.subscribe((snap) => {
         this.recomputeSeatEligibility(snap.capabilities);
       }),
@@ -257,6 +268,10 @@ export class UnifiedMultiplayerManager {
   }
 
   getConnectedPeerIds(): string[] {
+    if (this.password) {
+      return this.snapshot.members.filter((m) => m.isVerifiedIdentity && m.isOnline && this.activePeerIds.has(m.peerId))
+        .map((m) => m.peerId);
+    }
     return Array.from(this.activePeerIds);
   }
 
@@ -463,9 +478,14 @@ export class UnifiedMultiplayerManager {
     const maxMembers = options.maxMembers ?? arenaIdToMaxMembers(options.arenaId);
     const allowJoin = options.allowJoin !== false;
     const publicVisible = allowJoin && options.broadcastInLobby !== false;
-    const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
+    const [iceConfig, password] = await Promise.all([
+      this.turn.resolve({ peerId: id.publicPlayerId }),
+      options.password ? RoomPassword.create(roomCode, options.password) : undefined,
+    ]);
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
+    if (this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64) throw new Error('PLAYER_IDENTITY_REQUIRED');
+    this.password = password;
     this.joinConfirmedByHost = true;
     const caps = this.engine.getCapabilities();
     const seatEligibility = evaluateSeatEligibility(rules, caps);
@@ -497,6 +517,11 @@ export class UnifiedMultiplayerManager {
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
     this.applySelfPeerId(realSelfPeerId);
     this.stateSync.setLatestRoomMetaFromSnapshot(this.snapshot);
+    if (options.password && this.identity.getIdentity()?.publicKeyB64 === id.publicKeyB64) {
+      this.resumeBinding = { roomCode, roomId, publicKeyB64: id.publicKeyB64 };
+      await this.passwordVault.save(this.resumeBinding, options.password);
+      if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
+    }
 
     if (publicVisible) {
       await this.ensureBcLobbyDirectory();
@@ -524,12 +549,24 @@ export class UnifiedMultiplayerManager {
     const id = this.requireIdentity();
     const parsed = parseRoomShareCode(codeOrShareCode);
     if (!parsed) throw new Error(`Invalid room code or share code: "${codeOrShareCode}"`);
+    const binding = options.resumeRoomId && options.initialRoomMeta?.hasPassword
+      ? { roomId: options.resumeRoomId, roomCode: parsed.roomCode, publicKeyB64: id.publicKeyB64 } : undefined;
     const opEpoch = ++this.roomOpEpoch;
-    await this.leaveRoomInternal(opEpoch);
+    await this.leaveRoomInternal(opEpoch, undefined, binding);
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
-    const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
+    const supplied = options.password || (binding ? await this.passwordVault.read(binding) : undefined);
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
+    if (!supplied && options.initialRoomMeta?.hasPassword) throw new Error('JOIN_REJECTED_WRONG_PASSWORD');
+    const [iceConfig, password] = await Promise.all([
+      this.turn.resolve({ peerId: id.publicPlayerId }),
+      supplied ? RoomPassword.create(parsed.roomCode, supplied) : undefined,
+    ]);
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
+    if (this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64) throw new Error('PLAYER_IDENTITY_REQUIRED');
+    this.password = password;
+    this.resumeBinding = binding;
+    this.pendingPassword = supplied ? { publicKeyB64: id.publicKeyB64, value: supplied } : undefined;
     const initialRules = options.initialRoomMeta?.rules;
     this.resumeRoomId = options.resumeRoomId;
     const initialEligibility = initialRules ? evaluateSeatEligibility(initialRules, this.engine.getCapabilities()) : undefined;
@@ -541,7 +578,7 @@ export class UnifiedMultiplayerManager {
     this.updateSnapshot(
       buildJoinWebRtcSnapshotPatch(parsed, iceConfig, {
         ...options.initialRoomMeta,
-        hasPassword: options.initialRoomMeta?.hasPassword ?? Boolean(options.password),
+        hasPassword: Boolean(supplied),
         seatEligibility: initialEligibility,
       }),
     );
@@ -550,7 +587,7 @@ export class UnifiedMultiplayerManager {
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = this.nowFn();
     const realSelfPeerId = await this.connectRoomTransports(
-      parsed.roomCode, options.password, iceConfig.iceServers,
+      parsed.roomCode, supplied ?? undefined, iceConfig.iceServers,
       { mqtt: parsed.customMqttRelays, nostr: parsed.customNostrRelays }, id, opEpoch,
     );
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
@@ -1148,7 +1185,14 @@ export class UnifiedMultiplayerManager {
     await this.leaveRoomInternal(opEpoch);
   }
 
-  private async leaveRoomInternal(opEpoch: number, reason?: string): Promise<void> {
+  private async leaveRoomInternal(opEpoch: number, reason?: string, rejoining?: RoomBinding): Promise<void> {
+    const previous = this.resumeBinding;
+    this.password = undefined;
+    this.pendingPassword = undefined;
+    this.resumeBinding = undefined;
+    const sameRoom = previous && rejoining && previous.roomId === rejoining.roomId &&
+      previous.roomCode === rejoining.roomCode && previous.publicKeyB64 === rejoining.publicKeyB64;
+    const revoke = previous && !sameRoom ? this.passwordVault.remove(previous) : undefined;
     this.turnRefreshEpoch++;
     this.nextTurnRefreshMs = 0;
     const wasHost = this.snapshot.isHost;
@@ -1183,7 +1227,7 @@ export class UnifiedMultiplayerManager {
     const prevBc = this.bcTransport;
     this.webrtcTransport = null;
     this.bcTransport = null;
-    await Promise.all([prevWebrtc?.close(), prevBc?.close()]);
+    await Promise.all([prevWebrtc?.close(), prevBc?.close(), revoke]);
     if (opEpoch !== this.roomOpEpoch) return;
     this.updateSnapshot({
       ...buildIdleSnapshotPatch(
@@ -1487,22 +1531,33 @@ export class UnifiedMultiplayerManager {
     });
   }
 
+  private rememberVerifiedPassword(cp: AuthoritativeRoomCheckpoint): void {
+    const pending = this.pendingPassword;
+    if (!pending || !cp.roomMeta?.hasPassword || !cp.roomId || cp.roomCode !== this.snapshot.roomCode) return;
+    if (this.identity.getIdentity()?.publicKeyB64 !== pending.publicKeyB64) return;
+    this.pendingPassword = undefined;
+    this.resumeBinding = { roomCode: cp.roomCode, roomId: cp.roomId, publicKeyB64: pending.publicKeyB64 };
+    void this.passwordVault.save(this.resumeBinding, pending.value);
+  }
+
   private acceptJoinCheckpoint(cp: AuthoritativeRoomCheckpoint): boolean {
-    if (!this.resumeRoomId) return true;
-    if (cp.roomId !== this.resumeRoomId || cp.roomCode !== this.snapshot.roomCode) {
+    if (!this.resumeRoomId && !this.pendingPassword) return true;
+    if ((this.resumeRoomId && cp.roomId !== this.resumeRoomId) || cp.roomCode !== this.snapshot.roomCode) {
       this.handleHandshakeError('JOIN_REJECTED_ROOM_CHANGED');
       return false;
     }
+    if (this.pendingPassword && !this.peerAuth.answeredChallenge(this.getActingHostTargetPeerId() ?? null, cp.roomId)) return false;
     const peerId = this.getSelfPeerId();
     const publicId = this.identity.getIdentity()?.publicPlayerId;
     return cp.members.some((m) => m?.peerId === peerId && m.publicPlayerId === publicId && m.isVerifiedIdentity && m.isOnline);
   }
 
   private handleHandshakeError(reason: string, code?: number): void {
-    if (this.resumeRoomId) {
+    if (this.resumeRoomId || this.pendingPassword) {
       // A refresh can arrive before the host observes the old peer's departure. Use the
       // existing 1s retry loop until one stale-peer sweep has had time to finish.
-      if (code === HelloRejectCode.DUPLICATE_IDENTITY && this.nowFn() - this.joinStartedAtMs < this.memberTimeoutMs + 1000) return;
+      if (this.resumeRoomId && code === HelloRejectCode.DUPLICATE_IDENTITY &&
+          this.nowFn() - this.joinStartedAtMs < this.memberTimeoutMs + 1000) return;
       void this.leaveRoomInternal(++this.roomOpEpoch, reason);
       return;
     }
@@ -1511,7 +1566,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private markGuestJoinedByHost(): void {
-    if (this.resumeRoomId || this.snapshot.isHost || !this.isInActiveRoom()) return;
+    if (this.resumeRoomId || this.pendingPassword || this.snapshot.isHost || !this.isInActiveRoom()) return;
     this.joinConfirmedByHost = true;
     this.clearJoinWatchdog();
     const isJoinTimeoutError = Boolean(this.snapshot.lastError?.startsWith('JOIN_TIMEOUT_'));
@@ -1676,6 +1731,9 @@ export class UnifiedMultiplayerManager {
 
     const nextHost = migSnap.actingHostPeerId;
     if (!nextHost) return;
+    // A protected join already sent its signed response. Wait for the verified roster
+    // instead of initiating a second challenge from the initial HelloResp callback.
+    if (this.pendingPassword && !prevActingHostPeerId) return;
     this.markGuestJoinedByHost();
     if (nextHost === prevActingHostPeerId) return;
 
@@ -1928,6 +1986,16 @@ export class UnifiedMultiplayerManager {
   }
 
   private sendRawChannelBytes(channel: DataChannelIndex, bytes: Uint8Array, targetPeerId?: string): void {
+    if (this.password && !targetPeerId) {
+      // A connected transport is not a room admission. During SMA1, only send directed
+      // handshake messages; membership snapshots and gameplay follow verification.
+      for (const member of this.snapshot.members) {
+        if (member.isVerifiedIdentity && member.isOnline && member.peerId !== this.getSelfPeerId()) {
+          this.sendRawChannelBytes(channel, bytes, member.peerId);
+        }
+      }
+      return;
+    }
     // Fragment oversized Ch3 control/checkpoint payloads (> 12 KB) into ordered `SMK1` chunks
     // so 7V7 checkpoints never exceed Firefox/Safari 16 KB SCTP `maxMessageSize`.
     if (channel === 3 && bytes.byteLength > CH3_CHUNK_MAX_WIRE_BYTES && !isChunkedControlFrame(bytes)) {
@@ -2009,7 +2077,7 @@ export class UnifiedMultiplayerManager {
       const helloBytes = encodeEnvelope(this.buildLocalHello(identity, roomCode));
       this.sendRawChannelBytes(3, helloBytes, peerId);
     }
-    this.hostMigration.handlePeerJoin(peerId);
+    if (!this.snapshot.isHost || !this.password) this.hostMigration.handlePeerJoin(peerId);
   }
 
   private handleTransportPeerLeave(peerId: string, fromOverlayIndirectLeave = false): void {
@@ -2203,6 +2271,7 @@ export class UnifiedMultiplayerManager {
 
   private handleInboundStateSyncRequest(fromPeerId: string): void {
     if (!this.snapshot.isHost || !this.isInActiveRoom() || !fromPeerId) return;
+    if (this.password && !this.snapshot.members.some(m => m.peerId === fromPeerId && m.isVerifiedIdentity)) return;
     this.hostMigration.broadcastHostHeartbeat(fromPeerId, 3);
     this.sendEnvelope({ roomMeta: this.stateSync.buildCurrentRoomMeta(this.snapshot) }, fromPeerId);
     this.hostMigration.broadcastCheckpoint(fromPeerId);
@@ -2220,6 +2289,9 @@ export class UnifiedMultiplayerManager {
       actingHostPeerId: mig.actingHostPeerId, originalHostPublicId: mig.originalHostPublicId,
       membership: this.stateSync.membership,
       roomOpEpoch: this.roomOpEpoch,
+      selfPeerId: this.getSelfPeerId(),
+      password: this.password,
+      onPasswordMismatch: () => this.handleHandshakeError('JOIN_REJECTED_WRONG_PASSWORD'),
       resumeRoomId: this.resumeRoomId,
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
@@ -2245,8 +2317,12 @@ export class UnifiedMultiplayerManager {
           );
         }
         // Ordered Ch3 heartbeat + checkpoint guarantees client binds actingHostPeerId before first checkpoint/roomMeta.
-        this.hostMigration.broadcastHostHeartbeat(peerId, 3);
-        this.hostMigration.broadcastCheckpoint(peerId);
+        if (this.password) {
+          this.hostMigration.handlePeerJoin(peerId);
+        } else {
+          this.hostMigration.broadcastHostHeartbeat(peerId, 3);
+          this.hostMigration.broadcastCheckpoint(peerId);
+        }
       },
       onHostPeerVerified: (peerId) => {
         this.recordPeerActivity(peerId);

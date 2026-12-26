@@ -183,6 +183,7 @@ export interface HelloReqMsg {
   roomCode?: string;
   natType?: NatType;
   resumeRoomId?: string;
+  supportsPasswordProof?: boolean;
 }
 
 export interface HelloRespMsg {

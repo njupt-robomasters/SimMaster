@@ -6,6 +6,17 @@ namespace SimMaster.Engine.Tests;
 
 public sealed class RoomNetworkProtocolTests
 {
+    [Theory]
+    [InlineData("0A0A0A06302E31332E305001", true)]
+    [InlineData("0A080A06302E31332E30", false)]
+    public void NegotiatesRoomPasswordProof(string wireHex, bool supported)
+    {
+        var bytes = Convert.FromHexString(wireHex);
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        Assert.Equal(supported, packet.HelloReq.SupportsPasswordProof);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
     [Fact]
     public void RejoinReferencesAnExactRoomInstance()
     {
