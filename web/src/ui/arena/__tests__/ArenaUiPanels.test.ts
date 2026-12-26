@@ -692,7 +692,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(soloHtml).toContain('data-global-top-chrome');
     expect(soloHtml).toContain('data-page-breadcrumb-bar');
     expect(soloHtml).toContain('data-page-breadcrumb-eyebrow');
-    expect(soloHtml).toContain('SIMMASTER');
+    expect(soloHtml).toContain('>SimMaster<');
+    expect(soloHtml).not.toContain('SIMMASTER');
     expect(soloHtml).toContain('开始比赛');
     expect(soloHtml).not.toContain('SimMaster  /  开始比赛');
     expect(soloHtml).not.toContain('SIMMASTER / 开始比赛');
@@ -703,7 +704,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
     expect(lobbyHtml).toContain('data-global-top-chrome');
     expect(lobbyHtml).toContain('data-page-breadcrumb-bar');
-    expect(lobbyHtml).toContain('SIMMASTER');
+    expect(lobbyHtml).toContain('>SimMaster<');
+    expect(lobbyHtml).not.toContain('SIMMASTER');
     expect(lobbyHtml).toContain('加入比赛');
     expect(lobbyHtml).not.toContain('主菜单');
     expect(lobbyHtml).not.toContain('返回主菜单');
@@ -717,17 +719,19 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       React.createElement(SettingsOverlay, { isOpen: true, mode: 'system-preferences' }),
     );
     expect(systemPrefsHtml).toContain('data-page-breadcrumb-bar');
-    expect(systemPrefsHtml).toContain('SIMMASTER');
+    expect(systemPrefsHtml).toContain('>SimMaster<');
+    expect(systemPrefsHtml).not.toContain('SIMMASTER');
     expect(systemPrefsHtml).toContain('系统设置');
     expect(systemPrefsHtml).not.toContain('SimMaster  /  系统设置');
     expect(systemPrefsHtml).not.toContain('SIMMASTER / 系统设置');
 
-    // Pure eyebrow helper strips duplicate trailing page titles regardless of case/spacing
-    expect(resolvePageBreadcrumbEyebrow(undefined, '加入比赛')).toBe('SIMMASTER');
-    expect(resolvePageBreadcrumbEyebrow('SimMaster  /  开始比赛', '开始比赛')).toBe('SIMMASTER');
+    // Pure eyebrow helper strips duplicate trailing page titles regardless of case/spacing and preserves SimMaster casing
+    expect(resolvePageBreadcrumbEyebrow(undefined, '加入比赛')).toBe('SimMaster');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster  /  开始比赛', '开始比赛')).toBe('SimMaster');
+    expect(resolvePageBreadcrumbEyebrow('SIMMASTER  /  START MATCH', 'Start Match')).toBe('SimMaster');
     expect(resolvePageBreadcrumbEyebrow('主菜单 / 加入比赛', '加入比赛')).toBe('主菜单');
-    expect(resolvePageBreadcrumbEyebrow('SimMaster / System Settings', 'System Settings')).toBe('SIMMASTER');
-    expect(resolvePageBreadcrumbEyebrow('SimMaster / 联机 / 加入比赛', '加入比赛')).toBe('SIMMASTER / 联机');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster / System Settings', 'System Settings')).toBe('SimMaster');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster / 联机 / 加入比赛', '加入比赛')).toBe('SimMaster / 联机');
     const customBarHtml = renderWithI18n(
       React.createElement(PageBreadcrumbBar, {
         breadcrumbTrail: 'SimMaster / 开始比赛',
@@ -735,7 +739,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         onBack: () => {},
       }),
     );
-    expect(customBarHtml).toContain('>SIMMASTER<');
+    expect(customBarHtml).toContain('>SimMaster<');
+    expect(customBarHtml).not.toContain('SIMMASTER');
+    const eyebrowTag = customBarHtml.match(/<[^>]*data-page-breadcrumb-eyebrow[^>]*>/)?.[0] ?? '';
+    expect(eyebrowTag).not.toContain('uppercase');
     expect(customBarHtml).toContain('>开始比赛<');
     expect(customBarHtml).toContain('>返回<');
     expect(customBarHtml).not.toContain('返回主菜单');

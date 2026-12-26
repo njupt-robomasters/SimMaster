@@ -540,9 +540,10 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(saveBtn?.className).toContain('h-[28px]');
     expect(lobbyUidPill?.className).toContain('h-[28px]');
 
-    // Unified PageBreadcrumbBar renders SIMMASTER eyebrow without repeating 加入比赛 + clickable ← 返回
+    // Unified PageBreadcrumbBar renders exact mixed-case SimMaster eyebrow without uppercase or repeating 加入比赛 + clickable ← 返回
     const eyebrow = container.querySelector<HTMLElement>('[data-page-breadcrumb-eyebrow]');
-    expect(eyebrow?.textContent?.trim()).toBe('SIMMASTER');
+    expect(eyebrow?.textContent?.trim()).toBe('SimMaster');
+    expect(eyebrow?.className).not.toContain('uppercase');
     expect(eyebrow?.textContent).not.toContain('加入比赛');
     const backBtn = container.querySelector<HTMLButtonElement>('[data-lobby-back-btn]');
     expect(backBtn).not.toBeNull();

@@ -233,7 +233,7 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(infRemoteHtml).toContain('data-remote-card="ammo42" disabled=""');
   });
 
-  it('positions DeliveryCountdownBanner at top 244px and renders official RespawnCardModal buttons', () => {
+  it('positions DeliveryCountdownBanner centered at top 244px without duplicate translate and renders official RespawnCardModal buttons', () => {
     const bannerHtml = renderToStaticMarkup(
       React.createElement(DeliveryCountdownBanner, {
         delivery: { kind: 'ammo', remainingSeconds: 4.5, totalSeconds: 6, amount: 10 },
@@ -241,6 +241,9 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
       }),
     );
     expect(bannerHtml).toContain('top:244px');
+    expect(bannerHtml).toContain('left-1/2');
+    expect(bannerHtml).toContain('transform:translateX(-50%) scale(1)');
+    expect(bannerHtml).not.toContain('-translate-x-1/2');
 
     const respawnHtml = renderToStaticMarkup(
       React.createElement(RespawnCardModal, {

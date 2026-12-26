@@ -18,7 +18,7 @@ export function DeliveryCountdownBanner({
 
   return (
     <div
-      className="pointer-events-none fixed left-1/2 z-30 -translate-x-1/2"
+      className="pointer-events-none fixed left-1/2 z-30"
       style={{
         // Clears Row 2 Gold bar (y=181), UnderGoldCaptureBanners (y=188..236), and ToastStack (top=204).
         top: Math.round(244 * hudScale),
