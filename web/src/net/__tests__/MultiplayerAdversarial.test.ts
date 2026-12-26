@@ -2133,6 +2133,36 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
       send(data: string | Uint8Array | ArrayBuffer): void {
         if (typeof data !== 'string') return;
         const env = JSON.parse(data) as { id?: string; type?: string };
+        const mdnsRooms = [
+          {
+            roomId: 'mdns_192.168.1.88:7777',
+            roomCode: '739104',
+            roomName: 'Dual-Source Arena',
+            hostName: 'LabDesktop',
+            arenaId: 'rmul2027_3v3',
+            venueId: 'default_studio',
+            format: '3V3',
+            memberCount: 3,
+            maxMembers: 6,
+            hasPassword: false,
+            allowDirectControl: true,
+            source: 'mdns-offline',
+            lanAddress: '192.168.1.88',
+            lanPort: 7777,
+            rttMs: 1.2,
+            lastSeenMs: now,
+          },
+        ];
+        if (env.type === 'lan.discover') {
+          this.onmessage?.({
+            data: JSON.stringify({
+              id: env.id,
+              type: 'lan.rooms',
+              payload: { rooms: mdnsRooms },
+            }),
+          });
+          return;
+        }
         if (env.type === 'engine.hello') {
           this.onmessage?.({
             data: JSON.stringify({
@@ -2173,26 +2203,7 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
               data: JSON.stringify({
                 type: 'lan.rooms',
                 payload: {
-                  rooms: [
-                    {
-                      roomId: 'mdns_192.168.1.88:7777',
-                      roomCode: '739104',
-                      roomName: 'Dual-Source Arena',
-                      hostName: 'LabDesktop',
-                      arenaId: 'rmul2027_3v3',
-                      venueId: 'default_studio',
-                      format: '3V3',
-                      memberCount: 3,
-                      maxMembers: 6,
-                      hasPassword: false,
-                      allowDirectControl: true,
-                      source: 'mdns-offline',
-                      lanAddress: '192.168.1.88',
-                      lanPort: 7777,
-                      rttMs: 1.2,
-                      lastSeenMs: now,
-                    },
-                  ],
+                  rooms: mdnsRooms,
                 },
               }),
             });
