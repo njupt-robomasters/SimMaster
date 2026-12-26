@@ -100,27 +100,6 @@ InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, float yaw, flo
     return m;
 }
 
-std::vector<RobotRenderState> defaultShowcaseRobots(const ArenaAsset &arena) {
-    constexpr float kPi = 3.14159265f;
-    RobotRenderState red, blue;
-    red.id = "r3"; red.team = 0; red.visible = true; red.unitNumber = 3; red.hp = 200.f; red.maxHp = 200.f; red.showHealthBar = true;
-    blue.id = "b3"; blue.team = 1; blue.visible = true; blue.unitNumber = 3; blue.hp = 200.f; blue.maxHp = 200.f; blue.showHealthBar = true;
-    if (arena.arenaId == "rmul2027_3v3") {
-        red.chassisPos = {4.35f, 0.20f, 2.20f};  red.chassisYaw = kPi;
-        blue.chassisPos = {-4.35f, 0.20f, -2.20f}; blue.chassisYaw = 0.f;
-    } else if (arena.arenaId == "rmul2027_1v1") {
-        red.chassisPos = {1.55f, 0.20f, 1.55f};  red.chassisYaw = kPi;
-        blue.chassisPos = {-1.55f, 0.20f, -1.55f}; blue.chassisYaw = 0.f;
-    } else if (arena.arenaId == "lab_flat") {
-        red.chassisPos = {2.0f, 0.20f, 0.0f};    red.chassisYaw = kPi;
-        blue.chassisPos = {-2.0f, 0.20f, 0.0f};  blue.chassisYaw = 0.f;
-    } else {
-        red.chassisPos = {5.95f, 0.20f, 2.20f};  red.chassisYaw = kPi;
-        blue.chassisPos = {-5.95f, 0.20f, -2.20f}; blue.chassisYaw = 0.f;
-    }
-    return {red, blue};
-}
-
 std::array<InstanceMatrix, PropTransformCount> computePropTransforms(const PropState &props, const ArenaAsset &arena) {
     std::array<InstanceMatrix, PropTransformCount> nodes;
     const auto poses = arena.propAssembly.transforms(props);

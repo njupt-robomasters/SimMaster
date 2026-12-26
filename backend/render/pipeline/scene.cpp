@@ -144,7 +144,6 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
     }
 
     active = loadOrGetArena(initialArenaPath, onProgress);
-    robots = defaultShowcaseRobots(*active->asset);
 
     if (dev->GetDeviceInfo().Features.DurationQueries == DEVICE_FEATURE_STATE_ENABLED) {
         bool allOk = true;
@@ -240,8 +239,7 @@ double Scene::Impl::switchArena(const fs::path &arenaPath) {
     sequence = 0;
     history = false;
     hasPriorBones = false;
-    if (!hasCustomRobots) robots = defaultShowcaseRobots(*active->asset);
-    else robots.clear();
+    robots.clear();
 
     if (!keepHeavyArenaCached && isHeavyArenaId(prevId) && !isHeavyArenaId(nextId)) {
         ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
@@ -304,7 +302,6 @@ void Scene::setFullResRt(bool enabled) {
 
 void Scene::setRobots(std::vector<RobotRenderState> robots) {
     impl->robots = std::move(robots);
-    impl->hasCustomRobots = true;
 }
 
 void Scene::setRenderClock(float seconds) { impl->renderClockSec = seconds; }

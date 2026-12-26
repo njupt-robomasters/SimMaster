@@ -104,7 +104,6 @@ InstanceMatrix rotationZOrigin(float angle);
 InstanceMatrix rotationAxis(Vec pivot, Vec axis, float angle);
 InstanceMatrix compose(const InstanceMatrix &parent, const InstanceMatrix &local);
 InstanceMatrix chassisPoseMatrix(const std::array<float, 3> &pos, float yaw, float pitch, float roll);
-std::vector<RobotRenderState> defaultShowcaseRobots(const ArenaAsset &arena);
 std::array<InstanceMatrix, PropTransformCount> computePropTransforms(const PropState &props, const ArenaAsset &arena);
 void packPropTransforms(const std::array<InstanceMatrix, PropTransformCount> &source,
                         std::array<Vec, 3 * PropTransformCount> &destination);
@@ -228,7 +227,6 @@ struct Scene::Impl {
     std::vector<ProjectileRenderState> projectiles;
     std::array<float, 2> lastLabShadowCenter{0.f, 0.f};
     std::vector<RobotRenderState> robots;
-    bool hasCustomRobots = false;
     std::array<Diligent::InstanceMatrix, MaxBoneSlots> priorBoneTransforms{};
     bool hasPriorBones = false;
     std::vector<RobotDrawItem> frameRobotOpaqueDraws;
