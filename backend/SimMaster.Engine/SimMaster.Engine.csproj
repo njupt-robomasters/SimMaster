@@ -10,14 +10,31 @@
     <Version>0.13.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ServerGarbageCollection>true</ServerGarbageCollection>
-    <!-- Default RID publishes to standalone self-contained without trimming (preserves ASP.NET Core / JSON reflection). -->
+    <!-- Default RID publishes to standalone self-contained with safe ILLink trimming:
+         all SimMaster.* assemblies, SkiaSharp, and SimMaster.OpenOcd are rooted while unused
+         ASP.NET Core (MVC/Razor/Blazor/SignalR/IIS) and BCL assemblies are pruned. -->
     <SelfContained Condition="'$(RuntimeIdentifier)' != '' and '$(SelfContained)' == ''">true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <PublishTrimmed>false</PublishTrimmed>
+    <PublishTrimmed Condition="'$(SelfContained)' == 'true'">true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <DebuggerSupport Condition="'$(Configuration)' == 'Release' and '$(SelfContained)' == 'true'">false</DebuggerSupport>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
     <DebugType Condition="'$(Configuration)' == 'Release'">None</DebugType>
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishTrimmed)' == 'true'">
+    <!-- Keep all application assemblies and SkiaSharp 100% untrimmed so reflection JSON DTOs,
+         anonymous payloads, embedded resources, and P/Invoke wrappers remain intact. -->
+    <TrimmerRootAssembly Include="SimMaster.Engine" />
+    <TrimmerRootAssembly Include="SimMaster.Core" />
+    <TrimmerRootAssembly Include="SimMaster.Physics" />
+    <TrimmerRootAssembly Include="SimMaster.Mcu" />
+    <TrimmerRootAssembly Include="SimMaster.Sensors" />
+    <TrimmerRootAssembly Include="SkiaSharp" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="SimMaster.Engine.Tests" />
@@ -30,4 +47,45 @@
     <ProjectReference Include="..\SimMaster.Sensors\SimMaster.Sensors.csproj" />
     <ProjectReference Include="..\SimMaster.OpenOcd\SimMaster.OpenOcd.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <!-- SimMaster.OpenOcd runs out of the same published .NET runtime directory as SimMaster.Engine.
+       Pass it to ILLink as an additional rooted input so every BCL API it uses (e.g. Socket.Select,
+       Regex.Match/Matches, BinaryReader/BinaryWriter) is guaranteed to be preserved. -->
+  <Target Name="IncludeOpenOcdInILLinkRoots"
+          BeforeTargets="PrepareForILLink"
+          Condition="'$(PublishTrimmed)' == 'true'">
+    <MSBuild Projects="..\SimMaster.OpenOcd\SimMaster.OpenOcd.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained)">
+      <Output TaskParameter="TargetOutputs" ItemName="_OpenOcdTargetAssembly" />
+    </MSBuild>
+    <PropertyGroup>
+      <_OpenOcdDllPath>@(_OpenOcdTargetAssembly->'%(FullPath)')</_OpenOcdDllPath>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_OpenOcdDllPath)' != '' and Exists('$(_OpenOcdDllPath)')">
+      <_ExtraTrimmerArgs>$(_ExtraTrimmerArgs) -a "$(_OpenOcdDllPath)" all --action copy SimMaster.OpenOcd</_ExtraTrimmerArgs>
+    </PropertyGroup>
+  </Target>
+
+  <!-- Remove strictly unused post-mortem debugger/dump, IIS in-process, and HTTP/3 QUIC native binaries. -->
+  <Target Name="PruneUnusedNativePublishFiles"
+          AfterTargets="ComputeFilesToPublish"
+          Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_UnusedNativePublishFile Include="@(ResolvedFileToPublish)"
+                                Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'mscordaccore.dll'
+                                        Or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('mscordaccore_', System.StringComparison.OrdinalIgnoreCase))
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'mscordbi.dll'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libmscordaccore.so'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libmscordbi.so'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libmscordaccore.dylib'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libmscordbi.dylib'
+                                        Or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.DiaSymReader.Native.', System.StringComparison.OrdinalIgnoreCase))
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'createdump'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'createdump.exe'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'aspnetcorev2_inprocess.dll'
+                                        Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'msquic.dll'" />
+      <ResolvedFileToPublish Remove="@(_UnusedNativePublishFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

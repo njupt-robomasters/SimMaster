@@ -109,9 +109,17 @@ public static unsafe partial class MujocoNative
         return nint.Zero;
     }
 
-    public static IEnumerable<string> EnumerateCandidateLibraryPaths()
+    public static IEnumerable<string> EnumerateCandidateLibraryPaths() =>
+        EnumerateCandidateLibraryPaths(AppContext.BaseDirectory);
+
+    public static IEnumerable<string> EnumerateCandidateLibraryPaths(string? appBaseDir)
     {
-        var baseDir = AppContext.BaseDirectory;
+        var baseDir = string.IsNullOrWhiteSpace(appBaseDir) ? AppContext.BaseDirectory : appBaseDir;
+        var normalizedBaseDir = Path.GetFullPath(baseDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var baseParent = string.IsNullOrEmpty(normalizedBaseDir)
+            ? null
+            : Directory.GetParent(normalizedBaseDir)?.FullName;
         var appRoot = UserDataPaths.ResolvePublishRoot(baseDir);
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
         var envOverride = Environment.GetEnvironmentVariable("SIMMASTER_MUJOCO_LIB");
@@ -124,11 +132,16 @@ public static unsafe partial class MujocoNative
 
         var dirs = new List<string>
         {
-            baseDir,
-            Path.Combine(appRoot, "runtime", "app"),
-            Path.Combine(appRoot, "app"),
-            appRoot
+            baseDir
         };
+        if (!string.IsNullOrWhiteSpace(baseParent))
+        {
+            dirs.Add(Path.Combine(baseParent, "mujoco"));
+        }
+        dirs.Add(Path.Combine(appRoot, "runtime", "mujoco"));
+        dirs.Add(Path.Combine(appRoot, "runtime", "app"));
+        dirs.Add(Path.Combine(appRoot, "app"));
+        dirs.Add(appRoot);
         if (!string.IsNullOrWhiteSpace(repoRoot))
         {
             dirs.Add(Path.Combine(repoRoot, "tools", platformDir, "mujoco"));
