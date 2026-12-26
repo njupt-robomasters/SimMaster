@@ -331,8 +331,23 @@ export function onRobotDeathState(
     updateHighGroundState(state, callbacks);
     updateFortressesState(state, callbacks);
   }
-  if (attacker && attacker.team !== victim.team) attacker.kills++;
-  emitRefereeEvent(state, 'robot_destroyed', `Robot ${victim.id} destroyed.`, 'warn');
+  if (attacker && attacker.team !== victim.team) {
+    attacker.kills++;
+    const isFirstBlood =
+      state.stage === MATCH_STAGE.InProgress && !state.firstBloodClaimed;
+    if (isFirstBlood) state.firstBloodClaimed = true;
+    emitRefereeEvent(
+      state,
+      'robot_destroyed',
+      isFirstBlood
+        ? `[#${attacker.id}] 击毁 [#${victim.id}]（第一滴血）`
+        : `[#${attacker.id}] 击毁 [#${victim.id}]`,
+      'warn',
+      0,
+    );
+  } else {
+    emitRefereeEvent(state, 'robot_destroyed', `[#${victim.id}] 战亡`, 'warn', 0);
+  }
   state.crossings.delete(victim.id);
   state.lastCard.delete(victim.id);
 
@@ -751,6 +766,7 @@ export function applyBaseDamageState(
     return 0;
   }
   const baseOwner = getTeamState(state, defender);
+  const prevHp = baseOwner.baseHp;
   const damage = Math.min(
     baseOwner.baseHp,
     computeBuildingDamage(state, defender, rawDamage, attackerId),
@@ -761,6 +777,20 @@ export function applyBaseDamageState(
     if (robot.team === defender) updateHealingRate(state, robot);
   }
   updateFortressesState(state, createCombatCallbacks(state));
+  if (damage > 0 && prevHp >= 4000 && baseOwner.baseHp > 0 && baseOwner.baseHp < 4000) {
+    const defIdx = teamIndex(defender);
+    if (!state.baseLowHpNotified[defIdx]) {
+      state.baseLowHpNotified[defIdx] = true;
+      const teamZh = defender === 'red' ? '红方' : '蓝方';
+      emitRefereeEvent(
+        state,
+        'base_low_hp_accel',
+        `${teamZh}基地血量低于 4000，复活读条加速至 4 倍`,
+        'warn',
+        0,
+      );
+    }
+  }
   if (damage > 0 && baseOwner.baseHp === 0) {
     const teamZh = defender === 'red' ? '红方' : '蓝方';
     emitRefereeEvent(state, 'base_destroyed', `${teamZh}基地已被摧毁`, 'error', 0);

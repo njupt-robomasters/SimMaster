@@ -11,6 +11,7 @@ import {
   computeRobotPowerRails,
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
+  emitRefereeEvent,
   isBaseInvulnerableState,
   isFireLocked,
   isRobotAlive,
@@ -38,6 +39,45 @@ function earlierTimeWinner(red: number | null, blue: number | null): 'red' | 'bl
   if (red === null) return blue === null ? null : 'blue';
   if (blue === null) return 'red';
   return red === blue ? null : red < blue ? 'red' : 'blue';
+}
+
+const MATCH_END_REASON_ZH: Readonly<Record<number, string>> = {
+  [MatchWinReasonCode.BaseDestroyed]: '敌方基地被摧毁',
+  [MatchWinReasonCode.AllAnnihilated]: '对方战车全部战亡',
+  [MatchWinReasonCode.VpZero]: '对方控制度归零',
+  [MatchWinReasonCode.HigherVp]: '按控制度判定',
+  [MatchWinReasonCode.HigherBaseHp]: '按基地剩余血量判定',
+  [MatchWinReasonCode.HigherOutpostHp]: '按前哨站剩余血量判定',
+  [MatchWinReasonCode.HigherDamage]: '按总攻击伤害判定',
+  [MatchWinReasonCode.HigherLivingHp]: '按存活总血量判定',
+  [MatchWinReasonCode.EarlierFirstDamage]: '按首次扣血时间判定',
+  [MatchWinReasonCode.HigherAmmoFired]: '按总发弹量判定',
+  [MatchWinReasonCode.EarlierFirstShot]: '按首次发弹时间判定',
+  [MatchWinReasonCode.HigherControl]: '按累计控制度判定',
+};
+
+export function emitMatchEndEvent(state: RefereeRuntimeState): void {
+  if (state.winReason === MatchWinReasonCode.Aborted || state.aborted) {
+    emitRefereeEvent(state, 'match_end', '比赛已中止', 'warn', 0);
+    return;
+  }
+  if (!state.winner) {
+    emitRefereeEvent(state, 'match_end', '比赛结束，双方平局', 'info', 0);
+    return;
+  }
+  const teamZh = state.winner === 'red' ? '红方' : '蓝方';
+  if (state.winReason === MatchWinReasonCode.ManualDecision) {
+    emitRefereeEvent(state, 'match_end', `比赛结束，主裁判判定${teamZh}获胜`, 'info', 0);
+    return;
+  }
+  const reasonZh = MATCH_END_REASON_ZH[state.winReason];
+  emitRefereeEvent(
+    state,
+    'match_end',
+    reasonZh ? `比赛结束，${teamZh}获胜（${reasonZh}）` : `比赛结束，${teamZh}获胜`,
+    'info',
+    0,
+  );
 }
 
 /**
@@ -77,6 +117,7 @@ export function checkImmediateWinnerState(state: RefereeRuntimeState): boolean {
     state.phaseRemaining = 0;
     if (w === 'red') state.redScore++;
     else state.blueScore++;
+    emitMatchEndEvent(state);
     state.sequence++;
     return true;
   }

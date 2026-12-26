@@ -243,6 +243,10 @@ export interface RefereeRuntimeState {
   runeGranted: number;
   runePracticeLarge: boolean;
   runeStopped: boolean;
+  firstBloodClaimed: boolean;
+  readonly baseLowHpNotified: [boolean, boolean];
+  milestone3MinNotified: boolean;
+  milestone4MinNotified: boolean;
   onSupplyDelivered?: (robotId: number, ammo: number, healHp: number) => void;
 }
 

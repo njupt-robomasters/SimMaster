@@ -93,18 +93,23 @@ export function updateRuneOpportunitiesState(state: RefereeRuntimeState): void {
   const t = state.matchElapsed + 1e-8;
   const due = t >= 330 ? 5 : t >= 255 ? 4 : t >= 180 ? 3 : t >= 90 ? 2 : 1;
   if (due <= state.runeGranted) return;
+  const prevGranted = state.runeGranted;
   for (let i = 0; i < 2; i++) {
     const side = state.runes[i];
     const count =
-      due >= 3 && state.runeGranted < 3
+      due >= 3 && prevGranted < 3
         ? due - 2
-        : state.runeGranted === 0
+        : prevGranted === 0
           ? due
-          : side.opportunities + due - state.runeGranted;
+          : side.opportunities + due - prevGranted;
     side.opportunities = count;
     if (side.stage === RuneStage.Idle) side.large = due >= 3;
   }
   state.runeGranted = due;
+  if (prevGranted > 0 && (due === 2 || due === 4 || due === 5)) {
+    const kindZh = due >= 3 ? '大能量机关' : '小能量机关';
+    emitRefereeEvent(state, 'power_rune_ready', `${kindZh}已刷新可激活次数`, 'info', 0);
+  }
 }
 
 export function stopVariableMotionIfIdle(state: RefereeRuntimeState): void {
@@ -423,7 +428,16 @@ export function triggerPowerRuneState(state: RefereeRuntimeState, robotId: numbe
   const ti = teamIndex(robot.team);
   const side = state.runes[ti];
   if (side.stage !== RuneStage.Idle || side.opportunities <= 0) return false;
-  startRuneState(state, ti, side.large, false);
+  const isLarge = side.large;
+  startRuneState(state, ti, isLarge, false);
+  const teamZh = robot.team === 'red' ? '红方' : '蓝方';
+  emitRefereeEvent(
+    state,
+    'power_rune_activating',
+    `${teamZh}正在激活${isLarge ? '大能量机关' : '小能量机关'}`,
+    'info',
+    0,
+  );
   state.sequence++;
   return true;
 }

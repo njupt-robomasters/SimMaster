@@ -177,6 +177,10 @@ export function createRefereeRuntimeState(
     runeGranted: 0,
     runePracticeLarge: false,
     runeStopped: false,
+    firstBloodClaimed: false,
+    baseLowHpNotified: [false, false],
+    milestone3MinNotified: false,
+    milestone4MinNotified: false,
   };
   resetRoundRuntimeState(state, defaultRobotsOffline);
   return state;
@@ -224,6 +228,10 @@ export function resetRoundRuntimeState(
   state.aborted = false;
   state.lastMuzzleSpeedMps = 0;
   state.lastShooterRobotId = null;
+  state.firstBloodClaimed = false;
+  state.baseLowHpNotified[0] = state.baseLowHpNotified[1] = false;
+  state.milestone3MinNotified = false;
+  state.milestone4MinNotified = false;
   state.pendingEvents.length = 0;
   state.recentEvents.length = 0;
 

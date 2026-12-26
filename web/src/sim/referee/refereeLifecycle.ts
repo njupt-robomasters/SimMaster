@@ -1,6 +1,7 @@
 import { getInfantryAttributes2027 } from './RuleSet2027';
 import {
   applyRobotAttributes,
+  emitRefereeEvent,
   isInfantryId,
   isPracticeStage,
   MATCH_STAGE,
@@ -16,7 +17,7 @@ import {
   awardDisadvantageCompensationState,
 } from './refereeTimersAndHeat';
 import { advanceRuneState, updateRuneOpportunitiesState } from './refereePowerRune';
-import { checkImmediateWinnerState, determineTimedWinnerState } from './refereeSnapshots';
+import { checkImmediateWinnerState, determineTimedWinnerState, emitMatchEndEvent } from './refereeSnapshots';
 import { advanceTerritoriesState, splitAtFieldBoundary } from './refereeTerritoriesAndFortress';
 import { advanceFieldState, collectSentryAmmo } from './refereeZonesAndRfid';
 
@@ -102,6 +103,30 @@ function advanceRunningState(state: RefereeRuntimeState, step: number): void {
 
   if (state.rules.arenaId === 'rmuc2027_7v7' && state.matchElapsed >= 180 - 1e-8) {
     stopOutpostRotationState(state, 'red', 'blue');
+    if (!state.milestone3MinNotified) {
+      state.milestone3MinNotified = true;
+      emitRefereeEvent(
+        state,
+        'match_milestone_3min',
+        '比赛满 3 分钟，前哨站停止旋转，大能量机关与敌方堡垒已开放',
+        'info',
+        0,
+      );
+    }
+  }
+  if (
+    state.rules.arenaId === 'rmuc2027_7v7' &&
+    state.matchElapsed >= 240 - 1e-8 &&
+    !state.milestone4MinNotified
+  ) {
+    state.milestone4MinNotified = true;
+    emitRefereeEvent(
+      state,
+      'match_milestone_4min',
+      '比赛满 4 分钟，补给区脱战回血速率提升至 25%/s',
+      'info',
+      0,
+    );
   }
 
   if (checkImmediateWinnerState(state)) return;
@@ -112,6 +137,7 @@ function advanceRunningState(state: RefereeRuntimeState, step: number): void {
     state.winner = determineTimedWinnerState(state);
     if (state.winner === 'red') state.redScore++;
     else if (state.winner === 'blue') state.blueScore++;
+    emitMatchEndEvent(state);
     state.sequence++;
   }
 }
@@ -128,10 +154,12 @@ function advancePhaseState(state: RefereeRuntimeState): void {
           r.respawnTotal = 0;
         }
       }
+      emitRefereeEvent(state, 'match_self_check', '进入 15 秒裁判系统自检阶段', 'info', 0);
       break;
     case MATCH_STAGE.SelfCheck:
       state.stage = MATCH_STAGE.Countdown5s;
       state.phaseRemaining = state.rules.countdownSeconds;
+      emitRefereeEvent(state, 'match_countdown', '比赛即将开始，进入 5 秒倒计时', 'info', 0);
       break;
     case MATCH_STAGE.Countdown5s:
       clearWarmupFieldState(state);
@@ -139,6 +167,7 @@ function advancePhaseState(state: RefereeRuntimeState): void {
       updateRuneOpportunitiesState(state);
       state.phaseRemaining = state.rules.matchSeconds;
       state.matchRemaining = state.rules.matchSeconds;
+      emitRefereeEvent(state, 'match_start', '比赛开始！', 'success', 0);
       break;
     case MATCH_STAGE.InProgress:
       state.stage = MATCH_STAGE.Settlement;
@@ -148,6 +177,7 @@ function advancePhaseState(state: RefereeRuntimeState): void {
         if (state.winner === 'red') state.redScore++;
         else if (state.winner === 'blue') state.blueScore++;
       }
+      emitMatchEndEvent(state);
       break;
     default:
       state.phaseRemaining = 0;
