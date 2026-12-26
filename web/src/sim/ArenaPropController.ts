@@ -78,6 +78,8 @@ function advanceSlide(value: number, direction: number, dt: number): { value: nu
 
 interface BaseSideState {
   hp: number;
+  hpPreview: number | null;
+  hpPreviewRemainingSec: number;
   opening: number;
   direction: -1 | 0 | 1;
   offsetMm: number;
@@ -90,6 +92,8 @@ interface StationSideState {
 
 interface OutpostSideState {
   hp: number;
+  hpPreview: number | null;
+  hpPreviewRemainingSec: number;
   owner: ArenaPropTeamSide;
   angleRad: number;
   normalizedSpeed: number; // -1..+1
@@ -280,7 +284,7 @@ export type ArenaPropCommand =
     };
 
 function createBaseSide(): BaseSideState {
-  return { hp: 10000, opening: 0, direction: 0, offsetMm: 0 };
+  return { hp: 10000, hpPreview: null, hpPreviewRemainingSec: 0, opening: 0, direction: 0, offsetMm: 0 };
 }
 
 function createStationSide(): StationSideState {
@@ -290,6 +294,8 @@ function createStationSide(): StationSideState {
 function createOutpostSide(side: 0 | 1): OutpostSideState {
   return {
     hp: 1000,
+    hpPreview: null,
+    hpPreviewRemainingSec: 0,
     owner: side === 0 ? 'red' : 'blue',
     angleRad: 0,
     normalizedSpeed: 1,
@@ -513,8 +519,9 @@ export class ArenaPropController {
   ];
   private core: [CoreSideState, CoreSideState] = [createCoreSide(0), createCoreSide(1)];
 
-  private lastSyncedRedOwner: ArenaPropTeamSide | null = null;
-  private lastSyncedBlueOwner: ArenaPropTeamSide | null = null;
+  private lastSyncedOutpostOwner: [ArenaPropTeamSide | null, ArenaPropTeamSide | null] = [null, null];
+  private lastSyncedOutpostRebuilds: [number, number] = [0, 0];
+  private lastSyncedOutpostHp: [number | null, number | null] = [null, null];
 
   constructor(rng: () => number = Math.random) {
     this.rng = rng;
@@ -563,8 +570,9 @@ export class ArenaPropController {
     this.outpost = [createOutpostSide(0), createOutpostSide(1)];
     this.energy = [createEnergyLightsSide(), createEnergyLightsSide()];
     this.core = [createCoreSide(0), createCoreSide(1)];
-    this.lastSyncedRedOwner = null;
-    this.lastSyncedBlueOwner = null;
+    this.lastSyncedOutpostOwner = [null, null];
+    this.lastSyncedOutpostRebuilds = [0, 0];
+    this.lastSyncedOutpostHp = [null, null];
   }
 
   /** Match start / reset: resets all props and strictly closes dart station hatches (`door = 0`). */
@@ -813,8 +821,15 @@ export class ArenaPropController {
       case 'setBaseHp': {
         const s = teamIdx(cmd.team);
         const hp = Math.round(clamp(cmd.hp, 0, 10000));
+        if (cmd.commit === false) {
+          // Native ArenaProps.cs:60-93 PREVIEW_HP: drag preview only — never locks manual override or mutates referee!
+          this.base[s].hpPreview = hp;
+          this.base[s].hpPreviewRemainingSec = 1.5;
+          return {};
+        }
+        this.base[s].hpPreview = null;
+        this.base[s].hpPreviewRemainingSec = 0;
         this.base[s].hp = hp;
-        this.markManual(cmd.team, 'base');
         if (cmd.commit) {
           return {
             refereeAction: cmd.team === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp',
@@ -868,10 +883,20 @@ export class ArenaPropController {
       case 'setOutpostHp': {
         const s = teamIdx(cmd.team);
         const hp = Math.round(clamp(cmd.hp, 0, 1000));
+        if (cmd.commit === false) {
+          // Native ArenaProps.cs:60-93 PREVIEW_HP: drag preview only — never brakes outpost or locks manual override!
+          this.outpost[s].hpPreview = hp;
+          this.outpost[s].hpPreviewRemainingSec = 1.5;
+          return {};
+        }
+        this.outpost[s].hpPreview = null;
+        this.outpost[s].hpPreviewRemainingSec = 0;
         this.outpost[s].hp = hp;
-        // Programmatic smooth 1.5s deceleration when outpost reaches 0 HP (props.cpp:122)
-        if (hp <= 0) this.outpost[s].spinning = false;
-        this.markManual(cmd.team, 'outpost');
+        // Native props.cpp:122 + RoomCombat.cs:183: programmatic 0 HP smoothly brakes over 1.5s & releases manual lock
+        if (hp <= 0) {
+          this.outpost[s].spinning = false;
+          this.clearManual(cmd.team, 'outpost');
+        }
         if (cmd.commit) {
           return {
             refereeAction: cmd.team === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp',
@@ -1291,8 +1316,6 @@ export class ArenaPropController {
     const snap = referee.getSnapshot();
     const redOwner = referee.getOutpostOwner('red');
     const blueOwner = referee.getOutpostOwner('blue');
-    const redOwnerFlipped = this.lastSyncedRedOwner !== null && this.lastSyncedRedOwner !== redOwner;
-    const blueOwnerFlipped = this.lastSyncedBlueOwner !== null && this.lastSyncedBlueOwner !== blueOwner;
 
     // 1. Sync un-overridden Referee state before integrating dt
     for (let s = 0 as 0 | 1; s < 2; s = (s + 1) as 0 | 1) {
@@ -1300,9 +1323,26 @@ export class ArenaPropController {
       const manualBase = this.hasManualOverride(team, 'base');
       const manualOutpost = this.hasManualOverride(team, 'outpost');
 
+      // Expire temporary 1.5s drag HP previews (Native ArenaProps.cs:67-71)
+      if (this.base[s].hpPreview !== null) {
+        this.base[s].hpPreviewRemainingSec -= worldDtSec;
+        if (this.base[s].hpPreviewRemainingSec <= 0) {
+          this.base[s].hpPreview = null;
+          this.base[s].hpPreviewRemainingSec = 0;
+        }
+      }
+      if (this.outpost[s].hpPreview !== null) {
+        this.outpost[s].hpPreviewRemainingSec -= worldDtSec;
+        if (this.outpost[s].hpPreviewRemainingSec <= 0) {
+          this.outpost[s].hpPreview = null;
+          this.outpost[s].hpPreviewRemainingSec = 0;
+        }
+      }
+
+      // Base HP always follows authoritative Referee HP (Native ArenaProps.cs:225); manualBase only locks petals/crown.
       const refBaseHp = s === 0 ? snap.redBaseHp : snap.blueBaseHp;
+      this.base[s].hp = refBaseHp;
       if (!manualBase) {
-        this.base[s].hp = refBaseHp;
         const refOpen = (referee.openBaseBitmask & (1 << s)) !== 0;
         if (refOpen && this.base[s].opening < 1) {
           this.base[s].direction = 1;
@@ -1313,14 +1353,32 @@ export class ArenaPropController {
 
       const refOutpostHp = s === 0 ? snap.redOutpostHp : snap.blueOutpostHp;
       const refOwner = s === 0 ? redOwner : blueOwner;
-      const ownerFlipped = s === 0 ? redOwnerFlipped : blueOwnerFlipped;
+      const refRebuilds = s === 0 ? (snap.redOutpostRebuilds ?? 0) : (snap.blueOutpostRebuilds ?? 0);
+      const prevOwner = this.lastSyncedOutpostOwner[s];
+      const prevRebuilds = this.lastSyncedOutpostRebuilds[s];
+      const prevHp = this.lastSyncedOutpostHp[s];
+
+      const ownerFlipped =
+        (prevOwner !== null && prevOwner !== refOwner) ||
+        (prevOwner === null && refOwner !== team);
+      const rebuildsChanged = refRebuilds !== prevRebuilds;
+      const destroyedByReferee =
+        refOutpostHp <= 0 && (prevHp !== null ? prevHp > 0 : this.outpost[s].hp > 0);
+
+      // Exact Native ArenaProps.cs:195: rebuilt, stopped, or enemy-owned outposts stay stopped in ALL phases
+      // (Practice NotStarted / Preparation / SelfCheck / Countdown AND Match InProgress)!
       const refStopped =
-        referee.currentStage === MATCH_STAGE.InProgress
-          ? referee.isOutpostRotationStopped(team)
-          : refOutpostHp <= 0;
+        refRebuilds > 0 ||
+        referee.isOutpostRotationStopped(team) ||
+        refOwner !== team;
+
+      this.outpost[s].hp = refOutpostHp;
+      if (ownerFlipped || rebuildsChanged || destroyedByReferee) {
+        this.outpost[s].hpPreview = null;
+        this.outpost[s].hpPreviewRemainingSec = 0;
+      }
 
       if (!manualOutpost) {
-        this.outpost[s].hp = refOutpostHp;
         this.outpost[s].owner = refOwner;
         if (refStopped || refOutpostHp <= 0) {
           // Programmatic brake -> smoothly decelerates over 1.5s!
@@ -1329,17 +1387,22 @@ export class ArenaPropController {
           const inMatch = referee.currentStage === MATCH_STAGE.InProgress;
           this.outpost[s].spinning = inMatch || referee.currentStage === MATCH_STAGE.NotStarted;
           const runeDir = referee.getRuneMotion().direction;
-          this.outpost[s].reverse = runeDir < 0;
+          this.outpost[s].reverse = inMatch ? runeDir < 0 : false;
         }
-      } else if (ownerFlipped) {
+      } else if (ownerFlipped || rebuildsChanged || destroyedByReferee) {
+        // Native RoomCombat.cs:183,513 + ArenaProps.cs:156-157: destruction, owner flip, or rebuild clears manual lock
+        // and syncs rebuilt enemy 500 HP + color + brake state in both Practice and Match modes.
         this.clearManual(team, 'outpost');
         this.outpost[s].owner = refOwner;
-        this.outpost[s].hp = refOutpostHp;
+        if (refStopped || refOutpostHp <= 0) {
+          this.outpost[s].spinning = false;
+        }
       }
-    }
 
-    this.lastSyncedRedOwner = redOwner;
-    this.lastSyncedBlueOwner = blueOwner;
+      this.lastSyncedOutpostOwner[s] = refOwner;
+      this.lastSyncedOutpostRebuilds[s] = refRebuilds;
+      this.lastSyncedOutpostHp[s] = refOutpostHp;
+    }
 
     // 2. Energy Rune kinematics (Native `props.cpp:109-116` + `ArenaProps.cs:124-126`):
     // RMUC 2027 Power Rune spins continuously at pi/3 rad/s (10 RPM) during standby/match and
@@ -1378,6 +1441,7 @@ export class ArenaPropController {
       const nextDoor = advanceSlide(this.station[s].door, this.station[s].direction, worldDtSec);
       this.station[s].door = nextDoor.value;
       this.station[s].direction = nextDoor.direction as -1 | 0 | 1;
+      referee.setDartGate(s === 0 ? 'red' : 'blue', this.station[s].door >= 1 - 1e-6);
 
       const o = this.outpost[s];
       if (o.hp <= 0) o.spinning = false;
@@ -1441,9 +1505,10 @@ export class ArenaPropController {
 
     if (!useManualEnergy && refActiveTeam !== 'none') {
       const activeSide = refActiveTeam === 'blue' ? blueRune : redRune;
+      const blanking = activeSide.blanking > 0;
       powerRuneTeam = refActiveTeam;
-      powerRuneLitMask = activeSide.lit;
-      powerRuneLockedMask = activeSide.locked;
+      powerRuneLitMask = blanking ? 0 : activeSide.lit;
+      powerRuneLockedMask = blanking ? 0 : activeSide.locked;
       powerRuneLargeMode = activeSide.large;
       powerRuneProgress = activeSide.groups;
       powerRuneAngleRad = matchSnap.rune.angleRad;
@@ -1466,22 +1531,26 @@ export class ArenaPropController {
       powerRuneProgress = e.progress;
     }
 
-    const redHpBase = this.hasManualOverride('red', 'base') ? this.base[0].hp : matchSnap.redBaseHp;
-    const blueHpBase = this.hasManualOverride('blue', 'base')
-      ? this.base[1].hp
-      : matchSnap.blueBaseHp;
-    const redHpOutpost = this.hasManualOverride('red', 'outpost')
-      ? this.outpost[0].hp
-      : matchSnap.redOutpostHp;
-    const blueHpOutpost = this.hasManualOverride('blue', 'outpost')
-      ? this.outpost[1].hp
-      : matchSnap.blueOutpostHp;
-    const redOwner = this.hasManualOverride('red', 'outpost')
-      ? this.outpost[0].owner
-      : referee.getOutpostOwner('red');
-    const blueOwner = this.hasManualOverride('blue', 'outpost')
-      ? this.outpost[1].owner
-      : referee.getOutpostOwner('blue');
+    const redHpBase = this.base[0].hpPreview ?? matchSnap.redBaseHp;
+    const blueHpBase = this.base[1].hpPreview ?? matchSnap.blueBaseHp;
+    const redHpOutpost = this.outpost[0].hpPreview ?? matchSnap.redOutpostHp;
+    const blueHpOutpost = this.outpost[1].hpPreview ?? matchSnap.blueOutpostHp;
+    const refRedOwner = referee.getOutpostOwner('red');
+    const refBlueOwner = referee.getOutpostOwner('blue');
+    const redRebuiltSinceSync =
+      (matchSnap.redOutpostRebuilds ?? 0) !== this.lastSyncedOutpostRebuilds[0] ||
+      (this.lastSyncedOutpostOwner[0] !== null && this.lastSyncedOutpostOwner[0] !== refRedOwner);
+    const blueRebuiltSinceSync =
+      (matchSnap.blueOutpostRebuilds ?? 0) !== this.lastSyncedOutpostRebuilds[1] ||
+      (this.lastSyncedOutpostOwner[1] !== null && this.lastSyncedOutpostOwner[1] !== refBlueOwner);
+    const redOwner =
+      this.hasManualOverride('red', 'outpost') && !redRebuiltSinceSync
+        ? this.outpost[0].owner
+        : refRedOwner;
+    const blueOwner =
+      this.hasManualOverride('blue', 'outpost') && !blueRebuiltSinceSync
+        ? this.outpost[1].owner
+        : refBlueOwner;
 
     return {
       redBaseOpening: this.base[0].opening,

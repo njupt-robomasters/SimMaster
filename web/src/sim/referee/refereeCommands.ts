@@ -10,6 +10,7 @@ import {
   emitRefereeEvent,
   isRobotAlive,
   MATCH_STAGE,
+  stopOutpostRotationState,
   type RefereeRuntimeState,
   type RobotInternalState,
 } from './refereeInternalTypes';
@@ -23,10 +24,11 @@ import {
   onRobotDeathState,
   resetRobotDamageBreakdown,
 } from './refereeCombatAndEconomy';
-import { triggerPowerRuneState } from './refereePowerRune';
+import { triggerPowerRuneState, updateRuneOpportunitiesState } from './refereePowerRune';
 import { checkImmediateWinnerState } from './refereeSnapshots';
 import {
   recordOutpostDestroyedState,
+  repairOutpostState,
   updateFortressesState,
   updateHealingRate,
   updateHighGroundState,
@@ -75,6 +77,7 @@ export function setRobotHpState(
       robot.heatLockActive = false;
       robot.weaknessRemaining = 0;
       robot.weaknessTotal = 0;
+      robot.invulnerableFromReadBarRespawn = false;
       robot.offlineDamageAccumulator = 0;
     }
   }
@@ -435,6 +438,16 @@ export function executeRefereeCommandState(
         state.matchRemaining = nextSec;
         state.phaseRemaining = nextSec;
         state.matchElapsed = Math.max(0, state.rules.matchSeconds - nextSec);
+        updateRuneOpportunitiesState(state);
+        if (state.rules.arenaId === 'rmuc2027_7v7') {
+          if (state.matchElapsed >= 180 - 1e-8) {
+            stopOutpostRotationState(state, 'red', 'blue');
+          }
+          updateFortressesState(state, createCombatCallbacks(state));
+          for (const r of state.robots.values()) {
+            updateHealingRate(state, r);
+          }
+        }
       } else if (
         effectiveStage === MATCH_STAGE.Preparation ||
         effectiveStage === MATCH_STAGE.SelfCheck ||
@@ -468,8 +481,11 @@ export function executeRefereeCommandState(
         const team = side === 'red' ? state.red : state.blue;
         const clamped = Math.round(clamp(value, 0, state.rules.outpostHp));
         team.outpostHp = clamped;
+        const callbacks = createCombatCallbacks(state);
         if (clamped === 0) {
-          recordOutpostDestroyedState(state, side, createCombatCallbacks(state));
+          recordOutpostDestroyedState(state, side, callbacks, false);
+        } else {
+          repairOutpostState(state, side, callbacks);
         }
         state.sequence++;
       }
