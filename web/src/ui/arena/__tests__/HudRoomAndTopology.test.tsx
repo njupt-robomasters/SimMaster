@@ -112,6 +112,33 @@ afterEach(() => {
 });
 
 describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association List', () => {
+  it('keeps the connected capsule blue and green through a temporary host election', () => {
+    const st = useAppStore.getState();
+    const [owner, self, remote] = makeMembers();
+    st.setIdentity({
+      version: 1, algorithm: 'Ed25519', publicPlayerId: self.publicPlayerId, displayName: self.displayName,
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+    });
+    st.setCurrentRoom(SAMPLE_ROOM);
+    st.setRoomMembers([owner, self, remote]);
+    const host = mountElement(<HudRoomPanel inline defaultExpanded />);
+    const capsule = host.querySelector<HTMLElement>('[data-room-capsule-trigger]')!;
+    const role = capsule.querySelector<HTMLElement>('[data-capsule-role-badge]')!;
+    expect(role.style.color).toBe('rgb(158, 181, 206)');
+    act(() => st.setRoomMembers([owner, { ...self, isAdmin: true }, remote]));
+    expect(role.textContent).toBe('管理员');
+    expect(role.style.color).toBe('rgb(224, 159, 90)');
+    act(() => st.setRoomMembers([
+      { ...owner, isOnline: false, isOriginalOwner: true, isOwner: false },
+      { ...self, isAdmin: true, isOwner: true, isActingHost: true, isOriginalOwner: false }, remote,
+    ]));
+    expect(role.textContent).toBe('代理房主');
+    expect(role.style.color).toBe('rgb(224, 159, 90)');
+    expect(capsule.style.borderColor).toBe('rgb(0, 212, 255)');
+    expect(capsule.querySelector('span')?.style.backgroundColor).toBe('rgb(54, 217, 124)');
+    expect(document.querySelector('[data-member-row="p-relay"]')?.textContent).toContain('代理房主');
+  });
+
   it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
     const host = mountElement(<HudRoomPanel inline />);
     clickEl(host.querySelector('[data-room-capsule-trigger]'));

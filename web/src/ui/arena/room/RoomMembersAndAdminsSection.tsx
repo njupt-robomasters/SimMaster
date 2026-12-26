@@ -4,6 +4,7 @@ import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users
 import type { RoomMemberView } from '@/contracts';
 import { NatBadge } from '@/ui/common/NatBadge';
 import { useNatReport } from '@/ui/common/useNatProbe';
+import { SM_THEME } from '../arenaTheme';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
 import {
   formatMemberDisplayUid,
@@ -31,6 +32,7 @@ export interface RoomMembersAndAdminsSectionProps {
   members: readonly RoomMemberView[];
   selfPeerId: string;
   actingHostPeerId?: string | null;
+  isMigrated?: boolean;
   isLocalHost: boolean;
   isLocalAdmin: boolean;
   showAuthoritySection?: boolean;
@@ -57,7 +59,7 @@ export interface RoomMembersAndAdminsSectionProps {
  * and `观众` (Host -> Acting Host -> Admins -> Regular spectators), with Host/Admin batch management toolbar.
  */
 export function RoomMembersAndAdminsSection({
-  members, selfPeerId, actingHostPeerId, isLocalHost, isLocalAdmin, showAuthoritySection = true, linkBadges,
+  members, selfPeerId, actingHostPeerId, isMigrated, isLocalHost, isLocalAdmin, showAuthoritySection = true, linkBadges,
   remarkDraft, onRemarkDraftChange, onSaveRemark,
   selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer,
   onToggleAdmin, onTransferHost, onKickMember,
@@ -176,7 +178,8 @@ export function RoomMembersAndAdminsSection({
   const renderMemberRow = (m: RoomMemberView) => {
     const seat = formatSeatBadge(m.robotId, m.role);
     const isSelf = m.peerId === selfPeerId;
-    const isActing = Boolean((actingHostPeerId === m.peerId || m.isActingHost) && !m.isOwner);
+    const isActing = (actingHostPeerId === m.peerId || m.isActingHost) && (!m.isOwner || isMigrated);
+    const roleLabel = isActing ? '代理房主' : m.isOwner ? '房主' : m.isAdmin ? '管理员' : null;
     const isAuthorityTarget = isProtectedRoomAuthority(m, { actingHostPeerId });
     const badge = linkBadges[m.peerId];
     const isSelected = selectedPeerId === m.peerId;
@@ -226,18 +229,15 @@ export function RoomMembersAndAdminsSection({
             >
               {m.displayName}
             </span>
-            {m.isOwner ? (
+            {roleLabel && (
               <span
-                data-member-owner-badge={m.peerId}
-                className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/70 text-[9.5px] font-semibold text-[#7CE6FC] shrink-0 whitespace-nowrap"
+                data-member-owner-badge={m.isOwner ? m.peerId : undefined}
+                className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/50 text-[9.5px] font-semibold shrink-0 whitespace-nowrap"
+                style={{ color: SM_THEME.roomAuthority }}
               >
-                <Crown className="w-2.5 h-2.5" />房主
+                {m.isOwner && !isActing && <Crown className="w-2.5 h-2.5" />}{roleLabel}
               </span>
-            ) : isActing ? (
-              <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#3B2613] border border-[#F4A261] text-[9.5px] font-semibold text-[#FFE0B5] shrink-0 whitespace-nowrap">代理房主</span>
-            ) : m.isAdmin ? (
-              <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#271F45] border border-[#8B5CF6]/70 text-[9.5px] font-semibold text-[#C4B5FD] shrink-0 whitespace-nowrap">管理员</span>
-            ) : null}
+            )}
             {showAuthoritySection && (
               <NatBadge peerId={m.peerId} type={isSelf ? localNat ?? m.natType : m.natType} />
             )}

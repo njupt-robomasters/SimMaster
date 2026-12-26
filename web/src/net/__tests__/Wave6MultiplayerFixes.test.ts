@@ -803,6 +803,21 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
 
     // Host grants admin to adminMgr -> adminMgr kicks memberMgr via Ch3 RoomCommand.KICK_MEMBER!
     const adminPeerId = hostMgr.getSnapshot().members.find((m) => m.publicPlayerId === adminId.publicPlayerId)!.peerId;
+    bindMultiplayerStoreSync(adminMgr);
+    const selfNotice = () => useAppStore.getState().toastNotifications
+      .filter((toast) => toast.dedupeKey === 'room:self-admin').map((toast) => toast.message);
+    expect(selfNotice()).toEqual([]);
+    expect(hostMgr.setMemberAdmin(memberOnHost!.peerId, true)).toBe(true);
+    await vi.waitFor(() => expect(adminMgr.getSnapshot().members.find((m) => m.peerId === memberOnHost!.peerId)?.isAdmin).toBe(true));
+    expect(selfNotice()).toEqual([]);
+    expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['房主已将你设为管理员']));
+    expect(hostMgr.revokeAllAdmins()).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['你的管理员权限已被撤销']));
+    expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['房主已将你设为管理员']));
+    expect(hostMgr.setMemberAdmin(adminPeerId, false)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['你的管理员权限已被撤销']));
     expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
     await new Promise((r) => setTimeout(r, 50));
 
@@ -817,10 +832,12 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
     expect(memberMgr.getSnapshot().lastError).toBe('MEMBERSHIP_ENDED_KICKED');
 
     // Host transfers ownership to adminMgr -> adminMgr becomes new host at epoch 2!
+    useAppStore.setState({ toastNotifications: [] });
     expect(hostMgr.transferHost(adminPeerId)).toBe(true);
     await new Promise((r) => setTimeout(r, 70));
 
     expect(adminMgr.getSnapshot().isHost).toBe(true);
+    expect(selfNotice()).toEqual([]);
     expect(hostMgr.getSnapshot().isHost).toBe(false);
     expect(adminMgr.getHostMigrationSnapshot().authorityEpoch).toBe(2);
     expect(adminMgr.getSnapshot().members.find((m) => m.publicPlayerId === hostId.publicPlayerId)?.isOwner).toBe(false);

@@ -15,7 +15,7 @@
 ## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
 
 ### 1. 本轮实测新发现缺陷（最高优先）
-- [⏳ 待完成] **【工单 MP-1】刷新页面 / 关闭浏览器重开恢复最后页面、联机房间与最后登录机器人席位**：
+- [🔄 进行中] **【工单 MP-1】刷新页面 / 关闭浏览器重开恢复最后页面、联机房间与最后登录机器人席位**：
   - **现象**：① 联机中刷新浏览器（含移交房主后变为管理员的成员）会直接退回单机模式；② 房主或成员关闭浏览器再重开会回到起始主菜单，无法自动回到之前的房间；③ 最后一次登录的机器人席位未跨重开记忆。
   - **精确根因**：
     - `web/src/app/SessionPersistence.ts`（L470–L526）仅把 `SIMMASTER_SESSION_V2` 存 `sessionStorage` 且强门禁 `isReloadNavigation()`，关闭重开必然丢弃最后页面与房间状态；
@@ -24,7 +24,7 @@
     - 将「最后页面状态 + 最后联机房间（`roomCode`/`roomName`/`wasRoomOwner`/`savedAtMs`）+ 最后一次登录的机器人席位（`selectedProfileId`/`selectedTeam`/`selectedRobotId`/`controlSource`/`cameraMode`）」持久化到 `localStorage`（仅在用户**主动**点退出房间/返回主菜单时清除 `lastRoom`，刷新或关闭窗口保留）；
     - 刷新/重开时若存在有效期内 `lastRoom`：先按上次赛场与席位加载并后台发起 `joinRoomByCode` 自动重连（原房主自动衔接 `owner-return` 恢复房主权限，普通成员/移交后的管理员无缝回房并尝试恢复上次登录的机器人席位，席位被占则优雅退观战；若房间已解散/超时则温和提示并回落）；
     - 需同步补齐快速刷新重连的 `DUPLICATE_IDENTITY` 宽限窗，避免同身份秒刷时被旧连接未断开误拒；同时注意多开同浏览器标签页防抢房/防覆盖（例如 Tab 级 `sessionStorage` 优先、跨重开才回退 `localStorage`）。
-- [⏳ 待完成] **【工单 MP-2】移交房主弹出矛盾双弹窗（“移交成功”+“原房主已重连”）& 右键机器人补齐“移交房主”**：
+- [🔄 进行中] **【工单 MP-2】移交房主弹出矛盾双弹窗（“移交成功”+“原房主已重连”）& 右键机器人补齐“移交房主”**：
   - **精确根因**：
     - `HostMigrationController.ts`（L238–L300）`transferAuthorityToPeer()` 复用了 `owner-return` 的 `host_handover_snapshot` 通道并把 `originalHostPublicId` 改写为新房主；
     - 新房主在 `ownerReturnVerifier.ts`（L749–L752）收到后无条件发射 `'owner-return-completed'` 并广播 `host_claim`，原房主及其他成员在 L390 因 `claimedByPublicId === originalHostPublicId` 同样判成 `'owner-return-completed'` → `RuntimeCommandRegistrar.ts` L1428 弹出「原房主已重连并恢复房主权限」，叠加 `HudRoomPanel.tsx` L573 手动弹的「已将房主权限移交至 XX」，导致矛盾双弹窗；
@@ -33,35 +33,21 @@
   - **执行建议**：
     - 在 `host_handover_snapshot` / `host_claim` 增加显式区分字段（如 `transferKind: 'voluntary-transfer' | 'owner-return'`）并引入独立事件 `'host-transferred'`，将「主动移交」与「断线回归」彻底解耦；由单一事件源按角色（原房主/新房主/其他成员）各自仅弹 1 条精准中文提示，删除 `HudRoomPanel.tsx` 重复手动 `pushToast`；
     - 在 `RobotPrecisionRefereeMenu.tsx` 与 `ArenaViewport.tsx` 扩展 `onMemberAction` 支持 `'transfer-host'`，当本地是房主且右键其他在线成员操控的战车时显示「移交房主」。
-- [⏳ 待完成] **【工单 MP-3】授予 / 撤销管理员时通知当事成员**：
+- [🔄 进行中] **【工单 MP-3】授予 / 撤销管理员时通知当事成员**：
   - **精确根因**：`HudRoomPanel.tsx`（L551）与 `ArenaViewport.tsx`（L1021）仅在操作者（房主）本地弹 Toast；被设/被撤销成员在 `RuntimeCommandRegistrar.ts` `bindMultiplayerStoreSync` 收到 `mpSnap.members` 更新后未做 `isAdmin` 状态跃迁检测。
   - **执行建议**：在 `bindMultiplayerStoreSync` 中按 `roomId` 追踪本地成员上一次的 `{ isOwner, isActingHost, isAdmin }`（忽略首次入房初始化及移交房主降级），当同房间内 `isAdmin` 从 `false → true` 弹「房主已将你设为管理员」，`true → false` 弹「你的管理员权限已被撤销」（覆盖单个操作与「一键撤销全部管理员」）。
-- [⏳ 待完成] **【工单 MP-4】联机 BGM 播放时间轴同步与时钟漂移平滑缩放（`playbackRate` 追赶）**：
+- [🔄 进行中] **【工单 MP-4】联机 BGM 播放时间轴同步与时钟漂移平滑缩放（`playbackRate` 追赶）**：
   - **精确根因**：`SimMasterRuntime.ts`（L1440–L1506）`syncBgmForCurrentContext()` 仅在 `MatchStage` 切换瞬间触发 `playBgm`，未同步房主播放偏移，导致网络延迟、晚加入、AudioContext 解锁时机差与本地时钟误差引起各端 BGM 明显不同步。
   - **执行建议**：
     - 房主广播/同步权威 BGM 锚点（注意 `proto/room.proto` `RoomMeta` 已有 `int64 bgm_epoch_unix_ms = 27`，可直接复用或扩展为含 `trackId`/`stage`/`paused`/`anchorHostTimeMs`/`anchorTrackOffsetSec`/`generation`；比赛期可直接挂钩权威阶段起止时间与暂停累计）；结合心跳 RTT 维护平滑低通的 `hostClockOffsetMs`；
     - 在 `web/src/audio/AudioManager.ts` 对 `bgmElement` 开启 `preservesPitch = true`（变速不变调）并运行 250–500 ms 闭环追赶（处理循环点环形最短误差）：`|err| < 40 ms` 保持 `1.0`；`40..800 ms` 平滑比例缩放 `playbackRate ∈ [0.96, 1.04]` 悄无声息拉齐；`|err| > 800 ms`（如刚入房/刚解锁/切后台回来）直接 `currentTime` 硬对齐后再交回倍速微调；`countdown_5s` / `match_end` Cue 同样按房主剩余时间校准或过期跳过。
-- [⏳ 待完成] **【工单 MP-5】左上角联机胶囊去告警黄，统一沉稳蓝框与非焦虑权限区分色**：
+- [🔄 进行中] **【工单 MP-5】左上角联机胶囊去告警黄，统一沉稳蓝框与非焦虑权限区分色**：
   - **精确根因**：`web/src/ui/arena/room/RoomCapsuleTrigger.tsx`（L39–L58）与 `HudRoomPanel.tsx`（L768）在代理房主/迁移态把外框、状态点及面板顶边染成告警感强的 `SM_THEME.amber` / `#F4A261`（容易让用户误以为异常告警）。
   - **执行建议**：
     - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
     - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或柔和暖橙），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
-- [🔄 进行中] **【工单 MP-6】NAT 类型（NAT1~NAT4）探测、系统设置 STUN 打洞诊断、连接页分布与房内全员可见**：
-  - **当前进度**：探测、Proto、房内上报与大厅信标、设置与悬停已接线。Chrome 159 实测 3/3 STUN 获取 IPv4 反射地址，本地端口遮蔽时标记待定。待整合成品看图。
-  - **需求**：① 房间内每位成员（含房主、代理房主、管理员、普通成员、观众及本机自己）在房间成员列表中展示自己的 NAT 类型（`NAT1` / `NAT2` / `NAT3` / `NAT4`），并且**房间内所有人互相可见**彼此的 NAT 类型；② 在联机大厅 / 加入比赛（连接页 `LobbyRoomBrowserView.tsx`）展示本机 NAT 类型（可点击复测），并在每个房间卡片上展示该房间现有成员的 NAT 类型人数分布（例如 `NAT1 1人 · NAT3 2人 · NAT4 1人`）；③ 在系统设置「工具与网络」（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）新增**「STUN 打洞与 NAT 诊断」**模块，一键实测各 STUN 服务器可达性、映射公网端口一致性、是否支持 IPv6 直连、TURN `relay` 分配（若已配）以及本机 `NAT1~NAT4` 结论与打洞建议。
-  - **执行建议**：
-    - **单一权威异步探测模块（三处共享缓存，非阻塞、零防火墙弹窗）**：新增 `web/src/net/NatTypeDetector.ts`，利用 `DEFAULT_STUN_URLS`（及用户自定义 STUN）中 ≥2 个独立 STUN 服务器发起并发 WebRTC ICE 探测并缓存（网络切换 `online` 时刷新），同时输出结构化诊断报告（每个 STUN 的连通状态/耗时/`srflx` 反射 IP:Port、是否具备公网 IPv6、各 STUN 映射端口是否一致、`iceCandidateErrors` 与汇总 NAT 类型）：
-      - 存在公网非保留 IPv4 `host`（或 `srflx` IPv4 与本地 `host` 一致）→ `NAT1`；
-      - 同一本地端口（`rport`）访问不同 STUN 服务器返回不同外网映射端口/IP → `NAT4`（对称型，需 TURN 中继）；
-      - 同一本地端口映射一致（锥型 NAT）：若桌面端本地引擎能以**零 Windows 防火墙弹窗**的方式完成 RFC 3489/5780 过滤探测则精确区分 `NAT1` / `NAT2` / `NAT3`（务必先验证不会触发防火墙弹窗，否则禁止绑定外网监听端口）；纯浏览器受 WebRTC API 限制无法发 `CHANGE-REQUEST` 时，诚实展示锥型探测结论（如 `NAT1-3` 或明确标注说明，绝不瞎编错误等级），并在诊断详情/Tooltip 给出简明中文含义与穿透建议；
-    - **协议与状态全员同步**：按 `AGENTS.md` 单源同更原则，在 `proto/room.proto`（`HelloReq` / `RoomMember` 及轻量成员属性更新消息）、`web/src/contracts/NetworkTypes.ts`（`RoomMemberView.natType` + `RoomDirectoryEntry.natSummary`）、`web/src/net/ProtoCodec.ts` 与 C# Proto 侧同步扩展字段（含契约单测）；各端入房时携带已测结果、探测异步完成后再增量上报房主，房主汇总写入权威 `RoomMeta.members` 广播全房（含房主迁移时随快照继承），确保**所有人互相可见**；
-    - **大厅信标与连接页聚合**：房主在 `buildHostedLobbyEntry()`（`web/src/net/multiplayer/multiplayerStateSync.ts`）汇总当前在线成员的各 NAT 类型人数写入 `RoomDirectoryEntry.natSummary`（同步经 `WebRtcLobbyDirectory` MQTT 信标与 `BroadcastChannelLobbyDirectory` 广播，做好旧版无该字段时的兼容）；`web/src/ui/panels/lobby/LobbyRoomBrowserView.tsx` 在顶部展示本机 NAT 状态与一键重测按钮，在每个房间卡片展示各 NAT 类型人数（仅显示人数 > 0 的项，如 `NAT1 1人 · NAT3 2人 · NAT4 1人`；待探测时简洁展示，不拥挤换行）；
-    - **系统设置「工具与网络」布局改版与 STUN 打洞诊断（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）**：
-      - 右侧 STUN/TURN 中继配置卡片**取消折叠**（常驻展开），将 **STUN 服务器输入框始终固定放在最前面**（三种模式下位置都不跳动），选中 `CF Functions` 或 `自建 TURN` 时在其**后方**顺次追加对应的几行配置字段；
-      - 在同区/下方新增「STUN 打洞与 NAT 诊断」面板，点击「开始检测」展示本机 NAT 类型、逐条 STUN 反射 IP:端口/耗时、IPv6 公网状态、TURN `relay` 可用性（如已配）及一句直白的跨网联机结论；
-    - **房内成员列表呈现（`web/src/ui/arena/room/RoomMembersAndAdminsSection.tsx`）**：在成员行展示紧凑等宽标签（如 `NAT1` / `NAT2` / `NAT3` / `NAT4` / `NAT1-3`），本机行也显示自己的 NAT 标签；配色克制（`NAT1`/`NAT2` 青绿、`NAT3`/`NAT1-3` 中性青蓝、`NAT4` 柔和暖橙，悬停 Tooltip 说明类型与联机穿透建议），零视觉拥挤或溢出换行。
 - [🔄 进行中] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
-  - **当前进度**：候选重放与按代结束、超时预算、失败日志、TURN 回落与续期定向 30/30。预览站接口实测 HTTP 503 TURN_NOT_CONFIGURED，需配置中继。待实际成品及双机 NAT3 跨网复验。
+  - **当前进度**：候选重放与按代结束、超时预算、失败日志、TURN 回落与续期定向 30/30。预览站接口实测 HTTP 503 TURN_NOT_CONFIGURED，需配置中继。独立 Chrome 三端实测 24 条通道与单发扣血通过，待双机 NAT3 实网双向复验。
   - **实测现象**：用户实测同一局域网联机正常；但跨网测试时，两端网络经测均属于 **IP 和端口受限锥型（NAT3 / Port-Restricted Cone）**，无论哪一端开房，另一端加入均在发现房主后失败并提示 `JOIN_TIMEOUT_ICE_FAILED`（“已发现房主，但 P2P 连接穿透失败”）。理论上双端 NAT3 仅靠 STUN Trickle-ICE 即可直连打洞，双方向全失败高度提示存在信令/ICE 实现缺陷、STUN/候选收集问题或超时/诊断盲区。
   - **重点排查与修复方向**：
     1. **完整链路审计 `DirectMqttSignalingTransport.ts` + `UnifiedMultiplayerManager.ts`**：
