@@ -331,12 +331,12 @@ export function createPreviewServer({
       normalizedPath.endsWith('/assets/manifest.json') ||
       normalizedPath.endsWith('/assets/arenas/manifest.json') ||
       normalizedPath.includes('/assets/images/brand/');
-    const isI18nJson = normalizedPath.includes('/assets/i18n/') && ext === '.json';
+    const isI18nAsset = normalizedPath.includes('/assets/i18n/') && (ext === '.json' || ext === '.txt');
 
     let cacheControl = 'public, max-age=3600';
     if (isMustRevalidateDoc) {
       cacheControl = 'no-cache, must-revalidate';
-    } else if (isI18nJson) {
+    } else if (isI18nAsset) {
       cacheControl = 'public, max-age=0, must-revalidate';
     } else if (isImmutable) {
       cacheControl = 'public, max-age=31536000, immutable';

@@ -24,3 +24,18 @@ export {
   type I18nContextValue,
   type I18nProviderProps,
 } from './I18nProvider';
+export {
+  BUILTIN_FALLBACK_SPLASHES,
+  DEFAULT_SPLASH_BASE_URL,
+  SPLASH_LAST_STORAGE_PREFIX,
+  getCachedSplashSlogans,
+  getLastShownSplash,
+  isSplashEnabledForLanguage,
+  loadSplashSlogans,
+  parseSplashLines,
+  pickRandomSplash,
+  rememberShownSplash,
+  resetSplashSlogansStateForTests,
+  type LoadSplashSlogansOptions,
+  type PickRandomSplashOptions,
+} from './splashSlogans';

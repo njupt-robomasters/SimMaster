@@ -35,3 +35,7 @@
 /assets/i18n/*.json
   ! Cache-Control
   Cache-Control: public, max-age=0, must-revalidate
+
+/assets/i18n/*.txt
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate

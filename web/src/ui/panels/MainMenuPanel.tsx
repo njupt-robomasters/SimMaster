@@ -1,6 +1,16 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { assetManager } from '@/assets';
 import type { ArenaId } from '@/contracts';
-import { useI18n } from '@/i18n';
+import {
+  getCachedSplashSlogans,
+  getLastShownSplash,
+  isSplashEnabledForLanguage,
+  loadSplashSlogans,
+  pickRandomSplash,
+  rememberShownSplash,
+  useI18n,
+  type SupportedLanguage,
+} from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -125,6 +135,82 @@ function MainMenuNavItem({
 export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
+  const splashEnabled = isSplashEnabledForLanguage(language);
+  const defaultSplash = t('mainMenu.StillBuildingYourRobotRun7').replace(/。$/, '');
+
+  const [splashPool, setSplashPool] = useState<readonly string[]>(() => {
+    if (!splashEnabled) return [];
+    const cached = getCachedSplashSlogans(language);
+    return cached && cached.length > 0 ? cached : [defaultSplash];
+  });
+  const [activeSplash, setActiveSplash] = useState<string>(() => {
+    if (!splashEnabled) return '';
+    const cached = getCachedSplashSlogans(language);
+    if (cached && cached.length > 0) {
+      return pickRandomSplash(cached, { previous: getLastShownSplash(language) });
+    }
+    return defaultSplash;
+  });
+
+  const hydratedSplashLocaleRef = useRef<SupportedLanguage | null>(
+    splashEnabled && (getCachedSplashSlogans(language)?.length ?? 0) > 0 ? language : null,
+  );
+  const activeSplashRef = useRef(activeSplash);
+  activeSplashRef.current = activeSplash;
+
+  useEffect(() => {
+    if (!splashEnabled) {
+      hydratedSplashLocaleRef.current = null;
+      return;
+    }
+
+    if (hydratedSplashLocaleRef.current === language) {
+      if (activeSplashRef.current) {
+        rememberShownSplash(language, activeSplashRef.current);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const cached = getCachedSplashSlogans(language);
+    if (cached && cached.length > 0) {
+      const next = pickRandomSplash(cached, { previous: getLastShownSplash(language) });
+      rememberShownSplash(language, next);
+      hydratedSplashLocaleRef.current = language;
+      setSplashPool(cached);
+      setActiveSplash(next);
+      return;
+    }
+
+    void loadSplashSlogans(language, {
+      readFallbackText: (relPath) =>
+        assetManager.getManifest() ? assetManager.getText(relPath) : Promise.resolve(null),
+    }).then((loaded) => {
+      if (cancelled || loaded.length === 0) return;
+      hydratedSplashLocaleRef.current = language;
+
+      const isSingleDefault = loaded.length === 1 && loaded[0] === activeSplashRef.current;
+      if (isSingleDefault) {
+        return;
+      }
+
+      const next = pickRandomSplash(loaded, { previous: getLastShownSplash(language) });
+      rememberShownSplash(language, next);
+      setSplashPool(loaded);
+      setActiveSplash(next);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [language, splashEnabled]);
+
+  const handleCycleSplash = useCallback(() => {
+    if (!splashEnabled || splashPool.length <= 1) return;
+    const next = pickRandomSplash(splashPool, { previous: activeSplash });
+    rememberShownSplash(language, next);
+    setActiveSplash(next);
+  }, [activeSplash, language, splashEnabled, splashPool]);
 
   const arenaId = useAppStore((s) => s.arenaId);
   const capabilities = useAppStore((s) => s.capabilities);
@@ -216,9 +302,19 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               </div>
             </div>
 
-            <p className="text-[14px] font-medium tracking-[0.02em] text-[#B4C9E0]/92 pl-0.5">
-              {t('mainMenu.StillBuildingYourRobotRun7')}
-            </p>
+            {splashEnabled && (
+              <p className="pl-0.5">
+                <button
+                  type="button"
+                  data-main-menu-splash
+                  onClick={handleCycleSplash}
+                  title="点击换一句"
+                  className="text-left text-[14px] font-medium leading-relaxed tracking-[0.02em] text-[#B4C9E0]/92 hover:text-[#DCEBFA] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]/80 rounded-[2px]"
+                >
+                  {activeSplash || defaultSplash}
+                </button>
+              </p>
+            )}
           </div>
 
           {/* Center Stacked Borderless Navigation */}
