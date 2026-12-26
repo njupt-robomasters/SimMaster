@@ -396,12 +396,32 @@ public sealed record SensorRoute(IPAddress Host, IPAddress Client)
                     }
                 }
                 await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-                return (proc.ExitCode, stdout.ToString(), await errTask.ConfigureAwait(false));
+                string err;
+                try
+                {
+                    err = await errTask.WaitAsync(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    err = errTask.IsCompletedSuccessfully ? errTask.Result : string.Empty;
+                }
+                return (proc.ExitCode, stdout.ToString(), err);
             }
             catch (OperationCanceledException)
             {
-                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
                 return (-2, stdout.ToString(), "Timed out");
+            }
+            finally
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1000);
+                    }
+                }
+                catch { }
             }
         }
         catch (Exception ex)

@@ -13,11 +13,13 @@ public sealed class CameraStream
     private IndustrialFrame? pending;
     private IndustrialCameraSettings settings = new();
     private bool streaming;
+    private bool preferRawMjpeg;
     private long sampleStart, lastFrame;
     private int count;
     private double fps;
     public event Action? Changed;
     public bool Streaming { get { lock (gate) return streaming; } }
+    public bool PreferRawMjpeg { get { lock (gate) return preferRawMjpeg; } }
     public double MeasuredFps { get { lock (gate) return Environment.TickCount64 - lastFrame > 1200 ? 0 : fps; } }
 
     public IndustrialCameraSettings Settings
@@ -50,6 +52,17 @@ public sealed class CameraStream
         Changed?.Invoke();
     }
 
+    public void SetPreferRawMjpeg(bool enabled)
+    {
+        lock (gate)
+        {
+            if (preferRawMjpeg == enabled) return;
+            preferRawMjpeg = enabled;
+            if (!enabled && pending is { Bgra.Length: 0 })
+                ClearPending();
+        }
+    }
+
     private void ClearPending()
     {
         if (pending != null) Return(pending);
@@ -65,18 +78,44 @@ public sealed class CameraStream
             if (!streaming || frame.Width != settings.Width || frame.Height != settings.Height) return;
             int length = frame.Width * frame.Height * 4;
             if (frame.Bgra.Length < length) throw new ArgumentException("Incomplete BGRA frame", nameof(frame));
-            var buffer = pending?.Bgra ?? ArrayPool<byte>.Shared.Rent(length);
+            byte[] buffer;
+            if (pending is { Bgra.Length: > 0 } prev && prev.Bgra.Length >= length)
+            {
+                buffer = prev.Bgra;
+            }
+            else
+            {
+                if (pending != null) Return(pending);
+                buffer = ArrayPool<byte>.Shared.Rent(length);
+            }
             frame.Bgra.AsSpan(0, length).CopyTo(buffer);
             pending = frame with { Bgra = buffer };
-            if (ready.CurrentCount == 0) ready.Release();
-            lastFrame = Environment.TickCount64;
-            count++;
-            if (lastFrame - sampleStart >= 500)
-            {
-                fps = count * 1000d / (lastFrame - sampleStart);
-                count = 0;
-                sampleStart = lastFrame;
-            }
+            RecordPublishedLocked();
+        }
+    }
+
+    public void PublishMjpeg(int width, int height, long timestampNs, byte[] mjpegBytes)
+    {
+        if (mjpegBytes.Length == 0) return;
+        lock (gate)
+        {
+            if (!streaming || width != settings.Width || height != settings.Height) return;
+            if (pending != null) Return(pending);
+            pending = new IndustrialFrame(width, height, timestampNs, [], mjpegBytes);
+            RecordPublishedLocked();
+        }
+    }
+
+    private void RecordPublishedLocked()
+    {
+        if (ready.CurrentCount == 0) ready.Release();
+        lastFrame = Environment.TickCount64;
+        count++;
+        if (lastFrame - sampleStart >= 500)
+        {
+            fps = count * 1000d / (lastFrame - sampleStart);
+            count = 0;
+            sampleStart = lastFrame;
         }
     }
 
@@ -95,5 +134,9 @@ public sealed class CameraStream
         }
     }
 
-    public void Return(IndustrialFrame frame) => ArrayPool<byte>.Shared.Return(frame.Bgra);
+    public void Return(IndustrialFrame frame)
+    {
+        if (frame.Bgra.Length > 0)
+            ArrayPool<byte>.Shared.Return(frame.Bgra);
+    }
 }

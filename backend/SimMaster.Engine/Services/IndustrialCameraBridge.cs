@@ -134,7 +134,6 @@ public sealed class IndustrialCameraBridge
     private readonly CustomDecoder? _customH264Decoder;
 
     private CameraStream? _targetStream;
-    private byte[] _bgraScratch = [];
     private byte[]? _latestMjpeg;
     private long _latestMjpegTimestampNs;
     private long _totalFrames;
@@ -210,7 +209,6 @@ public sealed class IndustrialCameraBridge
         long timestampNs = header.TimestampNs > long.MaxValue ? long.MaxValue : (long)header.TimestampNs;
 
         CameraStream? stream;
-        byte[]? decodedBgra = null;
         byte[]? mjpegCopy = null;
 
         lock (_gate)
@@ -230,70 +228,94 @@ public sealed class IndustrialCameraBridge
         }
 
         int requiredBgraBytes = checked(width * height * 4);
-        switch (header.Codec)
+        var frameDecodedHandler = FrameDecoded;
+        bool streamActive = stream is not null && stream.Streaming;
+        bool streamSizeMatches = false;
+        if (streamActive)
         {
-            case SmicCodec.Rgba8:
-                if (payload.Length < requiredBgraBytes)
-                {
-                    error = $"SMIC RGBA8 payload too small ({payload.Length} < {requiredBgraBytes}).";
-                    return false;
-                }
-                decodedBgra = EnsureScratch(requiredBgraBytes);
-                ConvertRgbaToBgra(payload[..requiredBgraBytes], decodedBgra.AsSpan(0, requiredBgraBytes));
-                break;
-
-            case SmicCodec.Mjpeg:
-                mjpegCopy = payload.ToArray();
-                lock (_gate)
-                {
-                    _latestMjpeg = mjpegCopy;
-                    _latestMjpegTimestampNs = timestampNs;
-                }
-                MjpegFrameReceived?.Invoke(mjpegCopy, header);
-
-                var mjpegScratch = EnsureScratch(requiredBgraBytes);
-                if (TryDecodeMjpegToBgra(payload, width, height, mjpegScratch))
-                {
-                    decodedBgra = mjpegScratch;
-                }
-                break;
-
-            case SmicCodec.H264:
-                if (_customH264Decoder is not null)
-                {
-                    var h264Scratch = EnsureScratch(requiredBgraBytes);
-                    if (_customH264Decoder(payload, width, height, h264Scratch))
-                    {
-                        decodedBgra = h264Scratch;
-                    }
-                }
-                break;
+            var currentSettings = stream!.Settings;
+            streamSizeMatches = currentSettings.Width == width && currentSettings.Height == height;
         }
 
-        if (decodedBgra is not null)
+        byte[]? rentedBgra = null;
+        try
         {
-            lock (_gate) _decodedFrames++;
-
-            var industrialFrame = new IndustrialFrame(width, height, timestampNs, decodedBgra);
-            FrameDecoded?.Invoke(industrialFrame);
-
-            if (stream is not null)
+            bool hasDecodedBgra = false;
+            switch (header.Codec)
             {
-                PublishToCameraStream(stream, industrialFrame);
+                case SmicCodec.Rgba8:
+                    if (payload.Length < requiredBgraBytes)
+                    {
+                        error = $"SMIC RGBA8 payload too small ({payload.Length} < {requiredBgraBytes}).";
+                        return false;
+                    }
+                    if (frameDecodedHandler is not null || (streamActive && streamSizeMatches))
+                    {
+                        rentedBgra = ArrayPool<byte>.Shared.Rent(requiredBgraBytes);
+                        ConvertRgbaToBgra(payload[..requiredBgraBytes], rentedBgra.AsSpan(0, requiredBgraBytes));
+                        hasDecodedBgra = true;
+                    }
+                    break;
+
+                case SmicCodec.Mjpeg:
+                    mjpegCopy = payload.ToArray();
+                    lock (_gate)
+                    {
+                        _latestMjpeg = mjpegCopy;
+                        _latestMjpegTimestampNs = timestampNs;
+                    }
+                    MjpegFrameReceived?.Invoke(mjpegCopy, header);
+
+                    // Short-circuit expensive CPU Skia MJPEG decode when no consumer is streaming and no FrameDecoded listener exists.
+                    if (frameDecodedHandler is null && (!streamActive || !streamSizeMatches))
+                        break;
+
+                    // When UVC MJPEG passthrough is active and nobody needs BGRA, bypass CPU decode + re-encode entirely.
+                    if (frameDecodedHandler is null && streamActive && stream!.PreferRawMjpeg)
+                    {
+                        PublishMjpegToCameraStream(stream, width, height, timestampNs, mjpegCopy);
+                        break;
+                    }
+
+                    rentedBgra = ArrayPool<byte>.Shared.Rent(requiredBgraBytes);
+                    if (TryDecodeMjpegToBgra(payload, width, height, rentedBgra))
+                    {
+                        hasDecodedBgra = true;
+                    }
+                    break;
+
+                case SmicCodec.H264:
+                    if (_customH264Decoder is not null && (frameDecodedHandler is not null || (streamActive && streamSizeMatches)))
+                    {
+                        rentedBgra = ArrayPool<byte>.Shared.Rent(requiredBgraBytes);
+                        if (_customH264Decoder(payload, width, height, rentedBgra))
+                        {
+                            hasDecodedBgra = true;
+                        }
+                    }
+                    break;
             }
+
+            if (hasDecodedBgra && rentedBgra is not null)
+            {
+                lock (_gate) _decodedFrames++;
+
+                var industrialFrame = new IndustrialFrame(width, height, timestampNs, rentedBgra, mjpegCopy);
+                frameDecodedHandler?.Invoke(industrialFrame);
+
+                if (stream is not null)
+                {
+                    PublishToCameraStream(stream, industrialFrame);
+                }
+            }
+        }
+        finally
+        {
+            if (rentedBgra is not null)
+                ArrayPool<byte>.Shared.Return(rentedBgra);
         }
 
         return true;
-    }
-
-    private byte[] EnsureScratch(int requiredBytes)
-    {
-        lock (_gate)
-        {
-            if (_bgraScratch.Length < requiredBytes)
-                _bgraScratch = new byte[requiredBytes];
-            return _bgraScratch;
-        }
     }
 
     private static void ConvertRgbaToBgra(ReadOnlySpan<byte> rgba, Span<byte> bgra)
@@ -352,19 +374,19 @@ public sealed class IndustrialCameraBridge
     {
         if (!stream.Streaming) return;
         var current = stream.Settings;
-        if (current.Width == frame.Width && current.Height == frame.Height)
-        {
-            stream.Publish(frame);
+        // Never mutate U3V/UVC negotiated Width/Height mid-stream when an incoming frame has mismatched dimensions.
+        if (current.Width != frame.Width || current.Height != frame.Height)
             return;
-        }
+        stream.Publish(frame);
+    }
 
-        // If incoming dimensions are valid even industrial bounds, align CameraStream cleanly.
-        if (frame.Width is >= 64 and <= 1440 && (frame.Width & 1) == 0 &&
-            frame.Height is >= 64 and <= 1080 && (frame.Height & 1) == 0)
-        {
-            stream.Update(s => s with { Width = frame.Width, Height = frame.Height });
-            stream.Publish(frame);
-        }
+    private static void PublishMjpegToCameraStream(CameraStream stream, int width, int height, long timestampNs, byte[] mjpegBytes)
+    {
+        if (!stream.Streaming) return;
+        var current = stream.Settings;
+        if (current.Width != width || current.Height != height)
+            return;
+        stream.PublishMjpeg(width, height, timestampNs, mjpegBytes);
     }
 
     private void RecordWindowUnlocked(long nowTicks, int bytes)

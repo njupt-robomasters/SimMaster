@@ -39,7 +39,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     {
         public bool Mounted;
         public int? RhPort;
+        public IReadOnlyList<string> Nodes = [];
         public IReadOnlyList<string> Symlinks = [];
+        public bool DialoutWarning;
+        public string? DialoutHint;
         public string? MountedDistro;
         public SensorRoute? MountedRoute;
         public string? ProtocolName;
@@ -205,7 +208,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     PeripheralName: r.Name,
                     DevicePath: idx < _serialMount.Symlinks.Count && !string.IsNullOrEmpty(_serialMount.Symlinks[idx])
                         ? _serialMount.Symlinks[idx]
-                        : $"/dev/ttyACM{idx}",
+                        : (idx < _serialMount.Nodes.Count && !string.IsNullOrEmpty(_serialMount.Nodes[idx])
+                            ? _serialMount.Nodes[idx]
+                            : $"/dev/ttyACM{idx}"),
                     Opened: r.Open,
                     TxBytesPerSec: Math.Round(r.FromBoardBytesPerSec, 1),
                     RxBytesPerSec: Math.Round(r.ToBoardBytesPerSec, 1))).ToArray()
@@ -216,7 +221,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var cameraNodes = cameraActive
                 ? (_cameraMount.Symlinks.Count > 0
                     ? _cameraMount.Symlinks
-                    : (IReadOnlyList<string>)[isU3v ? "usb3-vision" : "/dev/video0"])
+                    : (_cameraMount.Nodes.Count > 0
+                        ? _cameraMount.Nodes
+                        : (IReadOnlyList<string>)[isU3v ? "usb3-vision" : "/dev/video0"]))
                 : [];
 
             return new SensorsBridgeStatusDto(
@@ -256,6 +263,22 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 LidarPointHz: measuredLidarScanHz,
                 LidarImuHz: measuredLidarImuHz,
                 LidarNoiseMm: Math.Round(_sensorSettings.LidarNoiseMm, 2));
+        }
+    }
+
+    /// <summary>
+    /// Synchronously records the latest desired CDC serial channels and descriptor under _stateGate
+    /// so concurrent async sync tasks always observe the newest Start/Stop intent.
+    /// </summary>
+    internal void SetDesiredCdcSerial(IReadOnlyList<CdcChannel>? channels, FirmwareUsbDescriptor? firmwareDescriptor = null)
+    {
+        if (_disposed) return;
+        IReadOnlyList<CdcChannel> next = channels is { Count: > 0 } ? channels.ToArray() : [];
+        lock (_stateGate)
+        {
+            if (_disposed) return;
+            _cdcChannels = next;
+            _firmwareSerialDescriptor = firmwareDescriptor;
         }
     }
 
@@ -301,17 +324,24 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         _ = Task.Run(async () =>
         {
-            try { await AttachCdcSerialAsync(next, firmwareDescriptor).ConfigureAwait(false); }
+            try { await SyncLatestCdcSerialAsync().ConfigureAwait(false); }
             catch (OperationCanceledException) { }
             catch (ObjectDisposedException) { }
             catch (Exception ex) { _logWarn("SENSORS", $"CDC serial bridge sync failed: {ex.Message}"); }
         });
     }
 
-    public async Task AttachCdcSerialAsync(
+    public Task AttachCdcSerialAsync(
         IReadOnlyList<CdcChannel>? channels,
         FirmwareUsbDescriptor? firmwareDescriptor = null,
         CancellationToken ct = default)
+    {
+        if (_disposed) return Task.CompletedTask;
+        SetDesiredCdcSerial(channels, firmwareDescriptor);
+        return SyncLatestCdcSerialAsync(ct);
+    }
+
+    internal async Task SyncLatestCdcSerialAsync(CancellationToken ct = default)
     {
         if (_disposed) return;
 
@@ -338,15 +368,14 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             if (_disposed) return;
 
-            IReadOnlyList<CdcChannel> next = channels is { Count: > 0 } ? channels.ToArray() : [];
+            IReadOnlyList<CdcChannel> latestChannels;
             bool sensorsEnabled;
             bool cdcEnabled;
             string selectedDistro;
             int requestedPort;
             lock (_stateGate)
             {
-                _cdcChannels = next;
-                _firmwareSerialDescriptor = firmwareDescriptor;
+                latestChannels = _cdcChannels;
                 sensorsEnabled = _sensorsEnabled;
                 cdcEnabled = _cdcSerialEnabled;
                 selectedDistro = _selectedWslDistro;
@@ -354,7 +383,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             }
 
             var wslKeepaliveLost = ConsumeWslKeepaliveLossUnlocked();
-            var effectiveCdc = cdcEnabled ? next : [];
+            var effectiveCdc = cdcEnabled ? latestChannels : [];
             if (!sensorsEnabled && effectiveCdc.Count == 0)
             {
                 if (_usbIpServer is not null || HasAnyActiveMount())
@@ -366,7 +395,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 return;
             }
 
-            var (route, resolvedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
+            var (route, resolvedDistro, routeError) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
             if (_disposed) return;
 
             if (effectiveCdc.Count > 0)
@@ -377,7 +406,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 await EnsureUsbIpServerUnlockedAsync(route, resolvedDistro, requestedPort, forceRecreate: false).ConfigureAwait(false);
             }
 
-            await SyncSerialExportUnlockedAsync(route, resolvedDistro, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
+            await SyncSerialExportUnlockedAsync(route, resolvedDistro, routeError, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
             SyncWslKeepaliveUnlocked(resolvedDistro);
         }
         catch (OperationCanceledException) when (_disposed) { }
@@ -654,9 +683,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var effectiveCdc = cdcEnabled ? cdcChannels : [];
             var anyWslWanted = enabled || effectiveCdc.Count > 0 || mid360Enabled;
             SensorRoute route;
+            string? routeError = null;
             if (anyWslWanted)
             {
-                (route, selectedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
+                (route, selectedDistro, routeError) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
             }
             else
             {
@@ -694,13 +724,20 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         fps,
                         route,
                         selectedDistro,
+                        routeError,
                         wslKeepaliveLost,
                         linkedCts.Token).ConfigureAwait(false);
 
-                    _cameraStream.SetStreaming(enabled);
+                    // In live USB/IP mode, let U3vDevice (AcquisitionStart) or UvcDevice (VS transfer) toggle
+                    // CameraStream.Streaming on demand so idle camera bridges do not burn CPU decoding frames.
+                    // In loopback-only test mode (no USB/IP consumer), mirror enabled directly.
+                    if (!enabled)
+                        _cameraStream.SetStreaming(false);
+                    else if (_options.LoopbackOnly)
+                        _cameraStream.SetStreaming(true);
 
                     if (_disposed) return;
-                    await SyncSerialExportUnlockedAsync(route, selectedDistro, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
+                    await SyncSerialExportUnlockedAsync(route, selectedDistro, routeError, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (_disposed)
                 {
@@ -797,7 +834,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    private async Task<(SensorRoute Route, string SelectedDistro)> ResolveSensorRouteUnlockedAsync(string selectedDistro, CancellationToken ct)
+    private async Task<(SensorRoute Route, string SelectedDistro, string? RouteError)> ResolveSensorRouteUnlockedAsync(string selectedDistro, CancellationToken ct)
     {
         if (_options.LoopbackOnly || !SupportsAutoMount)
         {
@@ -807,7 +844,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRouteDistro = selectedDistro;
                 _hasCachedRoute = false;
             }
-            return (SensorRoute.Local, selectedDistro);
+            return (SensorRoute.Local, selectedDistro, null);
         }
 
         if (!SupportsWsl)
@@ -818,7 +855,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRouteDistro = string.Empty;
                 _hasCachedRoute = false;
             }
-            return (SensorRoute.Local, string.Empty);
+            return (SensorRoute.Local, string.Empty, null);
         }
 
         if (string.IsNullOrWhiteSpace(selectedDistro))
@@ -851,7 +888,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRouteDistro = string.Empty;
                 _hasCachedRoute = false;
             }
-            return (SensorRoute.Local, string.Empty);
+            return (SensorRoute.Local, string.Empty, null);
         }
 
         lock (_stateGate)
@@ -859,7 +896,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             if (_hasCachedRoute
                 && string.Equals(_activeRouteDistro, selectedDistro, StringComparison.Ordinal)
                 && _wslKeepalive is not { HasExited: true })
-                return (_activeRoute, selectedDistro);
+                return (_activeRoute, selectedDistro, null);
         }
 
         Exception? lastErr = null;
@@ -877,7 +914,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     _hasCachedRoute = true;
                 }
                 _logInfo("SENSORS", $"Resolved WSL2 sensor route for '{selectedDistro}': host={detected.Host}, client={detected.Client}");
-                return (detected, selectedDistro);
+                return (detected, selectedDistro, null);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -892,14 +929,16 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             }
         }
 
-        _logWarn("SENSORS", $"WSL2 route detection failed for '{selectedDistro}' ({lastErr?.Message}); falling back to loopback.");
+        var routeError = $"WSL2 route detection failed for '{selectedDistro}': {lastErr?.Message ?? "unable to determine WSL2 IPv4 route"}";
+        _logWarn("SENSORS", $"{routeError}; skipping reverse auto-mount instead of falling back to 127.0.0.1.");
         lock (_stateGate)
         {
             _activeRoute = SensorRoute.Local;
             _activeRouteDistro = string.Empty;
             _hasCachedRoute = false;
+            _sensorsLastError = routeError;
         }
-        return (SensorRoute.Local, selectedDistro);
+        return (SensorRoute.Local, selectedDistro, routeError);
     }
 
     private IPAddress ResolveUsbIpBindHost(SensorRoute route) =>
@@ -972,6 +1011,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         int fps,
         SensorRoute route,
         string selectedDistro,
+        string? routeError,
         bool wslKeepaliveLost,
         CancellationToken ct)
     {
@@ -1105,6 +1145,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 protocolName,
                 symlink,
                 route,
+                routeError,
                 server,
                 effectiveDistro,
                 ct).ConfigureAwait(false);
@@ -1114,6 +1155,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private async Task SyncSerialExportUnlockedAsync(
         SensorRoute route,
         string selectedDistro,
+        string? routeError,
         IReadOnlyList<CdcChannel> effectiveCdc,
         bool wslKeepaliveLost,
         CancellationToken ct)
@@ -1217,6 +1259,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 "serial",
                 serialSymlink,
                 route,
+                routeError,
                 server,
                 effectiveDistro,
                 ct).ConfigureAwait(false);
@@ -1229,6 +1272,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         string protocolName,
         string symlink,
         SensorRoute route,
+        string? routeError,
         UsbIpServer server,
         string? effectiveDistro,
         CancellationToken ct)
@@ -1238,6 +1282,12 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         if (SupportsWsl && string.IsNullOrWhiteSpace(effectiveDistro))
             return;
+
+        if (SupportsWsl && !string.IsNullOrWhiteSpace(routeError))
+        {
+            lock (_stateGate) _sensorsLastError = routeError;
+            return;
+        }
 
         var spec = route.BuildAutoMountCommand(
             _appRoot,
@@ -1269,7 +1319,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         ct).ConfigureAwait(false)
                     : await SensorRoute.RunCommandAsync(spec, 25000, ct).ConfigureAwait(false));
 
-            if (TryParseAttachJson(stdout, out var ok, out var rhPort, out var symlinks, out var errMsg))
+            if (TryParseAttachJson(stdout, out var ok, out var rhPort, out var nodes, out var symlinks, out var dialoutWarning, out var dialoutHint, out var errMsg))
             {
                 if (ok)
                 {
@@ -1277,12 +1327,18 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     {
                         state.Mounted = true;
                         state.RhPort = rhPort;
+                        state.Nodes = nodes;
                         state.Symlinks = symlinks;
+                        state.DialoutWarning = dialoutWarning;
+                        state.DialoutHint = dialoutHint;
                         state.MountedDistro = effectiveDistro;
                         state.MountedRoute = route;
                         state.ProtocolName = protocolName;
                     }
-                    _logInfo("SENSORS", $"USB/IP auto-mounted bus {bus} ({protocolName}) on rhport={rhPort?.ToString() ?? "?"} (distro={effectiveDistro ?? "linux-local"}).");
+                    var nodeInfo = nodes.Count > 0 ? $", nodes=[{string.Join(", ", nodes)}]" : string.Empty;
+                    _logInfo("SENSORS", $"USB/IP auto-mounted bus {bus} ({protocolName}) on rhport={rhPort?.ToString() ?? "?"}{nodeInfo} (distro={effectiveDistro ?? "linux-local"}).");
+                    if (dialoutWarning && !string.IsNullOrWhiteSpace(dialoutHint))
+                        _logWarn("SENSORS", $"USB/IP bus {bus} permission warning: {dialoutHint}");
                     return;
                 }
 
@@ -1602,7 +1658,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     {
         state.Mounted = false;
         state.RhPort = null;
+        state.Nodes = [];
         state.Symlinks = [];
+        state.DialoutWarning = false;
+        state.DialoutHint = null;
         state.MountedDistro = null;
         state.MountedRoute = null;
         state.ProtocolName = null;
@@ -1823,8 +1882,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
             try
             {
-                if (!_process.Start())
-                    throw new InvalidOperationException($"Failed to start WSL2 keepalive process for '{distro}'.");
+                ChildProcessGuard.Start(_process);
                 _process.BeginOutputReadLine();
                 _process.BeginErrorReadLine();
             }
@@ -1866,12 +1924,18 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         string stdout,
         out bool ok,
         out int? rhPort,
+        out IReadOnlyList<string> nodes,
         out IReadOnlyList<string> symlinks,
+        out bool dialoutWarning,
+        out string? dialoutHint,
         out string? error)
     {
         ok = false;
         rhPort = null;
+        nodes = [];
         symlinks = [];
+        dialoutWarning = false;
+        dialoutHint = null;
         error = null;
         if (string.IsNullOrWhiteSpace(stdout)) return false;
 
@@ -1892,6 +1956,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 var item = arr[0];
                 if (item.TryGetProperty("rhport", out var p) && p.TryGetInt32(out var portVal) && portVal >= 0)
                     rhPort = portVal;
+                if (item.TryGetProperty("nodes", out var n) && n.ValueKind == JsonValueKind.Array)
+                {
+                    nodes = n.EnumerateArray()
+                        .Select(x => x.ValueKind == JsonValueKind.String ? (x.GetString() ?? string.Empty).Trim() : string.Empty)
+                        .Where(x => x.Length > 0)
+                        .ToArray();
+                }
                 if (item.TryGetProperty("symlinks", out var s) && s.ValueKind == JsonValueKind.Array)
                 {
                     symlinks = s.EnumerateArray()
@@ -1899,6 +1970,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         .Where(x => x.Length > 0)
                         .ToArray();
                 }
+                if (item.TryGetProperty("dialoutWarning", out var dw) && dw.ValueKind == JsonValueKind.True)
+                    dialoutWarning = true;
+                if (item.TryGetProperty("dialoutHint", out var dh) && dh.ValueKind == JsonValueKind.String)
+                    dialoutHint = dh.GetString();
             }
             return true;
         }

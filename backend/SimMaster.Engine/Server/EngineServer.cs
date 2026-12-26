@@ -25,8 +25,8 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 {
     private sealed class WsClientConnection
     {
-        public string ClientId;
-        public string? ClientKind;
+        public volatile string ClientId;
+        public volatile string? ClientKind;
         public readonly bool IsLoopback;
         public readonly string ConnectionToken = Guid.NewGuid().ToString("N");
         public readonly WebSocket Socket;
@@ -105,19 +105,43 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         _app = null;
         if (app is null) return;
 
-        foreach (var kv in _connections)
+        var snapshot = _connections.Values.ToArray();
+        _connections.Clear();
+
+        var closeTasks = snapshot.Select(async conn =>
         {
+            var gateAcquired = false;
             try
             {
-                if (kv.Value.Socket.State == WebSocketState.Open)
+                if (conn.Socket.State != WebSocketState.Open) return;
+                gateAcquired = await conn.SendGate.WaitAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+                if (conn.Socket.State == WebSocketState.Open)
                 {
-                    await kv.Value.Socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Engine shutting down", CancellationToken.None)
-                        .WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                    if (gateAcquired)
+                    {
+                        await conn.Socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Engine shutting down", CancellationToken.None)
+                            .WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        conn.Socket.Abort();
+                    }
                 }
             }
-            catch { }
-        }
-        _connections.Clear();
+            catch
+            {
+                try { conn.Socket.Abort(); } catch { }
+            }
+            finally
+            {
+                if (gateAcquired)
+                {
+                    try { conn.SendGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
+            }
+        });
+        await Task.WhenAll(closeTasks).ConfigureAwait(false);
 
         try
         {
@@ -373,40 +397,68 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             .Where(c => excludeClientId is null || !string.Equals(c.ClientId, excludeClientId, StringComparison.Ordinal))
             .ToArray();
 
-        foreach (var conn in targets)
-            await SendBytesAsync(conn, bytes, ct).ConfigureAwait(false);
+        if (targets.Length == 0) return;
+        if (targets.Length == 1)
+        {
+            await SendBytesAsync(targets[0], bytes, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var tasks = new Task[targets.Length];
+        for (int i = 0; i < targets.Length; i++)
+            tasks[i] = SendBytesAsync(targets[i], bytes, ct);
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     public async Task BroadcastPersonalizedAsync<T>(string type, Func<string, T> payloadFactory, CancellationToken ct = default)
     {
         var targets = _connections.Values.ToArray();
-        foreach (var conn in targets)
+        if (targets.Length == 0) return;
+        if (targets.Length == 1)
         {
+            var payload = payloadFactory(targets[0].ClientId);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+            await SendBytesAsync(targets[0], bytes, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var tasks = new Task[targets.Length];
+        for (int i = 0; i < targets.Length; i++)
+        {
+            var conn = targets[i];
             var payload = payloadFactory(conn.ClientId);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
-            await SendBytesAsync(conn, bytes, ct).ConfigureAwait(false);
+            tasks[i] = SendBytesAsync(conn, bytes, ct);
         }
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     private static async Task SendBytesAsync(WsClientConnection conn, byte[] utf8Json, CancellationToken ct)
     {
         if (conn.Socket.State != WebSocketState.Open) return;
+        using var sendTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        sendTimeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+        var token = sendTimeoutCts.Token;
+        var acquired = false;
         try
         {
-            await conn.SendGate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                if (conn.Socket.State != WebSocketState.Open) return;
-                await conn.Socket.SendAsync(utf8Json, WebSocketMessageType.Text, endOfMessage: true, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                conn.SendGate.Release();
-            }
+            await conn.SendGate.WaitAsync(token).ConfigureAwait(false);
+            acquired = true;
+            if (conn.Socket.State != WebSocketState.Open) return;
+            await conn.Socket.SendAsync(utf8Json, WebSocketMessageType.Text, endOfMessage: true, token).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
+        catch (InvalidOperationException) { }
+        finally
+        {
+            if (acquired)
+            {
+                try { conn.SendGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private static void ApplyCorsAndPnaHeaders(HttpResponse response)

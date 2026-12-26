@@ -132,12 +132,13 @@ public sealed class EngineSessionHost : IAsyncDisposable
         if (_disposed) return;
         var snapshot = channels is { Count: > 0 } ? channels.ToArray() : [];
         var firmwareDescriptor = snapshot.FirstOrDefault(c => c.FirmwareDescriptor is { IsValid: true })?.FirmwareDescriptor;
+        _sensors.SetDesiredCdcSerial(snapshot, firmwareDescriptor);
         _ = Task.Run(async () =>
         {
             try
             {
                 if (_disposed) return;
-                await _sensors.AttachCdcSerialAsync(snapshot, firmwareDescriptor).ConfigureAwait(false);
+                await _sensors.SyncLatestCdcSerialAsync().ConfigureAwait(false);
                 if (!_disposed && _messenger is { } messenger)
                     await messenger.BroadcastAsync("sensors.status", GetSensorsStatus()).ConfigureAwait(false);
             }
@@ -410,7 +411,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         var payload = envelope.Payload;
         uint sensorIndex = ReadUInt32Property(payload, "sensorIndex", 0u);
-        uint seq = ReadUInt32Property(payload, "seq", 0u);
         ulong timestampNs = ReadUInt64Property(
             payload,
             "timestampNs",
@@ -430,7 +430,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             else if (payload.TryGetProperty("points", out var ptsProp) && ptsProp.ValueKind == JsonValueKind.Array)
             {
                 var count = ptsProp.GetArrayLength();
-                if (count > 0 && count <= Mid360BinaryFrameParser.MaxPointsPerFrame)
+                if (count > 0 && count <= Mid360BinaryFrameParser.MaxPointsPerFrame && sensorIndex <= int.MaxValue)
                 {
                     var pts = new Mid360Point[count];
                     int idx = 0;
@@ -441,8 +441,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
                     }
                     if (idx > 0)
                     {
-                        var smldFrame = Mid360BinaryFrameParser.Encode(sensorIndex, timestampNs, seq, pts.AsSpan(0, idx), includeReflectivity: true);
-                        _ = feed.TryPublishBinaryFrame(smldFrame, out _, out _);
+                        long tsNs = timestampNs > long.MaxValue ? long.MaxValue : (long)timestampNs;
+                        _ = feed.TryPublishScan((int)sensorIndex, tsNs, pts.AsSpan(0, idx));
                     }
                 }
             }

@@ -264,15 +264,30 @@ public static class EnvironmentProbe
 
             try
             {
-                await proc.WaitForExitAsync(timeoutCts.Token);
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                await Task.WhenAll(outTask, errTask).WaitAsync(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1000);
+                    }
+                }
+                catch { }
                 return (-2, string.Empty, "Timed out");
             }
+            catch (TimeoutException)
+            {
+                return (proc.ExitCode,
+                    outTask.IsCompletedSuccessfully ? outTask.Result : string.Empty,
+                    errTask.IsCompletedSuccessfully ? errTask.Result : string.Empty);
+            }
 
-            return (proc.ExitCode, await outTask, await errTask);
+            return (proc.ExitCode, await outTask.ConfigureAwait(false), await errTask.ConfigureAwait(false));
         }
         catch (Exception ex)
         {
