@@ -30,13 +30,13 @@
 - 协议定义：`web/src/contracts/LocalEngineProtocol.ts` 与 `backend/SimMaster.Engine/Protocol/EngineProtocol.cs` 双端强同步。
 - **严格回环绑定**：引擎 WS 与 Windows USB/IP 仅绑定 `127.0.0.1`（WS 首选 `18740` 并自动顺延，USB/IP 首选 `3241` 并顺延），支持 `Access-Control-Allow-Private-Network: true`，彻底避免监听 `0.0.0.0` 触发 Windows 防火墙弹窗。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
-- 工业相机压缩流帧二进制协议（Three.js 副相机 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
+- 工业相机压缩流帧二进制协议（Three.js 副相机 / 光追渲染器 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
 - 运行时外设挂载辅助脚本唯一路径：`resources/runtime/scripts/usbip_attach.py`。
 
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
-- 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩；C++ `render` 与 Web 共用同一套压缩 `assets/`。
+- 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - `assets/manifest.json`（及根目录 `_headers` 配置）强制 `Cache-Control: no-cache`，包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取游戏资产自动附加 `?v=<sha8>`；材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。
 - **三层浏览器持久化架构**（全端统一单路径 `IndexedDB` + 轻量 `localStorage`，无 `CacheStorage` 双轨）：
   1. **永久身份层**（`simmaster-identity`：Ed25519 私钥 + 12 位 UID）：一键清缓存与版本升级硬豁免；
   2. **同步用户偏好层**（`simmaster.prefs.v1`：静音/音量、画质、语言、键位/灵敏度、3D 指示记忆）：同版 F5 须在音频与渲染初始化前 `t=0ms` 同步生效；
-  3. **单页签临时会话层**（仅 `sessionStorage`）：支撑当前页签 F5 恢复上次赛场，新开首页绝不误入旧对局；软件版本更新则静默清理旧态并直接返回主菜单（无阻塞弹窗）。
+  3. **会话与重连恢复层**（Tab 级 `sessionStorage` 优先 + 跨重开 `localStorage` 持久化）：记录最后页面、最后联机房间与最后登录的机器人席位（仅用户**主动**退房或返回主菜单时清除房间记录，刷新或关闭重开自动衔接回房与恢复席位并防多标签页抢房冲突；软件版本更新则静默清理不兼容旧态并回到主菜单，无阻塞弹窗）。
