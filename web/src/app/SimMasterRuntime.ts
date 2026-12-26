@@ -495,10 +495,11 @@ export class SimMasterRuntime {
 
     this.engineBridge.bind();
     this.sessionBridge.start();
-    bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v));
+    bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), this.session);
     this.enableBgmContextSync();
     registerRuntimeCommands({
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
+      sessionBridge: this.sessionBridge,
       relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
       registerCustomPackage: (pkg) => { this.customPackages.set(pkg.profileId, pkg); this.session.registerCustomRobotPackage(pkg); },
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),

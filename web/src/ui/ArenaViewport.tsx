@@ -279,8 +279,11 @@ export function ArenaViewport() {
         st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
       }
       audioManager.playSfx('ui-confirm');
-      if (action === 'upright-robot') useAppStore.getState().pushToast('success', '已执行战车扶正');
-      else if (action === 'trigger-power-rune') pushNotice('已触发能量机关激活', 'success', true);
+      if (action === 'upright-robot' && st.lobbyRules.allowRobotUpright) {
+        st.pushToast('success', '已执行战车扶正');
+      } else if (action === 'trigger-power-rune') {
+        pushNotice('已触发能量机关激活', 'success', true);
+      }
     },
     [pushNotice],
   );
@@ -932,7 +935,15 @@ export function ArenaViewport() {
             }
             onScoreEdit={canManageRoom ? handleScoreEdit : undefined}
             onMemberAction={canManageRoom ? handleMemberAction : undefined}
-            onSelectPracticeRune={(large) => { simMasterRuntime.session.selectPracticeRune(large); useAppStore.getState().pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`); }}
+            onSelectPracticeRune={(large) => {
+              const st = useAppStore.getState();
+              if (st.commands.selectPracticeRune) {
+                st.commands.selectPracticeRune(large);
+              } else {
+                simMasterRuntime.session.selectPracticeRune(large);
+              }
+              st.pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`);
+            }}
             onAttachRobot={
               isSpectator
                 ? (id) => {
@@ -948,6 +959,10 @@ export function ArenaViewport() {
             onToggleAimbotPreview={handleToggleAimbotPreview}
             onRematch={() => {
               const st = useAppStore.getState();
+              if (st.currentRoom && !canManageRoom) {
+                st.pushToast('warning', '仅房主或管理员可重置联机对局');
+                return;
+              }
               if (st.commands.applyRefereeCommand) {
                 st.commands.applyRefereeCommand('reset');
               } else {
@@ -955,7 +970,7 @@ export function ArenaViewport() {
                 st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
               }
               setSupplyModal('none');
-              st.pushToast('success', '已重新开始本局仿真');
+              st.pushToast('success', st.currentRoom ? '已重置房间对局' : '已重新开始本局仿真');
             }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
             topLeftSlot={<HudRoomPanel inline hostMigration={hudHostMigration} localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
@@ -985,7 +1000,14 @@ export function ArenaViewport() {
             showRobotPill={!isSpectator}
             onOpenPlayerSettings={() => useAppStore.getState().toggleOverlay('playerSettings')}
             onRobotAction={handlePlayerAction}
-            onDirectParamsChange={(patch) => simMasterRuntime.session.setRobotParameters(patch)}
+            onDirectParamsChange={(patch) => {
+              const cmds = useAppStore.getState().commands;
+              if (cmds.updateRobotParams) {
+                void cmds.updateRobotParams(patch);
+              } else {
+                simMasterRuntime.session.setRobotParameters(patch);
+              }
+            }}
             onToggleAimbotPreview={handleToggleAimbotPreview}
           />
 

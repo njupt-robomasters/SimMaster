@@ -763,6 +763,10 @@ export class ArenaViewportController {
     weaponPriority: WeaponPriority,
   ): boolean {
     if (robotId <= 0) return false;
+    const cmd = useAppStore.getState().commands.setRobotPerformance;
+    if (cmd) {
+      return cmd(robotId, chassisPriority, weaponPriority);
+    }
     const ok = this.runtime.session.getRefereeEngine().setPerformance(robotId, chassisPriority, weaponPriority);
     useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
     return ok;
@@ -774,7 +778,11 @@ export class ArenaViewportController {
     this.ignoreSeededLocalEnginePose = true;
   }
 
-  private syncMultiplayerSeatIfConnected(robotId: number, role: 0 | 1, profileId: string): void {
+  private syncMultiplayerSeatIfConnected(
+    robotId: number,
+    role: 0 | 1,
+    profileId: string,
+  ): { ok: boolean; reason?: string } {
     const mp = this.runtime.multiplayer as
       | {
           isConnected?: () => boolean;
@@ -782,7 +790,7 @@ export class ArenaViewportController {
           selectSeat?: (robotId: number, role: number, profileId?: string) => unknown;
         }
       | undefined;
-    if (!mp || typeof mp.selectSeat !== 'function') return;
+    if (!mp || typeof mp.selectSeat !== 'function') return { ok: true };
     const connected =
       typeof mp.isConnected === 'function'
         ? Boolean(mp.isConnected())
@@ -790,8 +798,12 @@ export class ArenaViewportController {
             const snap = mp.getSnapshot?.();
             return Boolean(snap && snap.roomId && snap.status !== 'idle');
           })();
-    if (!connected) return;
-    mp.selectSeat(robotId, role, profileId);
+    if (!connected) return { ok: true };
+    const res = mp.selectSeat(robotId, role, profileId) as { ok?: boolean; reason?: string } | undefined;
+    if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+      return { ok: false, reason: res.reason };
+    }
+    return { ok: true };
   }
 
   async applyPlayerVehicleConfig(cfg: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
@@ -867,36 +879,47 @@ export class ArenaViewportController {
             }),
           ),
         ]);
-      } else if (typeof sessionExt.setLocalPlayerSeat === 'function') {
-        await Promise.all([
-          modelPromise,
-          Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1)),
-        ]);
-        st.setSelectedTeam(cfg.team);
-        st.setSelectedRobotId(cfg.robotId);
-        st.setSelectedProfileId(cfg.profileId);
-        st.setControlSource(cfg.controlSource);
-        st.setCameraMode(1);
-      } else {
-        await modelPromise;
-        if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
-          session.setRemotePlayerOnline(prevRobotId, false);
+        if (useAppStore.getState().selectedRobotId !== cfg.robotId) {
+          return;
         }
-        sessionExt.localRobotId = cfg.robotId;
-        sessionExt.localProfileId = cfg.profileId;
-        session.setRemotePlayerOnline(cfg.robotId, true, cfg.profileId);
-        session.setSpectatorMode(false);
-        session.setObservedRobotId(cfg.robotId);
-        session.setCameraMode(1);
-        st.setSelectedTeam(cfg.team);
-        st.setSelectedRobotId(cfg.robotId);
-        st.setSelectedProfileId(cfg.profileId);
-        st.setControlSource(cfg.controlSource);
-        st.setCameraMode(1);
+      } else {
+        const seatRes = this.syncMultiplayerSeatIfConnected(cfg.robotId, 0, cfg.profileId);
+        if (!seatRes.ok) {
+          useAppStore
+            .getState()
+            .pushToast('warning', seatRes.reason && /[\u4e00-\u9fff]/.test(seatRes.reason) ? seatRes.reason : '无法切换至该席位');
+          return;
+        }
+        if (typeof sessionExt.setLocalPlayerSeat === 'function') {
+          await Promise.all([
+            modelPromise,
+            Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1)),
+          ]);
+          st.setSelectedTeam(cfg.team);
+          st.setSelectedRobotId(cfg.robotId);
+          st.setSelectedProfileId(cfg.profileId);
+          st.setControlSource(cfg.controlSource);
+          st.setCameraMode(1);
+        } else {
+          await modelPromise;
+          if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
+            session.setRemotePlayerOnline(prevRobotId, false);
+          }
+          sessionExt.localRobotId = cfg.robotId;
+          sessionExt.localProfileId = cfg.profileId;
+          session.setRemotePlayerOnline(cfg.robotId, true, cfg.profileId);
+          session.setSpectatorMode(false);
+          session.setObservedRobotId(cfg.robotId);
+          session.setCameraMode(1);
+          st.setSelectedTeam(cfg.team);
+          st.setSelectedRobotId(cfg.robotId);
+          st.setSelectedProfileId(cfg.profileId);
+          st.setControlSource(cfg.controlSource);
+          st.setCameraMode(1);
+        }
       }
 
-      this.syncMultiplayerSeatIfConnected(cfg.robotId, 0, cfg.profileId);
-      this.runtime.session.getRefereeEngine().setPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
+      this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
       useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
       this.runtime.updateTransientTaskProgress?.(100, '战车已就绪', modelFile);
     } finally {

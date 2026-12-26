@@ -224,6 +224,8 @@ export function encodeRefereeCommandAction(
       };
     case 'set-hp':
     case 'set_hp':
+    case 'set-robot-hp':
+    case 'set_robot_hp':
       return { action: RefereeWireAction.SetRobotHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-hp':
     case 'adjust_hp':

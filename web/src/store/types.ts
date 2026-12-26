@@ -187,6 +187,21 @@ export interface CreateRoomParams {
 export interface RobotPhysicsParamsPatch {
   chassisPowerLimitWatts?: number;
   muzzleSpeedMps?: number;
+  directControlMoveSpeedMps?: number;
+  directControlSpinRateRadS?: number;
+  directControlMoveAccelMps2?: number;
+  directControlSpinAccelRadS2?: number;
+  jumpHeightM?: number;
+  wheelFriction?: number;
+  superCapEnabled?: boolean;
+  chassisUnlimitedPower?: boolean;
+  projectileMuzzleSpeedMps?: number;
+  directControlFireRateHz?: number;
+  projectileSpeedRangeMps?: number;
+  dispersionDistanceM?: number;
+  directControlHeatProtectionEnabled?: boolean;
+  autoAimMode?: 'off' | 'enemy' | 'both';
+  autoAimFovDeg?: number;
 }
 
 /**
@@ -260,6 +275,12 @@ export interface AppCommandBus {
   // In-Arena Official Referee, Props, Camera & Vehicle Controls
   selectCameraMode?: (mode: CameraMode) => void;
   sendPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
+  selectPracticeRune?: (large: boolean) => void;
+  setRobotPerformance?: (
+    robotId: number,
+    chassisPriority: 'health' | 'power',
+    weaponPriority: 'cooling' | 'burst',
+  ) => boolean;
   applyRefereeCommand?: (action: string, targetId?: number, value?: number) => void;
   applyPropOverride?: (patch: Partial<RenderPropState>) => void;
   locatePropCamera?: (prop: string, team: 'red' | 'blue') => void;

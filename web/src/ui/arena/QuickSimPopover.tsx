@@ -381,9 +381,10 @@ export function QuickSimPopover({
       const next = { ...prev, ...patch };
       sessionDirectParams = next;
       patchUserPreferences({ directControlParams: next });
-      onDirectParamsChange?.(patch);
-      if (patch.projectileMuzzleSpeedMps !== undefined) {
-        void commands.updateRobotParams?.({ muzzleSpeedMps: patch.projectileMuzzleSpeedMps });
+      if (onDirectParamsChange) {
+        onDirectParamsChange(patch);
+      } else {
+        void commands.updateRobotParams?.(patch);
       }
       return next;
     });

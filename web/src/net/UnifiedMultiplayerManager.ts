@@ -1305,6 +1305,10 @@ export class UnifiedMultiplayerManager {
         const wantSpec = Boolean(cmd.flag) || !cmd.value || cmd.value <= 0;
         const targetRole: 0 | 1 = wantSpec ? 1 : 0;
         const targetRobotId = wantSpec ? 0 : Math.floor(cmd.value ?? 0);
+        if (targetRole === 0 && !isValidRobotSeatForArena(this.snapshot.arenaId, targetRobotId)) {
+          this.sendEnvelope({ seatRejected: { robotId: targetRobotId, code: SeatRejectCode.UNAVAILABLE } }, senderPeerId);
+          return;
+        }
         if (targetRole === 0 && !this.snapshot.rules.allowDirectControl && !sender.hasLocalEngine) {
           this.sendEnvelope({ seatRejected: { robotId: targetRobotId, code: SeatRejectCode.UNAVAILABLE } }, senderPeerId);
           return;
@@ -1733,7 +1737,24 @@ export class UnifiedMultiplayerManager {
               : rej.code === SeatRejectCode.UNAVAILABLE
                 ? 'SEAT_REJECTED_UNAVAILABLE'
                 : 'SEAT_REJECTED';
-          this.updateSnapshot({ lastError: reason });
+          const rejectedId = typeof rej.robotId === 'number' ? rej.robotId : 0;
+          const revertedMembers =
+            rejectedId > 0
+              ? this.snapshot.members.map((m) =>
+                  this.isSelfMember(m) && m.robotId === rejectedId
+                    ? { ...m, role: 1 as const, robotId: 0 }
+                    : m,
+                )
+              : this.snapshot.members;
+          if (rejectedId > 0) {
+            const ownedByOther = this.snapshot.members.some(
+              (m) => !this.isSelfMember(m) && m.role === 0 && m.robotId === rejectedId,
+            );
+            if (!ownedByOther) {
+              this.remoteSync.removeRobot(rejectedId);
+            }
+          }
+          this.updateSnapshot({ lastError: reason, members: revertedMembers });
         },
         setHandshakeError: (reason) => this.updateSnapshot({ status: 'error', lastError: reason }),
         onMembershipEnded: (code) => {
