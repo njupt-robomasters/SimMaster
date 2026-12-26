@@ -79,7 +79,7 @@ export interface KeyBindingsConfig {
   uprightRobot: string;
   toggleCursor: string;
   openSettings: string;
-  openOscilloscope: string;
+  openOscilloscope?: string;
   openVt13: string;
 }
 
@@ -113,7 +113,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
   uprightRobot: 'KeyR',
   toggleCursor: 'AltLeft',
   openSettings: 'Escape',
-  openOscilloscope: 'F9',
   openVt13: 'F10',
 };
 
@@ -127,7 +126,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
  * - Z/X/C: Latched Low / Mid / High leg stance
  * - P: PlayerSettings, O: Supply, H: Remote Exchange, F1: Buy Respawn, Y/N: Confirm/Cancel
  */
-export const NATIVE_KEY_BINDINGS: Required<NativeKeyBindingsConfig> = {
+export const NATIVE_KEY_BINDINGS: Required<Omit<NativeKeyBindingsConfig, 'openOscilloscope'>> = {
   moveForward: 'KeyW',
   moveBackward: 'KeyS',
   moveLeft: 'KeyA',
@@ -150,7 +149,6 @@ export const NATIVE_KEY_BINDINGS: Required<NativeKeyBindingsConfig> = {
   uprightRobot: 'KeyR',
   toggleCursor: 'AltLeft',
   openSettings: 'Escape',
-  openOscilloscope: 'F9',
   openVt13: 'F10',
   playerSettings: 'KeyP',
   confirmAction: 'KeyY',

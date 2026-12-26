@@ -73,12 +73,6 @@ export const OFFICIAL_SHORTCUTS_REFERENCE: readonly ShortcutReferenceItem[] = [
     category: 'system',
   },
   {
-    keyCap: 'F9',
-    title: '实时示波器',
-    description: '开启或关闭实时遥测波形示波器面板',
-    category: 'system',
-  },
-  {
     keyCap: 'F11',
     title: '全屏',
     description: '在全屏与窗口显示模式间切换',

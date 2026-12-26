@@ -37,6 +37,8 @@ export interface ControlHintStripProps {
   cameraMode?: CameraMode;
   /** True when player is spectating or in modes 3-5 without direct chassis control */
   isSpectator?: boolean;
+  /** True only when a spectator has clicked/attached to an ONLINE robot (unlocks 1 FPV / 2 TPV) */
+  hasSpectatorTarget?: boolean;
   /** Data-driven active robot input capabilities (never hardcoded by vehicle ID) */
   canJump?: boolean;
   hasFold?: boolean;
@@ -47,12 +49,9 @@ export interface ControlHintStripProps {
   allowExtraCameras?: boolean;
   /** True when currently in MCU firmware simulation mode (reveals persistent VT13 entry chip) */
   isMcuMode?: boolean;
-  /** Open state for the real-time oscilloscope toggle chip */
-  oscilloscopeOpen?: boolean;
   /** Open state for the VT13 remote controller toggle chip */
   vt13Open?: boolean;
   onSelectCameraMode?: (mode: CameraMode) => void;
-  onOpenOscilloscope?: () => void;
   onOpenVt13?: () => void;
   onToggleFullscreen?: () => void;
   onOpenMenu?: () => void;
@@ -149,16 +148,15 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   rightHints,
   cameraMode,
   isSpectator = false,
+  hasSpectatorTarget = false,
   canJump = false,
   hasFold = false,
   hasLegs = false,
   showCameraPills,
   allowExtraCameras = true,
   isMcuMode = false,
-  oscilloscopeOpen = false,
   vt13Open = false,
   onSelectCameraMode,
-  onOpenOscilloscope,
   onOpenVt13,
   onToggleFullscreen,
   onOpenMenu,
@@ -177,10 +175,6 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     else setScreen('menu');
   }, [context, toggleOverlay, setScreen]);
   const handleMenu = onOpenMenu ?? defaultHandleMenu;
-  const defaultHandleOscilloscope = React.useCallback(() => {
-    toggleOverlay('oscilloscope');
-  }, [toggleOverlay]);
-  const handleOscilloscope = onOpenOscilloscope ?? defaultHandleOscilloscope;
   const defaultHandleVt13 = React.useCallback(() => {
     toggleOverlay('vt13');
   }, [toggleOverlay]);
@@ -348,7 +342,6 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
 
   const shouldShowCameras = showCameraPills ?? context === 'arena';
 
-  const scopeKeyCap = formatKeyCapLabel(keyBindings.openOscilloscope, 'F9');
   const vt13KeyCap = formatKeyCapLabel(keyBindings.openVt13, 'F10');
 
   const resolvedRightHints: ControlHintItem[] = React.useMemo(() => {
@@ -363,37 +356,30 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
         { mode: 5, zh: '自由飞行', en: 'Free-Fly', extra: true },
       ];
       for (const cam of camDefs) {
-        const disabled = Boolean(cam.extra && !allowExtraCameras);
+        const spectatorFpvTpvBlocked =
+          isSpectator && !hasSpectatorTarget && (cam.mode === 1 || cam.mode === 2);
+        const disabled = Boolean((cam.extra && !allowExtraCameras) || spectatorFpvTpvBlocked);
         items.push({
           keyCap: String(cam.mode),
           label: isEn ? cam.en : cam.zh,
-          highlight: cameraMode === cam.mode,
+          highlight: !disabled && cameraMode === cam.mode,
           disabled,
+          dataAttr: `camera-${cam.mode}`,
           onClick: disabled || !onSelectCameraMode ? undefined : () => onSelectCameraMode(cam.mode),
         });
       }
     }
 
-    if (context === 'arena') {
+    if (context === 'arena' && isMcuMode && !isSpectator) {
       items.push({
-        keyCap: scopeKeyCap,
-        label: isEn ? 'Scope' : '示波器',
-        highlight: Boolean(oscilloscopeOpen),
+        keyCap: vt13KeyCap,
+        label: isEn ? 'VT13' : 'VT13 遥控器',
+        highlight: Boolean(vt13Open),
         accent: 'cyan',
         startGroup: items.length > 0,
-        onClick: handleOscilloscope,
-        dataAttr: 'oscilloscope',
+        onClick: handleVt13,
+        dataAttr: 'vt13',
       });
-      if (isMcuMode) {
-        items.push({
-          keyCap: vt13KeyCap,
-          label: isEn ? 'VT13' : 'VT13 遥控器',
-          highlight: Boolean(vt13Open),
-          accent: 'cyan',
-          onClick: handleVt13,
-          dataAttr: 'vt13',
-        });
-      }
     }
 
     items.push({
@@ -421,16 +407,15 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     rightHints,
     shouldShowCameras,
     allowExtraCameras,
+    isSpectator,
+    hasSpectatorTarget,
     cameraMode,
     context,
-    scopeKeyCap,
     vt13KeyCap,
-    oscilloscopeOpen,
     vt13Open,
     isMcuMode,
     isEn,
     onSelectCameraMode,
-    handleOscilloscope,
     handleVt13,
     handleFullscreen,
     handleMenu,

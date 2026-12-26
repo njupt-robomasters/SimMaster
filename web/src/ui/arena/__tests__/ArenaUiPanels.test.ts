@@ -38,6 +38,7 @@ import {
 import { QuickAudioPopover } from '../QuickAudioPopover';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
+import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
 import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
@@ -330,6 +331,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(simHtml).toContain('单片机仿真');
     expect(simHtml).toContain('一键扶正');
     expect(simHtml).toContain('实时示波器');
+    expect(simHtml).toContain('3D 位置指示');
     expect(simHtml).not.toContain('完整设置');
     expect(simHtml).not.toContain('data-open-full-settings-btn');
     expect(simHtml).not.toContain('席位与切车');
@@ -587,9 +589,17 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const scopeHtml = renderWithI18n(
       React.createElement(OscilloscopeOverlay, { isOpen: true })
     );
-    expect(scopeHtml).toContain('实时波形');
-    expect(scopeHtml).toContain('3D 位置指示');
+    expect(scopeHtml).toContain('实时示波器');
+    expect(scopeHtml).not.toContain('data-scope-tab');
+    expect(scopeHtml).not.toContain('3D 位置指示');
     expect(scopeHtml).not.toContain('外设与链路');
+
+    const posIndicatorsHtml = renderWithI18n(
+      React.createElement(PositionIndicatorsOverlay, { isOpen: true })
+    );
+    expect(posIndicatorsHtml).toContain('data-position-indicators-view');
+    expect(posIndicatorsHtml).toContain('3D 位置指示');
+    expect(posIndicatorsHtml).toContain('机器人原点');
 
     const vt13Html = renderWithI18n(React.createElement(Vt13Overlay, { isOpen: true }));
     expect(vt13Html).toContain('VT13 遥控器');
@@ -958,7 +968,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     ).toMatchObject({ kind: 'red', remainingSeconds: 0, offenderLabel: 'R3' });
   });
 
-  it('renders persistent arena oscilloscope chip and MCU-only VT13 chip in ControlHintStrip while forwarding VT13 state', () => {
+  it('hides F9 oscilloscope from ControlHintStrip, gates spectator 1/2 camera pills, shows MCU-only VT13 chip for logged-in drivers, and forwards VT13 state', () => {
     // Pre-arena menu must not show oscilloscope or VT13 chips
     const menuStripHtml = renderWithI18n(
       React.createElement(ControlHintStrip, { context: 'menu' }),
@@ -966,48 +976,66 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(menuStripHtml).not.toContain('data-hint-chip="oscilloscope"');
     expect(menuStripHtml).not.toContain('data-hint-chip="vt13"');
 
-    // Direct-control arena player: shows [F9] 示波器, hides [F10] VT13 遥控器
+    // Direct-control arena player: NO F9 oscilloscope chip, NO VT13 chip
     const directPlayerHtml = renderWithI18n(
       React.createElement(ControlHintStrip, {
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
         isMcuMode: false,
-        oscilloscopeOpen: false,
         vt13Open: false,
       }),
     );
     expect(directPlayerHtml).toContain('h-[36px]');
-    expect(directPlayerHtml).toContain('data-hint-chip="oscilloscope"');
-    expect(directPlayerHtml).toContain('F9');
-    expect(directPlayerHtml).toContain('示波器');
+    expect(directPlayerHtml).not.toContain('data-hint-chip="oscilloscope"');
+    expect(directPlayerHtml).not.toContain('>F9<');
+    expect(directPlayerHtml).not.toContain('示波器');
     expect(directPlayerHtml).not.toContain('data-hint-chip="vt13"');
     expect(directPlayerHtml).not.toContain('VT13 遥控器');
 
-    // Direct-control arena spectator: still shows [F9] 示波器, hides VT13
+    // Direct-control arena spectator without followed target: NO oscilloscope chip, NO VT13 chip,
+    // and camera pills 1 & 2 are visibly disabled while 3/4/5 remain active
     const directSpectatorHtml = renderWithI18n(
       React.createElement(ControlHintStrip, {
         context: 'arena',
         cameraMode: 3,
         isSpectator: true,
+        hasSpectatorTarget: false,
         isMcuMode: false,
+        onSelectCameraMode: () => {},
       }),
     );
-    expect(directSpectatorHtml).toContain('data-hint-chip="oscilloscope"');
+    expect(directSpectatorHtml).not.toContain('data-hint-chip="oscilloscope"');
     expect(directSpectatorHtml).not.toContain('data-hint-chip="vt13"');
+    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-1"[^>]*pointer-events-none/);
+    expect(directSpectatorHtml).toMatch(/<span[^>]*data-hint-chip="camera-2"[^>]*pointer-events-none/);
+    expect(directSpectatorHtml).toMatch(/<button[^>]*data-hint-chip="camera-3"/);
 
-    // MCU simulation arena mode: reveals [F10] VT13 遥控器 alongside [F9] 示波器
+    // Spectator WITH followed online robot: camera pills 1 & 2 become enabled clickable buttons
+    const followingSpectatorHtml = renderWithI18n(
+      React.createElement(ControlHintStrip, {
+        context: 'arena',
+        cameraMode: 1,
+        isSpectator: true,
+        hasSpectatorTarget: true,
+        isMcuMode: false,
+        onSelectCameraMode: () => {},
+      }),
+    );
+    expect(followingSpectatorHtml).toMatch(/<button[^>]*data-hint-chip="camera-1"/);
+    expect(followingSpectatorHtml).toMatch(/<button[^>]*data-hint-chip="camera-2"/);
+
+    // MCU simulation arena mode (logged in): reveals [F10] VT13 遥控器, still NO F9 oscilloscope chip
     const mcuArenaHtml = renderWithI18n(
       React.createElement(ControlHintStrip, {
         context: 'arena',
         cameraMode: 1,
         isSpectator: false,
         isMcuMode: true,
-        oscilloscopeOpen: true,
         vt13Open: true,
       }),
     );
-    expect(mcuArenaHtml).toContain('data-hint-chip="oscilloscope"');
+    expect(mcuArenaHtml).not.toContain('data-hint-chip="oscilloscope"');
     expect(mcuArenaHtml).toContain('data-hint-chip="vt13"');
     expect(mcuArenaHtml).toContain('F10');
     expect(mcuArenaHtml).toContain('VT13 遥控器');

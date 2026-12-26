@@ -96,7 +96,6 @@ export interface InputAdapterCallbacks {
   onOpenBuyRespawn?: () => void;
   onConfirm?: () => void;
   onCancel?: () => void;
-  onOpenOscilloscope?: () => void;
   onOpenVt13?: () => void;
   onToggleFullscreen?: () => void;
   onWheelZoom?: (deltaY: number) => void;
@@ -116,6 +115,8 @@ export interface DriverContext {
   allowDirectDrive?: boolean;
   allowExtraCameras?: boolean;
   allowRobotUpright?: boolean;
+  /** True only when a spectator is actively following an online robot (unlocks 1 FPV / 2 TPV). */
+  hasSpectatorFollowTarget?: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
   isMcuMode?: boolean;
   canActivatePowerRune?: boolean;
@@ -139,6 +140,7 @@ export interface InputAdapterOptions {
   allowDirectDrive?: boolean;
   allowExtraCameras?: boolean;
   allowRobotUpright?: boolean;
+  hasSpectatorFollowTarget?: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
   /** Official BigRuneStatus gate (logged-in alive Infantry + activatable rune). Defaults true for unit tests. */
   canActivatePowerRune?: boolean;
@@ -151,7 +153,7 @@ const CAMERA_MODE_CODES: Readonly<Record<string, CameraMode>> = {
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5,
 };
 const PREVENT_DEFAULT_CODES = new Set<string>([
-  'Space', 'Tab', 'F1', 'F9', 'F10', 'F11', 'AltLeft', 'AltRight',
+  'Space', 'Tab', 'F1', 'F10', 'F11', 'AltLeft', 'AltRight',
 ]);
 
 function clampAxis(value: number): number {
@@ -171,6 +173,7 @@ export class InputAdapter {
   private allowDirectDrive: boolean;
   private allowExtraCameras: boolean;
   private allowRobotUpright: boolean;
+  private hasSpectatorFollowTarget: boolean;
   private autoAimMode: 'off' | 'enemy' | 'both';
   private isMcuMode = false;
   private canActivatePowerRune: boolean;
@@ -210,6 +213,7 @@ export class InputAdapter {
     this.allowDirectDrive = options.allowDirectDrive ?? true;
     this.allowExtraCameras = options.allowExtraCameras ?? true;
     this.allowRobotUpright = options.allowRobotUpright ?? true;
+    this.hasSpectatorFollowTarget = options.hasSpectatorFollowTarget ?? false;
     this.autoAimMode = options.autoAimMode ?? 'enemy';
     this.canActivatePowerRune = options.canActivatePowerRune ?? true;
     this.callbacks = options.callbacks ?? {};
@@ -291,6 +295,11 @@ export class InputAdapter {
     if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
     if (ctx.allowExtraCameras !== undefined) this.allowExtraCameras = ctx.allowExtraCameras;
     if (ctx.allowRobotUpright !== undefined) this.allowRobotUpright = ctx.allowRobotUpright;
+    if (ctx.hasSpectatorFollowTarget !== undefined) {
+      this.hasSpectatorFollowTarget = ctx.hasSpectatorFollowTarget;
+    } else if (ctx.isLoggedInPlayer === true) {
+      this.hasSpectatorFollowTarget = false;
+    }
     if (ctx.autoAimMode !== undefined) this.autoAimMode = ctx.autoAimMode;
     if (ctx.isMcuMode !== undefined) this.isMcuMode = ctx.isMcuMode;
     if (ctx.canActivatePowerRune !== undefined) {
@@ -359,7 +368,17 @@ export class InputAdapter {
       }
       return 1;
     }
+    if (!this.isLoggedInPlayer && !this.hasSpectatorFollowTarget) {
+      const next: CameraMode =
+        this.cameraMode === 3 ? 4 : this.cameraMode === 4 ? 5 : 3;
+      this.setCameraMode(next);
+      this.callbacks.onCameraModeChange?.(next);
+      return next;
+    }
     const next = ((this.cameraMode % 5) + 1) as CameraMode;
+    if (!this.isLoggedInPlayer && (next === 3 || next === 4 || next === 5)) {
+      this.hasSpectatorFollowTarget = false;
+    }
     this.setCameraMode(next);
     this.callbacks.onCameraModeChange?.(next);
     return next;
@@ -639,6 +658,14 @@ export class InputAdapter {
       if (this.isLoggedInPlayer && !this.allowExtraCameras && camMode !== 1) {
         return;
       }
+      if (!this.isLoggedInPlayer) {
+        if ((camMode === 1 || camMode === 2) && !this.hasSpectatorFollowTarget) {
+          return;
+        }
+        if (camMode === 3 || camMode === 4 || camMode === 5) {
+          this.hasSpectatorFollowTarget = false;
+        }
+      }
       this.setCameraMode(camMode);
       this.callbacks.onCameraModeChange?.(camMode);
       return;
@@ -675,7 +702,6 @@ export class InputAdapter {
     }
 
     if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
-    else if (isMatchingKeyCode(code, kb.openOscilloscope)) this.callbacks.onOpenOscilloscope?.();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();
   }
 

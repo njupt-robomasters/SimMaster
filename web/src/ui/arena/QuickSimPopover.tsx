@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Sliders, X } from 'lucide-react';
+import { Activity, AlertTriangle, Crosshair, Sliders, X } from 'lucide-react';
 import {
   MatchStage,
   NATIVE_KEY_BINDINGS,
@@ -63,7 +63,7 @@ let sessionMcuSupplyVoltageV =
 let sessionMcuBatteryResistanceMilliOhm =
   readUserPreferences().mcuBatteryResistanceMOhm ?? DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
 
-type QuickKeybindAction = keyof NativeKeyBindingsConfig;
+type QuickKeybindAction = keyof Omit<NativeKeyBindingsConfig, 'openOscilloscope'>;
 
 const KEYBIND_ACTION_LABELS: Record<QuickKeybindAction, string> = {
   moveForward: '前进',
@@ -88,7 +88,6 @@ const KEYBIND_ACTION_LABELS: Record<QuickKeybindAction, string> = {
   uprightRobot: '一键扶正',
   toggleCursor: '切换光标',
   openSettings: '打开设置',
-  openOscilloscope: '实时示波器',
   openVt13: 'VT13 遥控器',
   playerSettings: '选手设置',
   confirmAction: '确认操作',
@@ -215,6 +214,7 @@ export function QuickSimPopover({
   const elfPickerRef = useRef<HTMLInputElement | null>(null);
   const elfPickerBoardRef = useRef<string | null>(null);
 
+  const isLoggedInRobot = selectedTeam !== 'spectator' && selectedRobotId > 0;
   const activeRobot = robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
   const hasJumpCap = Boolean(activeRobot?.canJump);
   const hasFoldCap = Boolean(activeRobot?.hasFold);
@@ -368,7 +368,9 @@ export function QuickSimPopover({
       }
       const { swappedWith } = setKeyBinding(capturingKey, e.code);
       if (swappedWith) {
-        pushToast('info', `已交换冲突键位：${KEYBIND_ACTION_LABELS[swappedWith]}`, 2400, 'settings:keybind');
+        const swappedLabel =
+          (KEYBIND_ACTION_LABELS as Record<string, string>)[swappedWith] ?? '该按键功能';
+        pushToast('info', `已交换冲突键位：${swappedLabel}`, 2400, 'settings:keybind');
       }
       setCapturingKey(null);
     };
@@ -1116,18 +1118,44 @@ export function QuickSimPopover({
 
         {/* SECTION 5: Quick Actions */}
         <section className="space-y-2">
-          <TacticalActionBtn
-            variant="secondary"
-            active={openOverlays.oscilloscope}
-            className="w-full"
-            onClick={() => {
-              if (!openOverlays.oscilloscope) onClose();
-              toggleOverlay('oscilloscope');
-            }}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>{openOverlays.oscilloscope ? '关闭示波器' : '实时示波器'}</span>
-          </TacticalActionBtn>
+          <div className="grid grid-cols-2 gap-2">
+            <TacticalActionBtn
+              variant="secondary"
+              active={isLoggedInRobot && openOverlays.oscilloscope}
+              disabled={!isLoggedInRobot}
+              title={!isLoggedInRobot ? '请先登录机器人后再打开实时示波器' : undefined}
+              className="w-full"
+              data-quick-sim-oscilloscope-btn
+              onClick={() => {
+                if (!isLoggedInRobot) return;
+                if (!openOverlays.oscilloscope) onClose();
+                toggleOverlay('oscilloscope');
+              }}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{isLoggedInRobot && openOverlays.oscilloscope ? '关闭示波器' : '实时示波器'}</span>
+            </TacticalActionBtn>
+            <TacticalActionBtn
+              variant="secondary"
+              active={isLoggedInRobot && openOverlays.positionIndicators}
+              disabled={!isLoggedInRobot}
+              title={!isLoggedInRobot ? '请先登录机器人后再打开 3D 位置指示' : undefined}
+              className="w-full"
+              data-quick-sim-position-indicators-btn
+              onClick={() => {
+                if (!isLoggedInRobot) return;
+                if (!openOverlays.positionIndicators) onClose();
+                toggleOverlay('positionIndicators');
+              }}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>
+                {isLoggedInRobot && openOverlays.positionIndicators
+                  ? '关闭位置指示'
+                  : '3D 位置指示'}
+              </span>
+            </TacticalActionBtn>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <TacticalActionBtn
               variant="primary"

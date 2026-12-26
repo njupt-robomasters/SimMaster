@@ -6,3 +6,4 @@ export * from './IdentityModal';
 export * from './SettingsOverlay';
 export * from './Vt13Overlay';
 export * from './OscilloscopeOverlay';
+export * from './PositionIndicatorsOverlay';

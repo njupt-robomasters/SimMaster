@@ -435,12 +435,13 @@ describe('TildeDiagnosticsModal — Damage Breakdown & Strict Green/Red Referee 
 });
 
 describe('F12ShortcutsHelpModal — Official Shortcuts Quick-Reference', () => {
-  it('renders all 13 official shortcuts including M Tactical Big Map concisely via SSR', () => {
-    expect(OFFICIAL_SHORTCUTS_REFERENCE).toHaveLength(13);
+  it('renders all 12 official shortcuts including M Tactical Big Map (without F9 oscilloscope) concisely via SSR', () => {
+    expect(OFFICIAL_SHORTCUTS_REFERENCE).toHaveLength(12);
     const html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal));
 
     expect(html).toContain('data-official-aux-panel="f12"');
     expect(html).toContain('帮助提示');
+    expect(html).not.toContain('data-shortcut-key="F9"');
     for (const [keyCap, title] of [
       ['P', '设置面板'],
       ['O / I', '17mm/42mm 补给兑换'],
@@ -452,7 +453,6 @@ describe('F12ShortcutsHelpModal — Official Shortcuts Quick-Reference', () => {
       ['~', '伤害与模块状态'],
       ['M', '战术大地图'],
       ['1-5', '切换视角'],
-      ['F9', '实时示波器'],
       ['F11', '全屏'],
       ['ESC', '返回菜单'],
     ]) {
@@ -705,7 +705,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     expect(htmlAll).toContain('data-bigmap-robot="101"');
     expect(htmlAll).toContain('data-bigmap-robot="103"');
 
-    // 3V3 arena + spectator observer cone
+    // 3V3 arena in spectator mode renders ZERO phantom cyan observer dot/FOV cone
     const snap3v3 = makeFull7v7Snapshot({ arenaId: 'rmul2027_3v3' });
     const html3v3 = renderToStaticMarkup(
       React.createElement(BigMapOverlay, {
@@ -718,7 +718,8 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     );
     expect(html3v3).toContain('RMUL 2027 3V3');
     expect(html3v3).not.toContain('data-bigmap-zone');
-    expect(html3v3).toContain('data-bigmap-observer="true"');
+    expect(html3v3).not.toContain('data-bigmap-observer');
+    expect(html3v3).not.toContain('#00DBFF');
   });
 
   it('triggers onMinimapPing on left-click, onTacticalMove on right-click, and onClose on button click', () => {

@@ -488,8 +488,18 @@ function buildSessionAndArenaCommands(
     },
 
     selectCameraMode: (mode) => {
+      const st = useAppStore.getState();
+      const isSpectator = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
+      if (isSpectator && (mode === 1 || mode === 2)) {
+        const obsId = deps.session.getObservedRobotId();
+        const snap = st.matchSnapshot ?? deps.session.getLatestMatchSnapshot();
+        const obsRobot = snap.robots.find((r) => r.robotId === obsId);
+        if (!obsRobot || !obsRobot.isOnline) {
+          return;
+        }
+      }
       deps.session.setCameraMode(mode);
-      useAppStore.getState().setCameraMode(mode);
+      useAppStore.getState().setCameraMode(deps.session.getCameraStateMachine().currentMode as CameraMode);
     },
 
     applyRefereeCommand: (action, targetId, value) => {

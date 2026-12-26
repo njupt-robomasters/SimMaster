@@ -12,13 +12,11 @@ import type { ArenaId, OscilloscopeSample } from '@/contracts';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
-import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
 import { OscilloscopeAddedSignalsPanel } from './oscilloscope/OscilloscopeAddedSignalsPanel';
 import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
 import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
 import type {
   ResolvedScopeChannel,
-  ScopeTabId,
   SelectedScopeChannel,
 } from './oscilloscope/oscilloscopeTypes';
 import { RefereePacketLatch } from './oscilloscope/refereePacketLatch';
@@ -105,20 +103,17 @@ function buildInitialSelectedChannels(): SelectedScopeChannel[] {
 export interface OscilloscopeOverlayProps {
   isOpen?: boolean;
   onClose?: () => void;
-  defaultTab?: ScopeTabId;
 }
 
 /**
- * 2-Tab Real-Time Referee-Packet Oscilloscope & 3D Position Indicator:
- * - Tab 1 (`实时波形`): 3-column layout — Left full-height signal browser (2-level `裁判系统` +
- *   `中文名 (0xXXXX 英文名)` packet selector), Center high-DPI Canvas2D waveform chart,
- *   and Right dedicated `已添加信号` manager.
- * - Tab 2 (`3D 位置指示`): Manifest-driven component checklist synced to live 3D->2D arena overlay.
+ * Real-Time Referee-Packet Oscilloscope floating window:
+ * 3-column layout — Left full-height signal browser (2-level `裁判系统` +
+ * `中文名 (0xXXXX 英文名)` packet selector), Center high-DPI Canvas2D waveform chart,
+ * and Right dedicated `已添加信号` manager.
  */
 export function OscilloscopeOverlay({
   isOpen: controlledOpen,
   onClose: controlledClose,
-  defaultTab = 'waveform',
 }: OscilloscopeOverlayProps) {
   const storeOpen = useAppStore((s) => s.openOverlays.oscilloscope);
   const isOpen = controlledOpen ?? storeOpen;
@@ -129,7 +124,6 @@ export function OscilloscopeOverlay({
   const resetSequence = matchSnapshot?.resetSequence ?? null;
   const perfStats = useAppStore((s) => s.perfStats);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
-  const selectedProfileId = useAppStore((s) => s.selectedProfileId);
   const controlSource = useAppStore((s) => s.controlSource);
   const pushSample = useAppStore((s) => s.pushOscilloscopeSample);
   const clearSamples = useAppStore((s) => s.clearOscilloscopeSamples);
@@ -180,7 +174,6 @@ export function OscilloscopeOverlay({
     controlSource,
   };
 
-  const [tab, setTab] = useState<ScopeTabId>(defaultTab);
   const [panelPos, setPanelPos] = useState(() => {
     const initialSize = clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60);
     return clampScopePosToViewport(56, 60, initialSize.width, initialSize.height);
@@ -552,7 +545,7 @@ export function OscilloscopeOverlay({
         />
 
         {/* Header & Drag Bar */}
-        <div className="flex items-center justify-between gap-2 pb-1.5">
+        <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#1E354D]">
           <div
             className="flex-1 flex items-center justify-between gap-3 cursor-move pr-2"
             onPointerDown={(e) => {
@@ -567,7 +560,7 @@ export function OscilloscopeOverlay({
             <div className="flex items-center gap-2">
               <GripHorizontal className="w-4 h-4 text-[#7A94B0]" />
               <Activity className="w-4 h-4 text-[#00D4FF]" />
-              <span className="text-[13px] font-semibold text-[#F1F6FC]">实时诊断与示波器</span>
+              <span className="text-[13px] font-semibold text-[#F1F6FC]">实时示波器</span>
             </div>
 
             <div className="flex items-center gap-3">
@@ -602,138 +595,106 @@ export function OscilloscopeOverlay({
           </button>
         </div>
 
-        {/* Strictly 2 Tabs */}
-        <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-[#1E354D]">
-          {(
-            [
-              ['waveform', '实时波形'],
-              ['indicators', '3D 位置指示'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-scope-tab={id}
-              onClick={() => setTab(id)}
-              className={`h-[26px] px-3 rounded-[5px] border text-[11.5px] cursor-pointer transition-colors ${
-                tab === id
-                  ? 'bg-[#17425E] border-[#00D4FF] text-white font-semibold'
-                  : 'bg-[#102234] border-[#27405A] text-[#9BB6CE] hover:bg-[#183149] hover:text-white'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex-1 min-h-0 flex flex-col gap-2">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 overflow-hidden" data-scope-columns>
+            <OscilloscopeChannelSidebar
+              channels={resolvedChannels}
+              cursorSample={cursorSample}
+              livePreviewSample={livePreviewSample}
+              onAddChannel={handleAddChannel}
+              onRemoveChannel={handleRemoveChannel}
+            />
+            <OscilloscopeCanvas
+              visibleSamples={visibleSamples}
+              activeChannels={activeChannels}
+              totalChannelCount={resolvedChannels.length}
+              timebaseSec={timebaseSec}
+              autoScale={autoScale}
+              normalize={normalize}
+              cursorRatio={cursorRatio}
+              cursorSample={cursorSample}
+              onCursorRatioChange={setCursorRatio}
+            />
+            <OscilloscopeAddedSignalsPanel
+              channels={resolvedChannels}
+              cursorSample={cursorSample}
+              livePreviewSample={livePreviewSample}
+              onToggleChannel={handleToggleChannel}
+              onCycleChannelColor={handleCycleChannelColor}
+              onRemoveChannel={handleRemoveChannel}
+              onClearChannels={handleClearChannels}
+            />
+          </div>
+
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1 pr-4 text-[11.5px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[#B4C6DA]">时间窗</span>
+              <div className="w-[180px]">
+                <NativeSegmentedSelector<number>
+                  height={26}
+                  value={timebaseSec}
+                  options={[
+                    { value: 5, label: '5s' },
+                    { value: 10, label: '10s' },
+                    { value: 30, label: '30s' },
+                  ]}
+                  onChange={handleTimebaseChange}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaused((v) => !v)}
+                data-scope-toggle-pause
+                className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
+              >
+                {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                {paused ? '继续' : '暂停'}
+              </button>
+              <button
+                type="button"
+                onClick={clearSamples}
+                data-scope-clear-samples
+                className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
+              >
+                <Trash2 className="w-3 h-3" />
+                清空采样
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleAutoScale}
+                className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
+                  autoScale
+                    ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'
+                    : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
+                }`}
+              >
+                自适应 Y 轴
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleNormalize}
+                className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
+                  normalize
+                    ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'
+                    : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
+                }`}
+              >
+                归一化
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="h-[26px] px-2.5 rounded-[5px] bg-[#12364E] border border-[#00D4FF]/60 text-[#7CE6FC] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
+              >
+                <Download className="w-3 h-3" />
+                导出 CSV
+              </button>
+            </div>
+          </div>
         </div>
-
-        {tab === 'waveform' && (
-          <div className="flex-1 min-h-0 flex flex-col gap-2">
-            <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 overflow-hidden" data-scope-columns>
-              <OscilloscopeChannelSidebar
-                channels={resolvedChannels}
-                cursorSample={cursorSample}
-                livePreviewSample={livePreviewSample}
-                onAddChannel={handleAddChannel}
-                onRemoveChannel={handleRemoveChannel}
-              />
-              <OscilloscopeCanvas
-                visibleSamples={visibleSamples}
-                activeChannels={activeChannels}
-                totalChannelCount={resolvedChannels.length}
-                timebaseSec={timebaseSec}
-                autoScale={autoScale}
-                normalize={normalize}
-                cursorRatio={cursorRatio}
-                cursorSample={cursorSample}
-                onCursorRatioChange={setCursorRatio}
-              />
-              <OscilloscopeAddedSignalsPanel
-                channels={resolvedChannels}
-                cursorSample={cursorSample}
-                livePreviewSample={livePreviewSample}
-                onToggleChannel={handleToggleChannel}
-                onCycleChannelColor={handleCycleChannelColor}
-                onRemoveChannel={handleRemoveChannel}
-                onClearChannels={handleClearChannels}
-              />
-            </div>
-
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1 pr-4 text-[11.5px]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[#B4C6DA]">时间窗</span>
-                <div className="w-[180px]">
-                  <NativeSegmentedSelector<number>
-                    height={26}
-                    value={timebaseSec}
-                    options={[
-                      { value: 5, label: '5s' },
-                      { value: 10, label: '10s' },
-                      { value: 30, label: '30s' },
-                    ]}
-                    onChange={handleTimebaseChange}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPaused((v) => !v)}
-                  data-scope-toggle-pause
-                  className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
-                >
-                  {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                  {paused ? '继续' : '暂停'}
-                </button>
-                <button
-                  type="button"
-                  onClick={clearSamples}
-                  data-scope-clear-samples
-                  className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  清空采样
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleToggleAutoScale}
-                  className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
-                    autoScale
-                      ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'
-                      : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
-                  }`}
-                >
-                  自适应 Y 轴
-                </button>
-                <button
-                  type="button"
-                  onClick={handleToggleNormalize}
-                  className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
-                    normalize
-                      ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'
-                      : 'bg-[#163046] border-[#294966] text-[#C5E9FF]'
-                  }`}
-                >
-                  归一化
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="h-[26px] px-2.5 rounded-[5px] bg-[#12364E] border border-[#00D4FF]/60 text-[#7CE6FC] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
-                >
-                  <Download className="w-3 h-3" />
-                  导出 CSV
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'indicators' && (
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <Oscilloscope3dMarkerTab profileId={selectedProfileId} robotId={selectedRobotId} />
-          </div>
-        )}
 
         {/* Bottom-right resize grip matching native ScopeView.axaml */}
         <div

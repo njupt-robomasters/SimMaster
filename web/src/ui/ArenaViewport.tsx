@@ -53,6 +53,23 @@ const Robot3dMarkerOverlay = lazy(() =>
 export { deriveCanManageRoom, derivePenaltyScreenState, resolveRobotInputCapabilities };
 
 /**
+ * Returns true strictly when `robotId` represents an actively ONLINE robot that a Spectator
+ * may attach to for FPV (1) / TPV (2) viewing (rejects offline / `未参战` / unoccupied slots).
+ */
+export function isRobotOnlineForSpectator(
+  snapshot: MatchSnapshot | null | undefined,
+  robotId: number,
+  membersByRobotId?: ReadonlyMap<number, { isOnline: boolean }>,
+): boolean {
+  if (!snapshot || !Number.isInteger(robotId) || robotId <= 0) return false;
+  const unit = snapshot.robots.find((r) => r.robotId === robotId);
+  if (!unit || !unit.isOnline) return false;
+  const member = membersByRobotId?.get(robotId);
+  if (member && !member.isOnline) return false;
+  return true;
+}
+
+/**
  * Matches legacy `MatchModels.cs:175-182` (`CanBuyRespawn`):
  * F1 buy-respawn is strictly eligible only in RMUC 7V7 while the local robot is dead, online,
  * not red-card ejected, not Paused/Settlement, and (practice or team gold >= immediate respawn cost).
@@ -191,7 +208,9 @@ export function ArenaViewport() {
   const [supplyModal, setSupplyModal] = useState<SupplyModalMode>('none');
   const [bigMapOpen, setBigMapOpen] = useState(false);
   const [minimapRobots, setMinimapRobots] = useState<MinimapRobotPose[]>([]);
-  const [observerPose, setObserverPose] = useState<{ x: number; y: number; yawRad: number }>({ x: 0, y: 0, yawRad: 0 });
+  const [observerPose, setObserverPose] = useState<{ x: number; y: number; yawRad: number } | undefined>(undefined);
+  const [spectatorObservedRobotId, setSpectatorObservedRobotId] = useState<number>(0);
+  const membersByRobotIdRef = useRef<ReadonlyMap<number, { isOnline: boolean }>>(new Map());
   const [minimapPings, setMinimapPings] = useState<MinimapPing[]>([]);
   const [hitMarker, setHitMarker] = useState<HitMarkerState | null>(null);
   // Official parity: bottom-left `系统` box records official referee / seat-login events ONLY.
@@ -261,9 +280,28 @@ export function ArenaViewport() {
   );
 
   const handleSelectCameraMode = useCallback((mode: CameraMode, silent = false) => {
+    const st = useAppStore.getState();
+    const curSpectator = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
+    if (curSpectator) {
+      if (mode === 1 || mode === 2) {
+        const obsId = simMasterRuntime.session.getObservedRobotId();
+        const snapNow = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+        if (!isRobotOnlineForSpectator(snapNow, obsId, membersByRobotIdRef.current)) {
+          const safeMode: CameraMode =
+            st.cameraMode === 3 || st.cameraMode === 4 || st.cameraMode === 5 ? st.cameraMode : 3;
+          setSpectatorObservedRobotId(0);
+          inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
+          inputRef.current?.setCameraMode(safeMode);
+          return;
+        }
+      } else {
+        simMasterRuntime.session.setObservedRobotId(0);
+        setSpectatorObservedRobotId(0);
+        inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
+      }
+    }
     inputRef.current?.setCameraMode(mode);
     simMasterRuntime.session.setCameraMode(mode);
-    const st = useAppStore.getState();
     st.setCameraMode(mode);
     if (!silent) {
       st.pushToast('info', `已切换至${CAMERA_MODE_NAMES[mode]}`, 2000, 'camera:mode');
@@ -278,13 +316,11 @@ export function ArenaViewport() {
       isLoggedInPlayer: !isSpectator,
       robotActiveOnline: !isSpectator,
       allowDirectDrive: true,
+      hasSpectatorFollowTarget: false,
       robotCapabilities: resolveRobotInputCapabilities(init.robotCatalog, init.selectedProfileId),
       callbacks: {
         onCameraModeChange: (mode) => {
-          simMasterRuntime.session.setCameraMode(mode);
-          const st = useAppStore.getState();
-          st.setCameraMode(mode);
-          st.pushToast('info', `已切换至${CAMERA_MODE_NAMES[mode]}`, 2000, 'camera:mode');
+          handleSelectCameraMode(mode, false);
         },
         onCycleSpectatorTarget: () => {
           const st = useAppStore.getState();
@@ -292,7 +328,11 @@ export function ArenaViewport() {
           if (!curSpectator) return; // Official client: Tab never cycles targets when logged in
           if (simMasterRuntime.session.cycleSpectatorTarget()) {
             const obs = simMasterRuntime.session.getObservedRobotId();
-            st.setCameraMode(simMasterRuntime.session.getCameraStateMachine().currentMode as CameraMode);
+            const nextMode = simMasterRuntime.session.getCameraStateMachine().currentMode as CameraMode;
+            setSpectatorObservedRobotId(obs);
+            inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: obs > 0 });
+            inputRef.current?.setCameraMode(nextMode);
+            st.setCameraMode(nextMode);
             st.pushToast('info', `已切换观战目标：${getRobotFullLabel(obs)}`, 2200, 'camera:spectator-target');
           }
         },
@@ -416,7 +456,6 @@ export function ArenaViewport() {
           setBigMapOpen(false);
           setSupplyModal((m) => (m === 'respawn' ? 'none' : 'respawn'));
         },
-        onOpenOscilloscope: () => useAppStore.getState().toggleOverlay('oscilloscope'),
         onOpenVt13: () => {
           const st = useAppStore.getState();
           if (st.screen !== 'arena' || st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
@@ -618,6 +657,60 @@ export function ArenaViewport() {
         : true),
   );
 
+  const activeMpSelfPeerId = simMasterRuntime.multiplayer.getSelfPeerId?.();
+  const liveOverlayTopology = simMasterRuntime.multiplayer.getOverlayTopologySnapshot?.() ?? null;
+  const liveOverlayRevisionKey = liveOverlayTopology
+    ? `${liveOverlayTopology.selfId}:${liveOverlayTopology.revision}`
+    : null;
+  const liveOverlayRef = useRef(liveOverlayTopology);
+  liveOverlayRef.current = liveOverlayTopology;
+  const membersByRobotId = useMemo(
+    () =>
+      buildHudMembersByRobotId({
+        members: roomMembers,
+        localPublicPlayerId: identity?.publicPlayerId,
+        activeMpSelfPeerId,
+        hostMigration,
+        topologyOverride: liveOverlayRevisionKey ? liveOverlayRef.current : null,
+      }),
+    [roomMembers, identity?.publicPlayerId, activeMpSelfPeerId, hostMigration, liveOverlayRevisionKey],
+  );
+  membersByRobotIdRef.current = membersByRobotId;
+
+  const effectiveSpectatorObsId = isSpectator
+    ? spectatorObservedRobotId || simMasterRuntime.session.getObservedRobotId()
+    : 0;
+  const hasValidSpectatorTarget = Boolean(
+    isSpectator &&
+      (cameraMode === 1 || cameraMode === 2) &&
+      effectiveSpectatorObsId > 0 &&
+      isRobotOnlineForSpectator(snapshot, effectiveSpectatorObsId, membersByRobotId),
+  );
+
+  useEffect(() => {
+    if (!isSpectator) {
+      if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
+      return;
+    }
+    if (cameraMode === 3 || cameraMode === 4 || cameraMode === 5) {
+      if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
+      if (simMasterRuntime.session.getObservedRobotId() !== 0) {
+        simMasterRuntime.session.setObservedRobotId(0);
+      }
+      return;
+    }
+    if (!isRobotOnlineForSpectator(snapshot, effectiveSpectatorObsId, membersByRobotId)) {
+      if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
+      simMasterRuntime.session.setObservedRobotId(0);
+      inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
+      inputRef.current?.setCameraMode(3);
+      simMasterRuntime.session.setCameraMode(3);
+      useAppStore.getState().setCameraMode(3);
+    } else if (spectatorObservedRobotId !== effectiveSpectatorObsId) {
+      setSpectatorObservedRobotId(effectiveSpectatorObsId);
+    }
+  }, [isSpectator, cameraMode, snapshot, membersByRobotId, spectatorObservedRobotId, effectiveSpectatorObsId]);
+
   useEffect(() => {
     inputAdapter.setKeyBindings(keyBindings);
     inputAdapter.setCameraMode(cameraMode);
@@ -629,13 +722,14 @@ export function ArenaViewport() {
       isMcuMode: isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0,
       allowExtraCameras: lobbyRules.allowExtraCameras,
       allowRobotUpright: lobbyRules.allowRobotUpright,
+      hasSpectatorFollowTarget: hasValidSpectatorTarget,
       canActivatePowerRune,
       robotCapabilities: activeRobotCapabilities,
     });
   }, [
     inputAdapter, keyBindings, cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
     robotActiveOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
-    lobbyRules.allowRobotUpright, hudUiPrefs.keyboardControlSource,
+    lobbyRules.allowRobotUpright, hasValidSpectatorTarget, hudUiPrefs.keyboardControlSource,
     canActivatePowerRune, activeRobotCapabilities,
   ]);
 
@@ -721,7 +815,7 @@ export function ArenaViewport() {
     if (!canvas) return;
     const ctrl = new ArenaViewportController({
       onVisualReadyKeyChange: setVisualReadyKey,
-      onHudFrameSync: ({ minimapRobots: poses, observerPose: obs }) => { setMinimapRobots(poses); if (obs) setObserverPose(obs); },
+      onHudFrameSync: ({ minimapRobots: poses, observerPose: obs }) => { setMinimapRobots(poses); setObserverPose(obs); },
       onArmorHit: (hit) => { if (hit.incoming !== false) setHitMarker(hit); },
     });
     controllerRef.current = ctrl;
@@ -809,9 +903,12 @@ export function ArenaViewport() {
     (cfg: PlayerVehicleConfig) => {
       const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
       if (isSpec) {
+        setSpectatorObservedRobotId(0);
+        inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
         inputRef.current?.exitPointerLock();
         inputRef.current?.setCameraMode(3);
       } else {
+        setSpectatorObservedRobotId(0);
         inputRef.current?.setCameraMode(1);
       }
       void controllerRef.current?.applyPlayerVehicleConfig(cfg, inputRef.current);
@@ -828,24 +925,6 @@ export function ArenaViewport() {
 
   const penaltyState = useMemo(() => derivePenaltyScreenState(localMatchRobot as ExtendedPenaltyRobotSnapshot | undefined), [localMatchRobot]);
   const hudHostMigration = useMemo(() => deriveHudHostMigration(hostMigration, roomMembers), [hostMigration, roomMembers]);
-  const activeMpSelfPeerId = simMasterRuntime.multiplayer.getSelfPeerId?.();
-  const liveOverlayTopology = simMasterRuntime.multiplayer.getOverlayTopologySnapshot?.() ?? null;
-  const liveOverlayRevisionKey = liveOverlayTopology
-    ? `${liveOverlayTopology.selfId}:${liveOverlayTopology.revision}`
-    : null;
-  const liveOverlayRef = useRef(liveOverlayTopology);
-  liveOverlayRef.current = liveOverlayTopology;
-  const membersByRobotId = useMemo(
-    () =>
-      buildHudMembersByRobotId({
-        members: roomMembers,
-        localPublicPlayerId: identity?.publicPlayerId,
-        activeMpSelfPeerId,
-        hostMigration,
-        topologyOverride: liveOverlayRevisionKey ? liveOverlayRef.current : null,
-      }),
-    [roomMembers, identity?.publicPlayerId, activeMpSelfPeerId, hostMigration, liveOverlayRevisionKey],
-  );
 
   const handleScoreEdit = useCallback(
     (target: ScoreboardEditTarget, value: number, extra?: number) => {
@@ -937,20 +1016,15 @@ export function ArenaViewport() {
   const autoAimTelemetry = simMasterRuntime.session.getAutoAimTelemetry();
   const autoAimLocked = Boolean(autoAimTelemetry?.locked);
   const spectatorAttachedRobotId =
-    isSpectator && (cameraMode === 1 || cameraMode === 2)
-      ? simMasterRuntime.session.getObservedRobotId() || null
-      : null;
+    hasValidSpectatorTarget ? effectiveSpectatorObsId : null;
 
-  const latestRenderFrame = isArenaScreen && openOverlays.oscilloscope
+  const latestRenderFrame = isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators
     ? simMasterRuntime.session.getLatestRenderFrame()
     : null;
   const markerTargetRobot = useMemo(() => {
-    if (!latestRenderFrame || latestRenderFrame.robots.length === 0) return null;
-    const targetId = !isSpectator
-      ? selectedRobotId
-      : (spectatorAttachedRobotId ?? latestRenderFrame.robots[0]?.robotId ?? 0);
-    return latestRenderFrame.robots.find((r) => r.robotId === targetId) ?? latestRenderFrame.robots[0] ?? null;
-  }, [latestRenderFrame, isSpectator, selectedRobotId, spectatorAttachedRobotId]);
+    if (!latestRenderFrame || isSpectator || selectedRobotId <= 0 || latestRenderFrame.robots.length === 0) return null;
+    return latestRenderFrame.robots.find((r) => r.robotId === selectedRobotId) ?? null;
+  }, [latestRenderFrame, isSpectator, selectedRobotId]);
 
   const isReversedOnboardView =
     hudUiPrefs.videoOrientation === 'reversed' &&
@@ -986,7 +1060,7 @@ export function ArenaViewport() {
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {isArenaScreen && openOverlays.oscilloscope && latestRenderFrame && markerTargetRobot && (
+      {isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && latestRenderFrame && markerTargetRobot && (
         <Suspense fallback={null}>
           <Robot3dMarkerOverlay
             cameraPos={latestRenderFrame.mainCamera.position}
@@ -1018,7 +1092,7 @@ export function ArenaViewport() {
             perf={perfStats}
             minimapVisibility={lobbyRules.minimapVisibility}
             minimapRobots={minimapRobots}
-            observerPose={observerPose}
+            observerPose={isSpectator ? undefined : observerPose}
             minimapPings={minimapPings}
             showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
             showMinimap={hudUiPrefs.showMinimap}
@@ -1092,11 +1166,16 @@ export function ArenaViewport() {
             onAttachRobot={
               isSpectator
                 ? (id) => {
+                    const st = useAppStore.getState();
+                    const snapNow = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+                    if (!isRobotOnlineForSpectator(snapNow, id, membersByRobotId)) {
+                      return;
+                    }
                     simMasterRuntime.session.setObservedRobotId(id);
-                    if (cameraMode !== 1 && cameraMode !== 2) handleSelectCameraMode(2, true);
-                    useAppStore
-                      .getState()
-                      .pushToast('info', `已切换观战目标：${getRobotFullLabel(id)}`, 2200, 'camera:spectator-target');
+                    setSpectatorObservedRobotId(id);
+                    inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: true });
+                    handleSelectCameraMode(1, true);
+                    st.pushToast('info', `已切换观战目标：${getRobotFullLabel(id)}`, 2200, 'camera:spectator-target');
                   }
                 : undefined
             }
@@ -1177,11 +1256,11 @@ export function ArenaViewport() {
           <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
             <ControlHintStrip
               context="arena" cameraMode={cameraMode} isSpectator={isSpectator}
+              hasSpectatorTarget={hasValidSpectatorTarget}
               canJump={activeRobotCapabilities.canJump} hasFold={activeRobotCapabilities.hasFold} hasLegs={activeRobotCapabilities.hasLegs}
               showCameraPills allowExtraCameras={lobbyRules.allowExtraCameras} isMcuMode={isMcuMode}
-              oscilloscopeOpen={openOverlays.oscilloscope} vt13Open={openOverlays.vt13}
+              vt13Open={openOverlays.vt13}
               onSelectCameraMode={handleSelectCameraMode}
-              onOpenOscilloscope={() => useAppStore.getState().toggleOverlay('oscilloscope')}
               onOpenVt13={() => {
                 const st = useAppStore.getState();
                 if (st.controlSource === 'mcu' && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0) {

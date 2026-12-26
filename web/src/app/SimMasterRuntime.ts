@@ -163,8 +163,12 @@ export class SimMasterRuntime {
     const initialTeam = persisted?.selectedTeam ?? storeState.selectedTeam;
     const initialRobotId =
       initialTeam === 'spectator' ? 0 : (persisted?.selectedRobotId ?? storeState.selectedRobotId);
-    const initialCameraMode: CameraMode =
+    const rawInitialCameraMode: CameraMode =
       persisted?.cameraMode ?? (initialRobotId > 0 ? storeState.cameraMode : 3);
+    const initialCameraMode: CameraMode =
+      initialRobotId <= 0 && (rawInitialCameraMode === 1 || rawInitialCameraMode === 2)
+        ? 3
+        : rawInitialCameraMode;
 
     const hydratedRobotParameters = resolveHydratedDirectParams(
       readUserPreferences().directControlParams,
@@ -789,7 +793,9 @@ export class SimMasterRuntime {
       }
 
       const effectiveRobotId = params.team === 'spectator' ? 0 : params.robotId;
-      const nextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
+      const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
+      const nextCamMode: CameraMode =
+        effectiveRobotId <= 0 && (rawNextCamMode === 1 || rawNextCamMode === 2) ? 3 : rawNextCamMode;
       await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode);
       this.resolveArenaSwitchSession();
 
@@ -1081,7 +1087,12 @@ export class SimMasterRuntime {
         const st = useAppStore.getState();
         st.setArenaId(t.arenaId); st.setVenueId(t.venueId); st.setSelectedProfileId(t.selectedProfileId);
         st.setSelectedTeam(t.selectedTeam); st.setSelectedRobotId(t.selectedRobotId);
-        st.setControlSource(t.controlSource); st.setCameraMode(t.cameraMode);
+        const restoredCamMode: CameraMode =
+          (t.selectedTeam === 'spectator' || t.selectedRobotId <= 0) &&
+          (t.cameraMode === 1 || t.cameraMode === 2)
+            ? 3
+            : t.cameraMode;
+        st.setControlSource(t.controlSource); st.setCameraMode(restoredCamMode);
 
         const targetKey = makeVisualKey(t.arenaId, t.venueId);
         const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
@@ -1123,7 +1134,7 @@ export class SimMasterRuntime {
           await this.handleStartSolo({
             arenaId: t.arenaId, venueId: t.venueId, profileId: t.selectedProfileId,
             robotId: t.selectedTeam === 'spectator' ? 0 : t.selectedRobotId, team: t.selectedTeam,
-            controlSource: t.controlSource, silentRestore: true, initialCameraMode: t.cameraMode,
+            controlSource: t.controlSource, silentRestore: true, initialCameraMode: restoredCamMode,
           });
           this.resolveArenaRestoreSession();
         } else {
