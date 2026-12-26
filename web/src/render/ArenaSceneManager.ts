@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetManager } from '@/assets';
 import type {
   RenderProjectileState,
   RenderPropState,
@@ -27,6 +29,7 @@ import {
   createEnergyRunePatternTextures,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
+  resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
   type ArenaPropHpTracker,
   type ArenaPropLightTarget,
@@ -57,6 +60,92 @@ interface ArenasManifestFile {
 
 interface AssetManifestLite {
   files?: Array<{ path: string }>;
+}
+
+export interface ArenaAssetSource {
+  getManifest?(): AssetManifestLite | null;
+  getBlob?(relPath: string): Promise<Blob | null>;
+}
+
+const PROP_GLB_NAMES = ['base', 'station', 'energy', 'core', 'outpost'] as const;
+type PropGlbName = (typeof PROP_GLB_NAMES)[number];
+type LoadedPropGlbs = Record<PropGlbName, GLTF | null>;
+
+const STICKER_FILENAMES = [
+  'base_armor_sticker.png',
+  'base_dart_sticker.png',
+  'outpost_armor_sticker.png',
+  'outpost_dart_sticker.png',
+] as const;
+
+interface LoadedArenaStickers {
+  baseArmor: THREE.Texture | null;
+  baseDart: THREE.Texture | null;
+  outpostArmor: THREE.Texture | null;
+  outpostDart: THREE.Texture | null;
+}
+
+/**
+ * Off-main-thread `createImageBitmap` options for `floor-print.png` (8192x4096 linear SDF atlas).
+ * `floor-print.png` is authored in top-left raster UV layout (`tex.flipY = false`, matching
+ * `buildFloorPrintGeometry` & native D3D12/Vulkan), and its alpha channel stores signed edge
+ * distance `(a - 0.5) * 4.0` rather than opacity:
+ * - `imageOrientation: 'from-image'` keeps row 0 at top (`v = 0`) matching `HTMLImageElement` + `tex.flipY = false`
+ *   on both WebGL2 (`UNPACK_FLIP_Y_WEBGL` ignored for `ImageBitmap`) and WebGPU (`copyExternalImageToTexture` `flipY: false`).
+ * - `premultiplyAlpha: 'none'` prevents RGB paint coverage channels from being multiplied by SDF distance alpha.
+ * - `colorSpaceConversion: 'none'` preserves raw linear mask values (`THREE.NoColorSpace`).
+ */
+export const FLOOR_PRINT_BITMAP_OPTIONS: ImageBitmapOptions = {
+  imageOrientation: 'from-image',
+  premultiplyAlpha: 'none',
+  colorSpaceConversion: 'none',
+};
+
+function disposeOwnedTexture(tex: THREE.Texture | null | undefined): void {
+  if (!tex) return;
+  const img = tex.image as { close?: () => void } | null;
+  tex.dispose();
+  if (img && typeof img.close === 'function') {
+    img.close();
+  }
+}
+
+function buildStructuralPropMaterialKey(src: THREE.Material): string {
+  if (!(src instanceof THREE.MeshStandardMaterial)) {
+    return `${src.uuid}:0`;
+  }
+  const hasActiveNormal = Boolean(src.normalMap && src.normalScale.x > 0.01);
+  return [
+    'struct',
+    src.type,
+    src.name,
+    src.color.r.toFixed(4),
+    src.color.g.toFixed(4),
+    src.color.b.toFixed(4),
+    src.roughness.toFixed(4),
+    src.metalness.toFixed(4),
+    src.emissive.r.toFixed(4),
+    src.emissive.g.toFixed(4),
+    src.emissive.b.toFixed(4),
+    src.emissiveIntensity.toFixed(4),
+    src.opacity.toFixed(4),
+    src.transparent ? 1 : 0,
+    src.alphaTest.toFixed(4),
+    src.depthWrite ? 1 : 0,
+    src.side,
+    src.blending,
+    src.polygonOffset ? 1 : 0,
+    src.vertexColors ? 1 : 0,
+    src.flatShading ? 1 : 0,
+    src.map?.uuid ?? '',
+    hasActiveNormal ? (src.normalMap?.uuid ?? '') : '',
+    hasActiveNormal ? `${src.normalScale.x.toFixed(3)},${src.normalScale.y.toFixed(3)}` : '',
+    src.roughnessMap?.uuid ?? '',
+    src.metalnessMap?.uuid ?? '',
+    src.emissiveMap?.uuid ?? '',
+    src.aoMap?.uuid ?? '',
+    src.alphaMap?.uuid ?? '',
+  ].join('|');
 }
 
 export interface FloorPrintPatchJson {
@@ -716,14 +805,99 @@ export function suppressLegacyFloorMarkingsForPatches(
   return clonedGeometries;
 }
 
+interface CachedFloorPrintEntry {
+  texture: THREE.Texture;
+  geometry: THREE.BufferGeometry;
+}
+
+interface AssembledArenaEntry {
+  arenaId: string;
+  arenaDir: string;
+  arenaChildren: THREE.Object3D[];
+  propsChildren: THREE.Object3D[];
+  floorPrintMesh: THREE.Mesh | null;
+  propAssembly: PropAssembly | null;
+  propTransformGroups: Array<THREE.Group[]>;
+  propLightTargets: ArenaPropLightTarget[];
+  stationChamberLamps: { red: THREE.PointLight | null; blue: THREE.PointLight | null };
+  propHpTracker: ArenaPropHpTracker;
+  courtMaterials: EnvMapBindableMaterial[];
+  propMaterials: EnvMapBindableMaterial[];
+  disposableResources: Array<{ dispose(): void }>;
+  arenaHalfW: number;
+  arenaHalfD: number;
+}
+
+const MAX_VERTEX_SCAN_FOR_FALLBACK_BOUNDS = 4096;
+
+/**
+ * Compute arena world-space XZ half extents in O(meshes) directly from glTF accessor
+ * `geometry.boundingBox` / `geometry.boundingSphere` metadata, eliminating the 1.42M-vertex
+ * main-thread JS scan caused by `new THREE.Box3().setFromObject(fieldClone)`.
+ * Falls back to `computeBoundingBox()` ONLY for tiny synthetic/procedural meshes (`<= 4096` verts).
+ */
+export function computeFieldHalfExtents(
+  fieldRoot: THREE.Object3D,
+): { halfW: number; halfD: number } | null {
+  fieldRoot.updateMatrixWorld(true);
+  const unionBox = new THREE.Box3();
+  const scratchBox = new THREE.Box3();
+  let hasAnyBounds = false;
+
+  fieldRoot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const geo = obj.geometry as THREE.BufferGeometry | undefined;
+    if (!geo) return;
+
+    if (geo.boundingBox && !geo.boundingBox.isEmpty()) {
+      scratchBox.copy(geo.boundingBox).applyMatrix4(obj.matrixWorld);
+      unionBox.union(scratchBox);
+      hasAnyBounds = true;
+      return;
+    }
+
+    if (
+      geo.boundingSphere &&
+      Number.isFinite(geo.boundingSphere.radius) &&
+      geo.boundingSphere.radius > 0
+    ) {
+      geo.boundingSphere.getBoundingBox(scratchBox);
+      scratchBox.applyMatrix4(obj.matrixWorld);
+      unionBox.union(scratchBox);
+      hasAnyBounds = true;
+      return;
+    }
+
+    const posAttr = geo.getAttribute('position');
+    if (posAttr && posAttr.count > 0 && posAttr.count <= MAX_VERTEX_SCAN_FOR_FALLBACK_BOUNDS) {
+      geo.computeBoundingBox();
+      if (geo.boundingBox && !geo.boundingBox.isEmpty()) {
+        scratchBox.copy(geo.boundingBox).applyMatrix4(obj.matrixWorld);
+        unionBox.union(scratchBox);
+        hasAnyBounds = true;
+      }
+    }
+  });
+
+  if (!hasAnyBounds || unionBox.isEmpty()) return null;
+  return {
+    halfW: Math.max(4, Math.abs(unionBox.max.x), Math.abs(unionBox.min.x)),
+    halfD: Math.max(4, Math.abs(unionBox.max.z), Math.abs(unionBox.min.z)),
+  };
+}
+
 /**
  * Manages arena loading (`lab_flat`, `rmul2027_1v1`, `rmul2027_3v3`, `rmuc2027_7v7`),
  * dark broadcast studio venue & PMREM lighting, `floor-print` SDF decals, 5 interactive MJCF props,
  * arena stickers, and instanced 17mm/42mm projectiles.
  */
 export class ArenaSceneManager {
+  private static readonly MAX_FLOOR_PRINT_CACHE_ENTRIES = 2;
+  private static readonly MAX_ASSEMBLED_ARENA_CACHE_ENTRIES = 2;
+
   readonly scene: THREE.Scene;
   private readonly loader: AssetModelLoader;
+  private readonly assets: ArenaAssetSource;
   private readonly isWebGpu: boolean;
   private readonly maxAnisotropy: number;
 
@@ -741,8 +915,14 @@ export class ArenaSceneManager {
   private labShadowPlane: THREE.Mesh | null = null;
   private labSkyDome: THREE.Mesh | null = null;
   private labGridTex: THREE.CanvasTexture | null = null;
+  private lastLabSnapX = Number.NaN;
+  private lastLabSnapZ = Number.NaN;
 
   private floorPrintMesh: THREE.Mesh | null = null;
+  private readonly floorPrintCache = new Map<string, CachedFloorPrintEntry>();
+  private readonly assembledArenaCache = new Map<string, AssembledArenaEntry>();
+  private activeAssembledEntry: AssembledArenaEntry | null = null;
+  private lastArenaLoadFromCache = false;
 
   private propAssembly: PropAssembly | null = null;
   private propTransformGroups: Array<THREE.Group[]> = Array.from(
@@ -758,13 +938,21 @@ export class ArenaSceneManager {
     red: null,
     blue: null,
   };
-  private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
+  private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
   private energyRunePatterns: EnergyRunePatternTextures | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
+  private disposableVenueResources: Array<{ dispose(): void }> = [];
+  private awaitingCommitDisposals: Array<{ dispose(): void }> = [];
+  private scheduledDeferredDisposals = new Set<{ dispose(): void }>();
+  private pendingDeferredRafs = new Set<{ id1: number; id2: number; cancelled: boolean }>();
+  private pendingDeferredTimers = new Set<ReturnType<typeof setTimeout>>();
 
   private courtMaterials: EnvMapBindableMaterial[] = [];
   private venueMaterials: EnvMapBindableMaterial[] = [];
   private propMaterials: EnvMapBindableMaterial[] = [];
+  private venueGeneration = 0;
+  private lastVenueReused = false;
+  private disposed = false;
 
   private readonly projectileRenderer: ProjectileTrailRenderer;
 
@@ -779,9 +967,11 @@ export class ArenaSceneManager {
     loader: AssetModelLoader,
     isWebGpu: boolean,
     maxAnisotropy = 16,
+    assets: ArenaAssetSource = assetManager,
   ) {
     this.scene = scene;
     this.loader = loader;
+    this.assets = assets;
     this.isWebGpu = isWebGpu;
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
 
@@ -817,6 +1007,29 @@ export class ArenaSceneManager {
     return this.activeArenaId;
   }
 
+  wasLastVenueReused(): boolean {
+    return this.lastVenueReused;
+  }
+
+  wasLastArenaLoadFromCache(): boolean {
+    return this.lastArenaLoadFromCache;
+  }
+
+  getVenueGeneration(): number {
+    return this.venueGeneration;
+  }
+
+  /**
+   * Called by `ThreeJsRenderBackend.render()` once a frame commits so retired WebGPU
+   * arena resources parked during `loadArena()` are disposed 2 animation frames AFTER
+   * the new arena's Frame 1 commits (zero switch-frame GPU stall, zero command-buffer hazard).
+   */
+  notifyFrameRendered(): void {
+    if (this.disposed || this.awaitingCommitDisposals.length === 0) return;
+    const batch = this.awaitingCommitDisposals.splice(0);
+    this.scheduleDeferredBatchDispose(batch);
+  }
+
   /**
    * Initialize instant procedural PMREM studio environment lighting and asynchronously
    * upgrade to `venues/<venueId>/env.hdr` if available.
@@ -833,6 +1046,8 @@ export class ArenaSceneManager {
   }
 
   applyQuality(quality: RenderQualityConfig): void {
+    this.lastLabSnapX = Number.NaN;
+    this.lastLabSnapZ = Number.NaN;
     this.envAndLighting.applyQuality(
       quality,
       this.activeArenaId === 'lab_flat',
@@ -877,12 +1092,15 @@ export class ArenaSceneManager {
       this.arenaGroup.visible
     ) {
       this.activeVenueId = targetVenue;
+      this.lastArenaLoadFromCache = true;
       if (targetVenue === 'none') {
         this.venueGroup.visible = false;
+        this.lastVenueReused = true;
         return;
       }
       if (this.loadedVenueId === targetVenue && this.venueGroup.children.length > 0) {
         this.venueGroup.visible = true;
+        this.lastVenueReused = true;
         return;
       }
       const venueEpoch = ++this.loadEpoch;
@@ -890,8 +1108,7 @@ export class ArenaSceneManager {
       const venuePath = venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`;
       const venueGltf = await this.loader.loadGlb(venuePath).catch(() => null);
       if (venueEpoch !== this.loadEpoch) return;
-      this.venueGroup.clear();
-      this.venueMaterials.length = 0;
+      this.clearVenueResources(this.isWebGpu);
       if (venueGltf) {
         const venueClone = venueGltf.scene.clone(true);
         this.prepareArenaObject(venueClone, {
@@ -902,6 +1119,8 @@ export class ArenaSceneManager {
         });
         this.venueGroup.add(venueClone);
         this.loadedVenueId = targetVenue;
+        this.venueGeneration += 1;
+        this.lastVenueReused = false;
         this.syncExplicitEnvMaps();
       }
       this.venueGroup.visible = true;
@@ -911,36 +1130,71 @@ export class ArenaSceneManager {
     const epoch = ++this.loadEpoch;
     this.activeArenaId = arenaId;
     this.activeVenueId = targetVenue;
-    this.loadedVenueId = '';
 
-    this.clearArenaAndProps();
-    // Hide all arena/props/venue groups until 100% of field, decals, props & stadium venue
+    const wantVenue = arenaId !== 'lab_flat' && targetVenue !== 'none';
+    const reuseLoadedVenue =
+      wantVenue &&
+      this.loadedVenueId === targetVenue &&
+      this.venueGroup.children.length > 0;
+    this.lastVenueReused = reuseLoadedVenue;
+
+    // Park active assembled arena into the LRU-2 cache (detaching without disposal) so
+    // switching 7V7 <-> 3V3 restores in <5 ms with zero material re-cloning or shader recompile.
+    if (this.activeAssembledEntry) {
+      this.parkActiveAssembledArena();
+    } else {
+      this.clearArenaAndProps(this.isWebGpu);
+    }
+    if (wantVenue && !reuseLoadedVenue && this.venueGroup.children.length > 0) {
+      this.clearVenueResources(this.isWebGpu);
+    }
+
+    // LRU-2 Assembled Arena Fast Path: re-attach cached arena + props in <5 ms
+    const cachedAssembled =
+      arenaId !== 'lab_flat' ? this.assembledArenaCache.get(arenaId) : undefined;
+    if (cachedAssembled) {
+      if (wantVenue && !reuseLoadedVenue) {
+        this.arenaGroup.visible = false;
+        this.propsGroup.visible = false;
+        this.venueGroup.visible = false;
+        const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
+        const venuePath = venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`;
+        const venueGltf = await this.loader.loadGlb(venuePath).catch(() => null);
+        if (epoch !== this.loadEpoch || this.disposed) return;
+        if (venueGltf) {
+          const venueClone = venueGltf.scene.clone(true);
+          this.prepareArenaObject(venueClone, {
+            trackFloors: false,
+            castShadows: false,
+            receiveShadows: false,
+            isVenue: true,
+          });
+          this.venueGroup.add(venueClone);
+          this.loadedVenueId = targetVenue;
+          this.venueGeneration += 1;
+        }
+      }
+
+      this.mountCachedAssembledArena(cachedAssembled);
+      this.lastArenaLoadFromCache = true;
+      this.configureArenaLightingMode(false);
+      this.syncExplicitEnvMaps();
+      this.updateShadowFrustum(0, 0);
+      this.arenaGroup.visible = true;
+      this.propsGroup.visible = true;
+      this.venueGroup.visible = wantVenue;
+      return;
+    }
+
+    this.lastArenaLoadFromCache = false;
+
+    // Hide arena/props (and unmounted venue) until 100% of field, decals, props & stadium venue
     // finish parallel loading & assembly — then flip visible atomically in a single frame!
     this.arenaGroup.visible = false;
     this.propsGroup.visible = false;
-    this.venueGroup.visible = false;
-
-    if (!this.manifestCache || !this.assetManifestLoaded) {
-      const [arenasManifest, assetManifest] = await Promise.all([
-        this.manifestCache
-          ? Promise.resolve(this.manifestCache)
-          : this.loader
-              .loadJson<ArenasManifestFile>('arenas/manifest.json')
-              .catch(() => ({ arenas: [], venues: [] })),
-        this.assetManifestLoaded
-          ? Promise.resolve(null)
-          : this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null),
-      ]);
-      if (epoch !== this.loadEpoch) return;
-      this.manifestCache = arenasManifest;
-      if (!this.assetManifestLoaded) {
-        this.assetManifestLoaded = true;
-        if (assetManifest && Array.isArray(assetManifest.files) && assetManifest.files.length > 0) {
-          this.assetManifestPaths = new Set(assetManifest.files.map((f) => f.path));
-        }
-      }
+    if (!reuseLoadedVenue) {
+      this.venueGroup.visible = false;
     }
-    if (epoch !== this.loadEpoch) return;
 
     if (arenaId === 'lab_flat') {
       this.arenaHalfW = 16;
@@ -949,28 +1203,98 @@ export class ArenaSceneManager {
       await this.buildLabFlatFloor(epoch);
       if (epoch !== this.loadEpoch) return;
       this.updateShadowFrustum(0, 0);
+      this.lastLabSnapX = 0;
+      this.lastLabSnapZ = 0;
       this.arenaGroup.visible = true;
       this.propsGroup.visible = true;
-      this.venueGroup.visible = true;
+      this.venueGroup.visible = false;
       return;
     }
 
+    // Reuse in-memory AssetManager manifest immediately when already populated (skips redundant HTTP manifest.json fetch).
+    if (!this.assetManifestLoaded) {
+      const liveManifest = this.assets.getManifest?.();
+      if (liveManifest && Array.isArray(liveManifest.files) && liveManifest.files.length > 0) {
+        this.assetManifestLoaded = true;
+        this.assetManifestPaths = new Set(liveManifest.files.map((f) => f.path));
+      }
+    }
+
+    const defaultFieldPath = `arenas/${arenaId}/field.glb`;
+    const defaultVenuePath = wantVenue && !reuseLoadedVenue ? `venues/${targetVenue}/venue.glb` : '';
+    const canStartWaveImmediately =
+      this.assetManifestLoaded &&
+      this.assetManifestPaths !== null &&
+      this.assetManifestPaths.has(defaultFieldPath) &&
+      (!defaultVenuePath || this.assetManifestPaths.has(defaultVenuePath));
+
+    let arenasManifestPromise: Promise<ArenasManifestFile | null> | null = null;
+    if (!this.manifestCache || !this.assetManifestLoaded) {
+      if (canStartWaveImmediately) {
+        // Populate arenas/manifest.json concurrently with the arena asset wave (zero serial Stage 1 stall).
+        arenasManifestPromise = this.loader
+          .loadJson<ArenasManifestFile>('arenas/manifest.json')
+          .catch(() => ({ arenas: [], venues: [] }));
+      } else {
+        const [arenasManifest, assetManifest] = await Promise.all([
+          this.manifestCache
+            ? Promise.resolve(this.manifestCache)
+            : this.loader
+                .loadJson<ArenasManifestFile>('arenas/manifest.json')
+                .catch(() => ({ arenas: [], venues: [] })),
+          this.assetManifestLoaded
+            ? Promise.resolve(null)
+            : this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null),
+        ]);
+        if (epoch !== this.loadEpoch) return;
+        this.manifestCache = arenasManifest;
+        if (!this.assetManifestLoaded) {
+          this.assetManifestLoaded = true;
+          if (assetManifest && Array.isArray(assetManifest.files) && assetManifest.files.length > 0) {
+            this.assetManifestPaths = new Set(assetManifest.files.map((f) => f.path));
+          }
+        }
+      }
+    }
+    if (epoch !== this.loadEpoch) return;
+
     this.configureArenaLightingMode(false);
 
-    const arenaEntry = this.manifestCache.arenas?.find((a) => a.id === arenaId);
-    const fieldRelPath = arenaEntry?.assetPath ?? `arenas/${arenaId}/field.glb`;
+    const arenaEntry = this.manifestCache?.arenas?.find((a) => a.id === arenaId);
+    const fieldRelPath = arenaEntry?.assetPath ?? defaultFieldPath;
     const arenaDir = fieldRelPath.slice(0, fieldRelPath.lastIndexOf('/'));
 
     const perimPath = `${arenaDir}/perimeter.glb`;
     const propsXmlPath = `${arenaDir}/physics/props.xml`;
     const floorPrintJsonPath = `${arenaDir}/floor-print.json`;
-    const venueEntry = this.manifestCache.venues?.find((v) => v.id === targetVenue);
+    const floorPrintPngPath = `${arenaDir}/floor-print.png`;
+    const floorPrintWebpPath = `${arenaDir}/floor-print.webp`;
+    const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
     const venuePath =
-      targetVenue !== 'none' ? (venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`) : '';
+      wantVenue && !reuseLoadedVenue ? (venueEntry?.assetPath ?? defaultVenuePath) : '';
 
-    // Load field, perimeter, props.xml, floor-print.json, and stadium venue IN PARALLEL
-    // so venue never pops in late after the court appears!
-    const [fieldGltf, perimeterGltf, propsXml, floorPrintJson, venueGltf] = await Promise.all([
+    const cachedFloorPrint = this.getCachedFloorPrint(arenaDir);
+    const canPreloadFloorPrintTex =
+      !cachedFloorPrint &&
+      this.assetManifestPaths !== null &&
+      this.hasAssetFile(floorPrintJsonPath) &&
+      (this.hasAssetFile(floorPrintPngPath) || this.hasAssetFile(floorPrintWebpPath));
+    const canPreloadProps =
+      this.assetManifestPaths !== null && this.hasAssetFile(propsXmlPath);
+
+    // Load field, perimeter, venue, props.xml, floor-print.json, off-thread floor-print.png
+    // ImageBitmap, all present prop GLBs, and all present sticker PNGs in ONE parallel wave!
+    const [
+      fieldGltf,
+      perimeterGltf,
+      propsXml,
+      floorPrintJson,
+      venueGltf,
+      preloadedFloorTex,
+      preloadedPropGlbs,
+      preloadedStickers,
+      resolvedArenasManifest,
+    ] = await Promise.all([
       this.loader.loadGlb(fieldRelPath).catch((err) => {
         console.warn(`[ArenaSceneManager] Failed to load arena field '${fieldRelPath}':`, err);
         return null;
@@ -981,8 +1305,18 @@ export class ArenaSceneManager {
         ? this.loader.loadJson<FloorPrintManifestJson>(floorPrintJsonPath).catch(() => null)
         : Promise.resolve(null),
       venuePath ? this.loader.loadGlb(venuePath).catch(() => null) : Promise.resolve(null),
+      canPreloadFloorPrintTex ? this.loadFloorPrintTexture(arenaDir) : Promise.resolve(null),
+      canPreloadProps ? this.loadPropGlbs(arenaDir) : Promise.resolve(null),
+      canPreloadProps ? this.loadArenaStickers(arenaDir) : Promise.resolve(null),
+      arenasManifestPromise ?? Promise.resolve(null),
     ]);
-    if (epoch !== this.loadEpoch) return;
+    if (resolvedArenasManifest && !this.manifestCache) {
+      this.manifestCache = resolvedArenasManifest;
+    }
+    if (epoch !== this.loadEpoch) {
+      disposeOwnedTexture(preloadedFloorTex);
+      return;
+    }
 
     let fieldClone: THREE.Object3D | null = null;
     if (fieldGltf) {
@@ -995,14 +1329,20 @@ export class ArenaSceneManager {
       });
       this.arenaGroup.add(fieldClone);
 
-      const box = new THREE.Box3().setFromObject(fieldClone);
-      if (!box.isEmpty()) {
-        this.arenaHalfW = Math.max(4, Math.abs(box.max.x), Math.abs(box.min.x));
-        this.arenaHalfD = Math.max(4, Math.abs(box.max.z), Math.abs(box.min.z));
+      const extents = computeFieldHalfExtents(fieldClone);
+      if (extents) {
+        this.arenaHalfW = extents.halfW;
+        this.arenaHalfD = extents.halfD;
+      } else {
+        this.arenaHalfW = 14;
+        this.arenaHalfD = 7.5;
       }
     } else {
       await this.buildLabFlatFloor(epoch);
-      if (epoch !== this.loadEpoch) return;
+      if (epoch !== this.loadEpoch) {
+        disposeOwnedTexture(preloadedFloorTex);
+        return;
+      }
     }
 
     if (perimeterGltf) {
@@ -1026,50 +1366,140 @@ export class ArenaSceneManager {
       });
       this.venueGroup.add(venueClone);
       this.loadedVenueId = targetVenue;
+      this.venueGeneration += 1;
     }
 
-    // Mount floor-print decals & all 5 interactive MJCF props in parallel while groups remain hidden
+    const hasFloorPrintPatches = Boolean(
+      floorPrintJson && Array.isArray(floorPrintJson.patches) && floorPrintJson.patches.length > 0,
+    );
+    if (!hasFloorPrintPatches && preloadedFloorTex) {
+      disposeOwnedTexture(preloadedFloorTex);
+    }
+
+    // Assemble preloaded floor-print decals, MJCF props & stickers while groups remain hidden
     await Promise.all([
-      floorPrintJson && Array.isArray(floorPrintJson.patches) && floorPrintJson.patches.length > 0
-        ? this.mountFloorPrintDecals(arenaDir, floorPrintJson, fieldClone, epoch)
+      hasFloorPrintPatches && floorPrintJson
+        ? this.mountFloorPrintDecals(arenaDir, floorPrintJson, fieldClone, epoch, preloadedFloorTex)
         : Promise.resolve(),
-      propsXml ? this.loadAssembledProps(arenaDir, propsXml, epoch) : Promise.resolve(),
+      propsXml
+        ? this.loadAssembledProps(arenaDir, propsXml, epoch, preloadedPropGlbs, preloadedStickers)
+        : Promise.resolve(),
     ]);
     if (epoch !== this.loadEpoch) return;
 
     this.syncExplicitEnvMaps();
     this.updateShadowFrustum(0, 0);
 
+    // Register freshly assembled GLB arena in the LRU-2 cache (evicting the oldest inactive arena if > 2)
+    if (fieldGltf) {
+      const assembledEntry: AssembledArenaEntry = {
+        arenaId,
+        arenaDir,
+        arenaChildren: [],
+        propsChildren: [],
+        floorPrintMesh: this.floorPrintMesh,
+        propAssembly: this.propAssembly,
+        propTransformGroups: this.propTransformGroups,
+        propLightTargets: this.propLightTargets,
+        stationChamberLamps: this.stationChamberLamps,
+        propHpTracker: this.propHpTracker,
+        courtMaterials: this.courtMaterials,
+        propMaterials: this.propMaterials,
+        disposableResources: this.disposableArenaResources,
+        arenaHalfW: this.arenaHalfW,
+        arenaHalfD: this.arenaHalfD,
+      };
+      this.setCachedAssembledArena(arenaId, assembledEntry);
+      this.activeAssembledEntry = assembledEntry;
+    }
+
     // Atomic single-frame reveal: field + floor-print + perimeter + props + stadium venue appear together
     this.arenaGroup.visible = true;
     this.propsGroup.visible = true;
-    this.venueGroup.visible = true;
+    this.venueGroup.visible = wantVenue;
+  }
+
+  private configureRawLinearTexture(tex: THREE.Texture): THREE.Texture {
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.flipY = false;
+    tex.generateMipmaps = true;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.maxAnisotropy;
+    tex.needsUpdate = true;
+    return tex;
   }
 
   private async loadRawLinearTexture(relPath: string): Promise<THREE.Texture | null> {
-    const loadFromUrl = async (targetUrl: string): Promise<THREE.Texture> => {
+    const loadViaTextureLoader = async (targetUrl: string): Promise<THREE.Texture> => {
       const tex = await new THREE.TextureLoader().loadAsync(targetUrl);
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.flipY = false;
-      tex.generateMipmaps = true;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = this.maxAnisotropy;
-      tex.needsUpdate = true;
-      return tex;
+      return this.configureRawLinearTexture(tex);
     };
 
+    const decodeBlobOffThread = async (blob: Blob): Promise<THREE.Texture> => {
+      const bitmap = await createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
+      return this.configureRawLinearTexture(new THREE.Texture(bitmap));
+    };
+
+    const loadBitmapFromUrl = async (targetUrl: string, noStore = false): Promise<THREE.Texture> => {
+      const resp = await fetch(targetUrl, noStore ? { cache: 'no-store' } : undefined);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch linear texture '${relPath}' (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      return decodeBlobOffThread(blob);
+    };
+
+    const canUseImageBitmap = typeof createImageBitmap === 'function';
+
     try {
+      // Fast path: decode directly from AssetManager's IndexedDB Blob off the main thread
+      // (zero blob: URL indirection and zero main-thread HTMLImageElement decode stall).
+      if (
+        canUseImageBitmap &&
+        typeof this.assets.getBlob === 'function' &&
+        this.assets.getManifest?.()
+      ) {
+        const cachedBlob = await this.assets.getBlob(relPath).catch(() => null);
+        if (cachedBlob) {
+          try {
+            return await decodeBlobOffThread(cachedBlob);
+          } catch (err) {
+            if (typeof this.loader.recoverCorruptAssetUrl === 'function' && typeof fetch === 'function') {
+              const originUrl = await this.loader.recoverCorruptAssetUrl(relPath, 'texture', err);
+              return await loadBitmapFromUrl(originUrl, true);
+            }
+            throw err;
+          }
+        }
+      }
+
       // Use resolveUrl() directly so lossless floor-print.png is never rewritten to lossy .webp
       const url = await this.loader.resolveUrl(relPath);
+      if (canUseImageBitmap && typeof fetch === 'function') {
+        try {
+          return await loadBitmapFromUrl(url, false);
+        } catch (err) {
+          if (url.startsWith('blob:') && typeof this.loader.recoverCorruptAssetUrl === 'function') {
+            const originUrl = await this.loader.recoverCorruptAssetUrl(relPath, 'texture', err);
+            return await loadBitmapFromUrl(originUrl, true);
+          }
+          try {
+            return await loadViaTextureLoader(url);
+          } catch {
+            throw err;
+          }
+        }
+      }
+
       try {
-        return await loadFromUrl(url);
+        return await loadViaTextureLoader(url);
       } catch (err) {
         if (url.startsWith('blob:') && typeof this.loader.recoverCorruptAssetUrl === 'function') {
           const originUrl = await this.loader.recoverCorruptAssetUrl(relPath, 'texture', err);
-          return await loadFromUrl(originUrl);
+          return await loadViaTextureLoader(originUrl);
         }
         throw err;
       }
@@ -1078,31 +1508,88 @@ export class ArenaSceneManager {
     }
   }
 
+  private async loadFloorPrintTexture(arenaDir: string): Promise<THREE.Texture | null> {
+    const pngPath = `${arenaDir}/floor-print.png`;
+    const webpPath = `${arenaDir}/floor-print.webp`;
+    let floorTex: THREE.Texture | null = null;
+
+    if (this.hasAssetFile(pngPath)) {
+      floorTex = await this.loadRawLinearTexture(pngPath);
+    }
+    if (!floorTex && this.hasAssetFile(webpPath)) {
+      floorTex = await this.loadRawLinearTexture(webpPath);
+    }
+    return floorTex;
+  }
+
+  private getCachedFloorPrint(arenaDir: string): CachedFloorPrintEntry | null {
+    const existing = this.floorPrintCache.get(arenaDir);
+    if (!existing) return null;
+    // Refresh LRU recency (Map preserves insertion order)
+    this.floorPrintCache.delete(arenaDir);
+    this.floorPrintCache.set(arenaDir, existing);
+    return existing;
+  }
+
+  private disposeFloorPrintEntry(entry: CachedFloorPrintEntry, deferWebGpuDispose: boolean): void {
+    const retired: Array<{ dispose(): void }> = [
+      entry.geometry,
+      { dispose: () => disposeOwnedTexture(entry.texture) },
+    ];
+    if (deferWebGpuDispose && !this.disposed) {
+      this.parkResourcesForDeferredDispose(retired);
+    } else {
+      for (const res of retired) res.dispose();
+    }
+  }
+
+  private setCachedFloorPrint(arenaDir: string, entry: CachedFloorPrintEntry): void {
+    const prev = this.floorPrintCache.get(arenaDir);
+    if (prev && prev !== entry) {
+      this.floorPrintCache.delete(arenaDir);
+      this.disposeFloorPrintEntry(prev, this.isWebGpu);
+    }
+    this.floorPrintCache.set(arenaDir, entry);
+
+    while (this.floorPrintCache.size > ArenaSceneManager.MAX_FLOOR_PRINT_CACHE_ENTRIES) {
+      const oldestKey = this.floorPrintCache.keys().next().value as string | undefined;
+      if (!oldestKey) break;
+      const evicted = this.floorPrintCache.get(oldestKey);
+      this.floorPrintCache.delete(oldestKey);
+      if (evicted) {
+        this.disposeFloorPrintEntry(evicted, this.isWebGpu);
+      }
+    }
+  }
+
   private async mountFloorPrintDecals(
     arenaDir: string,
     manifest: FloorPrintManifestJson,
     fieldClone: THREE.Object3D | null,
     epoch: number,
+    preloadedTex?: THREE.Texture | null,
   ): Promise<void> {
-    const pngPath = `${arenaDir}/floor-print.png`;
-    const webpPath = `${arenaDir}/floor-print.webp`;
+    const cached = this.getCachedFloorPrint(arenaDir);
     let floorTex: THREE.Texture | null = null;
-    let ownsFloorTex = false;
+    let geo: THREE.BufferGeometry | null = null;
+    let fromCache = false;
 
-    if (this.hasAssetFile(pngPath)) {
-      floorTex = await this.loadRawLinearTexture(pngPath);
-      ownsFloorTex = Boolean(floorTex);
-    }
-    if (!floorTex && this.hasAssetFile(webpPath)) {
-      floorTex = await this.loadRawLinearTexture(webpPath);
-      ownsFloorTex = Boolean(floorTex);
-    }
-    if (epoch !== this.loadEpoch || !floorTex) {
-      if (ownsFloorTex && floorTex) floorTex.dispose();
-      return;
+    if (cached) {
+      floorTex = cached.texture;
+      geo = cached.geometry;
+      fromCache = true;
+      if (preloadedTex && preloadedTex !== cached.texture) {
+        disposeOwnedTexture(preloadedTex);
+      }
+    } else {
+      floorTex = preloadedTex ?? (await this.loadFloorPrintTexture(arenaDir));
+      if (epoch !== this.loadEpoch || this.disposed || !floorTex) {
+        if (floorTex) disposeOwnedTexture(floorTex);
+        return;
+      }
+      geo = buildFloorPrintGeometry(manifest, FLOOR_PRINT_ATLAS_W, FLOOR_PRINT_ATLAS_H, 0.0018);
     }
 
-    const geo = buildFloorPrintGeometry(manifest, FLOOR_PRINT_ATLAS_W, FLOOR_PRINT_ATLAS_H, 0.0018);
     let mat: THREE.Material;
     if (this.isWebGpu) {
       try {
@@ -1118,11 +1605,19 @@ export class ArenaSceneManager {
     } else {
       mat = createWebGlFloorPrintMaterial(floorTex, FLOOR_PRINT_ATLAS_W, FLOOR_PRINT_ATLAS_H);
     }
-    if (epoch !== this.loadEpoch) {
-      geo.dispose();
+    if (epoch !== this.loadEpoch || this.disposed) {
       mat.dispose();
-      if (ownsFloorTex) floorTex.dispose();
+      if (!fromCache) {
+        geo.dispose();
+        disposeOwnedTexture(floorTex);
+      }
       return;
+    }
+
+    // Keep decoded 8K floor-print texture + geometry resident in LRU cache (max 2 arenas),
+    // never inside `disposableArenaResources`, so switching 7V7 -> 3V3 -> 7V7 avoids re-decoding.
+    if (!fromCache) {
+      this.setCachedFloorPrint(arenaDir, { texture: floorTex, geometry: geo });
     }
 
     const mesh = new THREE.Mesh(geo, mat);
@@ -1135,20 +1630,58 @@ export class ArenaSceneManager {
     if ('envMap' in mat) {
       this.propMaterials.push(mat as EnvMapBindableMaterial);
     }
-    this.disposableArenaResources.push(geo, mat);
-    if (ownsFloorTex) {
-      this.disposableArenaResources.push(floorTex);
-    }
+    this.disposableArenaResources.push(mat);
 
     if (fieldClone) {
       suppressLegacyFloorMarkingsForPatches(fieldClone, manifest, this.disposableArenaResources);
     }
   }
 
+  private async loadPropGlbs(arenaDir: string): Promise<LoadedPropGlbs> {
+    const loaded = await Promise.all(
+      PROP_GLB_NAMES.map((name) => {
+        const rel = `${arenaDir}/props/${name}.glb`;
+        if (!this.hasAssetFile(rel)) return Promise.resolve(null);
+        return this.loader.loadGlb(rel).catch((err) => {
+          console.warn(`[ArenaSceneManager] Failed to load prop '${name}.glb':`, err);
+          return null;
+        });
+      }),
+    );
+    return {
+      base: loaded[0],
+      station: loaded[1],
+      energy: loaded[2],
+      core: loaded[3],
+      outpost: loaded[4],
+    };
+  }
+
+  private async loadArenaStickers(arenaDir: string): Promise<LoadedArenaStickers> {
+    const tryTex = (file: string) => {
+      const rel = `${arenaDir}/stickers/${file}`;
+      if (!this.hasAssetFile(rel)) return Promise.resolve(null);
+      return this.loader
+        .loadTexture(rel, {
+          srgb: true,
+          flipY: false,
+          anisotropy: this.maxAnisotropy,
+        })
+        .catch(() => null);
+    };
+
+    const [baseArmor, baseDart, outpostArmor, outpostDart] = await Promise.all(
+      STICKER_FILENAMES.map((file) => tryTex(file)),
+    );
+    return { baseArmor, baseDart, outpostArmor, outpostDart };
+  }
+
   private async loadAssembledProps(
     arenaDir: string,
     propsXml: string,
     epoch: number,
+    preloadedPropGlbs?: LoadedPropGlbs | null,
+    preloadedStickers?: LoadedArenaStickers | null,
   ): Promise<void> {
     try {
       this.propAssembly = PropAssembly.parseMjcf(propsXml);
@@ -1170,20 +1703,14 @@ export class ArenaSceneManager {
       }
     }
 
-    const propNames = ['base', 'station', 'energy', 'core', 'outpost'] as const;
-    const loaded = await Promise.all(
-      propNames.map((name) => {
-        const rel = `${arenaDir}/props/${name}.glb`;
-        if (!this.hasAssetFile(rel)) return Promise.resolve(null);
-        return this.loader.loadGlb(rel).catch((err) => {
-          console.warn(`[ArenaSceneManager] Failed to load prop '${name}.glb':`, err);
-          return null;
-        });
-      }),
-    );
+    const [loadedProps, loadedStickers] = await Promise.all([
+      preloadedPropGlbs ? Promise.resolve(preloadedPropGlbs) : this.loadPropGlbs(arenaDir),
+      preloadedStickers ? Promise.resolve(preloadedStickers) : this.loadArenaStickers(arenaDir),
+    ]);
     if (epoch !== this.loadEpoch) return;
 
-    const [baseGltf, stationGltf, energyGltf, coreGltf, outpostGltf] = loaded;
+    const { base: baseGltf, station: stationGltf, energy: energyGltf, core: coreGltf, outpost: outpostGltf } =
+      loadedProps;
 
     for (const gltf of [baseGltf, stationGltf, energyGltf, coreGltf]) {
       if (!gltf) continue;
@@ -1192,15 +1719,17 @@ export class ArenaSceneManager {
     }
 
     if (outpostGltf) {
-      this.attachOutpostInstance(outpostGltf.scene.clone(true), 0);
-      this.attachOutpostInstance(outpostGltf.scene.clone(true), 1);
+      // Share calibrated structural (lightRole === 0) materials across Red & Blue Outposts
+      // while keeping interactive LED materials (lightRole > 0) strictly independent per instance.
+      const outpostStructuralCache = new Map<string, THREE.Material>();
+      this.attachOutpostInstance(outpostGltf.scene.clone(true), 0, outpostStructuralCache);
+      this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache);
     }
 
+    // Keep EnergyRunePatternTextures (tiny 192 KB) resident for the lifetime of ArenaSceneManager
+    // (disposed ONLY in `dispose()`, never per arena switch).
     if (energyGltf && !this.energyRunePatterns) {
       this.energyRunePatterns = createEnergyRunePatternTextures();
-      if (this.energyRunePatterns) {
-        this.disposableArenaResources.push(this.energyRunePatterns);
-      }
     }
 
     // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
@@ -1236,21 +1765,28 @@ export class ArenaSceneManager {
       this.disposableArenaResources.push(redLamp, blueLamp);
     }
 
-    await this.mountArenaStickers(arenaDir, epoch);
+    this.mountArenaStickers(loadedStickers);
   }
 
   private attachDeviceProp(root: THREE.Object3D): void {
     const wrappers = extractDevicePropJoints(root);
+    // Lift structural (lightRole === 0) material cache to prop-GLB scope across all joint wrappers
+    // to prevent cloning identical PBR materials per joint and inflating WebGPU TSL NodeBuilder compiles.
+    const structuralMatCache = new Map<string, THREE.Material>();
 
     for (const { node, wrapper, group } of wrappers) {
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(node, null);
+      this.preparePropNodeMaterials(node, null, structuralMatCache);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[group].push(wrapper);
     }
   }
 
-  private attachOutpostInstance(root: THREE.Object3D, team: 0 | 1): void {
+  private attachOutpostInstance(
+    root: THREE.Object3D,
+    team: 0 | 1,
+    structuralMatCache: Map<string, THREE.Material> = new Map(),
+  ): void {
     root.updateMatrixWorld(true);
     const footGroup = team === 0 ? PROP_GROUP_OUTPOST_RED_FOOT : PROP_GROUP_OUTPOST_BLUE_FOOT;
     const rotorGroup = team === 0 ? PROP_GROUP_OUTPOST_RED_ROTOR : PROP_GROUP_OUTPOST_BLUE_ROTOR;
@@ -1266,7 +1802,7 @@ export class ArenaSceneManager {
       staticBase.parent?.remove(staticBase);
       wrapper.add(staticBase);
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(staticBase, team);
+      this.preparePropNodeMaterials(staticBase, team, structuralMatCache);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[footGroup].push(wrapper);
     }
@@ -1279,14 +1815,21 @@ export class ArenaSceneManager {
       rotorArmor.parent?.remove(rotorArmor);
       wrapper.add(rotorArmor);
       wrapper.updateMatrixWorld(true);
-      this.preparePropNodeMaterials(rotorArmor, team);
+      this.preparePropNodeMaterials(rotorArmor, team, structuralMatCache);
       this.propsGroup.add(wrapper);
       this.propTransformGroups[rotorGroup].push(wrapper);
     }
   }
 
-  private preparePropNodeMaterials(node: THREE.Object3D, overrideTeam: 0 | 1 | null): void {
-    const matCloneCache = new Map<THREE.Material, THREE.Material>();
+  private preparePropNodeMaterials(
+    node: THREE.Object3D,
+    overrideTeam: 0 | 1 | null,
+    structuralMatCache: Map<string, THREE.Material> = new Map(),
+  ): void {
+    // Interactive (lightRole > 0) clones stay strictly scoped per joint wrapper / instance so
+    // per-slot & per-team emissive updates (roles 1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 16) remain
+    // strictly independent while preserving `resolveEffectivePropLightRole` `${src.uuid}:${lightRole}` separation.
+    const interactiveMatCache = new Map<string, THREE.Material>();
     node.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
 
@@ -1299,12 +1842,43 @@ export class ArenaSceneManager {
           slot?: number;
           joint?: number;
         };
-        const lightRole = Number(extras.lightRole ?? 0);
-        const existing = matCloneCache.get(src);
-        if (existing) {
-          if (lightRole > 0) {
-            bakeInteractivePropMeshUvs(obj, lightRole, Number(extras.slot ?? 0), this.disposableArenaResources);
+        const rawLightRole = Number(extras.lightRole ?? 0);
+        const lightRole = resolveEffectivePropLightRole(obj, rawLightRole);
+        const cacheKey = `${src.uuid}:${lightRole}`;
+
+        if (lightRole === 0) {
+          const existingByUuid = structuralMatCache.get(cacheKey);
+          if (existingByUuid) {
+            if (existingByUuid.transparent) meshIsTranslucent = true;
+            return existingByUuid;
           }
+          const structSig = buildStructuralPropMaterialKey(src);
+          const existingBySig = structuralMatCache.get(structSig);
+          if (existingBySig) {
+            structuralMatCache.set(cacheKey, existingBySig);
+            if (existingBySig.transparent) meshIsTranslucent = true;
+            return existingBySig;
+          }
+
+          const cloned = src.clone();
+          structuralMatCache.set(cacheKey, cloned);
+          structuralMatCache.set(structSig, cloned);
+          this.disposableArenaResources.push(cloned);
+
+          if (cloned instanceof THREE.MeshStandardMaterial) {
+            applyMaxAnisotropy(cloned, this.maxAnisotropy);
+            calibrateStructuralPropMaterial(cloned);
+            this.propMaterials.push(cloned);
+          }
+          if (cloned.transparent) {
+            meshIsTranslucent = true;
+          }
+          return cloned;
+        }
+
+        const existing = interactiveMatCache.get(cacheKey);
+        if (existing) {
+          bakeInteractivePropMeshUvs(obj, lightRole, Number(extras.slot ?? 0), this.disposableArenaResources);
           if (existing.transparent) meshIsTranslucent = true;
           return existing;
         }
@@ -1316,35 +1890,27 @@ export class ArenaSceneManager {
           lightRole === 10 && src instanceof THREE.MeshStandardMaterial
             ? createOpticalCrystalSleeveMaterial(src, team)
             : src.clone();
-        matCloneCache.set(src, cloned);
+        interactiveMatCache.set(cacheKey, cloned);
         this.disposableArenaResources.push(cloned);
 
         if (cloned instanceof THREE.MeshStandardMaterial) {
           applyMaxAnisotropy(cloned, this.maxAnisotropy);
 
-          if (lightRole > 0) {
-            const target = prepareInteractivePropLightTarget(
-              obj,
-              cloned,
-              lightRole,
-              team,
-              Number(extras.slot ?? 0),
-              Number(extras.joint ?? 0),
-              this.disposableArenaResources,
-            );
-            if (lightRole === 10 || cloned.transparent) {
-              meshIsTranslucent = true;
-            }
-            // Bind explicit envMap on ALL prop light targets (including unlit Energy Rune / Tech Core diffusers & Crystal Sleeve)
-            this.propMaterials.push(cloned);
-            this.propLightTargets.push(target);
-          } else {
-            calibrateStructuralPropMaterial(cloned);
-            this.propMaterials.push(cloned);
-            if (cloned.transparent) {
-              meshIsTranslucent = true;
-            }
+          const target = prepareInteractivePropLightTarget(
+            obj,
+            cloned,
+            lightRole,
+            team,
+            Number(extras.slot ?? 0),
+            Number(extras.joint ?? 0),
+            this.disposableArenaResources,
+          );
+          if (lightRole === 10 || cloned.transparent) {
+            meshIsTranslucent = true;
           }
+          // Bind explicit envMap on ALL prop light targets (including unlit Energy Rune / Tech Core diffusers & Crystal Sleeve)
+          this.propMaterials.push(cloned);
+          this.propLightTargets.push(target);
         }
         return cloned;
       };
@@ -1363,26 +1929,8 @@ export class ArenaSceneManager {
     });
   }
 
-  private async mountArenaStickers(arenaDir: string, epoch: number): Promise<void> {
-    const tryTex = (file: string) => {
-      const rel = `${arenaDir}/stickers/${file}`;
-      if (!this.hasAssetFile(rel)) return Promise.resolve(null);
-      return this.loader
-        .loadTexture(rel, {
-          srgb: true,
-          flipY: false,
-          anisotropy: this.maxAnisotropy,
-        })
-        .catch(() => null);
-    };
-
-    const [baseArmor, baseDart, outpostArmor, outpostDart] = await Promise.all([
-      tryTex('base_armor_sticker.png'),
-      tryTex('base_dart_sticker.png'),
-      tryTex('outpost_armor_sticker.png'),
-      tryTex('outpost_dart_sticker.png'),
-    ]);
-    if (epoch !== this.loadEpoch) return;
+  private mountArenaStickers(stickers: LoadedArenaStickers): void {
+    const { baseArmor, baseDart, outpostArmor, outpostDart } = stickers;
 
     const addStickerToGroup = (groupIdx: number, mesh: THREE.Mesh) => {
       const mat = mesh.material as THREE.Material;
@@ -1459,7 +2007,11 @@ export class ArenaSceneManager {
         }
         const m = src.clone();
         clonedMatCache.set(src, m);
-        this.disposableArenaResources.push(m);
+        if (isVenue) {
+          this.disposableVenueResources.push(m);
+        } else {
+          this.disposableArenaResources.push(m);
+        }
 
         if (m instanceof THREE.MeshStandardMaterial) {
           applyMaxAnisotropy(m, this.maxAnisotropy);
@@ -1740,7 +2292,11 @@ export class ArenaSceneManager {
       if (this.labGridShaderMat) {
         (this.labGridShaderMat.uniforms.uCameraPos.value as THREE.Vector3).copy(cameraPosThree);
       }
-      this.updateShadowFrustum(snapX, snapZ);
+      if (snapX !== this.lastLabSnapX || snapZ !== this.lastLabSnapZ) {
+        this.lastLabSnapX = snapX;
+        this.lastLabSnapZ = snapZ;
+        this.updateShadowFrustum(snapX, snapZ);
+      }
     }
 
     // 2. Evaluate MJCF props kinematics & emissive LEDs
@@ -1784,7 +2340,211 @@ export class ArenaSceneManager {
     return this.projectileRenderer;
   }
 
-  private clearArenaAndProps(): void {
+  private scheduleDeferredBatchDispose(resources: Array<{ dispose(): void }>): void {
+    if (resources.length === 0) return;
+    if (this.disposed) {
+      for (const res of resources) res.dispose();
+      return;
+    }
+    const disposeAll = () => {
+      for (const res of resources) {
+        if (this.scheduledDeferredDisposals.delete(res)) {
+          res.dispose();
+        }
+      }
+    };
+    for (const res of resources) {
+      this.scheduledDeferredDisposals.add(res);
+    }
+
+    if (typeof requestAnimationFrame === 'function') {
+      const state = { id1: 0, id2: 0, cancelled: false };
+      this.pendingDeferredRafs.add(state);
+      state.id1 = requestAnimationFrame(() => {
+        if (state.cancelled || this.disposed) return;
+        state.id2 = requestAnimationFrame(() => {
+          this.pendingDeferredRafs.delete(state);
+          if (!state.cancelled && !this.disposed) {
+            disposeAll();
+          }
+        });
+      });
+    } else {
+      const timer = setTimeout(() => {
+        this.pendingDeferredTimers.delete(timer);
+        if (!this.disposed) disposeAll();
+      }, 34);
+      this.pendingDeferredTimers.add(timer);
+    }
+  }
+
+  private parkResourcesForDeferredDispose(resources: Array<{ dispose(): void }>): void {
+    if (resources.length === 0) return;
+    if (this.disposed) {
+      for (const res of resources) res.dispose();
+      return;
+    }
+    this.awaitingCommitDisposals.push(...resources);
+    // Safety fallback if the tab is backgrounded and `notifyFrameRendered()` is delayed
+    const timer = setTimeout(() => {
+      this.pendingDeferredTimers.delete(timer);
+      if (this.disposed || this.awaitingCommitDisposals.length === 0) return;
+      const remaining: Array<{ dispose(): void }> = [];
+      const toFlush: Array<{ dispose(): void }> = [];
+      const targetSet = new Set(resources);
+      for (const item of this.awaitingCommitDisposals) {
+        if (targetSet.has(item)) toFlush.push(item);
+        else remaining.push(item);
+      }
+      this.awaitingCommitDisposals = remaining;
+      for (const res of toFlush) res.dispose();
+    }, 500);
+    this.pendingDeferredTimers.add(timer);
+  }
+
+  private clearVenueResources(deferWebGpuDispose = false): void {
+    while (this.venueGroup.children.length > 0) {
+      this.venueGroup.remove(this.venueGroup.children[0]);
+    }
+    this.venueMaterials = [];
+    this.loadedVenueId = '';
+    const toDispose = this.disposableVenueResources.splice(0);
+    if (deferWebGpuDispose && !this.disposed) {
+      this.parkResourcesForDeferredDispose(toDispose);
+    } else {
+      for (const res of toDispose) res.dispose();
+    }
+  }
+
+  private disposeAssembledArenaEntry(entry: AssembledArenaEntry, deferWebGpuDispose: boolean): void {
+    const retired = entry.disposableResources.splice(0);
+    entry.arenaChildren.length = 0;
+    entry.propsChildren.length = 0;
+    entry.courtMaterials.length = 0;
+    entry.propMaterials.length = 0;
+    entry.propLightTargets.length = 0;
+    entry.floorPrintMesh = null;
+    entry.propAssembly = null;
+    entry.stationChamberLamps.red = null;
+    entry.stationChamberLamps.blue = null;
+    for (let i = 0; i < entry.propTransformGroups.length; i++) {
+      entry.propTransformGroups[i].length = 0;
+    }
+    if (retired.length === 0) return;
+    if (deferWebGpuDispose && !this.disposed) {
+      this.parkResourcesForDeferredDispose(retired);
+    } else {
+      for (const res of retired) res.dispose();
+    }
+  }
+
+  private setCachedAssembledArena(arenaId: string, entry: AssembledArenaEntry): void {
+    const prev = this.assembledArenaCache.get(arenaId);
+    if (prev && prev !== entry) {
+      this.assembledArenaCache.delete(arenaId);
+      this.disposeAssembledArenaEntry(prev, this.isWebGpu);
+    }
+    this.assembledArenaCache.set(arenaId, entry);
+
+    while (this.assembledArenaCache.size > ArenaSceneManager.MAX_ASSEMBLED_ARENA_CACHE_ENTRIES) {
+      let oldestKey: string | undefined;
+      for (const candidateKey of this.assembledArenaCache.keys()) {
+        if (candidateKey !== arenaId) {
+          oldestKey = candidateKey;
+          break;
+        }
+      }
+      if (!oldestKey) break;
+      const evicted = this.assembledArenaCache.get(oldestKey);
+      this.assembledArenaCache.delete(oldestKey);
+      if (evicted) {
+        this.disposeAssembledArenaEntry(evicted, this.isWebGpu);
+      }
+    }
+  }
+
+  private parkActiveAssembledArena(): void {
+    const entry = this.activeAssembledEntry;
+    if (!entry) return;
+    this.activeAssembledEntry = null;
+
+    entry.arenaChildren = this.arenaGroup.children.slice();
+    while (this.arenaGroup.children.length > 0) {
+      this.arenaGroup.remove(this.arenaGroup.children[0]);
+    }
+    entry.propsChildren = this.propsGroup.children.slice();
+    while (this.propsGroup.children.length > 0) {
+      this.propsGroup.remove(this.propsGroup.children[0]);
+    }
+
+    entry.floorPrintMesh = this.floorPrintMesh;
+    entry.propAssembly = this.propAssembly;
+    entry.propTransformGroups = this.propTransformGroups;
+    entry.propLightTargets = this.propLightTargets;
+    entry.stationChamberLamps = this.stationChamberLamps;
+    entry.propHpTracker = this.propHpTracker;
+    entry.courtMaterials = this.courtMaterials;
+    entry.propMaterials = this.propMaterials;
+    entry.disposableResources = this.disposableArenaResources;
+    entry.arenaHalfW = this.arenaHalfW;
+    entry.arenaHalfD = this.arenaHalfD;
+
+    // Refresh LRU recency so the outgoing arena stays hot
+    this.assembledArenaCache.delete(entry.arenaId);
+    this.assembledArenaCache.set(entry.arenaId, entry);
+
+    // Reset active slots with fresh containers so subsequent arenas never alias parked arrays
+    this.labGridMesh = null;
+    this.labGridShaderMat = null;
+    this.labShadowPlane = null;
+    this.labSkyDome = null;
+    this.lastLabSnapX = Number.NaN;
+    this.lastLabSnapZ = Number.NaN;
+    this.floorPrintMesh = null;
+    this.propAssembly = null;
+    this.propTransformGroups = Array.from({ length: PROP_TRANSFORM_COUNT }, () => []);
+    this.propLightTargets = [];
+    this.stationChamberLamps = { red: null, blue: null };
+    this.propHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
+    this.courtMaterials = [];
+    this.propMaterials = [];
+    this.disposableArenaResources = [];
+    this.projectileRenderer.reset();
+  }
+
+  private mountCachedAssembledArena(entry: AssembledArenaEntry): void {
+    // Refresh LRU recency in both assembled arena cache and floor-print cache
+    this.assembledArenaCache.delete(entry.arenaId);
+    this.assembledArenaCache.set(entry.arenaId, entry);
+    if (entry.arenaDir) {
+      this.getCachedFloorPrint(entry.arenaDir);
+    }
+
+    for (const child of entry.arenaChildren) {
+      this.arenaGroup.add(child);
+    }
+    entry.arenaChildren = [];
+
+    for (const child of entry.propsChildren) {
+      this.propsGroup.add(child);
+    }
+    entry.propsChildren = [];
+
+    this.floorPrintMesh = entry.floorPrintMesh;
+    this.propAssembly = entry.propAssembly;
+    this.propTransformGroups = entry.propTransformGroups;
+    this.propLightTargets = entry.propLightTargets;
+    this.stationChamberLamps = entry.stationChamberLamps;
+    this.propHpTracker = entry.propHpTracker;
+    this.courtMaterials = entry.courtMaterials;
+    this.propMaterials = entry.propMaterials;
+    this.disposableArenaResources = entry.disposableResources;
+    this.arenaHalfW = entry.arenaHalfW;
+    this.arenaHalfD = entry.arenaHalfD;
+    this.activeAssembledEntry = entry;
+  }
+
+  private clearArenaAndProps(deferWebGpuDispose = false): void {
     const emptyGroup = (group: THREE.Group) => {
       while (group.children.length > 0) {
         group.remove(group.children[0]);
@@ -1792,30 +2552,36 @@ export class ArenaSceneManager {
     };
 
     emptyGroup(this.arenaGroup);
-    emptyGroup(this.venueGroup);
     emptyGroup(this.propsGroup);
 
-    for (const res of this.disposableArenaResources) {
-      res.dispose();
+    const toDispose = this.disposableArenaResources.splice(0);
+    if (this.labGridTex) {
+      toDispose.push(this.labGridTex);
+      this.labGridTex = null;
     }
-    this.disposableArenaResources.length = 0;
+
+    if (deferWebGpuDispose && !this.disposed) {
+      this.parkResourcesForDeferredDispose(toDispose);
+    } else {
+      for (const res of toDispose) {
+        res.dispose();
+      }
+    }
 
     this.labGridMesh = null;
     this.labGridShaderMat = null;
     this.labShadowPlane = null;
     this.labSkyDome = null;
+    this.lastLabSnapX = Number.NaN;
+    this.lastLabSnapZ = Number.NaN;
     this.floorPrintMesh = null;
-    this.labGridTex?.dispose();
-    this.labGridTex = null;
 
     this.propAssembly = null;
     this.propLightTargets = [];
     this.stationChamberLamps.red = null;
     this.stationChamberLamps.blue = null;
-    this.propHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
-    this.energyRunePatterns = null;
+    this.propHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
     this.courtMaterials = [];
-    this.venueMaterials = [];
     this.propMaterials = [];
     for (let i = 0; i < PROP_TRANSFORM_COUNT; i++) {
       this.propTransformGroups[i].length = 0;
@@ -1824,8 +2590,47 @@ export class ArenaSceneManager {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.loadEpoch++;
-    this.clearArenaAndProps();
+
+    for (const raf of this.pendingDeferredRafs) {
+      raf.cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        if (raf.id1) cancelAnimationFrame(raf.id1);
+        if (raf.id2) cancelAnimationFrame(raf.id2);
+      }
+    }
+    this.pendingDeferredRafs.clear();
+
+    for (const timer of this.pendingDeferredTimers) clearTimeout(timer);
+    this.pendingDeferredTimers.clear();
+
+    for (const res of this.awaitingCommitDisposals.splice(0)) res.dispose();
+    for (const res of this.scheduledDeferredDisposals) res.dispose();
+    this.scheduledDeferredDisposals.clear();
+
+    if (this.activeAssembledEntry) {
+      // Detach active cached arena's resources from `disposableArenaResources` so the
+      // `assembledArenaCache` sweep below disposes every cached entry exactly once.
+      this.activeAssembledEntry = null;
+      this.disposableArenaResources = [];
+    }
+    this.clearArenaAndProps(false);
+    for (const entry of this.assembledArenaCache.values()) {
+      this.disposeAssembledArenaEntry(entry, false);
+    }
+    this.assembledArenaCache.clear();
+    this.clearVenueResources(false);
+
+    if (this.energyRunePatterns) {
+      this.energyRunePatterns.dispose();
+      this.energyRunePatterns = null;
+    }
+    for (const entry of this.floorPrintCache.values()) {
+      this.disposeFloorPrintEntry(entry, false);
+    }
+    this.floorPrintCache.clear();
+
     this.envAndLighting.dispose();
     this.projectileRenderer.dispose();
   }

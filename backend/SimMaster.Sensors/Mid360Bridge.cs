@@ -107,14 +107,27 @@ public sealed class Mid360Bridge : IDisposable
     private readonly Action<string> log;
     private readonly object rateGate = new();
     private readonly Queue<(long TimestampTicks, int Points)> pointRateWindow = new();
+    private readonly Queue<long> scanRateWindow = new();
+    private readonly Queue<long> imuRateWindow = new();
     private long pointRateWindowSum;
     private long lastPointSendTicks;
-    private long pointPackets, pointsSent, imuPackets;
+    private long lastScanSendTicks;
+    private long lastImuSendTicks;
+    private long pointPackets, pointsSent, scansSent, imuPackets;
+    private float noiseMm;
     private int disposed;
 
     public long PointPackets => Interlocked.Read(ref pointPackets);
     public long PointsSent => Interlocked.Read(ref pointsSent);
+    public long ScansSent => Interlocked.Read(ref scansSent);
     public long ImuPackets => Interlocked.Read(ref imuPackets);
+
+    /// <summary>Gaussian radial range noise standard deviation in millimeters (0..50 mm).</summary>
+    public float NoiseMm
+    {
+        get => Volatile.Read(ref noiseMm);
+        set => Volatile.Write(ref noiseMm, float.IsFinite(value) ? Math.Clamp(value, 0f, SensorSettings.MaxLidarNoiseMm) : 0f);
+    }
 
     /// <summary>Real measured points/sec actually transmitted over UDP in the trailing 1-second window.</summary>
     public double MeasuredPointsPerSec
@@ -129,6 +142,40 @@ public sealed class Mid360Bridge : IDisposable
                 if (now - lastPointSendTicks > Stopwatch.Frequency * 1.5) return 0;
                 var spanSec = Math.Max(0.1, (now - pointRateWindow.Peek().TimestampTicks) / (double)Stopwatch.Frequency);
                 return pointRateWindowSum / spanSec;
+            }
+        }
+    }
+
+    /// <summary>Real measured scan frame rate (Hz) actually transmitted over UDP in the trailing 1-second window.</summary>
+    public double MeasuredScanHz
+    {
+        get
+        {
+            var now = Stopwatch.GetTimestamp();
+            lock (rateGate)
+            {
+                PruneTimestampWindowUnlocked(scanRateWindow, now);
+                if (scanRateWindow.Count == 0) return 0;
+                if (now - lastScanSendTicks > Stopwatch.Frequency * 1.5) return 0;
+                var spanSec = Math.Max(0.1, (now - scanRateWindow.Peek()) / (double)Stopwatch.Frequency);
+                return scanRateWindow.Count / spanSec;
+            }
+        }
+    }
+
+    /// <summary>Real measured IMU packet rate (Hz) actually transmitted over UDP in the trailing 1-second window.</summary>
+    public double MeasuredImuHz
+    {
+        get
+        {
+            var now = Stopwatch.GetTimestamp();
+            lock (rateGate)
+            {
+                PruneTimestampWindowUnlocked(imuRateWindow, now);
+                if (imuRateWindow.Count == 0) return 0;
+                if (now - lastImuSendTicks > Stopwatch.Frequency * 1.5) return 0;
+                var spanSec = Math.Max(0.1, (now - imuRateWindow.Peek()) / (double)Stopwatch.Frequency);
+                return imuRateWindow.Count / spanSec;
             }
         }
     }
@@ -157,11 +204,13 @@ public sealed class Mid360Bridge : IDisposable
         int basePortOffset = 0,
         int? targetPointPort = null,
         int? targetImuPort = null,
-        bool ownsSource = true)
+        bool ownsSource = true,
+        float noiseMm = 0f)
     {
         this.source = source;
         this.ownsSource = ownsSource;
         this.log = log ?? (message => Trace.TraceWarning(message));
+        NoiseMm = noiseMm;
         int clampedOffset = Math.Clamp(basePortOffset, SensorSettings.MinLidarPortOffset, SensorSettings.MaxLidarPortOffset);
         try
         {
@@ -423,13 +472,20 @@ public sealed class Mid360Bridge : IDisposable
             Interlocked.Exchange(ref device.Protocol.TimeNs, sample.TimestampNs);
             if (!settings.Imu || settings.Mode != 1 || settings.ImuHost.Port == 0) continue;
             Mid360Protocol.Imu(packet, sample, device.ImuCount++);
-            if (Send(device.Imu, packet, settings.ImuHost)) Interlocked.Increment(ref imuPackets);
+            if (Send(device.Imu, packet, settings.ImuHost))
+            {
+                Interlocked.Increment(ref imuPackets);
+                RecordSentImu();
+            }
         }
     }
 
     private async Task SendPointsAsync(CancellationToken ct)
     {
         var packet = new byte[Mid360Protocol.DataHeader + Mid360Protocol.PointsPerPacket * 14];
+        var rng = new Random(HashCode.Combine(Environment.TickCount64, 0x360));
+        Mid360Point[]? noisyBuffer = null;
+
         await foreach (var scan in source.Scans.ReadAllAsync(ct).ConfigureAwait(false))
         {
             if ((uint)scan.Index >= (uint)devices.Count) continue;
@@ -437,12 +493,14 @@ public sealed class Mid360Bridge : IDisposable
             var settings = device.Protocol.Settings;
             Interlocked.Exchange(ref device.Protocol.TimeNs, scan.TimestampNs);
             if (!settings.Points || settings.Mode != 1 || settings.PointHost.Port == 0) continue;
+
+            var effectiveScan = ApplyRangeNoiseIfEnabled(scan, NoiseMm, rng, ref noisyBuffer);
             int sentInScan = 0;
-            for (int i = 0; i < scan.Points.Length; i += Mid360Protocol.PointsPerPacket)
+            for (int i = 0; i < effectiveScan.Points.Length; i += Mid360Protocol.PointsPerPacket)
             {
                 if (ct.IsCancellationRequested) return;
-                int batchCount = Math.Min(Mid360Protocol.PointsPerPacket, scan.Points.Length - i);
-                int length = Mid360Protocol.Points(packet, scan, i, settings.Format, device.Frame);
+                int batchCount = Math.Min(Mid360Protocol.PointsPerPacket, effectiveScan.Points.Length - i);
+                int length = Mid360Protocol.Points(packet, effectiveScan, i, settings.Format, device.Frame);
                 if (Send(device.Points, packet.AsSpan(0, length), settings.PointHost))
                 {
                     Interlocked.Increment(ref pointPackets);
@@ -451,12 +509,55 @@ public sealed class Mid360Bridge : IDisposable
                 }
                 if ((i / Mid360Protocol.PointsPerPacket + 1) % 32 == 0) await Task.Yield();
             }
-            if (sentInScan > 0) RecordSentPoints(sentInScan);
+            if (sentInScan > 0)
+            {
+                Interlocked.Increment(ref scansSent);
+                RecordSentScan(sentInScan);
+            }
             device.Frame++;
         }
     }
 
-    private void RecordSentPoints(int count)
+    private static Mid360Scan ApplyRangeNoiseIfEnabled(
+        Mid360Scan scan,
+        float currentNoiseMm,
+        Random rng,
+        ref Mid360Point[]? scratch)
+    {
+        if (currentNoiseMm <= 0f || scan.Points.Length == 0)
+            return scan;
+
+        float sigmaM = Math.Clamp(currentNoiseMm, 0f, SensorSettings.MaxLidarNoiseMm) / 1000f;
+        if (scratch is null || scratch.Length != scan.Points.Length)
+            scratch = new Mid360Point[scan.Points.Length];
+
+        var src = scan.Points;
+        for (int i = 0; i < src.Length; i++)
+        {
+            var pt = src[i];
+            if (pt.IsEmpty)
+            {
+                scratch[i] = pt;
+                continue;
+            }
+            float r = MathF.Sqrt(pt.X * pt.X + pt.Y * pt.Y + pt.Z * pt.Z);
+            if (r <= 1e-6f)
+            {
+                scratch[i] = pt;
+                continue;
+            }
+            float u1 = MathF.Max(1e-7f, rng.NextSingle());
+            float u2 = rng.NextSingle();
+            float z = MathF.Sqrt(-2f * MathF.Log(u1)) * MathF.Cos(2f * MathF.PI * u2);
+            float noisyR = MathF.Max(0.01f, r + z * sigmaM);
+            float scale = noisyR / r;
+            scratch[i] = new Mid360Point(pt.X * scale, pt.Y * scale, pt.Z * scale, pt.Reflectivity, pt.Tag);
+        }
+
+        return new Mid360Scan(scan.Index, scan.TimestampNs, scratch);
+    }
+
+    private void RecordSentScan(int count)
     {
         var now = Stopwatch.GetTimestamp();
         lock (rateGate)
@@ -465,6 +566,21 @@ public sealed class Mid360Bridge : IDisposable
             pointRateWindowSum += count;
             lastPointSendTicks = now;
             PrunePointRateWindowUnlocked(now);
+
+            scanRateWindow.Enqueue(now);
+            lastScanSendTicks = now;
+            PruneTimestampWindowUnlocked(scanRateWindow, now);
+        }
+    }
+
+    private void RecordSentImu()
+    {
+        var now = Stopwatch.GetTimestamp();
+        lock (rateGate)
+        {
+            imuRateWindow.Enqueue(now);
+            lastImuSendTicks = now;
+            PruneTimestampWindowUnlocked(imuRateWindow, now);
         }
     }
 
@@ -476,6 +592,13 @@ public sealed class Mid360Bridge : IDisposable
             var expired = pointRateWindow.Dequeue();
             pointRateWindowSum -= expired.Points;
         }
+    }
+
+    private static void PruneTimestampWindowUnlocked(Queue<long> window, long nowTicks)
+    {
+        var windowTicks = Stopwatch.Frequency;
+        while (window.Count > 0 && nowTicks - window.Peek() > windowTicks)
+            window.Dequeue();
     }
 
     private bool Send(UdpClient socket, ReadOnlySpan<byte> packet, IPEndPoint target)

@@ -95,6 +95,14 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(footerHint).not.toBeNull();
     expect(footerHint!.textContent?.trim()).toBe('默认观众入场，按 P 登录战车');
 
+    // Top-left header also exposes a prominent mouse-clickable 返回 button
+    const headerBackBtn = container.querySelector('header button');
+    expect(headerBackBtn).not.toBeNull();
+    expect(headerBackBtn!.textContent).toContain('返回');
+    useAppStore.getState().setScreen('solo-setup');
+    click(headerBackBtn);
+    expect(useAppStore.getState().screen).toBe('menu');
+
     // Must not appear inside the right-side options card
     const minimap = container.querySelector('[data-start-match-minimap-preview]');
     expect(minimap).not.toBeNull();

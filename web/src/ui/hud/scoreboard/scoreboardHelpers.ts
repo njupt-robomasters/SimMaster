@@ -66,18 +66,20 @@ export function resolveOutpostRingState(
 
   if (temporaryOwner !== null) {
     if (fullControlSec > 0) {
-      const consolidatingTeam: 'red' | 'blue' = temporaryOwner === 'red' ? 'blue' : 'red';
-      const progress = fullControlSec / OUTPOST_CAPTURE_SECONDS;
+      const recoveringTeam: 'red' | 'blue' = temporaryOwner === 'red' ? 'blue' : 'red';
+      // Drain temporary control bar from 1 -> 0 in the temporary owner's ORIGINAL color
+      // rather than swapping to the opponent's color mid-retreat.
+      const remainingProgress = Math.max(0, 1 - fullControlSec / OUTPOST_CAPTURE_SECONDS);
       return {
         mode: 'consolidating',
-        progress,
-        activeTeam: consolidatingTeam,
-        trackTeam: temporaryOwner,
-        activeColor: teamRingColor(consolidatingTeam, true),
-        trackColor: teamRingColor(temporaryOwner, false),
+        progress: remainingProgress,
+        activeTeam: temporaryOwner,
+        trackTeam: recoveringTeam,
+        activeColor: teamRingColor(temporaryOwner, true),
+        trackColor: teamRingColor(recoveringTeam, false),
         glyph: '临',
         contested,
-        ariaStatus: `${teamLabelZh(consolidatingTeam)}巩固完全控制 ${Math.round(progress * 100)}%`,
+        ariaStatus: `${teamLabelZh(temporaryOwner)}临时控制回退 ${Math.round(remainingProgress * 100)}%`,
       };
     }
 

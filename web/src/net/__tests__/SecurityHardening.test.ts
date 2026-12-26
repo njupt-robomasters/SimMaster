@@ -706,7 +706,7 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
       authorityEpoch: 2,
       sentAtMs: nowMs,
     });
-    nowMs += 5000;
+    nowMs += 8500;
     memberCtrl.checkWatchdog();
     expect(memberCtrl.getSnapshot().status).toBe('electing');
     await memberCtrl.handleControlMessage('peer-mallory', {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION, formatGitBuildVersion } from './version';
+import {
+  APP_BUILD_ID,
+  APP_BUILD_VERSION,
+  FALLBACK_PACKAGE_VERSION,
+  formatGitBuildVersion,
+} from './version';
 
 describe('formatGitBuildVersion', () => {
   it('returns exact Git tag when HEAD is tagged and worktree is clean', () => {
@@ -85,8 +90,10 @@ describe('formatGitBuildVersion', () => {
     ).toBe('498f4bc');
   });
 
-  it('exposes a non-empty Vite-injected APP_BUILD_VERSION constant', () => {
+  it('exposes a non-empty Vite-injected APP_BUILD_VERSION and per-build APP_BUILD_ID constant', () => {
     expect(APP_BUILD_VERSION.length).toBeGreaterThan(0);
     expect(APP_BUILD_VERSION).toMatch(/^(v?\d+\.\d+\.\d+[^\s]*|[0-9a-f]{6,40})(-dirty)?$/);
+    expect(APP_BUILD_ID.length).toBeGreaterThan(0);
+    expect(APP_BUILD_ID.startsWith(APP_BUILD_VERSION)).toBe(true);
   });
 });

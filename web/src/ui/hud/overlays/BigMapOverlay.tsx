@@ -1,12 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
-  computeMinimapFieldRect, derive3v3ControlZones, filterVisibleRobotsForMinimap,
+  computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
-  minimapPixelToWorld, RMUC_7V7_STRUCTURES, RMUL_3V3_CONTROL_ZONES, TACTICAL_COLORS,
+  minimapPixelToWorld, RMUC_7V7_STRUCTURES, TACTICAL_COLORS,
   worldToMinimapPixel, worldYawToMinimapAngleRad,
 } from '../hudUtils';
+
+const OFFICIAL_RED = '#E63946';
+const OFFICIAL_RED_BRIGHT = '#FF4655';
+const OFFICIAL_BLUE = '#1FA4F5';
+const OFFICIAL_BLUE_BRIGHT = '#28B2FF';
 
 export const BIG_MAP_WIDTH = 756;
 export const BIG_MAP_HEIGHT = 392;
@@ -68,7 +73,7 @@ function progressArc(cx: number, cy: number, r: number, ratio: number, stroke: s
  */
 export function BigMapOverlay({
   snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose,
-  pings = [], controlZones, onMinimapPing, onTacticalMove, onClose, hudScale = 1,
+  pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pingSeqRef = useRef(1);
@@ -81,21 +86,30 @@ export function BigMapOverlay({
   const visibilityLabel = getBigMapVisibilityLabel(viewerTeam, minimapVisibility);
   const imgUrl = getMinimapImageUrl(arenaId);
   const rect = computeMinimapFieldRect(BIG_MAP_WIDTH, BIG_MAP_HEIGHT, arenaId, 6);
-  const zones3v3 = arenaId === 'rmul2027_3v3' ? derive3v3ControlZones(snapshot, controlZones) : [];
   const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility, spottedRobotIds);
-  const allPings = [...pings, ...localPings];
+  const isControlledPings = Boolean(onMinimapPing);
+  const allPings = useMemo(
+    () => (isControlledPings ? pings : localPings.length === 0 ? pings : [...pings, ...localPings]),
+    [isControlledPings, pings, localPings],
+  );
 
   useEffect(() => { setImgFailed(false); }, [imgUrl]);
 
   useEffect(() => {
-    if (localPings.length === 0 && pings.length === 0) return;
+    setLocalPings((prev) => (prev.length === 0 ? prev : []));
+  }, [arenaId]);
+
+  useEffect(() => {
+    if (allPings.length === 0) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       setNowMs(now);
-      setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
+      if (!isControlledPings) {
+        setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
+      }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [localPings.length, pings.length]);
+  }, [allPings.length, isControlledPings]);
 
   const toWorld = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
@@ -115,8 +129,12 @@ export function BigMapOverlay({
   const handleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const w = toWorld(e);
     if (!w) return;
-    pushPing(w.x, w.y);
-    onMinimapPing?.(w.x, w.y, arenaId);
+    setNowMs(Date.now());
+    if (onMinimapPing) {
+      onMinimapPing(w.x, w.y, arenaId);
+    } else {
+      pushPing(w.x, w.y);
+    }
     if (e.shiftKey) onTacticalMove?.(w.x, w.y, arenaId);
   };
 
@@ -125,7 +143,8 @@ export function BigMapOverlay({
     e.preventDefault();
     const w = toWorld(e);
     if (!w) return;
-    pushPing(w.x, w.y);
+    setNowMs(Date.now());
+    if (!onMinimapPing) pushPing(w.x, w.y);
     onTacticalMove(w.x, w.y, arenaId);
   };
 
@@ -151,7 +170,7 @@ export function BigMapOverlay({
         <div className="flex flex-col overflow-hidden text-[#F1F6FC]" style={{ clipPath: CHAMFER_CLIP, background: 'rgba(11, 17, 26, 0.92)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
           <div className="grid h-[2px] grid-cols-2">
             <div style={{ background: 'linear-gradient(90deg, #E63946 0%, rgba(230,57,70,0.22) 100%)' }} />
-            <div style={{ background: 'linear-gradient(270deg, #1FA2EE 0%, rgba(31,162,238,0.22) 100%)' }} />
+            <div style={{ background: 'linear-gradient(270deg, #1FA4F5 0%, rgba(31,164,245,0.22) 100%)' }} />
           </div>
 
           <div className="flex items-center justify-between border-b border-[#2C3E53] px-4 py-2" style={{ background: 'rgba(15, 23, 35, 0.88)' }}>
@@ -168,9 +187,9 @@ export function BigMapOverlay({
             <div className="flex items-center gap-3">
               {show7v7 && (
                 <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
-                  <span className="text-[#FF6B66]">红基地 {Math.max(0, Math.round(snapshot.redBaseHp))}</span>
+                  <span className="text-[#FF4655]">红基地 {Math.max(0, Math.round(snapshot.redBaseHp))}</span>
                   <span className="text-[#4B6178]">|</span>
-                  <span className="text-[#58BEFF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
+                  <span className="text-[#28B2FF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
                 </div>
               )}
               <button type="button" onClick={onClose} className="rounded-[3px] border border-[#3E536B] bg-[#162231] px-2 py-0.5 font-mono text-[11px] font-medium text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer" data-bigmap-close aria-label="关闭战术大地图">
@@ -201,8 +220,8 @@ export function BigMapOverlay({
                 {show7v7 && (
                   <g>
                     {[
-                      { id: 'red-base', pt: p(RMUC_7V7_STRUCTURES.redBase), hp: snapshot.redBaseHp, col: TACTICAL_COLORS.red },
-                      { id: 'blue-base', pt: p(RMUC_7V7_STRUCTURES.blueBase), hp: snapshot.blueBaseHp, col: TACTICAL_COLORS.blue },
+                      { id: 'red-base', pt: p(RMUC_7V7_STRUCTURES.redBase), hp: snapshot.redBaseHp, col: OFFICIAL_RED },
+                      { id: 'blue-base', pt: p(RMUC_7V7_STRUCTURES.blueBase), hp: snapshot.blueBaseHp, col: OFFICIAL_BLUE },
                     ].map(({ id, pt, hp, col }) => {
                       const r = Math.max(14, 1.55 * rect.scale);
                       return (
@@ -213,8 +232,8 @@ export function BigMapOverlay({
                       );
                     })}
                     {[
-                      { id: 'red-fortress', team: 'red' as const, pt: p(RMUC_7V7_STRUCTURES.redFortress), col: TACTICAL_COLORS.red },
-                      { id: 'blue-fortress', team: 'blue' as const, pt: p(RMUC_7V7_STRUCTURES.blueFortress), col: TACTICAL_COLORS.blue },
+                      { id: 'red-fortress', team: 'red' as const, pt: p(RMUC_7V7_STRUCTURES.redFortress), col: OFFICIAL_RED },
+                      { id: 'blue-fortress', team: 'blue' as const, pt: p(RMUC_7V7_STRUCTURES.blueFortress), col: OFFICIAL_BLUE },
                     ].map(({ id, team, pt, col }) => {
                       const active = isFortressActive(team);
                       return (
@@ -222,8 +241,8 @@ export function BigMapOverlay({
                       );
                     })}
                     {[
-                      { id: 'red-outpost', pt: p(RMUC_7V7_STRUCTURES.redOutpost), hp: snapshot.redOutpostHp, col: TACTICAL_COLORS.red },
-                      { id: 'blue-outpost', pt: p(RMUC_7V7_STRUCTURES.blueOutpost), hp: snapshot.blueOutpostHp, col: TACTICAL_COLORS.blue },
+                      { id: 'red-outpost', pt: p(RMUC_7V7_STRUCTURES.redOutpost), hp: snapshot.redOutpostHp, col: OFFICIAL_RED },
+                      { id: 'blue-outpost', pt: p(RMUC_7V7_STRUCTURES.blueOutpost), hp: snapshot.blueOutpostHp, col: OFFICIAL_BLUE },
                     ].map(({ id, pt, hp, col }) => {
                       const r = Math.max(9.5, 0.72 * rect.scale);
                       return (
@@ -236,28 +255,10 @@ export function BigMapOverlay({
                   </g>
                 )}
 
-                {arenaId === 'rmul2027_3v3' && RMUL_3V3_CONTROL_ZONES.map((z) => {
-                  const p0 = worldToMinimapPixel(z.x - z.halfW, z.y - z.halfD, arenaId, rect);
-                  const p1 = worldToMinimapPixel(z.x + z.halfW, z.y + z.halfD, arenaId, rect);
-                  const zx = Math.min(p0.x, p1.x), zy = Math.min(p0.y, p1.y), zw = Math.abs(p1.x - p0.x), zh = Math.abs(p1.y - p0.y);
-                  const st = zones3v3.find((item) => item.id === z.id);
-                  const owner = st?.owner ?? null;
-                  const fill = owner === 'red' ? 'rgba(230,57,70,0.24)' : owner === 'blue' ? 'rgba(31,168,232,0.24)' : 'rgba(138,155,176,0.16)';
-                  const stroke = st?.contested ? '#F4C461' : owner === 'red' ? 'rgba(230,57,70,0.88)' : owner === 'blue' ? 'rgba(31,168,232,0.88)' : 'rgba(160,180,200,0.62)';
-                  const ratio = st ? Math.min(1, st.progressSec / Math.max(0.1, st.maxProgressSec)) : 0;
-                  return (
-                    <g key={z.id} data-bigmap-zone={z.id}>
-                      <rect x={zx} y={zy} width={zw} height={zh} fill={fill} stroke={stroke} strokeWidth={st?.contested ? 2 : 1.3} />
-                      <text x={zx + zw * 0.5} y={zy + zh * 0.5} textAnchor="middle" dominantBaseline="central" fill="#E6F0FA" fontSize={11} fontWeight={700}>{z.label}</text>
-                      {st && st.progressSec > 0.05 && <rect x={zx + 2} y={zy + zh - 5} width={Math.max(2, (zw - 4) * ratio)} height={3.5} fill={owner === 'blue' ? TACTICAL_COLORS.blue : TACTICAL_COLORS.red} />}
-                    </g>
-                  );
-                })}
-
                 {visibleRobots.map((r) => {
                   const pt = worldToMinimapPixel(r.x, r.y, arenaId, rect);
                   const isSelf = Boolean(r.isLocalPlayer);
-                  const col = r.team === 'red' ? TACTICAL_COLORS.red : TACTICAL_COLORS.blue;
+                  const col = r.team === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE;
                   const aim = worldYawToMinimapAngleRad(r.gimbalYawRad ?? r.yawRad);
                   const ch = worldYawToMinimapAngleRad(r.yawRad);
                   const rad = isSelf ? 9.5 : 8.2;
@@ -285,10 +286,13 @@ export function BigMapOverlay({
                 })()}
 
                 {allPings.map((ping) => {
-                  const age = nowMs - ping.createdAtMs, ttl = ping.ttlMs ?? 3200;
-                  if (age < 0 || age > ttl) return null;
+                  const renderNow = Math.max(nowMs, Date.now());
+                  const rawAge = renderNow - ping.createdAtMs;
+                  const ttl = ping.ttlMs ?? 3200;
+                  if (rawAge > ttl) return null;
+                  const age = Math.max(0, rawAge);
                   const pt = worldToMinimapPixel(ping.x, ping.y, arenaId, rect);
-                  const col = ping.team === 'red' ? TACTICAL_COLORS.redBright : ping.team === 'blue' ? TACTICAL_COLORS.blueBright : TACTICAL_COLORS.gold;
+                  const col = ping.team === 'red' ? OFFICIAL_RED_BRIGHT : ping.team === 'blue' ? OFFICIAL_BLUE_BRIGHT : TACTICAL_COLORS.gold;
                   return (
                     <g key={ping.id} opacity={Math.max(0, 1 - age / ttl)} data-bigmap-ping={ping.id}>
                       <circle cx={pt.x} cy={pt.y} r={9 + ((age * 0.03) % 20)} fill="none" stroke={col} strokeWidth={2} />
@@ -303,8 +307,8 @@ export function BigMapOverlay({
 
           <div className="flex items-center justify-between border-t border-[#263648] bg-[#090F18]/80 px-4 py-1.5 text-[11px] text-[#8DA3BC]">
             <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: TACTICAL_COLORS.red }} />红方</span>
-              <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: TACTICAL_COLORS.blue }} />蓝方</span>
+              <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_RED }} />红方</span>
+              <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: OFFICIAL_BLUE }} />蓝方</span>
               <span className="text-[#4E647C]">|</span>
               <span>{onTacticalMove ? '左键标点 · 右键 / Shift+左键 战术路径' : '左键标点'}</span>
             </div>

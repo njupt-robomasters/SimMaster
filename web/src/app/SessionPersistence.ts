@@ -10,9 +10,12 @@ import type {
   AppScreen,
   BootRestoreDecision,
   EvaluateBootRestoreOptions,
+  LoadPersistedSessionOptions,
+  PersistedBuildStamp,
   PersistedScreen,
   PersistedSessionSnapshot,
   PersistedSessionState,
+  SessionNavigationType,
   SessionStorageAdapter,
   StorageLike,
 } from '@/contracts/SessionPersistenceTypes';
@@ -21,16 +24,22 @@ export type {
   AppScreen,
   BootRestoreDecision,
   EvaluateBootRestoreOptions,
+  LoadPersistedSessionOptions,
+  PersistedBuildStamp,
   PersistedScreen,
   PersistedSessionSnapshot,
   PersistedSessionState,
+  SessionNavigationType,
   SessionStorageAdapter,
   StorageLike,
 } from '@/contracts/SessionPersistenceTypes';
 
 export const SESSION_STORAGE_KEY = 'SIMMASTER_SESSION_V2';
+export const BUILD_STAMP_STORAGE_KEY = 'SIMMASTER_BUILD_STAMP_V1';
 export const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes tolerance
+
+let lastPurgedLegacyLocalSession: PersistedSessionState | null = null;
 
 const VALID_SCREENS = new Set<string>(['menu', 'solo', 'lobby', 'room', 'arena']);
 const VALID_ARENAS = new Set<string>(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7']);
@@ -150,7 +159,7 @@ function lookupCachedHash(
 export function evaluateBootRestore(
   persisted: PersistedSessionState | null | undefined,
   remoteManifest: AssetManifest | null | undefined,
-  options: EvaluateBootRestoreOptions = {},
+  options: EvaluateBootRestoreOptions & { currentBuildVersion?: string } = {},
 ): BootRestoreDecision {
   const nowMs = options.nowMs ?? Date.now();
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_SESSION_MAX_AGE_MS;
@@ -180,7 +189,24 @@ export function evaluateBootRestore(
     };
   }
 
-  // Case 2: App version or cloud manifest fingerprint changed -> MUST reload from scratch with Splash
+  // Case 2a: Frontend bundle build version changed -> clean-slate reload from scratch
+  const persistedBuildVersion = persisted.buildVersion;
+  if (options.currentBuildVersion) {
+    const baselineVersion = persistedBuildVersion ?? persisted.appVersion;
+    if (baselineVersion !== options.currentBuildVersion) {
+      return {
+        mode: 'full-reload-updated',
+        skipSplash: false,
+        reason: 'app-or-assets-updated',
+        fallbackScreen: 'menu',
+        previousVersion: baselineVersion,
+        nextVersion: options.currentBuildVersion,
+        manifestHash,
+      };
+    }
+  }
+
+  // Case 2b: App version or cloud manifest fingerprint changed -> MUST reload from scratch with Splash
   if (remoteManifest) {
     if (
       persisted.appVersion !== remoteManifest.appVersion ||
@@ -316,8 +342,75 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.wasRoomOwner === 'boolean') {
     state.wasRoomOwner = r.wasRoomOwner;
   }
+  if (typeof r.buildVersion === 'string' && r.buildVersion.trim().length > 0) {
+    state.buildVersion = r.buildVersion.trim();
+  }
 
   return state;
+}
+
+/**
+ * Strictly parses a `PersistedBuildStamp` JSON payload stored in `localStorage`.
+ */
+export function parseBuildStamp(raw: string | null | undefined): PersistedBuildStamp | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const r = obj as Record<string, unknown>;
+  if (r.schemaVersion !== 1) return null;
+  if (typeof r.buildVersion !== 'string' || r.buildVersion.trim().length === 0) return null;
+  if (typeof r.appVersion !== 'string' || r.appVersion.trim().length === 0) return null;
+  if (typeof r.manifestHash !== 'string') return null;
+  if (typeof r.savedAtMs !== 'number' || !Number.isFinite(r.savedAtMs) || r.savedAtMs <= 0) return null;
+  return {
+    schemaVersion: 1,
+    buildVersion: r.buildVersion.trim(),
+    appVersion: r.appVersion.trim(),
+    manifestHash: r.manifestHash,
+    savedAtMs: r.savedAtMs,
+  };
+}
+
+/**
+ * Detects the current browser navigation type using the Navigation Timing Level 2 API.
+ * Returns `'unknown'` when unavailable (e.g. SSR or headless jsdom tests).
+ */
+export function detectNavigationType(): SessionNavigationType {
+  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
+    return 'unknown';
+  }
+  try {
+    const entries = performance.getEntriesByType('navigation');
+    if (entries && entries.length > 0) {
+      const navType = (entries[0] as PerformanceNavigationTiming).type;
+      if (
+        navType === 'navigate' ||
+        navType === 'reload' ||
+        navType === 'back_forward' ||
+        navType === 'prerender'
+      ) {
+        return navType;
+      }
+    }
+  } catch {
+    // Ignore unsupported performance entry types
+  }
+  return 'unknown';
+}
+
+/**
+ * Active tab session restoration is permitted ONLY on a genuine same-tab reload (`'reload'`)
+ * or when Navigation Timing is unavailable (`'unknown'`, e.g. jsdom unit tests).
+ * Fresh opens (`'navigate'`) and history traversal (`'back_forward'`) MUST always start on Main Menu.
+ */
+export function isReloadNavigation(navigationType?: SessionNavigationType): boolean {
+  const resolved = navigationType ?? detectNavigationType();
+  return resolved === 'reload' || resolved === 'unknown';
 }
 
 function resolveStorages(adapter?: SessionStorageAdapter): {
@@ -349,7 +442,87 @@ function resolveStorages(adapter?: SessionStorageAdapter): {
 }
 
 /**
- * Persists the current session state into both `localStorage` and the tab-scoped `sessionStorage` mirror.
+ * Purges any legacy active-session key (`SIMMASTER_SESSION_V2`) from `localStorage` so
+ * opening a fresh tab/window never inherits a stale match. Returns the parsed legacy record
+ * strictly for silent version-update cache cleanup checks — NEVER for restoring `screen`.
+ */
+export function purgeLegacyLocalSession(
+  adapter?: SessionStorageAdapter,
+): PersistedSessionState | null {
+  const { local } = resolveStorages(adapter);
+  if (!local) return null;
+  let legacy: PersistedSessionState | null = null;
+  try {
+    const raw = local.getItem(SESSION_STORAGE_KEY);
+    if (raw !== null) {
+      legacy = parsePersistedSession(raw);
+      local.removeItem(SESSION_STORAGE_KEY);
+      if (!adapter && legacy) {
+        lastPurgedLegacyLocalSession = legacy;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return legacy;
+}
+
+/**
+ * Consumes any legacy `localStorage` session metadata captured earlier during synchronous boot purge.
+ */
+export function consumePurgedLegacyLocalSession(): PersistedSessionState | null {
+  const captured = lastPurgedLegacyLocalSession;
+  lastPurgedLegacyLocalSession = null;
+  return captured;
+}
+
+/**
+ * Persists the lightweight build/manifest fingerprint to `localStorage` (ZERO screen/match state)
+ * so new tabs launched after a rebuild can trigger silent clean-slate cache invalidation.
+ */
+export function saveBuildStamp(
+  stamp: PersistedBuildStamp,
+  adapter?: SessionStorageAdapter,
+): boolean {
+  const { local } = resolveStorages(adapter);
+  if (!local) return false;
+  try {
+    local.setItem(BUILD_STAMP_STORAGE_KEY, JSON.stringify(stamp));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads the persisted cross-visit build/manifest fingerprint from `localStorage`.
+ */
+export function loadBuildStamp(adapter?: SessionStorageAdapter): PersistedBuildStamp | null {
+  const { local } = resolveStorages(adapter);
+  if (!local) return null;
+  try {
+    return parseBuildStamp(local.getItem(BUILD_STAMP_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes the persisted build/manifest fingerprint from `localStorage`.
+ */
+export function clearBuildStamp(adapter?: SessionStorageAdapter): void {
+  const { local } = resolveStorages(adapter);
+  try {
+    local?.removeItem(BUILD_STAMP_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+/**
+ * Persists the active UI/arena session strictly in tab-scoped `sessionStorage` so only
+ * same-tab reloads (F5 / Ctrl+R) restore the current screen. Never writes active match
+ * state to `localStorage`, and scrubs any legacy `localStorage` session key if present.
  */
 export function savePersistedSession(
   state: PersistedSessionState,
@@ -369,55 +542,50 @@ export function savePersistedSession(
   }
   if (local) {
     try {
-      local.setItem(SESSION_STORAGE_KEY, serialized);
-      wrote = true;
+      local.removeItem(SESSION_STORAGE_KEY);
     } catch {
-      // Ignore quota / privacy mode errors
+      // Ignore storage access errors
     }
   }
   return wrote;
 }
 
 /**
- * Loads the persisted session state, preferring the current tab's `sessionStorage` mirror
- * and falling back to `localStorage`. Resilient to corrupted or legacy payloads.
+ * Loads the persisted tab session strictly from `sessionStorage` on genuine reload navigations.
+ * Never falls back to `localStorage` (preventing fresh tabs/windows from jumping into stale matches).
  */
 export function loadPersistedSession(
   adapter?: SessionStorageAdapter,
+  options?: LoadPersistedSessionOptions,
 ): PersistedSessionState | null {
-  const { local, session } = resolveStorages(adapter);
-
-  if (session) {
-    try {
-      const parsed = parsePersistedSession(session.getItem(SESSION_STORAGE_KEY));
-      if (parsed) return parsed;
-    } catch {
-      // Ignore storage access errors
-    }
+  const requireReload = options?.requireReloadNavigation ?? true;
+  if (requireReload && !isReloadNavigation(options?.navigationType)) {
+    return null;
   }
 
-  if (local) {
-    try {
-      const parsed = parsePersistedSession(local.getItem(SESSION_STORAGE_KEY));
-      if (parsed) return parsed;
-    } catch {
-      // Ignore storage access errors
-    }
-  }
+  const { session } = resolveStorages(adapter);
+  if (!session) return null;
 
-  return null;
+  try {
+    return parsePersistedSession(session.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Synchronously reads a fresh, completed persisted session suitable for zero-flash
- * t = 0 ms store and simulation hydration on browser refresh (F5).
- * Returns `null` when missing, incomplete (`!hadCompletedInitialLoad`), expired, or corrupted.
+ * Synchronously reads a fresh, completed tab-scoped persisted session suitable for zero-flash
+ * t = 0 ms store and simulation hydration on same-tab browser refresh (F5).
+ * Returns `null` on fresh tab/window opens, non-reload navigations, incomplete loads, expiry, or corruption.
  */
 export function loadFreshPersistedSession(
   adapter?: SessionStorageAdapter,
-  options?: { nowMs?: number; maxAgeMs?: number },
+  options?: LoadPersistedSessionOptions & { nowMs?: number; maxAgeMs?: number },
 ): PersistedSessionState | null {
-  const persisted = loadPersistedSession(adapter);
+  const persisted = loadPersistedSession(adapter, {
+    navigationType: options?.navigationType,
+    requireReloadNavigation: options?.requireReloadNavigation,
+  });
   if (!persisted || !persisted.hadCompletedInitialLoad) return null;
   const nowMs = options?.nowMs ?? Date.now();
   const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SESSION_MAX_AGE_MS;
@@ -429,9 +597,12 @@ export function loadFreshPersistedSession(
 }
 
 /**
- * Clears persisted session state from both `sessionStorage` and `localStorage`.
+ * Clears persisted session state from `sessionStorage` and scrubs any legacy `localStorage` entry.
  */
 export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
+  if (!adapter) {
+    lastPurgedLegacyLocalSession = null;
+  }
   const { local, session } = resolveStorages(adapter);
   try {
     session?.removeItem(SESSION_STORAGE_KEY);

@@ -64,6 +64,7 @@ interface LoadedRobotProfile {
   baseHeightM: number;
   bodyHeightM: number;
   roofHeightM: number;
+  collisionRadiusM: number;
   rearLedInverted: boolean;
   healthBarUvReversed: boolean;
   gimbalYawJointName: string | null;
@@ -120,17 +121,25 @@ interface RobotInstance {
   stickerBaseMaps: Map<THREE.MeshStandardMaterial, THREE.Texture | null>;
   ownedAtlasSlices: Set<THREE.Texture>;
   appliedStickerNum: number;
+  baseHeightM: number;
   bodyHeightM: number;
   roofHeightM: number;
+  contactShadowDiameterM: number;
+  contactShadowMesh: THREE.Mesh;
+  contactShadowMat: THREE.MeshBasicMaterial;
   rearLedInverted: boolean;
   healthBarUvReversed: boolean;
   overheadBar: OverheadBarHandle;
   healthStripCanvas: HTMLCanvasElement | null;
   healthStripTex: THREE.CanvasTexture | null;
+  healthStripImageData: ImageData | null;
   lastHealthStripKey: string;
 }
 
 const VALID_STICKER_NUMBERS = new Set([1, 2, 3, 4, 5, 7]);
+const CONTACT_SHADOW_BASE_OPACITY = 0.54;
+const CONTACT_SHADOW_FADE_HEIGHT_M = 0.35;
+const CONTACT_SHADOW_FLOOR_Y_M = 0.0035;
 
 /**
  * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, Native `SimRender`,
@@ -328,6 +337,50 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
     cncNormal: setup(mNormCanvas),
     cncRoughness: setup(mRoughCanvas),
   };
+}
+
+/**
+ * Shared soft radial ambient-occlusion contact shadow decal texture (pure black RGB + radial alpha
+ * tapering strictly to 0 before the quad edge so tires look physically planted on the PVC court).
+ */
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = createCanvas2D(size, size);
+  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+
+  if (ctx && typeof ImageData !== 'undefined') {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y++) {
+      const ny = ((y + 0.5) / size) * 2 - 1;
+      for (let x = 0; x < size; x++) {
+        const nx = ((x + 0.5) / size) * 2 - 1;
+        const r = Math.hypot(nx, ny);
+        let alpha = 0;
+        if (r < 0.96) {
+          const core = r < 0.62 ? Math.pow(1 - r / 0.62, 2.0) * 0.55 : 0;
+          const penumbra = Math.pow(1 - r / 0.96, 2.4) * 0.45;
+          alpha = THREE.MathUtils.clamp(core + penumbra, 0, 1);
+        }
+        const idx = (y * size + x) * 4;
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = Math.round(alpha * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function hasUsableUvs(geo: THREE.BufferGeometry): boolean {
@@ -556,12 +609,12 @@ function applyPlateFinishStyle(
     default:
       mat.color.setRGB(0.025, 0.028, 0.034);
       mat.metalness = 0.12;
-      mat.roughness = 0.48;
+      mat.roughness = 0.44;
       mat.map = textures.carbonAlbedo;
       mat.normalMap = textures.carbonNormal;
-      mat.normalScale.set(0.40, 0.40);
+      mat.normalScale.set(0.48, 0.48);
       mat.roughnessMap = textures.carbonRoughness;
-      mat.envMapIntensity = 0.24;
+      mat.envMapIntensity = 0.22;
       break;
   }
   mat.needsUpdate = true;
@@ -575,21 +628,21 @@ function applyCncFinishStyle(
   if (finish === 'raw') {
     // Gleaming brushed silver aluminum with rich tonal shading (pops starkly against black carbon/anodized)
     mat.color.setRGB(0.68, 0.71, 0.75);
-    mat.metalness = 0.90;
-    mat.roughness = 0.30;
+    mat.metalness = 0.92;
+    mat.roughness = 0.26;
     mat.normalMap = textures.cncNormal;
     mat.normalScale.set(0.22, 0.22);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.42;
+    mat.envMapIntensity = 0.48;
   } else {
     // Rich dark black anodized aluminum with tight, crisp metallic bevel speculars
     mat.color.setRGB(0.036, 0.042, 0.050);
-    mat.metalness = 0.68;
-    mat.roughness = 0.40;
+    mat.metalness = 0.78;
+    mat.roughness = 0.34;
     mat.normalMap = textures.cncNormal;
     mat.normalScale.set(0.18, 0.18);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.28;
+    mat.envMapIntensity = 0.32;
   }
   mat.needsUpdate = true;
 }
@@ -627,8 +680,8 @@ function tuneRobotMaterial(
       // Deep matte charcoal rubber tires with zero grey specular sheen
       mat.color.setRGB(0.015, 0.017, 0.021);
       mat.metalness = 0.0;
-      mat.roughness = 0.88;
-      mat.envMapIntensity = 0.10;
+      mat.roughness = 0.90;
+      mat.envMapIntensity = 0.08;
       break;
     }
     case 'armor_body': {
@@ -934,13 +987,16 @@ export class RobotVisualRigManager {
   private readonly container: THREE.Group;
   private readonly isWebGpu: boolean;
   private readonly maxAnisotropy: number;
-  private readonly finishTextures: ProceduralFinishTextures;
+  private finishTextures: ProceduralFinishTextures | null = null;
+  private readonly contactShadowGeo: THREE.PlaneGeometry;
+  private readonly contactShadowTex: THREE.CanvasTexture;
 
   private readonly profiles = new Map<string, LoadedRobotProfile>();
   private readonly loadingProfiles = new Map<string, Promise<LoadedRobotProfile | null>>();
   private readonly stickerTextures = new Map<number, THREE.Texture>();
   private readonly loadingStickers = new Set<number>();
   private readonly instances = new Map<number, RobotInstance>();
+  private readonly seenRobotIds = new Set<number>();
 
   private envMap: THREE.Texture | null = null;
   private plateFinish: RobotPlateFinish = 'carbon';
@@ -957,11 +1013,20 @@ export class RobotVisualRigManager {
     this.loader = loader;
     this.isWebGpu = Boolean(isWebGpu);
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
-    this.finishTextures = createProceduralFinishTextures(this.maxAnisotropy);
+    this.contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+    this.contactShadowGeo.rotateX(-Math.PI * 0.5);
+    this.contactShadowTex = createContactShadowTexture();
 
     this.container = new THREE.Group();
     this.container.name = 'RobotsRoot';
     parentScene.add(this.container);
+  }
+
+  private getFinishTextures(): ProceduralFinishTextures {
+    if (!this.finishTextures) {
+      this.finishTextures = createProceduralFinishTextures(this.maxAnisotropy);
+    }
+    return this.finishTextures;
   }
 
   /**
@@ -1003,14 +1068,16 @@ export class RobotVisualRigManager {
     this.cncFinish = nextCnc;
 
     for (const inst of this.instances.values()) {
-      if (plateChanged) {
+      if (plateChanged && inst.plateMats.length > 0) {
+        const finishTextures = this.getFinishTextures();
         for (const m of inst.plateMats) {
-          applyPlateFinishStyle(m, this.plateFinish, this.finishTextures);
+          applyPlateFinishStyle(m, this.plateFinish, finishTextures);
         }
       }
-      if (cncChanged) {
+      if (cncChanged && inst.cncMats.length > 0) {
+        const finishTextures = this.getFinishTextures();
         for (const m of inst.cncMats) {
-          applyCncFinishStyle(m, this.cncFinish, this.finishTextures);
+          applyCncFinishStyle(m, this.cncFinish, finishTextures);
         }
       }
     }
@@ -1089,6 +1156,12 @@ export class RobotVisualRigManager {
             ? manifest.standingPose.baseHeightM
             : 0;
         const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
+        const collisionRadiusM =
+          typeof manifest.standingPose?.collisionRadiusM === 'number' &&
+          Number.isFinite(manifest.standingPose.collisionRadiusM) &&
+          manifest.standingPose.collisionRadiusM > 0.05
+            ? manifest.standingPose.collisionRadiusM
+            : 0.3;
 
         const loaded: LoadedRobotProfile = {
           profileId,
@@ -1100,6 +1173,7 @@ export class RobotVisualRigManager {
           baseHeightM,
           bodyHeightM,
           roofHeightM,
+          collisionRadiusM,
           rearLedInverted,
           healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
           gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
@@ -1164,11 +1238,11 @@ export class RobotVisualRigManager {
     cameraMode: CameraMode,
     previewAimbotCamera: boolean,
   ): void {
-    const seenIds = new Set<number>();
+    this.seenRobotIds.clear();
     const timeSec = timestampMs * 0.001;
 
     for (const r of robots) {
-      seenIds.add(r.robotId);
+      this.seenRobotIds.add(r.robotId);
       const profile = this.profiles.get(r.profileId);
 
       if (!profile && r.profileId && !r.isPlaceholder) {
@@ -1244,6 +1318,28 @@ export class RobotVisualRigManager {
         this.updateRobotLeds(inst, r, timeSec, previewAimbotCamera);
       }
 
+      // Soft radial contact shadow decal anchored on the court floor under chassis;
+      // fades smoothly over heightAboveFloor 0..0.35 m during jumps or elevated ramps.
+      const heightAboveFloor = Math.max(0, inst.root.position.y - inst.baseHeightM);
+      const shadowFade =
+        1 - THREE.MathUtils.smoothstep(heightAboveFloor, 0.0, CONTACT_SHADOW_FADE_HEIGHT_M);
+      const shadowOpacity = CONTACT_SHADOW_BASE_OPACITY * shadowFade;
+      const showShadow = !hideEntireSelf && shadowOpacity > 0.005;
+      inst.contactShadowMesh.visible = showShadow;
+      if (showShadow) {
+        inst.contactShadowMat.opacity = shadowOpacity;
+        _tmpInvQuat.copy(inst.root.quaternion).invert();
+        inst.contactShadowMesh.quaternion.copy(_tmpInvQuat);
+        _tmpVec
+          .set(0, CONTACT_SHADOW_FLOOR_Y_M - inst.root.position.y, 0)
+          .applyQuaternion(_tmpInvQuat);
+        inst.contactShadowMesh.position.copy(_tmpVec);
+        const scaleD =
+          inst.contactShadowDiameterM *
+          (1 + Math.min(heightAboveFloor, CONTACT_SHADOW_FADE_HEIGHT_M) * 0.42);
+        inst.contactShadowMesh.scale.set(scaleD, 1, scaleD);
+      }
+
       // Low-hanging overhead 3D HP bar: hidden for local self robot and ALWAYS hidden on industrial camera (MAD = 0.000)
       const showBar =
         showOverheadHealthBars &&
@@ -1265,7 +1361,7 @@ export class RobotVisualRigManager {
     }
 
     for (const [robotId, inst] of this.instances) {
-      if (!seenIds.has(robotId)) {
+      if (!this.seenRobotIds.has(robotId)) {
         this.disposeInstance(inst);
         this.instances.delete(robotId);
       }
@@ -1285,6 +1381,26 @@ export class RobotVisualRigManager {
 
     const overheadBar = createOverheadBar();
     root.add(overheadBar.sprite);
+
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTex,
+      transparent: true,
+      opacity: CONTACT_SHADOW_BASE_OPACITY,
+      blending: THREE.NormalBlending,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      toneMapped: false,
+    });
+    const contactShadowMesh = new THREE.Mesh(this.contactShadowGeo, contactShadowMat);
+    contactShadowMesh.name = 'RobotContactShadow';
+    contactShadowMesh.castShadow = false;
+    contactShadowMesh.receiveShadow = false;
+    contactShadowMesh.renderOrder = 3;
+    contactShadowMesh.userData.isContactShadow = true;
+    root.add(contactShadowMesh);
 
     const inst: RobotInstance = {
       robotId: robot.robotId,
@@ -1306,13 +1422,18 @@ export class RobotVisualRigManager {
       stickerBaseMaps: new Map<THREE.MeshStandardMaterial, THREE.Texture | null>(),
       ownedAtlasSlices: new Set<THREE.Texture>(),
       appliedStickerNum: -1,
+      baseHeightM: profile?.baseHeightM ?? 0,
       bodyHeightM: profile?.bodyHeightM ?? 0.56,
       roofHeightM: profile?.roofHeightM ?? 0.36,
+      contactShadowDiameterM: Math.max(0.42, (profile?.collisionRadiusM ?? 0.3) * 2.6),
+      contactShadowMesh,
+      contactShadowMat,
       rearLedInverted: profile?.rearLedInverted ?? false,
       healthBarUvReversed: profile?.healthBarUvReversed ?? false,
       overheadBar,
       healthStripCanvas: null,
       healthStripTex: null,
+      healthStripImageData: null,
       lastHealthStripKey: '',
     };
 
@@ -1356,8 +1477,10 @@ export class RobotVisualRigManager {
     inst.stickerMats = [];
     inst.stickerBaseMaps.clear();
     inst.appliedStickerNum = -1;
+    inst.baseHeightM = profile?.baseHeightM ?? 0;
     inst.bodyHeightM = profile?.bodyHeightM ?? 0.56;
     inst.roofHeightM = profile?.roofHeightM ?? 0.36;
+    inst.contactShadowDiameterM = Math.max(0.42, (profile?.collisionRadiusM ?? 0.3) * 2.6);
     inst.rearLedInverted = profile?.rearLedInverted ?? false;
     inst.healthBarUvReversed = profile?.healthBarUvReversed ?? false;
     inst.lastHealthStripKey = '';
@@ -1381,6 +1504,7 @@ export class RobotVisualRigManager {
 
     const cloned = profile.templateRoot.clone(true);
     const matMap = profile.materialsCfg.materials ?? {};
+    const finishTextures = this.getFinishTextures();
     const clonedMatCache = new Map<THREE.Material, THREE.Material>();
 
     cloned.traverse((obj) => {
@@ -1397,7 +1521,7 @@ export class RobotVisualRigManager {
         if (copy instanceof THREE.MeshStandardMaterial) {
           const entry = matMap[copy.name];
           const group = entry?.materialGroup ?? inferMaterialGroupFromName(copy.name);
-          tuneRobotMaterial(copy, group, this.plateFinish, this.cncFinish, this.finishTextures);
+          tuneRobotMaterial(copy, group, this.plateFinish, this.cncFinish, finishTextures);
           if (copy.map) {
             copy.map.anisotropy = this.maxAnisotropy;
           }
@@ -1749,7 +1873,11 @@ export class RobotVisualRigManager {
     const quantWave = waveBucket >= 0 ? waveBucket / 32 : -1;
 
     if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
-      const img = ctx.createImageData(w, h);
+      let img = inst.healthStripImageData;
+      if (!img || img.width !== w || img.height !== h) {
+        img = ctx.createImageData(w, h);
+        inst.healthStripImageData = img;
+      }
       const data = img.data;
       for (let x = 0; x < w; x++) {
         const u = (x + 0.5) / w;
@@ -1799,7 +1927,9 @@ export class RobotVisualRigManager {
     }
     inst.overheadBar.texture.dispose();
     (inst.overheadBar.sprite.material as THREE.SpriteMaterial).dispose();
+    inst.contactShadowMat.dispose();
     inst.healthStripTex?.dispose();
+    inst.healthStripImageData = null;
   }
 
   dispose(): void {
@@ -1808,6 +1938,7 @@ export class RobotVisualRigManager {
       this.disposeInstance(inst);
     }
     this.instances.clear();
+    this.seenRobotIds.clear();
     for (const prof of this.profiles.values()) {
       for (const geo of prof.ownedGeometries) {
         geo.dispose();
@@ -1818,11 +1949,16 @@ export class RobotVisualRigManager {
     this.stickerTextures.clear();
     this.loadingStickers.clear();
 
-    this.finishTextures.carbonAlbedo?.dispose();
-    this.finishTextures.carbonNormal.dispose();
-    this.finishTextures.carbonRoughness.dispose();
-    this.finishTextures.cncNormal.dispose();
-    this.finishTextures.cncRoughness.dispose();
+    this.contactShadowGeo.dispose();
+    this.contactShadowTex.dispose();
+    if (this.finishTextures) {
+      this.finishTextures.carbonAlbedo?.dispose();
+      this.finishTextures.carbonNormal.dispose();
+      this.finishTextures.carbonRoughness.dispose();
+      this.finishTextures.cncNormal.dispose();
+      this.finishTextures.cncRoughness.dispose();
+      this.finishTextures = null;
+    }
   }
 }
 

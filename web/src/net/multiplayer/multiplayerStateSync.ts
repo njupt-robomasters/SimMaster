@@ -1,10 +1,12 @@
 import {
   DEFAULT_LOBBY_RULES,
+  createDefaultMatchFormations,
   type ArenaId,
   type EngineCapabilities,
   type HostMigrationEvent,
   type HostMigrationSnapshot,
   type LobbyRules,
+  type MatchStartingFormations,
   type RoomDirectoryEntry,
   type RoomMemberView,
   type VenueId,
@@ -22,9 +24,23 @@ import type {
   AuthoritativeRoomCheckpoint,
   CheckpointCapturePayload,
   ControlRemainderSnapshot,
+  FormationUpdateMessage,
   HostMigrationControllerCallbacks,
+  StateSyncRequestMessage,
 } from '../migration/migrationFrames';
 import type { LocalIdentityRecord } from '@/identity/IdentityService';
+import {
+  arenaIdToFormat,
+  arenaIdToMaxMembers,
+  isValidVenueId,
+  wireFormatToArenaId,
+} from '../sync/ArenaMapCodec';
+import {
+  AuthoritativeRoomStore,
+  cloneStartingFormations,
+  sanitizeStartingFormations,
+  type RoomAuthorityFence,
+} from '../sync/AuthoritativeRoomStore';
 import {
   encodeRoomShareCode,
   evaluateSeatEligibility,
@@ -35,6 +51,11 @@ import {
 } from './roomShareAndDirectory';
 
 const MAX_MATCH_TICK_ROBOTS = 64;
+
+/** RoomMeta member projection where `profileId` is omitted when absent from `simConfig.slotVehicles`. */
+export type InboundRoomMetaMember = Omit<RoomMemberView, 'profileId'> & {
+  profileId?: string;
+};
 
 const ARENA_ID_TO_FORMAT: Record<ArenaId, string> = {
   lab_flat: 'LAB',
@@ -209,6 +230,10 @@ export function buildHostedSnapshotPatch(params: {
     rules: params.rules, seatEligibility: params.seatEligibility, members: [params.hostMember],
     activeIceConfig: params.iceConfig, localConnectionPath: 'local-host', lastError: null,
     robotParameters: params.robotParameters,
+    metaRevision: 1,
+    arenaEpoch: 0,
+    startingFormations: createDefaultMatchFormations(),
+    propStates: [],
   };
 }
 
@@ -236,6 +261,10 @@ export function buildJoinWebRtcSnapshotPatch(
     ...(initialRoomMeta?.rules ? { rules: initialRoomMeta.rules } : {}),
     ...(initialRoomMeta?.seatEligibility ? { seatEligibility: initialRoomMeta.seatEligibility } : {}),
     activeIceConfig: iceConfig, localConnectionPath: 'connecting', lastError: null,
+    metaRevision: 0,
+    arenaEpoch: 0,
+    startingFormations: createDefaultMatchFormations(),
+    propStates: [],
   };
 }
 
@@ -249,6 +278,10 @@ export function buildLanJoinSnapshotPatch(
     arenaId: entry.arenaId, venueId: entry.venueId, format: entry.format,
     maxMembers: entry.maxMembers, hasPassword: Boolean(entry.hasPassword), allowJoin: true, publicVisible: false,
     rules, seatEligibility, localConnectionPath: 'offline-lan', lastError: null,
+    metaRevision: 0,
+    arenaEpoch: 0,
+    startingFormations: createDefaultMatchFormations(),
+    propStates: [],
   };
 }
 
@@ -265,6 +298,10 @@ export function buildIdleSnapshotPatch(
     ...(capabilities ? { seatEligibility: evaluateSeatEligibility(defaultRules, capabilities) } : {}),
     members: [], localConnectionPath: 'connecting', hostMigration,
     robotParameters: restoredRobotParameters,
+    metaRevision: 0,
+    arenaEpoch: 0,
+    startingFormations: createDefaultMatchFormations(),
+    propStates: [],
   };
 }
 
@@ -281,12 +318,16 @@ export function createMigrationControllerCallbacks(deps: {
   getMigrationSnapshot: () => HostMigrationSnapshot;
   updateSnapshot: (patch: Partial<MultiplayerSnapshot>) => void;
   notifyMigrationEvent: (ev: HostMigrationEvent) => void;
+  onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
+  onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
 }): HostMigrationControllerCallbacks {
   return {
     sendControlFrame: deps.sendControlFrame,
     getLocalIdentity: deps.getLocalIdentity,
     getDirectReachablePeers: deps.getDirectReachablePeers,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
+    getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline).length,
+    getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
     captureCheckpointState: () => deps.stateSync.captureCheckpointState(deps.getSnapshot(), deps.remoteSync),
     applyCheckpointState: (cp) => {
       const applied = deps.stateSync.applyAuthoritativeCheckpoint(
@@ -295,6 +336,7 @@ export function createMigrationControllerCallbacks(deps: {
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
     },
     onAuthorityChanged: (migSnap, isLocalActingHost) => {
+      deps.stateSync.syncAuthorityEpoch(migSnap.authorityEpoch);
       const snap = deps.getSnapshot();
       deps.updateSnapshot({
         isHost: isLocalActingHost,
@@ -308,14 +350,19 @@ export function createMigrationControllerCallbacks(deps: {
       deps.notifyMigrationEvent(ev);
     },
     onRequestIceRestart: deps.requestIceRestart,
+    onStateSyncRequested: deps.onStateSyncRequested,
+    onFormationUpdateRequested: deps.onFormationUpdateRequested,
   };
 }
 
 /**
- * Maintains synchronized room metadata, monotonic `MatchTick` sequence state, prop overrides,
- * robot physical parameters, and checkpoint capture/replay for `UnifiedMultiplayerManager`.
+ * Maintains synchronized room metadata, monotonic `(authorityEpoch, metaRevision, arenaEpoch)` fencing,
+ * `MatchTick` sequence state, prop overrides, robot physical parameters, starting formations,
+ * and unified checkpoint capture/replay for `UnifiedMultiplayerManager`.
  */
 export class MultiplayerStateSync {
+  readonly roomStore = new AuthoritativeRoomStore();
+
   private latestMatchTick: MatchTickMsg | null = null;
   private lastMatchTickSequence = -1;
   private lastMatchResetSequence = -1;
@@ -324,9 +371,9 @@ export class MultiplayerStateSync {
   private latestRobotParameters: RobotParametersStateMsg | null = null;
   private localRobotParameters: RobotParametersStateMsg | null = null;
   private latestPropStates: PropPoseStateMsg[] = [];
-  private roomMetaRevision = 0;
 
   clear(): void {
+    this.roomStore.reset();
     this.latestMatchTick = null;
     this.lastMatchTickSequence = -1;
     this.lastMatchResetSequence = -1;
@@ -334,15 +381,75 @@ export class MultiplayerStateSync {
     this.latestRoomMeta = null;
     this.latestRobotParameters = null;
     this.latestPropStates = [];
-    this.roomMetaRevision = 0;
   }
 
-  initForHostedRoom(robotParameters?: RobotParametersStateMsg): RobotParametersStateMsg | null {
+  getAuthorityFence(): RoomAuthorityFence {
+    return this.roomStore.getFence();
+  }
+
+  syncAuthorityEpoch(epoch: number): void {
+    this.roomStore.syncAuthorityEpoch(epoch);
+  }
+
+  syncArenaEpoch(epoch: number): number {
+    const next = this.roomStore.syncArenaEpoch(epoch);
+    if (next > this.lastMatchResetSequence) {
+      this.lastMatchResetSequence = next;
+    }
+    return next;
+  }
+
+  bumpArenaEpoch(minEpoch?: number): number {
+    const next = this.roomStore.bumpArenaEpoch(minEpoch);
+    if (next > this.lastMatchResetSequence) {
+      this.lastMatchResetSequence = next;
+      this.lastMatchTickSequence = -1;
+      this.latestMatchTick = null;
+    }
+    return next;
+  }
+
+  initForHostedRoom(
+    robotParameters?: RobotParametersStateMsg,
+    initArena?: { arenaId: ArenaId; venueId: VenueId; format?: string },
+  ): RobotParametersStateMsg | null {
     const initial = robotParameters ? { ...robotParameters } : this.localRobotParameters ? { ...this.localRobotParameters } : null;
     this.latestRobotParameters = initial ? { ...initial } : null;
     if (initial) this.localRobotParameters = { ...initial };
-    this.roomMetaRevision = 1;
+    this.latestMatchTick = null;
+    this.lastMatchTickSequence = -1;
+    this.lastMatchResetSequence = -1;
+    this.latestPropStates = [];
+    this.roomStore.initAsHost({
+      arenaId: initArena?.arenaId ?? 'rmul2027_3v3',
+      venueId: initArena?.venueId ?? 'default_studio',
+      format: initArena?.format,
+      authorityEpoch: 1,
+      metaRevision: 1,
+      arenaEpoch: 0,
+    });
     return this.getRobotParametersCopy();
+  }
+
+  initForMemberRoom(params: { arenaId?: ArenaId; venueId?: VenueId; format?: string } = {}): void {
+    this.latestMatchTick = null;
+    this.lastMatchTickSequence = -1;
+    this.lastMatchResetSequence = -1;
+    this.latestRoomMeta = null;
+    this.latestPropStates = [];
+    this.roomStore.initAsMember(params);
+  }
+
+  getStartingFormationsCopy(): MatchStartingFormations {
+    return this.roomStore.getState().startingFormations;
+  }
+
+  getPropStatesCopy(): PropPoseStateMsg[] {
+    return this.latestPropStates.map((p) => ({ ...p }));
+  }
+
+  setPropStates(states: readonly PropPoseStateMsg[]): void {
+    this.latestPropStates = states.map((p) => ({ ...p }));
   }
 
   getRobotParametersCopy(): RobotParametersStateMsg | null {
@@ -368,8 +475,54 @@ export class MultiplayerStateSync {
     return { ...this.localRobotParameters };
   }
 
+  setAuthoritativeRobotParameters(params: RobotParametersStateMsg): RobotParametersStateMsg {
+    const sanitized = sanitizeRobotParameters(params);
+    if (sanitized && Object.keys(sanitized).length > 0) {
+      this.latestRobotParameters = { ...(this.latestRobotParameters ?? {}), ...sanitized };
+    }
+    return this.latestRobotParameters ? { ...this.latestRobotParameters } : {};
+  }
+
+  commitHostMutation(
+    snapshot: MultiplayerSnapshot,
+    options?: {
+      authorityEpoch?: number;
+      arenaId?: ArenaId;
+      venueId?: VenueId;
+      startingFormations?: MatchStartingFormations;
+      bumpArenaEpoch?: boolean;
+    },
+  ): { meta: RoomMetaMsg; fence: RoomAuthorityFence; arenaChanged: boolean } {
+    const res = this.roomStore.commitHostMutation({
+      authorityEpoch: options?.authorityEpoch ?? snapshot.hostMigration.authorityEpoch,
+      arenaId: options?.arenaId ?? snapshot.arenaId,
+      venueId: options?.venueId ?? snapshot.venueId,
+      startingFormations: options?.startingFormations,
+      bumpArenaEpoch: options?.bumpArenaEpoch,
+    });
+    if (res.arenaChanged || options?.bumpArenaEpoch) {
+      this.latestMatchTick = null;
+      this.lastMatchTickSequence = -1;
+      this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, res.fence.arenaEpoch);
+      if (res.arenaChanged) {
+        this.latestPropStates = [];
+      }
+    }
+    const meta = this.buildRoomMeta({
+      ...snapshot,
+      arenaId: this.roomStore.getState().arenaId,
+      venueId: this.roomStore.getState().venueId,
+      format: this.roomStore.getState().format,
+    });
+    this.latestRoomMeta = meta;
+    return { meta, fence: res.fence, arenaChanged: res.arenaChanged };
+  }
+
   bumpAndBuildRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
-    this.roomMetaRevision += 1;
+    return this.commitHostMutation(snapshot).meta;
+  }
+
+  buildCurrentRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
     const meta = this.buildRoomMeta(snapshot);
     this.latestRoomMeta = meta;
     return meta;
@@ -381,10 +534,28 @@ export class MultiplayerStateSync {
     return meta;
   }
 
-  acceptInboundMatchTick(tick: MatchTickMsg, onWorldSeq: (seq: number) => void): boolean {
+  acceptInboundMatchTick(
+    tick: MatchTickMsg,
+    onWorldSeq: (seq: number) => void,
+    onResyncNeeded?: () => void,
+  ): boolean {
     if (!isValidMatchTick(tick)) return false;
+
     const resetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
     const seq = typeof tick.sequence === 'number' ? tick.sequence : -1;
+    const fenceDecision = this.roomStore.evaluateInboundMatchTick(tick.metaRevision, tick.resetSequence);
+    if (fenceDecision === 'drop-stale') return false;
+    if (fenceDecision === 'need-resync') {
+      onResyncNeeded?.();
+    }
+
+    if (typeof tick.format === 'number') {
+      const tickArena = wireFormatToArenaId(tick.format);
+      if (tickArena && tickArena !== this.roomStore.getState().arenaId) {
+        onResyncNeeded?.();
+        return false;
+      }
+    }
 
     if (this.lastMatchResetSequence >= 0) {
       if (resetSeq < this.lastMatchResetSequence) return false;
@@ -400,6 +571,7 @@ export class MultiplayerStateSync {
     if (!isValidMatchTick(tick)) return;
     this.latestMatchTick = JSON.parse(JSON.stringify(tick)) as MatchTickMsg;
     const resetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
+    this.roomStore.syncArenaEpoch(resetSeq);
     if (resetSeq > this.lastMatchResetSequence) {
       this.lastMatchResetSequence = resetSeq;
       this.lastMatchTickSequence = typeof tick.sequence === 'number' ? tick.sequence : -1;
@@ -441,27 +613,34 @@ export class MultiplayerStateSync {
     }
   }
 
-  acceptInboundRoomMeta(meta: RoomMetaMsg): {
+  acceptInboundRoomMeta(
+    meta: RoomMetaMsg,
+    authorityEpoch?: number,
+  ): {
     accepted: boolean;
+    arenaChanged?: boolean;
+    metaRevision?: number;
+    arenaEpoch?: number;
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    maxMembers?: number;
     hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
-    members?: RoomMemberView[];
+    members?: InboundRoomMetaMember[];
   } {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
       return { accepted: false };
     }
-    const rev = meta.revision;
-    if (typeof rev === 'number' && Number.isFinite(rev) && rev > 0 && this.roomMetaRevision > 0 && rev < this.roomMetaRevision) {
+    const rev =
+      typeof meta.revision === 'number' && Number.isFinite(meta.revision) && meta.revision > 0
+        ? Math.floor(meta.revision)
+        : undefined;
+    if (!this.roomStore.shouldAcceptRoomMeta(rev, authorityEpoch)) {
       return { accepted: false };
-    }
-    if (typeof rev === 'number' && Number.isFinite(rev) && rev > 0) {
-      this.roomMetaRevision = Math.max(this.roomMetaRevision, rev);
     }
     this.latestRoomMeta = meta;
 
@@ -474,38 +653,66 @@ export class MultiplayerStateSync {
 
     const arenaId = resolveAuthoritativeArenaId(meta.mapId) ?? undefined;
     const format = resolveAuthoritativeFormat(meta.format, arenaId ?? null) ?? undefined;
+    const committed = this.roomStore.commitInboundState({
+      authorityEpoch,
+      metaRevision: rev,
+      arenaId,
+      format,
+    });
+    if (committed.arenaChanged) {
+      this.latestMatchTick = null;
+      this.lastMatchTickSequence = -1;
+      this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
+      this.latestPropStates = [];
+    }
+
     const roomName =
       typeof meta.roomName === 'string' && meta.roomName.trim().length > 0 ? meta.roomName.trim() : undefined;
     const hasPassword = typeof meta.hasPassword === 'boolean' ? meta.hasPassword : undefined;
     const allowJoin = typeof meta.acceptsNewConnections === 'boolean' ? meta.acceptsNewConnections : undefined;
     const publicVisible = typeof meta.broadcastInLobby === 'boolean' ? meta.broadcastInLobby : undefined;
-    const members: RoomMemberView[] | undefined = Array.isArray(meta.members) && meta.members.length > 0
+    const slotVehicles = meta.simConfig?.slotVehicles;
+    const members: InboundRoomMetaMember[] | undefined = Array.isArray(meta.members) && meta.members.length > 0
       ? meta.members
           .filter((m) => Boolean(m) && typeof m.peerId === 'string' && m.peerId.length > 0)
-          .map((m) => ({
-            peerId: m.peerId!,
-            publicPlayerId: typeof m.accountId === 'string' ? m.accountId : '',
-            displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : m.peerId!,
-            role: typeof m.role === 'number' ? m.role : 1,
-            robotId: typeof m.robotId === 'number' ? m.robotId : 0,
-            profileId: 'wheel_leg',
-            isReady: Boolean(m.isReady),
-            isOwner: Boolean(m.isOwner),
-            isActingHost: Boolean(m.isOwner),
-            isAdmin: Boolean(m.isAdmin || m.isOwner),
-            isOnline: m.isOnline !== false,
-            isVerifiedIdentity: Boolean(m.accountId),
-            connectionPath: m.isOwner ? 'offline-lan' : 'lan-direct',
-            rttMs: -1,
-            hasLocalEngine: m.platformKind === 'desktop',
-          }))
+          .map((m) => {
+            const robotId = typeof m.robotId === 'number' ? m.robotId : 0;
+            const role = typeof m.role === 'number' ? m.role : robotId > 0 ? 0 : 1;
+            const rawSlotVehicle =
+              role === 0 && robotId > 0 ? slotVehicles?.[String(robotId)] : undefined;
+            const profileId =
+              typeof rawSlotVehicle === 'string' && rawSlotVehicle.trim().length > 0
+                ? rawSlotVehicle.trim()
+                : undefined;
+            return {
+              peerId: m.peerId!,
+              publicPlayerId: typeof m.accountId === 'string' ? m.accountId : '',
+              displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : m.peerId!,
+              role,
+              robotId,
+              ...(profileId ? { profileId } : {}),
+              isReady: Boolean(m.isReady),
+              isOwner: Boolean(m.isOwner),
+              isActingHost: Boolean(m.isOwner),
+              isAdmin: Boolean(m.isAdmin || m.isOwner),
+              isOnline: m.isOnline !== false,
+              isVerifiedIdentity: Boolean(m.accountId),
+              connectionPath: m.isOwner ? 'offline-lan' : 'lan-direct',
+              rttMs: -1,
+              hasLocalEngine: m.platformKind === 'desktop',
+            };
+          })
       : undefined;
 
     return {
       accepted: true,
+      arenaChanged: committed.arenaChanged,
+      metaRevision: committed.fence.metaRevision,
+      arenaEpoch: committed.fence.arenaEpoch,
       roomName,
       arenaId,
       format,
+      ...(arenaId ? { maxMembers: arenaIdToMaxMembers(arenaId) } : {}),
       hasPassword,
       allowJoin,
       publicVisible,
@@ -516,7 +723,12 @@ export class MultiplayerStateSync {
   }
 
   captureCheckpointState(snapshot: MultiplayerSnapshot, remoteSync: RemoteRobotSyncAdapter): CheckpointCapturePayload {
+    const fence = this.roomStore.getFence();
     return {
+      metaRevision: fence.metaRevision,
+      arenaEpoch: fence.arenaEpoch,
+      venueId: snapshot.venueId,
+      startingFormations: this.getStartingFormationsCopy(),
       matchTick: this.latestMatchTick,
       controlRemainder: { ...this.latestControlRemainder },
       roomMeta: this.latestRoomMeta ?? this.buildRoomMeta(snapshot),
@@ -539,9 +751,64 @@ export class MultiplayerStateSync {
       return {};
     }
 
+    const rawRoomMeta =
+      checkpoint.roomMeta && typeof checkpoint.roomMeta === 'object' && !Array.isArray(checkpoint.roomMeta)
+        ? checkpoint.roomMeta
+        : null;
+
+    const cpMetaRevision =
+      typeof checkpoint.metaRevision === 'number' && Number.isFinite(checkpoint.metaRevision) && checkpoint.metaRevision > 0
+        ? Math.floor(checkpoint.metaRevision)
+        : typeof rawRoomMeta?.revision === 'number' && Number.isFinite(rawRoomMeta.revision) && rawRoomMeta.revision > 0
+          ? Math.floor(rawRoomMeta.revision)
+          : undefined;
+    const cpArenaEpoch =
+      typeof checkpoint.arenaEpoch === 'number' && Number.isFinite(checkpoint.arenaEpoch) && checkpoint.arenaEpoch >= 0
+        ? Math.floor(checkpoint.arenaEpoch)
+        : typeof checkpoint.matchTick?.resetSequence === 'number' && Number.isFinite(checkpoint.matchTick.resetSequence) && checkpoint.matchTick.resetSequence >= 0
+          ? Math.floor(checkpoint.matchTick.resetSequence)
+          : undefined;
+
+    // STRICT REVISION GATE: an older host_checkpoint can NEVER overwrite a newer RoomMeta or arenaEpoch!
+    if (
+      !this.roomStore.shouldAcceptCheckpoint({
+        authorityEpoch: checkpoint.authorityEpoch,
+        metaRevision: cpMetaRevision,
+        arenaEpoch: cpArenaEpoch,
+      })
+    ) {
+      return {};
+    }
+
+    const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
+    const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
+    const resolvedVenueId = isValidVenueId(checkpoint.venueId) ? checkpoint.venueId : undefined;
+    const resolvedFormations = checkpoint.startingFormations
+      ? sanitizeStartingFormations(checkpoint.startingFormations, this.getStartingFormationsCopy())
+      : undefined;
+
+    const committed = this.roomStore.commitInboundState({
+      authorityEpoch: checkpoint.authorityEpoch,
+      metaRevision: cpMetaRevision,
+      arenaEpoch: cpArenaEpoch,
+      arenaId: resolvedArenaId ?? undefined,
+      venueId: resolvedVenueId,
+      format: resolvedFormat ?? undefined,
+      startingFormations: resolvedFormations,
+    });
+
+    if (committed.arenaChanged) {
+      remoteSync.clear();
+      this.latestMatchTick = null;
+      this.lastMatchTickSequence = -1;
+      this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
+    }
+
     if (checkpoint.matchTick && isValidMatchTick(checkpoint.matchTick)) {
-      this.lastMatchResetSequence =
-        typeof checkpoint.matchTick.resetSequence === 'number' ? checkpoint.matchTick.resetSequence : 0;
+      this.lastMatchResetSequence = Math.max(
+        this.lastMatchResetSequence,
+        typeof checkpoint.matchTick.resetSequence === 'number' ? checkpoint.matchTick.resetSequence : 0,
+      );
       this.lastMatchTickSequence =
         typeof checkpoint.matchTick.sequence === 'number' ? checkpoint.matchTick.sequence : -1;
       this.recordMatchTickState(checkpoint.matchTick, onWorldSeq);
@@ -556,15 +823,8 @@ export class MultiplayerStateSync {
       blue: typeof rawRemainder?.blue === 'number' && Number.isFinite(rawRemainder.blue) ? rawRemainder.blue : 0,
     };
 
-    const rawRoomMeta =
-      checkpoint.roomMeta && typeof checkpoint.roomMeta === 'object' && !Array.isArray(checkpoint.roomMeta)
-        ? checkpoint.roomMeta
-        : null;
     if (rawRoomMeta) {
       this.latestRoomMeta = rawRoomMeta;
-      if (typeof rawRoomMeta.revision === 'number' && Number.isFinite(rawRoomMeta.revision) && rawRoomMeta.revision >= 0) {
-        this.roomMetaRevision = Math.max(this.roomMetaRevision, rawRoomMeta.revision);
-      }
     }
 
     if (checkpoint.robotParameters === null) {
@@ -582,6 +842,30 @@ export class MultiplayerStateSync {
         .map((p) => ({ ...p }));
     }
 
+    const rules: LobbyRules = sanitizeLobbyRules(checkpoint.lobbyRules, currentSnapshot.rules);
+    const hasExplicitMembers = Array.isArray(checkpoint.members) && checkpoint.members.length > 0;
+    const members: RoomMemberView[] = Array.isArray(checkpoint.members)
+      ? checkpoint.members
+          .filter(
+            (m): m is RoomMemberView =>
+              Boolean(m) && typeof m === 'object' && !Array.isArray(m) && typeof m.peerId === 'string' && m.peerId.length > 0,
+          )
+          .map((m) => ({ ...m }))
+      : currentSnapshot.members.map((m) => ({ ...m }));
+
+    const activeSeatedIds = new Set<number>();
+    for (const m of members) {
+      if (m.isOnline && m.role === 0 && m.robotId > 0) {
+        activeSeatedIds.add(m.robotId);
+      }
+    }
+
+    for (const prev of currentSnapshot.members) {
+      if (prev.robotId > 0 && !activeSeatedIds.has(prev.robotId)) {
+        remoteSync.removeRobot(prev.robotId);
+      }
+    }
+
     if (Array.isArray(checkpoint.robotStates) && checkpoint.robotStates.length > 0) {
       const validRobotStates = checkpoint.robotStates.filter(
         (r): r is RemoteRobotSyncSnapshotEntry =>
@@ -591,6 +875,7 @@ export class MultiplayerStateSync {
           typeof r.robotId === 'number' &&
           Number.isSafeInteger(r.robotId) &&
           r.robotId > 0 &&
+          (!hasExplicitMembers || activeSeatedIds.has(r.robotId)) &&
           Boolean(r.position) &&
           typeof r.position === 'object' &&
           Boolean(r.orientation) &&
@@ -601,46 +886,59 @@ export class MultiplayerStateSync {
       }
     }
 
-    const rules: LobbyRules = sanitizeLobbyRules(checkpoint.lobbyRules, currentSnapshot.rules);
-    const members: RoomMemberView[] = Array.isArray(checkpoint.members)
-      ? checkpoint.members
-          .filter(
-            (m): m is RoomMemberView =>
-              Boolean(m) && typeof m === 'object' && !Array.isArray(m) && typeof m.peerId === 'string' && m.peerId.length > 0,
-          )
-          .map((m) => ({ ...m }))
-      : currentSnapshot.members.map((m) => ({ ...m }));
-
-    const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
-    const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
     const resolvedRoomName =
       typeof rawRoomMeta?.roomName === 'string' && rawRoomMeta.roomName.trim().length > 0
         ? rawRoomMeta.roomName.trim()
         : currentSnapshot.roomName;
+    const resolvedHasPassword =
+      typeof rawRoomMeta?.hasPassword === 'boolean' ? rawRoomMeta.hasPassword : undefined;
+    const resolvedAllowJoin =
+      typeof rawRoomMeta?.acceptsNewConnections === 'boolean' ? rawRoomMeta.acceptsNewConnections : undefined;
+    const resolvedPublicVisible =
+      typeof rawRoomMeta?.broadcastInLobby === 'boolean' ? rawRoomMeta.broadcastInLobby : undefined;
 
     return {
       roomName: resolvedRoomName,
-      ...(resolvedArenaId ? { arenaId: resolvedArenaId } : {}),
+      ...(resolvedArenaId ? { arenaId: resolvedArenaId, maxMembers: arenaIdToMaxMembers(resolvedArenaId) } : {}),
+      ...(resolvedVenueId ? { venueId: resolvedVenueId } : {}),
       ...(resolvedFormat ? { format: resolvedFormat } : {}),
+      ...(resolvedHasPassword !== undefined ? { hasPassword: resolvedHasPassword } : {}),
+      ...(resolvedAllowJoin !== undefined ? { allowJoin: resolvedAllowJoin } : {}),
+      ...(resolvedPublicVisible !== undefined ? { publicVisible: resolvedPublicVisible } : {}),
       rules,
       seatEligibility: evaluateSeatEligibility(rules, capabilities),
       members,
       robotParameters: this.resolveEffectiveRobotParameters(currentSnapshot.isHost, rules.followHostRobotParams),
+      metaRevision: committed.fence.metaRevision,
+      arenaEpoch: committed.fence.arenaEpoch,
+      startingFormations: cloneStartingFormations(this.getStartingFormationsCopy()),
+      propStates: this.getPropStatesCopy(),
     };
   }
 
   buildRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
+    const slotVehicles: Record<string, string> = {};
+    for (const m of snapshot.members) {
+      if (m.isOnline && m.role === 0 && m.robotId > 0) {
+        const pid = typeof m.profileId === 'string' ? m.profileId.trim() : '';
+        if (pid.length > 0) {
+          slotVehicles[String(m.robotId)] = pid;
+        }
+      }
+    }
+    const fence = this.roomStore.getFence();
     return {
       roomId: snapshot.roomId ?? '',
       roomName: snapshot.roomName,
       mapId: snapshot.arenaId,
-      format: snapshot.format,
+      format: snapshot.format || arenaIdToFormat(snapshot.arenaId),
       roomCode: snapshot.roomCode ?? '',
-      revision: this.roomMetaRevision,
+      revision: fence.metaRevision,
       hasPassword: snapshot.hasPassword,
       acceptsNewConnections: snapshot.allowJoin,
       broadcastInLobby: snapshot.publicVisible,
       rules: { ...snapshot.rules },
+      ...(Object.keys(slotVehicles).length > 0 ? { simConfig: { slotVehicles } } : {}),
       ...(this.latestRobotParameters ? { robotParameters: { ...this.latestRobotParameters } } : {}),
       members: snapshot.members.map((m) => ({
         peerId: m.peerId,

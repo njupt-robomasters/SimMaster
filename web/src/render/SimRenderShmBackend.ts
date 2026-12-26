@@ -55,7 +55,21 @@ export interface SimRenderConfigureRequest {
 export interface SimRenderEngineTransport {
   isConnected(): boolean;
   sendRequest<TReq, TResp>(type: string, payload: TReq, timeoutMs?: number): Promise<TResp>;
+  sendEnvelope?<T>(envelope: { type: string; payload: T }): boolean;
   onStatePush(listener: (push: EngineStatePushPayload) => void): () => void;
+}
+
+let defaultSimRenderEngineTransport: SimRenderEngineTransport | null = null;
+
+/**
+ * Registers the active runtime's connected `LocalEngineClient` so `SimRenderShmBackend`
+ * instances constructed through `RenderBackendRegistry` forward camera/robot/prop frames
+ * over the live engine WebSocket rather than an unconnected module singleton.
+ */
+export function setDefaultSimRenderEngineTransport(
+  transport: SimRenderEngineTransport | null,
+): void {
+  defaultSimRenderEngineTransport = transport;
 }
 
 export interface SimRenderShmBackendOptions {
@@ -85,6 +99,8 @@ export interface SimMasterDesktopBridge {
   ) => Promise<{ ok: boolean; error?: string }>;
   closeSimRenderShm?: () => Promise<{ ok: boolean }>;
   onSimRenderFrame?: (cb: (frame: SimRenderShmFrame) => void) => (() => void) | void;
+  ackSimRenderFrame?: () => void;
+  requestSimRenderFrameReplay?: () => void;
   sendSimRenderFrameState?: (frame: RenderFrameState) => void;
   configureSimRender?: (opts: SimRenderConfigureRequest) => Promise<unknown> | void;
   onSimRenderRayFallback?: (cb: (event: SimRenderRayFallbackEvent) => void) => (() => void) | void;
@@ -196,10 +212,12 @@ export class SimRenderShmBackend implements IRenderBackend {
 
   private frameSyncInFlight = false;
   private queuedFrameState: RenderFrameState | null = null;
+  private lastFrameEnvelopeMs = 0;
+  private lastSentEngineConfigSig = '';
   private disposed = false;
 
   constructor(options: SimRenderShmBackendOptions = {}) {
-    this.engineClient = options.engineClient ?? localEngineClient;
+    this.engineClient = options.engineClient ?? defaultSimRenderEngineTransport ?? localEngineClient;
     if (options.onRayFallback) {
       this.rayFallbackListeners.add(options.onRayFallback);
     }
@@ -237,6 +255,7 @@ export class SimRenderShmBackend implements IRenderBackend {
       if (typeof unsub === 'function') {
         this.unsubscribeBridge = unsub;
       }
+      bridge.requestSimRenderFrameReplay?.();
     }
 
     if (bridge?.onSimRenderRayFallback) {
@@ -272,7 +291,7 @@ export class SimRenderShmBackend implements IRenderBackend {
               antialias: false,
               depth: false,
               stencil: false,
-              preserveDrawingBuffer: false,
+              preserveDrawingBuffer: true,
               powerPreference: 'high-performance',
             }) as WebGL2RenderingContext | null)
           : null;
@@ -359,10 +378,15 @@ export class SimRenderShmBackend implements IRenderBackend {
     const fmt = frame.pixelFormat ?? frame.format ?? 'bgra';
     const isBgra = fmt === 'bgra' || fmt === 'bgra8';
 
-    if (this.gl && this.glProgram && this.glVao && this.glTexture) {
-      this.presentWebGl2(bytes, frame.width, frame.height, isBgra);
-    } else if (this.ctx2d) {
-      this.presentCanvas2d(bytes, frame.width, frame.height, isBgra);
+    try {
+      if (this.gl && this.glProgram && this.glVao && this.glTexture) {
+        this.presentWebGl2(bytes, frame.width, frame.height, isBgra);
+      } else if (this.ctx2d) {
+        this.presentCanvas2d(bytes, frame.width, frame.height, isBgra);
+      }
+    } finally {
+      const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+      bridge?.ackSimRenderFrame?.();
     }
   }
 
@@ -559,6 +583,25 @@ export class SimRenderShmBackend implements IRenderBackend {
   }
 
   private enqueueEngineFrameSync(frame: RenderFrameState): void {
+    // Prefer fire-and-forget sendEnvelope (no reqId -> no 60Hz render.simRenderStatus reply storm).
+    if (typeof this.engineClient.sendEnvelope === 'function') {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - this.lastFrameEnvelopeMs < 15) return;
+      this.lastFrameEnvelopeMs = now;
+      this.engineClient.sendEnvelope({
+        type: 'render.simRenderConfigure',
+        payload: {
+          enabled: true,
+          width: this.viewportWidth,
+          height: this.viewportHeight,
+          arenaId: frame.arenaId || this.activeArenaId || undefined,
+          venueId: frame.venueId || this.activeVenueId || undefined,
+          frame,
+        },
+      });
+      return;
+    }
+
     this.queuedFrameState = frame;
     if (this.frameSyncInFlight) return;
     this.flushQueuedFrameSync();
@@ -623,8 +666,13 @@ export class SimRenderShmBackend implements IRenderBackend {
         venueId: this.activeVenueId || undefined,
         quality: cfg.quality,
       };
+      const sig = JSON.stringify(enginePayload);
+      if (sig === this.lastSentEngineConfigSig) {
+        return;
+      }
+      this.lastSentEngineConfigSig = sig;
       void this.engineClient
-        .sendRequest('render.simRenderConfigure', enginePayload, 5000)
+        .sendRequest('render.simRenderConfigure', enginePayload, 15000)
         .catch(() => {
           // Non-fatal if SimRender is not yet started or session is switching.
         });

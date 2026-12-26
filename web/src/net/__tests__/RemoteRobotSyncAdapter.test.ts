@@ -373,7 +373,7 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
           setTimeout(() => {
             const wf = adapter.buildWorldFrame({
               serverTimeUs: 555_000_000,
-              mapId: 3,
+              mapId: 1,
               robots: [
                 {
                   robotId: 7,

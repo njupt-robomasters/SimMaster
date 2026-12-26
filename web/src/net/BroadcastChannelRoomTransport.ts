@@ -3,6 +3,7 @@ import { bytesToHex, getRandomBytes, sha256Sync, utf8ToBytes } from '@/identity/
 import { formatRoomTopic, type PeerPathDiagnosis } from './WebRtcRoomTransport';
 
 export const BROADCAST_CHANNEL_NAME = 'simmaster-local-room-v1';
+export const BROADCAST_DIRECTORY_CHANNEL_NAME = 'simmaster-room-directory-v1';
 
 export interface BroadcastChannelLike {
   readonly name: string;
@@ -386,6 +387,7 @@ export class BroadcastChannelLobbyDirectory {
   private hostedEntry: RoomDirectoryEntry | null = null;
   private announceTimer: ReturnType<typeof setInterval> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
+  private unloadHandler: (() => void) | null = null;
   private started = false;
 
   constructor(options: BroadcastChannelLobbyDirectoryOptions = {}) {
@@ -404,22 +406,24 @@ export class BroadcastChannelLobbyDirectory {
   }
 
   async start(): Promise<void> {
-    if (this.started) return;
+    if (this.started) {
+      this.queryNow();
+      return;
+    }
     this.started = true;
 
     const Ctor = resolveBroadcastChannelCtor(this.options.BroadcastChannelImpl);
     if (!Ctor) return;
 
-    const ch = new Ctor(this.options.channelName ?? BROADCAST_CHANNEL_NAME);
+    const ch = new Ctor(this.options.channelName ?? BROADCAST_DIRECTORY_CHANNEL_NAME);
     ch.onmessage = (ev) => {
       this.handleMessage(ev.data);
     };
     this.channel = ch;
 
-    this.post({ kind: 'lobby-query', fromId: this.instanceId });
-    if (this.hostedEntry) this.broadcastHostedEntry();
+    this.queryNow();
 
-    const announceMs = Math.max(1000, this.options.announceIntervalMs ?? 3000);
+    const announceMs = Math.max(500, this.options.announceIntervalMs ?? 1500);
     this.announceTimer = setInterval(() => {
       this.broadcastHostedEntry();
     }, announceMs);
@@ -428,6 +432,27 @@ export class BroadcastChannelLobbyDirectory {
     this.pruneTimer = setInterval(() => {
       this.pruneStale(staleMs);
     }, 2500);
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this.unloadHandler = () => {
+        if (this.hostedEntry) {
+          this.post({ kind: 'lobby-withdraw', fromId: this.instanceId, roomId: this.hostedEntry.roomId });
+        }
+      };
+      window.addEventListener('pagehide', this.unloadHandler);
+    }
+  }
+
+  /**
+   * Immediately sends a `lobby-query` probe across sibling tabs and re-broadcasts
+   * the hosted room entry if this tab is currently advertising a public room.
+   */
+  queryNow(): void {
+    if (!this.channel) return;
+    this.post({ kind: 'lobby-query', fromId: this.instanceId });
+    if (this.hostedEntry) {
+      this.broadcastHostedEntry();
+    }
   }
 
   setHostedRoom(entry: RoomDirectoryEntry | null): void {
@@ -448,6 +473,11 @@ export class BroadcastChannelLobbyDirectory {
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
+
+    if (this.unloadHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', this.unloadHandler);
+      this.unloadHandler = null;
+    }
 
     if (this.hostedEntry) {
       this.post({ kind: 'lobby-withdraw', fromId: this.instanceId, roomId: this.hostedEntry.roomId });

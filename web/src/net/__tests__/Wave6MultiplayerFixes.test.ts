@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_LOBBY_RULES,
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_PROTOCOL_VERSION,
   type EngineWelcomePayload,
+  type HostMigrationEvent,
   type RoomDirectoryEntry,
+  type RoomMemberView,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import {
@@ -53,8 +56,12 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { useAppStore } from '@/store';
 import {
   bindMultiplayerStoreSync,
+  formatHostMigrationToastZh,
   formatMultiplayerErrorToast,
+  registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
+import { buildRoomTopologyModel } from '@/ui/arena/room/meshTopologyAdapter';
+import type { RoomMetaMsg } from '../ProtoCodec';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -702,6 +709,7 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     const restingPayload = {
       restingShots: {
         contacts: [{ shooterId: 103, shotId: 501, position: { x: 0.5, y: 0.5, z: 0.01 }, firedAtMs: Date.now() }],
+        mapId: 1,
       },
     };
     clientMgr.sendEnvelope(restingPayload);
@@ -998,5 +1006,474 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
     await guestMgr.dispose();
     await hostMgr.dispose();
     void encodeEnvelope;
+  });
+});
+
+// ============================================================================
+// [Part A] Multiplayer Seat + Remote Profile Hot-Swap + Topology Sync + Zh Toasts
+// ============================================================================
+
+describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-Arena Switches', () => {
+  it('hot-swaps Guest Red 3 from wheel_leg to tunnel_sentry in-place on Host (zero wheel_leg joint leak) and syncs slotVehicles in RoomMeta', async () => {
+    const MockBc = createMockBroadcastChannelHub();
+    const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    await hostIdSvc.createIdentity('HotSwapHost');
+    const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    const guestId = await guestIdSvc.createIdentity('HotSwapGuest');
+
+    const hostMgr = new UnifiedMultiplayerManager({
+      identityService: hostIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-hotswap-a',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+    const guestMgr = new UnifiedMultiplayerManager({
+      identityService: guestIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-hotswap-a',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+
+    const receivedRoomMetasOnGuest: RoomMetaMsg[] = [];
+    guestMgr.onEnvelope((_p, _ch, env) => {
+      if (env.roomMeta) receivedRoomMetasOnGuest.push(env.roomMeta);
+    });
+
+    const hostSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmul2027_3v3',
+      initialRobotId: 0,
+      initialCameraMode: 3,
+    });
+    const guestSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmul2027_3v3',
+      initialRobotId: 0,
+      initialCameraMode: 3,
+    });
+    await hostSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3);
+    await guestSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3);
+
+    const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, { enableFallbackTimer: false });
+    const guestBridge = new MultiplayerSessionBridge(guestMgr, guestSession, { enableFallbackTimer: false });
+    hostBridge.start();
+    guestBridge.start();
+
+    // Host opens room explicitly as Spectator (role: 1, robotId: 0) -> MUST NOT hardcode robotId: 3!
+    await hostMgr.hostRoom({
+      roomName: 'HotSwap Arena',
+      arenaId: 'rmul2027_3v3',
+      venueId: 'default_studio',
+      roomCode: '818181',
+      broadcastInLobby: false,
+      role: 1,
+      robotId: 0,
+      profileId: 'wheel_leg',
+    });
+    expect(hostMgr.getSnapshot().members[0]?.role).toBe(1);
+    expect(hostMgr.getSnapshot().members[0]?.robotId).toBe(0);
+
+    await guestMgr.joinRoomByCode('818181');
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 1. Guest logs into Red 3 as wheel_leg and moves slightly away from spawn
+    expect(guestMgr.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
+    await guestSession.setLocalPlayerSeat(3, 'wheel_leg', 1);
+    guestSession.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(
+      3,
+      { x: 1.75, y: -0.95, z: 0.2 },
+      { x: 0, y: 0, z: 0, w: 1 },
+    );
+    guestBridge.pumpNow(Date.now(), true);
+    await new Promise((r) => setTimeout(r, 60));
+
+    hostSession.stepFrame(0.016);
+    const hostRed3Initial = hostSession.getLatestRenderFrame().robots.find((r) => r.robotId === 3);
+    expect(hostRed3Initial).toBeDefined();
+    expect(hostRed3Initial?.profileId).toBe('wheel_leg');
+    expect(hostRed3Initial?.position.x).toBeCloseTo(1.75, 2);
+    expect('left_hip_joint' in (hostRed3Initial?.joints ?? {})).toBe(true);
+    expect(receivedRoomMetasOnGuest.some((m) => m.simConfig?.slotVehicles?.['3'] === 'wheel_leg')).toBe(true);
+
+    // 2. Guest hot-swaps Red 3 from wheel_leg -> tunnel_sentry!
+    receivedRoomMetasOnGuest.length = 0;
+    expect(guestMgr.selectVehicle('tunnel_sentry', 3)).toBe(true);
+    await guestSession.setLocalPlayerSeat(3, 'tunnel_sentry', 1);
+    guestSession.stepFrame(0.016);
+    guestBridge.pumpNow(Date.now() + 50, true);
+    await new Promise((r) => setTimeout(r, 70));
+
+    hostSession.stepFrame(0.016);
+    const hostRed3Swapped = hostSession.getLatestRenderFrame().robots.find((r) => r.robotId === 3);
+    expect(hostRed3Swapped).toBeDefined();
+    expect(hostRed3Swapped?.profileId).toBe('tunnel_sentry');
+    // Position preserved in-place (NOT teleported back to default Red 3 spawn x=4.35)
+    expect(hostRed3Swapped!.position.x).toBeCloseTo(1.75, 1);
+    // Clean tunnel_sentry joints & ZERO wheel_leg joint leak!
+    expect(hostRed3Swapped!.joints).toHaveProperty('yaw1_joint');
+    expect(hostRed3Swapped!.joints).toHaveProperty('pitch1_joint');
+    expect(hostRed3Swapped!.joints).toHaveProperty('uwb_joint');
+    expect(hostRed3Swapped!.joints).not.toHaveProperty('left_hip_joint');
+    expect(hostRed3Swapped!.joints).not.toHaveProperty('left_knee_joint');
+    expect(hostRed3Swapped!.joints).not.toHaveProperty('right_hip_joint');
+    expect(hostRed3Swapped!.joints).not.toHaveProperty('gimbal_yaw_joint');
+    expect(hostRed3Swapped!.joints).not.toHaveProperty('gimbal_pitch_joint');
+
+    // Host broadcasts updated slotVehicles in RoomMeta & updates member profileId!
+    const hostGuestMember = hostMgr.getSnapshot().members.find((m) => m.publicPlayerId === guestId.publicPlayerId);
+    expect(hostGuestMember?.profileId).toBe('tunnel_sentry');
+    expect(
+      receivedRoomMetasOnGuest.some((m) => m.simConfig?.slotVehicles?.['3'] === 'tunnel_sentry'),
+    ).toBe(true);
+    expect(
+      guestMgr.getSnapshot().members.find((m) => m.publicPlayerId === guestId.publicPlayerId)?.profileId,
+    ).toBe('tunnel_sentry');
+
+    // 3. Reverse direction: Host enters Blue 3 as wheel_leg, then hot-swaps to tunnel_sentry -> Guest hot-swaps too (even with MatchTick!)
+    expect(hostMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+    await hostSession.setLocalPlayerSeat(103, 'wheel_leg', 1);
+    hostBridge.pumpNow(Date.now() + 100, true);
+    await new Promise((r) => setTimeout(r, 60));
+    guestSession.stepFrame(0.016);
+    expect(guestSession.getLatestRenderFrame().robots.find((r) => r.robotId === 103)?.profileId).toBe('wheel_leg');
+
+    expect(hostMgr.selectVehicle('tunnel_sentry', 103)).toBe(true);
+    await hostSession.setLocalPlayerSeat(103, 'tunnel_sentry', 1);
+    hostSession.stepFrame(0.016);
+    hostBridge.pumpNow(Date.now() + 200, true);
+    await new Promise((r) => setTimeout(r, 70));
+    guestSession.stepFrame(0.016);
+
+    const guestBlue3Swapped = guestSession.getLatestRenderFrame().robots.find((r) => r.robotId === 103);
+    expect(guestBlue3Swapped?.profileId).toBe('tunnel_sentry');
+    expect(guestBlue3Swapped?.joints).toHaveProperty('yaw1_joint');
+    expect(guestBlue3Swapped?.joints).not.toHaveProperty('left_hip_joint');
+
+    hostBridge.stop();
+    guestBridge.stop();
+    hostSession.dispose();
+    guestSession.dispose();
+    await guestMgr.dispose();
+    await hostMgr.dispose();
+  });
+
+  it('syncs Host & Guest seats immediately to meshTopologyAdapter (红3 instead of stuck 观战) and cleans up ghost remote robots on logout', async () => {
+    const MockBc = createMockBroadcastChannelHub();
+    const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    const hostId = await hostIdSvc.createIdentity('TopoHost');
+    const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    const guestId = await guestIdSvc.createIdentity('TopoGuest');
+
+    const hostMgr = new UnifiedMultiplayerManager({
+      identityService: hostIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-topo-seat',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+    const guestMgr = new UnifiedMultiplayerManager({
+      identityService: guestIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-topo-seat',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+
+    const hostSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmul2027_3v3',
+      initialRobotId: 0,
+      initialCameraMode: 3,
+    });
+    const guestSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmul2027_3v3',
+      initialRobotId: 0,
+      initialCameraMode: 3,
+    });
+    await hostSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3);
+    await guestSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3);
+
+    const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, { enableFallbackTimer: false });
+    const guestBridge = new MultiplayerSessionBridge(guestMgr, guestSession, { enableFallbackTimer: false });
+    hostBridge.start();
+    guestBridge.start();
+
+    await hostMgr.hostRoom({
+      roomName: 'Topology Sync Room',
+      arenaId: 'rmul2027_3v3',
+      venueId: 'default_studio',
+      roomCode: '828282',
+      broadcastInLobby: false,
+      role: 1,
+      robotId: 0,
+    });
+    await guestMgr.joinRoomByCode('828282');
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Initially both are Spectator ('观战')
+    const initialTopo = buildRoomTopologyModel({
+      members: hostMgr.getSnapshot().members,
+      selfPeerId: hostMgr.getSelfPeerId(),
+    });
+    expect(initialTopo.nodes.every((n) => n.seat.short === '观战')).toBe(true);
+
+    // Guest logs into Red 3, Host logs into Blue 3 -> Topology immediately shows 红3 & 蓝3 on BOTH ends!
+    expect(guestMgr.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
+    await guestSession.setLocalPlayerSeat(3, 'wheel_leg', 1);
+    expect(hostMgr.selectSeat(103, 0, 'tunnel_sentry').ok).toBe(true);
+    await hostSession.setLocalPlayerSeat(103, 'tunnel_sentry', 1);
+
+    guestBridge.pumpNow(Date.now(), true);
+    hostBridge.pumpNow(Date.now(), true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const hostTopo = buildRoomTopologyModel({
+      members: hostMgr.getSnapshot().members,
+      selfPeerId: hostMgr.getSelfPeerId(),
+    });
+    const guestTopo = buildRoomTopologyModel({
+      members: guestMgr.getSnapshot().members,
+      selfPeerId: guestMgr.getSelfPeerId(),
+    });
+    expect(hostTopo.nodes.find((n) => n.displayName === guestId.displayName)?.seat.short).toBe('红3');
+    expect(hostTopo.nodes.find((n) => n.displayName === hostId.displayName)?.seat.short).toBe('蓝3');
+    expect(guestTopo.nodes.find((n) => n.displayName === guestId.displayName)?.seat.short).toBe('红3');
+    expect(guestTopo.nodes.find((n) => n.displayName === hostId.displayName)?.seat.short).toBe('蓝3');
+
+    hostSession.stepFrame(0.016);
+    guestSession.stepFrame(0.016);
+    expect(hostSession.getLatestRenderFrame().robots.some((r) => r.robotId === 3)).toBe(true);
+    expect(guestSession.getLatestRenderFrame().robots.some((r) => r.robotId === 103)).toBe(true);
+
+    // Guest logs out to Spectator -> Host immediately shows 观战 AND removes ghost remote robot #3!
+    expect(guestMgr.selectSeat(0, 1).ok).toBe(true);
+    await guestSession.setLocalPlayerSeat(0, 'wheel_leg', 3);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const hostTopoAfterGuestLogout = buildRoomTopologyModel({
+      members: hostMgr.getSnapshot().members,
+      selfPeerId: hostMgr.getSelfPeerId(),
+    });
+    expect(hostTopoAfterGuestLogout.nodes.find((n) => n.displayName === guestId.displayName)?.seat.short).toBe('观战');
+    expect(hostMgr.remoteSync.getLatestRobotPose(3)).toBeNull();
+    expect(hostSession.getPhysicsBridge().getRobotState(3)).toBeNull();
+    expect(hostSession.getLatestRenderFrame().robots.some((r) => r.robotId === 3)).toBe(false);
+
+    // Host logs out to Spectator -> Guest immediately removes ghost remote robot #103!
+    expect(hostMgr.selectSeat(0, 1).ok).toBe(true);
+    await hostSession.setLocalPlayerSeat(0, 'tunnel_sentry', 3);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(guestMgr.remoteSync.getLatestRobotPose(103)).toBeNull();
+    expect(guestSession.getPhysicsBridge().getRobotState(103)).toBeNull();
+    expect(guestSession.getLatestRenderFrame().robots.some((r) => r.robotId === 103)).toBe(false);
+
+    hostBridge.stop();
+    guestBridge.stop();
+    hostSession.dispose();
+    guestSession.dispose();
+    await guestMgr.dispose();
+    await hostMgr.dispose();
+  });
+
+  it('preserves remote robots in WebLocalSession when switching profile mid-arena and formats all HostMigration events into clean Chinese toasts', async () => {
+    useAppStore.getState().resetStore();
+    const MockBc = createMockBroadcastChannelHub();
+    const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    await hostIdSvc.createIdentity('MidArenaHost');
+
+    const mp = new UnifiedMultiplayerManager({
+      identityService: hostIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-midarena-switch',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmul2027_3v3',
+      initialRobotId: 3,
+      initialCameraMode: 1,
+    });
+    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3, 1);
+
+    // Bring remote robot #103 online at a non-spawn position as tunnel_sentry
+    session.setRemotePlayerOnline(103, true, 'tunnel_sentry');
+    session.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(
+      103,
+      { x: -2.4, y: 1.6, z: 0.25 },
+      { x: 0, y: 0, z: 0, w: 1 },
+    );
+
+    const startSoloSpy = vi.fn().mockResolvedValue(undefined);
+    registerRuntimeCommands({
+      session,
+      assets: {} as never,
+      multiplayer: mp,
+      turnResolver: {} as never,
+      engineBridge: {} as never,
+      registerCustomPackage: () => {},
+      switchArenaPreview: async () => {},
+      startSoloSession: startSoloSpy,
+      joinRoomByCode: async () => {},
+    });
+
+    // Host opens room from active arena with preserveArenaSession=true -> registers Red 3 (NOT Spectator!)
+    const st = useAppStore.getState();
+    st.setScreen('arena');
+    st.setArenaId('rmul2027_3v3');
+    st.setVenueId('default_studio');
+    st.setSelectedTeam('red');
+    st.setSelectedRobotId(3);
+    st.setSelectedProfileId('wheel_leg');
+
+    await useAppStore.getState().commands.createRoom?.({
+      roomName: 'Mid-Arena Room',
+      arenaId: 'rmul2027_3v3',
+      venueId: 'default_studio',
+      rules: { ...DEFAULT_LOBBY_RULES },
+      preserveArenaSession: true,
+    });
+    expect(mp.getSnapshot().members[0]?.role).toBe(0);
+    expect(mp.getSnapshot().members[0]?.robotId).toBe(3);
+    expect(mp.getSnapshot().members[0]?.profileId).toBe('wheel_leg');
+
+    // Switch local Red 3 profile to tunnel_sentry mid-arena via switchPlayerRobot
+    await useAppStore.getState().commands.switchPlayerRobot?.({
+      team: 'red',
+      robotId: 3,
+      profileId: 'tunnel_sentry',
+      controlSource: 'direct',
+    });
+
+    // MUST NOT call startSoloSession (startArena) and MUST NOT wipe remote robot #103!
+    expect(startSoloSpy).not.toHaveBeenCalled();
+    expect(session.getLocalProfileId()).toBe('tunnel_sentry');
+    expect(mp.getSnapshot().members[0]?.profileId).toBe('tunnel_sentry');
+    const remote103 = session.getPhysicsBridge().getRobotState(103);
+    expect(remote103).not.toBeNull();
+    expect(remote103?.profileId).toBe('tunnel_sentry');
+    expect(remote103?.position.x).toBeCloseTo(-2.4, 2);
+    expect(remote103?.position.y).toBeCloseTo(1.6, 2);
+    expect(session.getLatestRenderFrame().robots.some((r) => r.robotId === 103)).toBe(true);
+
+    // Verify formatHostMigrationToastZh formats ALL HostMigrationEvent kinds into crisp Chinese (ZERO raw English)
+    const sampleMembers: RoomMemberView[] = [
+      {
+        peerId: 'peer-hex-abcdef1234',
+        publicPlayerId: '1000-2000-3002',
+        displayName: '云台手小明',
+        role: 0,
+        robotId: 103,
+        profileId: 'wheel_leg',
+        isReady: true,
+        isOwner: false,
+        isAdmin: true,
+        isOnline: true,
+        isVerifiedIdentity: true,
+        connectionPath: 'lan-direct',
+        rttMs: 5,
+        hasLocalEngine: false,
+      },
+    ];
+    const baseEvt: Omit<HostMigrationEvent, 'kind' | 'message'> = {
+      authorityEpoch: 2,
+      actingHostPeerId: 'peer-hex-abcdef1234',
+      actingHostPublicId: '1000-2000-3002',
+      originalHostPublicId: '1000-2000-3001',
+      unreachablePeerIds: [],
+      status: 'migrated',
+      timestampMs: Date.now(),
+    };
+
+    const zhElection = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'election-started', message: 'Host election started: original host lost' },
+      sampleMembers,
+    );
+    expect(zhElection?.message).toBe('原房主离线，正在切换代理房主…');
+
+    const zhMigratedNamed = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'host-migrated', message: 'Acting host switched to peer-hex-abcdef1234' },
+      sampleMembers,
+    );
+    expect(zhMigratedNamed?.message).toBe('已由 云台手小明 接任代理房主');
+    expect(zhMigratedNamed?.message).not.toContain('peer-hex-abcdef1234');
+
+    const zhMigratedAnon = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'host-migrated', actingHostPeerId: 'unknown-id', actingHostPublicId: null, message: 'Acting host switched' },
+      sampleMembers,
+    );
+    expect(zhMigratedAnon?.message).toBe('代理房主已切换');
+
+    const zhOwnerReturnOk = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'owner-return-completed', message: 'Original host returned and reclaimed authority' },
+      sampleMembers,
+    );
+    expect(zhOwnerReturnOk?.kind).toBe('success');
+    expect(zhOwnerReturnOk?.message).toBe('原房主已重连并恢复房主权限');
+
+    const zhOwnerReturnRej = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'owner-return-rejected', message: 'Rejected owner return proof from peer-evil' },
+      sampleMembers,
+    );
+    expect(zhOwnerReturnRej?.kind).toBe('warning');
+    expect(zhOwnerReturnRej?.message).toBe('房主身份校验未通过，已保持当前房主');
+
+    const zhDegraded = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'degraded-partial-mesh', message: 'Degraded partial mesh detected' },
+      sampleMembers,
+    );
+    expect(zhDegraded?.kind).toBe('warning');
+    expect(zhDegraded?.message).toBe('部分成员连接不稳定，正在尝试重连');
+
+    // Verify bindMultiplayerStoreSync pushes Chinese toast (NEVER raw English evt.message) on hostMigrationEvent
+    let migrationListener: ((evt: HostMigrationEvent) => void) | null = null;
+    const fakeMpForToast = {
+      getSnapshot: () => ({ members: sampleMembers }),
+      subscribe: () => () => {},
+      onHostMigrationEvent: (cb: (evt: HostMigrationEvent) => void) => {
+        migrationListener = cb;
+        return () => {};
+      },
+    };
+    bindMultiplayerStoreSync(fakeMpForToast as never);
+    const toastCountBefore = useAppStore.getState().toastNotifications.length;
+    migrationListener!({
+      ...baseEvt,
+      kind: 'owner-return-completed',
+      message: 'Original host returned and resumed authority at epoch 3',
+    });
+    const toastsAfter = useAppStore.getState().toastNotifications;
+    expect(toastsAfter.length).toBe(toastCountBefore + 1);
+    expect(toastsAfter[toastsAfter.length - 1].message).toBe('原房主已重连并恢复房主权限');
+    expect(toastsAfter[toastsAfter.length - 1].message).not.toMatch(/[A-Za-z]{4,}/);
+
+    session.dispose();
+    await mp.dispose();
+    useAppStore.getState().resetStore();
   });
 });

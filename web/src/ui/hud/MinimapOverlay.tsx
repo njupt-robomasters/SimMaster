@@ -1,12 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
-  computeHudScale, computeMinimapFieldRect, derive3v3ControlZones, filterVisibleRobotsForMinimap,
+  computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
-  RMUC_7V7_STRUCTURES, RMUL_3V3_CONTROL_ZONES, TACTICAL_COLORS, worldToMinimapPixel,
+  RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad,
 } from './hudUtils';
+
+const OFFICIAL_RED = '#E63946';
+const OFFICIAL_RED_BRIGHT = '#FF4655';
+const OFFICIAL_BLUE = '#1FA4F5';
+const OFFICIAL_BLUE_BRIGHT = '#28B2FF';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
@@ -93,14 +98,14 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
   drawPolygon(ctx, [p(1, -6.9), p(-3.5, -6.9), p(-4.5, -2.2), p(-4.2, 1.8), p(-1, 6.9), p(3.5, 6.9), p(4.5, 2.2), p(4.2, -1.8)], '#223040', 'rgba(122,148,176,0.40)');
 
   const redSup = p(11.8, -5.1), blueSup = p(-11.8, 5.1), center = p(0, 0);
-  drawRegularPoly(ctx, redSup.x, redSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(230,57,70,0.70)', '#253244');
-  drawRegularPoly(ctx, blueSup.x, blueSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(31,168,232,0.70)', '#253244');
+  drawRegularPoly(ctx, redSup.x, redSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(230,57,70,0.75)', '#253244');
+  drawRegularPoly(ctx, blueSup.x, blueSup.y, 1.8 * rect.scale, 8, Math.PI / 8, 'rgba(31,164,245,0.75)', '#253244');
   drawRegularPoly(ctx, center.x, center.y, 0.92 * rect.scale, 8, Math.PI / 8, 'rgba(255,255,255,0.72)', '#111822');
 
   const rf = p(RMUC_7V7_STRUCTURES.redFortress.x, RMUC_7V7_STRUCTURES.redFortress.y);
   const bf = p(RMUC_7V7_STRUCTURES.blueFortress.x, RMUC_7V7_STRUCTURES.blueFortress.y);
-  drawRegularPoly(ctx, rf.x, rf.y, 1.12 * rect.scale, 6, 0, 'rgba(230,57,70,0.82)', 'rgba(30,42,56,0.85)');
-  drawRegularPoly(ctx, bf.x, bf.y, 1.12 * rect.scale, 6, 0, 'rgba(31,168,232,0.82)', 'rgba(30,42,56,0.85)');
+  drawRegularPoly(ctx, rf.x, rf.y, 1.12 * rect.scale, 6, 0, 'rgba(230,57,70,0.85)', 'rgba(30,42,56,0.85)');
+  drawRegularPoly(ctx, bf.x, bf.y, 1.12 * rect.scale, 6, 0, 'rgba(31,164,245,0.85)', 'rgba(30,42,56,0.85)');
 }
 
 /**
@@ -112,11 +117,12 @@ export function MinimapOverlay({
   snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose, pings = [],
   defaultCollapsed = false, onPing, onTacticalMove, embedded = false,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
-  controlZones, rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale,
+  rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale,
 }: MinimapOverlayProps) {
   const scale = useLocalHudScale(hudScale);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
+  const [pingAnimTick, setPingAnimTick] = useState(0);
   const [imgTick, setImgTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement | null>>(new Map());
@@ -124,8 +130,15 @@ export function MinimapOverlay({
 
   const arenaId = snapshot.arenaId;
   const imgUrl = getMinimapImageUrl(arenaId);
-  const resolved3v3Zones = arenaId === 'rmul2027_3v3' ? derive3v3ControlZones(snapshot, controlZones) : [];
-  const allPings = [...pings, ...localPings];
+  const isControlledPings = Boolean(onPing);
+  const allPings = useMemo(
+    () => (isControlledPings ? pings : localPings.length === 0 ? pings : [...pings, ...localPings]),
+    [isControlledPings, pings, localPings],
+  );
+
+  useEffect(() => {
+    setLocalPings((prev) => (prev.length === 0 ? prev : []));
+  }, [arenaId]);
 
   useEffect(() => {
     if (typeof Image === 'undefined' || imageCacheRef.current.has(imgUrl)) return;
@@ -137,13 +150,16 @@ export function MinimapOverlay({
   }, [imgUrl]);
 
   useEffect(() => {
-    if (localPings.length === 0 && pings.length === 0) return;
+    if (allPings.length === 0) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
-      setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
+      if (!isControlledPings) {
+        setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
+      }
+      setPingAnimTick((t) => (t + 1) % 10000);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [localPings.length, pings.length]);
+  }, [allPings.length, isControlledPings]);
 
   useEffect(() => {
     if (collapsed) return;
@@ -196,8 +212,8 @@ export function MinimapOverlay({
         ctx.beginPath(); ctx.arc(px, py, r * 0.54, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * Math.max(0, Math.min(1, hp / 10000)));
         ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
       };
-      drawBaseHex(rb.x, rb.y, snapshot.redBaseHp, TACTICAL_COLORS.red);
-      drawBaseHex(bb.x, bb.y, snapshot.blueBaseHp, TACTICAL_COLORS.blue);
+      drawBaseHex(rb.x, rb.y, snapshot.redBaseHp, OFFICIAL_RED);
+      drawBaseHex(bb.x, bb.y, snapshot.blueBaseHp, OFFICIAL_BLUE);
 
       for (const [team, pt] of [['red', rf], ['blue', bf]] as const) {
         const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
@@ -217,33 +233,15 @@ export function MinimapOverlay({
           ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
         }
       };
-      drawOutpost(ro.x, ro.y, snapshot.redOutpostHp, TACTICAL_COLORS.red);
-      drawOutpost(bo.x, bo.y, snapshot.blueOutpostHp, TACTICAL_COLORS.blue);
-    }
-
-    if (arenaId === 'rmul2027_3v3') {
-      for (const zone of RMUL_3V3_CONTROL_ZONES) {
-        const p0 = worldToMinimapPixel(zone.x - zone.halfW, zone.y - zone.halfD, arenaId, rect);
-        const p1 = worldToMinimapPixel(zone.x + zone.halfW, zone.y + zone.halfD, arenaId, rect);
-        const zx = Math.min(p0.x, p1.x), zy = Math.min(p0.y, p1.y), zw = Math.abs(p1.x - p0.x), zh = Math.abs(p1.y - p0.y);
-        const st = resolved3v3Zones.find((z) => z.id === zone.id);
-        const owner = st?.owner ?? null;
-        ctx.fillStyle = owner === 'red' ? 'rgba(230,57,70,0.25)' : owner === 'blue' ? 'rgba(31,168,232,0.25)' : 'rgba(138,155,176,0.16)';
-        ctx.strokeStyle = st?.contested ? '#F4C461' : owner === 'red' ? 'rgba(230,57,70,0.85)' : owner === 'blue' ? 'rgba(31,168,232,0.85)' : 'rgba(160,180,200,0.55)';
-        ctx.lineWidth = st?.contested ? 1.5 : 1.1;
-        ctx.fillRect(zx, zy, zw, zh); ctx.strokeRect(zx, zy, zw, zh);
-        if (st && st.progressSec > 0.05) {
-          ctx.fillStyle = owner === 'blue' ? TACTICAL_COLORS.blue : TACTICAL_COLORS.red;
-          ctx.fillRect(zx + 1.5, zy + zh - 4, Math.max(1, (zw - 3) * Math.min(1, st.progressSec / Math.max(0.1, st.maxProgressSec))), 3);
-        }
-      }
+      drawOutpost(ro.x, ro.y, snapshot.redOutpostHp, OFFICIAL_RED);
+      drawOutpost(bo.x, bo.y, snapshot.blueOutpostHp, OFFICIAL_BLUE);
     }
 
     const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility, spottedRobotIds);
     for (const r of visibleRobots) {
       const pt = worldToMinimapPixel(r.x, r.y, arenaId, rect);
       const isSelf = Boolean(r.isLocalPlayer);
-      const teamCol = r.team === 'red' ? TACTICAL_COLORS.red : TACTICAL_COLORS.blue;
+      const teamCol = r.team === 'red' ? OFFICIAL_RED : OFFICIAL_BLUE;
       const angle = worldYawToMinimapAngleRad(r.gimbalYawRad ?? r.yawRad);
       if (isSelf) {
         ctx.beginPath(); ctx.moveTo(pt.x, pt.y);
@@ -277,7 +275,7 @@ export function MinimapOverlay({
       const age = now - ping.createdAtMs, ttl = ping.ttlMs ?? 3200;
       if (age < 0 || age > ttl) continue;
       const pt = worldToMinimapPixel(ping.x, ping.y, arenaId, rect);
-      const col = ping.team === 'red' ? TACTICAL_COLORS.redBright : ping.team === 'blue' ? TACTICAL_COLORS.blueBright : TACTICAL_COLORS.gold;
+      const col = ping.team === 'red' ? OFFICIAL_RED_BRIGHT : ping.team === 'blue' ? OFFICIAL_BLUE_BRIGHT : TACTICAL_COLORS.gold;
       ctx.globalAlpha = Math.max(0, 1 - age / ttl);
       ctx.beginPath(); ctx.arc(pt.x, pt.y, 6 + ((age * 0.03) % 15), 0, Math.PI * 2); ctx.strokeStyle = col; ctx.lineWidth = 1.7; ctx.stroke();
       ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
@@ -287,7 +285,7 @@ export function MinimapOverlay({
     ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }, [
     arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility, observerPose,
-    allPings, resolved3v3Zones, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
+    allPings, pingAnimTick, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
     snapshot.redBaseHp, snapshot.redOutpostHp, snapshot.territories, spottedRobotIds, viewerTeam,
   ]);
 
@@ -302,8 +300,14 @@ export function MinimapOverlay({
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const world = toWorldCoords(e);
     if (!world) return;
-    setLocalPings((prev) => [...prev.slice(-6), { id: pingSeqRef.current++, x: world.x, y: world.y, team: viewerTeam, createdAtMs: Date.now(), ttlMs: 3200 }]);
-    onPing?.(world.x, world.y, arenaId);
+    if (onPing) {
+      onPing(world.x, world.y, arenaId);
+    } else {
+      setLocalPings((prev) => [
+        ...prev.slice(-6),
+        { id: pingSeqRef.current++, x: world.x, y: world.y, team: viewerTeam, createdAtMs: Date.now(), ttlMs: 3200 },
+      ]);
+    }
     if (e.shiftKey) onTacticalMove?.(world.x, world.y, arenaId);
   };
 

@@ -309,7 +309,7 @@ describe('Plan B — 2027 Outpost 5-Second Capture / Full-Control Progress Ring'
     expect(temp.activeTeam).toBe('blue');
     expect(temp.glyph).toBe('临');
 
-    // 5. Consolidating full control (2.0s / 5s) -> 40% ring in recovering/consolidating team color, glyph '临'
+    // 5. Temporary control retreating after leaving (2.0s / 5s) -> drains 100% -> 60% in ORIGINAL temporaryOwner color
     const consolidating = resolveOutpostRingState(
       'red',
       makeTerritory({
@@ -320,9 +320,9 @@ describe('Plan B — 2027 Outpost 5-Second Capture / Full-Control Progress Ring'
       }),
     );
     expect(consolidating.mode).toBe('consolidating');
-    expect(consolidating.progress).toBeCloseTo(0.4, 5);
-    expect(consolidating.activeTeam).toBe('red');
-    expect(consolidating.trackTeam).toBe('blue');
+    expect(consolidating.progress).toBeCloseTo(0.6, 5);
+    expect(consolidating.activeTeam).toBe('blue');
+    expect(consolidating.trackTeam).toBe('red');
     expect(consolidating.glyph).toBe('临');
 
     // SVG output: 46x46 compact ring, amber contested border, zero 剩余重建次数 text
@@ -417,5 +417,93 @@ describe('RMUL 2027 1V1 Standby Clock & Arena ToastStack Clearance', () => {
       Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true });
       Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
     }
+  });
+
+  it('clears the golden Base invulnerable border when Base is destroyed (0 HP), invulnerability is unlocked, or Outpost is converted to the opponent', () => {
+    // 1. Destroyed Red Base (0 HP) even with Red Outpost alive -> Red border MUST be hidden; Blue remains invulnerable
+    const destroyedRedHtml = renderToStaticMarkup(
+      React.createElement(TopScoreboardBar, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          redBaseHp: 0,
+          blueBaseHp: 5000,
+          redOutpostHp: 1000,
+          blueOutpostHp: 1000,
+          redBaseInvulnerable: false,
+          blueBaseInvulnerable: true,
+        }),
+        viewerTeam: 'spectator',
+        localRobotId: null,
+        renderStats: BASE_RENDER_STATS,
+        perf: BASE_PERF,
+        collapsed: false,
+        onToggleCollapse: () => {},
+      }),
+    );
+    expect(destroyedRedHtml.match(/data-base-invincible="true"/g)?.length).toBe(1);
+
+    // 2. Red Outpost converted to Blue full ownership (500 HP, temporaryOwner = 'none', fullOwner = 'blue') -> Red Base is NO longer invulnerable
+    const convertedOutpostHtml = renderToStaticMarkup(
+      React.createElement(TopScoreboardBar, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          redBaseHp: 5000,
+          blueBaseHp: 5000,
+          redOutpostHp: 500,
+          blueOutpostHp: 1000,
+          territories: [
+            {
+              team: 'red',
+              kind: 0,
+              fullOwner: 'blue',
+              temporaryOwner: 'none',
+              captureProgressSeconds: 0,
+              fullControlProgressSeconds: 0,
+              highGroundHolder: 'none',
+              redActive: false,
+              blueActive: false,
+            },
+            {
+              team: 'blue',
+              kind: 0,
+              fullOwner: 'blue',
+              temporaryOwner: 'none',
+              captureProgressSeconds: 0,
+              fullControlProgressSeconds: 0,
+              highGroundHolder: 'none',
+              redActive: false,
+              blueActive: false,
+            },
+          ],
+        }),
+        viewerTeam: 'spectator',
+        localRobotId: null,
+        renderStats: BASE_RENDER_STATS,
+        perf: BASE_PERF,
+        collapsed: false,
+        onToggleCollapse: () => {},
+      }),
+    );
+    expect(convertedOutpostHtml.match(/data-base-invincible="true"/g)?.length).toBe(1);
+
+    // 3. Explicit unlocked state on both bases -> zero golden borders
+    const unlockedHtml = renderToStaticMarkup(
+      React.createElement(TopScoreboardBar, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          redBaseHp: 5000,
+          blueBaseHp: 5000,
+          redBaseInvulnerable: false,
+          blueBaseInvulnerable: false,
+        }),
+        viewerTeam: 'spectator',
+        localRobotId: null,
+        renderStats: BASE_RENDER_STATS,
+        perf: BASE_PERF,
+        collapsed: false,
+        onToggleCollapse: () => {},
+      }),
+    );
+    expect(unlockedHtml).not.toContain('data-base-invincible="true"');
   });
 });

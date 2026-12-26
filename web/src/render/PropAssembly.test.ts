@@ -12,8 +12,18 @@ import {
   calibrateStructuralPropMaterial,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
+  resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
 } from './ArenaPropMaterials';
+import {
+  coreAngleToTickSlot,
+  matchesCoreTickSlot,
+} from './props/arenaPropAnimator';
+import {
+  CORE_ALIGN_GREEN,
+  CORE_UNLIT_FROSTED,
+  DIFFUSER_DARK,
+} from './props/arenaPropTextures';
 import {
   OUTPOST_MAX_HP_REF,
   PROP_GROUP_CROWN_BLUE,
@@ -313,13 +323,24 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(redBlade0.material.emissiveIntensity).toBe(bladeAtT1);
     expect(redBullseye0.material.emissiveIntensity).toBe(bullseyeAtT1);
 
-    // 3. Tech core outer ring illuminates cleanly once arm is actively deployed
+    // 3. Tech core outer ring stays OFF when idle even if joints are moved, and illuminates at stage 1
     updatePropEmissiveMaterials(
       targets,
-      { ...REST_PROPS, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
+      { ...REST_PROPS, redCoreStage: 0, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
+      0.1,
+    );
+    expect(coreRing0.material.emissiveIntensity).toBe(0);
+    expect(coreRing12.material.emissiveIntensity).toBe(0);
+
+    updatePropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redCoreStage: 1, redCoreTurnDeg: 25, redCoreJoints: { lift: 50, pitch: 45 } },
       0.1,
     );
     expect(coreRing0.material.emissiveIntensity).toBeGreaterThan(1);
+    expect(coreRing0.material.emissive.r).toBeCloseTo(1, 3);
+    expect(coreRing0.material.emissive.g).toBeCloseTo(1, 3);
+    expect(coreRing0.material.emissive.b).toBeCloseTo(1, 3);
 
     // 4. Main Menu OrbitMenu normalization clears spurious menu rune bits while leaving live arena untouched
     const menuOrbitFrame: RenderFrameState = {
@@ -851,5 +872,585 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     for (const d of disposables) d.dispose();
     barMesh.geometry.dispose();
+  });
+
+  it('isolates dynamic emissiveMap LEDs from shared 1x1 GLB dummy maps (WebGPU cache parity) and updates Outpost & Base HP columns cleanly including destroyed->flipped rebuild', () => {
+    const disposables: Array<{ dispose(): void }> = [];
+    const dummyWhiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+
+    const mkGlbLedMat = (name: string) =>
+      new THREE.MeshStandardMaterial({
+        name,
+        map: dummyWhiteTex,
+        roughnessMap: dummyWhiteTex,
+        metalnessMap: dummyWhiteTex,
+        emissiveMap: dummyWhiteTex,
+      });
+
+    // 1. Outpost geometry: recessed vertical HP backplane (role 4 spanning 0.055..1.019) promotes to role 16,
+    //    while top static armor (1.388..1.426) and rotor armor (0.977..1.243) remain constant-ON role 4.
+    const outpostBackplaneMesh = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.964, 0.04));
+    outpostBackplaneMesh.position.set(0, 0.537, 0.16);
+    const outpostTopArmorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.038, 0.14));
+    outpostTopArmorMesh.position.set(0.07, 1.407, 0);
+    const outpostRotorArmorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.266, 0.55));
+    outpostRotorArmorMesh.position.set(0, 1.11, 0);
+
+    expect(resolveEffectivePropLightRole(outpostBackplaneMesh, 4)).toBe(16);
+    expect(resolveEffectivePropLightRole(outpostTopArmorMesh, 4)).toBe(4);
+    expect(resolveEffectivePropLightRole(outpostRotorArmorMesh, 4)).toBe(4);
+
+    // 2. Prepare interactive targets with shared dummy 1x1 white GLB texture on all slots
+    const outpostBarMesh = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.581, 0.04));
+    outpostBarMesh.position.set(0, 0.7315, 0.17);
+    const baseCoreMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07));
+    baseCoreMesh.position.set(11.61, 0.859, 0);
+    const basePetalMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.416, 0.08));
+    basePetalMesh.position.set(11.42, 0.822, 0.29);
+
+    const staticArmorMat = mkGlbLedMat('Prop LEDs red (role 4)');
+    const staticArmorTarget = prepareInteractivePropLightTarget(
+      outpostTopArmorMesh,
+      staticArmorMat,
+      4,
+      0,
+      0,
+      27,
+      disposables,
+    );
+    const outpostBarMat = mkGlbLedMat('Prop LEDs red (role 16)');
+    const outpostBarTarget = prepareInteractivePropLightTarget(
+      outpostBarMesh,
+      outpostBarMat,
+      16,
+      0,
+      0,
+      27,
+      disposables,
+    );
+    const basePetalMat = mkGlbLedMat('Prop LEDs red (role 2)');
+    const basePetalTarget = prepareInteractivePropLightTarget(
+      basePetalMesh,
+      basePetalMat,
+      2,
+      0,
+      0,
+      3,
+      disposables,
+    );
+    const baseCoreMat = mkGlbLedMat('Base light core red (role 3)');
+    const baseCoreTarget = prepareInteractivePropLightTarget(
+      baseCoreMesh,
+      baseCoreMat,
+      3,
+      0,
+      0,
+      0,
+      disposables,
+    );
+    const baseSleeveMat = createOpticalCrystalSleeveMaterial(mkGlbLedMat('Crystal sleeve'), 0);
+    const baseSleeveTarget = prepareInteractivePropLightTarget(
+      baseCoreMesh,
+      baseSleeveMat,
+      10,
+      0,
+      0,
+      0,
+      disposables,
+    );
+    const runeBladeMat = mkGlbLedMat('Energy blade (role 1)');
+    const runeBladeTarget = prepareInteractivePropLightTarget(
+      outpostBarMesh,
+      runeBladeMat,
+      1,
+      0,
+      0,
+      1,
+      disposables,
+    );
+
+    // Every interactive LED material clears dummy map/roughnessMap/metalnessMap so WebGPU TextureNode
+    // can never deduplicate emissiveMap into map; static LEDs drop dummy emissiveMap; dynamic LEDs
+    // get a distinct customProgramCacheKey preventing Nodes.nodeBuilderCache collisions.
+    for (const m of [staticArmorMat, outpostBarMat, basePetalMat, baseCoreMat, baseSleeveMat, runeBladeMat]) {
+      expect(m.map).toBeNull();
+      expect(m.roughnessMap).toBeNull();
+      expect(m.metalnessMap).toBeNull();
+    }
+    expect(staticArmorMat.emissiveMap).toBeNull();
+    expect(runeBladeMat.emissiveMap).toBeNull();
+    for (const dynMat of [outpostBarMat, basePetalMat, baseCoreMat]) {
+      expect(dynMat.emissiveMap).not.toBeNull();
+      expect(dynMat.emissiveMap).not.toBe(dummyWhiteTex);
+      expect(dynMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
+    }
+    expect(runeBladeMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
+
+    const rowVal = (strip: NonNullable<typeof outpostBarTarget.hpDataStrip>, row: number) =>
+      strip.buffers[strip.activeSlot][row * strip.width * 4];
+
+    const targets = [
+      staticArmorTarget,
+      outpostBarTarget,
+      basePetalTarget,
+      baseCoreTarget,
+      baseSleeveTarget,
+    ];
+    const tracker = { baseMaxHp: 10000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+
+    // 3. Outpost HP 100% -> 50% -> 20% -> 0% -> destroyed & converted to Blue at 50% (500 HP) & 20% (200 HP)
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 10000, redBaseOpening: 1.0, redOutpostHp: 1000, redOutpostOwner: 'red' },
+      0.1,
+      tracker,
+      null,
+    );
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 0)).toBe(255);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 62)).toBe(255);
+    expect(outpostBarMat.emissive.r).toBeGreaterThan(0.9);
+
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 5000, redBaseOpening: 1.0, redOutpostHp: 500, redOutpostOwner: 'red' },
+      0.2,
+      tracker,
+      null,
+    );
+    // Outpost 50% HP: lower half lit (row 20), upper quarter strictly dark (row 48)
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 20)).toBe(255);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 48)).toBe(0);
+    // Base 50% HP (5000 / 10000): BOTH exterior petal (role 2) and inner core (role 3) match 50% fill
+    expect(rowVal(basePetalTarget.hpDataStrip!, 20)).toBe(255);
+    expect(rowVal(basePetalTarget.hpDataStrip!, 48)).toBe(0);
+    expect(rowVal(baseCoreTarget.hpDataStrip!, 20)).toBe(255);
+    expect(rowVal(baseCoreTarget.hpDataStrip!, 48)).toBe(0);
+
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2000, redBaseOpening: 1.0, redOutpostHp: 200, redOutpostOwner: 'red' },
+      0.3,
+      tracker,
+      null,
+    );
+    // Outpost & Base 20% HP: bottom 15% lit (row 8), above 50% strictly dark (row 32)
+    for (const strip of [
+      outpostBarTarget.hpDataStrip!,
+      basePetalTarget.hpDataStrip!,
+      baseCoreTarget.hpDataStrip!,
+    ]) {
+      expect(rowVal(strip, 8)).toBe(255);
+      expect(rowVal(strip, 32)).toBe(0);
+      expect(rowVal(strip, 60)).toBe(0);
+    }
+
+    // Destroyed Outpost (0 HP): completely off
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2000, redBaseOpening: 1.0, redOutpostHp: 0, redOutpostOwner: 'red' },
+      0.4,
+      tracker,
+      null,
+    );
+    expect(outpostBarMat.emissiveIntensity).toBe(0);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 0)).toBe(0);
+
+    // Converted/rebuilt to Blue team at 500 HP (50%): switches to Blue AND fills ONLY 50% (NOT 100%!)
+    const verBeforeRebuild = outpostBarMat.version;
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2000, redBaseOpening: 1.0, redOutpostHp: 500, redOutpostOwner: 'blue' },
+      0.5,
+      tracker,
+      null,
+    );
+    expect(outpostBarMat.version).toBeGreaterThan(verBeforeRebuild);
+    expect(outpostBarMat.emissive.b).toBeGreaterThan(0.9);
+    expect(outpostBarMat.emissive.r).toBeLessThan(0.1);
+    expect(outpostBarMat.emissiveIntensity).toBeGreaterThan(4.0);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 20)).toBe(255);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 48)).toBe(0);
+
+    // Converted Blue outpost damaged down to 200 HP (20%): stays Blue and drops to 20% height
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2000, redBaseOpening: 1.0, redOutpostHp: 200, redOutpostOwner: 'blue' },
+      0.6,
+      tracker,
+      null,
+    );
+    expect(outpostBarMat.emissive.b).toBeGreaterThan(0.9);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 8)).toBe(255);
+    expect(rowVal(outpostBarTarget.hpDataStrip!, 32)).toBe(0);
+
+    expect(runeBladeTarget.lightRole).toBe(1);
+    for (const d of disposables) d.dispose();
+    dummyWhiteTex.dispose();
+    outpostBackplaneMesh.geometry.dispose();
+    outpostTopArmorMesh.geometry.dispose();
+    outpostRotorArmorMesh.geometry.dispose();
+    outpostBarMesh.geometry.dispose();
+    baseCoreMesh.geometry.dispose();
+    basePetalMesh.geometry.dispose();
+  });
+
+  it('drives all 9 official 2027 Tech Core LED stages (0..8) across role 7, role 8, and role 9 on both updateArenaPropEmissiveMaterials and updatePropEmissiveMaterials', () => {
+    // 1. Tick-slot mapping & 0-degree apex split (tick 18 -> slots 17 & 19)
+    expect(coreAngleToTickSlot(-90)).toBe(0);
+    expect(coreAngleToTickSlot(-5)).toBe(17);
+    expect(coreAngleToTickSlot(0)).toBe(18);
+    expect(coreAngleToTickSlot(5)).toBe(19);
+    expect(coreAngleToTickSlot(45)).toBe(27);
+    expect(coreAngleToTickSlot(60)).toBe(30);
+    expect(coreAngleToTickSlot(90)).toBe(36);
+    expect(coreAngleToTickSlot(-135)).toBe(0);
+    expect(coreAngleToTickSlot(135)).toBe(36);
+
+    expect(matchesCoreTickSlot(17, 18)).toBe(true);
+    expect(matchesCoreTickSlot(19, 18)).toBe(true);
+    expect(matchesCoreTickSlot(16, 18)).toBe(false);
+    expect(matchesCoreTickSlot(20, 18)).toBe(false);
+    expect(matchesCoreTickSlot(27, 27)).toBe(true);
+    expect(matchesCoreTickSlot(26, 27)).toBe(false);
+
+    const expectWhite = (mat: THREE.MeshStandardMaterial) => {
+      expect(mat.emissive.r).toBeCloseTo(1, 3);
+      expect(mat.emissive.g).toBeCloseTo(1, 3);
+      expect(mat.emissive.b).toBeCloseTo(1, 3);
+    };
+    const expectRed = (mat: THREE.MeshStandardMaterial) => {
+      expect(mat.emissive.r).toBeGreaterThan(0.95);
+      expect(mat.emissive.g).toBeLessThan(0.05);
+      expect(mat.emissive.b).toBeLessThan(0.05);
+    };
+    const expectBlue = (mat: THREE.MeshStandardMaterial) => {
+      expect(mat.emissive.b).toBeGreaterThan(0.95);
+      expect(mat.emissive.r).toBeLessThan(0.05);
+      expect(mat.emissive.g).toBeLessThan(0.1);
+    };
+    const expectGreen = (mat: THREE.MeshStandardMaterial) => {
+      expect(mat.emissive.r).toBeCloseTo(CORE_ALIGN_GREEN.r, 3);
+      expect(mat.emissive.g).toBeCloseTo(CORE_ALIGN_GREEN.g, 3);
+      expect(mat.emissive.b).toBeCloseTo(CORE_ALIGN_GREEN.b, 3);
+    };
+    const expectOff = (mat: THREE.MeshStandardMaterial) => {
+      expect(mat.emissiveIntensity).toBe(0);
+      expect(mat.emissive.r).toBe(0);
+      expect(mat.emissive.g).toBe(0);
+      expect(mat.emissive.b).toBe(0);
+    };
+
+    const runSuite = (pipeline: 'animator' | 'assembly') => {
+      const disposables: Array<{ dispose(): void }> = [];
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+      const tracker = { baseMaxHp: 10000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+      const idleBarI = pipeline === 'animator' ? 5.8 : 7.5;
+      const activeI = pipeline === 'animator' ? 7.2 : 10.0;
+      const whiteI = pipeline === 'animator' ? 6.8 : 9.5;
+
+      const mkCoreTarget = (role: 7 | 8 | 9, team: 0 | 1, slot = 0) => {
+        const mat = new THREE.MeshStandardMaterial({ name: `core_${role}_${team}_${slot}` });
+        if (pipeline === 'animator') {
+          return prepareInteractivePropLightTarget(mesh, mat, role, team, slot, 0, disposables);
+        }
+        configurePropRoleMaterial(mat, role, team);
+        const target: PropLightTarget = {
+          material: mat,
+          lightRole: role,
+          team,
+          slot,
+          joint: 0,
+          baseColor: mat.color.clone(),
+          baseEmissive: new THREE.Color(0, 0, 0),
+          baseEmissiveIntensity: 0,
+        };
+        return target;
+      };
+
+      const redSlots = {
+        s0: mkCoreTarget(7, 0, 0),
+        s12: mkCoreTarget(7, 0, 12),
+        s17: mkCoreTarget(7, 0, 17),
+        s19: mkCoreTarget(7, 0, 19),
+        s27: mkCoreTarget(7, 0, 27),
+        s36: mkCoreTarget(7, 0, 36),
+      };
+      const redSide = mkCoreTarget(8, 0, 0);
+      const redMark = mkCoreTarget(9, 0, 0);
+
+      const blueSlots = {
+        s17: mkCoreTarget(7, 1, 17),
+        s19: mkCoreTarget(7, 1, 19),
+        s27: mkCoreTarget(7, 1, 27),
+        s30: mkCoreTarget(7, 1, 30),
+      };
+      const blueSide = mkCoreTarget(8, 1, 0);
+      const blueMark = mkCoreTarget(9, 1, 0);
+
+      const allTargets = [
+        ...Object.values(redSlots),
+        redSide,
+        redMark,
+        ...Object.values(blueSlots),
+        blueSide,
+        blueMark,
+      ];
+
+      const initialVersions = allTargets.map((t) => t.material.version);
+
+      const apply = (props: RenderPropState, timeSec: number) => {
+        if (pipeline === 'animator') {
+          updateArenaPropEmissiveMaterials(
+            allTargets as Parameters<typeof updateArenaPropEmissiveMaterials>[0],
+            props,
+            timeSec,
+            tracker,
+            null,
+          );
+        } else {
+          updatePropEmissiveMaterials(allTargets, props, timeSec);
+        }
+      };
+
+      // Stage 0 (Idle): role 7 stays OFF even with manually moved pose/joints; role 8 & 9 stay SOLID Team
+      for (const t of [0.1, 0.7]) {
+        apply(
+          {
+            ...REST_PROPS,
+            redCoreStage: 0,
+            redCoreTurnDeg: 40,
+            redCoreJoints: { shoulder: 25, elbow: -30, lift: 90, pitch: 60, roll: 45 },
+          },
+          t,
+        );
+        for (const s of Object.values(redSlots)) {
+          expectOff(s.material);
+          if (pipeline === 'animator') {
+            expect(s.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
+          }
+        }
+        expectRed(redSide.material);
+        expect(redSide.material.emissiveIntensity).toBeCloseTo(idleBarI, 2);
+        expectRed(redMark.material);
+        expect(redMark.material.emissiveIntensity).toBeCloseTo(idleBarI, 2);
+      }
+
+      // Stage 1 (Arm moving): role 7 pure WHITE chase wave at 0.6 rev/s; role 8 & 9 SOLID Team
+      apply({ ...REST_PROPS, redCoreStage: 1 }, 0.0);
+      expectWhite(redSlots.s0.material);
+      expect(redSlots.s0.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
+      if (pipeline === 'animator') {
+        expect(redSlots.s0.material.color.r).toBeCloseTo(CORE_UNLIT_FROSTED.r, 3);
+      }
+      expectOff(redSlots.s19.material);
+      expectRed(redSide.material);
+      expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redMark.material);
+      expect(redMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      // Half-revolution later (timeSec * 0.6 = 0.5): slot 19 (pos = 18) hits wave peak, slot 0 is OFF
+      apply({ ...REST_PROPS, redCoreStage: 1 }, 0.5 / 0.6);
+      expectWhite(redSlots.s19.material);
+      expect(redSlots.s19.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
+      expectOff(redSlots.s0.material);
+      expectRed(redSide.material);
+      expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redMark.material);
+      expect(redMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      // Stage 2: 1 Hz WHITE blink on role 7; 1 Hz Team blink on BOTH role 8 & role 9
+      apply({ ...REST_PROPS, redCoreStage: 2 }, 0.2);
+      expectWhite(redSlots.s0.material);
+      expect(redSlots.s0.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
+      expectRed(redSide.material);
+      expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redMark.material);
+      expect(redMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      apply({ ...REST_PROPS, redCoreStage: 2 }, 0.7);
+      expectOff(redSlots.s0.material);
+      expectOff(redSide.material);
+      expectOff(redMark.material);
+      if (pipeline === 'animator') {
+        expect(redSide.material.color.r).toBeCloseTo(DIFFUSER_DARK.r, 4);
+      }
+
+      // Stage 3: role 7 = 1 Hz WHITE, role 8 = 1 Hz Team, role 9 = 3 Hz Team!
+      // t = 0.10 -> 1Hz ON, 3Hz ON
+      apply({ ...REST_PROPS, redCoreStage: 3 }, 0.1);
+      expectWhite(redSlots.s12.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+      // t = 0.25 -> 1Hz ON, 3Hz OFF (fract(0.75) = 0.75 >= 0.5)
+      apply({ ...REST_PROPS, redCoreStage: 3 }, 0.25);
+      expectWhite(redSlots.s12.material);
+      expectRed(redSide.material);
+      expectOff(redMark.material);
+      // t = 0.40 -> 1Hz ON, 3Hz ON (fract(1.20) = 0.20 < 0.5)
+      apply({ ...REST_PROPS, redCoreStage: 3 }, 0.4);
+      expectWhite(redSlots.s12.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+      // t = 0.75 -> 1Hz OFF, 3Hz ON (fract(2.25) = 0.25 < 0.5)
+      apply({ ...REST_PROPS, redCoreStage: 3 }, 0.75);
+      expectOff(redSlots.s12.material);
+      expectOff(redSide.material);
+      expectRed(redMark.material);
+      // t = 0.90 -> 1Hz OFF, 3Hz OFF
+      apply({ ...REST_PROPS, redCoreStage: 3 }, 0.9);
+      expectOff(redSlots.s12.material);
+      expectOff(redSide.material);
+      expectOff(redMark.material);
+
+      // Stage 4: role 7 = 1 Hz WHITE; BOTH role 8 & role 9 = 3 Hz Team
+      apply({ ...REST_PROPS, redCoreStage: 4 }, 0.25);
+      expectWhite(redSlots.s12.material);
+      expectOff(redSide.material);
+      expectOff(redMark.material);
+
+      apply({ ...REST_PROPS, redCoreStage: 4 }, 0.75);
+      expectOff(redSlots.s12.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+
+      // Stage 5: role 7 = 1 Hz WHITE; BOTH role 8 & role 9 = SOLID Team
+      apply({ ...REST_PROPS, redCoreStage: 5 }, 0.2);
+      expectWhite(redSlots.s12.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+
+      apply({ ...REST_PROPS, redCoreStage: 5 }, 0.7);
+      expectOff(redSlots.s12.material);
+      expectRed(redSide.material);
+      expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redMark.material);
+      expect(redMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      // Stage 6 (Step 5 aligning): target slot = SOLID Team, current slot = SOLID WHITE, others OFF
+      // Case A: target = 45° (slot 27), current roll = 0° (tick 18 -> apex split slots 17 & 19)
+      apply(
+        {
+          ...REST_PROPS,
+          redCoreStage: 6,
+          redCoreTargetDeg: 45,
+          redCoreJoints: { roll: 0 },
+        },
+        0.75,
+      );
+      expectRed(redSlots.s27.material);
+      expect(redSlots.s27.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectWhite(redSlots.s17.material);
+      expect(redSlots.s17.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
+      expectWhite(redSlots.s19.material);
+      expect(redSlots.s19.material.emissiveIntensity).toBeCloseTo(whiteI, 2);
+      expectOff(redSlots.s0.material);
+      expectOff(redSlots.s12.material);
+      expectOff(redSlots.s36.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+
+      // Case B: target = 0° (apex split slots 17 & 19), current roll = 45° (slot 27)
+      apply(
+        {
+          ...REST_PROPS,
+          redCoreStage: 6,
+          redCoreTargetDeg: 0,
+          redCoreJoints: { roll: 45 },
+        },
+        0.75,
+      );
+      expectRed(redSlots.s17.material);
+      expectRed(redSlots.s19.material);
+      expectWhite(redSlots.s27.material);
+      expectOff(redSlots.s0.material);
+      expectOff(redSlots.s12.material);
+
+      // Stage 7 (Step 5 aligned): target slot = SOLID GREEN, others OFF; role 8 & 9 SOLID Team
+      apply(
+        {
+          ...REST_PROPS,
+          redCoreStage: 7,
+          redCoreTargetDeg: 45,
+          redCoreJoints: { roll: 45 },
+        },
+        0.75,
+      );
+      expectGreen(redSlots.s27.material);
+      expect(redSlots.s27.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectOff(redSlots.s0.material);
+      expectOff(redSlots.s17.material);
+      expectOff(redSlots.s19.material);
+      expectOff(redSlots.s36.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+
+      // Stage 7 at 0° apex lights BOTH slots 17 & 19 green
+      apply(
+        {
+          ...REST_PROPS,
+          redCoreStage: 7,
+          redCoreTargetDeg: 0,
+          redCoreJoints: { roll: 0 },
+        },
+        0.75,
+      );
+      expectGreen(redSlots.s17.material);
+      expectGreen(redSlots.s19.material);
+      expectOff(redSlots.s27.material);
+
+      // Stage 8 (Confirmed / Recycling): 3 Hz WHITE on role 7; 3 Hz Team on role 8 & 9
+      apply({ ...REST_PROPS, redCoreStage: 8 }, 0.1);
+      expectWhite(redSlots.s0.material);
+      expect(redSlots.s0.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redSide.material);
+      expect(redSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectRed(redMark.material);
+      expect(redMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      apply({ ...REST_PROPS, redCoreStage: 8 }, 0.25);
+      expectOff(redSlots.s0.material);
+      expectOff(redSide.material);
+      expectOff(redMark.material);
+
+      // Lv.4 Red/Blue independence: Red stage 6 (target 45, roll 0) vs Blue stage 7 (target 60, roll 60)
+      apply(
+        {
+          ...REST_PROPS,
+          redCoreStage: 6,
+          redCoreTargetDeg: 45,
+          redCoreJoints: { roll: 0 },
+          blueCoreStage: 7,
+          blueCoreTargetDeg: 60,
+          blueCoreJoints: { roll: 60 },
+        },
+        0.25,
+      );
+      expectRed(redSlots.s27.material);
+      expectWhite(redSlots.s17.material);
+      expectWhite(redSlots.s19.material);
+      expectRed(redSide.material);
+      expectRed(redMark.material);
+
+      expectGreen(blueSlots.s30.material);
+      expectOff(blueSlots.s27.material);
+      expectOff(blueSlots.s17.material);
+      expectOff(blueSlots.s19.material);
+      expectBlue(blueSide.material);
+      expect(blueSide.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+      expectBlue(blueMark.material);
+      expect(blueMark.material.emissiveIntensity).toBeCloseTo(activeI, 2);
+
+      // Zero material.needsUpdate churn across ALL stages & timestamps
+      allTargets.forEach((t, idx) => {
+        expect(t.material.version).toBe(initialVersions[idx]);
+      });
+
+      for (const d of disposables) d.dispose();
+      for (const t of allTargets) t.material.dispose();
+      mesh.geometry.dispose();
+    };
+
+    runSuite('animator');
+    runSuite('assembly');
   });
 });

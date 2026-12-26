@@ -2,11 +2,6 @@ import type { EngineCapabilities, IRenderBackend, RenderBackendId } from '@/cont
 import type { AssetUrlResolver } from './AssetModelLoader';
 import { SimRenderShmBackend } from './SimRenderShmBackend';
 import { ThreeJsRenderBackend } from './ThreeJsRenderBackend';
-import {
-  WgpuBackendSlot,
-  getWgpuCapabilityDescriptor,
-  type WgpuCapabilityDescriptor,
-} from './WgpuBackendSlot';
 
 export interface RenderBackendFactoryOptions {
   /** Base URL for standalone asset loading (default: './assets'). */
@@ -57,12 +52,6 @@ export class RenderBackendRegistry {
       displayName: 'SimRender · D3D12/Vulkan',
       factory: () => new SimRenderShmBackend(),
     });
-
-    this.register({
-      id: 'wgpu-native',
-      displayName: 'wgpu · Native/WASM',
-      factory: () => new WgpuBackendSlot(),
-    });
   }
 
   register(entry: RenderBackendRegistryEntry): void {
@@ -103,9 +92,6 @@ export class RenderBackendRegistry {
     if (capabilities?.canUseNativeSimRender && this.has('simrender-shm')) {
       result.push('simrender-shm');
     }
-    if (getWgpuCapabilityDescriptor().status === 'registered' && this.has('wgpu-native')) {
-      result.push('wgpu-native');
-    }
     return result;
   }
 
@@ -122,10 +108,6 @@ export class RenderBackendRegistry {
       return 'three-webgl2';
     }
     return available[0] ?? 'three-webgl2';
-  }
-
-  getWgpuSlotDescriptor(): WgpuCapabilityDescriptor {
-    return getWgpuCapabilityDescriptor();
   }
 }
 

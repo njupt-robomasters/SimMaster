@@ -7,38 +7,45 @@
 
 ## 一、建议纳入的工程化与架构减重方向（中/高优先级，按主线节奏穿插或合拢后落地）
 
-### 1. 构建目录与产物分层对齐成熟开源规范
-- **废除自造目录 `dist-preview/`**：建议不再把预览静态站、后端中间发布件、桌面成品混放进非标目录。
-- **两层产物分离**：
-  - **各子包保留各自生态标准中间产物（均 gitignore）**：
-    - `web/dist/`：Vite 标准跨平台网页构建输出（同时作为静态部署、Electron 桌面与未来手机 PWA/Capacitor 的唯一前端输入）；
-    - 原生后端中间产物按目标 RID 隔离（如 `backend/.artifacts/<rid>/`，含 `win-x64` / `linux-x64` / `osx-arm64`），修正目前复制旧仓 `Directory.Build.props` 误在 `backend/build/` 落盘的错位，同时保证 Windows + WSL2 共享文件系统编译零碰撞；
-    - 常驻 `8080` 体验服（原 `18080`，默认 `8080` 并支持被占顺延 `8081..8089`）若为防文件锁需原子替换镜像，建议放到 `tmp/preview/`，不占仓库根目录。
-  - **根目录统一最终对外交付目录 `release/`（人机最高频交互目录：发版区极度纯净 + 解压体验区滚动保留、永不互锁）**：
-    - 废除奇怪的 `LATEST-*.txt` 指针文件与 `release/<rid>/`、`release/dist/<rid>/`、`release/builds/` 重复拷贝；顶层永远只留 **3 个极度直白的目录**：
-      ```text
-      release/
-      ├── dist/                               # [上传 GitHub Releases 专用 · 绝对纯净，全选直传！]
-      │   ├── SimMaster-v0.13.1-web.zip       #   无 Tag 开发版用短哈希，如 SimMaster-9559149-web.zip
-      │   ├── SimMaster-v0.13.1-win-x64.zip   #   全平台统一真 DEFLATE .zip（不再维护 .tar / .tar.gz）
-      │   ├── SimMaster-v0.13.1-linux-x64.zip #   Linux ZIP 显式写入 POSIX 0o100755 可执行权限位
-      │   └── SHA256SUMS.txt                  #   GNU 标准校验表，严格只包含当前 dist/ 内的 .zip
-      ├── unpacked/                           # [AI 提前解压好的桌面体验区 · 与压缩包同名、不自动删历史版本！]
-      │   ├── SimMaster-1c73053-win-x64/      #   历史版保留供随时对比（用户手动删或跑 clean 时再清）
-      │   └── SimMaster-9559149-win-x64/      #   最新版（直接与压缩包同名解压，按修改时间排序辨认最新）
-      └── web/                                # [最新网页静态成品 · 无锁文件问题，可直接预览或推 CF Pages]
-      ```
-    - **解压落盘规则（不自动清理历史解压版、零文件锁阻塞）**：
-      - 每次打包先更新纯净的 `release/dist/`（自动清理 `dist/` 内旧批次 `.zip` 并重写 `SHA256SUMS.txt`）与 `release/web/`；
-      - 同步把最新桌面解压版直接以**与 `.zip` 同名（去掉 `.zip` 后缀）**写入 `release/unpacked/SimMaster-<ver>-<rid>/`（若同一次 commit 正在运行被锁，顺延加 `-2` / `-3`…；未锁则原地替换并刷新目录 `mtime`），**不自动删除 `release/unpacked/` 里的历史版本**，方便用户随时保留对比（仅用户主动执行 `clean` 或手动删除时再清）；
-      - 根目录 `SimMaster.ps1` / `SimMaster.sh` 无参启动时按修改时间自动挑 `release/unpacked/` 下最新的对应平台目录启动 `SimMaster.exe` / `SimMaster`（不再依赖 `LATEST-*.txt`）。
-    - **【紧急 Bug 修复 + 全平台统一真 ZIP】**：当前 `release/*.zip` 实际是未压缩 POSIX TAR（`scripts/package-desktop.mjs` 调 `tar -a -c -f .xxx.zip.tmp-12345`，因后缀非 `.zip` 导致 Windows `bsdtar -a` 退化为 `ustar`，体积暴涨到 725 MB 且 Windows 双击打不开）。需立即修复为真 DEFLATE ZIP（并校验开头魔数 `50 4B 03 04`），同时全平台统一只发 `.zip`、不维护 `.tar` / `.tar.gz`（Linux 包用 `python zipfile` / `electron-builder` 显式保留可执行文件 `+x` 权限位）。
+### 1. 构建目录与产物分层对齐成熟开源规范（统一 `build/` + 对称 `release/`）
+- **全部编译中间产物统一收口至根目录小写 `build/`（方便一键清理，源码目录零散落）**：
+  ```text
+  SimMaster-Web/
+  ├── build/                              # [全部编译中间产物 · 普通 clean 一键只删这里，均 gitignore]
+  │   ├── web/                            #   Vite 编译输出（轻量 HTML/JS/CSS，不含 70 MB 资产拷贝）
+  │   ├── backend/<rid>/                  #   .NET bin / obj / publish（替代 backend/.artifacts/）
+  │   ├── render/<rid>/                   #   C++ 渲染器 CMake 构建目录（去掉 sim 前缀，替代 backend/SimRender/build/）
+  │   └── desktop/                        #   electron-builder 中间暂存（替代 desktop/dist、desktop/out）
+  └── release/                            # [最终成品区 · 严格 1:1 对称，普通 clean 不误删]
+      ├── dist/                           #   已打包 · 只保留最新一版（绝对纯净，Ctrl+A 直传 GitHub Releases）
+      │   ├── SimMaster-v0.13.1-web.zip   #     无 Tag 开发版用短哈希，如 SimMaster-3da95a0-web.zip
+      │   ├── SimMaster-v0.13.1-win-x64.zip
+      │   ├── SimMaster-v0.13.1-linux-x64.zip
+      │   └── SHA256SUMS.txt              #     GNU 标准校验表，严格只包含当前 dist/ 内的 .zip
+      └── unpacked/                       #   未打包/已解压 · 与 dist 内 .zip 完全同名、不自动清空历史版本
+          ├── SimMaster-1c73053-web/      #     完整可独立部署的静态网页（含 assets/，便于版本对比）
+          ├── SimMaster-1c73053-win-x64/  #     完整可双击运行的历史桌面版
+          ├── SimMaster-v0.13.1-web/      #     最新完整网页静态成品
+          └── SimMaster-v0.13.1-win-x64/  #     最新桌面体验版
+  ```
+- **顺手砍掉冗余的 `preview/` 镜像层与零散目录**：
+  - 废除 `tmp/preview/` 与 `scripts/publish-preview.mjs`：本地 `8080` 静态服（`scripts/preview-server.mjs`）直接服务 **`build/web/`**（开发态热更，继续保留 `/assets/*` 回退读仓库根目录 `assets/`），当 `build/web/` 不存在或用户显式体验已打包版本时直接服务 `release/unpacked/` 下最新/指定的 `SimMaster-*-web/`（天然冻结快照、不与编译互锁）；
+  - 取消原先单列的 `release/web/`，统一归并进 `release/unpacked/SimMaster-<ver>-web/`；
+  - 清理旧的 `web/dist/`、`backend/.artifacts/`、`backend/SimRender/build/`、`desktop/dist/`、`desktop/out/`、`dist-preview/`、`tmp/preview/`；
+  - 将放图标源码的 `desktop/build/` 改名为 `desktop/resources/`（并在 `electron-builder` 配置 `directories.buildResources: "resources"`），避免“源码目录也叫 `build`”的歧义；`.gitignore` 使用 `/build/` 精确忽略根目录；
+  - `SimMaster.ps1` / `SimMaster.sh` 的 `clean` 建议分两档：默认 `clean` 只清 `build/`（安全重编，保住 `release/unpacked/` 历史版本与 `release/dist/`）；`clean --all` 才连 `release/` 与 `tmp/` 一并清空；
+  - 渲染器构建目录统一叫 `build/render/<rid>/`（去掉 `sim` 前缀）；`backend/SimRender/` 源码目录与可执行名是否一并精简由执行侧视改动风险自主权衡，不强求破坏现有 CMake/IPC 兼容。
+- **解压落盘与真 ZIP 规则**：
+  - 每次打包先更新纯净的 `release/dist/`（自动清理旧批次 `.zip` 并重写 `SHA256SUMS.txt`）；
+  - 同步将最新网页成品与桌面成品以**与 `.zip` 完全同名（去掉 `.zip` 后缀）**写入 `release/unpacked/SimMaster-<ver>-web/` 与 `release/unpacked/SimMaster-<ver>-<rid>/`（若同一次 commit 正在运行被锁，顺延加 `-2` / `-3`…；未锁则原地替换并刷新目录 `mtime`），**不自动删除 `release/unpacked/` 里的历史版本**；
+  - 根目录 `SimMaster.ps1` / `SimMaster.sh` 无参启动时按修改时间自动挑 `release/unpacked/` 下最新的对应平台桌面目录启动（无桌面版则自动起 `8080` 预览最新 `web`）；
+  - 全平台统一真 DEFLATE `.zip`（校验 `50 4B 03 04` 魔数，Linux 包保留 POSIX `0o100755` 可执行权限位，不维护 `.tar` / `.tar.gz`）。
 
 ### 2. 跨平台桌面打包升级为标准 `electron-builder` + 替换官方 Logo 与包体瘦身
 - 目前 `scripts/package-desktop.mjs` 为手写 Win-x64 专用脚本，后续扩展 Linux / macOS 维护成本高。
 - 建议迁移到开源标准 **`electron-builder`**（一套配置覆盖 Windows + Linux，预留 macOS，标准管理 `extraResources` 与 `simmaster://` 协议注册）。
 - **替换 Electron 默认 Logo 为 SimMaster 官方图标**：
-  - 复用原仓 `E:\rm\code\potential\SimMaster\src\SimMaster.Shell\Assets\SimMaster.ico` 及高清 PNG（或由 `assets/images/brand/emblem.png` 生成 256×256/512×512），按 `electron-builder` 惯例放入 `desktop/build/`（`icon.ico` / `icon.png`）；
+  - 复用原仓 `E:\rm\code\potential\SimMaster\src\SimMaster.Shell\Assets\SimMaster.ico` 及高清 PNG（或由 `assets/images/brand/emblem.png` 生成 256×256/512×512），放入 `desktop/resources/`（`icon.ico` / `icon.png`，避免与根目录编译目录 `build/` 撞名，并在 `electron-builder` 配置 `directories.buildResources: "resources"`）；
   - 通过 `electron-builder`（或 `rcedit`）真正替换 `SimMaster.exe` 的 PE 图标与产品元数据（不要只重命名 `electron.exe`）；同时在 `desktop/src/main.cjs` 的 `BrowserWindow({ icon })` 和 `web/index.html` 的 `<link rel="icon">` 同步挂上官方图标，让资源管理器、任务栏、窗口标题栏与浏览器标签页全统一。
 - **桌面包体顺手瘦身**：修好真 DEFLATE ZIP（预计立刻从 725 MB 降到 ~310–330 MB），并在打包时裁剪 `locales/` 中未使用的 50+ 种语言包（仅保留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`，解压再立省 ~40 MB）。
 - 跨平台构建以 **Windows 编译为核心交付，同时支持 Linux 编译**（前端、`dotnet publish -r <rid>` 与基于 `koffi` 的 Electron 壳均支持按 RID 隔离产出；若涉及 Linux 原生 C++ `SimRender` 可通过本机 WSL2 调度）；后续可补 `.github/workflows/release.yml` 矩阵构建自动发 GitHub Release。

@@ -249,11 +249,35 @@ export class PointerCaptureController {
     const target = this.pointerTarget ?? this.hostDocument?.documentElement;
     if (!target) return false;
     try {
-      const result = target.requestPointerLock() as unknown as Promise<void> | undefined;
-      result?.catch?.(() => this.onPointerLockError(cb));
+      // Request raw unaccelerated mouse input on Windows/Chromium, falling back cleanly if unsupported.
+      const lockFn = target.requestPointerLock as (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+      const result = lockFn.call(target, { unadjustedMovement: true });
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        (result as Promise<void>).catch((err: unknown) => {
+          const errName = (err as { name?: string } | null)?.name;
+          if (errName === 'NotSupportedError' || errName === 'TypeError') {
+            try {
+              const fallback = lockFn.call(target);
+              if (fallback && typeof (fallback as Promise<void>).catch === 'function') {
+                (fallback as Promise<void>).catch(() => this.onPointerLockError(cb));
+              }
+            } catch {
+              this.onPointerLockError(cb);
+            }
+          } else {
+            this.onPointerLockError(cb);
+          }
+        });
+      }
       return true;
     } catch {
-      return false;
+      try {
+        const fallback = target.requestPointerLock() as unknown as Promise<void> | undefined;
+        fallback?.catch?.(() => this.onPointerLockError(cb));
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
 
@@ -304,6 +328,7 @@ export class PointerCaptureController {
 
   private pointerLockCooldownUntilMs = 0;
   private lastNativePointerLockExitMs = 0;
+  private pointerLockAcquiredAtMs = 0;
 
   public onPointerLockError(cb: PointerCaptureCallbacks): void {
     this.pointerLocked = false;
@@ -333,6 +358,7 @@ export class PointerCaptureController {
       this.lastNativePointerLockExitMs = performance.now();
     } else if (locked) {
       this.lastNativePointerLockExitMs = 0;
+      this.pointerLockAcquiredAtMs = performance.now();
     }
     this.pointerLocked = locked;
     this.capturePolicy.setCapturedFromBrowser(locked);
@@ -435,8 +461,31 @@ export class PointerCaptureController {
     if (hasTrackedMouseInteraction && typeof e.buttons === 'number') {
       this.syncMouseButtonsFromBitmask(e.buttons, 'none', ctx, cb);
     }
-    if (!this.pointerLocked || (e.movementX === 0 && e.movementY === 0)) return;
-    this.accumulateLookDelta(e.movementX, e.movementY, this.getEffectiveMouseSensitivityRadPerPx());
+    if (!this.pointerLocked) return;
+    const rawEvents: readonly MouseEvent[] =
+      typeof (e as PointerEvent).getCoalescedEvents === 'function'
+        ? (() => {
+            const list = (e as PointerEvent).getCoalescedEvents();
+            return list && list.length > 0 ? list : [e];
+          })()
+        : [e];
+    const nowMs = performance.now();
+    const recentlyLocked = this.pointerLockAcquiredAtMs > 0 && nowMs - this.pointerLockAcquiredAtMs < 120;
+    let totalDx = 0;
+    let totalDy = 0;
+    for (const sample of rawEvents) {
+      const mx = sample.movementX || 0;
+      const my = sample.movementY || 0;
+      if (mx === 0 && my === 0) continue;
+      // Guard Chromium Windows pointer-lock jump spikes on lock acquisition or high-polling mice.
+      const mag = Math.hypot(mx, my);
+      if (recentlyLocked && mag > 300) continue;
+      if (mag > 450) continue;
+      totalDx += mx;
+      totalDy += my;
+    }
+    if (totalDx === 0 && totalDy === 0) return;
+    this.accumulateLookDelta(totalDx, totalDy, this.getEffectiveMouseSensitivityRadPerPx());
     cb.onActiveDevice?.('keyboard-mouse');
   }
 

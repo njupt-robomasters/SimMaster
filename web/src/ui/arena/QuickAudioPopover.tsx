@@ -1,6 +1,7 @@
 import React from 'react';
 import { Volume2, VolumeX, X } from 'lucide-react';
 import { audioManager } from '@/audio';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { ArenaChamferFrame, SM_THEME, TacticalToggleSwitch } from './arenaTheme';
@@ -15,12 +16,14 @@ export interface QuickAudioPopoverProps {
  * global mute switch + uniform cyan SFX / BGM sliders (0–100%) with test buttons.
  */
 export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopoverProps) {
+  const { t, language } = useI18n();
   const audioConfig = useAppStore((s) => s.audioConfig);
   const patchAudioConfig = useAppStore((s) => s.patchAudioConfig);
 
   const isMuted = !audioConfig.enabled;
   const sfxPct = Math.round(audioConfig.sfxVolume * 100);
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
+  const sliderLabelWidthClass = language === 'en-US' ? 'w-[76px]' : 'w-[62px]';
 
   const handleTestSfx = () => {
     audioManager.setSfxVolume(audioConfig.sfxVolume);
@@ -47,17 +50,17 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <div className="flex items-center gap-1.5">
           {isMuted ? (
-            <VolumeX className="w-3.5 h-3.5 text-[#FF8C94]" />
+            <VolumeX className="w-3.5 h-3.5 text-[#FF5C6A]" />
           ) : (
-            <Volume2 className="w-3.5 h-3.5 text-[#7CE6FC]" />
+            <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           )}
-          <span className="text-[13px] font-bold text-[#F1F6FC]">音频控制</span>
+          <span className="text-[13px] font-bold text-[#F1F6FC]">{t('web.audio.title')}</span>
         </div>
         <button
           type="button"
           onClick={onClose}
           className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer"
-          aria-label="关闭音频面板"
+          aria-label={t('web.audio.closeAria')}
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -65,7 +68,7 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
 
       {/* Global Mute Row */}
       <TacticalToggleSwitch
-        title="全局静音"
+        title={t('web.audio.globalMute')}
         checked={isMuted}
         onChange={(muted) => patchAudioConfig({ enabled: !muted })}
         compact
@@ -76,8 +79,8 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
       <div className={`space-y-2 transition-opacity ${isMuted ? 'opacity-60' : 'opacity-100'}`}>
         <div className="flex items-center gap-2">
           <TacticalNumberSlider
-            label="音效音量"
-            labelClassName="w-[62px]"
+            label={t('web.audio.sfxVolume')}
+            labelClassName={sliderLabelWidthClass}
             value={sfxPct}
             min={0}
             max={100}
@@ -91,16 +94,16 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
             type="button"
             onClick={handleTestSfx}
             data-audio-test="sfx"
-            className="shrink-0 h-[24px] px-2 rounded-[3px] bg-[#132539] hover:bg-[#1B3550] border border-[#325275] text-[10.5px] font-semibold text-[#7CE6FC] transition-colors cursor-pointer whitespace-nowrap"
+            className="shrink-0 h-[24px] px-2 rounded-[3px] bg-[#00B4D8]/18 hover:bg-[#00B4D8]/30 border border-[#00B4D8]/80 text-[10.5px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
           >
-            试听
+            {t('web.audio.preview')}
           </button>
         </div>
 
         <div className="flex items-center gap-2">
           <TacticalNumberSlider
-            label="背景音乐"
-            labelClassName="w-[62px]"
+            label={t('web.audio.bgmVolume')}
+            labelClassName={sliderLabelWidthClass}
             value={bgmPct}
             min={0}
             max={100}
@@ -114,9 +117,9 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
             type="button"
             onClick={handleTestBgm}
             data-audio-test="bgm"
-            className="shrink-0 h-[24px] px-2 rounded-[3px] bg-[#132539] hover:bg-[#1B3550] border border-[#325275] text-[10.5px] font-semibold text-[#7CE6FC] transition-colors cursor-pointer whitespace-nowrap"
+            className="shrink-0 h-[24px] px-2 rounded-[3px] bg-[#00B4D8]/18 hover:bg-[#00B4D8]/30 border border-[#00B4D8]/80 text-[10.5px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
           >
-            试听
+            {t('web.audio.preview')}
           </button>
         </div>
       </div>

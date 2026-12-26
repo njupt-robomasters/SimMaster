@@ -46,6 +46,21 @@ interface PendingRafDispose {
 }
 
 const BASE_CACHE_KEY_FN = new WeakMap<THREE.Material, () => string>();
+const SCENE_ENV_INSTANCES = new WeakMap<THREE.Scene, ArenaEnvironmentAndLighting>();
+
+/**
+ * Wait up to `timeoutMs` for the initial studio `env.hdr` PMREM upgrade attached to `scene`.
+ * Resolves in ~0 ms when already decoded from IndexedDB; strictly bounded so cold networks
+ * never stall boot. Avoids mid-boot `envMap.id` WebGPU NodeBuilder recompile churn after Frame 1.
+ */
+export function waitForSceneInitialHdrReady(
+  scene: THREE.Scene | null | undefined,
+  timeoutMs = 120,
+): Promise<boolean> {
+  if (!scene) return Promise.resolve(false);
+  const env = SCENE_ENV_INSTANCES.get(scene);
+  return env ? env.waitForInitialHdrReady(timeoutMs) : Promise.resolve(false);
+}
 
 /**
  * Bind an explicit PMREM `envMap` safely across WebGPU (`three@0.175.0`) and WebGL2:
@@ -166,6 +181,7 @@ export class ArenaEnvironmentAndLighting {
   private readonly courtFixtures: THREE.PointLight[] = [];
 
   private pmremRenderTarget: PmremRenderTargetLike | null = null;
+  private activePmremGenerator: PmremGeneratorLike | null = null;
   private readonly retiredTargets = new Set<{ dispose(): void }>();
   private readonly pendingRafs = new Set<PendingRafDispose>();
   private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -180,6 +196,9 @@ export class ArenaEnvironmentAndLighting {
   private lastIsLabFlat = false;
   private envEpoch = 0;
   private disposed = false;
+  private initialHdrReadyPromise: Promise<boolean> | null = null;
+  private initialHdrSettled = false;
+  private readonly pendingHdrWaiters = new Set<() => void>();
 
   constructor(
     scene: THREE.Scene,
@@ -191,6 +210,7 @@ export class ArenaEnvironmentAndLighting {
     this.loader = loader;
     this.isWebGpu = isWebGpu;
     this.getMaterialBuckets = getMaterialBuckets;
+    SCENE_ENV_INSTANCES.set(scene, this);
     this.scene.background = new THREE.Color(STUDIO_BG_HEX);
 
     // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + opposing softbox rims
@@ -244,39 +264,146 @@ export class ArenaEnvironmentAndLighting {
     return this.pmremRenderTarget?.texture ?? null;
   }
 
-  initEnvironment(
-    pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = 'venues/default_studio/env.hdr',
-  ): void {
-    if (!pmremGenerator || this.disposed) return;
-    const epoch = ++this.envEpoch;
-
-    // 1. Immediate procedural studio PMREM; dispose temp scene geometries/materials right after bake
+  private bakeProceduralFallback(pmremGenerator: PmremGeneratorLike): void {
+    if (this.disposed || this.pmremRenderTarget) return;
     const envScene = buildProceduralStudioEnvScene();
     try {
       this.replaceEnvironmentTarget(pmremGenerator.fromScene(envScene, 0.04));
     } finally {
       disposeSceneGeometriesAndMaterials(envScene);
     }
+  }
 
-    // 2. Async upgrade from studio HDRI when available
-    void this.loader.loadHdr(envHdrPath).then(async (hdr) => {
-      if (!hdr || this.disposed || epoch !== this.envEpoch) return;
-      const img = hdr.image as { width?: number; height?: number } | undefined;
-      if (img && (img.width === 0 || img.height === 0)) return;
+  initEnvironment(
+    pmremGenerator: PmremGeneratorLike | null,
+    envHdrPath = 'venues/default_studio/env.hdr',
+  ): void {
+    if (!pmremGenerator || this.disposed) return;
+    const epoch = ++this.envEpoch;
+    this.activePmremGenerator = pmremGenerator;
+    this.initialHdrSettled = false;
+
+    if (!envHdrPath) {
+      this.bakeProceduralFallback(pmremGenerator);
+      this.initialHdrSettled = true;
+      this.initialHdrReadyPromise = Promise.resolve(false);
+      return;
+    }
+
+    const cachedHdr = this.loader.getCachedHdr?.(envHdrPath) ?? null;
+    if (cachedHdr) {
+      const img = cachedHdr.image as { width?: number; height?: number } | undefined;
+      const validCached = !img || (img.width !== 0 && img.height !== 0);
+      if (validCached && typeof pmremGenerator.fromEquirectangularAsync !== 'function') {
+        try {
+          this.replaceEnvironmentTarget(pmremGenerator.fromEquirectangular(cachedHdr));
+          this.initialHdrSettled = true;
+          this.initialHdrReadyPromise = Promise.resolve(true);
+          return;
+        } catch (err) {
+          console.warn(
+            '[ArenaEnvironmentAndLighting] Cached HDR PMREM bake failed, falling back to procedural studio IBL:',
+            err,
+          );
+          this.bakeProceduralFallback(pmremGenerator);
+          this.initialHdrSettled = true;
+          this.initialHdrReadyPromise = Promise.resolve(false);
+          return;
+        }
+      }
+    }
+
+    // Start HDR load first so `canSkipProceduralPmremFallback` sees in-flight/cached state cleanly.
+    const hdrLoadPromise = cachedHdr ? Promise.resolve(cachedHdr) : this.loader.loadHdr(envHdrPath);
+    const deferProcedural =
+      Boolean(cachedHdr) ||
+      Boolean(this.loader.canSkipProceduralPmremFallback?.(envHdrPath));
+
+    // 1. Only run eager synchronous procedural PMREM when env.hdr is not already cached/manifest-backed
+    //    (eliminates throwaway double PMREM bake replaced ~10-50 ms later by env.hdr).
+    if (!deferProcedural) {
+      this.bakeProceduralFallback(pmremGenerator);
+    }
+
+    // 2. Async upgrade from studio HDRI (falling back to procedural PMREM if env.hdr fails/is absent)
+    const hdrUpgradePromise = (async (): Promise<boolean> => {
       try {
+        const hdr = await hdrLoadPromise;
+        if (this.disposed || epoch !== this.envEpoch) return false;
+        const img = hdr?.image as { width?: number; height?: number } | undefined;
+        if (!hdr || (img && (img.width === 0 || img.height === 0))) {
+          if (!this.pmremRenderTarget) {
+            this.bakeProceduralFallback(pmremGenerator);
+          }
+          return false;
+        }
         const hdrRT =
           typeof pmremGenerator.fromEquirectangularAsync === 'function'
             ? await pmremGenerator.fromEquirectangularAsync(hdr)
             : pmremGenerator.fromEquirectangular(hdr);
         if (this.disposed || epoch !== this.envEpoch) {
           hdrRT.dispose();
-          return;
+          return false;
         }
         this.replaceEnvironmentTarget(hdrRT);
+        return true;
       } catch (err) {
         console.warn('[ArenaEnvironmentAndLighting] HDR PMREM upgrade failed, keeping procedural studio IBL:', err);
+        if (!this.disposed && epoch === this.envEpoch && !this.pmremRenderTarget) {
+          this.bakeProceduralFallback(pmremGenerator);
+        }
+        return false;
+      } finally {
+        if (epoch === this.envEpoch) {
+          this.initialHdrSettled = true;
+        }
       }
+    })();
+
+    this.initialHdrReadyPromise = hdrUpgradePromise;
+    void hdrUpgradePromise;
+  }
+
+  /**
+   * Wait up to `timeoutMs` for the in-flight initial `env.hdr` PMREM upgrade to finish so
+   * `prewarmSceneAsync()` compiles shaders once against the final `env.hdr` `envMap.id`.
+   * Never blocks slow cold networks beyond `timeoutMs` (default 120 ms).
+   */
+  async waitForInitialHdrReady(timeoutMs = 120): Promise<boolean> {
+    if (this.disposed || !this.initialHdrReadyPromise) return false;
+    if (this.initialHdrSettled) {
+      return this.initialHdrReadyPromise;
+    }
+    const capMs = Math.max(0, Number.isFinite(timeoutMs) ? timeoutMs : 120);
+    if (capMs === 0) {
+      if (!this.pmremRenderTarget && this.activePmremGenerator) {
+        this.bakeProceduralFallback(this.activePmremGenerator);
+      }
+      return false;
+    }
+
+    const targetPromise = this.initialHdrReadyPromise;
+    return new Promise<boolean>((resolve) => {
+      let finished = false;
+      const finish = (ready: boolean) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        this.pendingHdrWaiters.delete(cancelOnDispose);
+        resolve(ready);
+      };
+      const cancelOnDispose = () => finish(false);
+      this.pendingHdrWaiters.add(cancelOnDispose);
+      const timer = setTimeout(() => {
+        if (!this.disposed && !this.pmremRenderTarget && this.activePmremGenerator) {
+          this.bakeProceduralFallback(this.activePmremGenerator);
+        }
+        finish(false);
+      }, capMs);
+      void targetPromise.then(
+        (ok) => finish(ok),
+        () => finish(false),
+      );
     });
   }
 
@@ -396,11 +523,16 @@ export class ArenaEnvironmentAndLighting {
     }
   }
 
-  private applyShadowCalibration(simRt: boolean): void {
+  private applyShadowCalibration(simRt: boolean, preset: QualityPreset): void {
     if (simRt) {
       this.keyLight.shadow.bias = -0.00020;
       this.keyLight.shadow.normalBias = 0.015;
       this.keyLight.shadow.radius = 4.4;
+    } else if (preset === 'ultra') {
+      // Ultra 4096 shadow map (~0.75 cm/texel): tighter bias & penumbra for crisp grounded contact shadows
+      this.keyLight.shadow.bias = -0.00035;
+      this.keyLight.shadow.normalBias = 0.014;
+      this.keyLight.shadow.radius = 2.4;
     } else {
       this.keyLight.shadow.bias = -0.00035;
       this.keyLight.shadow.normalBias = 0.022;
@@ -450,7 +582,7 @@ export class ArenaEnvironmentAndLighting {
     shadowWithIntensity.autoUpdate = quality.shadows;
     if (quality.shadows) shadowWithIntensity.needsUpdate = true;
 
-    this.applyShadowCalibration(simRt);
+    this.applyShadowCalibration(simRt, quality.preset);
 
     const mapSize = shadowMapSizeForPreset(quality.preset, simRt);
     if (this.keyLight.shadow.mapSize.x !== mapSize) {
@@ -536,6 +668,16 @@ export class ArenaEnvironmentAndLighting {
     this.envEpoch++;
     this.onEnvironmentChanged = undefined;
 
+    if (SCENE_ENV_INSTANCES.get(this.scene) === this) {
+      SCENE_ENV_INSTANCES.delete(this.scene);
+    }
+    this.initialHdrSettled = true;
+    this.initialHdrReadyPromise = null;
+    for (const cancel of Array.from(this.pendingHdrWaiters)) {
+      cancel();
+    }
+    this.pendingHdrWaiters.clear();
+
     for (const raf of this.pendingRafs) {
       raf.cancelled = true;
       if (typeof cancelAnimationFrame === 'function') {
@@ -553,6 +695,7 @@ export class ArenaEnvironmentAndLighting {
 
     this.pmremRenderTarget?.dispose();
     this.pmremRenderTarget = null;
+    this.activePmremGenerator = null;
     this.scene.environment = null;
     this.scene.fog = null;
 

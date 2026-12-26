@@ -1013,7 +1013,7 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
 
     // Host A silently blackholes (no peer-left!)
     mesh.blackholePeer('peer-A');
-    mesh.nowMs += 4000;
+    mesh.nowMs += 8500;
     expect(() => {
       for (const p of peers) p.controller.checkWatchdog();
     }).not.toThrow();

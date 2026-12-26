@@ -7,5 +7,4 @@ export * from './ArenaSceneManager';
 export * from './IndustrialCameraStreamer';
 export * from './ThreeJsRenderBackend';
 export * from './SimRenderShmBackend';
-export * from './WgpuBackendSlot';
 export * from './RenderBackendRegistry';

@@ -40,7 +40,7 @@ interface DerTlv {
 
 function readDerTlv(bytes: Uint8Array, offset: number, limit = bytes.length): DerTlv {
   if (offset + 2 > limit) {
-    throw new Error('Truncated ASN.1 DER structure');
+    throw new Error('密钥 ASN.1 DER 结构不完整');
   }
   const tag = bytes[offset];
   const lenByte = bytes[offset + 1];
@@ -52,7 +52,7 @@ function readDerTlv(bytes: Uint8Array, offset: number, limit = bytes.length): De
   } else {
     const numBytes = lenByte & 0x7f;
     if (numBytes === 0 || numBytes > 4 || valueStart + numBytes > limit) {
-      throw new Error('Invalid ASN.1 DER length encoding');
+      throw new Error('密钥 ASN.1 DER 长度编码无效');
     }
     for (let i = 0; i < numBytes; i++) {
       length = (length << 8) | bytes[valueStart + i];
@@ -62,7 +62,7 @@ function readDerTlv(bytes: Uint8Array, offset: number, limit = bytes.length): De
 
   const valueEnd = valueStart + length;
   if (valueEnd > limit) {
-    throw new Error('ASN.1 DER element exceeds buffer bounds');
+    throw new Error('密钥 ASN.1 DER 数据超出范围');
   }
   return { tag, valueStart, valueEnd, nextOffset: valueEnd };
 }
@@ -81,7 +81,7 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
  */
 export function encodePkcs8Pem(derBytes: Uint8Array): string {
   if (derBytes.length === 0) {
-    throw new Error('Cannot encode empty PKCS#8 DER buffer');
+    throw new Error('无法编码空的 PKCS#8 DER 密钥数据');
   }
   const b64 = bytesToBase64(derBytes);
   const lines: string[] = [];
@@ -105,10 +105,10 @@ export function isPkcs8Pem(input: string): boolean {
 export function decodePkcs8Pem(pemText: string): Uint8Array {
   const normalized = pemText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
   if (/-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(normalized)) {
-    throw new Error('暂不支持加密的 PKCS#8 私钥，请导入未加密的标准 PRIVATE KEY PEM');
+    throw new Error('仅支持未加密的 PKCS#8 私钥，请导入标准 PRIVATE KEY PEM');
   }
   if (/-----BEGIN PUBLIC KEY-----/.test(normalized) && !normalized.includes(PEM_PRIVATE_KEY_HEADER)) {
-    throw new Error('检测到公钥 (PUBLIC KEY)，请导入您的私钥文件或文本 (PRIVATE KEY)');
+    throw new Error('检测到公钥 (PUBLIC KEY)，请导入本机私钥文件或文本 (PRIVATE KEY)');
   }
 
   const match = /-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/.exec(normalized);
@@ -135,30 +135,30 @@ export function inspectPkcs8Der(derBytes: Uint8Array): {
 } {
   const outer = readDerTlv(derBytes, 0);
   if (outer.tag !== 0x30) {
-    throw new Error('PKCS#8 DER outer element must be a SEQUENCE');
+    throw new Error('PKCS#8 密钥结构无效：外层元素必须为 SEQUENCE');
   }
 
   // 1. version INTEGER
   const version = readDerTlv(derBytes, outer.valueStart, outer.valueEnd);
   if (version.tag !== 0x02) {
-    throw new Error('PKCS#8 DER missing version INTEGER');
+    throw new Error('PKCS#8 密钥结构无效：缺少版本号字段');
   }
 
   // 2. privateKeyAlgorithm SEQUENCE { algorithm OID, parameters OPTIONAL }
   const algSeq = readDerTlv(derBytes, version.nextOffset, outer.valueEnd);
   if (algSeq.tag !== 0x30) {
-    throw new Error('PKCS#8 DER missing AlgorithmIdentifier SEQUENCE');
+    throw new Error('PKCS#8 密钥结构无效：缺少算法标识字段');
   }
   const oidTlv = readDerTlv(derBytes, algSeq.valueStart, algSeq.valueEnd);
   if (oidTlv.tag !== 0x06) {
-    throw new Error('PKCS#8 DER missing algorithm OID');
+    throw new Error('PKCS#8 密钥结构无效：缺少算法 OID');
   }
   const oidBytes = derBytes.slice(oidTlv.valueStart, oidTlv.valueEnd);
 
   // 3. privateKey OCTET STRING
   const keyOctetsTlv = readDerTlv(derBytes, algSeq.nextOffset, outer.valueEnd);
   if (keyOctetsTlv.tag !== 0x04) {
-    throw new Error('PKCS#8 DER missing privateKey OCTET STRING');
+    throw new Error('PKCS#8 密钥结构无效：缺少私钥字节段');
   }
   const privateKeyOctets = derBytes.slice(keyOctetsTlv.valueStart, keyOctetsTlv.valueEnd);
 
@@ -192,7 +192,7 @@ export function detectPkcs8Algorithm(derBytes: Uint8Array): Pkcs8DetectedAlgorit
  */
 export function wrapLanSecretAsPkcs8Der(secret32: Uint8Array): Uint8Array {
   if (secret32.length !== 32) {
-    throw new Error(`Expected 32-byte LAN secret, got ${secret32.length} bytes`);
+    throw new Error(`局域网密钥长度无效：需要 32 字节，当前为 ${secret32.length} 字节`);
   }
   return concatBytes(LAN_HMAC_PKCS8_PREFIX, secret32);
 }
@@ -203,7 +203,7 @@ export function wrapLanSecretAsPkcs8Der(secret32: Uint8Array): Uint8Array {
 export function unwrapLanSecretFromPkcs8Der(derBytes: Uint8Array): Uint8Array {
   const { algorithm, privateKeyOctets } = inspectPkcs8Der(derBytes);
   if (algorithm !== 'HMAC-SHA256-LAN' || privateKeyOctets.length !== 32) {
-    throw new Error('Invalid HMAC-SHA256-LAN PKCS#8 private key');
+    throw new Error('无效的局域网 HMAC-SHA256 PKCS#8 私钥');
   }
   return privateKeyOctets;
 }

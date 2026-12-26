@@ -303,7 +303,7 @@ export function createRestoreProgressTracker(params: {
 }): RestoreProgressTracker {
   const { arenaId, venueId, visualReadyTimeoutMs, initialCounts } = params;
   const realPipelineDriven = Boolean(params.realPipelineDriven);
-  const completeHoldMs = Math.max(0, params.completeHoldMs ?? (realPipelineDriven ? 180 : 0));
+  const completeHoldMs = Math.max(0, params.completeHoldMs ?? 0);
   const arenaBundle = arenaIdToBundle(arenaId);
   const arenaLabel = getArenaDisplayLabel(arenaId);
   let disposed = false;

@@ -63,6 +63,14 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   onSimRenderFrame: (cb) => subscribe('simmaster:shm-frame', cb),
 
+  ackSimRenderFrame: () => {
+    ipcRenderer.send('simmaster:shm-frame-ack');
+  },
+
+  requestSimRenderFrameReplay: () => {
+    ipcRenderer.send('simmaster:shm-frame-replay');
+  },
+
   sendSimRenderFrameState: (frame) => {
     ipcRenderer.send('simmaster:simrender-frame-state', frame);
   },

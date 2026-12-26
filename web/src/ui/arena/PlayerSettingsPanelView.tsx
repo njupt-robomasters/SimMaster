@@ -3,17 +3,26 @@ import {
   DEFAULT_RENDER_QUALITY,
   MatchStage,
   type ControlSource,
-  type RenderQualityConfig,
+  type IspProfile,
+  type QualityPreset,
   type SensorsBridgeStatus,
   type TeamSide,
 } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
+import { applyImagingPreset, applyQualityPreset } from '@/ui/settings/graphicsPresetUtils';
 import { useHudScale } from './arenaTheme';
 
-type RenderQualityWithVsync = RenderQualityConfig & { vsync?: boolean };
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return Boolean(
+    value &&
+      (typeof value === 'object' || typeof value === 'function') &&
+      typeof (value as PromiseLike<unknown>).then === 'function',
+  );
+}
 
 export interface OfficialHudUiPrefs {
   showCrosshair: boolean;
@@ -42,7 +51,7 @@ export interface PlayerVehicleConfig {
 export interface PlayerSettingsPanelViewProps {
   isOpen: boolean;
   onClose: () => void;
-  onApply?: (config: PlayerVehicleConfig) => void;
+  onApply?: (config: PlayerVehicleConfig) => void | Promise<void>;
   onSensitivityChange?: (sensitivity: number) => void;
   onPerformanceChange?: (
     robotId: number,
@@ -90,9 +99,6 @@ let lastAppliedPrefs = {
   chassisPriority: 'health' as ChassisPriority,
   weaponPriority: 'cooling' as WeaponPriority,
   muzzleSpeedMps: 24,
-  videoDecodeMode: 'auto' as 'auto' | 'software',
-  videoChannel: '-' as string,
-  vsync: false,
   uiPrefs: { ...DEFAULT_UI_PREFS },
 };
 
@@ -234,6 +240,7 @@ export function PlayerSettingsPanelView({
   const audioConfig = useAppStore((s) => s.audioConfig);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const roomMembers = useAppStore((s) => s.roomMembers);
+  const lobbyRules = useAppStore((s) => s.lobbyRules);
   const identity = useAppStore((s) => s.identity);
   const capabilities = useAppStore((s) => s.capabilities);
   const storeSensorsStatus = useAppStore((s) => s.sensorsStatus);
@@ -241,8 +248,6 @@ export function PlayerSettingsPanelView({
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const {
     commands,
-    setSelectedTeam,
-    setSelectedRobotId,
     patchAudioConfig,
     patchRenderQuality,
     pushToast,
@@ -253,19 +258,25 @@ export function PlayerSettingsPanelView({
   const blueSeats = activeArena?.blueSeatIds ?? [101, 103, 104, 106, 107];
   const allSeats = useMemo(() => [...redSeats, ...blueSeats], [redSeats, blueSeats]);
   const loggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
+  const allowManualSentryControl = lobbyRules.allowManualSentryControl;
+  const isSentryBlocked = (robotId: number) => !allowManualSentryControl && robotId % 100 === 7;
+  const hasSentrySeat = allSeats.some((id) => id % 100 === 7);
 
-  const [selectedSlotId, setSelectedSlotId] = useState<number>(
-    loggedIn ? selectedRobotId : (redSeats.includes(3) ? 3 : (redSeats[0] ?? 3)),
-  );
+  const pickDefaultSeat = () => {
+    if (loggedIn) return selectedRobotId;
+    const preferred = redSeats.find((id) => id === 3 && !isSentryBlocked(id));
+    if (preferred !== undefined) return preferred;
+    const firstAllowed = allSeats.find((id) => !isSentryBlocked(id));
+    return firstAllowed ?? redSeats[0] ?? 3;
+  };
+
+  const [selectedSlotId, setSelectedSlotId] = useState<number>(pickDefaultSeat);
   const [sensitivity, setSensitivity] = useState(lastAppliedPrefs.sensitivity);
   const [chassisPriority, setChassisPriority] = useState<ChassisPriority>(lastAppliedPrefs.chassisPriority);
   const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(lastAppliedPrefs.weaponPriority);
-  const [videoDecodeMode, setVideoDecodeMode] = useState<'auto' | 'software'>(lastAppliedPrefs.videoDecodeMode);
-  const [videoChannel, setVideoChannel] = useState<string>(lastAppliedPrefs.videoChannel);
-  const storeVsync = (renderQuality as RenderQualityWithVsync).vsync;
-  const [vsync, setVsync] = useState<boolean>(storeVsync ?? lastAppliedPrefs.vsync);
   const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(lastAppliedPrefs.uiPrefs);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
 
   const uiPrefs = controlledUiPrefs ?? localUiPrefs;
   const updateUiPrefs = (patch: Partial<OfficialHudUiPrefs>) => {
@@ -277,7 +288,11 @@ export function PlayerSettingsPanelView({
 
   useEffect(() => {
     if (!isOpen) return;
-    const defaultSeat = redSeats.includes(3) ? 3 : (redSeats[0] ?? 3);
+    const defaultSeat =
+      (redSeats.includes(3) ? 3 : undefined) ??
+      allSeats.find((id) => allowManualSentryControl || id % 100 !== 7) ??
+      redSeats[0] ??
+      3;
     const activeSeat = loggedIn ? selectedRobotId : defaultSeat;
     setSelectedSlotId(activeSeat);
     setSensitivity(lastAppliedPrefs.sensitivity);
@@ -286,11 +301,9 @@ export function PlayerSettingsPanelView({
       : undefined;
     setChassisPriority(liveInternal?.chassisPriority ?? lastAppliedPrefs.chassisPriority);
     setWeaponPriority(liveInternal?.weaponPriority ?? lastAppliedPrefs.weaponPriority);
-    setVideoDecodeMode(lastAppliedPrefs.videoDecodeMode);
-    setVideoChannel(lastAppliedPrefs.videoChannel);
-    setVsync((useAppStore.getState().renderQuality as RenderQualityWithVsync).vsync ?? lastAppliedPrefs.vsync);
     setConflictMsg(null);
-  }, [isOpen, loggedIn, selectedRobotId, redSeats]);
+    setLoginBusy(false);
+  }, [isOpen, loggedIn, selectedRobotId, redSeats, allSeats, allowManualSentryControl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -325,7 +338,7 @@ export function PlayerSettingsPanelView({
     team: TeamSide,
     robotId: number,
     overrides?: Partial<{ chassisPriority: ChassisPriority; weaponPriority: WeaponPriority; sensitivity: number }>,
-  ) => {
+  ): void | Promise<void> => {
     const isSpec = team === 'spectator' || robotId <= 0;
     const effectiveId = isSpec ? 0 : robotId;
     const nextChassis = overrides?.chassisPriority ?? chassisPriority;
@@ -336,15 +349,10 @@ export function PlayerSettingsPanelView({
       sensitivity: nextSens,
       chassisPriority: nextChassis,
       weaponPriority: nextWeapon,
-      videoDecodeMode,
-      videoChannel,
-      vsync,
       uiPrefs,
     };
-    setSelectedTeam(isSpec ? 'spectator' : team);
-    setSelectedRobotId(effectiveId);
     if (onApply) {
-      onApply({
+      return onApply({
         team: isSpec ? 'spectator' : team,
         robotId: effectiveId,
         profileId: selectedProfileId,
@@ -359,20 +367,47 @@ export function PlayerSettingsPanelView({
         initialAmmo: liveRobot?.ammoRemaining ?? 200,
         spawnSlotIndex: 0,
       });
-    } else {
-      void commands.selectSeat?.(effectiveId, isSpec ? 1 : 0);
     }
+    return commands.selectSeat?.(effectiveId, isSpec ? 1 : 0);
   };
 
   const isSelectedCurrentSeat = loggedIn && selectedSlotId === selectedRobotId;
   const selectedOccupant = getSeatOccupant(selectedSlotId);
+  const selectedSentryBlocked = !isSelectedCurrentSeat && isSentryBlocked(selectedSlotId);
 
   const handleLoginLogoutClick = () => {
+    if (loginBusy) return;
+
+    const finalizeSuccess = (kind: 'info' | 'success', msg: string) => {
+      pushToast(kind, msg);
+      onClose();
+    };
+    const handleApplyError = (err: unknown, fallbackZh: string) => {
+      const msg = localizeRuntimeError(err, fallbackZh);
+      setConflictMsg(msg);
+      pushToast('error', msg);
+    };
+
     if (isSelectedCurrentSeat) {
       setConflictMsg(null);
-      emitApplyConfig('spectator', 0);
-      pushToast('info', '已登出战车 · 返回观战席');
-      onClose();
+      try {
+        const res = emitApplyConfig('spectator', 0);
+        if (isPromiseLike(res)) {
+          setLoginBusy(true);
+          Promise.resolve(res)
+            .then(() => finalizeSuccess('info', '已登出战车 · 返回观战席'))
+            .catch((err) => handleApplyError(err, '登出战车失败，请稍后重试'))
+            .finally(() => setLoginBusy(false));
+          return;
+        }
+        finalizeSuccess('info', '已登出战车 · 返回观战席');
+      } catch (err) {
+        handleApplyError(err, '登出战车失败，请稍后重试');
+      }
+      return;
+    }
+    if (selectedSentryBlocked) {
+      setConflictMsg('房间已关闭手动操作哨兵');
       return;
     }
     if (selectedOccupant) {
@@ -381,9 +416,21 @@ export function PlayerSettingsPanelView({
     }
     setConflictMsg(null);
     const targetTeam: TeamSide = selectedSlotId >= 100 ? 'blue' : 'red';
-    emitApplyConfig(targetTeam, selectedSlotId);
-    pushToast('success', `已登录成功：${formatSeatFull(selectedSlotId)}`);
-    onClose();
+    const seatLabel = formatSeatFull(selectedSlotId);
+    try {
+      const res = emitApplyConfig(targetTeam, selectedSlotId);
+      if (isPromiseLike(res)) {
+        setLoginBusy(true);
+        Promise.resolve(res)
+          .then(() => finalizeSuccess('success', `已登录成功：${seatLabel}`))
+          .catch((err) => handleApplyError(err, '登录席位失败，请稍后重试'))
+          .finally(() => setLoginBusy(false));
+        return;
+      }
+      finalizeSuccess('success', `已登录成功：${seatLabel}`);
+    } catch (err) {
+      handleApplyError(err, '登录席位失败，请稍后重试');
+    }
   };
 
   const applyLivePerformance = (
@@ -409,17 +456,11 @@ export function PlayerSettingsPanelView({
     setSensitivity(36);
     setChassisPriority('health');
     setWeaponPriority('cooling');
-    setVideoDecodeMode('auto');
-    setVideoChannel('-');
-    setVsync(false);
     lastAppliedPrefs = {
       ...lastAppliedPrefs,
       sensitivity: 36,
       chassisPriority: 'health',
       weaponPriority: 'cooling',
-      videoDecodeMode: 'auto',
-      videoChannel: '-',
-      vsync: false,
       uiPrefs: { ...DEFAULT_UI_PREFS },
     };
     patchAudioConfig({ ...DEFAULT_AUDIO_CONFIG });
@@ -427,8 +468,7 @@ export function PlayerSettingsPanelView({
       ...DEFAULT_RENDER_QUALITY,
       mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
       aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
-      vsync: false,
-    } as Partial<RenderQualityConfig>);
+    });
     updateUiPrefs({ ...DEFAULT_UI_PREFS });
     onClearCustomUi?.();
     setConflictMsg(null);
@@ -465,7 +505,10 @@ export function PlayerSettingsPanelView({
   const sfxPct = Math.round(audioConfig.sfxVolume * 100);
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
   const isFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
-  const normalizedFps = renderQuality.maxFps === 30 || renderQuality.maxFps === 120 ? renderQuality.maxFps : 60;
+  const normalizedFps =
+    renderQuality.maxFps === 0 || renderQuality.maxFps === 30 || renderQuality.maxFps === 120
+      ? renderQuality.maxFps
+      : 60;
 
   const hasActiveCamera = Boolean(sensorsStatus.enabled && sensorsStatus.cameraBandwidthMbps > 0);
   const linkActive = loggedIn || Boolean(capabilities.localEngineConnected && (sensorsStatus.enabled || sensorsStatus.cdcSerialAttached));
@@ -535,23 +578,44 @@ export function PlayerSettingsPanelView({
                 {allSeats.map((id) => {
                   const occ = getSeatOccupant(id);
                   const isCurrent = loggedIn && id === selectedRobotId;
-                  const tag = isCurrent ? '（当前已登录）' : occ ? `（${occ.displayName}）` : '';
+                  const sentryDisabled = !isCurrent && isSentryBlocked(id);
+                  const tag = isCurrent
+                    ? '（当前已登录）'
+                    : occ
+                      ? `（${occ.displayName}）`
+                      : sentryDisabled
+                        ? '（房间已关闭手动操作哨兵）'
+                        : '';
                   return (
-                    <option key={id} value={String(id)} disabled={Boolean(occ)} className="bg-[#1D2026] text-[#F0F4F8]">
+                    <option
+                      key={id}
+                      value={String(id)}
+                      disabled={Boolean(occ) || sentryDisabled}
+                      className="bg-[#1D2026] text-[#F0F4F8]"
+                    >
                       {`${formatSeatFull(id)}${tag}`}
                     </option>
                   );
                 })}
               </select>
 
+              {!allowManualSentryControl && hasSentrySeat && (
+                <div
+                  data-sentry-disabled-hint
+                  className="text-[11px] leading-snug text-[#8F99A6]"
+                >
+                  房间已关闭手动操作哨兵
+                </div>
+              )}
+
               <button
                 type="button"
                 data-login-logout-btn
-                disabled={!isSelectedCurrentSeat && Boolean(selectedOccupant)}
+                disabled={loginBusy || (!isSelectedCurrentSeat && (Boolean(selectedOccupant) || selectedSentryBlocked))}
                 onClick={handleLoginLogoutClick}
                 className="h-[38px] w-full rounded-[3px] border-[1.2px] border-[#3CA8BC] bg-[#233E4A]/40 hover:bg-[#233E4A]/70 text-[13.5px] font-semibold text-[#EBF7FA] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                {isSelectedCurrentSeat ? '登出' : '登录'}
+                {loginBusy ? '处理中…' : isSelectedCurrentSeat ? '登出' : '登录'}
               </button>
 
               <div className="flex justify-center">
@@ -644,37 +708,29 @@ export function PlayerSettingsPanelView({
                   onChange={(v) => updateUiPrefs({ videoOrientation: v as 'normal' | 'reversed' })}
                 />
                 <ComboRow
-                  label="图传解码方式"
-                  value={videoDecodeMode}
+                  label="图传成像"
+                  value={renderQuality.mainImaging.ispProfile}
                   valueColor="#42C4DC"
                   options={[
-                    ['auto', '自动调节'],
-                    ['software', '强制软解'],
+                    ['clean', '直播'],
+                    ['fpv-link', '图传'],
+                    ['hikvision-low-exp', '海康'],
+                    ['custom', '自定义'],
                   ]}
-                  onChange={(v) => {
-                    const next = v as 'auto' | 'software';
-                    setVideoDecodeMode(next);
-                    lastAppliedPrefs.videoDecodeMode = next;
-                  }}
+                  onChange={(v) =>
+                    applyImagingPreset(v as IspProfile, renderQuality, patchRenderQuality)
+                  }
                 />
-                <ComboRow
-                  label="信道配置"
-                  tip="推荐自动模式，系统将自动选择信道。如自动模式将多台设备分配至同一信道，可手动为设备分配信道。信道切换需要同步时间，请勿频繁切换。"
-                  value={videoChannel}
-                  valueColor="#C8D0DA"
-                  options={[
-                    ['-', '-'],
-                    ['自动', '自动'],
-                    ['信道 1', '信道 1'],
-                    ['信道 2', '信道 2'],
-                    ['信道 3', '信道 3'],
-                    ['信道 4', '信道 4'],
-                  ]}
-                  onChange={(v) => {
-                    setVideoChannel(v);
-                    lastAppliedPrefs.videoChannel = v;
-                  }}
-                />
+                <div className="flex items-center justify-between gap-2 pt-1 text-[12px]">
+                  <span className="text-[#8F99A6]">链路状态</span>
+                  <span className="font-mono text-[#C8D0DA]">
+                    {hasActiveCamera
+                      ? `${sensorsStatus.cameraWidth}×${sensorsStatus.cameraHeight} · ${sensorsStatus.cameraFps.toFixed(0)} FPS`
+                      : loggedIn
+                        ? '本地渲染直通'
+                        : '待机'}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -706,21 +762,17 @@ export function PlayerSettingsPanelView({
 
               <div className="pt-[2px] space-y-[10px]">
                 <ComboRow
-                  label="垂直同步"
-                  tip="启用垂直同步可以显著减少屏幕撕裂现象，但可能会增加画面延迟"
+                  label="画质预设"
                   widthClass="w-[110px]"
-                  value={(storeVsync ?? vsync) ? 'on' : 'off'}
+                  value={renderQuality.preset}
                   valueColor="#42C4DC"
                   options={[
-                    ['off', '关闭'],
-                    ['on', '开启'],
+                    ['low', '低'],
+                    ['medium', '中'],
+                    ['high', '高'],
+                    ['ultra', '极致'],
                   ]}
-                  onChange={(v) => {
-                    const next = v === 'on';
-                    setVsync(next);
-                    lastAppliedPrefs.vsync = next;
-                    patchRenderQuality({ vsync: next } as Partial<RenderQualityConfig>);
-                  }}
+                  onChange={(v) => applyQualityPreset(v as QualityPreset, patchRenderQuality)}
                 />
                 <ComboRow
                   label="帧率设置"
@@ -731,8 +783,9 @@ export function PlayerSettingsPanelView({
                     ['30', '30 FPS'],
                     ['60', '60 FPS'],
                     ['120', '120 FPS'],
+                    ['0', '不限'],
                   ]}
-                  onChange={(v) => patchRenderQuality({ maxFps: Number(v) as 30 | 60 | 120 })}
+                  onChange={(v) => patchRenderQuality({ maxFps: Number(v) })}
                 />
               </div>
             </div>
@@ -852,7 +905,7 @@ export function PlayerSettingsPanelView({
               </span>
               <span className="inline-flex items-center gap-[6px]">
                 <span className="text-[#8F99A6]">信道</span>
-                <span className="text-[#DCE4EE]">{videoChannel}</span>
+                <span className="text-[#DCE4EE]">{loggedIn ? '自动' : '-'}</span>
               </span>
             </div>
           </div>

@@ -253,6 +253,76 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void SimRenderProcessManager_ResolvesPackagedNativeRenderAssets_AndFailsFastOnWebCompressedOnly()
+    {
+        var resourcesRoot = Path.Combine(_tempRoot, "packaged-simrender", "resources");
+        var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
+        var renderDir = Path.Combine(resourcesRoot, "runtime", "render");
+        var renderAssetsField = Path.Combine(renderDir, "assets", "arenas", "rmuc2027_7v7", "field.glb");
+        var webAssetsField = Path.Combine(resourcesRoot, "app", "web", "assets", "arenas", "rmuc2027_7v7", "field.glb");
+
+        Directory.CreateDirectory(engineDir);
+        Directory.CreateDirectory(Path.GetDirectoryName(renderAssetsField)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(webAssetsField)!);
+
+        var fakeExe = Path.Combine(renderDir, SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
+        File.WriteAllText(fakeExe, "stub");
+
+        // Write a minimal valid GLB header declaring EXT_meshopt_compression + EXT_texture_webp (web-compressed)
+        WriteMinimalGlb(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
+        // Write a minimal valid GLB header with NO meshopt/webp extensions (uncompressed native)
+        WriteMinimalGlb(renderAssetsField, "{\"asset\":{\"version\":\"2.0\"}}");
+
+        var webAssets = EngineAssetLocator.BuildAssetSlotPaths(Path.Combine(resourcesRoot, "app", "web", "assets"));
+        var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
+
+        var (resolved, compatible) = SimRenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
+        Assert.True(compatible);
+        Assert.Equal(Path.GetFullPath(Path.Combine(renderDir, "assets")), Path.GetFullPath(resolved.AssetsRootDir!));
+
+        // Removing native assets alongside SimRender in an isolated temp root with no sibling SimMaster/assets must mark incompatible
+        Directory.Delete(Path.Combine(renderDir, "assets"), recursive: true);
+        var isolatedRoot = Path.Combine(Path.GetTempPath(), $"sm-isolated-{Guid.NewGuid():N}");
+        try
+        {
+            var isoWebField = Path.Combine(isolatedRoot, "resources", "app", "web", "assets", "arenas", "rmuc2027_7v7", "field.glb");
+            var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
+            Directory.CreateDirectory(Path.GetDirectoryName(isoWebField)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(isoRenderExe)!);
+            WriteMinimalGlb(isoWebField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
+            File.WriteAllText(isoRenderExe, "stub");
+
+            var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(Path.Combine(isolatedRoot, "resources", "app", "web", "assets"));
+            var isoPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: Path.Combine(isolatedRoot, "resources", "runtime", "engine"));
+            var (_, isoCompat) = SimRenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
+            Assert.False(isoCompat);
+        }
+        finally
+        {
+            if (Directory.Exists(isolatedRoot))
+                Directory.Delete(isolatedRoot, recursive: true);
+        }
+    }
+
+    private static void WriteMinimalGlb(string path, string json)
+    {
+        var raw = Encoding.UTF8.GetBytes(json);
+        int paddedLen = (raw.Length + 3) & ~3;
+        var padded = new byte[paddedLen];
+        Array.Copy(raw, padded, raw.Length);
+        for (int i = raw.Length; i < paddedLen; i++) padded[i] = (byte)' ';
+
+        var glb = new byte[12 + 8 + paddedLen];
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), 0x46546C67u); // glTF
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(4, 4), 2u);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(8, 4), (uint)glb.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(12, 4), (uint)paddedLen);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(16, 4), 0x4E4F534Au); // JSON
+        Array.Copy(padded, 0, glb, 20, paddedLen);
+        File.WriteAllBytes(path, glb);
+    }
+
+    [Fact]
     public async Task McuFirmwareStorage_ValidatesElf32Upfront_PersistsViaBoardStorage_OfflineRestoreAndClear_AndIsolatesMipsPerProfile()
     {
         var repoRoot = TestPaths.FindRepoRoot();

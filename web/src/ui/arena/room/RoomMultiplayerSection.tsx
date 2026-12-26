@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Check, Copy, Share2 } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { TacticalToggleSwitch } from '../arenaTheme';
 
@@ -11,13 +11,10 @@ export interface RoomMultiplayerSectionProps {
   publicVisible: boolean;
   otherOnlineCount: number;
   confirmLeaveSolo: boolean;
-  copiedKey: string | null;
   onToggleMultiplayer: (nextEnabled: boolean) => void;
   onConfirmLeaveSolo: () => void;
   onCancelLeaveSolo: () => void;
   onUpdateRoomAccess: (patch: { allowJoin?: boolean; publicVisible?: boolean }) => void;
-  onCopyCode: () => void;
-  onCopyShareCode: () => void;
 }
 
 /**
@@ -32,13 +29,10 @@ export function RoomMultiplayerSection({
   publicVisible,
   otherOnlineCount,
   confirmLeaveSolo,
-  copiedKey,
   onToggleMultiplayer,
   onConfirmLeaveSolo,
   onCancelLeaveSolo,
   onUpdateRoomAccess,
-  onCopyCode,
-  onCopyShareCode,
 }: RoomMultiplayerSectionProps) {
   const isMultiplayer = Boolean(currentRoom);
 
@@ -56,7 +50,7 @@ export function RoomMultiplayerSection({
               : 'border-[#334B69] bg-[#101C2D]/85 text-[#9EB5CE]'
           }`}
         >
-          {isMultiplayer ? `联机中 · #${currentRoom?.roomCode}` : '单机模式'}
+          {isMultiplayer ? '联机中' : '单机模式'}
         </span>
       </div>
 
@@ -126,31 +120,6 @@ export function RoomMultiplayerSection({
                 onChange={(checked) => onUpdateRoomAccess({ publicVisible: checked })}
               />
             </div>
-            {currentRoom?.roomCode && (
-              <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
-                <span className="font-mono text-[10.8px] font-semibold text-[#F4C461]">
-                  房间号 #{currentRoom.roomCode}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onCopyCode}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-[#2F4D70] bg-[#0E1E30] text-[10.2px] font-semibold text-[#F4C461] hover:border-[#38BDF8] cursor-pointer whitespace-nowrap"
-                  >
-                    {copiedKey === 'code' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
-                    <span>{copiedKey === 'code' ? '已复制' : '复制房号'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCopyShareCode}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-[#2C5B7C] bg-[#0E2236] text-[10.2px] font-semibold text-[#7CE6FC] hover:border-[#38BDF8] cursor-pointer whitespace-nowrap"
-                  >
-                    <Share2 className="w-2.5 h-2.5" />
-                    <span>{copiedKey === 'share' ? '已复制' : '复制分享码'}</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </>
         )}
       </div>

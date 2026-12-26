@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, MonitorSmartphone } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { TacticalButton } from './TacticalButton';
 
@@ -9,7 +10,8 @@ export interface ControlLeaseBannerProps {
 }
 
 export function ControlLeaseBanner({ className = '' }: ControlLeaseBannerProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const isEn = language === 'en-US';
   const capabilities = useAppStore((s) => s.capabilities);
   const lease = useAppStore((s) => s.lease);
   const commands = useAppStore((s) => s.commands);
@@ -23,16 +25,32 @@ export function ControlLeaseBanner({ className = '' }: ControlLeaseBannerProps) 
 
   if (!showBanner) return null;
 
-  const ownerLabel = lease.activeControllerLabel ?? lease.activeControllerClientId ?? 'Unknown';
-  const ownerKind = lease.activeControllerKind === 'electron' ? 'Electron' : 'Browser';
+  const rawOwner = lease.activeControllerLabel?.trim() || lease.activeControllerClientId?.trim() || '';
+  const ownerLabel =
+    !rawOwner || /^unknown$/i.test(rawOwner)
+      ? isEn
+        ? 'Other Client'
+        : '其他客户端'
+      : rawOwner;
+  const ownerKind =
+    lease.activeControllerKind === 'electron'
+      ? isEn
+        ? 'Desktop App'
+        : '桌面端'
+      : lease.activeControllerKind === 'browser'
+        ? isEn
+          ? 'Web Browser'
+          : '网页端'
+        : isEn
+          ? 'Other Client'
+          : '其他客户端';
 
   const handleTakeover = async () => {
     setTakingOver(true);
     try {
       await commands.requestControlTakeover?.();
-      pushToast('success', t('web.lease.takeover'));
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '接管控制权失败，请稍后重试'));
     } finally {
       setTakingOver(false);
     }

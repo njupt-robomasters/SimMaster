@@ -1,5 +1,5 @@
 <Project>
-  <!-- Centralize .NET build outputs under backend/.artifacts/<rid>/ so project dirs remain free of bin/ and obj/,
+  <!-- Centralize .NET build outputs under build/backend/<rid>/ so project dirs remain free of bin/ and obj/,
        and Windows / WSL2 Linux / macOS / cross-RID builds never collide on shared workspaces. -->
   <PropertyGroup>
     <UseArtifactsOutput>true</UseArtifactsOutput>
@@ -13,7 +13,7 @@
     <_DefaultHostRid Condition="'$(_DefaultHostRid)' == ''">portable</_DefaultHostRid>
     <RuntimeIdentifierOrHost Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</RuntimeIdentifierOrHost>
     <RuntimeIdentifierOrHost Condition="'$(RuntimeIdentifierOrHost)' == ''">$(_DefaultHostRid)</RuntimeIdentifierOrHost>
-    <ArtifactsPath>$(MSBuildThisFileDirectory).artifacts/$(RuntimeIdentifierOrHost)</ArtifactsPath>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../build/backend/$(RuntimeIdentifierOrHost)</ArtifactsPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**;build/**;.artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

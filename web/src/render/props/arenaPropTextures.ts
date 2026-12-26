@@ -11,6 +11,7 @@ const RUNE_TARGET_RADIUS_MAX = 0.151;
 export const TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 export const TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
 export const DART_GREEN = new THREE.Color(0.02, 1.0, 0.08);
+export const CORE_ALIGN_GREEN = new THREE.Color(0.01, 1.0, 0.02);
 export const WHITE = new THREE.Color(1.0, 1.0, 1.0);
 export const OFF = new THREE.Color(0.0, 0.0, 0.0);
 
@@ -50,9 +51,8 @@ export interface EnergyRunePatternTextures {
   completedBullseye: THREE.DataTexture;
   lockedArm: THREE.DataTexture;
   completedArm: THREE.DataTexture;
-  flowArmBuffers: [Uint8Array, Uint8Array];
-  flowArmTextures: [THREE.DataTexture, THREE.DataTexture];
-  flowActiveSlot: 0 | 1;
+  flowArmBuffer: Uint8Array;
+  flowArmTexture: THREE.DataTexture;
   lastFlowBucket: number;
   lastLargeMode: boolean;
   lastProgress: number;
@@ -333,10 +333,8 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
 
   const completedArm = paintStatic(() => 1.0);
 
-  const flowBuf0 = new Uint8Array(W * H * 4);
-  const flowBuf1 = new Uint8Array(W * H * 4);
-  const flowTex0 = makeLinearDataTexture(flowBuf0, W, H);
-  const flowTex1 = makeLinearDataTexture(flowBuf1, W, H);
+  const flowBuf = new Uint8Array(W * H * 4);
+  const flowTex = makeLinearDataTexture(flowBuf, W, H);
 
   const bundle: EnergyRunePatternTextures = {
     smallBullseye,
@@ -345,9 +343,8 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
     completedBullseye,
     lockedArm,
     completedArm,
-    flowArmBuffers: [flowBuf0, flowBuf1],
-    flowArmTextures: [flowTex0, flowTex1],
-    flowActiveSlot: 0,
+    flowArmBuffer: flowBuf,
+    flowArmTexture: flowTex,
     lastFlowBucket: -1,
     lastLargeMode: false,
     lastProgress: -1,
@@ -358,8 +355,7 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
       completedBullseye.dispose();
       lockedArm.dispose();
       completedArm.dispose();
-      flowTex0.dispose();
-      flowTex1.dispose();
+      flowTex.dispose();
     },
   };
 
@@ -369,7 +365,8 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
 
 /**
  * Redraws the flowing outward chevron arrow stripes on active Energy Rune arms (`props.hlsli:226-227`)
- * plus the 5-segment progress indicator on Large Rune mode (`props.hlsli:216-219`).
+ * plus the 5-segment progress indicator on Large Rune mode (`props.hlsli:216-219`) in-place via
+ * `flowArmTexture.needsUpdate = true` (zero per-frame material swaps / bind-group churn).
  */
 export function redrawEnergyRuneFlowArm(
   bundle: EnergyRunePatternTextures,
@@ -391,9 +388,7 @@ export function redrawEnergyRuneFlowArm(
   bundle.lastLargeMode = largeMode;
   bundle.lastProgress = progInt;
 
-  const nextSlot: 0 | 1 = bundle.flowActiveSlot === 0 ? 1 : 0;
-  bundle.flowActiveSlot = nextSlot;
-  const data = bundle.flowArmBuffers[nextSlot];
+  const data = bundle.flowArmBuffer;
   const W = 128;
   const H = 64;
   const quantPhase = bucket / 16;
@@ -427,5 +422,5 @@ export function redrawEnergyRuneFlowArm(
       data[idx + 3] = 255;
     }
   }
-  bundle.flowArmTextures[nextSlot].needsUpdate = true;
+  bundle.flowArmTexture.needsUpdate = true;
 }

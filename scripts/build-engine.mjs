@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Build, test, and RID-isolated publish script for the headless .NET 8 SimMaster.Engine backend.
- * Intermediate outputs are isolated under `backend/.artifacts/<rid>/` and published binaries under
- * `backend/.artifacts/publish/<rid>/` so Windows, WSL2/Linux, and macOS builds never collide.
+ * Intermediate outputs and published binaries are isolated under `build/backend/<rid>/`
+ * (publish output: `build/backend/<rid>/publish/`), and optional native SimRender builds live
+ * under `build/render/<rid>/`, so Windows, WSL2/Linux, and macOS builds never collide.
  *
  * Defaults to `--self-contained` so `SimMaster.Engine` runs standalone without system .NET 8,
  * and stages `runtime/renode/` (trimmed portable Renode + `SimMaster.RenodePlugins.dll` + `.repl`s)
@@ -23,9 +24,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const BACKEND_DIR = path.join(REPO_ROOT, 'backend');
-const ARTIFACTS_ROOT = path.join(BACKEND_DIR, '.artifacts');
+const BUILD_ROOT = path.join(REPO_ROOT, 'build');
+const BACKEND_BUILD_ROOT = path.join(BUILD_ROOT, 'backend');
+const RENDER_BUILD_ROOT = path.join(BUILD_ROOT, 'render');
+const LEGACY_BACKEND_ARTIFACTS_ROOT = path.join(BACKEND_DIR, '.artifacts');
 const SLN_PATH = path.join(BACKEND_DIR, 'SimMaster.Engine.sln');
 const ENGINE_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.Engine', 'SimMaster.Engine.csproj');
+const OPENOCD_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.OpenOcd', 'SimMaster.OpenOcd.csproj');
 const TESTS_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.Engine.Tests', 'SimMaster.Engine.Tests.csproj');
 const RENODE_PLUGINS_DIR = path.join(BACKEND_DIR, 'SimMaster.RenodePlugins');
 const RENODE_PLUGINS_CSPROJ = path.join(RENODE_PLUGINS_DIR, 'SimMaster.RenodePlugins.csproj');
@@ -43,12 +48,12 @@ const RENODE_EXCLUDED_TOP_FILES = new Set([
 const RENODE_EXCLUDED_EXTS = new Set(['.pdb', '.pyc']);
 
 const RID_PLATFORMS = {
-  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
-  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
-  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
-  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
+  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
 };
 
 function detectHostRid() {
@@ -107,7 +112,7 @@ function parseArgs(argv) {
   }
 
   const resolvedPublishDir = shouldPublish
-    ? publishDir || path.join(ARTIFACTS_ROOT, 'publish', normalizedRid)
+    ? publishDir || path.join(BACKEND_BUILD_ROOT, normalizedRid, 'publish')
     : null;
 
   return {
@@ -252,8 +257,8 @@ function mirrorFiles(fileMap, targetDir) {
 }
 
 function cleanStaleEngineFiles(publishDir) {
-  const relToArtifacts = path.relative(ARTIFACTS_ROOT, publishDir);
-  if (relToArtifacts.startsWith('..') || path.isAbsolute(relToArtifacts)) {
+  const relToBuild = path.relative(BACKEND_BUILD_ROOT, publishDir);
+  if (relToBuild.startsWith('..') || path.isAbsolute(relToBuild)) {
     return;
   }
   if (!fs.existsSync(publishDir)) return;
@@ -263,13 +268,71 @@ function cleanStaleEngineFiles(publishDir) {
   }
 }
 
-function verifySelfContainedPublish(publishDir, platInfo) {
+function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
+  const { rid, platInfo, publishDir, configuration, selfContained } = opts;
+  const openOcdOutDir = path.join(ridArtifactsDir, 'openocd');
+  fs.rmSync(openOcdOutDir, { recursive: true, force: true });
+  fs.mkdirSync(openOcdOutDir, { recursive: true });
+
+  const isRelease = configuration.toLowerCase() === 'release';
+  // SimMaster.Engine references SimMaster.OpenOcd with ReferenceOutputAssembly="false", so dotnet publish
+  // omits SimMaster.OpenOcd.dll. Build its own assembly + deps/runtimeconfig (+ apphost when self-contained)
+  // without copying a duplicate .NET runtime (matches SimMaster/scripts/renode.py publish_debugger).
+  runDotnet(dotnet, [
+    'build',
+    OPENOCD_CSPROJ,
+    '-c',
+    configuration,
+    '-r',
+    rid,
+    '--self-contained',
+    selfContained ? 'true' : 'false',
+    '-p:CopyLocalLockFileAssemblies=false',
+    `-p:ArtifactsPath=${ridArtifactsDir}`,
+    ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
+    '-warnaserror',
+    '-o',
+    openOcdOutDir,
+    '--nologo',
+  ]);
+
+  const filesToStage = [
+    'SimMaster.OpenOcd.dll',
+    'SimMaster.OpenOcd.deps.json',
+    'SimMaster.OpenOcd.runtimeconfig.json',
+  ];
+  if (selfContained) {
+    filesToStage.push(platInfo.openOcdBin);
+  } else {
+    fs.rmSync(path.join(publishDir, platInfo.openOcdBin), { force: true });
+  }
+
+  for (const name of filesToStage) {
+    const src = path.join(openOcdOutDir, name);
+    if (!fs.existsSync(src) || fs.statSync(src).size === 0) {
+      throw new Error(`Expected built OpenOCD artifact at ${src}`);
+    }
+    const dst = path.join(publishDir, name);
+    syncFile(src, dst);
+    if (name === platInfo.openOcdBin && platInfo.isPosix && process.platform !== 'win32') {
+      fs.chmodSync(dst, 0o755);
+    }
+  }
+
+  console.log(`[build-engine] Staged SimMaster.OpenOcd (${filesToStage.join(', ')}) -> ${publishDir}`);
+}
+
+function verifySelfContainedPublish(publishDir, platInfo, rid) {
   const required = [
     platInfo.engineBin,
+    platInfo.openOcdBin,
     platInfo.hostfxrLib,
     'SimMaster.Engine.dll',
     'SimMaster.Engine.deps.json',
     'SimMaster.Engine.runtimeconfig.json',
+    'SimMaster.OpenOcd.dll',
+    'SimMaster.OpenOcd.deps.json',
+    'SimMaster.OpenOcd.runtimeconfig.json',
   ];
   for (const name of required) {
     const full = path.join(publishDir, name);
@@ -277,11 +340,32 @@ function verifySelfContainedPublish(publishDir, platInfo) {
       throw new Error(`Incomplete self-contained .NET publish: missing ${full}`);
     }
   }
-  const rtConfigPath = path.join(publishDir, 'SimMaster.Engine.runtimeconfig.json');
-  const rtConfig = JSON.parse(fs.readFileSync(rtConfigPath, 'utf8'));
-  const included = rtConfig?.runtimeOptions?.includedFrameworks;
-  if (!Array.isArray(included) || included.length === 0) {
-    throw new Error(`Expected self-contained runtimeconfig.json with includedFrameworks at ${rtConfigPath}`);
+  for (const cfgName of ['SimMaster.Engine.runtimeconfig.json', 'SimMaster.OpenOcd.runtimeconfig.json']) {
+    const rtConfigPath = path.join(publishDir, cfgName);
+    const rtConfig = JSON.parse(fs.readFileSync(rtConfigPath, 'utf8'));
+    const included = rtConfig?.runtimeOptions?.includedFrameworks;
+    if (!Array.isArray(included) || included.length === 0) {
+      throw new Error(`Expected self-contained runtimeconfig.json with includedFrameworks at ${rtConfigPath}`);
+    }
+  }
+
+  if (rid === detectHostRid()) {
+    const openOcdExe = path.join(publishDir, platInfo.openOcdBin);
+    const smoke = spawnSync(openOcdExe, ['--version'], {
+      cwd: publishDir,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    if (smoke.error) {
+      throw new Error(`OpenOCD self-contained smoke check failed to launch ${openOcdExe}: ${smoke.error.message}`);
+    }
+    const output = `${smoke.stdout ?? ''}${smoke.stderr ?? ''}`.trim();
+    if (smoke.status !== 0 || !output.includes('Open On-Chip Debugger')) {
+      throw new Error(
+        `OpenOCD self-contained smoke check failed (exit=${smoke.status}): ${output || '(no output)'}`,
+      );
+    }
+    console.log(`[build-engine] OpenOCD smoke check PASS (${platInfo.openOcdBin} --version -> "${output}")`);
   }
 }
 
@@ -312,8 +396,8 @@ function buildSimRenderNative(opts) {
     return null;
   }
 
-  const buildDir = path.join(ARTIFACTS_ROOT, rid, 'simrender-cmake');
-  const outDir = path.join(ARTIFACTS_ROOT, 'render', rid);
+  const buildDir = path.join(RENDER_BUILD_ROOT, rid, 'cmake');
+  const outDir = path.join(RENDER_BUILD_ROOT, rid, 'out');
   fs.mkdirSync(buildDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
 
@@ -403,11 +487,17 @@ function buildSimRenderNative(opts) {
 
 function stageSimRenderRuntime(publishDir, opts) {
   const { rid, platInfo } = opts;
-  const renderArtifactDir = path.join(ARTIFACTS_ROOT, 'render', rid);
-  const exeSrc = path.join(renderArtifactDir, platInfo.simRenderBin);
-  if (!fs.existsSync(exeSrc)) {
+  const candidateDirs = [
+    path.join(RENDER_BUILD_ROOT, rid, 'out'),
+    path.join(RENDER_BUILD_ROOT, rid),
+    path.join(LEGACY_BACKEND_ARTIFACTS_ROOT, 'render', rid),
+    path.join(SIMRENDER_SRC_DIR, 'build', 'out', rid),
+  ];
+  const renderArtifactDir = candidateDirs.find((dir) => fs.existsSync(path.join(dir, platInfo.simRenderBin)));
+  if (!renderArtifactDir) {
     return false;
   }
+  const exeSrc = path.join(renderArtifactDir, platInfo.simRenderBin);
   const renderDst = path.join(publishDir, 'runtime', 'render');
   fs.mkdirSync(renderDst, { recursive: true });
   syncFile(exeSrc, path.join(renderDst, platInfo.simRenderBin));
@@ -551,11 +641,11 @@ if (opts.showHelp) {
       `  --rid, -r <rid>             Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
       '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
       '  --test                      Run SimMaster.Engine.Tests after building',
-      '  --publish [<dir>]           Publish engine (default: backend/.artifacts/publish/<rid>/)',
+      '  --publish [<dir>]           Publish engine (default: build/backend/<rid>/publish/)',
       '  --no-publish                Build (and optionally test) without publishing',
       '  --self-contained            Bundle .NET 8 runtime into published output (default)',
       '  --framework-dependent       Dev-only publish requiring system .NET 8 ASP.NET Core runtime',
-      '  --build-simrender           Compile native SimRender C++17 binary into backend/.artifacts/render/<rid>/',
+      '  --build-simrender           Compile native SimRender C++17 binary into build/render/<rid>/',
       '  --help, -h                  Show this help message',
     ].join('\n'),
   );
@@ -563,7 +653,7 @@ if (opts.showHelp) {
 }
 
 const dotnet = resolveDotnetExecutable();
-const ridArtifactsDir = path.join(ARTIFACTS_ROOT, opts.rid);
+const ridArtifactsDir = path.join(BACKEND_BUILD_ROOT, opts.rid);
 const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
 
 console.log(
@@ -574,7 +664,7 @@ if (opts.buildSimRender) {
   buildSimRenderNative(opts);
 }
 
-runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, artifactsProp, '--nologo']);
+runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
 
 if (opts.runTests) {
   runDotnet(dotnet, ['test', TESTS_CSPROJ, '-c', opts.configuration, artifactsProp, '--no-build', '--nologo']);
@@ -597,6 +687,7 @@ if (opts.shouldPublish && opts.publishDir) {
     '-p:PublishSingleFile=false',
     '-p:PublishTrimmed=false',
     ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
+    '-warnaserror',
     artifactsProp,
     '-o',
     opts.publishDir,
@@ -607,8 +698,10 @@ if (opts.shouldPublish && opts.publishDir) {
     fs.rmSync(path.join(opts.publishDir, extra), { force: true });
   }
 
+  stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir);
+
   if (opts.selfContained) {
-    verifySelfContainedPublish(opts.publishDir, opts.platInfo);
+    verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
   }
 
   stageSensorsRuntime(opts.publishDir, opts.platInfo);

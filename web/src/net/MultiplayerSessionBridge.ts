@@ -1,18 +1,31 @@
 import type { DataChannelIndex, MatchSnapshot } from '@/contracts';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
+import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
 import type { WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import {
   AmmoType,
   HitTargetType,
+  PlayerActionType,
   type DecodedNetEnvelope,
   type FireShotMsg,
   type HitReportMsg,
   type MatchTickMsg,
+  type PlayerActionReqMsg,
+  type PropPoseStateMsg,
+  type RefereeCommandMsg,
   type RestingShotMsg,
   type RestingShotsMsg,
+  type RobotParametersStateMsg,
   type WorldFrameMsg,
 } from './ProtoCodec';
+import {
+  arenaIdToWireFormat,
+  arenaIdToWireMapId,
+  decodeRefereeCommandAction,
+  isValidRobotSeatForArena,
+  wireFormatToArenaId,
+} from './sync/ArenaMapCodec';
 import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotSyncAdapter';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
 
@@ -31,17 +44,31 @@ export interface MultiplayerSessionBridgeOptions {
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
 }
 
+export interface BuildMatchTickExtras {
+  metaRevision?: number;
+  arenaEpoch?: number;
+  referee?: RefereeEngine2027;
+}
+
 /**
- * Projects a local `MatchSnapshot` into a canonical Proto3 `MatchTickMsg` with a strictly
- * monotonic outbound sequence number.
+ * Projects a local `MatchSnapshot` (+ optional live `RefereeEngine2027`) into a canonical
+ * Desktop `0.13.0`-compatible Proto3 `MatchTickMsg` with strictly monotonic `sequence` and `resetSequence`.
  */
 export function buildMatchTickFromSnapshot(
   snap: MatchSnapshot,
   monotonicSequence: number,
   nowMs = Date.now(),
+  extras?: BuildMatchTickExtras,
 ): MatchTickMsg {
+  const ref = extras?.referee;
   const robotBuffs: NonNullable<MatchTickMsg['robotBuffs']> = [];
+  const u32 = (v: number | undefined): number =>
+    Number.isFinite(v) ? Math.max(0, Math.round(v as number)) : 0;
+  const i32 = (v: number | undefined): number =>
+    Number.isFinite(v) ? Math.round(v as number) : 0;
+
   const robots: NonNullable<MatchTickMsg['robots']> = snap.robots.map((r) => {
+    const internal = ref?.getRobotInternal(r.robotId);
     for (const b of r.buffs) {
       robotBuffs.push({
         robotId: r.robotId,
@@ -53,10 +80,6 @@ export function buildMatchTickFromSnapshot(
         sustainedActive: b.isSustainedActive,
       });
     }
-    const u32 = (v: number | undefined): number =>
-      Number.isFinite(v) ? Math.max(0, Math.round(v as number)) : 0;
-    const i32 = (v: number | undefined): number =>
-      Number.isFinite(v) ? Math.round(v as number) : 0;
     return {
       robotId: u32(r.robotId),
       hp: i32(r.hp),
@@ -74,6 +97,19 @@ export function buildMatchTickFromSnapshot(
       disabled: r.isDisabled,
       respawn: r.respawnRemainingSeconds,
       invulnerable: r.invulnerableSeconds,
+      ...(internal ? {
+        chassis: internal.chassisPriority === 'power' ? 1 : 0,
+        weapon: internal.weaponPriority === 'burst' ? 1 : 0,
+        hasEverJoined: internal.participated,
+        yellowWindowSeconds: internal.yellowWindowSeconds,
+        weaknessTotal: internal.weaknessTotal,
+        invulnerableTotal: internal.invulnerableTotal,
+        invulnerableElapsed: internal.invulnerableElapsed,
+        fireLockTotalSeconds: internal.fireLockTotal,
+        isMatchFireLocked: internal.matchLockActive,
+        heatAtLock: internal.heatAtLock,
+        lastAcceptedShot: u32(internal.lastAcceptedShot),
+      } : {}),
       damage: i32(r.damageDealt),
       kills: u32(r.kills),
       supply: r.inSupplyZone,
@@ -97,10 +133,55 @@ export function buildMatchTickFromSnapshot(
     };
   });
 
+  const redStats = ref?.getTeamInternalStats('red');
+  const blueStats = ref?.getTeamInternalStats('blue');
+  const [redFortressSec, blueFortressSec] = ref?.getFortressSeconds() ?? [0, 0];
+  const [redFortressSpent, blueFortressSpent] = ref?.getFortressSpent() ?? [0, 0];
+  const runeMotion = ref?.getRuneMotion();
+  const runeMeta = ref?.getRuneMeta();
+  const runeSides = ref?.getRuneSides();
+
+  const zones: NonNullable<MatchTickMsg['zones']> = (snap.controlZones ?? []).map((z) => ({
+    id: i32(z.id),
+    owner: z.owner === 'red' ? 1 : z.owner === 'blue' ? 2 : 0,
+    red: z.redCaptureProgressSeconds,
+    blue: z.blueCaptureProgressSeconds,
+    redActive: z.redActive,
+    blueActive: z.blueActive,
+  }));
+
+  const territories: NonNullable<MatchTickMsg['territories']> = (snap.territories ?? []).map((t) => ({
+    team: t.team === 'blue' ? 1 : 0,
+    territoryKind: u32(t.kind),
+    fullOwner: t.fullOwner === 'blue' ? 1 : 0,
+    temporaryOwner: t.temporaryOwner === 'red' ? 1 : t.temporaryOwner === 'blue' ? 2 : 0,
+    captureProgressSeconds: t.captureProgressSeconds,
+    fullControlProgressSeconds: t.fullControlProgressSeconds,
+    redActive: Boolean(t.redActive),
+    blueActive: Boolean(t.blueActive),
+    highGroundHolder: t.highGroundHolder === 'red' ? 1 : t.highGroundHolder === 'blue' ? 2 : 0,
+  }));
+
+  const redOutpostOwner = ref
+    ? (ref.getOutpostOwner('red') === 'blue' ? 1 : 0)
+    : (snap.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner === 'blue' ? 1 : 0);
+  const blueOutpostOwner = ref
+    ? (ref.getOutpostOwner('blue') === 'blue' ? 1 : 0)
+    : (snap.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner === 'blue' ? 1 : 0);
+
+  const effectiveResetSeq = Math.max(
+    typeof snap.resetSequence === 'number' && Number.isSafeInteger(snap.resetSequence) ? snap.resetSequence : 0,
+    typeof extras?.arenaEpoch === 'number' && Number.isSafeInteger(extras.arenaEpoch) ? extras.arenaEpoch : 0,
+  );
+
   return {
     sequence: monotonicSequence,
-    resetSequence: snap.resetSequence,
+    resetSequence: effectiveResetSeq,
+    ...(typeof extras?.metaRevision === 'number' && extras.metaRevision > 0 ? { metaRevision: extras.metaRevision } : {}),
+    format: arenaIdToWireFormat(snap.arenaId),
     stage: snap.stage,
+    pausedFromPhase: ref ? ref.pausedFromStage : undefined,
+    totalSeconds: ref ? ref.getMatchTotalSeconds() : undefined,
     phaseRemainingSeconds: snap.phaseRemainingSeconds,
     elapsed: snap.elapsedSeconds,
     redGold: snap.redGold,
@@ -117,26 +198,86 @@ export function buildMatchTickFromSnapshot(
     totalRounds: snap.totalRounds,
     redRebuilds: snap.redOutpostRebuilds,
     blueRebuilds: snap.blueOutpostRebuilds,
-    red: { control: snap.redControl },
-    blue: { control: snap.blueControl },
+    openBaseMask: ref ? ref.openBaseBitmask : 0,
+    stoppedOutposts: ref ? ref.outpostSpinStoppedMask : 0,
+    redOutpostOwner,
+    blueOutpostOwner,
+    redFortressSeconds: redFortressSec,
+    blueFortressSeconds: blueFortressSec,
+    redFortressSpent,
+    blueFortressSpent,
+    red: {
+      control: snap.redControl,
+      ...(redStats ? {
+        damage: i32(redStats.damageDealt),
+        shots: i32(redStats.ammoFired),
+        logistics: redStats.logistics,
+        shield: redStats.shield,
+        ammoPurchased: i32(redStats.ammoPurchased),
+        ...(redStats.dartWindowSeconds !== null ? { dartWindowSeconds: redStats.dartWindowSeconds } : {}),
+        minimumBaseHp: i32(redStats.minimumBaseHp),
+        controlRemainder: redStats.controlRemainder,
+        ...(redStats.firstDamageTime !== null ? { firstDamage: redStats.firstDamageTime } : {}),
+        ...(redStats.firstShotTime !== null ? { firstShot: redStats.firstShotTime } : {}),
+      } : {}),
+    },
+    blue: {
+      control: snap.blueControl,
+      ...(blueStats ? {
+        damage: i32(blueStats.damageDealt),
+        shots: i32(blueStats.ammoFired),
+        logistics: blueStats.logistics,
+        shield: blueStats.shield,
+        ammoPurchased: i32(blueStats.ammoPurchased),
+        ...(blueStats.dartWindowSeconds !== null ? { dartWindowSeconds: blueStats.dartWindowSeconds } : {}),
+        minimumBaseHp: i32(blueStats.minimumBaseHp),
+        controlRemainder: blueStats.controlRemainder,
+        ...(blueStats.firstDamageTime !== null ? { firstDamage: blueStats.firstDamageTime } : {}),
+        ...(blueStats.firstShotTime !== null ? { firstShot: blueStats.firstShotTime } : {}),
+      } : {}),
+    },
+    zones,
+    territories,
     robots,
     robotBuffs,
     rune: {
-      angle: snap.rune.angleRad,
-      direction: snap.rune.direction,
-      stopped: snap.rune.isStopped,
+      angle: runeMotion?.angle ?? snap.rune.angleRad,
+      direction: runeMotion?.direction ?? snap.rune.direction,
+      time: runeMotion?.time ?? 0,
+      amplitude: runeMotion?.amplitude ?? 0,
+      frequency: runeMotion?.frequency ?? 0,
+      granted: runeMeta?.granted ?? 0,
+      stopped: runeMeta?.stopped ?? snap.rune.isStopped,
       practiceLarge: snap.rune.isLarge,
       red: {
-        stage: snap.rune.redStage,
-        lit: snap.rune.redLitMask,
-        remaining: snap.rune.redRemainingSec,
-        large: snap.rune.isLarge,
+        stage: runeSides?.[0]?.stage ?? snap.rune.redStage,
+        lit: runeSides?.[0]?.lit ?? snap.rune.redLitMask,
+        locked: runeSides?.[0]?.locked ?? 0,
+        groups: runeSides?.[0]?.groups ?? 0,
+        remaining: runeSides?.[0]?.remaining ?? snap.rune.redRemainingSec,
+        large: runeSides?.[0]?.large ?? snap.rune.isLarge,
+        noTimeout: runeSides?.[0]?.noTimeout ?? false,
+        opportunities: runeSides?.[0]?.opportunities ?? 1,
+        completedLarge: runeSides?.[0]?.completedLarge ?? 0,
+        armTime: runeSides?.[0]?.armTime ?? 0,
+        blanking: runeSides?.[0]?.blanking ?? 0,
+        bonusExperience: runeSides?.[0]?.bonusExperience ?? 0,
+        rings: runeSides?.[0]?.rings ? [...runeSides[0].rings] : undefined,
       },
       blue: {
-        stage: snap.rune.blueStage,
-        lit: snap.rune.blueLitMask,
-        remaining: snap.rune.blueRemainingSec,
-        large: snap.rune.isLarge,
+        stage: runeSides?.[1]?.stage ?? snap.rune.blueStage,
+        lit: runeSides?.[1]?.lit ?? snap.rune.blueLitMask,
+        locked: runeSides?.[1]?.locked ?? 0,
+        groups: runeSides?.[1]?.groups ?? 0,
+        remaining: runeSides?.[1]?.remaining ?? snap.rune.blueRemainingSec,
+        large: runeSides?.[1]?.large ?? snap.rune.isLarge,
+        noTimeout: runeSides?.[1]?.noTimeout ?? false,
+        opportunities: runeSides?.[1]?.opportunities ?? 1,
+        completedLarge: runeSides?.[1]?.completedLarge ?? 0,
+        armTime: runeSides?.[1]?.armTime ?? 0,
+        blanking: runeSides?.[1]?.blanking ?? 0,
+        bonusExperience: runeSides?.[1]?.bonusExperience ?? 0,
+        rings: runeSides?.[1]?.rings ? [...runeSides[1].rings] : undefined,
       },
     },
     serverUnixMs: nowMs,
@@ -175,13 +316,19 @@ export class MultiplayerSessionBridge {
   private started = false;
   private activeRoomId: string | null = null;
   private activeIsHost = false;
+  private lastSyncedArenaId: string | null = null;
+  private lastSyncedArenaEpoch = -1;
+  private lastAppliedRobotParamsJson = '';
+  private lastAppliedFormationsJson = '';
+  private lastAppliedPropStatesJson = '';
   private clientTickSeq = 0;
   private outboundMatchTickSeq = 0;
   private lastPoseSendMs = 0;
   private lastMatchTickSendMs = 0;
   private lastRestingSendMs = 0;
 
-  private readonly onlineRemoteRobotIds = new Set<number>();
+  private readonly onlineRemoteRobotProfiles = new Map<number, string>();
+  private readonly lastMemberProfileByRobotId = new Map<number, string>();
   private readonly localShotIds = new Set<number>();
   private readonly seenFireShotKeys = new Set<string>();
   private readonly seenHitKeys = new Set<string>();
@@ -262,12 +409,17 @@ export class MultiplayerSessionBridge {
     if (this.activeRoomId !== snap.roomId) {
       this.unbindRoom();
       this.bindRoom(snap.roomId!, snap.isHost);
+      this.syncAuthoritativeSessionState(snap);
+      this.reconcileRemoteMembers(snap);
       return;
     }
 
     if (this.activeIsHost !== snap.isHost) {
       this.handleHostRoleChanged(snap.isHost);
     }
+
+    this.syncAuthoritativeSessionState(snap);
+    this.reconcileRemoteMembers(snap);
   }
 
   private bindRoom(roomId: string, isHost: boolean): void {
@@ -315,8 +467,8 @@ export class MultiplayerSessionBridge {
     this.session.setRemoteMotionProvider(null);
     this.session.applyAuthoritativeMatchTick(null);
 
-    const localRobotId = this.session.getLocalRobotId();
-    for (const robotId of this.onlineRemoteRobotIds) {
+    const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
+    for (const robotId of this.onlineRemoteRobotProfiles.keys()) {
       if (robotId !== localRobotId) {
         this.session.setRemotePlayerOnline(robotId, false);
       }
@@ -330,36 +482,254 @@ export class MultiplayerSessionBridge {
   private handleHostRoleChanged(nextIsHost: boolean): void {
     this.activeIsHost = nextIsHost;
     if (nextIsHost) {
-      // Promoted to Acting Host: release client MatchTick overlay and resume monotonic ticks above latest seq.
-      const latestSeq = this.session.getLatestMatchSnapshot().sequence;
+      // Promoted to Acting Host: ensure local RefereeEngine2027, props & formations are hydrated from
+      // the latest authoritative checkpoint before releasing the client overlay so active matches NEVER reset!
+      const cp = this.mp.getHostMigrationController().getLatestCheckpoint();
+      if (cp?.matchTick) {
+        this.session.getRefereeEngine().hydrateFromMatchTick(cp.matchTick);
+        if (typeof cp.matchTick.resetSequence === 'number') {
+          this.session.syncResetSequence(cp.matchTick.resetSequence);
+        }
+      }
+      if (cp?.propState && cp.propState.length > 0) {
+        this.session.hydrateFromPropStates(cp.propState);
+      }
+      if (cp?.startingFormations) {
+        this.session.setStartingFormations(cp.startingFormations);
+      }
+      const latestSeq = Math.max(
+        this.session.getLatestMatchSnapshot().sequence,
+        cp?.matchTick?.sequence ?? 0,
+      );
       this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, latestSeq);
       this.session.applyAuthoritativeMatchTick(null);
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
       this.pumpNow(this.nowFn(), true);
     }
   }
 
+  private syncAuthoritativeSessionState(snap: MultiplayerSnapshot): void {
+    if (!this.activeRoomId) return;
+
+    // 1. Keep session monotonic resetSequence aligned with authoritative arenaEpoch.
+    if (typeof snap.arenaEpoch === 'number' && snap.arenaEpoch > 0) {
+      this.session.syncResetSequence(snap.arenaEpoch);
+    }
+
+    // 2. Clear combat dedup caches whenever authoritative arena or arenaEpoch advances.
+    if (this.lastSyncedArenaId !== snap.arenaId || this.lastSyncedArenaEpoch !== snap.arenaEpoch) {
+      if (this.lastSyncedArenaId !== null) {
+        this.localShotIds.clear();
+        this.seenFireShotKeys.clear();
+        this.seenHitKeys.clear();
+        this.seenRestingKeys.clear();
+        this.sentRestingIds.clear();
+      }
+      this.lastSyncedArenaId = snap.arenaId;
+      this.lastSyncedArenaEpoch = snap.arenaEpoch;
+    }
+
+    // 3. Apply authoritative Host robotParameters when followHostRobotParams is enabled.
+    if (!snap.isHost && snap.rules.followHostRobotParams && snap.robotParameters) {
+      const json = JSON.stringify(snap.robotParameters);
+      if (json !== this.lastAppliedRobotParamsJson) {
+        this.lastAppliedRobotParamsJson = json;
+        this.session.setRobotParameters(this.convertProtoRobotParams(snap.robotParameters));
+      }
+    }
+
+    // 4. Synchronize authoritative startingFormations onto session.
+    if (snap.startingFormations) {
+      const formJson = JSON.stringify(snap.startingFormations);
+      if (formJson !== this.lastAppliedFormationsJson) {
+        this.lastAppliedFormationsJson = formJson;
+        this.session.setStartingFormations(snap.startingFormations);
+      }
+    }
+
+    // 5. Hydrate authoritative checkpoint propStates onto Guest session.
+    if (!snap.isHost && Array.isArray(snap.propStates)) {
+      const propJson = JSON.stringify(snap.propStates);
+      if (propJson !== this.lastAppliedPropStatesJson) {
+        this.lastAppliedPropStatesJson = propJson;
+        if (snap.propStates.length > 0) {
+          this.session.hydrateFromPropStates(snap.propStates);
+        }
+      }
+    }
+  }
+
+  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<ReturnType<WebLocalSession['getRobotParameters']>> {
+    const patch: Partial<ReturnType<WebLocalSession['getRobotParameters']>> = {};
+    if (typeof p.directControlMoveSpeedMps === 'number') patch.directControlMoveSpeedMps = p.directControlMoveSpeedMps;
+    if (typeof p.directControlSpinRateRadS === 'number') patch.directControlSpinRateRadS = p.directControlSpinRateRadS;
+    if (typeof p.jumpHeightM === 'number') patch.jumpHeightM = p.jumpHeightM;
+    if (typeof p.wheelFriction === 'number') patch.wheelFriction = p.wheelFriction;
+    if (typeof p.superCapEnabled === 'boolean') patch.superCapEnabled = p.superCapEnabled;
+    if (typeof p.chassisUnlimitedPower === 'boolean') patch.chassisUnlimitedPower = p.chassisUnlimitedPower;
+    if (typeof p.projectileMuzzleSpeedMps === 'number') patch.projectileMuzzleSpeedMps = p.projectileMuzzleSpeedMps;
+    if (typeof p.directControlFireRateHz === 'number') patch.directControlFireRateHz = p.directControlFireRateHz;
+    if (typeof p.projectileSpeedRangeMps === 'number') patch.projectileSpeedRangeMps = p.projectileSpeedRangeMps;
+    if (typeof p.dispersionDistanceM === 'number') patch.dispersionDistanceM = p.dispersionDistanceM;
+    if (typeof p.directControlHeatProtectionEnabled === 'boolean') {
+      patch.directControlHeatProtectionEnabled = p.directControlHeatProtectionEnabled;
+    }
+    if (typeof p.autoAimMode === 'number') {
+      patch.autoAimMode = p.autoAimMode === 0 ? 'off' : p.autoAimMode === 2 ? 'both' : 'enemy';
+    }
+    if (typeof p.autoAimFovDeg === 'number') patch.autoAimFovDeg = p.autoAimFovDeg;
+    if (typeof p.directControlMoveAccelMps2 === 'number') {
+      patch.directControlMoveAccelMps2 = p.directControlMoveAccelMps2;
+    }
+    if (typeof p.directControlSpinAccelRadS2 === 'number') {
+      patch.directControlSpinAccelRadS2 = p.directControlSpinAccelRadS2;
+    }
+    return patch;
+  }
+
   private clearTrackingSets(): void {
-    this.onlineRemoteRobotIds.clear();
+    this.onlineRemoteRobotProfiles.clear();
+    this.lastMemberProfileByRobotId.clear();
     this.localShotIds.clear();
     this.seenFireShotKeys.clear();
     this.seenHitKeys.clear();
     this.seenRestingKeys.clear();
     this.sentRestingIds.clear();
+    this.lastSyncedArenaId = null;
+    this.lastSyncedArenaEpoch = -1;
+    this.lastAppliedRobotParamsJson = '';
+    this.lastAppliedFormationsJson = '';
+    this.lastAppliedPropStatesJson = '';
+  }
+
+  private resolveDesiredRemoteProfileId(
+    robotId: number,
+    frameProfileId: string | undefined,
+    snap?: MultiplayerSnapshot,
+  ): string | undefined {
+    const fromFrame =
+      typeof frameProfileId === 'string' && frameProfileId.trim().length > 0
+        ? frameProfileId.trim()
+        : undefined;
+    if (fromFrame) return fromFrame;
+    const mpSnap = snap ?? this.mp.getSnapshot();
+    const seatedMember = mpSnap.members.find(
+      (m) => m.isOnline && m.role === 0 && m.robotId === robotId,
+    );
+    const fromMeta =
+      typeof seatedMember?.profileId === 'string' && seatedMember.profileId.trim().length > 0
+        ? seatedMember.profileId.trim()
+        : undefined;
+    return fromMeta;
+  }
+
+  private ensureRemoteRobotSynced(robotId: number, desiredProfileId: string | undefined): void {
+    const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
+    if (robotId <= 0 || robotId === localRobotId) return;
+
+    const physState = this.session.getPhysicsBridge().getRobotState(robotId);
+    const isRefereeOnline = Boolean(this.session.getRefereeEngine().getRobotInternal(robotId)?.isOnline);
+    const trackedProfile = this.onlineRemoteRobotProfiles.get(robotId);
+
+    if (!physState || !isRefereeOnline) {
+      const initialProfile = desiredProfileId || trackedProfile || physState?.profileId;
+      this.session.setRemotePlayerOnline(robotId, true, initialProfile);
+      const actualProfile =
+        this.session.getPhysicsBridge().getRobotState(robotId)?.profileId ||
+        initialProfile ||
+        'wheel_leg';
+      this.onlineRemoteRobotProfiles.set(robotId, actualProfile);
+      return;
+    }
+
+    if (
+      desiredProfileId &&
+      (desiredProfileId !== trackedProfile || desiredProfileId !== physState.profileId)
+    ) {
+      this.session.syncRemoteRobotProfile(robotId, desiredProfileId);
+      const actualProfile =
+        this.session.getPhysicsBridge().getRobotState(robotId)?.profileId || desiredProfileId;
+      this.onlineRemoteRobotProfiles.set(robotId, actualProfile);
+    } else if (trackedProfile === undefined) {
+      this.onlineRemoteRobotProfiles.set(robotId, physState.profileId);
+    }
+  }
+
+  private reconcileRemoteMembers(snap: MultiplayerSnapshot): void {
+    if (!this.activeRoomId) return;
+    const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
+    const seatedMembersByRobotId = new Map<number, string | undefined>();
+    for (const m of snap.members) {
+      if (m.isOnline && m.role === 0 && m.robotId > 0) {
+        const pid =
+          typeof m.profileId === 'string' && m.profileId.trim().length > 0
+            ? m.profileId.trim()
+            : undefined;
+        seatedMembersByRobotId.set(m.robotId, pid);
+      }
+    }
+
+    // 1. Propagate seated combat members & explicit RoomMeta vehicle hot-swaps immediately
+    //    (so seated players are online in RefereeEngine2027 even before their first Ch0 ClientFrame!).
+    const localArenaId = this.session.getArenaId();
+    for (const [robotId, memberProfileId] of seatedMembersByRobotId.entries()) {
+      if (robotId === localRobotId || !isValidRobotSeatForArena(localArenaId, robotId)) continue;
+      const prevMemberProfile = this.lastMemberProfileByRobotId.get(robotId);
+      if (memberProfileId) {
+        this.lastMemberProfileByRobotId.set(robotId, memberProfileId);
+      }
+      if (
+        this.activeIsHost ||
+        (memberProfileId &&
+          prevMemberProfile !== undefined &&
+          memberProfileId !== prevMemberProfile &&
+          this.onlineRemoteRobotProfiles.has(robotId))
+      ) {
+        this.ensureRemoteRobotSynced(robotId, memberProfileId);
+      }
+    }
+    for (const rid of Array.from(this.lastMemberProfileByRobotId.keys())) {
+      if (!seatedMembersByRobotId.has(rid)) {
+        this.lastMemberProfileByRobotId.delete(rid);
+      }
+    }
+
+    // 2. Clean up removed / logged-out remote robots that have neither an active track nor a seated member.
+    const nowMs = this.nowFn();
+    for (const rid of Array.from(this.onlineRemoteRobotProfiles.keys())) {
+      if (rid === localRobotId) {
+        this.onlineRemoteRobotProfiles.delete(rid);
+        continue;
+      }
+      const hasTrack = this.mp.remoteSync.getLatestRobotPose(rid, nowMs) !== null;
+      const isSeatedInMeta = seatedMembersByRobotId.has(rid);
+      if (!hasTrack && !isSeatedInMeta) {
+        this.onlineRemoteRobotProfiles.delete(rid);
+        this.session.setRemotePlayerOnline(rid, false);
+      }
+    }
   }
 
   private sampleRemoteMotionTargets(): readonly RemoteRobotMotionTarget[] {
+    const nowMs = this.nowFn();
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
     const targets = this.mp.remoteSync.toRemoteRobotMotionTargets(
-      this.nowFn(),
+      nowMs,
       localRobotId > 0 ? localRobotId : undefined,
     );
+    const snap = this.mp.getSnapshot();
     for (const t of targets) {
-      if (t.robotId > 0 && t.robotId !== localRobotId && !this.onlineRemoteRobotIds.has(t.robotId)) {
-        const latest = this.mp.remoteSync.getLatestRobotPose(t.robotId, this.nowFn());
-        this.onlineRemoteRobotIds.add(t.robotId);
-        this.session.setRemotePlayerOnline(t.robotId, true, latest?.profileId);
+      if (t.robotId > 0 && t.robotId !== localRobotId) {
+        const latest = this.mp.remoteSync.getLatestRobotPose(t.robotId, nowMs);
+        const desiredProfileId = this.resolveDesiredRemoteProfileId(
+          t.robotId,
+          t.profileId ?? latest?.profileId,
+          snap,
+        );
+        this.ensureRemoteRobotSynced(t.robotId, desiredProfileId);
       }
     }
+    this.reconcileRemoteMembers(snap);
     return targets;
   }
 
@@ -389,8 +759,17 @@ export class MultiplayerSessionBridge {
 
   private pumpAuthoritativeMatchTick(nowMs: number): void {
     const matchSnap = this.session.getLatestMatchSnapshot();
+    const fence = this.mp.getAuthorityFence();
+    const effectiveArenaEpoch = Math.max(fence.arenaEpoch, matchSnap.resetSequence, this.session.getMonotonicResetSequence());
+    if (effectiveArenaEpoch > fence.arenaEpoch) {
+      this.mp.syncArenaEpoch(effectiveArenaEpoch);
+    }
     this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq + 1, matchSnap.sequence + 1);
-    const tick = buildMatchTickFromSnapshot(matchSnap, this.outboundMatchTickSeq, nowMs);
+    const tick = buildMatchTickFromSnapshot(matchSnap, this.outboundMatchTickSeq, nowMs, {
+      metaRevision: fence.metaRevision,
+      arenaEpoch: effectiveArenaEpoch,
+      referee: this.session.getRefereeEngine(),
+    });
     this.mp.publishAuthoritativeMatchTick(tick);
   }
 
@@ -413,7 +792,8 @@ export class MultiplayerSessionBridge {
     if (contacts.length > 0) {
       const msg: RestingShotsMsg = {
         contacts,
-        resetSequence: this.session.getLatestMatchSnapshot().resetSequence,
+        resetSequence: Math.max(this.mp.getArenaEpoch(), this.session.getLatestMatchSnapshot().resetSequence),
+        mapId: arenaIdToWireMapId(this.session.getArenaId()),
       };
       this.mp.sendEnvelope({ restingShots: msg });
     }
@@ -473,24 +853,49 @@ export class MultiplayerSessionBridge {
   }
 
   private handleInboundWorldFrame(
-    _frame: WorldFrameMsg,
+    frame: WorldFrameMsg,
     robots: NormalizedRemoteRobotPose[],
     _source: RemoteSyncSource,
     _peerId: string,
   ): void {
     if (!this.activeRoomId || this.activeIsHost) return;
+    const snap = this.mp.getSnapshot();
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== snap.arenaId) return;
+    if ((frame.mapId ?? 0) !== arenaIdToWireMapId(localArenaId)) return;
+
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
     for (const r of robots) {
       if (r.robotId <= 0 || r.robotId === localRobotId) continue;
-      if (!this.onlineRemoteRobotIds.has(r.robotId)) {
-        this.onlineRemoteRobotIds.add(r.robotId);
-        this.session.setRemotePlayerOnline(r.robotId, true, r.profileId);
-      }
+      if (!isValidRobotSeatForArena(localArenaId, r.robotId)) continue;
+      const desiredProfileId = this.resolveDesiredRemoteProfileId(r.robotId, r.profileId, snap);
+      this.ensureRemoteRobotSynced(r.robotId, desiredProfileId);
     }
   }
 
   private handleInboundMatchTick(tick: MatchTickMsg, _peerId: string): void {
     if (!this.activeRoomId || this.activeIsHost) return;
+    const fence = this.mp.getAuthorityFence();
+    const localArenaId = this.session.getArenaId();
+
+    // STRICT FENCING: drop stale resetSequence or stale metaRevision; trigger Ch3 state_sync_request if ahead!
+    if (typeof tick.resetSequence === 'number' && tick.resetSequence < fence.arenaEpoch) {
+      return;
+    }
+    if (typeof tick.metaRevision === 'number' && tick.metaRevision > 0 && fence.metaRevision > 0) {
+      if (tick.metaRevision < fence.metaRevision) return;
+      if (tick.metaRevision > fence.metaRevision) {
+        this.mp.requestStateSync();
+      }
+    }
+    if (typeof tick.format === 'number') {
+      const tickArena = wireFormatToArenaId(tick.format);
+      if (tickArena && tickArena !== localArenaId) {
+        this.mp.requestStateSync();
+        return;
+      }
+    }
+
     if (typeof tick.sequence === 'number' && tick.sequence > this.outboundMatchTickSeq) {
       this.outboundMatchTickSeq = tick.sequence;
     }
@@ -514,16 +919,122 @@ export class MultiplayerSessionBridge {
       this.handleInboundHitReport(senderPeerId, envelope.hitReport);
     } else if (envelope.restingShots) {
       this.handleInboundRestingShots(senderPeerId, envelope.restingShots);
+    } else if (envelope.refereeCmd && this.activeIsHost) {
+      this.handleInboundRefereeCommand(senderPeerId, envelope.refereeCmd);
+    } else if (envelope.playerAction && this.activeIsHost) {
+      this.handleInboundPlayerAction(senderPeerId, envelope.playerAction);
+    } else if (envelope.propOverride?.state) {
+      this.handleInboundPropOverride(senderPeerId, envelope.propOverride.state);
     } else if (envelope.clientFrame && this.activeIsHost) {
       // Ensure newly arriving client robots are immediately brought online on Host too.
       this.sampleRemoteMotionTargets();
     }
   }
 
+  private handleInboundRefereeCommand(senderPeerId: string, cmd: RefereeCommandMsg): void {
+    const snap = this.mp.getSnapshot();
+    const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+    if (!sender || !(sender.isOwner || sender.isActingHost || sender.isAdmin)) return;
+    const decoded = decodeRefereeCommandAction(cmd);
+    if (!decoded) return;
+
+    if (decoded.action === 'set-red-gold' || decoded.action === 'set-blue-gold') {
+      const isBlue = decoded.action === 'set-blue-gold';
+      const cur = isBlue
+        ? this.session.getLatestMatchSnapshot().blueGold
+        : this.session.getLatestMatchSnapshot().redGold;
+      const delta = (decoded.value ?? cur) - cur;
+      this.session.applyRefereeCommand('add-gold', isBlue ? 2 : 1, delta);
+    } else {
+      this.session.applyRefereeCommand(decoded.action, decoded.targetId, decoded.value);
+    }
+
+    if (decoded.action === 'reset') {
+      this.mp.bumpArenaEpoch(this.session.getLatestMatchSnapshot().resetSequence);
+    }
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.pumpAuthoritativeMatchTick(this.nowFn());
+  }
+
+  private handleInboundPlayerAction(senderPeerId: string, req: PlayerActionReqMsg): void {
+    const snap = this.mp.getSnapshot();
+    const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+    if (!sender) return;
+
+    const robotId = typeof req.robotId === 'number' && req.robotId > 0 ? req.robotId : sender.robotId;
+    if (!isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
+    if (sender.robotId > 0 && sender.robotId !== robotId && !(sender.isAdmin || sender.isOwner || sender.isActingHost)) {
+      return;
+    }
+
+    const ref = this.session.getRefereeEngine();
+    switch (req.action) {
+      case PlayerActionType.BUY_AMMO:
+        ref.buyAmmo(robotId, { amount: req.amount });
+        break;
+      case PlayerActionType.BUY_HP:
+        ref.buyRemoteHealth(robotId);
+        break;
+      case PlayerActionType.CONFIRM_RESPAWN:
+        if (!ref.beginRespawn(robotId)) ref.respawnOutsideMatch(robotId);
+        break;
+      case PlayerActionType.BUY_RESPAWN:
+        ref.buyRespawn(robotId);
+        break;
+      case PlayerActionType.SELECT_PERFORMANCE:
+        ref.setPerformance(
+          robotId,
+          req.chassisPriority === 1 ? 'power' : 'health',
+          req.weaponPriority === 1 ? 'burst' : 'cooling',
+        );
+        break;
+      case PlayerActionType.REMOTE_AMMO:
+        ref.buyAmmo(robotId, { remote: true, amount: req.amount });
+        break;
+      case PlayerActionType.TRIGGER_POWER_RUNE:
+        ref.triggerPowerRune(robotId);
+        break;
+      case PlayerActionType.SELECT_PRACTICE_RUNE:
+        ref.selectPracticeRune(robotId, Boolean(req.amount));
+        break;
+      case PlayerActionType.CHASSIS_OVERPOWER:
+        ref.applyChassisOverpower(robotId);
+        break;
+      default:
+        return;
+    }
+
+    this.session.applyAuthoritativeMatchTick(null);
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.pumpAuthoritativeMatchTick(this.nowFn());
+  }
+
+  private handleInboundPropOverride(senderPeerId: string, prop: PropPoseStateMsg): void {
+    const snap = this.mp.getSnapshot();
+    if (this.activeIsHost) {
+      const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+      if (!sender || !(sender.isOwner || sender.isActingHost || sender.isAdmin)) return;
+      this.session.applyPropPoseState(prop);
+      this.mp.publishAuthoritativePropOverride(prop);
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      this.pumpAuthoritativeMatchTick(this.nowFn());
+      return;
+    }
+
+    const actingHost = snap.hostMigration.actingHostPeerId;
+    const isAuthoritativeHost =
+      snap.transportKind === 'lan-ws' ? senderPeerId === 'lan-host' : Boolean(actingHost && senderPeerId === actingHost);
+    if (!isAuthoritativeHost) return;
+    this.session.applyPropPoseState(prop);
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+  }
+
   private handleInboundFireShot(senderPeerId: string, shot: FireShotMsg): void {
     const shooterId = shot.shooterId ?? 0;
     const shotId = shot.shotId ?? 0;
-    if (shooterId <= 0 || !shot.muzzlePos || !shot.muzzleVel) return;
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if (shooterId <= 0 || !isValidRobotSeatForArena(localArenaId, shooterId) || !shot.muzzlePos || !shot.muzzleVel) return;
 
     const dedupKey = `${senderPeerId}:${shooterId}:${shotId}`;
     if (!addBoundedKey(this.seenFireShotKeys, dedupKey)) return;
@@ -561,7 +1072,19 @@ export class MultiplayerSessionBridge {
   private handleInboundHitReport(senderPeerId: string, hit: HitReportMsg): void {
     const attackerId = hit.attackerId ?? 0;
     const shotId = hit.shotId ?? 0;
-    if (attackerId <= 0 || shotId <= 0) return;
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if (attackerId <= 0 || shotId <= 0 || !isValidRobotSeatForArena(localArenaId, attackerId)) return;
+
+    const victimId = hit.victimId ?? 0;
+    const targetType = hit.targetType ?? HitTargetType.HIT_TARGET_ARMOR;
+    if (targetType === HitTargetType.HIT_TARGET_RUNE && localArenaId !== 'rmuc2027_7v7') return;
+    if (targetType === HitTargetType.HIT_TARGET_ARMOR && victimId > 0) {
+      const slot = victimId % 100;
+      const isStructure = slot === 11 || slot === 12;
+      if (isStructure && localArenaId !== 'rmuc2027_7v7') return;
+      if (!isStructure && !isValidRobotSeatForArena(localArenaId, victimId)) return;
+    }
 
     // Strict idempotent deduplication by (attackerId, shotId)!
     const dedupKey = `${attackerId}:${shotId}`;
@@ -569,9 +1092,9 @@ export class MultiplayerSessionBridge {
 
     this.session.applyRemoteArmorHit({
       attackerId,
-      victimId: hit.victimId ?? 0,
+      victimId,
       armorId: hit.armorId ?? 0,
-      targetType: hit.targetType ?? HitTargetType.HIT_TARGET_ARMOR,
+      targetType,
       impactSpeedMps: hit.impactSpeed ?? 20,
       hitPosXMm: hit.hitPosXMm ?? 0,
       hitPosYMm: hit.hitPosYMm ?? 0,
@@ -593,12 +1116,20 @@ export class MultiplayerSessionBridge {
     const contacts = msg.contacts;
     if (!Array.isArray(contacts) || contacts.length === 0) return;
 
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if ((msg.mapId ?? 0) !== arenaIdToWireMapId(localArenaId)) return;
+    const localArenaEpoch = this.mp.getArenaEpoch();
+    if (typeof msg.resetSequence === 'number' && msg.resetSequence > 0 && msg.resetSequence < localArenaEpoch) {
+      return;
+    }
+
     const freshContacts: RestingShotMsg[] = [];
     for (const c of contacts) {
       const shooterId = c?.shooterId ?? 0;
       const shotId = c?.shotId ?? 0;
       const pos = c?.position;
-      if (shooterId <= 0 || shotId <= 0 || !pos) continue;
+      if (shooterId <= 0 || shotId <= 0 || !pos || !isValidRobotSeatForArena(localArenaId, shooterId)) continue;
       const x = pos.x ?? 0;
       const y = pos.y ?? 0;
       const z = pos.z ?? 0;
@@ -618,8 +1149,8 @@ export class MultiplayerSessionBridge {
     if (this.activeIsHost && freshContacts.length > 0) {
       const relayMsg: RestingShotsMsg = {
         contacts: freshContacts,
-        resetSequence: msg.resetSequence,
-        mapId: msg.mapId,
+        resetSequence: msg.resetSequence ?? localArenaEpoch,
+        mapId: arenaIdToWireMapId(localArenaId),
       };
       for (const peerId of this.mp.getConnectedPeerIds()) {
         if (peerId !== senderPeerId) {

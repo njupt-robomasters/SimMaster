@@ -96,6 +96,8 @@ export interface RenderQualityConfig {
   plateFinish?: RobotPlateFinish;
   /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
   cncFinish?: RobotCncFinish;
+  /** Optional vertical camera field-of-view in degrees (45..105, defaults to 68) */
+  cameraFovDeg?: number;
 }
 
 export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
@@ -229,6 +231,13 @@ export interface RenderPropState {
   blueCoreJoints?: Partial<
     Record<'shoulder' | 'elbow' | 'wrist' | 'yaw' | 'spin' | 'roll' | 'lift' | 'pitch', number>
   >;
+  /** Optional Tech Core assembly stage (0..8), level (0..4), and target roll angle (deg) */
+  redCoreStage?: number;
+  blueCoreStage?: number;
+  redCoreLevel?: number;
+  blueCoreLevel?: number;
+  redCoreTargetDeg?: number;
+  blueCoreTargetDeg?: number;
   /** Optional power rune large mode & hit progress (0..5) */
   powerRuneLargeMode?: boolean;
   powerRuneProgress?: number;

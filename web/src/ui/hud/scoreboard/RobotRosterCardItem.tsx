@@ -20,8 +20,77 @@ export interface OfficialRobotRosterCardItemProps {
   onRightClick?: (rect: DOMRect) => void;
 }
 
+function areRosterCardPropsEqual(
+  prev: OfficialRobotRosterCardItemProps,
+  next: OfficialRobotRosterCardItemProps,
+): boolean {
+  if (
+    prev.mirrorRight !== next.mirrorRight ||
+    prev.isSelected !== next.isSelected ||
+    Boolean(prev.isLocalPlayer) !== Boolean(next.isLocalPlayer) ||
+    prev.canSeeTeamInfo !== next.canSeeTeamInfo ||
+    prev.matchStage !== next.matchStage ||
+    prev.hasRosterMembership !== next.hasRosterMembership ||
+    Boolean(prev.onClick) !== Boolean(next.onClick) ||
+    Boolean(prev.onRightClick) !== Boolean(next.onRightClick)
+  ) {
+    return false;
+  }
+  if (
+    prev.meta !== next.meta &&
+    (prev.meta.robotId !== next.meta.robotId ||
+      prev.meta.slotNumber !== next.meta.slotNumber ||
+      prev.meta.team !== next.meta.team ||
+      prev.meta.roleLabel !== next.meta.roleLabel ||
+      prev.meta.fullLabel !== next.meta.fullLabel ||
+      prev.meta.iconUrl !== next.meta.iconUrl ||
+      prev.meta.supportsLevel !== next.meta.supportsLevel)
+  ) {
+    return false;
+  }
+  if (
+    Boolean(prev.member) !== Boolean(next.member) ||
+    prev.member?.isOnline !== next.member?.isOnline
+  ) {
+    return false;
+  }
+  const pu = prev.unit;
+  const nu = next.unit;
+  if (pu === nu) return true;
+  if (!pu || !nu) return false;
+  const prevShooterOff =
+    (pu as MatchRobotSnapshot & { shooterPowered?: boolean }).shooterPowered === false;
+  const nextShooterOff =
+    (nu as MatchRobotSnapshot & { shooterPowered?: boolean }).shooterPowered === false;
+  const prevRespawnSec =
+    pu.respawnRemainingSeconds > 0.1 ? Math.ceil(pu.respawnRemainingSeconds) : 0;
+  const nextRespawnSec =
+    nu.respawnRemainingSeconds > 0.1 ? Math.ceil(nu.respawnRemainingSeconds) : 0;
+  return (
+    pu.robotId === nu.robotId &&
+    pu.hp === nu.hp &&
+    pu.maxHp === nu.maxHp &&
+    pu.level === nu.level &&
+    pu.ammoRemaining === nu.ammoRemaining &&
+    pu.isOnline === nu.isOnline &&
+    pu.isAlive === nu.isAlive &&
+    pu.isDisabled === nu.isDisabled &&
+    pu.isHeatLocked === nu.isHeatLocked &&
+    pu.isRedCardEjected === nu.isRedCardEjected &&
+    pu.yellowCards === nu.yellowCards &&
+    prevShooterOff === nextShooterOff &&
+    (pu.fireLockRemainingSeconds > 0.05) === (nu.fireLockRemainingSeconds > 0.05) &&
+    prevRespawnSec === nextRespawnSec &&
+    (pu.damageDealt > 0) === (nu.damageDealt > 0) &&
+    (pu.kills > 0) === (nu.kills > 0) &&
+    (pu.experience > 0) === (nu.experience > 0) &&
+    (pu.buffs.length > 0) === (nu.buffs.length > 0) &&
+    (pu.chassisPowerWatts < 0.5) === (nu.chassisPowerWatts < 0.5)
+  );
+}
+
 /** Single red/blue robot roster card (`104×72` or `104×91` with official slanted ammo bar). */
-export function OfficialRobotRosterCardItem({
+export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRosterCardItem({
   meta,
   unit,
   member,
@@ -533,7 +602,7 @@ export function OfficialRobotRosterCardItem({
       </svg>
     </button>
   );
-}
+}, areRosterCardPropsEqual);
 
 function resolveStatusBadge(
   notJoined: boolean,

@@ -10,7 +10,14 @@ import {
   HudRoomPanel,
   buildRoomTopologyModel,
   deriveHostMigrationStatus,
+  formatMemberDisplayUid,
+  formatMeshStatusOneLine,
   getDefaultLobbyRulesForMode,
+  partitionAndSortRoomMembers,
+  selectRemovableRegularMemberPeerIds,
+  selectRemovableRegularSpectatorPeerIds,
+  selectRevocableAdminPeerIds,
+  sortRoomMembers,
 } from '../HudRoomPanel';
 import { computeEdgeLabelPositions, computeTopologyLayout, type MeshEdgeHint } from '../room/meshTopologyAdapter';
 
@@ -183,10 +190,11 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(ruleSpy).not.toHaveBeenCalled();
   });
 
-  it('renders dedicated 房主与管理员 list and executes promote/revoke admin, transfer host, and kick actions', () => {
+  it('deduplicates cyan Room Code, removes 分享码/已通过身份验证/房主与管理员 chrome, uses 参赛/观众 sections, and executes member actions', () => {
     const toggleAdminSpy = vi.fn();
     const transferHostSpy = vi.fn();
     const kickSpy = vi.fn();
+    const setAdminCmdSpy = vi.fn();
 
     useAppStore.getState().setIdentity({
       version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostRed3',
@@ -194,7 +202,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     });
     useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
     useAppStore.getState().setRoomMembers(makeMembers());
-    useAppStore.getState().registerCommands({ kickMember: kickSpy });
+    useAppStore.getState().registerCommands({ kickMember: kickSpy, setMemberAdmin: setAdminCmdSpy });
 
     mountElement(
       <HudRoomPanel inline defaultExpanded defaultTab="members" meshLinks={MULTI_HOP_LINKS}
@@ -202,26 +210,52 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     );
 
     const popover = document.body.querySelector('[data-room-popover]')!;
-    expect(popover.textContent).toContain('#654321');
-    expect(popover.textContent).toContain('复制分享码');
+    const countCodeOccurrences = (text: string, code: string) => text.split(code).length - 1;
 
-    const adminList = popover.querySelector('[data-admin-association-list]')!;
-    expect(adminList.textContent).toContain('房主与管理员');
-    expect(adminList.querySelector('[data-admin-list-item="p-self"]')).not.toBeNull();
-    expect(adminList.querySelector('[data-admin-list-item="p-relay"]')).toBeNull();
+    // 1. Room code appears STRICTLY ONCE inside popover (cyan style), zero 分享码 & zero 已通过身份验证
+    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(1);
+    const codeValue = popover.querySelector('[data-room-code-value]')!;
+    expect(codeValue.textContent?.trim()).toBe('654321');
+    expect(codeValue.className).toContain('#7CE6FC');
+    const codeCopyBtn = popover.querySelector('[data-room-header-code-btn]')!;
+    expect(codeCopyBtn.className).toContain('#00B4D8');
+    expect(popover.textContent).not.toContain('分享码');
+    expect(popover.textContent).not.toContain('已通过身份验证');
+    expect(popover.querySelector('[title="已通过身份验证"]')).toBeNull();
+    // Capsule hides duplicate room code while popover is expanded
+    expect(document.body.querySelector('[data-capsule-room-code]')).toBeNull();
 
-    // Promote BridgeRed4 -> appears in 房主与管理员 list
+    // Switching to 房间设置 also keeps room code STRICTLY ONCE (not repeated in 联机中 badge or bottom row)
+    clickEl(popover.querySelector('[data-room-tab="settings"]'));
+    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(1);
+    expect(popover.textContent).not.toContain('分享码');
+    clickEl(popover.querySelector('[data-room-tab="members"]'));
+
+    // 2. Redundant 房主与管理员 / 房主与普通成员 headers are removed; clean 参赛 section is rendered
+    expect(popover.querySelector('[data-admin-association-list]')).toBeNull();
+    expect(popover.textContent).not.toContain('房主与管理员');
+    expect(popover.textContent).not.toContain('房主与普通成员');
+    expect(popover.querySelector('[data-member-group-header="players"]')?.textContent).toContain('参赛');
+
+    // 3. Single-line 组网拓扑 status card (no second-line 节点 clutter, concise 拓扑图 button)
+    const meshCard = popover.querySelector('[data-mesh-status-card]')!;
+    expect(meshCard.textContent).not.toContain('节点');
+    expect(meshCard.querySelector('[data-mesh-status-line]')?.textContent).toBe('1 直连 · 1 中转 · 均 24ms');
+    expect(meshCard.querySelector('[data-toggle-topology-btn]')?.textContent?.trim()).toBe('拓扑图');
+
+    // Promote BridgeRed4 directly from unified member row -> receives 管理员 badge
     const relayRow = popover.querySelector('[data-member-row="p-relay"]')!;
     const promoteBtn = Array.from(relayRow.querySelectorAll('button')).find((b) => b.textContent?.trim() === '设为管理员')!;
     clickEl(promoteBtn);
     expect(toggleAdminSpy).toHaveBeenCalledWith('p-relay', true);
-    expect(adminList.querySelector('[data-admin-list-item="p-relay"]')).not.toBeNull();
+    expect(setAdminCmdSpy).toHaveBeenCalledWith('p-relay', true);
+    expect(popover.querySelector('[data-member-row="p-relay"]')?.textContent).toContain('管理员');
 
-    // Revoke BridgeRed4 from 房主与管理员 card
-    const revokeBtn = Array.from(adminList.querySelector('[data-admin-list-item="p-relay"]')!.querySelectorAll('button')).find((b) => b.textContent?.includes('撤销'))!;
+    // Revoke BridgeRed4 directly from unified member row
+    const revokeBtn = Array.from(popover.querySelector('[data-member-row="p-relay"]')!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '撤销管理员')!;
     clickEl(revokeBtn);
     expect(toggleAdminSpy).toHaveBeenCalledWith('p-relay', false);
-    expect(adminList.querySelector('[data-admin-list-item="p-relay"]')).toBeNull();
+    expect(setAdminCmdSpy).toHaveBeenCalledWith('p-relay', false);
 
     // Kick RemoteBlue7
     clickEl(popover.querySelector('[data-member-row="p-remote"] button[title="移出房间"]'));
@@ -233,6 +267,261 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(transferHostSpy).toHaveBeenCalledWith('p-relay');
     expect(useAppStore.getState().currentRoom?.hostName).toBe('BridgeRed4');
     expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-relay')?.isOwner).toBe(true);
+  });
+
+  it('sorts members strictly Red->Blue by robotId (Host/Admin stay in robot slots) then Spectators (Host -> Admin -> Regular)', () => {
+    const mk = (overrides: Partial<RoomMemberView> & Pick<RoomMemberView, 'peerId' | 'displayName'>): RoomMemberView => ({
+      publicPlayerId: `1000-0000-${overrides.peerId.slice(-4).padStart(4, '0')}`,
+      role: 0,
+      robotId: 0,
+      profileId: 'wheel_leg',
+      isReady: true,
+      isOwner: false,
+      isAdmin: false,
+      isOnline: true,
+      isVerifiedIdentity: true,
+      connectionPath: 'lan-direct',
+      rttMs: 10,
+      hasLocalEngine: false,
+      ...overrides,
+    });
+
+    // Case 1: Host seated in Blue 7 & Admin seated in Red 4 -> MUST stay in their Red/Blue robot slots!
+    const rosterSeatedHost: RoomMemberView[] = [
+      mk({ peerId: 'spec-reg-b', displayName: 'SpecZeta', role: 1, robotId: 0 }),
+      mk({ peerId: 'b-7-host', displayName: 'HostBlue7', role: 0, robotId: 107, isOwner: true, isAdmin: true }),
+      mk({ peerId: 'r-6', displayName: 'RedSix', role: 0, robotId: 6 }),
+      mk({ peerId: 'b-1', displayName: 'BlueOne', role: 0, robotId: 101 }),
+      mk({ peerId: 'spec-admin-b', displayName: 'AdminSpecB', role: 1, robotId: 0, isAdmin: true }),
+      mk({ peerId: 'r-4-admin', displayName: 'AdminRed4', role: 0, robotId: 4, isAdmin: true }),
+      mk({ peerId: 'spec-unassigned', displayName: 'SpecAlpha', role: 0, robotId: 0 }),
+      mk({ peerId: 'r-1', displayName: 'RedOne', role: 0, robotId: 1 }),
+      mk({ peerId: 'b-3', displayName: 'BlueThree', role: 0, robotId: 103 }),
+      mk({ peerId: 'spec-admin-a', displayName: 'AdminSpecA', role: 1, robotId: 0, isAdmin: true }),
+      mk({ peerId: 'r-7', displayName: 'RedSeven', role: 0, robotId: 7 }),
+      mk({ peerId: 'r-3', displayName: 'RedThree', role: 0, robotId: 3 }),
+      mk({ peerId: 'b-6', displayName: 'BlueSix', role: 0, robotId: 106 }),
+      mk({ peerId: 'b-4', displayName: 'BlueFour', role: 0, robotId: 104 }),
+    ];
+
+    const sorted1 = sortRoomMembers(rosterSeatedHost);
+    expect(sorted1.map((m) => m.peerId)).toEqual([
+      'r-1', 'r-3', 'r-4-admin', 'r-6', 'r-7',
+      'b-1', 'b-3', 'b-4', 'b-6', 'b-7-host',
+      'spec-admin-a', 'spec-admin-b', 'spec-unassigned', 'spec-reg-b',
+    ]);
+
+    // Case 2: Host is a Spectator -> Host appears FIRST in the 观众 section (after all seated robots)
+    const rosterHostSpectator: RoomMemberView[] = [
+      mk({ peerId: 'spec-reg-1', displayName: 'ViewerA', role: 1, robotId: 0 }),
+      mk({ peerId: 'b-3', displayName: 'BlueThree', role: 0, robotId: 103 }),
+      mk({ peerId: 'spec-admin-1', displayName: 'AdminSpec', role: 1, robotId: 0, isAdmin: true }),
+      mk({ peerId: 'r-3', displayName: 'RedThree', role: 0, robotId: 3 }),
+      mk({ peerId: 'spec-host', displayName: 'HostViewer', role: 1, robotId: 0, isOwner: true, isAdmin: true }),
+    ];
+    const part = partitionAndSortRoomMembers(rosterHostSpectator);
+    expect(part.players.map((m) => m.peerId)).toEqual(['r-3', 'b-3']);
+    expect(part.spectators.map((m) => m.peerId)).toEqual(['spec-host', 'spec-admin-1', 'spec-reg-1']);
+
+    // Verify rendered DOM sections (参赛 followed by 观众) match exact sorted order
+    useAppStore.getState().setIdentity({
+      version: 1, algorithm: 'Ed25519', publicPlayerId: part.spectators[0].publicPlayerId, displayName: 'HostViewer',
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+    });
+    useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+    useAppStore.getState().setRoomMembers(rosterHostSpectator);
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="members" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+    const playerRows = Array.from(popover.querySelectorAll('[data-member-group="players"] [data-member-row]')).map((el) =>
+      el.getAttribute('data-member-row'),
+    );
+    const specRows = Array.from(popover.querySelectorAll('[data-member-group="spectators"] [data-member-row]')).map((el) =>
+      el.getAttribute('data-member-row'),
+    );
+    expect(playerRows).toEqual(['r-3', 'b-3']);
+    expect(specRows).toEqual(['spec-host', 'spec-admin-1', 'spec-reg-1']);
+    expect(popover.querySelector('[data-member-group-header="players"]')?.textContent).toContain('参赛');
+    expect(popover.querySelector('[data-member-group-header="spectators"]')?.textContent).toContain('观众');
+  });
+
+  it('enforces Host/Admin protection invariants in batch selectors and bottom batch toolbar (撤销全部管理 | 移除普通观众 | 移除普通成员)', () => {
+    const mk = (overrides: Partial<RoomMemberView> & Pick<RoomMemberView, 'peerId' | 'publicPlayerId' | 'displayName'>): RoomMemberView => ({
+      role: 0,
+      robotId: 0,
+      profileId: 'wheel_leg',
+      isReady: true,
+      isOwner: false,
+      isAdmin: false,
+      isOnline: true,
+      isVerifiedIdentity: true,
+      connectionPath: 'lan-direct',
+      rttMs: 12,
+      hasLocalEngine: false,
+      ...overrides,
+    });
+
+    const mixedRoster: RoomMemberView[] = [
+      mk({ peerId: 'p-host-spec', publicPlayerId: '1000-0000-0001', displayName: 'HostSpec', role: 1, robotId: 0, isOwner: true, isAdmin: true }),
+      mk({ peerId: 'p-admin-seated', publicPlayerId: '1000-0000-0002', displayName: 'AdminRed3', role: 0, robotId: 3, isAdmin: true }),
+      mk({ peerId: 'p-admin-spec', publicPlayerId: '1000-0000-0003', displayName: 'AdminSpec', role: 1, robotId: 0, isAdmin: true }),
+      mk({ peerId: 'p-reg-red', publicPlayerId: '1000-0000-0004', displayName: 'RegRed4', role: 0, robotId: 4 }),
+      mk({ peerId: 'p-reg-blue', publicPlayerId: '1000-0000-0005', displayName: 'RegBlue7', role: 0, robotId: 107 }),
+      mk({ peerId: 'p-reg-spec-1', publicPlayerId: '1000-0000-0006', displayName: 'RegSpecOne', role: 1, robotId: 0 }),
+      mk({ peerId: 'p-reg-spec-2', publicPlayerId: '1000-0000-0007', displayName: 'RegSpecZeroSeat', role: 0, robotId: 0 }),
+    ];
+
+    // 1. Pure selector invariants: Host spectator & Admin spectators are NEVER selected for removal!
+    expect(selectRevocableAdminPeerIds(mixedRoster, { selfPeerId: 'p-host-spec' })).toEqual([
+      'p-admin-seated', 'p-admin-spec',
+    ]);
+    expect(selectRemovableRegularSpectatorPeerIds(mixedRoster, { selfPeerId: 'p-host-spec' })).toEqual([
+      'p-reg-spec-1', 'p-reg-spec-2',
+    ]);
+    expect(selectRemovableRegularMemberPeerIds(mixedRoster, { selfPeerId: 'p-host-spec' })).toEqual([
+      'p-reg-red', 'p-reg-blue', 'p-reg-spec-1', 'p-reg-spec-2',
+    ]);
+
+    // 2. Host toolbar: left-to-right severity order & native tech colors (#F4A261, #F07148, #E63946)
+    const kickSpy = vi.fn();
+    const setAdminSpy = vi.fn();
+    useAppStore.getState().setIdentity({
+      version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostSpec',
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+    });
+    useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+    useAppStore.getState().setRoomMembers(mixedRoster);
+    useAppStore.getState().registerCommands({ kickMember: kickSpy, setMemberAdmin: setAdminSpy });
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="members" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+    const toolbar = popover.querySelector('[data-member-batch-toolbar]')!;
+    expect(toolbar).not.toBeNull();
+    const buttons = Array.from(toolbar.querySelectorAll('button'));
+    expect(buttons.map((b) => b.getAttribute('data-batch-action'))).toEqual([
+      'revoke-all-admins',
+      'kick-regular-spectators',
+      'kick-regular-members',
+    ]);
+    expect(buttons[0].textContent).toContain('撤销全部管理');
+    expect(buttons[0].textContent).toContain('(2)');
+    expect(buttons[0].className).toContain('#F4A261');
+    expect(buttons[1].textContent).toContain('移除普通观众');
+    expect(buttons[1].textContent).toContain('(2)');
+    expect(buttons[1].className).toContain('#F07148');
+    expect(buttons[2].textContent).toContain('移除普通成员');
+    expect(buttons[2].textContent).toContain('(4)');
+    expect(buttons[2].className).toContain('#E63946');
+
+    // Click 移除普通观众 -> kicks ONLY p-reg-spec-1 & p-reg-spec-2; HostSpec & AdminSpec SURVIVE!
+    clickEl(buttons[1]);
+    expect(kickSpy.mock.calls.map((c) => c[0])).toEqual(['p-reg-spec-1', 'p-reg-spec-2']);
+    expect(useAppStore.getState().roomMembers.some((m) => m.peerId === 'p-host-spec')).toBe(true);
+    expect(useAppStore.getState().roomMembers.some((m) => m.peerId === 'p-admin-spec')).toBe(true);
+    expect((popover.querySelector('[data-batch-action="kick-regular-spectators"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(popover.querySelector('[data-batch-action="kick-regular-spectators"]')?.textContent).toContain('(0)');
+
+    // Click 移除普通成员 -> kicks remaining regular seated players; HostSpec, AdminRed3 & AdminSpec ALL SURVIVE!
+    kickSpy.mockClear();
+    clickEl(popover.querySelector('[data-batch-action="kick-regular-members"]'));
+    expect(kickSpy.mock.calls.map((c) => c[0])).toEqual(['p-reg-red', 'p-reg-blue']);
+    expect(useAppStore.getState().roomMembers.map((m) => m.peerId)).toEqual([
+      'p-host-spec', 'p-admin-seated', 'p-admin-spec',
+    ]);
+
+    // Click 撤销全部管理 -> revokes AdminRed3 & AdminSpec, NEVER HostSpec; button becomes disabled (0)
+    clickEl(popover.querySelector('[data-batch-action="revoke-all-admins"]'));
+    expect(setAdminSpy.mock.calls).toEqual([
+      ['p-admin-seated', false],
+      ['p-admin-spec', false],
+    ]);
+    expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-host-spec')?.isOwner).toBe(true);
+    expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-admin-seated')?.isAdmin).toBe(false);
+    expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-admin-spec')?.isAdmin).toBe(false);
+    const revokeAllAfter = popover.querySelector('[data-batch-action="revoke-all-admins"]') as HTMLButtonElement;
+    expect(revokeAllAfter.disabled).toBe(true);
+    expect(revokeAllAfter.textContent).toContain('(0)');
+
+    // 3. Non-host Admin sees ONLY 移除普通观众 & 移除普通成员 (no 撤销全部管理); Regular member sees NO toolbar
+    act(() => {
+      useAppStore.getState().setRoomMembers(mixedRoster);
+      useAppStore.getState().setIdentity({
+        version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0002', displayName: 'AdminRed3',
+        publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+      });
+    });
+    const adminBtns = Array.from(popover.querySelectorAll('[data-member-batch-toolbar] button')).map((b) =>
+      b.getAttribute('data-batch-action'),
+    );
+    expect(adminBtns).toEqual(['kick-regular-spectators', 'kick-regular-members']);
+
+    act(() => {
+      useAppStore.getState().setIdentity({
+        version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0004', displayName: 'RegRed4',
+        publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+      });
+    });
+    expect(popover.querySelector('[data-member-batch-toolbar]')).toBeNull();
+  });
+
+  it('reveals formatted 12-digit player UID on hover and copies UID on click with toast feedback, and formats single-line mesh status cleanly', async () => {
+    expect(formatMemberDisplayUid({ publicPlayerId: '123456789012', peerId: 'p-raw' })).toBe('1234-5678-9012');
+    expect(formatMemberDisplayUid({ publicPlayerId: '4829-1034-7261', peerId: 'p-fmt' })).toBe('4829-1034-7261');
+    expect(formatMemberDisplayUid({ publicPlayerId: '', peerId: 'peer-fallback' })).toBe('peer-fallback');
+
+    expect(
+      formatMeshStatusOneLine({
+        totalNodes: 2, onlineNodes: 2, directCount: 1, multiHopCount: 0, relayCount: 0, unreachableCount: 0, avgRttMs: 12, modeLabel: '全直连组网',
+      }),
+    ).toBe('全直连组网 · 均 12ms');
+    expect(
+      formatMeshStatusOneLine({
+        totalNodes: 4, onlineNodes: 4, directCount: 2, multiHopCount: 1, relayCount: 0, unreachableCount: 0, avgRttMs: 28, modeLabel: '多跳混合组网',
+      }),
+    ).toBe('2 直连 · 1 中转 · 均 28ms');
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextSpy },
+      configurable: true,
+    });
+
+    useAppStore.getState().setIdentity({
+      version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostRed3',
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+    });
+    useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+    useAppStore.getState().setRoomMembers(makeMembers());
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="members" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+
+    // Default unhovered state keeps member row ultra-clean with NO UID bar mounted
+    expect(popover.querySelector('[data-member-uid-popover="p-relay"]')).toBeNull();
+
+    // Hovering p-relay reveals its grouped 12-digit UID & one-click 复制 UID button
+    const relayRow = popover.querySelector('[data-member-row="p-relay"]')!;
+    act(() => {
+      relayRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+    });
+    const uidBar = popover.querySelector('[data-member-uid-popover="p-relay"]')!;
+    expect(uidBar).not.toBeNull();
+    const uidValEl = uidBar.querySelector<HTMLElement>('[data-member-uid-value="p-relay"]');
+    expect(uidValEl?.textContent?.trim()).toBe('1000-0000-0002');
+    expect(uidValEl?.className).toContain('text-[#7CE6FC]');
+    expect(uidValEl?.className).toContain('leading-none');
+
+    // Clicking 复制 UID copies to clipboard and emits confirmation toast
+    await act(async () => {
+      uidBar.querySelector('[data-copy-member-uid="p-relay"]')!.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(writeTextSpy).toHaveBeenCalledWith('1000-0000-0002');
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message.includes('已复制玩家 UID：1000-0000-0002')),
+    ).toBe(true);
   });
 
   it('separates 出生排布 into a dedicated 3rd sub-tab, keeping 房间设置 compact and preserving team permission boundaries', () => {

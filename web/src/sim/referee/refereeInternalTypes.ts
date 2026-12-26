@@ -304,8 +304,12 @@ export function isBaseInvulnerableState(
   state: RefereeRuntimeState,
   team: 'red' | 'blue',
 ): boolean {
+  const teamState = getTeamState(state, team);
+  // A destroyed base (0 HP) is never invulnerable, even when forced to 0 HP with outpost alive.
+  if (teamState.baseHp <= 0) return false;
   if (state.baseShields[teamIndex(team)]) return true;
   if (state.rules.arenaId === 'rmuc2027_7v7') {
+    if (teamState.outpostHp <= 0) return false;
     return state.territories.some(
       (t) =>
         t.kind === RefereeTerritoryKind.Outpost &&

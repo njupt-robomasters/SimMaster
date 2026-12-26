@@ -760,11 +760,18 @@ export class ProtoVersionMismatchError extends ProtoCodecError {
 }
 
 // ============================================================================
-// Root Initialization & Encode/Decode API
+// Lazy Root Initialization & Encode/Decode API
 // ============================================================================
 
-const protoRoot = protobuf.Root.fromJSON(protoDescriptor as protobuf.INamespace);
-const NetEnvelopeType = protoRoot.lookupType('simmaster.NetEnvelope');
+let cachedProtoRoot: protobuf.Root | null = null;
+let cachedNetEnvelopeType: protobuf.Type | null = null;
+
+function getNetEnvelopeType(): protobuf.Type {
+  if (!cachedNetEnvelopeType) {
+    cachedNetEnvelopeType = getProtoRoot().lookupType('simmaster.NetEnvelope');
+  }
+  return cachedNetEnvelopeType;
+}
 
 const DECODE_TO_OBJECT_OPTIONS: protobuf.IConversionOptions = {
   longs: Number,
@@ -990,14 +997,15 @@ export function encodeEnvelope(
     }
   }
 
+  const netEnvelopeType = getNetEnvelopeType();
   const wirePayload = sanitizePayloadForEncode(normalized) as Record<string, unknown>;
-  const verifyErr = NetEnvelopeType.verify(wirePayload);
+  const verifyErr = netEnvelopeType.verify(wirePayload);
   if (verifyErr) {
     throw new ProtoCodecError(`Invalid NetEnvelope payload: ${verifyErr}`);
   }
 
-  const msg = NetEnvelopeType.create(wirePayload);
-  const encoded = NetEnvelopeType.encode(msg).finish();
+  const msg = netEnvelopeType.create(wirePayload);
+  const encoded = netEnvelopeType.encode(msg).finish();
   return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength).slice();
 }
 
@@ -1015,8 +1023,9 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
     );
   }
   try {
-    const decoded = NetEnvelopeType.decode(view);
-    const obj = NetEnvelopeType.toObject(decoded, DECODE_TO_OBJECT_OPTIONS) as DecodedNetEnvelope;
+    const netEnvelopeType = getNetEnvelopeType();
+    const decoded = netEnvelopeType.decode(view);
+    const obj = netEnvelopeType.toObject(decoded, DECODE_TO_OBJECT_OPTIONS) as DecodedNetEnvelope;
     normalizeDecodedEnvelope(obj);
     return obj;
   } catch (err) {
@@ -1068,7 +1077,10 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
 }
 
 export function getProtoRoot(): protobuf.Root {
-  return protoRoot;
+  if (!cachedProtoRoot) {
+    cachedProtoRoot = protobuf.Root.fromJSON(protoDescriptor as protobuf.INamespace);
+  }
+  return cachedProtoRoot;
 }
 
 // ============================================================================

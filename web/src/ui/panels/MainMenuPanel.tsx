@@ -118,8 +118,11 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
   const arenaId = useAppStore((s) => s.arenaId);
   const capabilities = useAppStore((s) => s.capabilities);
-  const isEngineConnecting = useAppStore((s) => s.isEngineConnecting);
   const rooms = useAppStore((s) => s.rooms);
+  const isDesktopApp =
+    capabilities.isElectronShell ||
+    (typeof window !== 'undefined' &&
+      Boolean((window as Window & { simmasterDesktop?: unknown }).simmasterDesktop));
   const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
   const requestMultiplayerEntry = useAppStore((s) => s.requestMultiplayerEntry);
@@ -269,7 +272,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 <div className="text-[11.5px] leading-snug text-[#FFD4D8]">
                   {isEn
                     ? 'Clear all cached assets & temporary data and reload? Your identity private key & UID are protected.'
-                    : '确认清空全部离线资产与网页缓存并刷新？您的本机身份私钥与 UID 将自动保留。'}
+                    : '确认清空全部离线资产与网页缓存并刷新？不会清除选手身份与 UID。'}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -298,69 +301,32 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               </div>
             )}
 
-            {/* Restrained dark desktop companion status strip */}
-            <div className="pt-4 pl-0.5">
-              {capabilities.localEngineConnected ? (
+            {/* Web-only compact desktop launch / download buttons (hidden inside Desktop App) */}
+            {!isDesktopApp && (
+              <div className="pt-4 pl-0.5">
                 <div
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[4px] bg-[#0B1320]/70 border border-[#243B52]/80 text-[11.5px] text-[#BDD3E8]"
-                  style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#2ECC71] shadow-[0_0_6px_rgba(46,204,113,0.75)]" />
-                  <span>{isEn ? 'Desktop App' : '桌面端'}</span>
-                  <span className="text-[10.5px] text-[#7FE8AE]">
-                    {capabilities.isElectronShell
-                      ? isEn
-                        ? 'Ready'
-                        : '已就绪'
-                      : isEn
-                        ? 'Connected'
-                        : '已连接'}
-                  </span>
-                </div>
-              ) : (
-                <div
-                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[4px] bg-[#0A111D]/72 border border-[#23364D]/85 text-[11.5px] text-[#8DA6C2]"
+                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[4px] bg-[#0A111D]/72 border border-[#2B4462]/85 text-[11.5px]"
                   style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }}
+                  data-web-desktop-actions
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isEngineConnecting
-                        ? 'bg-[#00D4FF] animate-pulse shadow-[0_0_6px_rgba(0,212,255,0.8)]'
-                        : 'bg-[#59728E]'
-                    }`}
-                  />
-                  <span>
-                    {isEngineConnecting
-                      ? isEn
-                        ? 'Connecting Desktop App…'
-                        : '桌面端连接中…'
-                      : isEn
-                        ? 'Desktop App'
-                        : '桌面端'}
-                  </span>
-                  {!isEngineConnecting && (
-                    <>
-                      <span aria-hidden="true" className="h-3 w-px bg-[#28405B]" />
-                      <button
-                        type="button"
-                        onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
-                        className="text-[11px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
-                      >
-                        {isEn ? 'Open Desktop' : '切换至桌面端'}
-                      </button>
-                      <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                      <button
-                        type="button"
-                        onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
-                        className="text-[11px] font-semibold text-[#9EB8D4] hover:text-white transition-colors cursor-pointer"
-                      >
-                        {isEn ? 'Download' : '下载桌面端'}
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
+                    className="text-[11.5px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {isEn ? 'Launch Desktop' : '启动桌面端'}
+                  </button>
+                  <span aria-hidden="true" className="h-3 w-px bg-[#2D4766]" />
+                  <button
+                    type="button"
+                    onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
+                    className="text-[11.5px] font-semibold text-[#A5BED9] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {isEn ? 'Download Desktop' : '下载桌面端'}
+                  </button>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </nav>
 
           {/* Bottom-Left Diagnostics Stamp (Version · Build Time · Browser) */}

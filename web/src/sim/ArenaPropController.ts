@@ -13,6 +13,11 @@
  */
 
 import type { ArenaId, MatchSnapshot, RenderPropState } from '@/contracts';
+import {
+  FieldDevice,
+  FieldOperation,
+  type PropPoseStateMsg,
+} from '@/net/ProtoCodec';
 import { clamp, TWO_PI } from './math3d';
 import { RuneStage } from './referee/RuleSet2027';
 import { MATCH_STAGE, type RefereeEngine2027 } from './referee/RefereeEngine2027';
@@ -489,6 +494,7 @@ function isTrajectoryClearPair(redSeed: CoreSideState, blueSeed: CoreSideState):
 
 export class ArenaPropController {
   private readonly rng: () => number;
+  private propRevision = 0;
   private manualOverrideMask = 0;
   private energySpec: 0 | 1 = 0;
   private energyRunning = true;
@@ -536,6 +542,11 @@ export class ArenaPropController {
 
   private clearManual(team: ArenaPropTeamSide, device: ArenaPropDeviceId): void {
     this.manualOverrideMask &= ~deviceMaskBit(team, device);
+  }
+
+  /** Public helper allowing referee commands (e.g. direct HP edit / destroy-outpost) to release manual prop lock. */
+  clearManualOverride(team: ArenaPropTeamSide, device: ArenaPropDeviceId): void {
+    this.clearManual(team, device);
   }
 
   resetAll(): void {
@@ -1115,6 +1126,7 @@ export class ArenaPropController {
             c.manualTracksMask |= 2;
           }
         }
+        if (c.level !== 0) advanceCoreSide(c, 0);
         this.markManual(cmd.team, 'core');
         return {};
       }
@@ -1235,6 +1247,20 @@ export class ArenaPropController {
       }
     }
 
+    if (typeof patch.redCoreTargetDeg === 'number') {
+      this.applyCommand({
+        type: 'setCoreTarget',
+        team: 'red',
+        targetDeg: patch.redCoreTargetDeg,
+      });
+    }
+    if (typeof patch.blueCoreTargetDeg === 'number') {
+      this.applyCommand({
+        type: 'setCoreTarget',
+        team: 'blue',
+        targetDeg: patch.blueCoreTargetDeg,
+      });
+    }
     if (typeof patch.redCoreTurnDeg === 'number' || patch.redCoreJoints !== undefined) {
       this.applyCommand({
         type: 'setCoreJoints',
@@ -1306,18 +1332,26 @@ export class ArenaPropController {
           this.outpost[s].reverse = runeDir < 0;
         }
       } else if (ownerFlipped) {
+        this.clearManual(team, 'outpost');
         this.outpost[s].owner = refOwner;
+        this.outpost[s].hp = refOutpostHp;
       }
     }
 
     this.lastSyncedRedOwner = redOwner;
     this.lastSyncedBlueOwner = blueOwner;
 
-    // 2. Energy Rune kinematics (Native `props.cpp:109-116`)
-    const [redRune, blueRune] = referee.getRuneSides();
-    const refRuneActive = redRune.stage !== RuneStage.Idle || blueRune.stage !== RuneStage.Idle;
-    if (refRuneActive && !this.hasAnyEnergyOverride()) {
+    // 2. Energy Rune kinematics (Native `props.cpp:109-116` + `ArenaProps.cs:124-126`):
+    // RMUC 2027 Power Rune spins continuously at pi/3 rad/s (10 RPM) during standby/match and
+    // pauses during Paused/Settlement. Follow authoritative Referee angle & direction whenever
+    // energy is not manually overridden so activation never snaps angle or reverses phase.
+    if (!this.hasAnyEnergyOverride()) {
+      const pausedOrFinished =
+        referee.currentStage === MATCH_STAGE.Paused ||
+        referee.currentStage === MATCH_STAGE.Settlement;
       this.energyAngleRad = snap.rune.angleRad;
+      this.energyRunning = !pausedOrFinished && !snap.rune.isStopped;
+      this.energyReverse = referee.getRuneMotion().direction < 0;
     } else if (this.energyRunning) {
       const large = this.energySpec === 1;
       const freq = large ? 1.942 : 0;
@@ -1492,6 +1526,12 @@ export class ArenaPropController {
         lift: this.core[1].liftMm,
         pitch: this.core[1].pitchDeg,
       },
+      redCoreStage: this.core[0].stage,
+      blueCoreStage: this.core[1].stage,
+      redCoreLevel: this.core[0].level,
+      blueCoreLevel: this.core[1].level,
+      redCoreTargetDeg: this.core[0].targetDeg,
+      blueCoreTargetDeg: this.core[1].targetDeg,
     };
   }
 
@@ -1607,5 +1647,449 @@ export class ArenaPropController {
       energy: [buildEnergySide(0), buildEnergySide(1)],
       core: [buildCoreSide(0), buildCoreSide(1)],
     };
+  }
+
+  /**
+   * Exports all manually overridden prop states into Desktop `0.13.0`-compatible `PropPoseStateMsg[]`
+   * for unified checkpoint & anti-entropy synchronization.
+   */
+  exportPropStates(): PropPoseStateMsg[] {
+    const out: PropPoseStateMsg[] = [];
+    const rev = Math.max(1, this.propRevision);
+    for (let s = 0 as 0 | 1; s < 2; s = (s + 1) as 0 | 1) {
+      const team: ArenaPropTeamSide = s === 0 ? 'red' : 'blue';
+      if (this.hasManualOverride(team, 'base')) {
+        out.push({
+          team: s,
+          device: FieldDevice.BASE,
+          operation: FieldOperation.EDIT,
+          revision: rev,
+          baseHp: Math.round(this.base[s].hp),
+          baseOpening: this.base[s].opening,
+          baseOffsetMm: this.base[s].offsetMm,
+        });
+      }
+      if (this.hasManualOverride(team, 'station')) {
+        out.push({
+          team: s,
+          device: FieldDevice.STATION,
+          operation: FieldOperation.EDIT,
+          revision: rev,
+          stationDoor: this.station[s].door,
+        });
+      }
+      if (this.hasManualOverride(team, 'energy')) {
+        const motion = !this.energyRunning
+          ? 0
+          : (this.energyReverse !== (s === 1))
+            ? 2
+            : 1;
+        out.push({
+          team: s,
+          device: FieldDevice.ENERGY,
+          operation: FieldOperation.EDIT,
+          revision: rev,
+          energySpec: this.energySpec,
+          energyMotion: motion,
+        });
+      }
+      if (this.hasManualOverride(team, 'outpost')) {
+        const o = this.outpost[s];
+        const spin = !o.spinning ? 0 : o.reverse ? 2 : 1;
+        out.push({
+          team: s,
+          device: FieldDevice.OUTPOST,
+          operation: FieldOperation.EDIT,
+          revision: rev,
+          outpostHp: Math.round(o.hp),
+          outpostSpin: spin,
+          outpostColor: o.owner === 'blue' ? 1 : 0,
+        });
+      }
+      if (this.hasManualOverride(team, 'core')) {
+        const c = this.core[s];
+        out.push({
+          team: s,
+          device: FieldDevice.CORE,
+          operation: FieldOperation.EDIT,
+          revision: rev,
+          difficulty: this.difficulty,
+          coreTarget: c.targetDeg,
+        });
+        if (c.manualPose) {
+          for (let idx = 0; idx < 6; idx++) {
+            out.push({
+              team: s,
+              device: FieldDevice.CORE,
+              operation: FieldOperation.EDIT,
+              revision: rev,
+              difficulty: this.difficulty,
+              corePoseIndex: idx,
+              corePoseValue: c.pose[idx],
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Applies a single authoritative `PropPoseStateMsg` onto this controller.
+   * Returns any referee HP side-effect to apply on `RefereeEngine2027`.
+   */
+  applyPropPoseState(prop: PropPoseStateMsg): { refereeAction?: string; refereeValue?: number } {
+    if (!prop || typeof prop !== 'object') return {};
+    if (typeof prop.revision === 'number' && Number.isFinite(prop.revision)) {
+      this.propRevision = Math.max(this.propRevision, Math.round(prop.revision));
+    } else {
+      this.propRevision += 1;
+    }
+
+    const op = prop.operation ?? FieldOperation.EDIT;
+    if (op === FieldOperation.RESET_ALL) {
+      return this.applyCommand({ type: 'resetAll' });
+    }
+
+    const team: ArenaPropTeamSide = prop.team === 1 ? 'blue' : 'red';
+    const device = prop.device ?? FieldDevice.BASE;
+    const deviceId: ArenaPropDeviceId =
+      device === FieldDevice.STATION
+        ? 'station'
+        : device === FieldDevice.ENERGY
+          ? 'energy'
+          : device === FieldDevice.OUTPOST
+            ? 'outpost'
+            : device === FieldDevice.CORE
+              ? 'core'
+              : 'base';
+
+    if (op === FieldOperation.RESET_DEVICE) {
+      return this.applyCommand({ type: 'resetDevice', device: deviceId, team });
+    }
+    if (op === FieldOperation.INTERACT_STEP || op === FieldOperation.NEXT_STEP) {
+      if (deviceId === 'energy') {
+        return this.applyCommand({
+          type: 'energyStep',
+          team,
+          ...(typeof prop.energySpec === 'number' ? { isLarge: prop.energySpec === 1 } : {}),
+        });
+      }
+      if (deviceId === 'core') {
+        return this.applyCommand({
+          type: 'coreStep',
+          team,
+          ...(typeof prop.difficulty === 'number'
+            ? { difficulty: clamp(Math.round(prop.difficulty), 0, 3) as 0 | 1 | 2 | 3 }
+            : {}),
+        });
+      }
+      return {};
+    }
+    if (op === FieldOperation.INTERACT_AUTO || op === FieldOperation.RESUME_AUTO) {
+      if (deviceId === 'energy') {
+        return this.applyCommand({
+          type: 'energyAuto',
+          team,
+          ...(typeof prop.energySpec === 'number' ? { isLarge: prop.energySpec === 1 } : {}),
+        });
+      }
+      if (deviceId === 'core') {
+        return this.applyCommand({
+          type: 'coreAuto',
+          team,
+          ...(typeof prop.difficulty === 'number'
+            ? { difficulty: clamp(Math.round(prop.difficulty), 0, 3) as 0 | 1 | 2 | 3 }
+            : {}),
+        });
+      }
+      return {};
+    }
+
+    const isPreviewOnly = op === FieldOperation.PREVIEW_HP;
+    let sideEffect: { refereeAction?: string; refereeValue?: number } = {};
+
+    if (deviceId === 'base') {
+      if (typeof prop.baseHp === 'number' && Number.isFinite(prop.baseHp)) {
+        sideEffect = this.applyCommand({ type: 'setBaseHp', team, hp: prop.baseHp, commit: !isPreviewOnly });
+      }
+      if (typeof prop.baseOpening === 'number' && Number.isFinite(prop.baseOpening)) {
+        this.applyCommand({ type: 'setBaseOpening', team, opening: prop.baseOpening });
+      }
+      if (typeof prop.baseOffsetMm === 'number' && Number.isFinite(prop.baseOffsetMm)) {
+        this.applyCommand({ type: 'setBaseCrownOffsetMm', team, offsetMm: prop.baseOffsetMm });
+      }
+      return sideEffect;
+    }
+
+    if (deviceId === 'station') {
+      if (typeof prop.stationDoor === 'number' && Number.isFinite(prop.stationDoor)) {
+        this.applyCommand({ type: 'setStationDoor', team, door: prop.stationDoor });
+      }
+      return {};
+    }
+
+    if (deviceId === 'energy') {
+      if (typeof prop.energySpec === 'number') {
+        this.applyCommand({ type: 'setEnergySpec', team, isLarge: prop.energySpec === 1 });
+      }
+      if (typeof prop.energyMotion === 'number') {
+        const spinDir: ArenaPropSpinDir =
+          prop.energyMotion === 0 ? 'stop' : prop.energyMotion === 2 ? 'ccw' : 'cw';
+        this.applyCommand({ type: 'setEnergyMotion', team, spinDir });
+      }
+      return {};
+    }
+
+    if (deviceId === 'outpost') {
+      if (typeof prop.outpostHp === 'number' && Number.isFinite(prop.outpostHp)) {
+        sideEffect = this.applyCommand({ type: 'setOutpostHp', team, hp: prop.outpostHp, commit: !isPreviewOnly });
+      }
+      if (typeof prop.outpostSpin === 'number') {
+        const spinDir: ArenaPropSpinDir =
+          prop.outpostSpin === 0 ? 'stop' : prop.outpostSpin === 2 ? 'ccw' : 'cw';
+        this.applyCommand({ type: 'setOutpostSpin', team, spinDir });
+      }
+      if (typeof prop.outpostColor === 'number') {
+        this.applyCommand({ type: 'setOutpostOwner', team, owner: prop.outpostColor === 1 ? 'blue' : 'red' });
+      }
+      return sideEffect;
+    }
+
+    if (deviceId === 'core') {
+      if (typeof prop.difficulty === 'number') {
+        this.applyCommand({
+          type: 'setCoreDifficulty',
+          difficulty: clamp(Math.round(prop.difficulty), 0, 3) as 0 | 1 | 2 | 3,
+        });
+      }
+      if (typeof prop.coreTarget === 'number' && Number.isFinite(prop.coreTarget)) {
+        this.applyCommand({ type: 'setCoreTarget', team, targetDeg: prop.coreTarget });
+      }
+      if (
+        typeof prop.corePoseIndex === 'number' &&
+        Number.isInteger(prop.corePoseIndex) &&
+        prop.corePoseIndex >= 0 &&
+        prop.corePoseIndex <= 5 &&
+        typeof prop.corePoseValue === 'number' &&
+        Number.isFinite(prop.corePoseValue)
+      ) {
+        this.applyCommand({
+          type: 'setCorePose',
+          team,
+          index: prop.corePoseIndex as 0 | 1 | 2 | 3 | 4 | 5,
+          value: prop.corePoseValue,
+        });
+      }
+      return {};
+    }
+
+    return sideEffect;
+  }
+
+  /**
+   * Hydrates prop controller state from an authoritative checkpoint `PropPoseStateMsg[]` list.
+   */
+  hydrateFromPropStates(
+    states: readonly PropPoseStateMsg[],
+  ): Array<{ refereeAction: string; refereeValue: number }> {
+    const commits: Array<{ refereeAction: string; refereeValue: number }> = [];
+    this.resetAll();
+    for (const p of states) {
+      const res = this.applyPropPoseState(p);
+      if (res.refereeAction !== undefined && res.refereeValue !== undefined) {
+        commits.push({ refereeAction: res.refereeAction, refereeValue: res.refereeValue });
+      }
+    }
+    return commits;
+  }
+}
+
+/**
+ * Encodes an `ArenaPropCommand` into a wire-compatible Desktop `0.13.0` `PropPoseStateMsg`.
+ */
+export function arenaPropCommandToProto(
+  cmd: ArenaPropCommand,
+  revision = 1,
+): PropPoseStateMsg | null {
+  const teamNum = (t: ArenaPropTeamSide): 0 | 1 => (t === 'blue' ? 1 : 0);
+  const devNum = (d: ArenaPropDeviceId): number =>
+    d === 'base'
+      ? FieldDevice.BASE
+      : d === 'station'
+        ? FieldDevice.STATION
+        : d === 'energy'
+          ? FieldDevice.ENERGY
+          : d === 'outpost'
+            ? FieldDevice.OUTPOST
+            : FieldDevice.CORE;
+  const spinNum = (dir: ArenaPropSpinDir): number =>
+    dir === 'stop' ? 0 : dir === 'ccw' ? 2 : 1;
+
+  switch (cmd.type) {
+    case 'resetAll':
+      return { team: 0, device: FieldDevice.BASE, operation: FieldOperation.RESET_ALL, revision };
+    case 'resetDevice':
+      return {
+        team: teamNum(cmd.team),
+        device: devNum(cmd.device),
+        operation: FieldOperation.RESET_DEVICE,
+        revision,
+      };
+    case 'setBaseHp':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.BASE,
+        operation: cmd.commit === false ? FieldOperation.PREVIEW_HP : FieldOperation.EDIT,
+        revision,
+        baseHp: Math.round(cmd.hp),
+      };
+    case 'setBaseOpening':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.BASE,
+        operation: FieldOperation.EDIT,
+        revision,
+        baseOpening: cmd.opening,
+      };
+    case 'setBaseOpenSmooth':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.BASE,
+        operation: FieldOperation.EDIT,
+        revision,
+        baseOpening: cmd.open ? 1 : 0,
+      };
+    case 'setBaseCrownOffsetMm':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.BASE,
+        operation: FieldOperation.EDIT,
+        revision,
+        baseOffsetMm: cmd.offsetMm,
+      };
+    case 'setStationDoor':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.STATION,
+        operation: FieldOperation.EDIT,
+        revision,
+        stationDoor: cmd.door,
+      };
+    case 'setStationDoorSmooth':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.STATION,
+        operation: FieldOperation.EDIT,
+        revision,
+        stationDoor: cmd.open ? 1 : 0,
+      };
+    case 'setOutpostHp':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.OUTPOST,
+        operation: cmd.commit === false ? FieldOperation.PREVIEW_HP : FieldOperation.EDIT,
+        revision,
+        outpostHp: Math.round(cmd.hp),
+      };
+    case 'setOutpostSpin':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.OUTPOST,
+        operation: FieldOperation.EDIT,
+        revision,
+        outpostSpin: spinNum(cmd.spinDir),
+      };
+    case 'setOutpostBrakeSmooth':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.OUTPOST,
+        operation: FieldOperation.EDIT,
+        revision,
+        outpostSpin: 0,
+      };
+    case 'setOutpostOwner':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.OUTPOST,
+        operation: FieldOperation.EDIT,
+        revision,
+        outpostColor: teamNum(cmd.owner),
+      };
+    case 'setEnergySpec':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.ENERGY,
+        operation: FieldOperation.EDIT,
+        revision,
+        energySpec: cmd.isLarge ? 1 : 0,
+      };
+    case 'setEnergyMotion':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.ENERGY,
+        operation: FieldOperation.EDIT,
+        revision,
+        energyMotion: spinNum(cmd.spinDir),
+      };
+    case 'energyStep':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.ENERGY,
+        operation: FieldOperation.INTERACT_STEP,
+        revision,
+        ...(cmd.isLarge !== undefined ? { energySpec: cmd.isLarge ? 1 : 0 } : {}),
+      };
+    case 'energyAuto':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.ENERGY,
+        operation: FieldOperation.INTERACT_AUTO,
+        revision,
+        ...(cmd.isLarge !== undefined ? { energySpec: cmd.isLarge ? 1 : 0 } : {}),
+      };
+    case 'setCoreDifficulty':
+      return {
+        team: 0,
+        device: FieldDevice.CORE,
+        operation: FieldOperation.EDIT,
+        revision,
+        difficulty: cmd.difficulty,
+      };
+    case 'coreStep':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.CORE,
+        operation: FieldOperation.INTERACT_STEP,
+        revision,
+        ...(cmd.difficulty !== undefined ? { difficulty: cmd.difficulty } : {}),
+      };
+    case 'coreAuto':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.CORE,
+        operation: FieldOperation.INTERACT_AUTO,
+        revision,
+        ...(cmd.difficulty !== undefined ? { difficulty: cmd.difficulty } : {}),
+      };
+    case 'setCoreTarget':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.CORE,
+        operation: FieldOperation.EDIT,
+        revision,
+        coreTarget: cmd.targetDeg,
+      };
+    case 'setCorePose':
+      return {
+        team: teamNum(cmd.team),
+        device: FieldDevice.CORE,
+        operation: FieldOperation.EDIT,
+        revision,
+        corePoseIndex: cmd.index,
+        corePoseValue: cmd.value,
+      };
+    default:
+      return null;
   }
 }

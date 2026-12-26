@@ -1,4 +1,4 @@
-import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot } from '@/contracts';
+import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot, MatchStartingFormations } from '@/contracts';
 import type { IdentityService } from '@/identity/IdentityService';
 import {
   DEFAULT_CHECKPOINT_INTERVAL_MS, DEFAULT_ELECTION_CLAIM_GRACE_MS,
@@ -6,9 +6,10 @@ import {
   DEFAULT_HOST_TIMEOUT_MS, DEFAULT_OWNER_CHALLENGE_TTL_MS,
   buildCheckpointSnapshot, cloneCheckpoint, createInitialMigrationState,
   encodeMigrationFrame, isValidEpoch, rewriteMembersForAuthority, snapshotFromState,
-  type AuthoritativeRoomCheckpoint, type HostCheckpointMessage,
+  type AuthoritativeRoomCheckpoint, type FormationUpdateMessage, type HostCheckpointMessage,
   type HostMigrationControllerCallbacks, type HostMigrationControllerOptions,
   type MeshReachabilityMessage, type MigrationControlMessage, type MigrationRuntimeState,
+  type StateSyncRequestMessage,
 } from './migration/migrationFrames';
 import {
   applyInboundHeartbeat, assumeActingHostAuthority, buildElectionCandidates,
@@ -23,11 +24,13 @@ export {
   DEFAULT_HOST_TIMEOUT_MS, DEFAULT_OWNER_CHALLENGE_TTL_MS,
   encodeMigrationFrame, isMigrationFrame, tryDecodeMigrationFrame,
   type AuthoritativeRoomCheckpoint, type ControlRemainderSnapshot,
+  type FormationUpdateMessage,
   type HostCheckpointMessage, type HostClaimMessage, type HostHandoverSnapshotMessage,
   type HostHeartbeatMessage, type HostMigrationControllerCallbacks,
   type HostMigrationControllerOptions, type MeshReachabilityMessage,
   type MigrationControlMessage, type OwnerReturnChallengeMessage,
   type OwnerReturnHelloMessage, type OwnerReturnProofMessage, type OwnerReturnRejectedMessage,
+  type StateSyncRequestMessage,
 } from './migration/migrationFrames';
 
 export {
@@ -287,6 +290,15 @@ export class HostMigrationController {
   broadcastHostHeartbeat(targetPeerId?: string, channel: DataChannelIndex = 1): void {
     const s = this.state;
     if (!s.active || !this.isLocalActingHost()) return;
+    const memberCount =
+      this.callbacks.getMemberCount?.() ??
+      s.latestCheckpoint?.members?.filter((m) => m.isOnline).length ??
+      1;
+    const metaRevision =
+      this.callbacks.getMetaRevision?.() ??
+      s.latestCheckpoint?.metaRevision ??
+      s.latestCheckpoint?.roomMeta?.revision ??
+      0;
     this.sendControl(
       channel,
       {
@@ -298,10 +310,56 @@ export class HostMigrationController {
         seq: s.checkpointSeq,
         status: s.status,
         unreachableCount: s.unreachablePeerIds.length,
+        memberCount,
+        metaRevision,
         sentAtMs: this.nowFn(),
       },
       targetPeerId,
     );
+  }
+
+  /**
+   * Emits an immediate ordered Ch3 + Ch1 pre-transition heartbeat before heavy map loads
+   * so peers never mistake asset/physics loading stalls for Host disconnects.
+   */
+  broadcastPreTransitionHeartbeat(): void {
+    if (!this.state.active || !this.isLocalActingHost()) return;
+    this.broadcastHostHeartbeat(undefined, 3);
+    this.broadcastHostHeartbeat(undefined, 1);
+  }
+
+  sendStateSyncRequest(localMetaRevision: number, localArenaEpoch: number, targetPeerId?: string): boolean {
+    const s = this.state;
+    if (!s.active || this.isLocalActingHost()) return false;
+    const target = targetPeerId ?? s.actingHostPeerId ?? undefined;
+    const msg: StateSyncRequestMessage = {
+      type: 'state_sync_request',
+      fromPeerId: s.selfPeerId,
+      localMetaRevision,
+      localArenaEpoch,
+      requestedAtMs: this.nowFn(),
+    };
+    this.sendControl(3, msg, target);
+    return true;
+  }
+
+  sendFormationUpdate(
+    formations: MatchStartingFormations,
+    team?: 'red' | 'blue',
+    targetPeerId?: string,
+  ): boolean {
+    const s = this.state;
+    if (!s.active || this.isLocalActingHost()) return false;
+    const target = targetPeerId ?? s.actingHostPeerId ?? undefined;
+    const msg: FormationUpdateMessage = {
+      type: 'formation_update',
+      fromPeerId: s.selfPeerId,
+      ...(team ? { team } : {}),
+      formations: { red: { ...formations.red }, blue: { ...formations.blue } },
+      sentAtMs: this.nowFn(),
+    };
+    this.sendControl(3, msg, target);
+    return true;
   }
 
   broadcastReachabilityGossip(): MeshReachabilityMessage | null {
@@ -472,6 +530,16 @@ export class HostMigrationController {
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
         return this.ownerReturn.handleHandoverSnapshot(s, fromPeerId, msg, this.authorityOps());
+      case 'state_sync_request':
+        if (this.isLocalActingHost()) {
+          this.callbacks.onStateSyncRequested?.(fromPeerId, msg);
+        }
+        return;
+      case 'formation_update':
+        if (this.isLocalActingHost()) {
+          this.callbacks.onFormationUpdateRequested?.(fromPeerId, msg);
+        }
+        return;
     }
   }
 

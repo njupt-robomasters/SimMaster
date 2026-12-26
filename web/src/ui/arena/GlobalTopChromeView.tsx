@@ -1,17 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
   McuBoardTelemetry,
   RenderBackendId,
+  RenderQualityConfig,
+  RenderStats,
   SimPerformanceStats,
 } from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
+import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { SM_THEME, useHudScale } from './arenaTheme';
+import type { McuRuntimeTelemetry } from '@/store/types';
+import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
 import { QuickAudioPopover } from './QuickAudioPopover';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
 import { getMcuRtfColor, QuickSimPopover } from './QuickSimPopover';
+
+export { getFpsStatusColor };
 
 export type TopChromePopoverId = 'none' | 'sim' | 'graphics' | 'audio';
 
@@ -26,8 +32,11 @@ export interface GlobalTopChromeViewProps {
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
   onToggleAimbotPreview?: () => void;
   controlSourceOverride?: ControlSource;
+  mcuRuntimeOverride?: McuRuntimeTelemetry;
   mcuBoardsOverride?: McuBoardTelemetry[];
   perfStatsOverride?: SimPerformanceStats;
+  renderStatsOverride?: RenderStats;
+  renderQualityOverride?: RenderQualityConfig;
   /** Disable fixed top-right anchor when embedded inside a custom container */
   inline?: boolean;
   className?: string;
@@ -49,7 +58,7 @@ export function formatBackendShortLabel(
  * Top-right unified continuous tactical capsule toolbar (`战车与操控 | 画质 · 60 FPS | 音频`)
  * opening `QuickSimPopover` (420px) and `QuickGraphicsPopover` (468px).
  */
-export function GlobalTopChromeView({
+export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   showRobotPill = true,
   activePopover: controlledPopover,
   onActivePopoverChange,
@@ -58,11 +67,15 @@ export function GlobalTopChromeView({
   onDirectParamsChange,
   onToggleAimbotPreview,
   controlSourceOverride,
+  mcuRuntimeOverride,
   mcuBoardsOverride,
   perfStatsOverride,
+  renderStatsOverride,
+  renderQualityOverride,
   inline = false,
   className = '',
 }: GlobalTopChromeViewProps) {
+  const { t } = useI18n();
   const scale = useHudScale();
   const rootRef = useRef<HTMLDivElement>(null);
   const [internalPopover, setInternalPopover] = useState<TopChromePopoverId>('none');
@@ -82,20 +95,35 @@ export function GlobalTopChromeView({
     420,
     Math.floor((viewportH - 86) / Math.max(0.5, scale))
   );
-  const setPopover = (next: TopChromePopoverId) => {
-    if (controlledPopover === undefined) setInternalPopover(next);
-    onActivePopoverChange?.(next);
-  };
+  const setPopover = useCallback(
+    (next: TopChromePopoverId) => {
+      if (controlledPopover === undefined) setInternalPopover(next);
+      onActivePopoverChange?.(next);
+    },
+    [controlledPopover, onActivePopoverChange],
+  );
+  const closePopover = useCallback(() => setPopover('none'), [setPopover]);
 
-  const renderStats = useAppStore((s) => s.renderStats);
-  const renderQuality = useAppStore((s) => s.renderQuality);
-  const storePerfStats = useAppStore((s) => s.perfStats);
-  const perfStats = perfStatsOverride ?? storePerfStats;
+  // Narrow primitive store selectors prevent 25 Hz renderStats/mcuRuntime/audio object churn
+  // from re-rendering the toolbar and any open Quick* popover.
+  const storeRoundedFps = useAppStore((s) =>
+    Number.isFinite(s.renderStats.fps) && s.renderStats.fps > 0.5
+      ? Math.round(s.renderStats.fps)
+      : 0,
+  );
+  const storeMaxFps = useAppStore((s) => s.renderQuality.maxFps);
+  const storeIsHikvisionMode = useAppStore(
+    (s) =>
+      s.renderQuality.previewAimbotCamera ||
+      s.renderQuality.mainImaging.ispProfile === 'hikvision-low-exp',
+  );
   const storeControlSource = useAppStore((s) => s.controlSource);
   const controlSource = controlSourceOverride ?? storeControlSource;
-  const storeMcuBoards = useAppStore((s) => s.mcuBoards);
-  const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
-  const audioConfig = useAppStore((s) => s.audioConfig);
+  const storeMcuPhase = useAppStore((s) => s.mcuRuntime.phase);
+  const storeMcuRtfCentis = useAppStore((s) => Math.round(s.mcuRuntime.rtf * 100));
+  const audioEnabled = useAppStore((s) => s.audioConfig.enabled);
+  const audioSfxPct = useAppStore((s) => Math.round(s.audioConfig.sfxVolume * 100));
+  const audioBgmPct = useAppStore((s) => Math.round(s.audioConfig.bgmVolume * 100));
   const blockingModalOpen = useAppStore(
     (s) =>
       s.openOverlays.identityModal ||
@@ -161,30 +189,74 @@ export function GlobalTopChromeView({
     };
   }, [activePopover]);
 
-  const fpsVal = renderStats.fps > 0 ? Math.round(renderStats.fps) : 60;
-  const targetFpsFloor = Math.min(
-    55,
-    (renderQuality.maxFps > 0 ? renderQuality.maxFps : 60) - 3
-  );
-  const isHikvisionMode =
-    renderQuality.previewAimbotCamera ||
-    renderQuality.mainImaging.ispProfile === 'hikvision-low-exp';
-  const mcuRtfValue =
-    controlSource === 'mcu'
-      ? perfStats.engineBackend === 'local-dotnet-mujoco'
-        ? perfStats.localRobotTimeScale
-        : mcuBoards.length > 0
-          ? (mcuBoards.find((b) => b.running) ?? mcuBoards[0]).simSpeedRatio
-          : null
-      : null;
-  const mcuRate = mcuRtfValue !== null ? `${mcuRtfValue.toFixed(2)}×` : null;
-  const mcuRateColor = mcuRtfValue !== null ? getMcuRtfColor(mcuRtfValue) : SM_THEME.greenBright;
+  const effectiveFps = renderStatsOverride
+    ? Number.isFinite(renderStatsOverride.fps) && renderStatsOverride.fps > 0.5
+      ? renderStatsOverride.fps
+      : 0
+    : storeRoundedFps;
+  const maxFps = renderQualityOverride ? renderQualityOverride.maxFps : storeMaxFps;
+  const hasMeasuredFps = effectiveFps > 0.5;
+  const fpsLabel = hasMeasuredFps ? `${Math.round(effectiveFps)} FPS` : '-- FPS';
+  const fpsColor = hasMeasuredFps ? getFpsStatusColor(effectiveFps, maxFps) : '#8DA5BF';
+  const isHikvisionMode = renderQualityOverride
+    ? renderQualityOverride.previewAimbotCamera ||
+      renderQualityOverride.mainImaging.ispProfile === 'hikvision-low-exp'
+    : storeIsHikvisionMode;
 
-  const audioTooltip = audioConfig.enabled
-    ? `音频设置 · 音效 ${Math.round(audioConfig.sfxVolume * 100)}% · 背景音乐 ${Math.round(
-        audioConfig.bgmVolume * 100
-      )}%`
-    : '已静音 · 点击打开音频设置';
+  const mcuPhase = mcuRuntimeOverride ? mcuRuntimeOverride.phase : storeMcuPhase;
+  const mcuRtf = mcuRuntimeOverride ? mcuRuntimeOverride.rtf : storeMcuRtfCentis / 100;
+
+  let mcuRate: string | null = null;
+  let mcuRateColor: string = SM_THEME.gold;
+  if (controlSource === 'mcu') {
+    if (mcuRuntimeOverride) {
+      if (mcuPhase === 'starting') {
+        mcuRate = t('web.topChrome.mcuStarting');
+        mcuRateColor = SM_THEME.gold;
+      } else if (mcuPhase === 'running') {
+        mcuRate = `${mcuRtf.toFixed(2)}×`;
+        mcuRateColor = getMcuRtfColor(mcuRtf);
+      } else if (mcuPhase === 'error') {
+        mcuRate = t('web.topChrome.mcuError');
+        mcuRateColor = SM_THEME.red;
+      } else {
+        mcuRate = t('web.topChrome.mcuStopped');
+        mcuRateColor = SM_THEME.gold;
+      }
+    } else if (
+      perfStatsOverride !== undefined &&
+      perfStatsOverride.engineBackend === 'local-dotnet-mujoco'
+    ) {
+      const rtf = perfStatsOverride.localRobotTimeScale;
+      mcuRate = `${rtf.toFixed(2)}×`;
+      mcuRateColor = getMcuRtfColor(rtf);
+    } else if (mcuPhase === 'starting') {
+      mcuRate = t('web.topChrome.mcuStarting');
+      mcuRateColor = SM_THEME.gold;
+    } else if (mcuPhase === 'running') {
+      mcuRate = `${mcuRtf.toFixed(2)}×`;
+      mcuRateColor = getMcuRtfColor(mcuRtf);
+    } else if (mcuPhase === 'error') {
+      mcuRate = t('web.topChrome.mcuError');
+      mcuRateColor = SM_THEME.red;
+    } else {
+      const runningBoardOverride = mcuBoardsOverride?.find((b) => b.running);
+      if (runningBoardOverride) {
+        mcuRate = `${runningBoardOverride.simSpeedRatio.toFixed(2)}×`;
+        mcuRateColor = getMcuRtfColor(runningBoardOverride.simSpeedRatio);
+      } else {
+        mcuRate = t('web.topChrome.mcuStopped');
+        mcuRateColor = SM_THEME.gold;
+      }
+    }
+  }
+
+  const audioTooltip = audioEnabled
+    ? t('web.topChrome.audioTooltipOn', audioSfxPct, audioBgmPct)
+    : t('web.topChrome.audioTooltipMuted');
+  const robotControlsLabel = t('globalTopChrome.RobotControls');
+  const graphicsLabel = t('settings.Graphics');
+  const audioLabel = audioEnabled ? t('globalTopChrome.Audio') : t('globalTopChrome.Muted');
 
   const containerStyle: React.CSSProperties = inline
     ? {}
@@ -206,18 +278,18 @@ export function GlobalTopChromeView({
     >
       {/* Unified Continuous Capsule Toolbar */}
       <div
-        className="pointer-events-auto inline-flex items-center h-[32px] rounded-[5px] overflow-hidden bg-[#0A111D]/[0.88] border border-[#3888C5]/90 divide-x divide-[#274A6E]/85 shadow-[0_4px_16px_rgba(2,6,14,0.55)] backdrop-blur-sm"
+        className="pointer-events-auto inline-flex items-center h-[32px] rounded-[5px] overflow-hidden bg-[#0A111D]/[0.84] border border-[#3888C5] divide-x divide-[#2B4C70]/85 shadow-[0_4px_16px_rgba(2,6,14,0.55)] backdrop-blur-sm"
         data-top-chrome-capsule
       >
-        {/* Segment 1: 战车与操控 ▾ */}
+        {/* Segment 1: Robot & Controls ▾ */}
         {showRobotPill && (
           <button
             type="button"
             onClick={() => setPopover(activePopover === 'sim' ? 'none' : 'sim')}
             className={`relative h-full px-3 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
-              activePopover === 'sim' ? 'bg-[#12364C]' : 'hover:bg-[#13253A]/85'
+              activePopover === 'sim' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
             }`}
-            title="战车、操控模式、算法外设与直控参数"
+            title={robotControlsLabel}
           >
             <span
               className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
@@ -226,7 +298,7 @@ export function GlobalTopChromeView({
                   controlSource === 'mcu' ? SM_THEME.greenBright : SM_THEME.blue,
               }}
             />
-            <span>战车与操控</span>
+            <span>{robotControlsLabel}</span>
             {mcuRate && (
               <span
                 className="font-mono text-[10.8px] font-bold"
@@ -246,14 +318,14 @@ export function GlobalTopChromeView({
           </button>
         )}
 
-        {/* Segment 2: 画质 · 60 FPS ▾ (no backend name here) */}
+        {/* Segment 2: Graphics · 60 FPS ▾ (no backend name here) */}
         <button
           type="button"
           onClick={() => setPopover(activePopover === 'graphics' ? 'none' : 'graphics')}
           className={`relative h-full px-3 flex items-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
-            activePopover === 'graphics' ? 'bg-[#12364C]' : 'hover:bg-[#13253A]/85'
+            activePopover === 'graphics' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
           }`}
-          title="画质预设、渲染后端、光线追踪与成像预设"
+          title={t('web.topChrome.graphicsTooltip')}
         >
           <span
             className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
@@ -261,15 +333,14 @@ export function GlobalTopChromeView({
               backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue,
             }}
           />
-          <span>画质</span>
+          <span>{graphicsLabel}</span>
           <span className="text-[#5D7B9B]">·</span>
           <span
             className="font-mono text-[11.5px] font-bold sm-tabular"
-            style={{
-              color: fpsVal >= targetFpsFloor ? SM_THEME.gold : SM_THEME.red,
-            }}
+            style={{ color: fpsColor }}
+            data-top-chrome-fps
           >
-            {fpsVal} FPS
+            {fpsLabel}
           </span>
           <span className="text-[11px] text-[#A2BBD4]">▾</span>
           {activePopover === 'graphics' && (
@@ -280,28 +351,28 @@ export function GlobalTopChromeView({
           )}
         </button>
 
-        {/* Segment 3: 音频 / 静音 ▾ */}
+        {/* Segment 3: Audio / Muted ▾ */}
         <button
           type="button"
           onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
           className={`relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
             activePopover === 'audio'
-              ? 'bg-[#12364C]'
-              : audioConfig.enabled
-                ? 'hover:bg-[#13253A]/85'
-                : 'bg-[#2A1219]/70 hover:bg-[#3A1922]/85'
+              ? 'bg-[#00B4D8]/22'
+              : audioEnabled
+                ? 'hover:bg-[#19304A]/85'
+                : 'bg-[#E63946]/20 hover:bg-[#E63946]/30'
           }`}
           title={audioTooltip}
-          aria-label="音频设置"
+          aria-label={t('web.topChrome.audioSettingsAria')}
           aria-expanded={activePopover === 'audio'}
           data-top-chrome-audio-btn
         >
-          {audioConfig.enabled ? (
-            <Volume2 className="w-3.5 h-3.5 text-[#7CE6FC]" />
+          {audioEnabled ? (
+            <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           ) : (
-            <VolumeX className="w-3.5 h-3.5 text-[#FF8C94]" />
+            <VolumeX className="w-3.5 h-3.5 text-[#FF5C6A]" />
           )}
-          <span>{audioConfig.enabled ? '音频' : '静音'}</span>
+          <span>{audioLabel}</span>
           <span className="text-[11px] text-[#A2BBD4]">▾</span>
           {activePopover === 'audio' && (
             <span
@@ -315,7 +386,7 @@ export function GlobalTopChromeView({
       {/* Popovers */}
       {activePopover === 'audio' && (
         <div className="pointer-events-auto">
-          <QuickAudioPopover onClose={() => setPopover('none')} />
+          <QuickAudioPopover onClose={closePopover} />
         </div>
       )}
 
@@ -323,7 +394,7 @@ export function GlobalTopChromeView({
         <div className="pointer-events-auto">
           <QuickGraphicsPopover
             maxHeightPx={maxPopoverHeightPx}
-            onClose={() => setPopover('none')}
+            onClose={closePopover}
             onToggleAimbotPreview={onToggleAimbotPreview}
           />
         </div>
@@ -333,7 +404,7 @@ export function GlobalTopChromeView({
         <div className="pointer-events-auto">
           <QuickSimPopover
             maxHeightPx={maxPopoverHeightPx}
-            onClose={() => setPopover('none')}
+            onClose={closePopover}
             onOpenPlayerSettings={onOpenPlayerSettings}
             onRobotAction={onRobotAction}
             onDirectParamsChange={onDirectParamsChange}
@@ -342,4 +413,4 @@ export function GlobalTopChromeView({
       )}
     </div>
   );
-}
+});

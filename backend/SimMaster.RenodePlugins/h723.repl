@@ -32,7 +32,7 @@ flashController: MTD.PersistentH723Flash @ sysbus 0x52002000
 
     -> nvic@4
 
-nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+nvic: IRQControllers.FastCortexMNvic @ sysbus 0xE000E000
     priorityMask: 0xF0
     systickFrequency: 520000000
     IRQ -> cpu@0

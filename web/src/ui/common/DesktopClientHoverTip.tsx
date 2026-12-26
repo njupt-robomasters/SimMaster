@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Lock, Zap } from 'lucide-react';
+import { AlertTriangle, Download, Zap } from 'lucide-react';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { useAppStore } from '@/store';
 
 export interface DesktopClientHoverTipProps {
@@ -16,14 +17,12 @@ export interface DesktopClientHoverTipProps {
   className?: string;
 }
 
-export const DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE = '客户端安装包即将上线，敬请期待';
+export const DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE = '请前往 SimMaster Releases 页面下载桌面客户端';
 
-const TIP_WIDTH = 228;
-const TIP_EST_HEIGHT = 78;
+const TIP_WIDTH = 236;
+const TIP_EST_HEIGHT = 82;
 const VIEWPORT_MARGIN = 10;
-const ANCHOR_GAP = 8;
-const DOCKED_POPOVER_SELECTOR =
-  '[data-quick-sim-popover], [data-quick-graphics-popover], [data-room-popover]';
+const ANCHOR_GAP = 6;
 
 interface FloatingPos {
   left: number;
@@ -35,17 +34,9 @@ export function computeAnchoredPos(
   placement: NonNullable<DesktopClientHoverTipProps['placement']>,
   tipWidth: number,
   tipHeight: number,
-  containerRect?: DOMRect | null,
 ): FloatingPos {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
-
-  const leftAnchorEdge =
-    placement === 'left' &&
-    containerRect &&
-    (containerRect.width > 0 || containerRect.height > 0)
-      ? Math.min(rect.left, containerRect.left)
-      : rect.left;
 
   let chosen = placement;
   // Auto-flip if preferred edge would clip out of viewport
@@ -53,7 +44,7 @@ export function computeAnchoredPos(
     chosen = 'bottom';
   } else if (chosen === 'bottom' && rect.bottom + tipHeight + ANCHOR_GAP > vh - VIEWPORT_MARGIN) {
     chosen = 'top';
-  } else if (chosen === 'left' && leftAnchorEdge - tipWidth - ANCHOR_GAP < VIEWPORT_MARGIN) {
+  } else if (chosen === 'left' && rect.left - tipWidth - ANCHOR_GAP < VIEWPORT_MARGIN) {
     chosen = 'bottom';
   } else if (chosen === 'right' && rect.right + tipWidth + ANCHOR_GAP > vw - VIEWPORT_MARGIN) {
     chosen = 'left';
@@ -67,7 +58,7 @@ export function computeAnchoredPos(
   } else if (chosen === 'bottom') {
     top = rect.bottom + ANCHOR_GAP;
   } else if (chosen === 'left') {
-    left = leftAnchorEdge - tipWidth - ANCHOR_GAP;
+    left = rect.left - tipWidth - ANCHOR_GAP;
     top = rect.top + (rect.height - tipHeight) / 2;
   } else if (chosen === 'right') {
     left = rect.right + ANCHOR_GAP;
@@ -80,16 +71,16 @@ export function computeAnchoredPos(
 }
 
 /**
- * Viewport-aware hover tooltip for local desktop client features.
- * Portals to `document.body` anchored directly to the hovered control's bounding box
- * (never clipped by scrollable popovers, never drifting far above tall containers).
+ * Viewport-aware amber warning tooltip for desktop-only features.
+ * Portals to `document.body` anchored tightly (6px) right beside the hovered control
+ * so users immediately notice the prompt and can click Open / Download effortlessly.
  */
 export function DesktopClientHoverTip({
   children,
   disabled = true,
   featureLabel,
   description,
-  placement = 'left',
+  placement = 'bottom',
   onWakeup,
   onDownload,
   graceDelayMs = 260,
@@ -116,11 +107,13 @@ export function DesktopClientHoverTip({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
-    const containerEl = placement === 'left' ? el.closest(DOCKED_POPOVER_SELECTOR) : null;
-    const containerRect = containerEl ? containerEl.getBoundingClientRect() : null;
+    // Anchor tightly below (or above near bottom edge) directly against the hovered button
+    // so the warning card stays right next to the cursor instead of drifting outside wide popovers.
+    const effectivePlacement: NonNullable<DesktopClientHoverTipProps['placement']> =
+      placement === 'left' || placement === 'right' ? 'bottom' : placement;
     const measuredW = tipRef.current?.offsetWidth || TIP_WIDTH;
     const measuredH = tipRef.current?.offsetHeight || TIP_EST_HEIGHT;
-    setCoords(computeAnchoredPos(rect, placement, measuredW, measuredH, containerRect));
+    setCoords(computeAnchoredPos(rect, effectivePlacement, measuredW, measuredH));
   }, [placement]);
 
   const handleEnter = () => {
@@ -169,8 +162,19 @@ export function DesktopClientHoverTip({
   };
 
   const handleDownload = () => {
-    if (onDownload) onDownload();
-    else pushToast('info', DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE);
+    if (onDownload) {
+      onDownload();
+      return;
+    }
+    if (commands.openDesktopDownload) {
+      commands.openDesktopDownload();
+      return;
+    }
+    if (commands.openDesktopManualDownload) {
+      commands.openDesktopManualDownload(DEFAULT_DESKTOP_RELEASES_URL);
+      return;
+    }
+    pushToast('info', DESKTOP_DOWNLOAD_COMING_SOON_MESSAGE);
   };
 
   const resolvedDesc =
@@ -184,35 +188,36 @@ export function DesktopClientHoverTip({
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       data-desktop-hover-popover
+      data-desktop-hover-tone="warning"
       style={
         coords
           ? { position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px`, width: `${TIP_WIDTH}px` }
           : undefined
       }
-      className={`${coords ? 'fixed' : 'absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5'} z-[90] w-[228px] rounded-[4px] bg-[#0A1320]/96 backdrop-blur-md border border-[#305A7E]/85 shadow-[0_10px_24px_rgba(2,6,14,0.85)] p-2 text-left`}
+      className={`${coords ? 'fixed' : 'absolute top-full left-1/2 -translate-x-1/2 mt-1.5'} z-[90] w-[236px] rounded-[4px] bg-[#1E1607]/96 backdrop-blur-md border border-[#F5B041]/95 shadow-[0_10px_28px_rgba(0,0,0,0.88),0_0_18px_rgba(245,176,65,0.26)] p-2 text-left`}
     >
-      <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[4px] bg-[#3BAFE0]/90" />
-      <div className="flex items-start gap-1.5 text-[10.8px] leading-snug text-[#D6E8F8]">
-        <Lock className="w-3 h-3 mt-0.5 shrink-0 text-[#52D6F5]" />
+      <span aria-hidden className="pointer-events-none absolute top-0 inset-x-0 h-[2px] rounded-t-[4px] bg-[#FACC15]" />
+      <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[#FEF3C7]">
+        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FACC15]" />
         <span>{resolvedDesc}</span>
       </div>
-      <div className="mt-1.5 flex items-center gap-1.5">
+      <div className="mt-2 flex items-center gap-1.5">
         <button
           type="button"
           onClick={handleWakeup}
           data-desktop-action="wakeup"
-          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#0E3548] hover:bg-[#144963] border border-[#3CA8BC]/80 text-[10.5px] font-semibold text-[#D6F6FF] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#54380A] hover:bg-[#6E4A0E] border border-[#F5B041] text-[10.5px] font-semibold text-[#FFFBEB] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
         >
-          <Zap className="w-2.5 h-2.5 shrink-0 text-[#52D6F5]" />
+          <Zap className="w-2.5 h-2.5 shrink-0 text-[#FACC15]" />
           <span>打开桌面端</span>
         </button>
         <button
           type="button"
           onClick={handleDownload}
           data-desktop-action="download"
-          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#142234] hover:bg-[#1C3048] border border-[#355375] text-[10.5px] font-semibold text-[#D6E6F5] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+          className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#2B200D] hover:bg-[#3E2E12] border border-[#D4942A] text-[10.5px] font-semibold text-[#FDE68A] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
         >
-          <Download className="w-2.5 h-2.5 shrink-0 text-[#7CE6FC]" />
+          <Download className="w-2.5 h-2.5 shrink-0 text-[#F5B041]" />
           <span>下载桌面端</span>
         </button>
       </div>
@@ -234,9 +239,9 @@ export function DesktopClientHoverTip({
       data-desktop-hover-tip
     >
       {children ?? (
-        <span className="inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] font-medium bg-[#0E1E30]/90 text-[#86D9F5] border border-[#2F5376] cursor-default select-none">
-          <Lock className="w-3 h-3 shrink-0 text-[#52D6F5]" />
-          <span>需本地桌面端</span>
+        <span className="inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[11px] font-medium bg-[#2B200D]/90 text-[#FDE68A] border border-[#D4942A] cursor-default select-none">
+          <AlertTriangle className="w-3 h-3 shrink-0 text-[#FACC15]" />
+          <span>需桌面端</span>
         </span>
       )}
 

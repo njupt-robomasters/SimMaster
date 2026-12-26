@@ -8,6 +8,7 @@ export type PersistedScreen = 'menu' | 'solo' | 'lobby' | 'room' | 'arena';
 export interface PersistedSessionState {
   schemaVersion: 2;
   appVersion: string;
+  buildVersion?: string;
   manifestHash: string;
   savedAtMs: number;
   screen: PersistedScreen;
@@ -22,6 +23,27 @@ export interface PersistedSessionState {
   roomName?: string;
   wasRoomOwner?: boolean;
   hadCompletedInitialLoad: boolean;
+}
+
+/**
+ * Lightweight build/manifest stamp persisted in `localStorage` strictly for
+ * cross-visit version update detection (never stores active screen or match state).
+ */
+export interface PersistedBuildStamp {
+  schemaVersion: 1;
+  buildVersion: string;
+  appVersion: string;
+  manifestHash: string;
+  savedAtMs: number;
+}
+
+export type SessionNavigationType = 'navigate' | 'reload' | 'back_forward' | 'prerender' | 'unknown';
+
+export interface LoadPersistedSessionOptions {
+  /** Override detected browser Navigation Timing type for deterministic tests. */
+  navigationType?: SessionNavigationType;
+  /** Require a same-tab reload navigation (default `true`; fresh `'navigate'` returns `null`). */
+  requireReloadNavigation?: boolean;
 }
 
 /** Alias kept for clarity across session persistence & contract consumers. */

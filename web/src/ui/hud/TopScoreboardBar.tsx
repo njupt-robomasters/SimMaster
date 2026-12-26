@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   MatchSnapshot,
   RenderStats,
@@ -77,7 +77,7 @@ export interface TopScoreboardBarProps {
   blueOutpostRebuilds?: number;
 }
 
-export function TopScoreboardBar({
+export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   snapshot,
   viewerTeam,
   localRobotId,
@@ -108,12 +108,23 @@ export function TopScoreboardBar({
   const [valEditor, setValEditor] = useState<ValueEditorState | null>(null);
   const [roundEditor, setRoundEditor] = useState<RoundEditorState | null>(null);
 
-  const closeAllFloating = () => {
+  const closeAllFloating = useCallback(() => {
     setHoverInfo(null);
     setCtxMenu(null);
     setValEditor(null);
     setRoundEditor(null);
-  };
+  }, []);
+
+  const hasFloatingOpenRef = useRef(false);
+  hasFloatingOpenRef.current = Boolean(ctxMenu || valEditor || roundEditor);
+  const onAttachRobotRef = useRef(onAttachRobot);
+  onAttachRobotRef.current = onAttachRobot;
+  const canManageRoomRef = useRef(canManageRoom);
+  canManageRoomRef.current = canManageRoom;
+
+  useEffect(() => {
+    closeAllFloating();
+  }, [snapshot.arenaId, snapshot.resetSequence]);
 
   useEffect(() => {
     if (!ctxMenu && !valEditor && !roundEditor) return;
@@ -166,6 +177,22 @@ export function TopScoreboardBar({
     redOutpostTerritory && redOutpostTerritory.temporaryOwner !== 'none' ? redOutpostTerritory.temporaryOwner : null;
   const blueOutpostTemp =
     blueOutpostTerritory && blueOutpostTerritory.temporaryOwner !== 'none' ? blueOutpostTerritory.temporaryOwner : null;
+  const redBaseInvincible =
+    snapshot.redBaseHp > 0 &&
+    (snapshot.redBaseInvulnerable !== undefined
+      ? snapshot.redBaseInvulnerable
+      : is7v7 &&
+        snapshot.redOutpostHp > 0 &&
+        !redOutpostTemp &&
+        (!redOutpostTerritory || redOutpostTerritory.fullOwner === 'red'));
+  const blueBaseInvincible =
+    snapshot.blueBaseHp > 0 &&
+    (snapshot.blueBaseInvulnerable !== undefined
+      ? snapshot.blueBaseInvulnerable
+      : is7v7 &&
+        snapshot.blueOutpostHp > 0 &&
+        !blueOutpostTemp &&
+        (!blueOutpostTerritory || blueOutpostTerritory.fullOwner === 'blue'));
   const redRoster = getRosterForArena(snapshot.arenaId, 'red');
   const blueRoster = getRosterForArena(snapshot.arenaId, 'blue');
 
@@ -238,25 +265,31 @@ export function TopScoreboardBar({
     setRoundEditor(null);
   };
 
-  const handleRosterClick = (robotId: number) => {
-    closeAllFloating();
-    onAttachRobot?.(robotId);
-  };
+  const handleRosterClick = useCallback(
+    (robotId: number) => {
+      closeAllFloating();
+      onAttachRobotRef.current?.(robotId);
+    },
+    [closeAllFloating],
+  );
 
-  const handleRosterHoverStart = (meta: RosterSlotMeta, rect: DOMRect) => {
-    if (ctxMenu || valEditor || roundEditor) return;
+  const handleRosterHoverStart = useCallback((meta: RosterSlotMeta, rect: DOMRect) => {
+    if (hasFloatingOpenRef.current) return;
     setHoverInfo({ meta, pos: computeAnchoredPos(rect, 224) });
-  };
+  }, []);
 
-  const handleRosterHoverEnd = (robotId: number) => {
+  const handleRosterHoverEnd = useCallback((robotId: number) => {
     setHoverInfo((prev) => (prev?.meta.robotId === robotId ? null : prev));
-  };
+  }, []);
 
-  const handleRosterRightClick = (meta: RosterSlotMeta, rect: DOMRect) => {
-    if (!canManageRoom) return;
-    closeAllFloating();
-    setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276) });
-  };
+  const handleRosterRightClick = useCallback(
+    (meta: RosterSlotMeta, rect: DOMRect) => {
+      if (!canManageRoomRef.current) return;
+      closeAllFloating();
+      setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276) });
+    },
+    [closeAllFloating],
+  );
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col items-center">
@@ -306,7 +339,7 @@ export function TopScoreboardBar({
               <BaseMetricBar
                 team="red"
                 metric={redMetric}
-                showInvincible={(is7v7 || isFreeRoam) && (snapshot.redOutpostHp > 0 || isFreeRoam) && !redOutpostTemp}
+                showInvincible={redBaseInvincible}
                 canEdit={canManageRoom}
                 onEdit={(rect) => openValueEditorAt('red-base-hp', rect)}
               />
@@ -332,7 +365,7 @@ export function TopScoreboardBar({
               <BaseMetricBar
                 team="blue"
                 metric={blueMetric}
-                showInvincible={(is7v7 || isFreeRoam) && (snapshot.blueOutpostHp > 0 || isFreeRoam) && !blueOutpostTemp}
+                showInvincible={blueBaseInvincible}
                 canEdit={canManageRoom}
                 onEdit={(rect) => openValueEditorAt('blue-base-hp', rect)}
               />
@@ -447,4 +480,4 @@ export function TopScoreboardBar({
       />
     </div>
   );
-}
+});

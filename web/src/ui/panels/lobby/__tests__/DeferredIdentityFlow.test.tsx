@@ -10,12 +10,17 @@ import {
 } from '@/contracts';
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
+import {
+  joinRoomByCodeAndSync,
+  registerRuntimeCommands,
+} from '@/app/runtime/RuntimeCommandRegistrar';
 import { I18nProvider } from '@/i18n';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineClient';
 import { useAppStore } from '@/store';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
+import { resolveDirectRoomCodeInput } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -254,10 +259,9 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(joinRoomSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('defers identity across password join, direct room-code join, share-code import, and cancels cleanly', async () => {
+  it('defers identity across password join, direct room-code join (including pasted legacy share tokens), removes 分享码 UI, and cancels cleanly', async () => {
     const joinRoomSpy = vi.fn().mockResolvedValue(undefined);
     const joinCodeSpy = vi.fn().mockResolvedValue(undefined);
-    const importShareSpy = vi.fn().mockResolvedValue(undefined);
     const createIdentitySpy = vi.fn(async (name: string) => {
       const rec = makeIdentity(name);
       useAppStore.getState().setIdentity(rec);
@@ -271,7 +275,6 @@ describe('Deferred Multiplayer Identity Flow', () => {
     useAppStore.getState().registerCommands({
       joinRoom: joinRoomSpy,
       joinRoomByCode: joinCodeSpy,
-      importRoomShareCode: importShareSpy,
       createIdentity: createIdentitySpy,
       importIdentity: importIdentitySpy,
     });
@@ -283,6 +286,11 @@ describe('Deferred Multiplayer Identity Flow', () => {
         <IdentityModal />
       </>,
     );
+
+    // No redundant 分享码 UI in Lobby — only a single clean 6-digit 房间号 entry
+    expect(container.textContent).not.toContain('分享码');
+    expect(container.querySelector('[data-lobby-share-code-input]')).toBeNull();
+    expect(container.querySelector('[data-lobby-import-share-btn]')).toBeNull();
 
     // 1. Locked room opens password dialog first (NOT identity modal)
     click(container.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomId}"]`));
@@ -332,16 +340,23 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(joinCodeSpy).toHaveBeenCalledTimes(1);
     expect(joinCodeSpy).toHaveBeenCalledWith('654321', 'pw99');
 
-    // 3. Clear identity -> share code import defers and resumes via PEM import tab
+    // 3. Clear identity -> pasting a compatible SMROOM-654321 token into the single room-code input still parses & resumes via PEM import tab
+    expect(resolveDirectRoomCodeInput('482916')).toBe('482916');
+    expect(resolveDirectRoomCodeInput('#482916')).toBe('482916');
+    expect(resolveDirectRoomCodeInput('SMROOM-482916')).toBe('SMROOM-482916');
+    expect(resolveDirectRoomCodeInput('https://simmaster.app/?room=482916')).toBe('482916');
+    expect(resolveDirectRoomCodeInput('12345')).toBeNull();
+
     act(() => {
       useAppStore.getState().setIdentity(null);
     });
     setInputValue(
-      container.querySelector<HTMLInputElement>('[data-lobby-share-code-input]'),
-      'SMROOM-1-TESTSHARE',
+      container.querySelector<HTMLInputElement>('[data-lobby-room-code-input]'),
+      'SMROOM-654321',
     );
-    click(container.querySelector('[data-lobby-import-share-btn]'));
-    expect(importShareSpy).not.toHaveBeenCalled();
+    setInputValue(container.querySelector<HTMLInputElement>('[data-lobby-room-password-input]'), '');
+    click(container.querySelector('[data-lobby-join-code-btn]'));
+    expect(joinCodeSpy).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
 
     const importTabBtn = Array.from(
@@ -359,58 +374,191 @@ describe('Deferred Multiplayer Identity Flow', () => {
     await clickAsync(container.querySelector('[data-identity-import-btn]'));
 
     expect(importIdentitySpy).toHaveBeenCalledWith(SAMPLE_PEM, 'PemImporter');
-    expect(importShareSpy).toHaveBeenCalledTimes(1);
-    expect(importShareSpy).toHaveBeenCalledWith('SMROOM-1-TESTSHARE');
+    expect(joinCodeSpy).toHaveBeenCalledTimes(2);
+    expect(joinCodeSpy).toHaveBeenLastCalledWith('SMROOM-654321', undefined);
   });
 
-  it('allows opening CreateRoomModal freely and defers identity until clicking Confirm Create, then resumes createRoom', async () => {
-    const createRoomSpy = vi.fn().mockResolvedValue(undefined);
+  it('enters 3D Arena directly as a spectator when joining by room code or lobby room (skipping intermediate waiting room page)', async () => {
+    const startSoloSpy = vi.fn().mockImplementation(async (params) => {
+      const st = useAppStore.getState();
+      st.setArenaId(params.arenaId);
+      st.setSelectedTeam(params.team);
+      st.setSelectedRobotId(params.robotId);
+      st.setCameraMode(params.initialCameraMode ?? 3);
+      st.setScreen('arena');
+    });
+    const fakeSnap = {
+      roomId: 'room_482916',
+      roomCode: '482916',
+      roomName: '华南公开对抗房',
+      arenaId: 'rmul2027_3v3' as const,
+      venueId: 'default_studio' as const,
+      format: '3V3' as const,
+      maxMembers: 6,
+      hasPassword: false,
+      transportKind: 'webrtc' as const,
+      rules: useAppStore.getState().lobbyRules,
+      members: [],
+      seatEligibility: { canJoinCombatSeat: true, forcedRole: 0 as const, lockReason: null, guidanceAction: 'none' as const, guidanceMessage: null },
+    };
+    const fakeMp = {
+      joinRoomByCode: vi.fn().mockResolvedValue(fakeSnap),
+      joinDirectoryRoom: vi.fn().mockResolvedValue(fakeSnap),
+      setMemberAdmin: vi.fn(),
+      kickMember: vi.fn(),
+    };
+
+    // 1. Direct room-code join via joinRoomByCodeAndSync enters arena as spectator directly (never 'room')
+    useAppStore.getState().setScreen('lobby');
+    await joinRoomByCodeAndSync(
+      fakeMp as never,
+      vi.fn().mockResolvedValue(undefined),
+      '482916',
+      undefined,
+      startSoloSpy,
+    );
+    expect(startSoloSpy).toHaveBeenCalledTimes(1);
+    expect(startSoloSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        arenaId: 'rmul2027_3v3',
+        team: 'spectator',
+        robotId: 0,
+        initialCameraMode: 3,
+      }),
+    );
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(useAppStore.getState().selectedTeam).toBe('spectator');
+    expect(useAppStore.getState().selectedRobotId).toBe(0);
+    expect(useAppStore.getState().cameraMode).toBe(3);
+
+    // 2. Joining a discovered room via commands.joinRoom also enters arena as spectator directly
+    startSoloSpy.mockClear();
+    useAppStore.getState().setScreen('lobby');
+    registerRuntimeCommands({
+      session: {} as never,
+      assets: {} as never,
+      multiplayer: fakeMp as never,
+      turnResolver: {} as never,
+      engineBridge: {} as never,
+      registerCustomPackage: vi.fn(),
+      switchArenaPreview: vi.fn().mockResolvedValue(undefined),
+      startSoloSession: startSoloSpy,
+      joinRoomByCode: (code, pwd) =>
+        joinRoomByCodeAndSync(fakeMp as never, vi.fn().mockResolvedValue(undefined), code, pwd, startSoloSpy),
+    });
+
+    await useAppStore.getState().commands.joinRoom?.(OPEN_ROOM);
+    expect(startSoloSpy).toHaveBeenCalledTimes(1);
+    expect(startSoloSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        arenaId: 'rmul2027_3v3',
+        team: 'spectator',
+        robotId: 0,
+        initialCameraMode: 3,
+      }),
+    );
+    expect(useAppStore.getState().screen).toBe('arena');
+
+    // 3. Even if screen === 'room' with currentRoom is ever set, UnifiedMultiplayerLobby immediately routes to arena as spectator
+    useAppStore.getState().setCurrentRoom(OPEN_ROOM);
+    useAppStore.getState().setScreen('room');
+    useAppStore.getState().registerCommands({ startMatch: undefined });
+    const container = await mount(<UnifiedMultiplayerLobby />);
+    expect(container.textContent).not.toContain('席位分配');
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(useAppStore.getState().selectedTeam).toBe('spectator');
+    expect(useAppStore.getState().selectedRobotId).toBe(0);
+    expect(useAppStore.getState().cameraMode).toBe(3);
+  });
+
+  it('renders clean Join Match layout without scope filter tabs, Create Room, or Network drawer, auto-refreshes discovery, and supports inline editable nickname', async () => {
+    const refreshRoomsSpy = vi.fn().mockResolvedValue(undefined);
     const createIdentitySpy = vi.fn(async (name: string) => {
       const rec = makeIdentity(name);
       useAppStore.getState().setIdentity(rec);
       return rec;
     });
+    const renameIdentitySpy = vi.fn(async (name: string) => {
+      const cur = useAppStore.getState().identity;
+      if (cur) useAppStore.getState().setIdentity({ ...cur, displayName: name });
+    });
     useAppStore.getState().registerCommands({
-      createRoom: createRoomSpy,
+      refreshRooms: refreshRoomsSpy,
       createIdentity: createIdentitySpy,
+      renameIdentity: renameIdentitySpy,
     });
     useAppStore.getState().enterMultiplayer();
 
-    const container = await mount(
-      <>
-        <UnifiedMultiplayerLobby />
-        <IdentityModal />
-      </>,
-    );
+    const container = await mount(<UnifiedMultiplayerLobby />);
 
-    // Clicking Create Room opens CreateRoomModal cleanly with NO IdentityModal popup
-    click(container.querySelector('[data-lobby-open-create-btn]'));
-    expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
-    const roomNameInput = container.querySelector<HTMLInputElement>('[data-create-room-name-input]');
-    expect(roomNameInput).not.toBeNull();
-    setInputValue(roomNameInput, '周三晚间 7V7 联训');
+    // Automatically triggers discovery on entering Join Match
+    expect(refreshRoomsSpy).toHaveBeenCalledTimes(1);
 
-    // Committing Create Room opens IdentityModal; createRoom waits for identity
-    click(container.querySelector('[data-create-room-submit-btn]'));
-    expect(createRoomSpy).not.toHaveBeenCalled();
-    expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
+    // No redundant Create Room, Network/Relays drawer, or scope filter tabs
+    expect(container.querySelector('[data-lobby-open-create-btn]')).toBeNull();
+    expect(container.textContent).not.toContain('创建房间');
+    expect(container.textContent).not.toContain('中继与网络');
+    expect(container.textContent).not.toContain('工具与网络');
+    expect(container.textContent).not.toContain('配置节点');
+    expect(
+      Array.from(container.querySelectorAll('button')).some((b) => b.textContent?.includes('全部')),
+    ).toBe(false);
 
+    // Displays ALL discovered rooms (both public & LAN) directly in the unified room list
+    const roomList = container.querySelector('[data-lobby-room-list]');
+    expect(roomList).not.toBeNull();
+    expect(roomList!.querySelector(`[data-lobby-join-room="${OPEN_ROOM.roomId}"]`)).not.toBeNull();
+    expect(roomList!.querySelector(`[data-lobby-join-room="${LOCKED_ROOM.roomId}"]`)).not.toBeNull();
+    expect(container.querySelector('[data-lobby-room-count]')?.textContent).toBe('2');
+
+    // Inline editable "我的昵称" when identity does not exist yet -> saving creates identity immediately
+    const nickInput = container.querySelector<HTMLInputElement>('[data-lobby-nickname-input]');
+    const saveBtn = container.querySelector<HTMLButtonElement>('[data-lobby-nickname-save-btn]');
+    expect(nickInput).not.toBeNull();
+    expect(saveBtn).not.toBeNull();
+    expect(container.querySelector('[data-lobby-identity-bar]')?.textContent).toContain('我的昵称');
+    expect(container.querySelector('[data-lobby-identity-lazy-hint]')).not.toBeNull();
+
+    setInputValue(nickInput, 'LobbyPilot01');
+    await clickAsync(saveBtn);
+    expect(createIdentitySpy).toHaveBeenCalledWith('LobbyPilot01');
+    expect(useAppStore.getState().identity?.displayName).toBe('LobbyPilot01');
+    const lobbyUidEl = container.querySelector<HTMLElement>('[data-lobby-player-uid]');
+    const lobbyUidLabel = container.querySelector<HTMLElement>('[data-lobby-player-uid-label]');
+    expect(lobbyUidEl?.textContent).toBe('4829-1034-7261');
+    // UID uses bright cyan-blue (#7CE6FC, never green) and shares sm-mono + leading-none on same baseline as label
+    expect(lobbyUidEl?.className).toContain('text-[#7CE6FC]');
+    expect(lobbyUidEl?.className).not.toContain('text-[#36D97C]');
+    expect(lobbyUidEl?.className).toContain('sm-mono');
+    expect(lobbyUidEl?.className).toContain('leading-none');
+    expect(lobbyUidLabel?.className).toContain('sm-mono');
+    expect(lobbyUidLabel?.className).toContain('leading-none');
+
+    // Identity bar controls share unified h-[28px] row height
+    const lobbyUidPill = container.querySelector<HTMLElement>('[data-lobby-player-uid-pill]');
+    expect(nickInput?.className).toContain('h-[28px]');
+    expect(saveBtn?.className).toContain('h-[28px]');
+    expect(lobbyUidPill?.className).toContain('h-[28px]');
+
+    // Unified PageBreadcrumbBar renders SIMMASTER eyebrow without repeating 加入比赛 + clickable ← 返回
+    const eyebrow = container.querySelector<HTMLElement>('[data-page-breadcrumb-eyebrow]');
+    expect(eyebrow?.textContent?.trim()).toBe('SIMMASTER');
+    expect(eyebrow?.textContent).not.toContain('加入比赛');
+    const backBtn = container.querySelector<HTMLButtonElement>('[data-lobby-back-btn]');
+    expect(backBtn).not.toBeNull();
+    expect(backBtn!.textContent).toContain('返回');
+    useAppStore.getState().setScreen('lobby');
+    click(backBtn);
+    expect(useAppStore.getState().screen).toBe('menu');
+
+    // Inline editable "我的昵称" when identity already exists -> saving calls renameIdentity & syncs store
     setInputValue(
-      container.querySelector<HTMLInputElement>('[data-identity-display-name-input]'),
-      'HostAlpha',
+      container.querySelector<HTMLInputElement>('[data-lobby-nickname-input]'),
+      'LobbyPilotRenamed',
     );
-    await clickAsync(container.querySelector('[data-identity-create-btn]'));
-
-    expect(createRoomSpy).toHaveBeenCalledTimes(1);
-    expect(createRoomSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        roomName: '周三晚间 7V7 联训',
-        arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio',
-      }),
-    );
-    // CreateRoomModal closes automatically after creation completes
-    expect(container.querySelector('[data-create-room-submit-btn]')).toBeNull();
+    await clickAsync(container.querySelector('[data-lobby-nickname-save-btn]'));
+    expect(renameIdentitySpy).toHaveBeenCalledWith('LobbyPilotRenamed');
+    expect(useAppStore.getState().identity?.displayName).toBe('LobbyPilotRenamed');
   });
 });
 

@@ -13,6 +13,7 @@ import {
 import {
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
+  isBaseInvulnerableState,
   isFireLocked,
   isRobotAlive,
   MATCH_STAGE,
@@ -281,6 +282,8 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     blueGold: state.blue.gold,
     redBaseHp: state.red.baseHp,
     blueBaseHp: state.blue.baseHp,
+    redBaseInvulnerable: isBaseInvulnerableState(state, 'red'),
+    blueBaseInvulnerable: isBaseInvulnerableState(state, 'blue'),
     redOutpostHp: state.red.outpostHp,
     blueOutpostHp: state.blue.outpostHp,
     redScore: state.redScore,

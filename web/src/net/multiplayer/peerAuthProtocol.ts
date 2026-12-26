@@ -26,8 +26,10 @@ import {
   type RoomCommandMsg,
   type RoomMetaMsg,
   type SeatRejectedMsg,
+  type UpdateConfigMsg,
   type WorldFrameMsg,
 } from '../ProtoCodec';
+import { arenaIdToWireMapId } from '../sync/ArenaMapCodec';
 import type {
   NormalizedRemoteRobotPose,
   RemoteRobotSyncAdapter,
@@ -40,6 +42,7 @@ import {
   type WebRtcRoomTransportOptions,
 } from '../WebRtcRoomTransport';
 import { LanWsClient } from '../LanWsClient';
+import type { InboundRoomMetaMember } from './multiplayerStateSync';
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
 const MAX_PENDING_AUTH_CHALLENGES = 64;
@@ -71,6 +74,8 @@ export interface PeerAuthContext {
 export interface InboundTransportDispatchContext {
   isHost: boolean;
   transportKind: 'none' | 'webrtc' | 'lan-ws';
+  localArenaId: ArenaId;
+  authorityEpoch: number;
   engineConnected: boolean;
   relayToEngine: (peerId: string, channel: DataChannelIndex, bytes: Uint8Array) => void;
   handleMigrationControl: (peerId: string, msg: MigrationControlMessage) => Promise<void>;
@@ -78,31 +83,42 @@ export interface InboundTransportDispatchContext {
   remoteSync: RemoteRobotSyncAdapter;
   acceptMatchTick: (tick: MatchTickMsg) => boolean;
   mergePropState: (prop: PropPoseStateMsg) => void;
-  acceptRoomMeta: (meta: RoomMetaMsg) => {
+  acceptRoomMeta: (meta: RoomMetaMsg, authorityEpoch?: number) => {
     accepted: boolean;
+    arenaChanged?: boolean;
+    metaRevision?: number;
+    arenaEpoch?: number;
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    maxMembers?: number;
     hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
     rules?: LobbyRules;
-    members?: RoomMemberView[];
+    members?: InboundRoomMetaMember[];
   };
   applyRoomMeta?: (patch: {
+    arenaChanged?: boolean;
+    metaRevision?: number;
+    arenaEpoch?: number;
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    maxMembers?: number;
     hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
+    rules?: LobbyRules;
+    robotParameters?: RobotParametersStateMsg;
     members?: RoomMemberView[];
   }) => void;
   applyRobotParameters: (params: RobotParametersStateMsg) => void;
   applyLobbyRules: (rules: LobbyRules) => void;
-  onHandshakeAccepted?: (hostPeerId: string) => void;
+  onHandshakeAccepted?: (hostPeerId: string, assignedPeerId?: string) => void;
   onRoomCommand?: (senderPeerId: string, cmd: RoomCommandMsg) => void;
+  onUpdateConfig?: (senderPeerId: string, cfg: UpdateConfigMsg) => void;
   onSeatRejected?: (rejected: SeatRejectedMsg) => void;
   setHandshakeError: (reason: string) => void;
   onMembershipEnded?: (code: number) => void;
@@ -359,6 +375,8 @@ export class PeerAuthProtocol {
 
     if (envelope.worldFrame) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      const frameMapId = envelope.worldFrame.mapId ?? 0;
+      if (frameMapId !== arenaIdToWireMapId(ctx.localArenaId)) return;
       const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, Date.now(), syncSource, peerId);
       if (!res.accepted) return;
       ctx.onWorldFrame(envelope.worldFrame, res.robots, syncSource, peerId);
@@ -370,8 +388,13 @@ export class PeerAuthProtocol {
       if (!ctx.acceptMatchTick(envelope.matchTick)) return;
       ctx.onMatchTick(envelope.matchTick, peerId);
     } else if (envelope.propOverride?.state) {
-      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
-      ctx.mergePropState(envelope.propOverride.state);
+      if (ctx.isHost) {
+        // Verified Admin prop override intent -> forwarded via onEnvelope to Host authority handler.
+        if (!isVerified) return;
+      } else {
+        if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+        ctx.mergePropState(envelope.propOverride.state);
+      }
     } else if (envelope.helloReq) {
       if (!ctx.isHost) return;
       this.handleInboundHelloReq(authCtx, peerId, envelope);
@@ -382,7 +405,12 @@ export class PeerAuthProtocol {
         ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
       } else {
         // Bind actingHostPeerId immediately on Ch3 BEFORE initial host_checkpoint / roomMeta arrive!
-        ctx.onHandshakeAccepted?.(peerId);
+        const assignedPeerId =
+          typeof envelope.helloResp.assignedPeerId === 'string' &&
+          envelope.helloResp.assignedPeerId.trim().length > 0
+            ? envelope.helloResp.assignedPeerId.trim()
+            : undefined;
+        ctx.onHandshakeAccepted?.(peerId, assignedPeerId);
       }
     } else if (envelope.joinRejected) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
@@ -400,37 +428,34 @@ export class PeerAuthProtocol {
     } else if (envelope.roomCommand) {
       if (!ctx.isHost || !isVerified) return;
       ctx.onRoomCommand?.(peerId, envelope.roomCommand);
+    } else if (envelope.updateConfig) {
+      if (!ctx.isHost || !isVerified) return;
+      ctx.onUpdateConfig?.(peerId, envelope.updateConfig);
     } else if (envelope.seatRejected) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       ctx.onSeatRejected?.(envelope.seatRejected);
     } else if (envelope.roomMeta) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
-      const metaRes = ctx.acceptRoomMeta(envelope.roomMeta);
+      const metaRes = ctx.acceptRoomMeta(envelope.roomMeta, ctx.authorityEpoch);
       if (!metaRes.accepted) return;
       const mergedMembers = metaRes.members
         ? mergeRoomMetaMembers(authCtx.members, metaRes.members, ctx.transportKind === 'lan-ws')
         : undefined;
-      if (
-        metaRes.roomName ||
-        metaRes.arenaId ||
-        metaRes.format ||
-        metaRes.hasPassword !== undefined ||
-        metaRes.allowJoin !== undefined ||
-        metaRes.publicVisible !== undefined ||
-        mergedMembers
-      ) {
-        ctx.applyRoomMeta?.({
-          ...(metaRes.roomName ? { roomName: metaRes.roomName } : {}),
-          ...(metaRes.arenaId ? { arenaId: metaRes.arenaId } : {}),
-          ...(metaRes.format ? { format: metaRes.format } : {}),
-          ...(metaRes.hasPassword !== undefined ? { hasPassword: metaRes.hasPassword } : {}),
-          ...(metaRes.allowJoin !== undefined ? { allowJoin: metaRes.allowJoin } : {}),
-          ...(metaRes.publicVisible !== undefined ? { publicVisible: metaRes.publicVisible } : {}),
-          ...(mergedMembers ? { members: mergedMembers } : {}),
-        });
-      }
-      if (metaRes.rules) ctx.applyLobbyRules(metaRes.rules);
-      if (metaRes.robotParameters) ctx.applyRobotParameters(metaRes.robotParameters);
+      ctx.applyRoomMeta?.({
+        ...(metaRes.arenaChanged !== undefined ? { arenaChanged: metaRes.arenaChanged } : {}),
+        ...(metaRes.metaRevision !== undefined ? { metaRevision: metaRes.metaRevision } : {}),
+        ...(metaRes.arenaEpoch !== undefined ? { arenaEpoch: metaRes.arenaEpoch } : {}),
+        ...(metaRes.roomName ? { roomName: metaRes.roomName } : {}),
+        ...(metaRes.arenaId ? { arenaId: metaRes.arenaId } : {}),
+        ...(metaRes.format ? { format: metaRes.format } : {}),
+        ...(metaRes.maxMembers !== undefined ? { maxMembers: metaRes.maxMembers } : {}),
+        ...(metaRes.hasPassword !== undefined ? { hasPassword: metaRes.hasPassword } : {}),
+        ...(metaRes.allowJoin !== undefined ? { allowJoin: metaRes.allowJoin } : {}),
+        ...(metaRes.publicVisible !== undefined ? { publicVisible: metaRes.publicVisible } : {}),
+        ...(metaRes.rules ? { rules: metaRes.rules } : {}),
+        ...(metaRes.robotParameters ? { robotParameters: metaRes.robotParameters } : {}),
+        ...(mergedMembers ? { members: mergedMembers } : {}),
+      });
     }
 
     ctx.onEnvelope(peerId, channel, envelope);
@@ -687,17 +712,32 @@ export class PeerAuthProtocol {
 
 function mergeRoomMetaMembers(
   existing: readonly RoomMemberView[],
-  incoming: readonly RoomMemberView[],
+  incoming: readonly InboundRoomMetaMember[],
   isLanWs: boolean,
 ): RoomMemberView[] {
   const byPeer = new Map<string, RoomMemberView>();
-  for (const m of existing) byPeer.set(m.peerId, m);
+  const byPublicId = new Map<string, RoomMemberView>();
+  for (const m of existing) {
+    byPeer.set(m.peerId, m);
+    if (m.publicPlayerId) byPublicId.set(m.publicPlayerId, m);
+  }
   return incoming.map((m) => {
-    const prev = byPeer.get(m.peerId);
-    if (!prev) return m;
+    const prev =
+      byPeer.get(m.peerId) ?? (m.publicPlayerId ? byPublicId.get(m.publicPlayerId) : undefined);
+    const resolvedProfileId =
+      typeof m.profileId === 'string' && m.profileId.trim().length > 0
+        ? m.profileId.trim()
+        : prev?.profileId || 'wheel_leg';
+    if (!prev) {
+      return {
+        ...m,
+        profileId: resolvedProfileId,
+      };
+    }
     return {
       ...prev,
       ...m,
+      profileId: resolvedProfileId,
       connectionPath: isLanWs ? m.connectionPath : prev.connectionPath,
       rttMs: prev.rttMs >= 0 ? prev.rttMs : m.rttMs,
       isOriginalOwner: prev.isOriginalOwner ?? m.isOriginalOwner,

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { AUDIO_TRACKS, AudioManager } from '../AudioManager';
+import { describe, expect, it, vi } from 'vitest';
+import { ArenaViewportController } from '@/app/ArenaViewportController';
+import { AUDIO_TRACKS, AudioManager, audioManager } from '../AudioManager';
 
 describe('AudioManager', () => {
   it('manages independent BGM/SFX volumes, mute toggle, and degrades cleanly without AudioContext', async () => {
@@ -29,8 +30,8 @@ describe('AudioManager', () => {
     expect(snapshots.length).toBeGreaterThanOrEqual(4);
 
     // Must never throw when WebAudio / HTMLAudioElement are unavailable.
-    manager.playSfx('hitmarker');
     manager.playSfx('launch-17mm');
+    manager.playSfx('launch-42mm');
     await manager.playCue('countdown_5s');
     expect(AUDIO_TRACKS.prep_3min.path).toBe('audio/prep_3min.mp3');
     expect(AUDIO_TRACKS.match_loop.path).toBe('audio/match_loop.mp3');
@@ -126,6 +127,130 @@ describe('AudioManager', () => {
       } else {
         (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
       }
+    }
+  });
+
+  it('produces zero audio on armor hits (both outgoing and incoming) while preserving firing/UI/countdown SFX', () => {
+    let oscillatorCount = 0;
+    let bufferSourceCount = 0;
+
+    class CountingGainNode {
+      gain = {
+        value: 1,
+        setTargetAtTime: () => {},
+        setValueAtTime: () => {},
+        linearRampToValueAtTime: () => {},
+        exponentialRampToValueAtTime: () => {},
+      };
+      connect() {}
+    }
+
+    class CountingAudioContext {
+      state = 'running';
+      currentTime = 0;
+      sampleRate = 48000;
+      destination = {};
+      createGain() {
+        return new CountingGainNode();
+      }
+      createOscillator() {
+        oscillatorCount += 1;
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      createBuffer(_channels: number, length: number) {
+        const data = new Float32Array(length);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        bufferSourceCount += 1;
+        return { buffer: null, connect() {}, start() {}, stop() {} };
+      }
+      createBiquadFilter() {
+        return {
+          type: 'bandpass',
+          frequency: { setValueAtTime: () => {} },
+          Q: { setValueAtTime: () => {} },
+          connect() {},
+        };
+      }
+      resume() {
+        return Promise.resolve();
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+
+    const origAudioCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    (globalThis as { AudioContext?: unknown }).AudioContext = CountingAudioContext;
+    try {
+      const manager = new AudioManager({
+        defaultBgmVolume: 0.5,
+        defaultSfxVolume: 1.0,
+        defaultMuted: false,
+        storageKey: 'simmaster.audio.nohit.test',
+      });
+
+      // Unknown / legacy hitmarker kind produces ZERO audio nodes
+      manager.playSfx('hitmarker' as never);
+      expect(oscillatorCount).toBe(0);
+      expect(bufferSourceCount).toBe(0);
+
+      // Firing, UI, and countdown SFX still synthesize cleanly
+      manager.playSfx('launch-17mm');
+      expect(oscillatorCount).toBeGreaterThan(0);
+      expect(bufferSourceCount).toBeGreaterThan(0);
+
+      const beforeCountdown = oscillatorCount;
+      manager.playSfx('countdown-tick');
+      expect(oscillatorCount).toBeGreaterThan(beforeCountdown);
+
+      manager.dispose();
+    } finally {
+      if (origAudioCtx === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
+      }
+    }
+
+    // Verify ArenaViewportController armor hit binding triggers visual callbacks only, NEVER hit SFX
+    const playSfxSpy = vi.spyOn(audioManager, 'playSfx');
+    const visualHits: Array<{ timestampMs: number; isKill?: boolean; relativeAngleRad?: number }> = [];
+    const fakeSession: {
+      onArmorHit?: (hit: {
+        shooterId: number;
+        targetId: number;
+        worldPosition: [number, number, number];
+      }) => void;
+      getPhysicsBridge: () => null;
+      getLatestRenderFrame: () => null;
+    } = {
+      getPhysicsBridge: () => null,
+      getLatestRenderFrame: () => null,
+    };
+    const controller = new ArenaViewportController(
+      { onArmorHit: (h) => visualHits.push(h) },
+      { runtime: { session: fakeSession } as never, now: () => 12345 },
+    );
+    const unbind = controller.bindArmorHitFeedback(3);
+    try {
+      // Outgoing hit (shooterId === local robot)
+      fakeSession.onArmorHit?.({ shooterId: 3, targetId: 103, worldPosition: [1, 2, 0.5] });
+      // Incoming hit (targetId === local robot)
+      fakeSession.onArmorHit?.({ shooterId: 103, targetId: 3, worldPosition: [0, 0, 0.5] });
+
+      expect(visualHits).toHaveLength(2);
+      expect(playSfxSpy).not.toHaveBeenCalled();
+    } finally {
+      unbind();
+      playSfxSpy.mockRestore();
     }
   });
 });

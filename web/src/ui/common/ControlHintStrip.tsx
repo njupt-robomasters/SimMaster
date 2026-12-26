@@ -133,7 +133,7 @@ function HintChip({ item }: { item: ControlHintItem }) {
  * 1:1 Web port of native `SimMaster.DesignSystem.Controls.ControlHintStrip`:
  * Persistent full-width bottom 36px tactical keycap bar across all pages.
  */
-export function ControlHintStrip({
+export const ControlHintStrip = React.memo(function ControlHintStrip({
   context = 'menu',
   leftHints,
   rightHints,
@@ -162,22 +162,19 @@ export function ControlHintStrip({
   const hudScale = useViewportHudScale(1920, 1080, 0.666, 1.15);
 
   const handleFullscreen = onToggleFullscreen ?? togglePlatformFullscreen;
-  const handleMenu =
-    onOpenMenu ??
-    (() => {
-      if (context === 'arena') toggleOverlay('settings');
-      else setScreen('menu');
-    });
-  const handleOscilloscope =
-    onOpenOscilloscope ??
-    (() => {
-      toggleOverlay('oscilloscope');
-    });
-  const handleVt13 =
-    onOpenVt13 ??
-    (() => {
-      toggleOverlay('vt13');
-    });
+  const defaultHandleMenu = React.useCallback(() => {
+    if (context === 'arena') toggleOverlay('settings');
+    else setScreen('menu');
+  }, [context, toggleOverlay, setScreen]);
+  const handleMenu = onOpenMenu ?? defaultHandleMenu;
+  const defaultHandleOscilloscope = React.useCallback(() => {
+    toggleOverlay('oscilloscope');
+  }, [toggleOverlay]);
+  const handleOscilloscope = onOpenOscilloscope ?? defaultHandleOscilloscope;
+  const defaultHandleVt13 = React.useCallback(() => {
+    toggleOverlay('vt13');
+  }, [toggleOverlay]);
+  const handleVt13 = onOpenVt13 ?? defaultHandleVt13;
 
   const resolvedLeftHints: ControlHintItem[] = React.useMemo(() => {
     if (leftHints) return leftHints;
@@ -381,4 +378,4 @@ export function ControlHintStrip({
       </div>
     </footer>
   );
-}
+});

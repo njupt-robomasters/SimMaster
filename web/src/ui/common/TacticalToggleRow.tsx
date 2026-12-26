@@ -66,8 +66,9 @@ export function TacticalToggleRow({
         style={{
           width: `${swW}px`,
           height: `${swH}px`,
-          backgroundColor: checked ? `${accentColor}38` : '#0E1624',
-          borderColor: checked ? accentColor : '#354D69',
+          backgroundColor: checked ? `${accentColor}40` : 'rgba(8, 13, 21, 0.78)',
+          borderColor: checked ? accentColor : '#364C69',
+          boxShadow: checked ? `0 0 8px ${accentColor}26` : undefined,
         }}
       >
         <span
@@ -75,7 +76,7 @@ export function TacticalToggleRow({
           style={{
             left: checked ? '6px' : undefined,
             right: checked ? undefined : '5px',
-            color: checked ? '#E6FAFF' : '#7F95B0',
+            color: checked ? '#FFFFFF' : '#6F86A3',
           }}
         >
           {checked ? 'ON' : 'OFF'}
@@ -87,7 +88,7 @@ export function TacticalToggleRow({
             width: `${knobW}px`,
             height: `${swH - 6}px`,
             left: checked ? `${swW - knobW - 4}px` : '2px',
-            backgroundColor: checked ? accentColor : '#6A7E96',
+            backgroundColor: checked ? accentColor : '#607691',
           }}
         />
       </span>

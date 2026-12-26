@@ -163,7 +163,8 @@ internal static class McuHilBridgeSupport
         MujocoArenaPhysicsWorld? world,
         double voltage,
         double friction,
-        string debugBoard)
+        string debugBoard,
+        double batteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm)
     {
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0
             ? (RobotSlotId)ctx.RobotId
@@ -199,7 +200,9 @@ internal static class McuHilBridgeSupport
             Friction: friction,
             WorldFrozen: false,
             DebugBoard: debugBoard,
-            ResistanceMilliOhm: AppSettings.DefaultBatteryResistanceMilliOhm);
+            ResistanceMilliOhm: double.IsFinite(batteryResistanceMilliOhm) && batteryResistanceMilliOhm >= 0
+                ? batteryResistanceMilliOhm
+                : AppSettings.DefaultBatteryResistanceMilliOhm);
     }
 
     public static HilPropSyncState ToHilPropSync(SimPropSyncPayload req) => new(
@@ -241,9 +244,18 @@ internal static class McuHilBridgeSupport
         McuSimulation sim,
         McuSnapshot? snap,
         double localScale,
+        double systemCpuPct,
+        string phase,
+        string debugBoard,
+        int openOcdGdbPort,
         IReadOnlyList<McuBoardTelemetryDto> boards,
         IReadOnlyList<McuMotorTelemetryDto>? motors,
-        List<HilShotEventDto>? shots) => new(
+        List<HilShotEventDto>? shots)
+    {
+        double loadPct = double.IsFinite(sim.CpuLoadPct) && sim.CpuLoadPct >= 0 ? sim.CpuLoadPct : 0.0;
+        double hostCpu = double.IsFinite(systemCpuPct) && systemCpuPct >= 0 ? Math.Round(systemCpuPct, 1) : 0.0;
+        bool gdbEnabled = !string.IsNullOrEmpty(debugBoard);
+        return new(
             Running: sim.IsRunning,
             RobotId: pose.RobotId,
             ProfileId: pose.ProfileId,
@@ -260,12 +272,23 @@ internal static class McuHilBridgeSupport
             Joints: pose.Joints,
             IsGrounded: pose.IsGrounded,
             PhysicsStepMs: pose.LastStepMs,
-            CpuLoadPct: sim.CpuLoadPct,
+            CpuLoadPct: loadPct,
             MemoryMb: sim.MemoryMb,
             CircuitBreakerTrips: pose.CircuitBreakerTrips,
             Boards: boards,
             Motors: motors,
-            Shots: shots);
+            Shots: shots,
+            Error: null,
+            SystemCpuPct: hostCpu,
+            Phase: phase,
+            Rtf: localScale,
+            LoadPct: loadPct,
+            HostCpuPct: hostCpu,
+            CpuUsagePct: hostCpu,
+            GdbEnabled: gdbEnabled,
+            GdbBoardId: gdbEnabled ? debugBoard : null,
+            GdbPort: gdbEnabled ? openOcdGdbPort : 0);
+    }
 
     public static IReadOnlyList<McuMotorTelemetryDto>? ApplySnapshotToBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
@@ -307,9 +330,12 @@ internal static class McuHilBridgeSupport
                 SimSpeedRatio = localScale,
                 GdbPort = isDebugTarget ? openOcdGdbPort : 0,
                 GdbConnected = isDebugTarget && openOcdConnected,
+                GdbEnabled = isDebugTarget,
                 CanTxRateHz = Math.Round(cmdHzByBoard.GetValueOrDefault(b.BoardId), 1),
                 CanRxRateHz = Math.Round(fbHzByBoard.GetValueOrDefault(b.BoardId), 1),
-                FaultText = fault
+                FaultText = fault,
+                UptimeUs = b.UptimeUs,
+                UserFirmware = b.UserFirmware
             };
         }
 
@@ -431,12 +457,14 @@ internal static class McuHilBridgeSupport
                 {
                     var spec = desc.Boards.FirstOrDefault(s => string.Equals(s.Id, board.BoardId, StringComparison.OrdinalIgnoreCase));
                     var firmwarePath = McuSimulation.ResolveBoardFirmwarePath(configDir, desc.ProfileId, board);
+                    var hasUserFirmware = McuSimulation.HasUserBoardFirmware(configDir, desc.ProfileId, board);
                     var mips = profileMipsOverrides is not null && profileMipsOverrides.TryGetValue(board.BoardId, out var ovMips) && ovMips > 0
                         ? ovMips
                         : board.Mips;
                     boards[board.BoardId] = new McuBoardTelemetryDto(
                         board.BoardId, spec?.DisplayName ?? board.BoardId, board.Profile.Model,
-                        firmwarePath, false, 0, mips, 0, false, 0, 0, 0, 0, null);
+                        firmwarePath, false, 0, mips, 0, false, 0, 0, 0, 0, null,
+                        GdbEnabled: false, UptimeUs: 0, UserFirmware: hasUserFirmware);
                 }
             }
         }
@@ -491,6 +519,7 @@ internal static class McuHilBridgeSupport
         foreach (var b in ecu.Boards)
         {
             var elf = McuSimulation.ResolveBoardFirmwarePath(configDir, profileId, b);
+            var hasUserFirmware = McuSimulation.HasUserBoardFirmware(configDir, profileId, b);
             var mips = profileMipsOverrides.TryGetValue(b.BoardId, out var ovM) && ovM.Mips is > 0 ? ovM.Mips.Value : b.Mips;
             bool isDebugTarget = !string.IsNullOrEmpty(debugBoard)
                 && string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase);
@@ -505,7 +534,9 @@ internal static class McuHilBridgeSupport
                 SimSpeedRatio = Math.Max(0.0, sim.Rate),
                 GdbPort = isDebugTarget ? openOcdGdbPort : 0,
                 GdbConnected = isDebugTarget && openOcdConnected,
-                FaultText = isDebugTarget ? openOcdError : null
+                GdbEnabled = isDebugTarget,
+                FaultText = isDebugTarget ? openOcdError : null,
+                UserFirmware = hasUserFirmware
             };
         }
     }

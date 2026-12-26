@@ -717,7 +717,7 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
       }),
     );
     expect(html3v3).toContain('RMUL 2027 3V3');
-    expect(html3v3).toContain('data-bigmap-zone="2"');
+    expect(html3v3).not.toContain('data-bigmap-zone');
     expect(html3v3).toContain('data-bigmap-observer="true"');
   });
 

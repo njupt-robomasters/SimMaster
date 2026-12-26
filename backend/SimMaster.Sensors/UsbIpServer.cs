@@ -23,6 +23,10 @@ public sealed class UsbIpServer : IDisposable, IAsyncDisposable
     public bool CameraAttached => camera?.Attached == true;
     public bool SerialAttached => serial?.Attached == true;
     public IReadOnlyList<SerialActivity> SerialActivity => serial?.Activity ?? [];
+    internal UvcIdentity? ActiveUvcIdentity { get { lock (gate) return (camera as UvcDevice)?.Identity; } }
+    internal U3vIdentity? ActiveU3vIdentity { get { lock (gate) return (camera as U3vDevice)?.Identity; } }
+    internal SerialIdentity? ActiveSerialIdentity { get { lock (gate) return serial?.Identity; } }
+    internal SerialDevice? ActiveSerialDevice { get { lock (gate) return serial; } }
 
     public UsbIpServer(IPAddress address, int port = PreferredPort, Action<string>? log = null)
     {

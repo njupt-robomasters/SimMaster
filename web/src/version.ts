@@ -34,6 +34,7 @@ export function formatGitBuildVersion(opts: GitBuildVersionOptions): string {
 }
 
 declare const __SIMMASTER_BUILD_DATE__: string | undefined;
+declare const __SIMMASTER_BUILD_ID__: string | undefined;
 
 export const APP_BUILD_VERSION: string =
   typeof __SIMMASTER_BUILD_VERSION__ === 'string' && __SIMMASTER_BUILD_VERSION__.trim().length > 0
@@ -44,6 +45,16 @@ export const APP_BUILD_DATE: string =
   typeof __SIMMASTER_BUILD_DATE__ === 'string' && __SIMMASTER_BUILD_DATE__.trim().length > 0
     ? __SIMMASTER_BUILD_DATE__.trim()
     : '';
+
+/**
+ * Unique per-build fingerprint injected at build time (`<version>#<timestamp36>`),
+ * changing on every fresh build even on the same dirty commit so clean-slate cache reset
+ * triggers deterministically.
+ */
+export const APP_BUILD_ID: string =
+  typeof __SIMMASTER_BUILD_ID__ === 'string' && __SIMMASTER_BUILD_ID__.trim().length > 0
+    ? __SIMMASTER_BUILD_ID__.trim()
+    : APP_BUILD_VERSION;
 
 /**
  * Returns a concise human-readable browser/runtime version string for diagnostics

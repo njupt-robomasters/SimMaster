@@ -174,21 +174,27 @@ internal sealed class BoardBridge
             board.Overflows = 0;
         }
         can.Collect();
-        reply.Write(serial.Sum(p => p.Board.Offline ? 0 : p.Bursts.Count));
+        int totalBursts = 0;
+        for (int i = 0; i < serial.Count; i++)
+        {
+            var port = serial[i];
+            if (!port.Board.Offline) totalBursts += port.Bursts.Count;
+        }
+        reply.Write(totalBursts);
         for (int i = 0; i < serial.Count; i++)
         {
             var port = serial[i];
             if (!port.Board.Offline && port.Bursts.Count != 0)
             {
-                var data = port.Data.ToArray();
+                var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(port.Data);
                 for (int j = 0; j < port.Bursts.Count; j++)
                 {
                     var (timeNs, offset) = port.Bursts[j];
-                    int end = j + 1 < port.Bursts.Count ? port.Bursts[j + 1].Offset : data.Length;
+                    int end = j + 1 < port.Bursts.Count ? port.Bursts[j + 1].Offset : span.Length;
                     reply.Write((byte)i);
                     reply.Write(timeNs);
                     reply.Write(checked((ushort)(end - offset)));
-                    reply.Write(data, offset, end - offset);
+                    reply.Write(span.Slice(offset, end - offset));
                 }
             }
             port.Data.Clear();

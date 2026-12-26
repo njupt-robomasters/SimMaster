@@ -417,7 +417,18 @@ public sealed class EngineEnvelopeRouter
 
         var ctx = _host.GetSessionContext();
         var fallbackArenaId = SimMaster.Core.ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId);
+        var requestedEnabled = payload.TryGetProperty("enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
         var status = await _host.SimRender.ConfigureFromJsonAsync(payload, fallbackArenaId, ct).ConfigureAwait(false);
+        if (requestedEnabled && !status.Running && !string.IsNullOrEmpty(reqId) && !string.IsNullOrWhiteSpace(_host.SimRender.LastError))
+        {
+            await _host.SendReplyAsync(
+                clientId,
+                "engine.error",
+                new EngineErrorPayload("SIMRENDER_START_FAILED", _host.SimRender.LastError!, "render.simRenderConfigure"),
+                reqId,
+                ct).ConfigureAwait(false);
+            return;
+        }
         await _host.SendReplyAsync(clientId, "render.simRenderStatus", status, reqId, ct).ConfigureAwait(false);
     }
 

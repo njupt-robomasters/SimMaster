@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
-  type IRenderBackend,
   type RenderPropState,
 } from '@/contracts';
 import {
@@ -13,11 +12,6 @@ import {
 } from './PropAssembly';
 import { RenderBackendRegistry } from './RenderBackendRegistry';
 import { SimRenderShmBackend, type SimRenderShmFrame } from './SimRenderShmBackend';
-import {
-  WgpuBackendSlot,
-  getWgpuCapabilityDescriptor,
-  registerWgpuImplementation,
-} from './WgpuBackendSlot';
 
 const DEFAULT_PROPS: RenderPropState = {
   redBaseOpening: 0,
@@ -38,17 +32,13 @@ const DEFAULT_PROPS: RenderPropState = {
   stationDoorOpenBlue: 0,
 };
 
-describe('RenderBackendRegistry, SimRenderShmBackend, WgpuBackendSlot & PropAssembly', () => {
-  afterEach(() => {
-    registerWgpuImplementation(null);
-  });
-
-  it('registers all four backend slots and selects defaults from EngineCapabilities', () => {
+describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
+  it('registers all active render backends and selects defaults from EngineCapabilities', () => {
     const registry = new RenderBackendRegistry();
     expect(registry.has('three-webgpu')).toBe(true);
     expect(registry.has('three-webgl2')).toBe(true);
     expect(registry.has('simrender-shm')).toBe(true);
-    expect(registry.has('wgpu-native')).toBe(true);
+    expect(registry.has('wgpu-native')).toBe(false);
 
     // Pure browser without WebGPU falls back cleanly to three-webgl2
     expect(
@@ -67,58 +57,10 @@ describe('RenderBackendRegistry, SimRenderShmBackend, WgpuBackendSlot & PropAsse
     expect(desktopAvailable).toContain('three-webgl2');
     expect(desktopAvailable).toContain('simrender-shm');
 
-    // Creates instances for every slot
+    // Creates instances for every active backend
     expect(registry.create('three-webgpu').id).toBe('three-webgpu');
     expect(registry.create('three-webgl2').id).toBe('three-webgl2');
     expect(registry.create('simrender-shm').id).toBe('simrender-shm');
-    expect(registry.create('wgpu-native').id).toBe('wgpu-native');
-  });
-
-  it('exposes structured WgpuBackendSlot capability descriptor and pluggable delegation', async () => {
-    const descBefore = getWgpuCapabilityDescriptor();
-    expect(descBefore.backendId).toBe('wgpu-native');
-    expect(descBefore.status).toBe('reserved');
-    expect(descBefore.supportsRayTracing).toBe(true);
-
-    const reservedSlot = new WgpuBackendSlot();
-    expect(reservedSlot.isImplementationRegistered()).toBe(false);
-    expect(reservedSlot.getStats().backendBadge).toBe('wgpu · Reserved');
-
-    // Register a mock future wgpu engine with zero UI changes
-    let loadArenaCalled = '';
-    const mockEngine: IRenderBackend = {
-      id: 'wgpu-native',
-      init: async () => {},
-      loadArena: async (arenaId) => {
-        loadArenaCalled = arenaId;
-      },
-      ensureRobotModel: async () => {},
-      setQuality: () => {},
-      resize: () => {},
-      render: () => {},
-      getIndustrialCameraSource: () => null,
-      getStats: () => ({
-        backendId: 'wgpu-native',
-        backendBadge: 'wgpu · Native',
-        gpuName: 'Mock wgpu Adapter',
-        fps: 240,
-        frameTimeMs: 4.1,
-        drawCalls: 12,
-        triangles: 42000,
-        activeArenaId: loadArenaCalled,
-      }),
-      dispose: () => {},
-    };
-
-    registerWgpuImplementation(() => mockEngine);
-    expect(getWgpuCapabilityDescriptor().status).toBe('registered');
-
-    const activeSlot = new WgpuBackendSlot();
-    expect(activeSlot.isImplementationRegistered()).toBe(true);
-    await activeSlot.loadArena('rmuc2027_7v7', 'default_studio');
-    expect(activeSlot.getStats().backendBadge).toBe('wgpu · Native');
-    expect(activeSlot.getStats().activeArenaId).toBe('rmuc2027_7v7');
-    activeSlot.dispose();
   });
 
   it('SimRenderShmBackend ingests BGRA/RGBA frames and reports native badge', async () => {

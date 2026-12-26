@@ -453,5 +453,11 @@ export function buildPropStatePatch(state: PropsConsoleState): Partial<RenderPro
       lift: state.core.blue.liftMm,
       pitch: state.core.blue.pitchDeg,
     },
+    redCoreStage: state.core.redMeta.stage,
+    blueCoreStage: state.core.blueMeta.stage,
+    redCoreLevel: state.core.redMeta.level,
+    blueCoreLevel: state.core.blueMeta.level,
+    redCoreTargetDeg: state.core.redMeta.targetDeg,
+    blueCoreTargetDeg: state.core.blueMeta.targetDeg,
   };
 }

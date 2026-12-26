@@ -1,9 +1,11 @@
 import {
   DEFAULT_LOBBY_RULES,
+  createDefaultMatchFormations,
   type ArenaId,
   type EngineCapabilities,
   type HostMigrationSnapshot,
   type LobbyRules,
+  type MatchStartingFormations,
   type PeerConnectionPath,
   type RoomDirectoryEntry,
   type RoomMemberView,
@@ -12,11 +14,14 @@ import {
 } from '@/contracts';
 import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentityService';
-import type { RobotParametersStateMsg } from '../ProtoCodec';
+import type { PropPoseStateMsg, RobotParametersStateMsg } from '../ProtoCodec';
 import type { HostMigrationControllerOptions } from '../HostMigrationController';
 import type { ResolvedIceConfig, TurnCredentialResolver } from '../TurnCredentialResolver';
 import { normalizeRelayUrl, type RelayPool } from '../RelayPool';
-import type { WebRtcRoomTransportOptions } from '../WebRtcRoomTransport';
+import type {
+  MqttLobbyWebSocketConstructorLike,
+  WebRtcRoomTransportOptions,
+} from '../WebRtcRoomTransport';
 import type { BroadcastChannelConstructorLike } from '../BroadcastChannelRoomTransport';
 import type { LocalEngineClient } from '../LocalEngineClient';
 
@@ -68,6 +73,10 @@ export interface MultiplayerSnapshot {
   lastError: string | null;
   hostMigration: HostMigrationSnapshot;
   robotParameters: RobotParametersStateMsg | null;
+  metaRevision: number;
+  arenaEpoch: number;
+  startingFormations: MatchStartingFormations;
+  propStates: PropPoseStateMsg[];
 }
 
 export interface HostRoomOptions {
@@ -83,6 +92,12 @@ export interface HostRoomOptions {
   broadcastInLobby?: boolean;
   roomCode?: string;
   customRelays?: CustomRelayHints;
+  /** Optional initial host seat role (0=player, 1=spectator). */
+  role?: 0 | 1;
+  /** Optional initial host combat robotId (0 for spectator). */
+  robotId?: number;
+  /** Optional initial host vehicle profileId (e.g. 'wheel_leg', 'tunnel_sentry'). */
+  profileId?: string;
 }
 
 export interface JoinRoomOptions {
@@ -109,6 +124,7 @@ export interface UnifiedMultiplayerOptions {
   enableBroadcastChannel?: boolean;
   broadcastChannelName?: string;
   BroadcastChannelImpl?: BroadcastChannelConstructorLike;
+  mqttWebSocketImpl?: MqttLobbyWebSocketConstructorLike;
   hostMigrationConfig?: Partial<
     Pick<
       HostMigrationControllerOptions,
@@ -286,14 +302,34 @@ export function createHostMember(
   id: LocalIdentityRecord,
   seatEligibility: SeatEligibility,
   hasLocalEngine: boolean,
+  initialSeat?: { role?: 0 | 1; robotId?: number; profileId?: string },
 ): RoomMemberView {
+  const hasExplicitSeat =
+    initialSeat?.role !== undefined || initialSeat?.robotId !== undefined;
+  const wantSpectator =
+    !seatEligibility.canJoinCombatSeat ||
+    (hasExplicitSeat
+      ? initialSeat?.role === 1 ||
+        (initialSeat?.robotId !== undefined && initialSeat.robotId <= 0)
+      : seatEligibility.forcedRole === 1);
+  const role: 0 | 1 = wantSpectator ? 1 : 0;
+  const robotId = wantSpectator
+    ? 0
+    : initialSeat?.robotId !== undefined && initialSeat.robotId > 0
+      ? Math.floor(initialSeat.robotId)
+      : 3;
+  const profileId =
+    typeof initialSeat?.profileId === 'string' && initialSeat.profileId.trim().length > 0
+      ? initialSeat.profileId.trim()
+      : 'wheel_leg';
+
   return {
     peerId: 'host',
     publicPlayerId: id.publicPlayerId,
     displayName: id.displayName,
-    role: seatEligibility.forcedRole,
-    robotId: seatEligibility.canJoinCombatSeat ? 3 : 0,
-    profileId: 'wheel_leg',
+    role,
+    robotId,
+    profileId,
     isReady: true,
     isOwner: true,
     isOriginalOwner: true,
@@ -383,6 +419,10 @@ export function createInitialMultiplayerSnapshot(
     lastError: null,
     hostMigration,
     robotParameters: null,
+    metaRevision: 0,
+    arenaEpoch: 0,
+    startingFormations: createDefaultMatchFormations(),
+    propStates: [],
   };
 }
 
@@ -395,6 +435,11 @@ export function cloneMultiplayerSnapshot(snap: MultiplayerSnapshot): Multiplayer
     directory: snap.directory.map((d) => ({ ...d })),
     hostMigration: { ...snap.hostMigration, unreachablePeerIds: [...snap.hostMigration.unreachablePeerIds] },
     robotParameters: snap.robotParameters ? { ...snap.robotParameters } : null,
+    startingFormations: {
+      red: { ...snap.startingFormations.red },
+      blue: { ...snap.startingFormations.blue },
+    },
+    propStates: snap.propStates.map((p) => ({ ...p })),
   };
 }
 

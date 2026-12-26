@@ -597,7 +597,7 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     );
     expect(htmlNoTactical).not.toContain('12m × 8m');
     expect(htmlNoTactical).not.toContain('data-control-zone-strip');
-    expect(htmlNoTactical).toContain('data-bigmap-zone="2"');
+    expect(htmlNoTactical).not.toContain('data-bigmap-zone');
     expect(htmlNoTactical).toContain('左键标点');
     expect(htmlNoTactical).not.toContain('战术路径');
 
@@ -627,5 +627,48 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     expect(confirmMatch?.[0]).toBeTruthy();
     expect(confirmMatch![0]).toContain('rounded-[4px]');
     expect(confirmMatch![0]).not.toContain('clip-path');
+  });
+
+  it('renders 3V3 MinimapOverlay as a clean static map with zero dynamic 3-zone capture overlays', () => {
+    const fillRectStyles: string[] = [];
+    const strokeRectStyles: string[] = [];
+    const recorder = createRecordingCanvasContext();
+    recorder.ctx.fillRect = vi.fn(() => {
+      fillRectStyles.push(String(recorder.ctx.fillStyle));
+    });
+    recorder.ctx.strokeRect = vi.fn(() => {
+      strokeRectStyles.push(String(recorder.ctx.strokeStyle));
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+
+    const snap3v3 = makeSnapshot({
+      arenaId: 'rmul2027_3v3',
+      controlZones: [
+        { id: 0, owner: 'red', redActive: true, blueActive: false, redCaptureProgressSeconds: 5, blueCaptureProgressSeconds: 0 },
+        { id: 1, owner: 'blue', redActive: false, blueActive: true, redCaptureProgressSeconds: 0, blueCaptureProgressSeconds: 5 },
+        { id: 2, owner: 'none', redActive: true, blueActive: true, redCaptureProgressSeconds: 3.2, blueCaptureProgressSeconds: 0 },
+      ],
+    });
+
+    mountElement(
+      React.createElement(MinimapOverlay, {
+        snapshot: snap3v3,
+        viewerTeam: 'red',
+        minimapVisibility: 2,
+        robots: [
+          { robotId: 3, team: 'red', x: 2, y: 0, yawRad: 0, isAlive: true, isLocalPlayer: true },
+          { robotId: 103, team: 'blue', x: -2, y: 0, yawRad: Math.PI, isAlive: true },
+        ],
+        pings: [{ id: 1, x: 0, y: 0, team: 'red', createdAtMs: Date.now(), ttlMs: 3200 }],
+      }),
+    );
+
+    // Only canvas backdrop + static fallback floor fillRect (NO 3V3 capture-zone overlay rects or progress bars)
+    expect(fillRectStyles).toEqual(['rgba(13,19,26,0.84)', '#0D131A']);
+    // Only the outer map frame strokeRect (NO red/blue/amber zone border strokeRects)
+    expect(strokeRectStyles).toEqual(['rgba(130,150,174,0.34)']);
+    // Robot markers and ping circles are still rendered cleanly
+    expect(recorder.ctx.arc).toHaveBeenCalled();
+    expect(recorder.texts.map((t) => t.text)).toEqual(['3', '3']);
   });
 });

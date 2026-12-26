@@ -52,6 +52,12 @@ export const FREE_FLY_MAX_SPEED_MPS = 10;
 export const FREE_FLY_DEFAULT_SPEED_MPS = 5;
 export const FREE_FLY_SPEED_STEP_MPS = 1;
 
+/** Critically-damped TPV follow anchor, smooth zoom, and Free-Fly velocity ramp constants. */
+const TPV_ANCHOR_DAMPING_RATE = 26.0;
+const TPV_ANCHOR_TELEPORT_SNAP_M = 1.5;
+const CAMERA_ZOOM_DAMPING_RATE = 14.0;
+const FREE_FLY_VELOCITY_DAMPING_RATE = 16.0;
+
 /** Computes the next discrete Free-Fly speed (`1..10 m/s`, step `1 m/s`) from a mouse-wheel notch delta. */
 export function computeNextFreeFlySpeedMps(currentSpeedMps: number, deltaNotches: number): number {
   const safeCurrent = Number.isFinite(currentSpeedMps)
@@ -574,6 +580,9 @@ export class CameraStateMachine {
 
   // Mode 2: TPV
   private tpvDistanceM: number | null = null;
+  private tpvDistanceSmoothM: number | null = null;
+  private tpvAnchorPos: Vec3Tuple | null = null;
+  private tpvAnchorRobotId: number | null = null;
   private spectatorTpvYawRad = -Math.PI * 0.5;
   private spectatorTpvPitchRad = -0.28;
   private spectatorOrbitInitialized = false;
@@ -583,17 +592,20 @@ export class CameraStateMachine {
   // Mode 3: Broadcast (eye at +Y_mj looking -Y_mj => Red +X LEFT, Blue -X RIGHT!)
   private broadcastTarget: Vec3Tuple = vec3(0, 0, 0.35);
   private broadcastDistanceM = 20.5;
+  private broadcastDistanceSmoothM: number | null = null;
   private broadcastYawRad = -Math.PI * 0.5;
   private broadcastPitchRad = -36 * DEG_TO_RAD;
 
   // Mode 4: TopDown (looking -Z with up toward -Y_mj => Red +X LEFT, Blue -X RIGHT, -Y TOP!)
   private topTarget: Vec3Tuple = vec3(0, 0, 0);
   private topHeightM = 23.0;
+  private topHeightSmoothM: number | null = null;
   private topDownYawRad = -Math.PI * 0.5;
   private topDownPitchRad = -85 * DEG_TO_RAD;
 
   // Mode 5: FreeFly
   private freePos: Vec3Tuple = vec3(8, 10, 6);
+  private freeVelocity: Vec3Tuple = vec3(0, 0, 0);
   private freeYawRad = -Math.PI * 0.75;
   private freePitchRad = -0.35;
   private freeFlyBaseSpeedMps = FREE_FLY_DEFAULT_SPEED_MPS;
@@ -641,6 +653,7 @@ export class CameraStateMachine {
 
   resetSpectatorTpvOrbit(robotYawRad?: number): void {
     this.tpvDistanceM = null;
+    this.tpvDistanceSmoothM = null;
     this.spectatorTpvPitchRad = -0.28;
     if (robotYawRad !== undefined && Number.isFinite(robotYawRad)) {
       this.spectatorTpvYawRad = wrapAngleRad(robotYawRad);
@@ -652,7 +665,12 @@ export class CameraStateMachine {
 
   setOrbitMenuActive(active: boolean, resetTime = false): void {
     this.orbitMenuActive = active;
-    if (active) this.attachedRobotId = null;
+    if (active) {
+      this.attachedRobotId = null;
+      this.tpvAnchorPos = null;
+      this.tpvAnchorRobotId = null;
+      this.freeVelocity = vec3(0, 0, 0);
+    }
     if (resetTime) this.orbitMenuTimeSec = 0;
   }
 
@@ -660,6 +678,9 @@ export class CameraStateMachine {
     this.arenaId = arenaId;
     this.mode = initialMode;
     this.tpvDistanceM = null;
+    this.tpvDistanceSmoothM = null;
+    this.tpvAnchorPos = null;
+    this.tpvAnchorRobotId = null;
     this.spectatorOrbitInitialized = false;
     this.lastSpectatorRobotId = null;
     this.attachedRobotId = null;
@@ -670,17 +691,20 @@ export class CameraStateMachine {
     // Broadcast defaults matching native CameraController.cs:204-207
     this.broadcastTarget = vec3(0, 0, 0.35);
     this.broadcastDistanceM = clamp(span * 0.74, 6.0, 34.0);
+    this.broadcastDistanceSmoothM = this.broadcastDistanceM;
     this.broadcastYawRad = -Math.PI * 0.5; // +Y looking -Y -> Red (+X) LEFT, Blue (-X) RIGHT
     this.broadcastPitchRad = -36 * DEG_TO_RAD;
 
     // TopDown defaults matching native CameraController.cs:199-202
     this.topTarget = vec3(0, 0, 0);
     this.topHeightM = clamp(span * 0.84, 5.0, 42.0);
+    this.topHeightSmoothM = this.topHeightM;
     this.topDownYawRad = -Math.PI * 0.5; // Red (+X) LEFT, Blue (-X) RIGHT, -Y TOP
     this.topDownPitchRad = -85 * DEG_TO_RAD;
 
     // FreeFly fallback pose
     this.freePos = vec3(widthX * 0.42, depthY * 0.68, Math.max(5.2, widthX * 0.24));
+    this.freeVelocity = vec3(0, 0, 0);
     const toCenter = normalizeVec3(subVec3(vec3(0, 0, 0.55), this.freePos));
     this.freeYawRad = Math.atan2(toCenter.y, toCenter.x);
     this.freePitchRad = clamp(Math.asin(clamp(toCenter.z, -0.99, 0.99)), -1.52, 1.52);
@@ -694,12 +718,23 @@ export class CameraStateMachine {
       // Re-pressing Mode 2 (TPV) resets spectator orbit & chase distance cleanly (ArenaCameraRig.cs:250).
       if (nextMode === 2) {
         this.tpvDistanceM = null;
+        this.tpvDistanceSmoothM = null;
         this.spectatorOrbitInitialized = false;
+      } else if (nextMode === 5) {
+        this.freeVelocity = vec3(0, 0, 0);
       }
       return;
     }
     const wasOrbitMenu = this.orbitMenuActive;
     this.orbitMenuActive = false;
+
+    // Snap follow anchor, zoom, and Free-Fly momentum cleanly across mode transitions
+    this.tpvAnchorPos = null;
+    this.tpvAnchorRobotId = null;
+    this.tpvDistanceSmoothM = this.tpvDistanceM;
+    this.broadcastDistanceSmoothM = this.broadcastDistanceM;
+    this.topHeightSmoothM = this.topHeightM;
+    this.freeVelocity = vec3(0, 0, 0);
 
     if (nextMode === 3 || nextMode === 4 || nextMode === 5) {
       this.attachedRobotId = null;
@@ -731,7 +766,10 @@ export class CameraStateMachine {
   ): RenderCameraPose {
     this.orbitMenuActive = false;
     this.attachedRobotId = null;
+    this.tpvAnchorPos = null;
+    this.tpvAnchorRobotId = null;
     this.mode = 5;
+    this.freeVelocity = vec3(0, 0, 0);
     this.freeFovDeg = clamp(Number.isFinite(fovDeg) ? fovDeg : 68.0, 45.0, 105.0);
     this.freePos = {
       x: Number.isFinite(eyePosZUp.x) ? eyePosZUp.x : 0,
@@ -815,13 +853,48 @@ export class CameraStateMachine {
         mainCamera = this.buildBroadcastPose();
       }
     } else if (this.mode === 2) {
-      // Mode 2: TPV (Third-Person View behind gimbal with wheel zoom; 360° orbit in spectator mode)
+      // Mode 2: TPV (Third-Person View behind gimbal with smooth wheel zoom & damped follow anchor;
+      // 360° orbit in spectator mode; yaw/pitch aiming stays 100% instantaneous)
       if (robot && manifest) {
         const tpv = manifest.mounts.tpv;
+        const maxDist = options.isSpectator ? 12.0 : 5.5;
         if (this.tpvDistanceM === null) {
           this.tpvDistanceM = tpv.distanceM;
         }
-        const dist = clamp(this.tpvDistanceM, 1.05, options.isSpectator ? 12.0 : 5.5);
+        const targetDist = clamp(this.tpvDistanceM, 1.05, maxDist);
+        if (this.tpvDistanceSmoothM === null || dt <= 0) {
+          this.tpvDistanceSmoothM = targetDist;
+        } else {
+          const zoomAlpha = 1 - Math.exp(-CAMERA_ZOOM_DAMPING_RATE * dt);
+          this.tpvDistanceSmoothM += (targetDist - this.tpvDistanceSmoothM) * zoomAlpha;
+        }
+        const dist = clamp(this.tpvDistanceSmoothM, 1.05, maxDist);
+
+        // Fast critically-damped follow anchor absorbs single-frame ramp/landing Z-chatter;
+        // snaps immediately on mode switch, robot switch, or teleport > 1.5 m.
+        const rawPos = robot.position;
+        const prevAnchor = this.tpvAnchorPos;
+        if (
+          prevAnchor === null ||
+          this.tpvAnchorRobotId !== robot.robotId ||
+          Math.hypot(
+            rawPos.x - prevAnchor.x,
+            rawPos.y - prevAnchor.y,
+            rawPos.z - prevAnchor.z,
+          ) > TPV_ANCHOR_TELEPORT_SNAP_M ||
+          dt <= 0
+        ) {
+          this.tpvAnchorPos = { x: rawPos.x, y: rawPos.y, z: rawPos.z };
+          this.tpvAnchorRobotId = robot.robotId;
+        } else {
+          const anchorAlpha = 1 - Math.exp(-TPV_ANCHOR_DAMPING_RATE * dt);
+          this.tpvAnchorPos = {
+            x: prevAnchor.x + (rawPos.x - prevAnchor.x) * anchorAlpha,
+            y: prevAnchor.y + (rawPos.y - prevAnchor.y) * anchorAlpha,
+            z: prevAnchor.z + (rawPos.z - prevAnchor.z) * anchorAlpha,
+          };
+        }
+        const anchor = this.tpvAnchorPos;
 
         if (options.isSpectator) {
           if (!this.spectatorOrbitInitialized || this.lastSpectatorRobotId !== robot.robotId) {
@@ -839,7 +912,7 @@ export class CameraStateMachine {
             );
           }
           const orbitDir = directionFromYawPitch(this.spectatorTpvYawRad, this.spectatorTpvPitchRad);
-          const focus = vec3(robot.position.x, robot.position.y, robot.position.z + tpv.lookAheadHeightM);
+          const focus = vec3(anchor.x, anchor.y, anchor.z + tpv.lookAheadHeightM);
           const eye = subVec3(focus, scaleVec3(orbitDir, dist));
           if (eye.z < 0.35) eye.z = 0.35;
           mainCamera = {
@@ -853,18 +926,18 @@ export class CameraStateMachine {
         } else {
           const lookDir = directionFromYawPitch(robot.gimbalWorldYawRad, robot.gimbalPitchRad);
           const target = vec3(
-            robot.position.x + lookDir.x * 1.4,
-            robot.position.y + lookDir.y * 1.4,
-            robot.position.z + tpv.lookAheadHeightM + lookDir.z * 0.8,
+            anchor.x + lookDir.x * 1.4,
+            anchor.y + lookDir.y * 1.4,
+            anchor.z + tpv.lookAheadHeightM + lookDir.z * 0.8,
           );
           const behindDir = directionFromYawPitch(
             robot.gimbalWorldYawRad,
             clamp(robot.gimbalPitchRad * 0.45, -0.35, 0.35),
           );
           const eye = vec3(
-            robot.position.x - behindDir.x * dist,
-            robot.position.y - behindDir.y * dist,
-            Math.max(0.25, robot.position.z + tpv.heightOffsetM - behindDir.z * dist * 0.45),
+            anchor.x - behindDir.x * dist,
+            anchor.y - behindDir.y * dist,
+            Math.max(0.25, anchor.z + tpv.heightOffsetM - behindDir.z * dist * 0.45),
           );
           mainCamera = {
             position: eye,
@@ -876,6 +949,8 @@ export class CameraStateMachine {
           };
         }
       } else {
+        this.tpvAnchorPos = null;
+        this.tpvAnchorRobotId = null;
         mainCamera = this.buildBroadcastPose();
       }
     } else if (this.mode === 3) {
@@ -916,6 +991,13 @@ export class CameraStateMachine {
         6.0,
         36.0,
       );
+      if (this.broadcastDistanceSmoothM === null || dt <= 0) {
+        this.broadcastDistanceSmoothM = this.broadcastDistanceM;
+      } else {
+        const zoomAlpha = 1 - Math.exp(-CAMERA_ZOOM_DAMPING_RATE * dt);
+        this.broadcastDistanceSmoothM +=
+          (this.broadcastDistanceM - this.broadcastDistanceSmoothM) * zoomAlpha;
+      }
       mainCamera = this.buildBroadcastPose();
     } else if (this.mode === 4) {
       // Mode 4: TopDown (Red +X LEFT, Blue -X RIGHT, -Y TOP matching native Camera 4 & minimap)
@@ -944,9 +1026,17 @@ export class CameraStateMachine {
       this.topTarget.x += normMove.x * 11.0 * dt;
       this.topTarget.y += normMove.y * 11.0 * dt;
 
+      this.topHeightM = clamp(this.topHeightM + input.freeFlyUp * 9.0 * dt, 5.0, 48.0);
+      if (this.topHeightSmoothM === null || dt <= 0) {
+        this.topHeightSmoothM = this.topHeightM;
+      } else {
+        const zoomAlpha = 1 - Math.exp(-CAMERA_ZOOM_DAMPING_RATE * dt);
+        this.topHeightSmoothM += (this.topHeightM - this.topHeightSmoothM) * zoomAlpha;
+      }
+
       // Left-drag pan (exact 1:1 with native CameraController.ApplyTopDownPan)
       if (ext.topDownPanDeltaPx) {
-        const panScale = this.topHeightM * 0.0018;
+        const panScale = (this.topHeightSmoothM ?? this.topHeightM) * 0.0018;
         this.topTarget.x +=
           (-flatRight.x * ext.topDownPanDeltaPx.x + flatFwd.x * ext.topDownPanDeltaPx.y) * panScale;
         this.topTarget.y +=
@@ -955,7 +1045,6 @@ export class CameraStateMachine {
 
       this.topTarget.x = clamp(this.topTarget.x, -widthX * 0.65, widthX * 0.65);
       this.topTarget.y = clamp(this.topTarget.y, -depthY * 0.65, depthY * 0.65);
-      this.topHeightM = clamp(this.topHeightM + input.freeFlyUp * 9.0 * dt, 5.0, 48.0);
       mainCamera = this.buildTopDownPose();
     } else {
       // Mode 5: FreeFly (WASD horizontal + Shift Up / Ctrl Down + Space boost + mouse look + wheel speed)
@@ -974,14 +1063,52 @@ export class CameraStateMachine {
       const horizLen = lengthVec3(horiz);
       const normHoriz = horizLen > 1 ? scaleVec3(horiz, 1 / horizLen) : horiz;
 
+      // Snappy ~60 ms critically-damped velocity ramp for buttery starts & stops
+      const targetVel = vec3(
+        normHoriz.x * speed,
+        normHoriz.y * speed,
+        input.freeFlyUp * speed * 0.78,
+      );
+      if (dt > 0) {
+        const velAlpha = 1 - Math.exp(-FREE_FLY_VELOCITY_DAMPING_RATE * dt);
+        this.freeVelocity = {
+          x: this.freeVelocity.x + (targetVel.x - this.freeVelocity.x) * velAlpha,
+          y: this.freeVelocity.y + (targetVel.y - this.freeVelocity.y) * velAlpha,
+          z: this.freeVelocity.z + (targetVel.z - this.freeVelocity.z) * velAlpha,
+        };
+        if (Math.abs(this.freeVelocity.x) < 1e-4 && Math.abs(targetVel.x) < 1e-4) {
+          this.freeVelocity.x = 0;
+        }
+        if (Math.abs(this.freeVelocity.y) < 1e-4 && Math.abs(targetVel.y) < 1e-4) {
+          this.freeVelocity.y = 0;
+        }
+        if (Math.abs(this.freeVelocity.z) < 1e-4 && Math.abs(targetVel.z) < 1e-4) {
+          this.freeVelocity.z = 0;
+        }
+      } else {
+        this.freeVelocity = targetVel;
+      }
+
       const limitX = this.arenaId === 'lab_flat' ? 120.0 : widthX * 1.35;
       const limitY = this.arenaId === 'lab_flat' ? 120.0 : depthY * 1.65;
       const moveSoftClamp = (origin: number, delta: number, min: number, max: number) =>
         clamp(origin + delta, Math.min(origin, min), Math.max(origin, max));
 
-      this.freePos.x = moveSoftClamp(this.freePos.x, normHoriz.x * speed * dt, -limitX, limitX);
-      this.freePos.y = moveSoftClamp(this.freePos.y, normHoriz.y * speed * dt, -limitY, limitY);
-      this.freePos.z = moveSoftClamp(this.freePos.z, input.freeFlyUp * speed * 0.78 * dt, 0.35, 30.0);
+      const prevX = this.freePos.x;
+      const prevY = this.freePos.y;
+      const prevZ = this.freePos.z;
+      this.freePos.x = moveSoftClamp(prevX, this.freeVelocity.x * dt, -limitX, limitX);
+      this.freePos.y = moveSoftClamp(prevY, this.freeVelocity.y * dt, -limitY, limitY);
+      this.freePos.z = moveSoftClamp(prevZ, this.freeVelocity.z * dt, 0.35, 30.0);
+      if (Math.abs(this.freePos.x - prevX) < 1e-9 && Math.abs(this.freeVelocity.x * dt) > 1e-6) {
+        this.freeVelocity.x = 0;
+      }
+      if (Math.abs(this.freePos.y - prevY) < 1e-9 && Math.abs(this.freeVelocity.y * dt) > 1e-6) {
+        this.freeVelocity.y = 0;
+      }
+      if (Math.abs(this.freePos.z - prevZ) < 1e-9 && Math.abs(this.freeVelocity.z * dt) > 1e-6) {
+        this.freeVelocity.z = 0;
+      }
 
       mainCamera = {
         position: { ...this.freePos },
@@ -1003,7 +1130,8 @@ export class CameraStateMachine {
 
   private buildBroadcastPose(): RenderCameraPose {
     const forward = directionFromYawPitch(this.broadcastYawRad, this.broadcastPitchRad);
-    const eye = subVec3(this.broadcastTarget, scaleVec3(forward, this.broadcastDistanceM));
+    const effectiveDist = this.broadcastDistanceSmoothM ?? this.broadcastDistanceM;
+    const eye = subVec3(this.broadcastTarget, scaleVec3(forward, effectiveDist));
     if (eye.z < 2.2) eye.z = 2.2;
     return {
       position: eye,
@@ -1017,7 +1145,8 @@ export class CameraStateMachine {
 
   private buildTopDownPose(): RenderCameraPose {
     const forward = directionFromYawPitch(this.topDownYawRad, this.topDownPitchRad);
-    const dist = this.topHeightM / Math.max(0.25, -forward.z);
+    const effectiveHeight = this.topHeightSmoothM ?? this.topHeightM;
+    const dist = effectiveHeight / Math.max(0.25, -forward.z);
     const eye = subVec3(this.topTarget, scaleVec3(forward, dist));
     // Non-singular screen-top axis along horizontal yaw direction (-Y_mj at default yaw = -pi/2)
     // Right = forward x up = (-1, 0, 0) => Red (+X) LEFT, Blue (-X) RIGHT, -Y TOP!

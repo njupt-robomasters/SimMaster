@@ -164,7 +164,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0002.winner', 'referee', '0x0002', 'winner', '获胜方标识', '0x0002', '', 0),
 
   // 0x0003 game_robot_HP
-  sig('ref.0x0003.ally_1_robot_HP', 'referee', '0x0003', 'ally_1_robot_HP', '己方 1 号英雄血量', '0x0003', 'HP', 0),
+  sig('ref.0x0003.ally_1_robot_HP', 'referee', '0x0003', 'ally_1_robot_HP', '己方 1 号重装血量', '0x0003', 'HP', 0),
   sig('ref.0x0003.ally_3_robot_HP', 'referee', '0x0003', 'ally_3_robot_HP', '己方 3 号步兵血量', '0x0003', 'HP', 0),
   sig('ref.0x0003.ally_4_robot_HP', 'referee', '0x0003', 'ally_4_robot_HP', '己方 4 号步兵血量', '0x0003', 'HP', 0),
   sig('ref.0x0003.ally_7_robot_HP', 'referee', '0x0003', 'ally_7_robot_HP', '己方 7 号哨兵血量', '0x0003', 'HP', 0),
@@ -259,8 +259,8 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0209.rfid_status_2', 'referee', '0x0209', 'rfid_status_2', 'RFID 状态位域 2', '0x0209', '', 0),
 
   // 0x020B ground_robot_position
-  sig('ref.0x020B.heavyengineer_x', 'referee', '0x020B', 'heavyengineer_x', '己方英雄/重装 X', '0x020B', 'm', 2),
-  sig('ref.0x020B.heavyengineer_y', 'referee', '0x020B', 'heavyengineer_y', '己方英雄/重装 Y', '0x020B', 'm', 2),
+  sig('ref.0x020B.heavyengineer_x', 'referee', '0x020B', 'heavyengineer_x', '己方 1 号重装 X', '0x020B', 'm', 2),
+  sig('ref.0x020B.heavyengineer_y', 'referee', '0x020B', 'heavyengineer_y', '己方 1 号重装 Y', '0x020B', 'm', 2),
   sig('ref.0x020B.standard_3_x', 'referee', '0x020B', 'standard_3_x', '己方 3 号步兵 X', '0x020B', 'm', 2),
   sig('ref.0x020B.standard_3_y', 'referee', '0x020B', 'standard_3_y', '己方 3 号步兵 Y', '0x020B', 'm', 2),
   sig('ref.0x020B.standard_4_x', 'referee', '0x020B', 'standard_4_x', '己方 4 号步兵 X', '0x020B', 'm', 2),
@@ -279,6 +279,7 @@ export const REFEREE_SIGNAL_CATALOG: readonly RefereeSignalDef[] = [
   sig('ref.0x0301.user_data_length', 'referee', '0x0301', 'user_data_length', '自定义数据长度', '0x0301', 'B', 0),
 
   // Motors & Actuators
+  sig('motor.chassis_speed_mps', 'motor', 'chassis_wheels', 'chassis_speed_mps', '底盘线速度', 'MOTOR', 'm/s', 2, ['chassis.speed_mps']),
   sig('motor.wheel_left_rpm', 'motor', 'chassis_wheels', 'wheel_left_rpm', '左轮转速', 'MOTOR', 'rpm', 1, ['motor.wheel_l_rpm']),
   sig('motor.wheel_right_rpm', 'motor', 'chassis_wheels', 'wheel_right_rpm', '右轮转速', 'MOTOR', 'rpm', 1, ['motor.wheel_r_rpm']),
   sig('motor.wheel_left_torque_nm', 'motor', 'chassis_wheels', 'wheel_left_torque_nm', '左轮输出扭矩', 'MOTOR', 'N·m', 2),
@@ -361,7 +362,29 @@ export function formatSignalValue(
   return signal.unit ? `${num} ${signal.unit}` : num;
 }
 
-/** Derives a complete 2027 Referee + Motor + Battery + Capacitor telemetry map from live MatchSnapshot. */
+function finiteRaw(
+  rawSample: Record<string, number> | undefined,
+  ...keys: string[]
+): number | undefined {
+  if (!rawSample) return undefined;
+  for (const key of keys) {
+    const v = rawSample[key];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+  }
+  return undefined;
+}
+
+interface SnapshotLocalChassisEnergy {
+  robotId: number;
+  powerW: number;
+  bufferJ: number;
+  capacitorJ: number;
+  capacityJ: number;
+  capacitorRatio: number;
+  limitW: number;
+}
+
+/** Derives a complete 2027 Referee + Motor + Battery + Capacitor telemetry map from live MatchSnapshot & physics/MCU samples. */
 export function deriveLiveRefereeValues(params: {
   matchSnapshot: MatchSnapshot | null;
   selectedRobotId: number;
@@ -379,17 +402,42 @@ export function deriveLiveRefereeValues(params: {
   const allyTeam: 'red' | 'blue' = robot?.team ?? (effectiveId >= 100 ? 'blue' : 'red');
   const isHeavy = effectiveId % 100 === 1;
 
-  const hp = robot?.hp ?? rawSample?.['referee.hp'] ?? 200;
-  const chassisPower = robot?.chassisPowerWatts ?? rawSample?.['power.chassis_w'] ?? 0;
-  const powerLimit = robot?.chassisPowerLimitWatts ?? 60;
+  const snapEnergy = (
+    matchSnapshot as (MatchSnapshot & { localChassisEnergy?: SnapshotLocalChassisEnergy }) | null
+  )?.localChassisEnergy;
+  const localEnergy = snapEnergy && snapEnergy.robotId === effectiveId ? snapEnergy : undefined;
+
+  const hp = finiteRaw(rawSample, 'current_HP', 'referee.hp') ?? robot?.hp ?? 0;
+  const chassisPower =
+    finiteRaw(rawSample, 'chassis_power', 'power.chassis_w') ??
+    localEnergy?.powerW ??
+    robot?.chassisPowerWatts ??
+    0;
+  const powerLimit =
+    finiteRaw(rawSample, 'chassis_power_limit') ??
+    localEnergy?.limitW ??
+    robot?.chassisPowerLimitWatts ??
+    60;
   const capRatio =
-    robot !== undefined
-      ? Math.max(0, Math.min(1, robot.superCapEnergyRatio))
-      : rawSample?.['power.supercap_pct'] !== undefined
-        ? Math.max(0, Math.min(1, rawSample['power.supercap_pct'] / 100))
-        : 1;
-  const bufferEnergy = capRatio * 60;
-  const heat = robot?.currentHeat ?? rawSample?.['referee.heat'] ?? 0;
+    localEnergy !== undefined
+      ? Math.max(0, Math.min(1, localEnergy.capacitorRatio))
+      : robot !== undefined
+        ? Math.max(0, Math.min(1, robot.superCapEnergyRatio))
+        : rawSample?.['power.supercap_pct'] !== undefined
+          ? Math.max(0, Math.min(1, rawSample['power.supercap_pct'] / 100))
+          : 1;
+  const bufferEnergy = finiteRaw(rawSample, 'buffer_energy') ?? localEnergy?.bufferJ ?? capRatio * 60;
+  const capCapacityJ = localEnergy?.capacityJ ?? 2000;
+  const capEnergyJ = finiteRaw(rawSample, 'cap_energy_j') ?? localEnergy?.capacitorJ ?? capRatio * capCapacityJ;
+  const capTerminalV = finiteRaw(rawSample, 'cap_terminal_v') ?? 23.85 * Math.sqrt(capRatio);
+  const heat =
+    finiteRaw(
+      rawSample,
+      isHeavy ? 'shooter_42mm_barrel_heat' : 'shooter_17mm_barrel_heat',
+      'referee.heat',
+    ) ??
+    robot?.currentHeat ??
+    0;
   const gold = allyTeam === 'blue' ? (matchSnapshot?.blueGold ?? 0) : (matchSnapshot?.redGold ?? 0);
   const buffOf = (kind: number) => robot?.buffs.find((b) => b.kind === kind)?.value ?? 0;
 
@@ -443,29 +491,37 @@ export function deriveLiveRefereeValues(params: {
     }
   }
 
-  const voltageMv = 24000 - Math.min(1800, chassisPower * 8.5);
-  const currentMa = voltageMv > 0 ? (chassisPower * 1_000_000) / voltageMv : 0;
-  const voltageV = voltageMv / 1000;
-  const currentA = currentMa / 1000;
-  const yawDeg = rawSample?.['motor.gimbal_yaw'] ?? 0;
-  const yawRad = yawDeg * (Math.PI / 180);
-  const headingAngle = ((270 - yawDeg) % 360 + 360) % 360;
+  const voltageV =
+    finiteRaw(rawSample, 'battery_bus_voltage_v') ?? 24.0 - Math.min(2.4, chassisPower * 0.0085);
+  const voltageMv = finiteRaw(rawSample, 'chassis_voltage') ?? Math.round(voltageV * 1000);
+  const currentA =
+    finiteRaw(rawSample, 'battery_bus_current_a') ?? (voltageV > 0.1 ? chassisPower / voltageV : 0);
+  const currentMa = finiteRaw(rawSample, 'chassis_current') ?? Math.round(currentA * 1000);
 
-  const motorActivity =
-    controlSource === 'mcu' && mcuBoards.length > 0
-      ? Math.max(0.2, mcuBoards[0].canTxRateHz / 500)
-      : Math.max(0, chassisPower / Math.max(1, powerLimit));
-  const estWheelRpm = Math.sqrt(Math.max(0, chassisPower)) * 28;
-  const estTorqueNm = chassisPower > 0.5 ? Math.min(12, chassisPower / 18) : 0;
-  const muzzleSpeed = matchSnapshot?.muzzleSpeedMps ?? (isHeavy ? 16 : 25);
+  const yawRad =
+    finiteRaw(rawSample, 'gimbal_yaw_rad') ??
+    ((finiteRaw(rawSample, 'motor.gimbal_yaw') ?? 0) * Math.PI) / 180;
+  const pitchRad = finiteRaw(rawSample, 'gimbal_pitch_rad') ?? 0;
+  const headingAngle =
+    finiteRaw(rawSample, 'angle') ?? ((((yawRad * 180) / Math.PI) % 360 + 360) % 360);
+  const muzzleSpeed =
+    finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? (isHeavy ? 16 : 25);
+
+  const primaryMcuBoard = controlSource === 'mcu' ? mcuBoards[0] : undefined;
+  const syncTimestampMs =
+    finiteRaw(rawSample, 'SyncTimeStamp') ??
+    (primaryMcuBoard?.uptimeUs !== undefined
+      ? Math.round(primaryMcuBoard.uptimeUs / 1000)
+      : Math.round(timeSec * 1000));
 
   return {
     ...(rawSample ?? {}),
     // 0x0001 game_status
     game_type: gameType,
     game_progress: matchSnapshot?.stage ?? 0,
-    stage_remain_time: matchSnapshot?.phaseRemainingSeconds ?? 0,
-    SyncTimeStamp: Math.round(timeSec * 1000),
+    stage_remain_time:
+      finiteRaw(rawSample, 'stage_remain_time') ?? matchSnapshot?.phaseRemainingSeconds ?? 0,
+    SyncTimeStamp: syncTimestampMs,
 
     // 0x0002 game_result
     winner: matchSnapshot?.winnerTeam ?? 0,
@@ -478,10 +534,18 @@ export function deriveLiveRefereeValues(params: {
     damage_difference: Math.round(allyDamage - enemyDamage),
     outpost_R_HP: matchSnapshot?.redOutpostHp ?? 1500,
     outpost_B_HP: matchSnapshot?.blueOutpostHp ?? 1500,
-    ally_base_HP: allyTeam === 'blue' ? (matchSnapshot?.blueBaseHp ?? 5000) : (matchSnapshot?.redBaseHp ?? 5000),
-    enemy_base_HP: allyTeam === 'blue' ? (matchSnapshot?.redBaseHp ?? 5000) : (matchSnapshot?.blueBaseHp ?? 5000),
-    ally_control_degree: allyTeam === 'blue' ? (matchSnapshot?.blueControl ?? 0) : (matchSnapshot?.redControl ?? 0),
-    enemy_control_degree: allyTeam === 'blue' ? (matchSnapshot?.redControl ?? 0) : (matchSnapshot?.blueControl ?? 0),
+    ally_base_HP:
+      allyTeam === 'blue'
+        ? (matchSnapshot?.blueBaseHp ?? 5000)
+        : (matchSnapshot?.redBaseHp ?? 5000),
+    enemy_base_HP:
+      allyTeam === 'blue'
+        ? (matchSnapshot?.redBaseHp ?? 5000)
+        : (matchSnapshot?.blueBaseHp ?? 5000),
+    ally_control_degree:
+      allyTeam === 'blue' ? (matchSnapshot?.blueControl ?? 0) : (matchSnapshot?.redControl ?? 0),
+    enemy_control_degree:
+      allyTeam === 'blue' ? (matchSnapshot?.redControl ?? 0) : (matchSnapshot?.blueControl ?? 0),
 
     // 0x0101 event_data
     event_data: eventBits1,
@@ -493,11 +557,11 @@ export function deriveLiveRefereeValues(params: {
     count: warnCount,
 
     // 0x0105 dart_info
-    dart_remaining_time: 0,
-    dart_info: 0,
-    last_target: 0,
-    target_hits: 0,
-    selected_target: 0,
+    dart_remaining_time: finiteRaw(rawSample, 'dart_remaining_time') ?? 0,
+    dart_info: finiteRaw(rawSample, 'dart_info') ?? 0,
+    last_target: finiteRaw(rawSample, 'last_target') ?? 0,
+    target_hits: finiteRaw(rawSample, 'target_hits') ?? 0,
+    selected_target: finiteRaw(rawSample, 'selected_target') ?? 0,
 
     // 0x0201 robot_status
     robot_id: effectiveId,
@@ -509,7 +573,8 @@ export function deriveLiveRefereeValues(params: {
     chassis_power_limit: powerLimit,
     bullet_speed_limit: isHeavy ? 16.5 : 25,
     power_management_gimbal_output: robot && !robot.isDisabled ? 1 : 0,
-    power_management_chassis_output: robot && !robot.isDisabled && robot.chassisCutSeconds <= 0 ? 1 : 0,
+    power_management_chassis_output:
+      robot && !robot.isDisabled && robot.chassisCutSeconds <= 0 ? 1 : 0,
     power_management_shooter_output: robot && !robot.isDisabled && !robot.isHeatLocked ? 1 : 0,
 
     // 0x0202 power_heat_data
@@ -522,8 +587,8 @@ export function deriveLiveRefereeValues(params: {
     shooter_42mm_barrel_heat: isHeavy ? heat : 0,
 
     // 0x0203 robot_pos
-    x: rawSample?.['robot_pos.x'] ?? 0,
-    y: rawSample?.['robot_pos.y'] ?? 0,
+    x: finiteRaw(rawSample, 'x', 'robot_pos.x') ?? 0,
+    y: finiteRaw(rawSample, 'y', 'robot_pos.y') ?? 0,
     angle: headingAngle,
 
     // 0x0204 buff
@@ -534,16 +599,16 @@ export function deriveLiveRefereeValues(params: {
     attack_buff: buffOf(5),
 
     // 0x0206 hurt_data
-    armor_id: 0,
-    HP_deduction_reason: 0,
-    hit_sequence: 0,
-    hit_position_x: 0,
-    hit_position_y: 0,
+    armor_id: finiteRaw(rawSample, 'armor_id') ?? 0,
+    HP_deduction_reason: finiteRaw(rawSample, 'HP_deduction_reason') ?? 0,
+    hit_sequence: finiteRaw(rawSample, 'hit_sequence') ?? 0,
+    hit_position_x: finiteRaw(rawSample, 'hit_position_x') ?? 0,
+    hit_position_y: finiteRaw(rawSample, 'hit_position_y') ?? 0,
 
     // 0x0207 shoot_data
     bullet_type: isHeavy ? 2 : 1,
     shooter_number: isHeavy ? 3 : 1,
-    launching_frequency: heat > 0.5 ? Math.round(6 + motorActivity * 8) : 0,
+    launching_frequency: finiteRaw(rawSample, 'launching_frequency') ?? 0,
     initial_speed: muzzleSpeed,
 
     // 0x0208 projectile_allowance
@@ -557,12 +622,12 @@ export function deriveLiveRefereeValues(params: {
     rfid_status_2: robot?.rfidMask2 ?? 0,
 
     // 0x020B ground_robot_position
-    heavyengineer_x: 0,
-    heavyengineer_y: 0,
-    standard_3_x: 0,
-    standard_3_y: 0,
-    standard_4_x: 0,
-    standard_4_y: 0,
+    heavyengineer_x: finiteRaw(rawSample, 'heavyengineer_x') ?? 0,
+    heavyengineer_y: finiteRaw(rawSample, 'heavyengineer_y') ?? 0,
+    standard_3_x: finiteRaw(rawSample, 'standard_3_x') ?? 0,
+    standard_3_y: finiteRaw(rawSample, 'standard_3_y') ?? 0,
+    standard_4_x: finiteRaw(rawSample, 'standard_4_x') ?? 0,
+    standard_4_y: finiteRaw(rawSample, 'standard_4_y') ?? 0,
 
     // 0x020D sentry_info
     out_of_combat: (robot?.outOfCombatSeconds ?? 0) <= 0 ? 1 : 0,
@@ -579,142 +644,28 @@ export function deriveLiveRefereeValues(params: {
     receiver_id: effectiveId + 0x0100,
     user_data_length: matchSnapshot?.customUiGraphics.length ?? 0,
 
-    // Motors & Actuators
-    wheel_left_rpm:
-      rawSample?.['motor.wheel_l_rpm'] ?? estWheelRpm * (0.98 + 0.04 * Math.sin(timeSec * 3)),
-    wheel_right_rpm:
-      rawSample?.['motor.wheel_r_rpm'] ?? estWheelRpm * (0.98 - 0.04 * Math.sin(timeSec * 3)),
-    wheel_left_torque_nm: estTorqueNm,
-    wheel_right_torque_nm: estTorqueNm * 0.98,
+    // Motors & Actuators (real physics / MCU HIL telemetry only)
+    chassis_speed_mps: finiteRaw(rawSample, 'chassis_speed_mps', 'chassis.speed_mps') ?? 0,
+    wheel_left_rpm: finiteRaw(rawSample, 'wheel_left_rpm', 'motor.wheel_l_rpm') ?? 0,
+    wheel_right_rpm: finiteRaw(rawSample, 'wheel_right_rpm', 'motor.wheel_r_rpm') ?? 0,
+    wheel_left_torque_nm: finiteRaw(rawSample, 'wheel_left_torque_nm') ?? 0,
+    wheel_right_torque_nm: finiteRaw(rawSample, 'wheel_right_torque_nm') ?? 0,
     gimbal_yaw_rad: yawRad,
-    gimbal_pitch_rad: rawSample?.['gimbal_pitch_rad'] ?? 0,
-    feeder_rpm: heat > 0.5 ? 120 + motorActivity * 60 : 0,
-    friction_wheel_rpm: robot?.isAlive ? 5800 + Math.round(motorActivity * 400) : 0,
+    gimbal_pitch_rad: pitchRad,
+    feeder_rpm: finiteRaw(rawSample, 'feeder_rpm') ?? 0,
+    friction_wheel_rpm: finiteRaw(rawSample, 'friction_wheel_rpm') ?? 0,
 
     // Battery
     battery_bus_voltage_v: voltageV,
     battery_bus_current_a: currentA,
     battery_bus_power_w: chassisPower,
-    battery_voltage_drop_v: Math.max(0, 24 - voltageV),
+    battery_voltage_drop_v: Math.max(0, 24.0 - voltageV),
 
     // Supercapacitor
     cap_energy_pct: capRatio * 100,
-    cap_energy_j: capRatio * 2000,
-    cap_terminal_v: 10 + capRatio * 14,
+    cap_energy_j: capEnergyJ,
+    cap_terminal_v: capTerminalV,
     cap_virtual_buffer_j: bufferEnergy,
     cap_target_power_w: powerLimit,
-  };
-}
-
-/** Deterministic demo waveform generator covering all 2027 Referee + Motor + Battery + Capacitor fields. */
-export function buildDemoRefereeSample(timeSec: number): OscilloscopeSample {
-  const power = 48 + 24 * Math.sin(timeSec * 1.1) + 8 * Math.sin(timeSec * 3.4);
-  const buffer = Math.max(12, Math.min(60, 44 + 14 * Math.cos(timeSec * 0.65)));
-  const capRatio = buffer / 60;
-  const heat = Math.max(0, 45 + 36 * Math.sin(timeSec * 0.85));
-  const voltageMv = 24000 - power * 9;
-  const currentMa = (power / Math.max(1, voltageMv / 1000)) * 1000;
-  return {
-    timestampS: timeSec,
-    values: {
-      game_type: 1,
-      game_progress: 4,
-      stage_remain_time: Math.max(0, 420 - timeSec),
-      SyncTimeStamp: Math.round(timeSec * 1000),
-      winner: 0,
-      ally_1_robot_HP: Math.max(80, Math.round(250 + 18 * Math.sin(timeSec * 0.25))),
-      ally_3_robot_HP: Math.max(40, Math.round(185 + 15 * Math.cos(timeSec * 0.35))),
-      ally_4_robot_HP: 200,
-      ally_7_robot_HP: 400,
-      damage_difference: Math.round(120 + 60 * Math.sin(timeSec * 0.3)),
-      outpost_R_HP: 1500,
-      outpost_B_HP: 1350,
-      ally_base_HP: 5000,
-      enemy_base_HP: 4850,
-      ally_control_degree: Math.min(100, Math.round(45 + 10 * Math.sin(timeSec * 0.2))),
-      enemy_control_degree: 30,
-      event_data: 1,
-      event_data_2: 0,
-      level: 0,
-      offending_robot_id: 0,
-      count: 0,
-      dart_remaining_time: Math.max(0, Math.round(15 - (timeSec % 15))),
-      dart_info: 0,
-      last_target: 1,
-      target_hits: 2,
-      selected_target: 2,
-      robot_id: 3,
-      robot_level: 1,
-      current_HP: Math.max(40, Math.round(185 + 15 * Math.cos(timeSec * 0.35))),
-      maximum_HP: 200,
-      shooter_barrel_cooling_value: 20,
-      shooter_barrel_heat_limit: 100,
-      chassis_power_limit: 80,
-      bullet_speed_limit: 25,
-      power_management_gimbal_output: 1,
-      power_management_chassis_output: 1,
-      power_management_shooter_output: 1,
-      chassis_power: power,
-      buffer_energy: buffer,
-      chassis_voltage: voltageMv,
-      chassis_current: currentMa,
-      shooter_17mm_barrel_heat: heat,
-      shooter_17mm_1_barrel_heat: heat,
-      shooter_42mm_barrel_heat: 0,
-      x: 14 + 4.5 * Math.cos(timeSec * 0.4),
-      y: 7.5 + 2.5 * Math.sin(timeSec * 0.4),
-      angle: ((timeSec * 45) % 360 + 360) % 360,
-      recovery_buff: 10,
-      cooling_buff: 20,
-      defence_buff: 25,
-      vulnerability_buff: 0,
-      attack_buff: 50,
-      armor_id: 1,
-      HP_deduction_reason: 0,
-      hit_sequence: Math.floor(timeSec / 3),
-      hit_position_x: 12,
-      hit_position_y: -8,
-      bullet_type: 1,
-      shooter_number: 1,
-      launching_frequency: heat > 30 ? 12 : 0,
-      initial_speed: 24.4 + 0.35 * Math.sin(timeSec * 1.7),
-      projectile_allowance_17mm: Math.max(0, 120 - Math.floor(timeSec * 2)),
-      projectile_allowance_42mm: 0,
-      remaining_gold_coin: 350,
-      projectile_allowance_fortress: 200,
-      rfid_status: 1,
-      rfid_status_2: 0,
-      heavyengineer_x: 11.2,
-      heavyengineer_y: 6.4,
-      standard_3_x: 14 + 4.5 * Math.cos(timeSec * 0.4),
-      standard_3_y: 7.5 + 2.5 * Math.sin(timeSec * 0.4),
-      standard_4_x: 16.5,
-      standard_4_y: 8.1,
-      out_of_combat: 1,
-      free_respawn_ready: 0,
-      team_ammo_quota_left: 550,
-      rune_available: 1,
-      data_cmd_id: 0x0101,
-      sender_id: 3,
-      receiver_id: 0x0103,
-      user_data_length: 15,
-      wheel_left_rpm: 210 * Math.sin(timeSec * 1.4) + 25 * Math.sin(timeSec * 5.2),
-      wheel_right_rpm: 205 * Math.sin(timeSec * 1.4 + 0.3),
-      wheel_left_torque_nm: 3.2 * Math.sin(timeSec * 1.4),
-      wheel_right_torque_nm: 3.1 * Math.sin(timeSec * 1.4 + 0.3),
-      gimbal_yaw_rad: 0.75 * Math.cos(timeSec * 1.1),
-      gimbal_pitch_rad: 0.22 * Math.sin(timeSec * 0.9),
-      feeder_rpm: heat > 30 ? 180 : 0,
-      friction_wheel_rpm: 6200,
-      battery_bus_voltage_v: voltageMv / 1000,
-      battery_bus_current_a: currentMa / 1000,
-      battery_bus_power_w: power,
-      battery_voltage_drop_v: (24000 - voltageMv) / 1000,
-      cap_energy_pct: capRatio * 100,
-      cap_energy_j: capRatio * 2000,
-      cap_terminal_v: 10 + capRatio * 14,
-      cap_virtual_buffer_j: buffer,
-      cap_target_power_w: 80,
-    },
   };
 }

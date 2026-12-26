@@ -53,6 +53,27 @@ export type {
 
 export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
 
+export type McuRuntimePhase = 'idle' | 'starting' | 'running' | 'error';
+
+export interface McuRuntimeTelemetry {
+  phase: McuRuntimePhase;
+  /** Real-time factor (0 while idle/starting/error). */
+  rtf: number;
+  /** Process/MCU load percentage (-1 when unavailable). */
+  loadPct: number;
+  /** Host system CPU percentage (-1 when unavailable). */
+  systemCpuPct: number;
+  error: string | null;
+}
+
+export const DEFAULT_MCU_RUNTIME: McuRuntimeTelemetry = {
+  phase: 'idle',
+  rtf: 0,
+  loadPct: -1,
+  systemCpuPct: -1,
+  error: null,
+};
+
 export interface DesktopUpdateState {
   mode: DesktopUpdateMode;
   status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline';
@@ -205,6 +226,7 @@ export interface AppCommandBus {
   leaveRoom?: () => Promise<void> | void;
   setReady?: (ready: boolean) => Promise<void> | void;
   selectSeat?: (robotId: number, role: 0 | 1) => Promise<void> | void;
+  setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;
   kickMember?: (peerId: string) => Promise<void> | void;
   startMatch?: () => Promise<void> | void;
   updateLobbyRules?: (rules: LobbyRules) => Promise<void> | void;

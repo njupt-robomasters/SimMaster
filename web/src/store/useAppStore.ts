@@ -44,6 +44,7 @@ import {
 import {
   fromPersistedScreen,
   loadFreshPersistedSession,
+  purgeLegacyLocalSession,
   type BootRestoreDecision,
 } from '@/app/SessionPersistence';
 import {
@@ -51,6 +52,9 @@ import {
   type ClearWebCachesOptions,
   type ClearWebCachesResult,
 } from '@/identity';
+import { audioManager, readPersistedAudioSettings } from '@/audio';
+import { offlineLogger } from '@/logging';
+import { APP_BUILD_ID } from '@/version';
 import {
   detectInitialLanguagePreference,
   LANGUAGE_STORAGE_KEY,
@@ -68,22 +72,27 @@ import {
   DEFAULT_VENUES,
   DEFAULT_VT13_STATE,
 } from './catalog';
-import type {
-  AppCommandBus,
-  AppScreen,
-  ArenaCatalogEntry,
-  AudioConfig,
-  DesktopHandoffState,
-  DesktopUpdateState,
-  OverlayId,
-  RobotCatalogEntry,
-  SettingsOverlayMode,
-  SettingsTabId,
-  ToastItem,
-  ToastKind,
-  VenueCatalogEntry,
-  Vt13ControlState,
+import {
+  DEFAULT_MCU_RUNTIME,
+  type AppCommandBus,
+  type AppScreen,
+  type ArenaCatalogEntry,
+  type AudioConfig,
+  type DesktopHandoffState,
+  type DesktopUpdateState,
+  type McuRuntimePhase,
+  type McuRuntimeTelemetry,
+  type OverlayId,
+  type RobotCatalogEntry,
+  type SettingsOverlayMode,
+  type SettingsTabId,
+  type ToastItem,
+  type ToastKind,
+  type VenueCatalogEntry,
+  type Vt13ControlState,
 } from './types';
+
+export { DEFAULT_MCU_RUNTIME };
 
 export const MAX_OSCILLOSCOPE_SAMPLES = 1200;
 
@@ -166,6 +175,7 @@ export interface AppStoreState {
   desktopSystemUsername: string | null;
   cameraMode: CameraMode;
   bootDecision: BootRestoreDecision | null;
+  versionUpdatedModalOpen: boolean;
 
   // Localization
   language: LanguagePreference;
@@ -197,6 +207,7 @@ export interface AppStoreState {
   // Simulation Telemetry
   matchSnapshot: MatchSnapshot | null;
   perfStats: SimPerformanceStats;
+  mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
   lanWebServerStatus: LanWebServerStatus;
@@ -238,6 +249,7 @@ export interface AppStoreState {
   openArenaEscModal: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
+  setVersionUpdatedModalOpen: (open: boolean) => void;
   setHostMigration: (migration: HostMigrationSnapshot | null) => void;
   enterMultiplayer: () => void;
   requestMultiplayerEntry: () => void;
@@ -289,6 +301,8 @@ export interface AppStoreState {
   // Actions — Telemetry & Simulation
   setMatchSnapshot: (snapshot: MatchSnapshot | null) => void;
   setPerfStats: (stats: SimPerformanceStats) => void;
+  setMcuRuntime: (patch: Partial<McuRuntimeTelemetry>) => void;
+  resetMcuRuntime: (phase?: McuRuntimePhase) => void;
   setMcuBoards: (boards: McuBoardTelemetry[]) => void;
   updateMcuBoard: (boardId: string, patch: Partial<McuBoardTelemetry>) => void;
   setSensorsStatus: (status: SensorsBridgeStatus) => void;
@@ -365,8 +379,12 @@ function cloneDefaultRenderQuality(): RenderQualityConfig {
 
 export function readHydratedSessionInitials() {
   if (typeof window === 'undefined') return null;
+  purgeLegacyLocalSession();
   const persisted = loadFreshPersistedSession();
   if (!persisted) return null;
+  if (persisted.buildVersion && persisted.buildVersion !== APP_BUILD_ID) {
+    return null;
+  }
   const screen = fromPersistedScreen(persisted.screen);
   return {
     // Only restore valid non-room routes synchronously so F5 never flashes MainMenuPanel
@@ -379,6 +397,19 @@ export function readHydratedSessionInitials() {
     controlSource: persisted.controlSource,
     cameraMode: persisted.cameraMode,
   };
+}
+
+function readInitialAudioConfig(): AudioConfig {
+  const saved = readPersistedAudioSettings();
+  return {
+    enabled: saved.muted !== undefined ? !saved.muted : DEFAULT_AUDIO_CONFIG.enabled,
+    bgmVolume: saved.bgmVolume ?? DEFAULT_AUDIO_CONFIG.bgmVolume,
+    sfxVolume: saved.sfxVolume ?? DEFAULT_AUDIO_CONFIG.sfxVolume,
+  };
+}
+
+function readInitialLogLevel(): LogLevel {
+  return offlineLogger.getLevel();
 }
 
 function createInitialDataState(hydrateFromStorage = false) {
@@ -394,6 +425,7 @@ function createInitialDataState(hydrateFromStorage = false) {
     desktopSystemUsername: null as string | null,
     cameraMode: (hydrated?.cameraMode ?? 3) as CameraMode,
     bootDecision: null as BootRestoreDecision | null,
+    versionUpdatedModalOpen: false,
     language: detectInitialLanguagePreference(),
     capabilities: {
       ...DEFAULT_WEB_CAPABILITIES,
@@ -418,6 +450,7 @@ function createInitialDataState(hydrateFromStorage = false) {
     controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
     matchSnapshot: null as MatchSnapshot | null,
     perfStats: { ...INITIAL_PERF_STATS },
+    mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
     mcuBoards: [] as McuBoardTelemetry[],
     sensorsStatus: { ...DEFAULT_SENSORS_STATUS, availableWslDistros: [...DEFAULT_SENSORS_STATUS.availableWslDistros] },
     lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
@@ -436,8 +469,8 @@ function createInitialDataState(hydrateFromStorage = false) {
       stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
     },
     keyBindings: { ...NATIVE_KEY_BINDINGS },
-    audioConfig: { ...DEFAULT_AUDIO_CONFIG },
-    logLevel: 'Info' as LogLevel,
+    audioConfig: hydrateFromStorage ? readInitialAudioConfig() : { ...DEFAULT_AUDIO_CONFIG },
+    logLevel: hydrateFromStorage ? readInitialLogLevel() : ('Info' as LogLevel),
     logStats: null as LogStorageStats | null,
     assetCacheSummary: null as AssetCacheSummary | null,
     physicsError: null as string | null,
@@ -470,7 +503,45 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...createInitialDataState(true),
 
-  setScreen: (screen) => set({ screen }),
+  setScreen: (screen) =>
+    set((s) => {
+      if (screen === s.screen) return {};
+      const leavingArena = s.screen === 'arena' && screen !== 'arena';
+      const cleanedOverlays = leavingArena
+        ? {
+            openOverlays: {
+              ...s.openOverlays,
+              oscilloscope: false,
+              vt13: false,
+              playerSettings: false,
+              touchEditor: false,
+            },
+          }
+        : {};
+      if (s.controlSource === 'mcu') {
+        if (screen !== 'arena') {
+          return {
+            screen,
+            ...cleanedOverlays,
+            mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+            mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+          };
+        }
+        if (s.selectedTeam !== 'spectator' && s.selectedRobotId > 0) {
+          return {
+            screen,
+            mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
+            perfStats: {
+              ...s.perfStats,
+              localRobotTimeScale: 0,
+              isLocalSlowdownActive: false,
+            },
+            mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+          };
+        }
+      }
+      return { screen, ...cleanedOverlays };
+    }),
 
   openOverlay: (overlay) =>
     set((s) => ({
@@ -520,13 +591,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setBootDecision: (bootDecision) => set({ bootDecision }),
+  setVersionUpdatedModalOpen: (versionUpdatedModalOpen) => set({ versionUpdatedModalOpen }),
   setHostMigration: (hostMigration) => set({ hostMigration }),
 
   enterMultiplayer: () => {
     const state = get();
     set({
       pendingMultiplayerEntry: false,
-      screen: state.currentRoom ? 'room' : 'lobby',
+      screen: state.currentRoom ? 'arena' : 'lobby',
     });
   },
 
@@ -585,17 +657,45 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setCapabilities: (capabilities) =>
-    set((s) => ({
-      capabilities,
-      controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
-    })),
+    set((s) => {
+      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
+      return {
+        capabilities,
+        controlSource: dropMcu ? 'direct' : s.controlSource,
+        ...(dropMcu
+          ? {
+              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+              perfStats: {
+                ...s.perfStats,
+                localRobotTimeScale: 1,
+                isLocalSlowdownActive: false,
+                engineBackend: 'mujoco-wasm',
+              },
+              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+            }
+          : {}),
+      };
+    }),
 
   patchCapabilities: (patch) =>
     set((s) => {
       const capabilities = { ...s.capabilities, ...patch };
+      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
       return {
         capabilities,
-        controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+        controlSource: dropMcu ? 'direct' : s.controlSource,
+        ...(dropMcu
+          ? {
+              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+              perfStats: {
+                ...s.perfStats,
+                localRobotTimeScale: 1,
+                isLocalSlowdownActive: false,
+                engineBackend: 'mujoco-wasm',
+              },
+              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+            }
+          : {}),
       };
     }),
 
@@ -641,6 +741,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         typeof welcome.systemUserName === 'string' && welcome.systemUserName.trim().length > 0
           ? welcome.systemUserName.trim()
           : null;
+      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
       return {
         capabilities,
         lease: welcome.lease,
@@ -651,7 +752,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
         isEngineConnecting: false,
-        controlSource: !capabilities.canRunRenodeMcu && s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+        controlSource: dropMcu ? 'direct' : s.controlSource,
+        ...(dropMcu
+          ? {
+              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+              perfStats: {
+                ...s.perfStats,
+                localRobotTimeScale: 1,
+                isLocalSlowdownActive: false,
+                engineBackend: 'mujoco-wasm',
+              },
+            }
+          : {}),
       };
     }),
 
@@ -664,12 +776,24 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
       const fallbackBackend: RenderBackendId =
         s.activeRenderBackendId === 'simrender-shm' ? 'three-webgpu' : s.activeRenderBackendId;
+      const wasMcu = s.controlSource === 'mcu';
       return {
         capabilities: webCaps,
         lease: { ...INITIAL_LEASE },
         isEngineConnecting: false,
         activeRenderBackendId: fallbackBackend,
-        controlSource: s.controlSource === 'mcu' ? 'direct' : s.controlSource,
+        controlSource: wasMcu ? 'direct' : s.controlSource,
+        mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+        ...(wasMcu
+          ? {
+              perfStats: {
+                ...s.perfStats,
+                localRobotTimeScale: 1,
+                isLocalSlowdownActive: false,
+                engineBackend: 'mujoco-wasm',
+              },
+            }
+          : {}),
         mcuBoards: [],
         lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
         simRenderStatus: { ...INITIAL_SIM_RENDER },
@@ -782,33 +906,155 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const arena = s.arenaCatalog.find((a) => a.id === arenaId);
       const validSeats = s.selectedTeam === 'red' ? arena?.redSeatIds : arena?.blueSeatIds;
       const keepSeat = s.selectedTeam === 'spectator' || (validSeats?.includes(s.selectedRobotId) ?? false);
+      const nextRobotId = keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam);
+      const resetMcu =
+        arenaId !== s.arenaId &&
+        s.controlSource === 'mcu' &&
+        s.screen === 'arena' &&
+        s.selectedTeam !== 'spectator';
       return {
         arenaId,
-        selectedRobotId: keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam),
+        selectedRobotId: nextRobotId,
+        ...(resetMcu
+          ? {
+              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
+              perfStats: {
+                ...s.perfStats,
+                localRobotTimeScale: 0,
+                isLocalSlowdownActive: false,
+              },
+              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+            }
+          : {}),
       };
     }),
 
   setVenueId: (venueId) => set({ venueId }),
-  setSelectedProfileId: (selectedProfileId) => set({ selectedProfileId }),
+
+  setSelectedProfileId: (selectedProfileId) =>
+    set((s) => {
+      const resetMcu =
+        selectedProfileId !== s.selectedProfileId &&
+        s.controlSource === 'mcu' &&
+        s.screen === 'arena' &&
+        s.selectedTeam !== 'spectator';
+      if (!resetMcu) return { selectedProfileId };
+      return {
+        selectedProfileId,
+        mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
+        perfStats: {
+          ...s.perfStats,
+          localRobotTimeScale: 0,
+          isLocalSlowdownActive: false,
+        },
+        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+      };
+    }),
 
   setSelectedTeam: (selectedTeam) =>
-    set((s) => ({
-      selectedTeam,
-      selectedRobotId: pickDefaultSeat(s.arenaCatalog, s.arenaId, selectedTeam),
-    })),
+    set((s) => {
+      const nextRobotId = pickDefaultSeat(s.arenaCatalog, s.arenaId, selectedTeam);
+      if (selectedTeam !== s.selectedTeam && s.controlSource === 'mcu' && s.screen === 'arena') {
+        if (selectedTeam === 'spectator') {
+          return {
+            selectedTeam,
+            selectedRobotId: nextRobotId,
+            mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+            perfStats: {
+              ...s.perfStats,
+              localRobotTimeScale: 1,
+              isLocalSlowdownActive: false,
+            },
+            mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+          };
+        }
+        return {
+          selectedTeam,
+          selectedRobotId: nextRobotId,
+          mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
+          perfStats: {
+            ...s.perfStats,
+            localRobotTimeScale: 0,
+            isLocalSlowdownActive: false,
+          },
+          mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+        };
+      }
+      return {
+        selectedTeam,
+        selectedRobotId: nextRobotId,
+      };
+    }),
 
-  setSelectedRobotId: (selectedRobotId) => set({ selectedRobotId }),
+  setSelectedRobotId: (selectedRobotId) =>
+    set((s) => {
+      const resetMcu =
+        selectedRobotId !== s.selectedRobotId &&
+        s.controlSource === 'mcu' &&
+        s.screen === 'arena' &&
+        s.selectedTeam !== 'spectator';
+      if (!resetMcu) return { selectedRobotId };
+      return {
+        selectedRobotId,
+        mcuRuntime: {
+          ...DEFAULT_MCU_RUNTIME,
+          phase: selectedRobotId > 0 ? 'starting' : 'idle',
+        },
+        perfStats: {
+          ...s.perfStats,
+          localRobotTimeScale: 0,
+          isLocalSlowdownActive: false,
+        },
+        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+      };
+    }),
 
   setControlSource: (controlSource) =>
     set((s) => {
       if (controlSource === 'mcu' && !s.capabilities.canRunRenodeMcu) {
         return {};
       }
-      return { controlSource };
+      if (controlSource === 'mcu') {
+        if (s.controlSource === 'mcu') {
+          return {};
+        }
+        return {
+          controlSource: 'mcu',
+          mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
+          perfStats: {
+            ...s.perfStats,
+            localRobotTimeScale: 0,
+            isLocalSlowdownActive: false,
+          },
+          mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+        };
+      }
+      if (s.controlSource === 'direct' && s.mcuRuntime.phase === 'idle') {
+        return {};
+      }
+      return {
+        controlSource: 'direct',
+        mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
+        perfStats: {
+          ...s.perfStats,
+          localRobotTimeScale: 1,
+          isLocalSlowdownActive: false,
+          engineBackend: 'mujoco-wasm',
+        },
+        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
+      };
     }),
 
   setMatchSnapshot: (matchSnapshot) => set({ matchSnapshot }),
   setPerfStats: (perfStats) => set({ perfStats }),
+  setMcuRuntime: (patch) =>
+    set((s) => ({
+      mcuRuntime: { ...s.mcuRuntime, ...patch },
+    })),
+  resetMcuRuntime: (phase = 'idle') =>
+    set({
+      mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase },
+    }),
   setMcuBoards: (mcuBoards) => set({ mcuBoards }),
 
   updateMcuBoard: (boardId, patch) =>
@@ -843,7 +1089,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         identity,
         pendingMultiplayerEntry: shouldEnterLobby ? false : s.pendingMultiplayerEntry,
         openOverlays: shouldEnterLobby ? { ...s.openOverlays, identityModal: false } : s.openOverlays,
-        screen: shouldEnterLobby ? (s.currentRoom ? 'room' : 'lobby') : s.screen,
+        screen: shouldEnterLobby ? (s.currentRoom ? 'arena' : 'lobby') : s.screen,
       };
     }),
 
@@ -955,7 +1201,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   patchAudioConfig: (patch) => {
     const next: AudioConfig = { ...get().audioConfig, ...patch };
     set({ audioConfig: next });
-    get().commands.syncAudioConfig?.(next);
+    const syncCmd = get().commands.syncAudioConfig;
+    if (syncCmd) {
+      syncCmd(next);
+    } else {
+      audioManager.setBgmVolume(next.bgmVolume);
+      audioManager.setSfxVolume(next.sfxVolume);
+      audioManager.setMuted(!next.enabled);
+    }
   },
 
   setLogLevel: (logLevel) => {
@@ -969,13 +1222,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   clearNonIdentityWebCaches: async (options) => {
     const result = await clearAllWebCachesPreservingIdentity({
+      ...options,
       beforeClear: async () => {
-        await options?.beforeClear?.();
-        if (!options?.beforeClear) {
+        if (options?.beforeClear) {
+          await options.beforeClear();
+        } else {
           await get().commands.clearAssetCache?.();
         }
       },
-      ...options,
     });
     set({
       assetCacheSummary: null,

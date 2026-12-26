@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ArenaId, MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
+import { MatchStage, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { useAppStore } from '@/store';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import { TabMatchStatsModal } from './TabMatchStatsModal';
 import {
@@ -98,6 +99,12 @@ export function OfficialAuxPanelsHost({
   const onBigMapOpenChangeRef = useRef(onBigMapOpenChange);
   onBigMapOpenChangeRef.current = onBigMapOpenChange;
 
+  // Reset auxiliary panels cleanly whenever the active arena changes.
+  useEffect(() => {
+    setActivePanel(null);
+    mapOpenedAtRef.current = 0;
+  }, [snapshot.arenaId]);
+
   // Clear live panel when disabled or when switching into spectator mode while holding Tab.
   useEffect(() => {
     if (disabled) {
@@ -110,24 +117,52 @@ export function OfficialAuxPanelsHost({
     }
   }, [disabled, resolvedIsSpectator]);
 
-  // Auto-dismiss Big Map immediately if a higher-priority blocking modal mounts while open.
+  // Auto-dismiss Big Map immediately on Settlement or if a higher-priority blocking modal opens
+  // (store subscription + user-interaction check, zero document.body MutationObserver overhead).
   useEffect(() => {
-    if (activePanel !== 'map' || typeof document === 'undefined') return;
-    if (hasBlockingModalOpen()) {
-      setActivePanel(null);
+    if (activePanel !== 'map') return;
+    const dismissMap = () => {
+      setActivePanel((prev) => (prev === 'map' ? null : prev));
       mapOpenedAtRef.current = 0;
+    };
+    if (snapshot.stage === MatchStage.Settlement || hasBlockingModalOpen()) {
+      dismissMap();
       return;
     }
-    if (typeof MutationObserver === 'undefined' || !document.body) return;
-    const observer = new MutationObserver(() => {
-      if (hasBlockingModalOpen()) {
-        setActivePanel((prev) => (prev === 'map' ? null : prev));
-        mapOpenedAtRef.current = 0;
+
+    const unsubStore = useAppStore.subscribe((state) => {
+      const ov = state.openOverlays;
+      if (ov.settings || ov.playerSettings || ov.identityModal || ov.takeoverPrompt || ov.touchEditor) {
+        dismissMap();
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [activePanel]);
+
+    if (typeof window === 'undefined') {
+      return () => unsubStore();
+    }
+
+    let scheduled = false;
+    const scheduleModalCheck = () => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        if (stateRef.current.activePanel === 'map' && hasBlockingModalOpen()) {
+          dismissMap();
+        }
+      });
+    };
+
+    window.addEventListener('pointerdown', scheduleModalCheck);
+    window.addEventListener('click', scheduleModalCheck);
+    window.addEventListener('keydown', scheduleModalCheck);
+    return () => {
+      unsubStore();
+      window.removeEventListener('pointerdown', scheduleModalCheck);
+      window.removeEventListener('click', scheduleModalCheck);
+      window.removeEventListener('keydown', scheduleModalCheck);
+    };
+  }, [activePanel, snapshot.stage]);
 
   // Ref-backed listener keeps window handlers stable across 25Hz snapshot ticks.
   const stateRef = useRef({

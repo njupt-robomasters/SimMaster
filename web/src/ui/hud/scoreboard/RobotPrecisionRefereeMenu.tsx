@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, Crosshair, UserPlus, RefreshCw, X } from 'lucide-react';
+import { RotateCcw, Crosshair, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import {
   CUSTOM_MAX_HP_MAX,
@@ -43,8 +43,10 @@ export function RobotPrecisionRefereeMenu({
   const currentHp = Math.max(0, Math.min(maxHp, Math.round(unit?.hp ?? maxHp)));
   const powerLimitW = Math.round(unit?.chassisPowerLimitWatts ?? 60);
   const isEjected = Boolean(unit?.isRedCardEjected);
-  const isUnpilotedOrOffline =
-    !unit || !unit.isOnline || !unit.isAlive || (!member?.isOnline && robotId !== localRobotId);
+  const isOfflineOrUnspawned =
+    !unit ||
+    !unit.isOnline ||
+    (!member && robotId !== localRobotId && unit.chassisPowerWatts < 0.5);
 
   const statusText = member
     ? `${member.displayName}${member.isHost ? ' ★房主' : member.isAdmin ? ' ◆管理' : ''}`
@@ -88,53 +90,9 @@ export function RobotPrecisionRefereeMenu({
         </button>
       </div>
 
-      {/* Precision HP / Max HP / Power Limit independent adjusters */}
-      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2">
-        <PrecisionNumericRow
-          label="当前血量"
-          hint={`/ ${maxHp}`}
-          value={currentHp}
-          min={0}
-          max={maxHp}
-          step={20}
-          disabled={isEjected}
-          dataTestId="ref-hp"
-          onCommit={(val) => onRefereeAction?.('set_hp', robotId, val)}
-        />
-        <PrecisionNumericRow
-          label="血量上限"
-          hint="HP"
-          value={maxHp}
-          min={CUSTOM_MAX_HP_MIN}
-          max={CUSTOM_MAX_HP_MAX}
-          step={50}
-          dataTestId="ref-max-hp"
-          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
-        />
-        <PrecisionNumericRow
-          label="底盘功率"
-          hint="W"
-          value={powerLimitW}
-          min={CUSTOM_POWER_LIMIT_MIN_W}
-          max={CUSTOM_POWER_LIMIT_MAX_W}
-          step={10}
-          dataTestId="ref-power-limit"
-          onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
-        />
-      </div>
-
-      {/* Tactical spawn, reset & force-login controls */}
-      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2">
+      {/* 1. Topmost 2-button row: Reset robot | Force login (offline) or Teleport spawn (online) */}
+      <div className="mt-2 border-t border-[#22344D] pt-2">
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            data-action="teleport_spawn"
-            onClick={() => onRefereeAction?.('teleport_spawn', robotId)}
-            className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-sky-500/45 bg-sky-950/60 py-1 text-[10.6px] font-semibold text-sky-200 hover:bg-sky-900/60"
-          >
-            <Crosshair className="h-3 w-3" />
-            回出生点
-          </button>
           <button
             type="button"
             data-action="reset_robot"
@@ -144,22 +102,31 @@ export function RobotPrecisionRefereeMenu({
             <RotateCcw className="h-3 w-3" />
             重置该车
           </button>
+          {isOfflineOrUnspawned ? (
+            <button
+              type="button"
+              data-action="force_login_robot"
+              onClick={() => onRefereeAction?.('force_login_robot', robotId)}
+              className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-emerald-400/60 bg-emerald-950/75 py-1 text-[10.6px] font-bold text-emerald-200 hover:bg-emerald-900/70"
+            >
+              <UserPlus className="h-3 w-3" />
+              强制上线
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-action="teleport_spawn"
+              onClick={() => onRefereeAction?.('teleport_spawn', robotId)}
+              className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-sky-500/45 bg-sky-950/60 py-1 text-[10.6px] font-semibold text-sky-200 hover:bg-sky-900/60"
+            >
+              <Crosshair className="h-3 w-3" />
+              回出生点
+            </button>
+          )}
         </div>
-
-        {isUnpilotedOrOffline && (
-          <button
-            type="button"
-            data-action="force_login_robot"
-            onClick={() => onRefereeAction?.('force_login_robot', robotId)}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-[3px] border border-emerald-400/55 bg-emerald-950/75 py-1 text-[10.8px] font-bold text-emerald-200 hover:bg-emerald-900/70"
-          >
-            <UserPlus className="h-3 w-3" />
-            强制上线到出生点
-          </button>
-        )}
       </div>
 
-      {/* Penalty and revive controls */}
+      {/* 2. Penalty (yellow/red cards) and revive controls */}
       <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-[#22344D] pt-2">
         <button
           type="button"
@@ -186,7 +153,7 @@ export function RobotPrecisionRefereeMenu({
         </button>
       </div>
 
-      {/* Level 1-10 quick controls */}
+      {/* 3. Level 1-10 quick controls */}
       {ctxMenu.meta.supportsLevel && (
         <div className="mt-2 space-y-1 border-t border-[#22344D] pt-2">
           <div className="flex items-center justify-between">
@@ -230,20 +197,39 @@ export function RobotPrecisionRefereeMenu({
         </div>
       )}
 
-      {/* Global match reset footer */}
-      <div className="mt-2 border-t border-[#22344D] pt-2">
-        <button
-          type="button"
-          data-action="reset_match"
-          onClick={() => {
-            onRefereeAction?.('reset_match');
-            onClose();
-          }}
-          className="inline-flex w-full items-center justify-center gap-1 rounded-[3px] border border-amber-400/45 bg-amber-950/45 py-1 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-900/50"
-        >
-          <RefreshCw className="h-3 w-3" />
-          重置比赛（恢复 2027 默认规则）
-        </button>
+      {/* 4. Precision HP (±20) / Max HP (±20) / Power Limit (±5) independent adjusters */}
+      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2">
+        <PrecisionNumericRow
+          label="当前血量"
+          hint={`/ ${maxHp}`}
+          value={currentHp}
+          min={0}
+          max={maxHp}
+          step={20}
+          disabled={isEjected}
+          dataTestId="ref-hp"
+          onCommit={(val) => onRefereeAction?.('set_hp', robotId, val)}
+        />
+        <PrecisionNumericRow
+          label="血量上限"
+          hint="HP"
+          value={maxHp}
+          min={CUSTOM_MAX_HP_MIN}
+          max={CUSTOM_MAX_HP_MAX}
+          step={20}
+          dataTestId="ref-max-hp"
+          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
+        />
+        <PrecisionNumericRow
+          label="底盘功率"
+          hint="W"
+          value={powerLimitW}
+          min={CUSTOM_POWER_LIMIT_MIN_W}
+          max={CUSTOM_POWER_LIMIT_MAX_W}
+          step={5}
+          dataTestId="ref-power-limit"
+          onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
+        />
       </div>
 
       {/* Room member management */}
@@ -357,7 +343,7 @@ function PrecisionNumericRow({
             }
           }}
           onKeyUp={(e) => e.stopPropagation()}
-          className="h-[24px] w-full min-w-0 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-1.5 text-center font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40"
+          className="h-[24px] w-full min-w-0 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-1.5 text-center font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         />
         <button
           type="button"

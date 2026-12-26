@@ -123,7 +123,7 @@ function OfficialBuffStripSvg({ items }: { items: readonly OfficialBuffDisplayIt
   );
 }
 
-function OfficialRobotBarConnectorSvg() {
+const OfficialRobotBarConnectorSvg = React.memo(function OfficialRobotBarConnectorSvg() {
   return (
     <svg width="140" height="116" viewBox="0 0 140 116" className="pointer-events-none block" aria-hidden="true">
       <defs>
@@ -141,7 +141,7 @@ function OfficialRobotBarConnectorSvg() {
       <line x1="104.2" y1="80" x2="98.2" y2="94.5" stroke="rgba(24,28,34,0.67)" strokeWidth="1.3" />
     </svg>
   );
-}
+});
 
 function OfficialMyRobotBadgeSvg({
   unitNumber, roleLabel, factionColor, expRatio, level, showLevel,
@@ -349,7 +349,7 @@ interface SnapshotLocalChassisEnergy {
   limitW: number;
 }
 
-export function BottomLeftStatusPanel({
+export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
   robot, snapshot, isSpectator, notices = [], robotNotices = [],
   outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
   moduleLinks, hudScale = 1,
@@ -559,4 +559,4 @@ export function BottomLeftStatusPanel({
       </div>
     </>
   );
-}
+});

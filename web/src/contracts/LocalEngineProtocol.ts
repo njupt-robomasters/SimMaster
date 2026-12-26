@@ -1,6 +1,12 @@
 import type { ClientKind, ControlLeaseState, EngineCapabilities } from './EngineCapabilities';
 import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
-import type { DirectControlInput, MatchSnapshot, McuBoardTelemetry, SensorsBridgeStatus } from './ISimulationSession';
+import type {
+  DirectControlInput,
+  MatchSnapshot,
+  McuBoardTelemetry,
+  SensorsBridgeStatus,
+  SensorSerialNodeInfo,
+} from './ISimulationSession';
 import type { RoomDirectoryEntry } from './NetworkTypes';
 
 export const LOCAL_ENGINE_DEFAULT_PORT = 18740;
@@ -247,6 +253,7 @@ export interface McuStartHilPayload {
   mips?: number | null;
   wheelFriction?: number | null;
   supplyVoltage?: number | null;
+  batteryResistanceMilliOhm?: number | null;
   publishHz?: number | null;
 }
 
@@ -335,6 +342,7 @@ export interface McuHilPosePayload {
   isGrounded: boolean;
   physicsStepMs: number;
   cpuLoadPct: number;
+  systemCpuPct?: number;
   memoryMb: number;
   circuitBreakerTrips: number;
   boards: McuBoardTelemetry[];
@@ -353,6 +361,7 @@ export interface McuHilStatusPayload {
   renodeAvailable: boolean;
   propJointCount: number;
   activeRemoteCount: number;
+  systemCpuPct?: number;
   boards: McuBoardTelemetry[];
   error?: string | null;
 }
@@ -370,6 +379,24 @@ export interface SensorsConfigurePayload {
   mid360TargetPort?: number | null;
   cdcSerialEnabled?: boolean | null;
   usbipPort?: number | null;
+  cameraExposureMs?: number | null;
+  cameraGainDb?: number | null;
+  cameraNodes?: string[] | null;
+  cameraVendorProduct?: string | null;
+  cameraModelName?: string | null;
+  cameraSerialNumber?: string | null;
+  cameraCustomName?: string | null;
+  cameraDeviceName?: string | null;
+  cameraSymlink?: string | null;
+  serialNodes?: SensorSerialNodeInfo[] | null;
+  serialVendorProduct?: string | null;
+  serialDeviceName?: string | null;
+  serialSerialNumber?: string | null;
+  serialSymlink?: string | null;
+  lidarSourceIp?: string | null;
+  lidarPointHz?: number | null;
+  lidarImuHz?: number | null;
+  lidarNoiseMm?: number | null;
 }
 
 export interface SensorsWslListResponse {

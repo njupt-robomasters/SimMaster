@@ -57,14 +57,20 @@ function resolveBuildDate(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
+function resolveBuildId(buildVersion: string): string {
+  return `${buildVersion}#${Date.now().toString(36)}`;
+}
+
 const APP_BUILD_VERSION = resolveGitBuildVersion();
 const APP_BUILD_DATE = resolveBuildDate();
+const APP_BUILD_ID = resolveBuildId(APP_BUILD_VERSION);
 
 export default defineConfig({
   base: './',
   define: {
     __SIMMASTER_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
     __SIMMASTER_BUILD_DATE__: JSON.stringify(APP_BUILD_DATE),
+    __SIMMASTER_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
   },
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -74,17 +80,52 @@ export default defineConfig({
   },
   publicDir: false,
   build: {
-    outDir: 'dist',
+    outDir: '../build/web',
     emptyOutDir: true,
     target: 'es2022',
     sourcemap: false,
     chunkSizeWarningLimit: 2500,
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
-          react: ['react', 'react-dom', 'zustand'],
-          net: ['trystero', 'protobufjs'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/') ||
+            normalized.includes('/node_modules/zustand/') ||
+            normalized.includes('/node_modules/use-sync-external-store/')
+          ) {
+            return 'react';
+          }
+          if (
+            normalized.includes('/node_modules/three/build/three.webgpu') ||
+            normalized.includes('/node_modules/three/build/three.tsl') ||
+            normalized.includes('/node_modules/three/examples/jsm/tsl/')
+          ) {
+            return undefined;
+          }
+          if (normalized.includes('/node_modules/three/')) {
+            return 'three';
+          }
+          if (
+            normalized.includes('/node_modules/trystero/') ||
+            normalized.includes('/node_modules/protobufjs/') ||
+            normalized.includes('/node_modules/@protobufjs/')
+          ) {
+            return 'net';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'icons';
+          }
+          if (normalized.includes('/node_modules/fflate/')) {
+            return 'fflate';
+          }
+          if (normalized.includes('/node_modules/qrcode/')) {
+            return 'qrcode';
+          }
+          return undefined;
         },
       },
     },

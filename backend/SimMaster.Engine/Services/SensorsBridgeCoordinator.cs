@@ -43,6 +43,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private int _disposeStarted;
 
     private readonly SensorSettings _sensorSettings = new();
+    private readonly SensorTrafficMeter _trafficMeter = new();
     private readonly CameraStream _cameraStream;
     private readonly IndustrialCameraBridge _cameraBridge;
     private readonly BusMountState _cameraMount = new();
@@ -53,8 +54,14 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private SensorRoute _activeRoute = SensorRoute.Local;
     private string _activeRouteDistro = string.Empty;
     private CameraProtocol? _exportedCameraProtocol;
+    private UvcIdentity? _exportedUvcIdentity;
+    private U3vIdentity? _exportedU3vIdentity;
+    private string _exportedCameraSymlink = string.Empty;
+    private (int Width, int Height) _exportedUvcCustomSize;
     private IReadOnlyList<CdcChannel> _cdcChannels = [];
     private IReadOnlyList<CdcChannel> _exportedSerialChannels = [];
+    private SerialIdentity? _exportedSerialIdentity;
+    private string _exportedSerialSymlink = string.Empty;
     private FirmwareUsbDescriptor? _firmwareSerialDescriptor;
 
     private Mid360Feed? _mid360Feed;
@@ -63,12 +70,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private string _mid360ActiveTargetHost = string.Empty;
     private int _mid360ActiveTargetPort;
     private string _mid360ActiveDistro = string.Empty;
+    private string _mid360AutoWslHost = string.Empty;
     private bool _mid360HasExplicitTarget;
 
     private bool _sensorsEnabled;
     private string _cameraMode = "uvc-mjpeg";
     private string _cameraSource = "threejs-stream";
-    private bool _cdcSerialEnabled;
+    private bool _cdcSerialEnabled = true;
     private bool _mid360UdpEnabled;
     private string _mid360TargetHost = "127.0.0.1";
     private int _mid360TargetPort = 56301;
@@ -80,6 +88,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     public CameraStream CameraStream => _cameraStream;
     public Mid360Feed? Mid360Feed { get { lock (_stateGate) return _mid360Feed; } }
     public Mid360Bridge? Mid360Bridge { get { lock (_stateGate) return _mid360Bridge; } }
+    internal UsbIpServer? ActiveUsbIpServer { get { lock (_stateGate) return _usbIpServer; } }
     internal IPAddress? ActiveUsbIpBoundHost { get { lock (_stateGate) return _usbIpBoundHost; } }
     internal SensorRoute ActiveRoute { get { lock (_stateGate) return _activeRoute; } }
 
@@ -121,6 +130,12 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         long measuredMid360PtsPerSec = mid360Bridge is not null
             ? (long)Math.Round(mid360Bridge.MeasuredPointsPerSec)
             : 0;
+        int measuredLidarScanHz = mid360Bridge is not null
+            ? (int)Math.Round(mid360Bridge.MeasuredScanHz)
+            : 0;
+        int measuredLidarImuHz = mid360Bridge is not null
+            ? (int)Math.Round(mid360Bridge.MeasuredImuHz)
+            : 0;
 
         lock (_stateGate)
         {
@@ -131,6 +146,24 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var effectiveHeight = camStats.LastHeight > 0 ? camStats.LastHeight : streamSettings.Height;
 
             var usbIp = _usbIpServer;
+            var uvcId = UvcIdentity.FromSettings(_sensorSettings);
+            var u3vId = U3vIdentity.FromSettings(_sensorSettings);
+            var serialId = SerialIdentity.FromSettings(_sensorSettings, _firmwareSerialDescriptor);
+            var isU3v = string.Equals(_cameraMode, "hikvision-u3v", StringComparison.OrdinalIgnoreCase);
+            var serialRates = _trafficMeter.UpdateSerial(usbIp is not null ? usbIp.SerialActivity : []);
+            var serialNodes = serialRates.Select((r, idx) => new SensorSerialNodeInfoDto(
+                BoardName: r.Board,
+                PeripheralName: r.Name,
+                DevicePath: idx < _serialMount.Symlinks.Count && !string.IsNullOrEmpty(_serialMount.Symlinks[idx])
+                    ? _serialMount.Symlinks[idx]
+                    : $"/dev/ttyACM{idx}",
+                Opened: r.Open,
+                TxBytesPerSec: Math.Round(r.FromBoardBytesPerSec, 1),
+                RxBytesPerSec: Math.Round(r.ToBoardBytesPerSec, 1))).ToArray();
+            var cameraNodes = _cameraMount.Symlinks.Count > 0
+                ? _cameraMount.Symlinks
+                : (_cameraMount.Mounted ? (IReadOnlyList<string>)[isU3v ? "usb3-vision" : "/dev/video0"] : []);
+
             return new SensorsBridgeStatusDto(
                 Enabled: _sensorsEnabled,
                 UsbipPort: usbIp?.Port ?? 0,
@@ -148,7 +181,26 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 Mid360PointsPerSec: measuredMid360PtsPerSec,
                 SelectedWslDistro: _selectedWslDistro,
                 AvailableWslDistros: _availableWslDistros,
-                LastError: _sensorsLastError);
+                LastError: _sensorsLastError,
+                CdcSerialEnabled: _cdcSerialEnabled,
+                CameraExposureMs: Math.Round(streamSettings.ExposureUs / 1000.0, 2),
+                CameraGainDb: Math.Round(streamSettings.GainDb, 2),
+                CameraNodes: cameraNodes,
+                CameraVendorProduct: isU3v ? U3vIdentity.VidPidText : $"{uvcId.VendorId:x4}:{uvcId.ProductId:x4}",
+                CameraModelName: isU3v ? u3vId.Model : uvcId.Product,
+                CameraSerialNumber: isU3v ? u3vId.Serial : uvcId.Serial,
+                CameraCustomName: isU3v ? u3vId.DeviceUserId : string.Empty,
+                CameraDeviceName: isU3v ? U3vIdentity.Vendor : uvcId.Product,
+                CameraSymlink: _sensorSettings.UvcSymlink,
+                SerialNodes: serialNodes,
+                SerialVendorProduct: $"{serialId.VendorId:x4}:{serialId.ProductId:x4}",
+                SerialDeviceName: serialId.Product,
+                SerialSerialNumber: serialId.Serial,
+                SerialSymlink: _sensorSettings.SerialSymlink,
+                LidarSourceIp: _mid360Bridge?.PrimarySourceAddress ?? string.Empty,
+                LidarPointHz: measuredLidarScanHz,
+                LidarImuHz: measuredLidarImuHz,
+                LidarNoiseMm: Math.Round(_sensorSettings.LidarNoiseMm, 2));
         }
     }
 
@@ -180,7 +232,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 var exported = cdcEnabled ? next : [];
                 existingServer.SetSerial(exported, serialId);
-                lock (_stateGate) _exportedSerialChannels = exported;
+                lock (_stateGate)
+                {
+                    _exportedSerialChannels = exported;
+                    _exportedSerialIdentity = exported.Count > 0 ? serialId : null;
+                    _exportedSerialSymlink = exported.Count > 0 ? _sensorSettings.SerialSymlink : string.Empty;
+                    _trafficMeter.UpdateSerial(existingServer.SerialActivity);
+                }
             }
             catch (ObjectDisposedException) { }
             return;
@@ -240,7 +298,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 requestedPort = _usbIpServer?.Port ?? (_options.LoopbackOnly ? 0 : UsbIpServer.PreferredPort);
             }
 
-            var route = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
+            var (route, resolvedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
             if (_disposed) return;
 
             var effectiveCdc = cdcEnabled ? next : [];
@@ -256,10 +314,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
             if (effectiveCdc.Count > 0 && _usbIpServer is null)
             {
-                await EnsureUsbIpServerUnlockedAsync(route, selectedDistro, requestedPort, forceRecreate: false).ConfigureAwait(false);
+                await EnsureUsbIpServerUnlockedAsync(route, resolvedDistro, requestedPort, forceRecreate: false).ConfigureAwait(false);
             }
 
-            await SyncSerialExportUnlockedAsync(route, selectedDistro, effectiveCdc, linkedCts.Token).ConfigureAwait(false);
+            await SyncSerialExportUnlockedAsync(route, resolvedDistro, effectiveCdc, linkedCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_disposed) { }
         finally
@@ -427,14 +485,77 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 }
                 if (req.Mid360UdpEnabled.HasValue)
                     _mid360UdpEnabled = req.Mid360UdpEnabled.Value;
-                if (!string.IsNullOrWhiteSpace(req.Mid360TargetHost) && SensorSettings.TryNormalizeIpv4(req.Mid360TargetHost, out var normIp))
+                if (req.Mid360TargetHost is not null)
                 {
-                    _mid360TargetHost = normIp;
-                    _sensorSettings.LidarTarget = normIp;
-                    _mid360HasExplicitTarget = !string.Equals(normIp, "127.0.0.1", StringComparison.Ordinal);
+                    if (string.IsNullOrWhiteSpace(req.Mid360TargetHost))
+                    {
+                        _sensorSettings.LidarTarget = string.Empty;
+                        _mid360HasExplicitTarget = false;
+                        _mid360TargetHost = string.IsNullOrEmpty(_mid360AutoWslHost) ? "127.0.0.1" : _mid360AutoWslHost;
+                    }
+                    else if (SensorSettings.TryNormalizeIpv4(req.Mid360TargetHost, out var normIp))
+                    {
+                        _mid360TargetHost = normIp;
+                        _sensorSettings.LidarTarget = normIp;
+                        bool isAutoOrLoopback = string.Equals(normIp, "127.0.0.1", StringComparison.Ordinal)
+                            || (!string.IsNullOrEmpty(_mid360AutoWslHost) && string.Equals(normIp, _mid360AutoWslHost, StringComparison.Ordinal));
+                        _mid360HasExplicitTarget = !isAutoOrLoopback;
+                    }
                 }
                 if (req.Mid360TargetPort is > 0 and <= 65535) _mid360TargetPort = req.Mid360TargetPort.Value;
                 if (req.CdcSerialEnabled.HasValue) _cdcSerialEnabled = req.CdcSerialEnabled.Value;
+                if (req.CameraExposureMs is > 0 and <= 1000 && double.IsFinite(req.CameraExposureMs.Value))
+                    _sensorSettings.CameraExposureUs = req.CameraExposureMs.Value * 1000.0;
+                if (req.CameraGainDb is >= 0 and <= 48 && double.IsFinite(req.CameraGainDb.Value))
+                    _sensorSettings.CameraGainDb = req.CameraGainDb.Value;
+
+                var isU3vMode = string.Equals(_cameraMode, "hikvision-u3v", StringComparison.OrdinalIgnoreCase);
+                if (isU3vMode)
+                {
+                    if (req.CameraModelName is not null)
+                        _sensorSettings.HikModel = SensorSettings.SanitizeAscii(req.CameraModelName, SensorSettings.DefaultHikModel, 63);
+                    if (req.CameraSerialNumber is not null)
+                        _sensorSettings.HikSerial = SensorSettings.SanitizeAscii(req.CameraSerialNumber, SensorSettings.DefaultHikSerial, 63);
+                    if (req.CameraCustomName is not null)
+                        _sensorSettings.HikDeviceUserId = SensorSettings.SanitizeOptionalAscii(req.CameraCustomName, 63);
+                }
+                else
+                {
+                    if (req.CameraVendorProduct is not null)
+                    {
+                        if (string.IsNullOrWhiteSpace(req.CameraVendorProduct))
+                            _sensorSettings.UvcVidPid = SensorSettings.DefaultUvcVidPid;
+                        else if (SensorSettings.TryParseVidPid(req.CameraVendorProduct, out var uvcVid, out var uvcPid))
+                            _sensorSettings.UvcVidPid = SensorSettings.FormatVidPid(uvcVid, uvcPid);
+                    }
+                    if (req.CameraDeviceName is not null)
+                        _sensorSettings.UvcProduct = SensorSettings.SanitizeAscii(req.CameraDeviceName, SensorSettings.DefaultUvcProduct, 63);
+                    else if (req.CameraModelName is not null)
+                        _sensorSettings.UvcProduct = SensorSettings.SanitizeAscii(req.CameraModelName, SensorSettings.DefaultUvcProduct, 63);
+                    if (req.CameraSerialNumber is not null)
+                        _sensorSettings.UvcSerial = SensorSettings.SanitizeAscii(req.CameraSerialNumber, SensorSettings.DefaultUvcSerial, 63);
+                    if (req.CameraCustomName is not null)
+                        _sensorSettings.HikDeviceUserId = SensorSettings.SanitizeOptionalAscii(req.CameraCustomName, 63);
+                }
+                if (req.CameraSymlink is not null && SensorSettings.TryNormalizeLinuxSymlink(req.CameraSymlink, out var normCamLink))
+                    _sensorSettings.UvcSymlink = normCamLink;
+
+                if (req.SerialVendorProduct is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(req.SerialVendorProduct))
+                        _sensorSettings.SerialVidPid = string.Empty;
+                    else if (SensorSettings.TryParseVidPid(req.SerialVendorProduct, out var serVid, out var serPid))
+                        _sensorSettings.SerialVidPid = SensorSettings.FormatVidPid(serVid, serPid);
+                }
+                if (req.SerialDeviceName is not null)
+                    _sensorSettings.SerialProduct = SensorSettings.SanitizeOptionalAscii(req.SerialDeviceName, 63);
+                if (req.SerialSerialNumber is not null)
+                    _sensorSettings.SerialSerial = SensorSettings.SanitizeOptionalAscii(req.SerialSerialNumber, 63);
+                if (req.SerialSymlink is not null && SensorSettings.TryNormalizeLinuxSymlink(req.SerialSymlink, out var normSerLink))
+                    _sensorSettings.SerialSymlink = normSerLink;
+
+                if (req.LidarNoiseMm.HasValue && double.IsFinite(req.LidarNoiseMm.Value) && req.LidarNoiseMm.Value >= 0)
+                    _sensorSettings.LidarNoiseMm = (float)Math.Clamp(req.LidarNoiseMm.Value, 0.0, SensorSettings.MaxLidarNoiseMm);
 
                 _sensorSettings.CameraProtocol = _cameraMode == "hikvision-u3v" ? "Usb3Vision" : "Uvc";
                 _sensorSettings.Normalize();
@@ -455,13 +576,28 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _sensorsLastError = null;
             }
 
-            _cameraStream.Update(s => s with { Width = width, Height = height, Fps = fps });
-            _cameraStream.SetStreaming(enabled);
+            _cameraStream.Update(s => s with
+            {
+                Width = width,
+                Height = height,
+                Fps = fps,
+                ExposureUs = _sensorSettings.CameraExposureUs,
+                GainDb = _sensorSettings.CameraGainDb
+            });
+            // Sync UVC default size BEFORE enabling streaming (UvcDevice.SyncDefaultSize skips when Streaming == true).
+            if (!enabled)
+                _cameraStream.SetStreaming(false);
 
             var distroChanged = !string.Equals(previousDistro, selectedDistro, StringComparison.Ordinal);
-            var route = (enabled || (cdcEnabled && cdcChannels.Count > 0) || mid360Enabled)
-                ? await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false)
-                : SensorRoute.Local;
+            SensorRoute route;
+            if (enabled || (cdcEnabled && cdcChannels.Count > 0) || mid360Enabled)
+            {
+                (route, selectedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                route = SensorRoute.Local;
+            }
 
             if (_disposed) return;
 
@@ -492,6 +628,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         route,
                         selectedDistro,
                         linkedCts.Token).ConfigureAwait(false);
+
+                    _cameraStream.SetStreaming(enabled);
 
                     if (_disposed) return;
                     await SyncSerialExportUnlockedAsync(route, selectedDistro, effectiveCdc, linkedCts.Token).ConfigureAwait(false);
@@ -590,7 +728,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    private async Task<SensorRoute> ResolveSensorRouteUnlockedAsync(string selectedDistro, CancellationToken ct)
+    private async Task<(SensorRoute Route, string SelectedDistro)> ResolveSensorRouteUnlockedAsync(string selectedDistro, CancellationToken ct)
     {
         if (_options.LoopbackOnly || !SensorRoute.Supported)
         {
@@ -599,7 +737,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = selectedDistro;
             }
-            return SensorRoute.Local;
+            return (SensorRoute.Local, selectedDistro);
         }
 
         if (!PlatformServices.Current.SupportsWsl)
@@ -609,7 +747,29 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = string.Empty;
             }
-            return SensorRoute.Local;
+            return (SensorRoute.Local, string.Empty);
+        }
+
+        if (string.IsNullOrWhiteSpace(selectedDistro))
+        {
+            try
+            {
+                var distros = await SensorRoute.ListDistrosAsync(ct).ConfigureAwait(false);
+                if (distros.Count > 0)
+                {
+                    selectedDistro = distros[0];
+                    lock (_stateGate)
+                    {
+                        _availableWslDistros = distros;
+                        if (string.IsNullOrWhiteSpace(_selectedWslDistro))
+                        {
+                            _selectedWslDistro = selectedDistro;
+                            _sensorSettings.WslDistro = selectedDistro;
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         if (string.IsNullOrWhiteSpace(selectedDistro))
@@ -619,40 +779,49 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = string.Empty;
             }
-            return SensorRoute.Local;
+            return (SensorRoute.Local, string.Empty);
         }
 
         lock (_stateGate)
         {
             if (string.Equals(_activeRouteDistro, selectedDistro, StringComparison.Ordinal) && _activeRoute != SensorRoute.Local)
-                return _activeRoute;
+                return (_activeRoute, selectedDistro);
         }
 
-        try
+        Exception? lastErr = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            var detected = await SensorRoute.DetectAsync(selectedDistro, ct).ConfigureAwait(false);
-            lock (_stateGate)
+            try
             {
-                _activeRoute = detected;
-                _activeRouteDistro = selectedDistro;
+                var detected = await SensorRoute.DetectAsync(selectedDistro, ct).ConfigureAwait(false);
+                lock (_stateGate)
+                {
+                    _activeRoute = detected;
+                    _activeRouteDistro = selectedDistro;
+                }
+                _logInfo("SENSORS", $"Resolved WSL2 sensor route for '{selectedDistro}': host={detected.Host}, client={detected.Client}");
+                return (detected, selectedDistro);
             }
-            _logInfo("SENSORS", $"Resolved WSL2 sensor route for '{selectedDistro}': host={detected.Host}, client={detected.Client}");
-            return detected;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logWarn("SENSORS", $"WSL2 route detection failed for '{selectedDistro}' ({ex.Message}); falling back to loopback.");
-            lock (_stateGate)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                _activeRoute = SensorRoute.Local;
-                _activeRouteDistro = string.Empty;
+                throw;
             }
-            return SensorRoute.Local;
+            catch (Exception ex)
+            {
+                lastErr = ex;
+                // Cold-booting a stopped WSL2 VM can exceed the first 3.5s probe timeout; retry once.
+                if (attempt == 0)
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+            }
         }
+
+        _logWarn("SENSORS", $"WSL2 route detection failed for '{selectedDistro}' ({lastErr?.Message}); falling back to loopback.");
+        lock (_stateGate)
+        {
+            _activeRoute = SensorRoute.Local;
+            _activeRouteDistro = string.Empty;
+        }
+        return (SensorRoute.Local, selectedDistro);
     }
 
     private async Task EnsureUsbIpServerUnlockedAsync(SensorRoute route, string selectedDistro, int requestedPort, bool forceRecreate)
@@ -697,7 +866,14 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             _usbIpServer = null;
             _usbIpBoundHost = null;
             _exportedCameraProtocol = null;
+            _exportedUvcIdentity = null;
+            _exportedU3vIdentity = null;
+            _exportedCameraSymlink = string.Empty;
+            _exportedUvcCustomSize = default;
             _exportedSerialChannels = [];
+            _exportedSerialIdentity = null;
+            _exportedSerialSymlink = string.Empty;
+            _trafficMeter.UpdateSerial([]);
         }
 
         if (stale is not null)
@@ -726,33 +902,73 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
                 server.SetCamera(null, desiredProtocol);
-                lock (_stateGate) _exportedCameraProtocol = null;
+                lock (_stateGate)
+                {
+                    _exportedCameraProtocol = null;
+                    _exportedUvcIdentity = null;
+                    _exportedU3vIdentity = null;
+                    _exportedCameraSymlink = string.Empty;
+                    _exportedUvcCustomSize = default;
+                }
             }
             return;
         }
 
+        UvcIdentity uvcId;
+        U3vIdentity u3vId;
+        string symlink;
+        lock (_stateGate)
+        {
+            uvcId = UvcIdentity.FromSettings(_sensorSettings);
+            u3vId = U3vIdentity.FromSettings(_sensorSettings);
+            symlink = desiredProtocol == CameraProtocol.Uvc ? _sensorSettings.UvcSymlink : string.Empty;
+        }
+        var customSize = desiredProtocol == CameraProtocol.Uvc && !UsbIpServer.IsStandardUvcPreset(width, height)
+            ? (width, height)
+            : (0, 0);
+
         var effectiveDistro = PlatformServices.Current.SupportsWsl ? selectedDistro : null;
         var protocolChanged = _exportedCameraProtocol.HasValue && _exportedCameraProtocol.Value != desiredProtocol;
+        var identityChanged = _exportedCameraProtocol.HasValue && (desiredProtocol == CameraProtocol.Usb3Vision
+            ? _exportedU3vIdentity != u3vId
+            : _exportedUvcIdentity != uvcId);
+        var symlinkChanged = _exportedCameraProtocol.HasValue
+            && !string.Equals(_exportedCameraSymlink, symlink, StringComparison.Ordinal);
+        var customSizeChanged = _exportedCameraProtocol.HasValue
+            && desiredProtocol == CameraProtocol.Uvc
+            && _exportedUvcCustomSize != customSize;
         var distroChanged = _cameraMount.HasActiveMount
             && !string.Equals(_cameraMount.MountedDistro, effectiveDistro, StringComparison.Ordinal);
+        var needsReexport = !_exportedCameraProtocol.HasValue
+            || protocolChanged
+            || identityChanged
+            || symlinkChanged
+            || customSizeChanged;
 
-        if (protocolChanged || distroChanged)
+        if (needsReexport || distroChanged)
         {
-            await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
+            if (_cameraMount.HasActiveMount)
+                await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
         }
 
-        if (!_exportedCameraProtocol.HasValue || protocolChanged)
+        if (needsReexport)
         {
-            server.SetCamera(
-                _cameraStream,
-                desiredProtocol,
-                UvcIdentity.FromSettings(_sensorSettings),
-                U3vIdentity.FromSettings(_sensorSettings));
-            lock (_stateGate) _exportedCameraProtocol = desiredProtocol;
+            server.SetCamera(_cameraStream, desiredProtocol, uvcId, u3vId);
+            lock (_stateGate)
+            {
+                _exportedCameraProtocol = desiredProtocol;
+                _exportedUvcIdentity = desiredProtocol == CameraProtocol.Uvc ? uvcId : null;
+                _exportedU3vIdentity = desiredProtocol == CameraProtocol.Usb3Vision ? u3vId : null;
+                _exportedCameraSymlink = symlink;
+                _exportedUvcCustomSize = customSize;
+            }
         }
         else if (desiredProtocol == CameraProtocol.Uvc)
         {
+            bool wasStreaming = _cameraStream.Streaming;
+            if (wasStreaming) _cameraStream.SetStreaming(false);
             server.SyncUvcDefaultSize(width, height, fps);
+            if (wasStreaming) _cameraStream.SetStreaming(true);
         }
 
         var boundHost = _usbIpBoundHost ?? IPAddress.Loopback;
@@ -762,7 +978,6 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         if (!_cameraMount.Mounted)
         {
             var protocolName = desiredProtocol == CameraProtocol.Usb3Vision ? "u3v" : "uvc";
-            var symlink = desiredProtocol == CameraProtocol.Uvc ? _sensorSettings.UvcSymlink : string.Empty;
             await MountBusUnlockedAsync(
                 _cameraMount,
                 SensorRoute.CameraBus,
@@ -792,26 +1007,45 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
                 server.SetSerial([]);
-                lock (_stateGate) _exportedSerialChannels = [];
+                lock (_stateGate)
+                {
+                    _exportedSerialChannels = [];
+                    _exportedSerialIdentity = null;
+                    _exportedSerialSymlink = string.Empty;
+                    _trafficMeter.UpdateSerial([]);
+                }
             }
             return;
         }
 
+        SerialIdentity serialId;
+        string serialSymlink;
+        lock (_stateGate)
+        {
+            serialId = SerialIdentity.FromSettings(_sensorSettings, _firmwareSerialDescriptor);
+            serialSymlink = _sensorSettings.SerialSymlink;
+        }
+
         var channelsChanged = !_exportedSerialChannels.SequenceEqual(effectiveCdc);
+        var identityChanged = _exportedSerialChannels.Count > 0 && _exportedSerialIdentity != serialId;
+        var symlinkChanged = _exportedSerialChannels.Count > 0
+            && !string.Equals(_exportedSerialSymlink, serialSymlink, StringComparison.Ordinal);
         var distroChanged = _serialMount.HasActiveMount
             && !string.Equals(_serialMount.MountedDistro, effectiveDistro, StringComparison.Ordinal);
 
-        if (channelsChanged || distroChanged)
+        if (channelsChanged || identityChanged || symlinkChanged || distroChanged)
         {
             if (_serialMount.HasActiveMount)
                 await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
 
-            SerialIdentity serialId;
-            lock (_stateGate)
-                serialId = SerialIdentity.FromSettings(_sensorSettings, _firmwareSerialDescriptor);
-
             server.SetSerial(effectiveCdc, serialId);
-            lock (_stateGate) _exportedSerialChannels = effectiveCdc.ToArray();
+            lock (_stateGate)
+            {
+                _exportedSerialChannels = effectiveCdc.ToArray();
+                _exportedSerialIdentity = serialId;
+                _exportedSerialSymlink = serialSymlink;
+                _trafficMeter.UpdateSerial(server.SerialActivity);
+            }
         }
 
         if (!_serialMount.Mounted)
@@ -820,7 +1054,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _serialMount,
                 SensorRoute.SerialBus,
                 "serial",
-                _sensorSettings.SerialSymlink,
+                serialSymlink,
                 route,
                 server,
                 effectiveDistro,
@@ -994,6 +1228,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _mid360ActiveTargetHost = string.Empty;
                 _mid360ActiveTargetPort = 0;
                 _mid360ActiveDistro = string.Empty;
+                if (!_mid360HasExplicitTarget)
+                    _mid360TargetHost = "127.0.0.1";
+                _mid360AutoWslHost = string.Empty;
             }
             if (toDispose is not null)
             {
@@ -1071,13 +1308,16 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             targetIp = IPAddress.Loopback;
 
         var resolvedTargetText = targetIp.ToString();
+        float noiseMm;
         lock (_stateGate)
         {
+            noiseMm = _sensorSettings.LidarNoiseMm;
             if (_mid360Bridge is not null
                 && string.Equals(_mid360ActiveTargetHost, resolvedTargetText, StringComparison.Ordinal)
                 && _mid360ActiveTargetPort == targetPort
                 && string.Equals(_mid360ActiveDistro, selectedDistro, StringComparison.Ordinal))
             {
+                _mid360Bridge.NoiseMm = noiseMm;
                 return;
             }
         }
@@ -1112,7 +1352,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 log: msg => _logWarn("MID360", msg),
                 basePortOffset: _sensorSettings.LidarPortOffset,
                 targetPointPort: targetPort,
-                ownsSource: true);
+                ownsSource: true,
+                noiseMm: noiseMm);
 
             lock (_stateGate)
             {
@@ -1122,6 +1363,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _mid360ActiveTargetHost = resolvedTargetText;
                 _mid360ActiveTargetPort = targetPort;
                 _mid360ActiveDistro = selectedDistro;
+                _mid360AutoWslHost = !hasExplicitTarget && effectiveWslTarget is not null ? resolvedTargetText : string.Empty;
             }
 
             _logInfo("MID360", $"MID-360 UDP bridge started: local={bridge.PrimarySourceAddress}:{bridge.PointPort} -> {targetIp}:{targetPort} (mounts={feed.Sensors.Count})");

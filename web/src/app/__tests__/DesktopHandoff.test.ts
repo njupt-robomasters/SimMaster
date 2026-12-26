@@ -250,11 +250,12 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     const parkedHtml = renderToStaticMarkup(
       React.createElement(DesktopHandoffOverlay, { status: 'parked-in-desktop', payload }),
     );
-    expect(parkedHtml).toContain('当前会话已流转至桌面端运行');
+    expect(parkedHtml).toContain('当前会话已切至桌面端运行');
     expect(parkedHtml).toContain('RMUC 2027 7V7');
     expect(parkedHtml).toContain('红方 · #3');
     expect(parkedHtml).toContain('RM2027');
-    expect(parkedHtml).toContain('切回网页端继续');
+    expect(parkedHtml).toContain('返回主菜单');
+    expect(parkedHtml).not.toContain('切回网页端继续');
     expect(parkedHtml).not.toContain('clip-path');
 
     const fallbackHtml = renderToStaticMarkup(

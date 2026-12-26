@@ -7,6 +7,8 @@ import type {
   SimPerformanceStats,
 } from '@/contracts';
 import type { ArenaHudMemberInfo } from '../hudTypes';
+import { useAppStore } from '@/store';
+import { getFpsStatusColor } from '@/ui/arena/arenaTheme';
 import {
   formatRenderBackendBadge,
   formatRttMs,
@@ -41,7 +43,9 @@ export function TopScoreboardCornerChrome({
   showTopRightStats: boolean;
   hudScale: number;
 }) {
+  const maxFps = useAppStore((s) => s.renderQuality.maxFps);
   const backendBadge = formatRenderBackendBadge(renderStats.backendId, renderStats.backendBadge);
+  const fpsColor = getFpsStatusColor(renderStats.fps, maxFps);
 
   return (
     <>
@@ -90,7 +94,7 @@ export function TopScoreboardCornerChrome({
               {backendBadge}
             </span>
             <span className="h-3 w-px bg-slate-600/70" />
-            <span className="font-mono font-bold text-slate-100">
+            <span className="font-mono font-bold" style={{ color: fpsColor }}>
               {Math.round(renderStats.fps)} FPS
             </span>
             <span className="h-3 w-px bg-slate-600/70" />
@@ -161,15 +165,16 @@ export function OutpostCluster({
     : fullOwner === 'red'
       ? '#D93B43'
       : '#18A6E8';
+  const badgeIsRed = fullOwner ? fullOwner === 'red' : isRed;
   const badgeBg =
     tempOwner === 'blue'
       ? '#18A6E8'
       : tempOwner === 'red'
         ? '#FF4053'
-        : isRed
+        : badgeIsRed
           ? 'rgba(126,34,40,0.80)'
           : 'rgba(21,88,128,0.80)';
-  const badgeColor = tempOwner ? '#FFFFFF' : isRed ? '#F6D5D8' : '#D4F0FF';
+  const badgeColor = tempOwner ? '#FFFFFF' : badgeIsRed ? '#F6D5D8' : '#D4F0FF';
 
   const ring = (
     <OfficialOutpostRing

@@ -84,8 +84,8 @@ export function TacticalNumberSlider({
           const next = clampVal(Number(e.target.value), min, max);
           if (Number.isFinite(next)) onChange(next);
         }}
-        className="flex-1 min-w-[72px] h-[5px] rounded-full appearance-none cursor-pointer accent-[#00D4FF] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]"
-        style={{ background: `linear-gradient(to right, #00D4FF 0%, #00D4FF ${pct}%, #1B2E45 ${pct}%, #1B2E45 100%)` }}
+        className="sm-range-slider flex-1 min-w-[72px] cursor-pointer accent-[#00D4FF] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00D4FF]"
+        style={{ background: `linear-gradient(to right, #00D4FF 0%, #00D4FF ${pct}%, #253447 ${pct}%, #253447 100%)` }}
       />
 
       <div className={`shrink-0 inline-flex items-center justify-end gap-1 h-[24px] px-2 rounded-[3px] bg-[#08121E] border border-[#2A4462] focus-within:border-[#00D4FF] transition-colors ${valueBoxClassName}`}>

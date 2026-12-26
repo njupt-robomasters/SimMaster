@@ -6,8 +6,8 @@ asar: false
 
 directories:
   app: .
-  buildResources: build
-  output: ../release/electron-builder
+  buildResources: resources
+  output: ../build/desktop
 
 electronLanguages:
   - en-US
@@ -21,8 +21,8 @@ protocols:
 
 files:
   - src/**/*.cjs
-  - build/icon.ico
-  - build/icon.png
+  - resources/icon.ico
+  - resources/icon.png
   - package.json
   - node_modules/koffi/index.js
   - node_modules/koffi/indirect.js
@@ -34,7 +34,7 @@ files:
   - "!native/**"
 
 extraResources:
-  - from: ../web/dist
+  - from: ../build/web
     to: app/web
     filter:
       - "**/*"
@@ -44,7 +44,7 @@ extraResources:
       - "**/*"
 
 win:
-  icon: build/icon.ico
+  icon: resources/icon.ico
   target:
     - target: dir
       arch:
@@ -56,7 +56,7 @@ win:
   files:
     - node_modules/koffi/build/koffi/win32_x64/**/*
   extraResources:
-    - from: ../backend/.artifacts/publish/win-x64
+    - from: ../build/backend/win-x64/publish
       to: runtime/engine
       filter:
         - "**/*"
@@ -70,13 +70,13 @@ win:
         - "mujoco.dll"
         - "LICENSE"
         - "VERSION"
-    - from: ../backend/.artifacts/render/win-x64
+    - from: ../build/render/win-x64/out
       to: runtime/render
       filter:
         - "**/*"
 
 linux:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: Development
   synopsis: RoboMaster 2027 cross-platform simulator
   desktop:
@@ -95,7 +95,7 @@ linux:
   files:
     - node_modules/koffi/build/koffi/linux_x64/**/*
   extraResources:
-    - from: ../backend/.artifacts/publish/linux-x64
+    - from: ../build/backend/linux-x64/publish
       to: runtime/engine
       filter:
         - "**/*"
@@ -109,13 +109,13 @@ linux:
         - "libmujoco.so*"
         - "LICENSE"
         - "VERSION"
-    - from: ../backend/.artifacts/render/linux-x64
+    - from: ../build/render/linux-x64/out
       to: runtime/render
       filter:
         - "**/*"
 
 mac:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: public.app-category.developer-tools
   target:
     - target: dir
@@ -128,7 +128,7 @@ mac:
   files:
     - node_modules/koffi/build/koffi/darwin_arm64/**/*
   extraResources:
-    - from: ../backend/.artifacts/publish/osx-arm64
+    - from: ../build/backend/osx-arm64/publish
       to: runtime/engine
       filter:
         - "**/*"
@@ -142,7 +142,7 @@ mac:
         - "libmujoco.dylib"
         - "LICENSE"
         - "VERSION"
-    - from: ../backend/.artifacts/render/osx-arm64
+    - from: ../build/render/osx-arm64/out
       to: runtime/render
       filter:
         - "**/*"

@@ -141,10 +141,10 @@ describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
 
   it('covers live Web/Electron capability and panel keys', () => {
     const required = [
-      'web.solo.arena',
-      'web.lobby.createRoom',
+      'web.room.arenaMap',
+      'web.topChrome.audioSettingsAria',
+      'web.audio.title',
       'web.identity.tabCreate',
-      'web.room.lanWebServerTitle',
       'web.lease.takeover',
       'web.capability.wakeupEngine',
     ];
@@ -200,7 +200,7 @@ describe('I18nProvider runtime loading and switching', () => {
     expect(captured.dictionarySize).toBeGreaterThanOrEqual(1416);
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe('100 发 · 150 金币');
     expect(captured.t('arena.rmuc2027_7v7.label')).toBe('RMUC 2027 7V7');
-    expect(captured.t('web.lobby.createRoom')).toBe('创建房间');
+    expect(captured.t('web.audio.title')).toBe('音频控制');
 
     await act(async () => {
       captured.toggleLanguage();
@@ -212,7 +212,7 @@ describe('I18nProvider runtime loading and switching', () => {
     expect(captured.t('app.RoundsCoins', 100, 150)).toBe(
       formatTemplate(enAsset['app.RoundsCoins'], [100, 150])
     );
-    expect(captured.t('web.lobby.createRoom')).toBe('Create Room');
+    expect(captured.t('web.audio.title')).toBe('Audio Control');
 
     await act(async () => {
       root.unmount();
@@ -265,6 +265,37 @@ describe('I18nProvider runtime loading and switching', () => {
     });
     expect(captured.languagePreference).toBe('auto');
     expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('auto');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('fetches only the active language immediately and defers alternate language prefetch', async () => {
+    const requested: SupportedLanguage[] = [];
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(I18nProvider, {
+          initialLanguage: 'zh-CN',
+          loadDictionary: async (lang) => {
+            requested.push(lang);
+            return {};
+          },
+          children: React.createElement('span', null, 'ok'),
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Only active language fetched immediately; alternate language deferred to idle timer
+    expect(requested).toEqual(['zh-CN']);
 
     await act(async () => {
       root.unmount();

@@ -8,7 +8,6 @@ export type SynthSfxKind =
   | 'ui-click'
   | 'ui-confirm'
   | 'ui-cancel'
-  | 'hitmarker'
   | 'launch-17mm'
   | 'launch-42mm'
   | 'countdown-tick'
@@ -70,15 +69,21 @@ export interface AudioManagerOptions {
   defaultMuted?: boolean;
 }
 
-interface PersistedAudioSettings {
+export interface PersistedAudioSettings {
   bgmVolume: number;
   sfxVolume: number;
   muted: boolean;
 }
 
+export interface AudioMutationOptions {
+  /** Whether to write the updated setting to `localStorage` (default: `true`). Pass `false` for ephemeral silences such as Desktop handoff park. */
+  persist?: boolean;
+}
+
 type AudioStateListener = (state: AudioState) => void;
 
-const DEFAULT_STORAGE_KEY = 'simmaster.audio.v1';
+export const AUDIO_STORAGE_KEY = 'simmaster.audio.v1';
+const DEFAULT_STORAGE_KEY = AUDIO_STORAGE_KEY;
 const DEFAULT_BGM_VOLUME = 0.45;
 const DEFAULT_SFX_VOLUME = 0.7;
 
@@ -97,15 +102,28 @@ function getAudioContextCtor(): (new () => AudioContext) | null {
   return null;
 }
 
-function loadSettings(storageKey: string): Partial<PersistedAudioSettings> {
+/**
+ * Synchronously reads and validates persisted audio preferences from `localStorage`.
+ * Safe in SSR/headless/restricted privacy contexts (returns `{}` on failure).
+ */
+export function readPersistedAudioSettings(
+  storageKey = DEFAULT_STORAGE_KEY,
+): Partial<PersistedAudioSettings> {
   try {
     if (typeof globalThis.localStorage === 'undefined') return {};
     const raw = globalThis.localStorage.getItem(storageKey);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<PersistedAudioSettings>;
+    const parsed = JSON.parse(raw) as Partial<PersistedAudioSettings> | null;
+    if (!parsed || typeof parsed !== 'object') return {};
     return {
-      bgmVolume: typeof parsed.bgmVolume === 'number' ? clampUnit(parsed.bgmVolume) : undefined,
-      sfxVolume: typeof parsed.sfxVolume === 'number' ? clampUnit(parsed.sfxVolume) : undefined,
+      bgmVolume:
+        typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)
+          ? clampUnit(parsed.bgmVolume)
+          : undefined,
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)
+          ? clampUnit(parsed.sfxVolume)
+          : undefined,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : undefined,
     };
   } catch {
@@ -135,6 +153,7 @@ export class AudioManager {
   private muted: boolean;
   private unlocked = false;
   private activeBgm: BgmTrackId | null = null;
+  private activeBgmLoop = true;
 
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -154,10 +173,36 @@ export class AudioManager {
     this.storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
     this.assetManager = options.assetManager;
 
-    const saved = loadSettings(this.storageKey);
+    const saved = readPersistedAudioSettings(this.storageKey);
     this.bgmVolume = clampUnit(saved.bgmVolume ?? options.defaultBgmVolume ?? DEFAULT_BGM_VOLUME);
     this.sfxVolume = clampUnit(saved.sfxVolume ?? options.defaultSfxVolume ?? DEFAULT_SFX_VOLUME);
     this.muted = saved.muted ?? options.defaultMuted ?? false;
+  }
+
+  /** Synchronously re-hydrates state from `localStorage` without overwriting disk. */
+  reloadFromStorage(): AudioState {
+    const saved = readPersistedAudioSettings(this.storageKey);
+    if (typeof saved.bgmVolume === 'number') {
+      this.bgmVolume = clampUnit(saved.bgmVolume);
+    }
+    if (typeof saved.sfxVolume === 'number') {
+      this.sfxVolume = clampUnit(saved.sfxVolume);
+    }
+    if (typeof saved.muted === 'boolean') {
+      const wasMuted = this.muted;
+      this.muted = saved.muted;
+      if (this.muted) {
+        this.bgmRequestToken += 1;
+      } else if (wasMuted && this.activeBgm) {
+        this.applyGains();
+        this.resumeActiveBgmAfterUnmute();
+        this.emitState();
+        return this.getState();
+      }
+    }
+    this.applyGains();
+    this.emitState();
+    return this.getState();
   }
 
   setAssetManager(
@@ -184,24 +229,53 @@ export class AudioManager {
     };
   }
 
-  setBgmVolume(volume: number): void {
+  setBgmVolume(volume: number, options?: AudioMutationOptions): void {
     this.bgmVolume = clampUnit(volume);
-    this.persistAndApply();
+    this.persistAndApply(options?.persist ?? true);
   }
 
-  setSfxVolume(volume: number): void {
+  setSfxVolume(volume: number, options?: AudioMutationOptions): void {
     this.sfxVolume = clampUnit(volume);
-    this.persistAndApply();
+    this.persistAndApply(options?.persist ?? true);
   }
 
-  setMuted(muted: boolean): void {
-    this.muted = Boolean(muted);
-    this.persistAndApply();
+  setMuted(muted: boolean, options?: AudioMutationOptions): void {
+    const nextMuted = Boolean(muted);
+    const wasMuted = this.muted;
+    this.muted = nextMuted;
+    if (nextMuted) {
+      // Invalidate any in-flight async playBgm() resolution so it cannot start after mute.
+      this.bgmRequestToken += 1;
+    }
+    this.persistAndApply(options?.persist ?? true);
+    if (!nextMuted && wasMuted && this.activeBgm) {
+      this.resumeActiveBgmAfterUnmute();
+    }
   }
 
-  toggleMute(): boolean {
-    this.setMuted(!this.muted);
+  toggleMute(options?: AudioMutationOptions): boolean {
+    this.setMuted(!this.muted, options);
     return this.muted;
+  }
+
+  private resumeActiveBgmAfterUnmute(): void {
+    if (this.muted || !this.activeBgm) return;
+    if (this.bgmElement) {
+      this.bgmElement.muted = false;
+      this.applyGains();
+      if (this.ctx?.state === 'suspended') {
+        void this.unlock();
+      }
+      if (this.bgmElement.paused) {
+        try {
+          void Promise.resolve(this.bgmElement.play()).catch(() => {});
+        } catch {
+          // Autoplay blocked until next user gesture.
+        }
+      }
+    } else {
+      void this.playBgm(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
+    }
   }
 
   /** Automatically resumes WebAudio on first user pointer/key/touch gesture. */
@@ -239,6 +313,12 @@ export class AudioManager {
   }
 
   async unlock(): Promise<boolean> {
+    // Hard mute gate: never create/resume AudioContext or start BGM while muted.
+    if (this.muted) {
+      this.applyGains();
+      return false;
+    }
+
     const ctx = this.ensureContext();
     if (!ctx) return false;
 
@@ -246,10 +326,23 @@ export class AudioManager {
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
+      // Re-check mute after async resume in case user muted mid-flight.
+      if (this.muted) {
+        this.applyGains();
+        this.emitState();
+        return false;
+      }
       this.unlocked = ctx.state === 'running';
       this.applyGains();
-      if (this.unlocked && this.activeBgm && this.bgmElement && this.bgmElement.paused) {
-        void this.bgmElement.play().catch(() => {});
+      if (this.unlocked && !this.muted && this.activeBgm) {
+        if (this.bgmElement) {
+          this.bgmElement.muted = false;
+          if (this.bgmElement.paused) {
+            void Promise.resolve(this.bgmElement.play()).catch(() => {});
+          }
+        } else {
+          void this.playBgm(this.activeBgm, { loop: this.activeBgmLoop, fadeMs: 0 });
+        }
       }
       this.emitState();
       return this.unlocked;
@@ -267,6 +360,22 @@ export class AudioManager {
       const master = ctx.createGain();
       const bgm = ctx.createGain();
       const sfx = ctx.createGain();
+
+      // Initialize exact gain values BEFORE connecting to ctx.destination so a muted
+      // AudioContext NEVER leaks a 1.0 -> 0.0 exponential ramp burst on frame 1.
+      const effectiveMaster = this.muted ? 0 : 1;
+      master.gain.value = effectiveMaster;
+      bgm.gain.value = this.bgmVolume;
+      sfx.gain.value = this.sfxVolume;
+      try {
+        const now = ctx.currentTime;
+        master.gain.setValueAtTime?.(effectiveMaster, now);
+        bgm.gain.setValueAtTime?.(this.bgmVolume, now);
+        sfx.gain.setValueAtTime?.(this.sfxVolume, now);
+      } catch {
+        // Ignore minimal test mocks without setValueAtTime.
+      }
+
       bgm.connect(master);
       sfx.connect(master);
       master.connect(ctx.destination);
@@ -288,7 +397,14 @@ export class AudioManager {
     if (this.ctx && this.masterGain && this.bgmGain && this.sfxGain) {
       const now = this.ctx.currentTime;
       try {
-        this.masterGain.gain.setTargetAtTime(effectiveMaster, now, 0.015);
+        this.masterGain.gain.cancelScheduledValues?.(now);
+        if (this.muted) {
+          // Immediate hard zero on mute — zero decay tail or startup burst.
+          this.masterGain.gain.setValueAtTime?.(0, now);
+          this.masterGain.gain.value = 0;
+        } else {
+          this.masterGain.gain.setTargetAtTime(1, now, 0.015);
+        }
         this.bgmGain.gain.setTargetAtTime(this.bgmVolume, now, 0.02);
         this.sfxGain.gain.setTargetAtTime(this.sfxVolume, now, 0.015);
       } catch {
@@ -299,21 +415,31 @@ export class AudioManager {
     }
 
     if (this.bgmElement) {
+      this.bgmElement.muted = this.muted;
       // If routed through WebAudio MediaElementSourceNode, gain is controlled by bgmGain/masterGain.
-      this.bgmElement.volume = this.bgmSourceNode
-        ? 1
-        : this.muted
-          ? 0
+      this.bgmElement.volume = this.muted
+        ? 0
+        : this.bgmSourceNode
+          ? 1
           : this.bgmVolume;
+      if (this.muted && !this.bgmElement.paused) {
+        try {
+          this.bgmElement.pause();
+        } catch {
+          // Ignore pause errors on disposed elements.
+        }
+      }
     }
   }
 
-  private persistAndApply(): void {
-    saveSettings(this.storageKey, {
-      bgmVolume: this.bgmVolume,
-      sfxVolume: this.sfxVolume,
-      muted: this.muted,
-    });
+  private persistAndApply(persist = true): void {
+    if (persist) {
+      saveSettings(this.storageKey, {
+        bgmVolume: this.bgmVolume,
+        sfxVolume: this.sfxVolume,
+        muted: this.muted,
+      });
+    }
     this.applyGains();
     this.emitState();
   }
@@ -342,13 +468,27 @@ export class AudioManager {
     trackId: BgmTrackId,
     options: { loop?: boolean; fadeMs?: number } = {},
   ): Promise<boolean> {
+    const track = AUDIO_TRACKS[trackId];
+    const loop = options.loop ?? track.defaultLoop;
+
+    // Hard mute gate: record intended BGM track so unmuting later starts the right track,
+    // but NEVER instantiate HTMLAudioElement, wake AudioContext, or call el.play() while muted!
+    if (this.muted) {
+      this.bgmRequestToken += 1;
+      this.teardownBgmElement();
+      this.activeBgm = trackId;
+      this.activeBgmLoop = loop;
+      this.emitState();
+      return false;
+    }
+
     if (this.activeBgm === trackId && this.bgmElement && !this.bgmElement.paused) {
+      this.bgmElement.muted = false;
+      this.activeBgmLoop = loop;
       return true;
     }
 
     const token = ++this.bgmRequestToken;
-    const track = AUDIO_TRACKS[trackId];
-    const loop = options.loop ?? track.defaultLoop;
     const fadeMs = Math.max(0, options.fadeMs ?? 450);
 
     if (this.bgmElement && fadeMs > 0) {
@@ -357,19 +497,35 @@ export class AudioManager {
       this.teardownBgmElement();
     }
 
+    if (this.muted) {
+      this.teardownBgmElement();
+      this.activeBgm = trackId;
+      this.activeBgmLoop = loop;
+      this.emitState();
+      return false;
+    }
     if (token !== this.bgmRequestToken) return false;
     if (typeof Audio === 'undefined') {
       this.activeBgm = trackId;
+      this.activeBgmLoop = loop;
       this.emitState();
       return false;
     }
 
     const url = await this.resolveUrl(track);
+    if (this.muted) {
+      this.teardownBgmElement();
+      this.activeBgm = trackId;
+      this.activeBgmLoop = loop;
+      this.emitState();
+      return false;
+    }
     if (token !== this.bgmRequestToken) return false;
 
     const el = new Audio(url);
     el.loop = loop;
     el.preload = 'auto';
+    el.muted = false;
 
     const ctx = this.ensureContext();
     if (ctx && this.bgmGain && typeof ctx.createMediaElementSource === 'function') {
@@ -389,10 +545,22 @@ export class AudioManager {
 
     this.bgmElement = el;
     this.activeBgm = trackId;
+    this.activeBgmLoop = loop;
     this.emitState();
+
+    if (this.muted || token !== this.bgmRequestToken) {
+      this.teardownBgmElement();
+      return false;
+    }
 
     try {
       await el.play();
+      if (this.muted) {
+        el.muted = true;
+        el.volume = 0;
+        el.pause();
+        return false;
+      }
       return true;
     } catch {
       // Autoplay blocked until first gesture; keep track selected silently without error.
@@ -427,13 +595,16 @@ export class AudioManager {
 
       this.bgmFadeTimer = setInterval(() => {
         current += 1;
-        const ratio = Math.max(0, 1 - current / steps);
+        const ratio = this.muted ? 0 : Math.max(0, 1 - current / steps);
         try {
+          if (this.muted) {
+            el.muted = true;
+          }
           el.volume = startVol * ratio;
         } catch {
           // Ignore.
         }
-        if (current >= steps) {
+        if (this.muted || current >= steps) {
           if (this.bgmFadeTimer !== null) {
             clearInterval(this.bgmFadeTimer);
             this.bgmFadeTimer = null;
@@ -491,6 +662,7 @@ export class AudioManager {
       if (!buffer && this.assetManager) {
         try {
           const bytes = await this.assetManager.getArrayBuffer(track.path);
+          if (this.muted || this.sfxVolume <= 0) return;
           if (bytes) {
             buffer = await ctx.decodeAudioData(bytes.slice(0));
             this.decodedBuffers.set(cueId, buffer);
@@ -499,6 +671,8 @@ export class AudioManager {
           buffer = null;
         }
       }
+
+      if (this.muted || this.sfxVolume <= 0) return;
 
       if (buffer) {
         try {
@@ -517,9 +691,11 @@ export class AudioManager {
     if (typeof Audio !== 'undefined' && this.assetManager) {
       try {
         const url = await this.assetManager.getObjectUrl(track.path);
+        if (this.muted || this.sfxVolume <= 0) return;
         if (url) {
           const el = new Audio(url);
-          el.volume = this.muted ? 0 : this.sfxVolume;
+          el.muted = false;
+          el.volume = this.sfxVolume;
           await el.play();
           return;
         }
@@ -528,6 +704,7 @@ export class AudioManager {
       }
     }
 
+    if (this.muted || this.sfxVolume <= 0) return;
     this.playSfx(cueId === 'countdown_5s' ? 'countdown-tick' : 'match-end');
   }
 
@@ -570,10 +747,6 @@ export class AudioManager {
         break;
       case 'ui-cancel':
         this.playTone(ctx, this.sfxGain, 'triangle', 460, 290, t, 0.09, 0.15);
-        break;
-      case 'hitmarker':
-        this.playTone(ctx, this.sfxGain, 'square', 2200, 1480, t, 0.032, 0.12);
-        this.playTone(ctx, this.sfxGain, 'sine', 3100, 1950, t + 0.004, 0.04, 0.1);
         break;
       case 'launch-17mm':
         this.playTone(ctx, this.sfxGain, 'sawtooth', 320, 95, t, 0.075, 0.18);

@@ -25,6 +25,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 {
     private readonly UserDataPaths _paths;
     private readonly AssetSlotPaths _assets;
+    private readonly bool _hasCompatibleAssets;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _simRenderLogs;
     private readonly string? _executablePath;
@@ -36,6 +37,15 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     private readonly object _stateGate = new();
     private readonly object _frameGate = new();
 
+    private sealed record PendingSimRenderConfig(
+        int Width,
+        int Height,
+        string? AdapterId,
+        RenderQualityConfigDto? Quality,
+        JsonElement? RawQuality,
+        string ArenaId,
+        string? VenueId);
+
     private CancellationTokenSource? _sessionCts;
     private TcpListener? _listener;
     private TcpClient? _client;
@@ -45,6 +55,10 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     private long _nextRpcId;
 
     private bool _running;
+    private bool _sceneReady;
+    private string? _lastError;
+    private PendingSimRenderConfig? _pendingConfig;
+    private string _lastAppliedSettingsSig = string.Empty;
     private string _shmName = string.Empty;
     private int _width = 1280;
     private int _height = 720;
@@ -76,16 +90,99 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         bool loopbackOnly = false)
     {
         _paths = paths;
-        _assets = assets;
         _logger = logger;
         _simRenderLogs = simRenderLogs;
         _loopbackOnly = loopbackOnly;
         _executablePath = !string.IsNullOrWhiteSpace(explicitExecutablePath) && File.Exists(explicitExecutablePath)
             ? Path.GetFullPath(explicitExecutablePath)
             : paths.SimRenderExecutablePath;
+        (_assets, _hasCompatibleAssets) = ResolveCompatibleAssets(assets, paths, _executablePath, logger);
     }
 
     public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
+
+    public bool HasCompatibleAssets => _hasCompatibleAssets;
+
+    public bool IsSceneReady
+    {
+        get { lock (_stateGate) return _running && _sceneReady && _process is { HasExited: false }; }
+    }
+
+    public string? LastError
+    {
+        get { lock (_stateGate) return _lastError; }
+    }
+
+    internal string? EffectiveAssetsRootDir => _assets.AssetsRootDir;
+
+    internal static (AssetSlotPaths Assets, bool Compatible) ResolveCompatibleAssets(
+        AssetSlotPaths primaryAssets,
+        UserDataPaths paths,
+        string? executablePath,
+        RollingLogger? logger = null)
+    {
+        var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR");
+        if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
+        {
+            var custom = EngineAssetLocator.BuildAssetSlotPaths(overrideDir);
+            var customProbe = custom.Rmuc2027FieldGlbPath ?? custom.LabFlatFieldGlbPath;
+            bool customCompat = !EngineAssetLocator.HasWebCompressedGlbExtensions(customProbe);
+            return (custom, customCompat);
+        }
+
+        var probeGlb = primaryAssets.Rmuc2027FieldGlbPath ?? primaryAssets.LabFlatFieldGlbPath;
+        if (!EngineAssetLocator.HasWebCompressedGlbExtensions(probeGlb))
+            return (primaryAssets, true);
+
+        var candidates = new List<string>();
+        void AddCandidate(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            try
+            {
+                var full = Path.GetFullPath(dir);
+                if (!candidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(full);
+            }
+            catch { }
+        }
+
+        if (!string.IsNullOrWhiteSpace(executablePath))
+        {
+            var exeDir = Path.GetDirectoryName(executablePath);
+            if (!string.IsNullOrWhiteSpace(exeDir))
+                AddCandidate(Path.Combine(exeDir, "assets"));
+        }
+
+        AddCandidate(Path.Combine(paths.AppRootDir, "runtime", "render", "assets"));
+        AddCandidate(Path.Combine(paths.AppRootDir, "app", "web", "assets-native"));
+
+        foreach (var start in new[] { paths.AppRootDir, primaryAssets.RepoRoot })
+        {
+            if (string.IsNullOrWhiteSpace(start)) continue;
+            var cur = new DirectoryInfo(start);
+            for (int depth = 0; depth < 6 && cur is not null; depth++, cur = cur.Parent)
+            {
+                AddCandidate(Path.Combine(cur.FullName, "assets-native"));
+                AddCandidate(Path.Combine(cur.FullName, "SimMaster", "assets"));
+            }
+        }
+
+        foreach (var dir in candidates)
+        {
+            if (!Directory.Exists(dir)) continue;
+            var field = Path.Combine(dir, "arenas", "rmuc2027_7v7", "field.glb");
+            if (!File.Exists(field)) continue;
+            if (!EngineAssetLocator.HasWebCompressedGlbExtensions(field))
+            {
+                var nativeAssets = EngineAssetLocator.BuildAssetSlotPaths(dir);
+                logger?.Info("SIMRENDER", $"Resolved uncompressed native assets for SimRender: {nativeAssets.AssetsRootDir}");
+                return (nativeAssets, true);
+            }
+        }
+
+        return (primaryAssets, false);
+    }
 
     public bool HwRtCapable
     {
@@ -170,6 +267,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (!request.Enabled)
             {
+                lock (_stateGate) _lastError = null;
                 await StopUnlockedAsync().ConfigureAwait(false);
                 var stopped = GetStatus();
                 StatusChanged?.Invoke(stopped);
@@ -178,6 +276,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (!IsAvailable)
             {
+                const string msg = "未找到本地渲染器可执行文件（SimRender）。";
+                lock (_stateGate) _lastError = msg;
                 _logger.Warn("SIMRENDER", "SimRender executable not found; native SimRender hot-switch unavailable.");
                 _simRenderLogs.AppendFormatted("WARN", "SimRender", "SimRender executable not found.");
                 var unavailable = GetStatus();
@@ -185,14 +285,61 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                 return unavailable;
             }
 
+            if (!_hasCompatibleAssets)
+            {
+                var msg = $"本地渲染器缺少未压缩原生 3D 资产（当前目录 {_assets.AssetsRootDir ?? "<unresolved>"} 仅包含网页压缩 GLB）。";
+                lock (_stateGate) _lastError = msg;
+                _logger.Error("SIMRENDER", msg);
+                _simRenderLogs.AppendFormatted("ERROR", "SimRender", msg);
+                var incompatible = GetStatus();
+                StatusChanged?.Invoke(incompatible);
+                return incompatible;
+            }
+
             if (_running && _process is { HasExited: false } && _stream is not null)
             {
-                if (!string.IsNullOrWhiteSpace(arenaId)
-                    && !string.Equals(arenaId, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+                bool sceneReady;
+                lock (_stateGate)
                 {
-                    await SendArenaLoadUnlockedAsync(arenaId, ct).ConfigureAwait(false);
+                    sceneReady = _sceneReady;
+                    if (!sceneReady)
+                    {
+                        _pendingConfig = new PendingSimRenderConfig(
+                            width,
+                            height,
+                            request.AdapterId,
+                            request.Quality,
+                            rawQuality?.Clone(),
+                            arenaId,
+                            effectiveVenue);
+                    }
                 }
-                await SendResizeAndQualityUnlockedAsync(width, height, request.AdapterId, request.Quality, rawQuality, effectiveVenue, ct).ConfigureAwait(false);
+
+                if (!sceneReady)
+                {
+                    // SimRender is still compiling shaders / loading the initial scene and has not
+                    // entered its RPC loop yet. Coalesce the update and apply it right after surface.ready.
+                    return GetStatus();
+                }
+
+                try
+                {
+                    await ApplyRunningUpdateUnlockedAsync(
+                        width,
+                        height,
+                        arenaId,
+                        effectiveVenue,
+                        request.AdapterId,
+                        request.Quality,
+                        rawQuality,
+                        ct).ConfigureAwait(false);
+                }
+                catch (Exception updateEx) when (_process is { HasExited: false } && _stream is not null)
+                {
+                    _logger.Warn("SIMRENDER", $"Deferred/skipped live SimRender reconfigure while process is still alive: {updateEx.Message}");
+                    _simRenderLogs.AppendFormatted("WARN", "SimRender", $"Live reconfigure warning: {updateEx.Message}");
+                }
+
                 var updated = GetStatus();
                 StatusChanged?.Invoke(updated);
                 return updated;
@@ -206,8 +353,10 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.Error("SIMRENDER", $"Failed to configure SimRender: {ex.Message}", ex);
-            _simRenderLogs.AppendFormatted("ERROR", "SimRender", ex.Message);
+            var detail = ExtractBestErrorMessage(ex);
+            lock (_stateGate) _lastError = detail;
+            _logger.Error("SIMRENDER", $"Failed to configure SimRender: {detail}", ex);
+            _simRenderLogs.AppendFormatted("ERROR", "SimRender", detail);
             await StopUnlockedAsync().ConfigureAwait(false);
             var failed = GetStatus();
             StatusChanged?.Invoke(failed);
@@ -230,10 +379,13 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
         var cloned = frameJson.Clone();
         bool startPump;
+        bool sceneReady;
+        lock (_stateGate) sceneReady = _sceneReady;
+
         lock (_frameGate)
         {
             _queuedFrame = cloned;
-            startPump = !_framePumpActive;
+            startPump = sceneReady && !_framePumpActive;
             if (startPump) _framePumpActive = true;
         }
 
@@ -253,7 +405,26 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             if (!_running || _process is not { HasExited: false } || _stream is null)
                 return;
 
+            bool sceneReady;
+            lock (_stateGate) sceneReady = _sceneReady;
             var normalizedArena = arenaId.Trim();
+            if (!sceneReady)
+            {
+                lock (_stateGate)
+                {
+                    var prev = _pendingConfig;
+                    _pendingConfig = new PendingSimRenderConfig(
+                        prev?.Width ?? _width,
+                        prev?.Height ?? _height,
+                        prev?.AdapterId,
+                        prev?.Quality,
+                        prev?.RawQuality,
+                        normalizedArena,
+                        !string.IsNullOrWhiteSpace(venueId) ? venueId.Trim() : (prev?.VenueId ?? _activeVenueId));
+                }
+                return;
+            }
+
             if (!string.Equals(normalizedArena, _activeArenaId, StringComparison.OrdinalIgnoreCase))
             {
                 await SendArenaLoadUnlockedAsync(normalizedArena, ct).ConfigureAwait(false);
@@ -284,6 +455,10 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     {
         if (props is null || !_running || _stream is null)
             return;
+        lock (_stateGate)
+        {
+            if (!_sceneReady) return;
+        }
 
         try
         {
@@ -812,24 +987,34 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             }
         }
 
-        _logger.Info("SIMRENDER", $"Launching SimRender: {psi.FileName} --host-port {port} --size {width}x{height} --arena {arenaId}");
+        _logger.Info("SIMRENDER", $"Launching SimRender: {psi.FileName} --host-port {port} --size {width}x{height} --arena {arenaId} --assets-dir {_assets.AssetsRootDir}");
+        using var startupAbortCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
         var proc = ChildProcessGuard.Start(psi);
         proc.EnableRaisingEvents = true;
         proc.Exited += (_, _) =>
         {
+            int exitCode = -1;
+            try { exitCode = proc.ExitCode; } catch { }
             lock (_stateGate)
             {
+                if (_running || !_sceneReady)
+                {
+                    _lastError ??= $"本地渲染器进程意外退出 (exitCode={exitCode})。";
+                }
                 _running = false;
+                _sceneReady = false;
+                _pendingConfig = null;
                 _shmName = string.Empty;
             }
-            _simRenderLogs.AppendFormatted("WARN", "SimRender", "SimRender process exited.");
+            try { startupAbortCts.Cancel(); } catch { }
+            _simRenderLogs.AppendFormatted("WARN", "SimRender", $"SimRender process exited (code={exitCode}).");
             StatusChanged?.Invoke(GetStatus());
         };
         _process = proc;
 
         _ = Task.Run(() => PumpStderrAsync(proc), CancellationToken.None);
 
-        using var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
+        using var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(startupAbortCts.Token);
         acceptCts.CancelAfter(TimeSpan.FromSeconds(15));
         _client = await _listener.AcceptTcpClientAsync(acceptCts.Token).ConfigureAwait(false);
         _client.NoDelay = true;
@@ -845,11 +1030,16 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         {
             _rayFallbackTriggered = false;
             _lastRayFallbackReason = null;
+            _lastError = null;
+            _sceneReady = false;
+            _pendingConfig = null;
             _activeArenaId = arenaId;
             if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
         }
 
         var renderSettings = BuildRenderSettings(adapterId, quality, rawQuality, venueId, rayFallbackTriggered: false);
+        var rpcSettingsJson = renderSettings.ToRpcJson(renderSettings.FovDeg, renderSettings.TargetFps);
+        var initialSettingsSig = rpcSettingsJson.ToJsonString();
         var helloParams = new JsonObject
         {
             ["protocolVersion"] = JsonRpcFraming.ProtocolVersion,
@@ -857,16 +1047,17 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             ["width"] = width,
             ["height"] = height,
             ["arenaId"] = arenaId,
-            ["renderSettings"] = renderSettings.ToRpcJson(renderSettings.FovDeg, renderSettings.TargetFps)
+            ["renderSettings"] = rpcSettingsJson
         };
 
-        var res = await SendRequestUnlockedAsync("session.hello", helloParams, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var res = await SendRequestUnlockedAsync("session.hello", helloParams, TimeSpan.FromSeconds(25), startupAbortCts.Token).ConfigureAwait(false);
 
         lock (_stateGate)
         {
             _width = width;
             _height = height;
             _running = true;
+            _lastAppliedSettingsSig = initialSettingsSig;
 
             if (res.TryGetProperty("renderer", out var rn) && rn.ValueKind == JsonValueKind.String)
                 _activeGpu = rn.GetString() ?? _activeGpu;
@@ -890,7 +1081,103 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             }
         }
 
-        _logger.Info("SIMRENDER", $"SimRender ready: {_backendName} | GPU={_activeGpu} | SHM={_shmName} ({_width}x{_height})");
+        _logger.Info("SIMRENDER", $"SimRender handshake ready: {_backendName} | GPU={_activeGpu} | SHM={_shmName} ({_width}x{_height}); awaiting first frame.");
+    }
+
+    private async Task ApplyRunningUpdateUnlockedAsync(
+        int width,
+        int height,
+        string arenaId,
+        string? venueId,
+        string? adapterId,
+        RenderQualityConfigDto? quality,
+        JsonElement? rawQuality,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(arenaId)
+            && !string.Equals(arenaId, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+        {
+            await SendArenaLoadUnlockedAsync(arenaId, ct).ConfigureAwait(false);
+        }
+        await SendResizeAndQualityUnlockedAsync(width, height, adapterId, quality, rawQuality, venueId, ct).ConfigureAwait(false);
+    }
+
+    private async Task FlushPostReadyAsync(CancellationToken ct)
+    {
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_running || _process is not { HasExited: false } || _stream is null)
+                return;
+
+            PendingSimRenderConfig? pending;
+            lock (_stateGate)
+            {
+                pending = _pendingConfig;
+                _pendingConfig = null;
+            }
+
+            if (pending is not null)
+            {
+                try
+                {
+                    await ApplyRunningUpdateUnlockedAsync(
+                        pending.Width,
+                        pending.Height,
+                        pending.ArenaId,
+                        pending.VenueId,
+                        pending.AdapterId,
+                        pending.Quality,
+                        pending.RawQuality,
+                        ct).ConfigureAwait(false);
+                    StatusChanged?.Invoke(GetStatus());
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("SIMRENDER", $"Post-ready deferred reconfigure warning: {ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+
+        bool startPump;
+        lock (_frameGate)
+        {
+            startPump = _queuedFrame is not null && !_framePumpActive;
+            if (startPump) _framePumpActive = true;
+        }
+        if (startPump)
+        {
+            _ = Task.Run(() => DrainFrameQueueAsync(ct), CancellationToken.None);
+        }
+    }
+
+    private string ExtractBestErrorMessage(Exception ex)
+    {
+        string? captured;
+        lock (_stateGate) captured = _lastError;
+        if (!string.IsNullOrWhiteSpace(captured))
+            return captured;
+
+        var tail = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "SimRender_*.log", maxBytes: 4096);
+        if (!string.IsNullOrWhiteSpace(tail))
+        {
+            foreach (var rawLine in tail.Split('\n').Reverse())
+            {
+                var line = rawLine.Trim();
+                if (line.Contains("[FATAL]", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("Unhandled exception:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return line;
+                }
+            }
+        }
+
+        return ex.Message;
     }
 
     private async Task SendResizeAndQualityUnlockedAsync(
@@ -912,7 +1199,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                 ["width"] = width,
                 ["height"] = height
             };
-            var resizeResp = await SendRequestUnlockedAsync("viewport.resize", resizeParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            var resizeResp = await SendRequestUnlockedAsync("viewport.resize", resizeParams, TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
 
             lock (_stateGate)
             {
@@ -928,19 +1215,26 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         if (quality is not null || rawQuality.HasValue || !string.IsNullOrWhiteSpace(venueId))
         {
             bool rayFallback;
+            string prevSig;
             lock (_stateGate)
             {
                 rayFallback = _rayFallbackTriggered;
+                prevSig = _lastAppliedSettingsSig;
                 if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
             }
             var settings = BuildRenderSettings(adapterId ?? quality?.SelectedAdapterId, quality, rawQuality, venueId ?? _activeVenueId, rayFallback);
             var applyParams = settings.ToRpcJson(settings.FovDeg, settings.TargetFps);
-            var applyResp = await SendRequestUnlockedAsync("render.applySettings", applyParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
-            lock (_stateGate)
+            var nextSig = applyParams.ToJsonString();
+            if (!string.Equals(nextSig, prevSig, StringComparison.Ordinal))
             {
-                if (applyResp.ValueKind == JsonValueKind.Object && applyResp.TryGetProperty("sharedMemory", out var shmObj))
+                var applyResp = await SendRequestUnlockedAsync("render.applySettings", applyParams, TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+                lock (_stateGate)
                 {
-                    ApplyShmMetadataUnlocked(shmObj);
+                    _lastAppliedSettingsSig = nextSig;
+                    if (applyResp.ValueKind == JsonValueKind.Object && applyResp.TryGetProperty("sharedMemory", out var shmObj))
+                    {
+                        ApplyShmMetadataUnlocked(shmObj);
+                    }
                 }
             }
         }
@@ -1048,6 +1342,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                         && root.TryGetProperty("params", out var prm)
                         && prm.ValueKind == JsonValueKind.Object)
                     {
+                        bool becameReady;
                         lock (_stateGate)
                         {
                             // Unpack nested `sharedMemory` object sent by hosted_session.cpp as well as flat fields.
@@ -1060,8 +1355,33 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                                 _width = rwi;
                             if (prm.TryGetProperty("renderHeight", out var rh) && rh.TryGetInt32(out var rhi) && rhi > 0)
                                 _height = rhi;
+                            becameReady = !_sceneReady;
+                            _sceneReady = true;
+                        }
+                        if (becameReady)
+                        {
+                            _logger.Info("SIMRENDER", $"SimRender first frame published (surface.ready): SHM={_shmName} ({_width}x{_height})");
+                            _ = Task.Run(() => FlushPostReadyAsync(ct), CancellationToken.None);
                         }
                         StatusChanged?.Invoke(GetStatus());
+                    }
+                    else if (string.Equals(method, "load.progress", StringComparison.Ordinal)
+                        && root.TryGetProperty("params", out var lpPrm)
+                        && lpPrm.ValueKind == JsonValueKind.Object
+                        && lpPrm.TryGetProperty("ready", out var readyProp)
+                        && readyProp.ValueKind == JsonValueKind.True)
+                    {
+                        bool becameReady;
+                        lock (_stateGate)
+                        {
+                            becameReady = !_sceneReady;
+                            _sceneReady = true;
+                        }
+                        if (becameReady)
+                        {
+                            _ = Task.Run(() => FlushPostReadyAsync(ct), CancellationToken.None);
+                            StatusChanged?.Invoke(GetStatus());
+                        }
                     }
                     else if (string.Equals(method, "render.rayFallback", StringComparison.Ordinal)
                         && root.TryGetProperty("params", out var rfPrm)
@@ -1314,7 +1634,14 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             while (await proc.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 if (!string.IsNullOrWhiteSpace(line))
+                {
                     _simRenderLogs.Append(line);
+                    if (line.Contains("[FATAL]", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("Unhandled exception:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lock (_stateGate) _lastError = line.Trim();
+                    }
+                }
             }
         }
         catch { }
@@ -1368,6 +1695,9 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         lock (_stateGate)
         {
             _running = false;
+            _sceneReady = false;
+            _pendingConfig = null;
+            _lastAppliedSettingsSig = string.Empty;
             _shmName = string.Empty;
             _lastProjectilesSignature = string.Empty;
             _lastPropsSignature = string.Empty;

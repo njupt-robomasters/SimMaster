@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { MatchStage } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ArenaHudRootProps, PenaltyScreenState, SupplyModalMode } from './hudTypes';
 import { computeHudScale, getRobotFullLabel, getRobotShortCode } from './hudUtils';
 import { TopScoreboardBar } from './TopScoreboardBar';
@@ -122,8 +123,10 @@ export function ArenaHudRoot({
   rightDockBottomSlot,
   resolveRobotSnapshot,
 }: ExtendedArenaHudRootProps) {
+  const { t } = useI18n();
   const hudScale = useHudScale();
   const [topBarCollapsed, setTopBarCollapsed] = useState(defaultTopBarCollapsed);
+  const [rightColumnCollapsed, setRightColumnCollapsed] = useState(false);
   const [internalSupplyModal, setInternalSupplyModal] = useState<SupplyModalMode>('none');
 
   const activeSupplyModal = controlledSupplyModal ?? internalSupplyModal;
@@ -324,8 +327,31 @@ export function ArenaHudRoot({
             hudScale={hudScale}
           />
 
-          {/* Bottom-Right Official Frameless 400x214 Minimap + Optional HudConsole & Mouse Strip */}
+          {/* Official Right-Edge Centered Collapse/Expand Tab (native OfficialArenaHudView.axaml:73-86 parity) */}
           {showMinimap && (
+            <button
+              type="button"
+              onClick={() => setRightColumnCollapsed((prev) => !prev)}
+              title={t('hud.ToggleMatchPanelAndMinimap')}
+              aria-label={t('hud.ToggleMatchPanelAndMinimap')}
+              aria-expanded={!rightColumnCollapsed}
+              data-right-edge-collapse-tab
+              style={{
+                position: 'fixed',
+                right: 2,
+                top: '50%',
+                transform: `translateY(-50%) scale(${hudScale})`,
+                transformOrigin: 'right center',
+                zIndex: 25,
+              }}
+              className="pointer-events-auto flex h-[46px] w-[22px] items-center justify-center rounded-l-[4px] rounded-r-none border border-r-0 border-[#7D94AE]/35 bg-[#141A24]/60 p-0 text-[13px] font-bold text-[#DCE8F5] transition-colors hover:border-[#00DBFF]/70 hover:bg-[#141A24]/90 hover:text-white cursor-pointer"
+            >
+              {rightColumnCollapsed ? '«' : '»'}
+            </button>
+          )}
+
+          {/* Bottom-Right Official Frameless 400x214 Minimap + Optional HudConsole & Mouse Strip */}
+          {showMinimap && !rightColumnCollapsed && (
             <MinimapOverlay
               snapshot={snapshot}
               viewerTeam={viewerTeam}

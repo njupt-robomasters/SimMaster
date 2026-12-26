@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using SimMaster.Core;
+using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
 using SimMaster.Mcu;
 using SimMaster.Physics;
@@ -53,6 +54,7 @@ internal sealed class McuHilSessionCoordinator(
     private readonly Dictionary<string, McuBoardTelemetryDto> _mcuBoards = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<BoardMipsKey, int> _boardMipsOverrides = new(BoardMipsKeyComparer.Instance);
     private readonly Dictionary<string, string> _boardFaultOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ISystemCpuSampler _systemCpuSampler = PlatformServices.Current.CreateSystemCpuSampler();
 
     private MujocoArenaPhysicsWorld? _hilWorld;
     private McuSimulation? _mcuSimulation;
@@ -61,6 +63,10 @@ internal sealed class McuHilSessionCoordinator(
     private double _hilPublishHz = 60.0;
     private double _hilWheelFriction = AppSettings.DefaultWheelFriction;
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
+    private double _hilBatteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm;
+    private string _phase = "idle";
+    private double _cachedSystemCpuPct;
+    private long _lastCpuSampleTicks;
     private string _debugBoard = string.Empty;
     private int _openOcdGdbPort = DefaultOpenOcdGdbPort;
     private int _openOcdTclPort = DefaultOpenOcdTclPort;
@@ -115,6 +121,7 @@ internal sealed class McuHilSessionCoordinator(
                 wasActive = _mcuSimulation is not null || _hilWorld is not null || _openOcdProcess is not null;
             if (!wasActive) return;
 
+            await TransitionToStoppingAndBroadcastAsync(ct).ConfigureAwait(false);
             await StopUnlockedAsync().ConfigureAwait(false);
             logInfo("MCU", $"MCU HIL session stopped ({reason}).");
             if (!_disposed && getMessenger() is { } messenger)
@@ -265,12 +272,38 @@ internal sealed class McuHilSessionCoordinator(
             {
                 if (req.WheelFriction is > 0) _hilWheelFriction = AppSettings.NormalizeWheelFriction(req.WheelFriction.Value);
                 if (req.SupplyVoltage is > 0) _hilSupplyVoltage = req.SupplyVoltage.Value;
+                if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
+                    _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
                 if (!string.IsNullOrWhiteSpace(canonicalBoardId) && req.Mips is > 0)
                     _boardMipsOverrides[new BoardMipsKey(resolvedProfileId, canonicalBoardId)] = req.Mips.Value;
+
+                // Explicit gdbEnabled in mcu.startHil controls OpenOCD/GDB deterministically (default OFF unless explicitly enabled or pre-armed).
+                if (req.GdbEnabled.HasValue)
+                {
+                    if (req.GdbEnabled.Value)
+                    {
+                        var requestedBoard = !string.IsNullOrWhiteSpace(canonicalBoardId)
+                            ? canonicalBoardId
+                            : (!string.IsNullOrWhiteSpace(req.BoardId)
+                                ? req.BoardId.Trim()
+                                : _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).FirstOrDefault()?.BoardId ?? string.Empty);
+                        _debugBoard = requestedBoard;
+                        if (req.GdbPort is > 0 and <= 65535) _openOcdGdbPort = req.GdbPort.Value;
+                        if (req.TclPort is > 0 and <= 65535) _openOcdTclPort = req.TclPort.Value;
+                    }
+                    else
+                    {
+                        _debugBoard = string.Empty;
+                        _openOcdLastError = null;
+                    }
+                }
             }
 
-            var status = await StartOrRestartUnlockedAsync(canonicalBoardId ?? req.BoardId, pendingImport, ct).ConfigureAwait(false);
+            if (req.GdbEnabled == false)
+                StopOpenOcdSafe();
+
+            var status = await StartOrRestartUnlockedAsync(canonicalBoardId ?? req.BoardId, pendingImport, req.GdbEnabled == true, ct).ConfigureAwait(false);
             await BroadcastStatusAndTelemetryAsync(clientId, status, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
@@ -281,6 +314,7 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
+            await TransitionToStoppingAndBroadcastAsync(ct).ConfigureAwait(false);
             await StopUnlockedAsync().ConfigureAwait(false);
             logInfo("MCU", $"MCU HIL session stopped ({req?.Reason ?? "requested"}).");
             await BroadcastStatusAndTelemetryAsync(clientId, BuildStatus(), reqId, ct).ConfigureAwait(false);
@@ -355,7 +389,7 @@ internal sealed class McuHilSessionCoordinator(
                 await StopUnlockedAsync().ConfigureAwait(false);
                 var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board, firmwarePath);
                 logInfo("MCU", $"Imported firmware for '{descriptor.ProfileId}/{board.BoardId}' into BoardStorage ({storedPath}); restarting HIL.");
-                var status = await StartOrRestartUnlockedAsync(board.BoardId, pendingImport: null, ct).ConfigureAwait(false);
+                var status = await StartOrRestartUnlockedAsync(board.BoardId, pendingImport: null, armFirstBoardIfEmpty: false, ct).ConfigureAwait(false);
                 if (getMessenger() is { } messenger)
                     await messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
                 await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
@@ -593,6 +627,7 @@ internal sealed class McuHilSessionCoordinator(
                         {
                             GdbPort = gdbPort,
                             GdbConnected = gdbConnected,
+                            GdbEnabled = true,
                             FaultText = fault
                         };
                     }
@@ -602,6 +637,7 @@ internal sealed class McuHilSessionCoordinator(
                         {
                             GdbPort = 0,
                             GdbConnected = false,
+                            GdbEnabled = false,
                             FaultText = !req.Enabled && string.Equals(key, targetBoard, StringComparison.OrdinalIgnoreCase)
                                 ? (_boardFaultOverrides.TryGetValue(key, out var boardErr) ? boardErr : null)
                                 : cur.FaultText
@@ -611,6 +647,8 @@ internal sealed class McuHilSessionCoordinator(
             }
 
             await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
+            if (!_disposed && getMessenger() is { } statusMessenger)
+                await statusMessenger.BroadcastAsync("mcu.hilStatus", BuildStatus(), ct: ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
     }
@@ -679,6 +717,7 @@ internal sealed class McuHilSessionCoordinator(
     private async Task<McuHilStatusDto> StartOrRestartUnlockedAsync(
         string? targetBoardId,
         PendingFirmwareImport? pendingImport,
+        bool armFirstBoardIfEmpty,
         CancellationToken ct)
     {
         await StopUnlockedAsync().ConfigureAwait(false);
@@ -713,9 +752,28 @@ internal sealed class McuHilSessionCoordinator(
             _hilLastError = null;
             _openOcdLastError = null;
             _boardFaultOverrides.Clear();
+            _phase = "starting";
         }
 
         InitializeBoardsFromCatalog(ctx.ProfileId);
+        if (armFirstBoardIfEmpty)
+        {
+            lock (_stateGate)
+            {
+                if (string.IsNullOrEmpty(_debugBoard))
+                    _debugBoard = _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).FirstOrDefault()?.BoardId ?? string.Empty;
+            }
+        }
+        lock (_stateGate) ResetBoardsToStoppedLocked();
+
+        // Immediately emit explicit starting phase with zeroed RTF/Load/CPU so UI shows "启动中…" and never displays stale metrics.
+        if (!_disposed && getMessenger() is { } startingMessenger)
+        {
+            var startingStatus = BuildStatus();
+            await startingMessenger.BroadcastAsync("mcu.hilStatus", startingStatus, ct: ct).ConfigureAwait(false);
+            await startingMessenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(startingStatus.Boards), ct: ct).ConfigureAwait(false);
+        }
+
         string? fault = null;
         if (string.IsNullOrWhiteSpace(renodeDir))
         {
@@ -820,6 +878,7 @@ internal sealed class McuHilSessionCoordinator(
                 lock (_stateGate)
                 {
                     _openOcdLastError = openOcdFault;
+                    _phase = "running";
                     McuHilBridgeSupport.ApplyStartedBoardsLocked(
                         _mcuBoards, paths.ConfigDir, descriptor.ProfileId, ecu, mipsOverridesCopy,
                         startedSim, armedDebugBoard, gdbPort, openOcdConnected, openOcdFault);
@@ -869,7 +928,8 @@ internal sealed class McuHilSessionCoordinator(
                 SimSpeedRatio = 0.0,
                 GdbConnected = false,
                 CanTxRateHz = 0.0,
-                CanRxRateHz = 0.0
+                CanRxRateHz = 0.0,
+                UptimeUs = 0
             };
         }
     }
@@ -879,7 +939,25 @@ internal sealed class McuHilSessionCoordinator(
         lock (_stateGate)
         {
             _hilLastError = fault;
+            _phase = "error";
             McuHilBridgeSupport.ApplyBoardFaultLocked(_mcuBoards, targetBoardId, fault);
+        }
+    }
+
+    private async Task TransitionToStoppingAndBroadcastAsync(CancellationToken ct)
+    {
+        bool hadSim;
+        lock (_stateGate)
+        {
+            hadSim = _mcuSimulation is not null || _hilWorld is not null || string.Equals(_phase, "starting", StringComparison.Ordinal);
+            if (!hadSim) return;
+            _phase = "stopping";
+            ResetBoardsToStoppedLocked();
+        }
+        if (!_disposed && getMessenger() is { } messenger)
+        {
+            var stoppingStatus = BuildStatus();
+            await messenger.BroadcastAsync("mcu.hilStatus", stoppingStatus, ct: ct).ConfigureAwait(false);
         }
     }
 
@@ -920,6 +998,8 @@ internal sealed class McuHilSessionCoordinator(
             _hilPublishTask = null;
             _mcuSimulation = null;
             _hilWorld = null;
+            _hilLastError = null;
+            _phase = "idle";
             _boardFaultOverrides.Clear();
             ResetBoardsToStoppedLocked();
         }
@@ -929,7 +1009,11 @@ internal sealed class McuHilSessionCoordinator(
         if (sim is not null) await StopSimulationSafeAsync(sim).ConfigureAwait(false);
         world?.Dispose();
         // Re-zero after the publish loop has exited so a final racing tick cannot leave stale CAN rates.
-        lock (_stateGate) ResetBoardsToStoppedLocked();
+        lock (_stateGate)
+        {
+            _phase = "idle";
+            ResetBoardsToStoppedLocked();
+        }
         if (hadSim) NotifyCdcChannelsChanged([]);
     }
 
@@ -963,7 +1047,11 @@ internal sealed class McuHilSessionCoordinator(
                     {
                         logInfo("MCU", "MCU HIL simulation completed; broadcasting stopped status.");
                         StopOpenOcdSafe();
-                        lock (_stateGate) ResetBoardsToStoppedLocked();
+                        lock (_stateGate)
+                        {
+                            _phase = "idle";
+                            ResetBoardsToStoppedLocked();
+                        }
                         NotifyCdcChannelsChanged([]);
                         if (getMessenger() is { } doneMessenger)
                         {
@@ -980,6 +1068,7 @@ internal sealed class McuHilSessionCoordinator(
 
                 var snap = sim.Snapshot;
                 var localScale = Math.Max(0.0, sim.Rate);
+                var sysCpu = SampleSystemCpuPct();
                 List<HilShotEventDto>? shots = null;
                 while (sim.TryReadShot(out var shot))
                 {
@@ -989,6 +1078,9 @@ internal sealed class McuHilSessionCoordinator(
 
                 IReadOnlyList<McuBoardTelemetryDto> boardsSnapshot;
                 IReadOnlyList<McuMotorTelemetryDto>? motorsDto;
+                string phase;
+                string debugBoard;
+                int gdbPort;
                 lock (_stateGate)
                 {
                     motorsDto = McuHilBridgeSupport.ApplySnapshotToBoardsLocked(
@@ -996,11 +1088,14 @@ internal sealed class McuHilSessionCoordinator(
                         _debugBoard, _openOcdGdbPort, IsOpenOcdAliveLocked(), _openOcdLastError,
                         _boardFaultOverrides);
                     boardsSnapshot = GetBoardsSnapshotLocked();
+                    phase = _phase;
+                    debugBoard = _debugBoard;
+                    gdbPort = _openOcdGdbPort;
                 }
 
                 if (getMessenger() is { } messenger)
                 {
-                    var posePayload = McuHilBridgeSupport.BuildPosePayload(pose, sim, snap, localScale, boardsSnapshot, motorsDto, shots);
+                    var posePayload = McuHilBridgeSupport.BuildPosePayload(pose, sim, snap, localScale, sysCpu, phase, debugBoard, gdbPort, boardsSnapshot, motorsDto, shots);
                     await messenger.BroadcastAsync("mcu.hilPose", posePayload, ct: ct).ConfigureAwait(false);
                     if (++tick % 6 == 0)
                         await messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(boardsSnapshot), ct: ct).ConfigureAwait(false);
@@ -1025,7 +1120,8 @@ internal sealed class McuHilSessionCoordinator(
                 _mcuBoards[_debugBoard] = dbgBoard with
                 {
                     GdbPort = _openOcdGdbPort,
-                    GdbConnected = IsOpenOcdAliveLocked()
+                    GdbConnected = IsOpenOcdAliveLocked(),
+                    GdbEnabled = true
                 };
             }
             else
@@ -1134,23 +1230,97 @@ internal sealed class McuHilSessionCoordinator(
         }
     }
 
+    private double SampleSystemCpuPct()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var minInterval = (long)(Stopwatch.Frequency * 0.75);
+        lock (_stateGate)
+        {
+            if (_lastCpuSampleTicks != 0 && now - _lastCpuSampleTicks < minInterval)
+                return _cachedSystemCpuPct;
+            _lastCpuSampleTicks = now;
+        }
+        try
+        {
+            if (_systemCpuSampler.TrySampleSystemCpuPercent(out var sysCpu, out _) && double.IsFinite(sysCpu))
+            {
+                var clamped = Math.Clamp(Math.Round(sysCpu, 1), 0.0, 100.0);
+                lock (_stateGate) _cachedSystemCpuPct = clamped;
+                return clamped;
+            }
+        }
+        catch { }
+        lock (_stateGate) return _cachedSystemCpuPct;
+    }
+
     private McuHilStatusDto BuildStatus()
     {
         var ctx = getContext();
+        bool runningNow;
+        string phase;
         lock (_stateGate)
+        {
+            runningNow = _mcuSimulation is { IsCompleted: false, Failure: null };
+            phase = _phase;
+        }
+
+        double sampledHostCpu = runningNow && string.Equals(phase, "running", StringComparison.Ordinal)
+            ? SampleSystemCpuPct()
+            : 0.0;
+
+        lock (_stateGate)
+        {
+            bool running = _mcuSimulation is { IsCompleted: false, Failure: null };
+            string effectivePhase = running ? "running" : _phase;
+            double rtf = running && string.Equals(effectivePhase, "running", StringComparison.Ordinal)
+                ? Math.Max(0.0, _mcuSimulation!.Rate)
+                : 0.0;
+            double loadPct = running && string.Equals(effectivePhase, "running", StringComparison.Ordinal)
+                && double.IsFinite(_mcuSimulation!.CpuLoadPct) && _mcuSimulation.CpuLoadPct >= 0
+                ? _mcuSimulation.CpuLoadPct
+                : 0.0;
+            double hostCpu = running && string.Equals(effectivePhase, "running", StringComparison.Ordinal)
+                ? sampledHostCpu
+                : 0.0;
+            bool gdbEnabled = !string.IsNullOrEmpty(_debugBoard);
             return new McuHilStatusDto(
-                _mcuSimulation is { IsCompleted: false, Failure: null }, ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId),
-                ctx.ProfileId, ctx.RobotId, _mcuSimulation is { IsCompleted: false } sim ? Math.Max(0.0, sim.Rate) : 0.0,
-                _hilPublishHz, !string.IsNullOrEmpty(renodeDir), _hilWorld?.PropJointCount ?? 0,
-                _hilWorld?.ActiveRemoteCount ?? 0, GetBoardsSnapshotLocked(), _hilLastError);
+                Running: running,
+                ArenaId: ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId),
+                ProfileId: ctx.ProfileId,
+                RobotId: ctx.RobotId,
+                LocalRobotTimeScale: rtf,
+                PublishHz: _hilPublishHz,
+                RenodeAvailable: !string.IsNullOrEmpty(renodeDir),
+                PropJointCount: _hilWorld?.PropJointCount ?? 0,
+                ActiveRemoteCount: _hilWorld?.ActiveRemoteCount ?? 0,
+                Boards: GetBoardsSnapshotLocked(),
+                Error: _hilLastError,
+                SystemCpuPct: hostCpu,
+                Phase: effectivePhase,
+                Rtf: rtf,
+                LoadPct: loadPct,
+                CpuLoadPct: loadPct,
+                HostCpuPct: hostCpu,
+                CpuUsagePct: hostCpu,
+                GdbEnabled: gdbEnabled,
+                GdbBoardId: gdbEnabled ? _debugBoard : null,
+                GdbPort: gdbEnabled ? _openOcdGdbPort : 0);
+        }
     }
 
     private McuInputs BuildInputs(MujocoArenaPhysicsWorld? worldOverride = null)
     {
         var ctx = getContext();
-        double voltage, friction; string debugBoard; MujocoArenaPhysicsWorld? world;
-        lock (_stateGate) { voltage = _hilSupplyVoltage; friction = _hilWheelFriction; debugBoard = _debugBoard; world = worldOverride ?? _hilWorld; }
-        return McuHilBridgeSupport.BuildMcuInputs(ctx, world, voltage, friction, debugBoard);
+        double voltage, friction, resistanceMilliOhm; string debugBoard; MujocoArenaPhysicsWorld? world;
+        lock (_stateGate)
+        {
+            voltage = _hilSupplyVoltage;
+            friction = _hilWheelFriction;
+            resistanceMilliOhm = _hilBatteryResistanceMilliOhm;
+            debugBoard = _debugBoard;
+            world = worldOverride ?? _hilWorld;
+        }
+        return McuHilBridgeSupport.BuildMcuInputs(ctx, world, voltage, friction, debugBoard, resistanceMilliOhm);
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)
@@ -1211,6 +1381,7 @@ internal sealed class McuHilSessionCoordinator(
         }
         finally
         {
+            _systemCpuSampler.Dispose();
             _mcuGate.Release();
             _mcuGate.Dispose();
         }

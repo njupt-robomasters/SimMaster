@@ -70,6 +70,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private LanBeaconPacket? _hostedBeacon;
 
     internal IClientMessenger? Messenger => _messenger;
+    internal SensorsBridgeCoordinator Sensors => _sensors;
     internal string ActiveProfileId { get { lock (_stateGate) return _activeProfileId; } }
     internal LanBeaconPacket? HostedBeacon => _hostedBeacon;
     internal TimeSpan LastClientDisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(3);
@@ -151,12 +152,13 @@ public sealed class EngineSessionHost : IAsyncDisposable
     {
         if (_disposed) return;
         var snapshot = channels is { Count: > 0 } ? channels.ToArray() : [];
+        var firmwareDescriptor = snapshot.FirstOrDefault(c => c.FirmwareDescriptor is { IsValid: true })?.FirmwareDescriptor;
         _ = Task.Run(async () =>
         {
             try
             {
                 if (_disposed) return;
-                await _sensors.AttachCdcSerialAsync(snapshot).ConfigureAwait(false);
+                await _sensors.AttachCdcSerialAsync(snapshot, firmwareDescriptor).ConfigureAwait(false);
                 if (!_disposed && _messenger is { } messenger)
                     await messenger.BroadcastAsync("sensors.status", GetSensorsStatus()).ConfigureAwait(false);
             }
@@ -346,7 +348,62 @@ public sealed class EngineSessionHost : IAsyncDisposable
         if (await TryHandleMid360TextEnvelopeAsync(connectionClientId, rawJson, ct).ConfigureAwait(false))
             return;
 
+        if (await TryHandleSetGdbTextEnvelopeAsync(connectionClientId, rawJson, ct).ConfigureAwait(false))
+            return;
+
         await _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, rawJson, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryHandleSetGdbTextEnvelopeAsync(string clientId, string rawJson, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(rawJson) || !rawJson.Contains("mcu.setGdb", StringComparison.Ordinal))
+            return false;
+
+        IncomingEngineEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(rawJson, EngineJson.Options);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (envelope is null || !string.Equals(envelope.Type?.Trim(), "mcu.setGdb", StringComparison.Ordinal))
+            return false;
+
+        if (!_lease.IsActiveController(clientId))
+        {
+            var lease = _lease.GetStateForClient(clientId);
+            await SendReplyAsync(
+                clientId,
+                "control.rejected",
+                new ControlRejectedPayload(
+                    RequestType: "mcu.setGdb",
+                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
+                    ActiveControllerClientId: lease.ActiveControllerClientId,
+                    LeaseEpoch: lease.LeaseEpoch),
+                reqId: envelope.Id,
+                ct).ConfigureAwait(false);
+            return true;
+        }
+
+        McuOpenOcdTogglePayload? req = null;
+        if (envelope.Payload.ValueKind == JsonValueKind.Object)
+        {
+            bool enabled = envelope.Payload.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? en.GetBoolean()
+                : (envelope.Payload.TryGetProperty("gdbEnabled", out var ge) && ge.ValueKind is JsonValueKind.True or JsonValueKind.False && ge.GetBoolean());
+            string? boardId = envelope.Payload.TryGetProperty("boardId", out var bid) && bid.ValueKind == JsonValueKind.String
+                ? bid.GetString()
+                : null;
+            int? gdbPort = envelope.Payload.TryGetProperty("gdbPort", out var gp) && gp.TryGetInt32(out var gpVal) ? gpVal : null;
+            int? tclPort = envelope.Payload.TryGetProperty("tclPort", out var tp) && tp.TryGetInt32(out var tpVal) ? tpVal : null;
+            req = new McuOpenOcdTogglePayload(enabled, boardId, gdbPort, tclPort);
+        }
+
+        await _mcu.HandleOpenOcdToggleAsync(clientId, req ?? new McuOpenOcdTogglePayload(false), envelope.Id, ct).ConfigureAwait(false);
+        return true;
     }
 
     private async Task<bool> TryHandleMid360TextEnvelopeAsync(string clientId, string rawJson, CancellationToken ct)

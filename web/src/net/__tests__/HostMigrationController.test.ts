@@ -484,9 +484,9 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
     mesh.broadcastAllGossip();
     await mesh.flush();
 
-    // Simulate silent host crash / network blackhole (heartbeat timeout >= 3500ms without peer-left)
+    // Simulate silent host crash / network blackhole (heartbeat timeout >= DEFAULT_HOST_TIMEOUT_MS without peer-left)
     mesh.blackholePeer('peer-A');
-    mesh.nowMs += 3600;
+    mesh.nowMs += 8100;
     peerB.controller.checkWatchdog();
     peerC.controller.checkWatchdog();
     peerD.controller.checkWatchdog();

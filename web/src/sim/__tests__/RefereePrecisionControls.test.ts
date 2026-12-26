@@ -307,7 +307,6 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(playerHtml).not.toContain('data-spectator-selected="true"');
     expect(playerHtml).toContain('data-center-economy-strip');
     expect(playerHtml).toContain('items-center');
-    expect(playerHtml).toContain('self-center');
 
     // Spectator viewing Red 3: cyan selection box IS drawn strictly on the selected target
     const spectatorHtml = renderToStaticMarkup(
@@ -331,7 +330,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };
 
-    // Host/Admin sees precision controls (HP ±20, Max HP ±50, Power ±10, Reset, Spawn, Force Login, Reset Match)
+    // Host/Admin sees ordered precision controls: Reset+ForceLogin/Spawn -> Cards -> Level -> HP ±20 / Max HP ±20 / Power ±5 (NO Reset Match)
     const hostHtml = renderToStaticMarkup(
       React.createElement(ScoreboardPopovers, {
         snapshot,
@@ -351,20 +350,28 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
       }),
     );
     expect(hostHtml).toContain('data-robot-context-menu');
+    expect(hostHtml).toContain('重置该车');
+    expect(hostHtml).toContain('强制上线');
+    expect(hostHtml).toContain('黄牌 5s');
+    expect(hostHtml).toContain('红牌罚下');
+    expect(hostHtml).toContain('等级 (1–10)');
     expect(hostHtml).toContain('当前血量');
+    expect(hostHtml).toContain('血量上限');
     expect(hostHtml).toContain('-20');
     expect(hostHtml).toContain('+20');
-    expect(hostHtml).toContain('血量上限');
-    expect(hostHtml).toContain('-50');
-    expect(hostHtml).toContain('+50');
     expect(hostHtml).toContain('底盘功率');
-    expect(hostHtml).toContain('-10');
-    expect(hostHtml).toContain('+10');
-    expect(hostHtml).toContain('回出生点');
-    expect(hostHtml).toContain('重置该车');
-    expect(hostHtml).toContain('强制上线到出生点');
-    expect(hostHtml).toContain('重置比赛');
+    expect(hostHtml).toContain('-5');
+    expect(hostHtml).toContain('+5');
+    expect(hostHtml).not.toContain('重置比赛');
     expect(hostHtml).not.toContain('扣血 -50');
+    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> Numeric Params
+    const idxReset = hostHtml.indexOf('重置该车');
+    const idxCard = hostHtml.indexOf('红牌罚下');
+    const idxLevel = hostHtml.indexOf('等级 (1–10)');
+    const idxHp = hostHtml.indexOf('当前血量');
+    expect(idxReset).toBeLessThan(idxCard);
+    expect(idxCard).toBeLessThan(idxLevel);
+    expect(idxLevel).toBeLessThan(idxHp);
 
     // Non-Host / Non-Admin renders NO context menu at all
     const guestHtml = renderToStaticMarkup(

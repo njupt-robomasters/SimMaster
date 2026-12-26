@@ -169,7 +169,24 @@ export class MujocoDirectEngine {
     this.guard.hasSafeSnapshot = false;
   }
 
-  async loadScene(req: WorkerLoadSceneRequest): Promise<WorkerSceneLoadedResponse> {
+  private loadQueue: Promise<void> = Promise.resolve();
+
+  loadScene(req: WorkerLoadSceneRequest): Promise<WorkerSceneLoadedResponse> {
+    let resolveResp!: (resp: WorkerSceneLoadedResponse) => void;
+    const out = new Promise<WorkerSceneLoadedResponse>((resolve) => {
+      resolveResp = resolve;
+    });
+    // Serialize concurrent load-scene requests so overlapping reloads never corrupt WASM heap/MEMFS
+    this.loadQueue = this.loadQueue
+      .catch(() => {})
+      .then(async () => {
+        const resp = await this.loadSceneSerial(req);
+        resolveResp(resp);
+      });
+    return out;
+  }
+
+  private async loadSceneSerial(req: WorkerLoadSceneRequest): Promise<WorkerSceneLoadedResponse> {
     try {
       const mj = await this.ensureLoaded();
       this.dispose();
@@ -251,12 +268,26 @@ export class MujocoDirectEngine {
         arenaCollider: extracted.snapshot,
       };
     } catch (err) {
+      const mjAny = this.mujoco as (MainModule & { getExceptionMessage?: (e: unknown) => [string, string] | string }) | null;
+      let errMsg: string;
+      if (err instanceof Error) {
+        errMsg = err.message;
+      } else if (typeof err === 'number' && typeof mjAny?.getExceptionMessage === 'function') {
+        try {
+          const decoded = mjAny.getExceptionMessage(err);
+          errMsg = Array.isArray(decoded) ? decoded.join(': ') : String(decoded);
+        } catch {
+          errMsg = `WASM exception (${err})`;
+        }
+      } else {
+        errMsg = String(err);
+      }
       this.dispose();
       return {
         type: 'scene-loaded',
         requestId: req.requestId,
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: errMsg,
       };
     }
   }

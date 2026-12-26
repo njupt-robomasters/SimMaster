@@ -444,13 +444,13 @@ export async function createWebGpuPostSharpPipeline(
   const gradePassNode = nodeObject(gradePassRaw) as any;
   const gradedTexNode = gradePassNode.getTextureNode();
 
-  // Optional full-drawing-buffer SMAA node (for A/B comparison)
+  // Full-drawing-buffer SMAA pass when enabled (Ultra + MSAA) for razor-smooth HDR-resolved LED edges
   const smaaNode =
     smaaEnabled && smaaMod ? smaaMod.smaa(gradedTexNode) : null;
   const rcasSourceTexNode = smaaNode ? smaaNode.getTextureNode() : gradedTexNode;
 
-  // 5-tap AMD FSR 1.0 RCAS (exact port of SimRender/shaders/post.hlsl:126-152)
-  // Strictly bounded to local axial min/max so sharp high-contrast edges NEVER develop white ringing halos!
+  // 5-tap AMD FSR 1.0 RCAS (port of SimRender/shaders/post.hlsl:146-166)
+  // Applies high-contrast edge damping + tight local neighbor clamping so bright LEDs & crisp stickers never ring.
   const rcasPass = Fn(() => {
     const uvCoord = uv();
     const dx = vec2(invSizeUniform.x, float(0.0));
@@ -475,6 +475,11 @@ export async function createWebGpuPostSharpPipeline(
     const minL = min(min(min(bL, dL), min(fL, hL)), eL);
     const rangeL = max(maxL.sub(minL), float(1e-4));
     const nz = float(1.0).sub(clamp(abs(nzRaw).div(rangeL), float(0.0), float(1.0)).mul(0.5));
+    const highContrastDamp = mix(
+      float(1.0),
+      float(0.42),
+      smoothstep(float(0.55), float(0.85), rangeL),
+    );
 
     const mn4 = min(min(b, d), min(f, h));
     const mx4 = max(max(b, d), max(f, h));
@@ -486,10 +491,12 @@ export async function createWebGpuPostSharpPipeline(
     const lobePeak = max(lobe3.r, max(lobe3.g, lobe3.b));
     const lobe = clamp(lobePeak, float(-0.1875), float(0.0))
       .mul(sharpnessUniform)
-      .mul(nz);
+      .mul(nz)
+      .mul(highContrastDamp);
 
+    const rawOut = b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4.0).add(1.0));
     const outRgb = clamp(
-      b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4.0).add(1.0)),
+      clamp(rawOut, min(mn4, e).sub(0.015), max(mx4, e).add(0.015)),
       float(0.0),
       float(1.0),
     );

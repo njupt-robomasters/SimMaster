@@ -1,4 +1,5 @@
 import type { DataChannelIndex, PeerConnectionPath, RoomDirectoryEntry } from '@/contracts';
+import { base64UrlToBytes, bytesToBase64Url } from '@/identity/cryptoPrimitives';
 import {
   decodeEnvelope,
   encodeEnvelope,
@@ -28,11 +29,13 @@ export interface LanWsClientOptions {
 
 export interface LanWsCallbacks {
   onStateChange?: (state: LanWsConnectionState, error?: string) => void;
-  onChannelFrame?: (channel: DataChannelIndex, payload: Uint8Array) => void;
-  onEnvelope?: (channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void;
+  onChannelFrame?: (channel: DataChannelIndex, payload: Uint8Array, senderPeerId?: string) => void;
+  onEnvelope?: (channel: DataChannelIndex, envelope: DecodedNetEnvelope, senderPeerId?: string) => void;
   onControlMessage?: (message: LanWsControlMessage) => void;
   onRoomInfo?: (entry: RoomDirectoryEntry) => void;
   onRttUpdate?: (rttMs: number) => void;
+  onPeerJoin?: (peerId: string) => void;
+  onPeerLeave?: (peerId: string) => void;
 }
 
 export interface LanServerProbeResult {
@@ -324,6 +327,23 @@ export class LanWsClient {
     }
   }
 
+  /**
+   * Sends a peer-addressed frame over LAN relay when targeting a specific peer ID,
+   * while remaining compatible with direct 2-byte binary LAN relays.
+   */
+  sendChannelToPeer(
+    channel: DataChannelIndex,
+    payload: Uint8Array,
+    targetPeerId?: string,
+  ): boolean {
+    if (!targetPeerId) return this.sendChannel(channel, payload);
+    return this.sendControl('lan.relayFrame', {
+      targetPeerId,
+      channel,
+      dataB64: bytesToBase64Url(payload),
+    }) || this.sendChannel(channel, payload);
+  }
+
   sendEnvelope(payload: NetEnvelopePayload, channelOverride?: DataChannelIndex): boolean {
     const bytes = encodeEnvelope(payload);
     const kind = getEnvelopePayloadKind(payload);
@@ -410,6 +430,37 @@ export class LanWsClient {
             lastSeenMs: Date.now(),
           });
         }
+        if (msg.type === 'lan.peerJoin' && msg.payload && typeof msg.payload === 'object') {
+          const pid = (msg.payload as { peerId?: unknown }).peerId;
+          if (typeof pid === 'string' && pid.trim().length > 0) {
+            this.callbacks.onPeerJoin?.(pid.trim());
+          }
+        }
+        if (msg.type === 'lan.peerLeave' && msg.payload && typeof msg.payload === 'object') {
+          const pid = (msg.payload as { peerId?: unknown }).peerId;
+          if (typeof pid === 'string' && pid.trim().length > 0) {
+            this.callbacks.onPeerLeave?.(pid.trim());
+          }
+        }
+        if (msg.type === 'lan.relayFrame' && msg.payload && typeof msg.payload === 'object') {
+          const rel = msg.payload as { peerId?: unknown; channel?: unknown; dataB64?: unknown };
+          const ch = rel.channel;
+          if (
+            typeof rel.peerId === 'string' &&
+            rel.peerId.trim().length > 0 &&
+            (ch === 0 || ch === 1 || ch === 2 || ch === 3) &&
+            typeof rel.dataB64 === 'string' &&
+            rel.dataB64.length > 0
+          ) {
+            try {
+              const payload = base64UrlToBytes(rel.dataB64);
+              this.dispatchDecodedChannelPayload(ch, payload, rel.peerId.trim());
+            } catch {
+              // Ignore malformed base64 payload.
+            }
+          }
+          return;
+        }
         this.callbacks.onControlMessage?.(msg);
       } catch {
         // Ignore malformed control JSON.
@@ -430,10 +481,18 @@ export class LanWsClient {
     const decodedFrame = decodeLanChannelFrame(bytes);
     if (!decodedFrame) return;
 
-    this.callbacks.onChannelFrame?.(decodedFrame.channel, decodedFrame.payload);
+    this.dispatchDecodedChannelPayload(decodedFrame.channel, decodedFrame.payload, undefined);
+  }
+
+  private dispatchDecodedChannelPayload(
+    channel: DataChannelIndex,
+    payload: Uint8Array,
+    senderPeerId: string | undefined,
+  ): void {
+    this.callbacks.onChannelFrame?.(channel, payload, senderPeerId);
 
     try {
-      const env = decodeEnvelope(decodedFrame.payload);
+      const env = decodeEnvelope(payload);
       if (env.roomPing && typeof env.roomPing.pingSeq === 'number') {
         // Automatically reply to native desktop server RoomPing on channel 1
         this.sendEnvelope(
@@ -453,7 +512,7 @@ export class LanWsClient {
           this.recordRtt(Math.max(0.5, Date.now() - sentAt));
         }
       }
-      this.callbacks.onEnvelope?.(decodedFrame.channel, env);
+      this.callbacks.onEnvelope?.(channel, env, senderPeerId);
     } catch {
       // Raw non-envelope channel payload already delivered via onChannelFrame.
     }

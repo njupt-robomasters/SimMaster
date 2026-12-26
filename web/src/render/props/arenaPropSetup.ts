@@ -25,8 +25,51 @@ const BASE_PETAL_Y_SPAN = 1.03 - 0.614;
 const OUTPOST_BAR_Y_MIN = 0.441;
 const OUTPOST_BAR_Y_SPAN = 1.022 - 0.441;
 const RUNE_HUB_Y = 2.597;
+const DYNAMIC_EMISSIVE_MAP_CACHE_TAG = 'prop-emissive-map';
 
 const _tmpVert = new THREE.Vector3();
+
+/**
+ * Promote recessed vertical HP bar backplanes authored under `lightRole === 4` (within the
+ * Outpost vertical HP bar height span `[0.441, 1.022]`) to `lightRole === 16` so they track
+ * vertical HP height cleanly in lockstep with the outer diffuser without bleeding through at
+ * partial HP, while leaving upper static/rotating Outpost armor plates (`Y > 1.05` / rotor)
+ * untouched as constant-ON `role 4`.
+ */
+export function resolveEffectivePropLightRole(mesh: THREE.Mesh, lightRole: number): number {
+  if (lightRole !== 4) return lightRole;
+  const posAttr = mesh.geometry?.getAttribute('position');
+  if (!posAttr || posAttr.count === 0) return lightRole;
+
+  mesh.updateWorldMatrix(true, false);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < posAttr.count; i++) {
+    _tmpVert.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+    if (_tmpVert.y < minY) minY = _tmpVert.y;
+    if (_tmpVert.y > maxY) maxY = _tmpVert.y;
+  }
+
+  const barTop = OUTPOST_BAR_Y_MIN + OUTPOST_BAR_Y_SPAN;
+  if (
+    minY <= OUTPOST_BAR_Y_MIN + 0.05 &&
+    maxY >= barTop - 0.05 &&
+    maxY <= barTop + 0.05
+  ) {
+    return 16;
+  }
+  return lightRole;
+}
+
+function tagDynamicEmissiveCacheKey(mat: THREE.Material): void {
+  const prevCacheKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => {
+    const base = prevCacheKey();
+    if (!base) return DYNAMIC_EMISSIVE_MAP_CACHE_TAG;
+    if (base.includes(DYNAMIC_EMISSIVE_MAP_CACHE_TAG)) return base;
+    return `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}|${base}`;
+  };
+}
 
 export interface ArenaPropLightTarget extends PropLightTarget {
   hpDataStrip?: HpDataStrip;
@@ -132,7 +175,7 @@ export function createOpticalCrystalSleeveMaterial(
 ): THREE.MeshPhysicalMaterial {
   const mat = new THREE.MeshPhysicalMaterial({
     name: src.name,
-    map: src.map,
+    map: null,
     normalMap: src.normalScale.x > 0.01 ? src.normalMap : null,
     normalScale: src.normalScale.clone(),
     transparent: true,
@@ -330,6 +373,14 @@ export function prepareInteractivePropLightTarget(
   if (cloned.normalMap && cloned.normalScale.x <= 0.01) {
     cloned.normalMap = null;
   }
+  // Clear shared 1x1 white GLB dummy textures on interactive LED/diffuser meshes.
+  // In three@0.175.0 WebGPU, TextureNode.getUniformHash() deduplicates slots sharing the same
+  // texture UUID (e.g. static LEDs where emissiveMap === map === glbTex0), while RenderObject's
+  // material cache key hashes only texture.mapping — poisoning Nodes.nodeBuilderCache so dynamic
+  // emissiveMap DataTextures (role 2/3/16/1/14) would otherwise sample the 1x1 white map instead.
+  cloned.map = null;
+  cloned.roughnessMap = null;
+  cloned.metalnessMap = null;
 
   if (lightRole === 10) {
     if (baked) {
@@ -360,6 +411,7 @@ export function prepareInteractivePropLightTarget(
     }
     cloned.needsUpdate = true;
   } else if (lightRole === 3) {
+    cloned.emissiveMap = null;
     if (baked) {
       hpDataStrip = createHpDataStrip(disposableSink);
       const tex = updateHpDataStrip(hpDataStrip, 1.0, true, team);
@@ -368,11 +420,13 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
+    tagDynamicEmissiveCacheKey(cloned);
     cloned.roughness = 0.24;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;
   } else if (lightRole === 2 || lightRole === 16) {
+    cloned.emissiveMap = null;
     if (baked) {
       hpDataStrip = createHpDataStrip(disposableSink);
       const tex = updateHpDataStrip(hpDataStrip, 1.0, false, team);
@@ -381,6 +435,7 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
+    tagDynamicEmissiveCacheKey(cloned);
     cloned.roughness = 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
@@ -389,23 +444,28 @@ export function prepareInteractivePropLightTarget(
     // Sleek dark smoked acrylic diffusers (r=0.22..0.24 avoids broad overhead sky grey-wash on vertical discs);
     // role 1 keeps contract-tested envMapIntensity = 0.55.
     hasRunePatternUvs = baked;
+    cloned.emissiveMap = null;
+    tagDynamicEmissiveCacheKey(cloned);
     cloned.roughness = lightRole === 14 ? 0.24 : 0.22;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = lightRole === 14 ? 0.28 : 0.55;
     cloned.needsUpdate = true;
   } else if (lightRole === 7) {
     // Milky frosted polycarbonate 36-slot outer ring: broad matte diffuse scatter even when unlit
+    cloned.emissiveMap = null;
     cloned.color.copy(CORE_UNLIT_FROSTED);
     cloned.roughness = 0.62;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.34;
     cloned.needsUpdate = true;
   } else if (lightRole === 11 || lightRole === 13) {
+    cloned.emissiveMap = null;
     cloned.emissiveIntensity = lightRole === 13 ? 3.8 : 6.8;
     cloned.roughness = 0.32;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;
   } else {
+    cloned.emissiveMap = null;
     cloned.roughness = 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;

@@ -251,7 +251,14 @@ export class RemoteRobotSyncAdapter {
       if (updatedIds.has(robotId) || poisoned.has(robotId) || !jf.angles?.length) continue;
       const existing = this.tracks.get(robotId);
       if (existing) {
-        this.applyJointUpdate(existing, jf.profileId || existing.profileId, jf.angles, localReceiveMs);
+        const nextProfileId = jf.profileId || existing.profileId;
+        if (nextProfileId !== existing.profileId) {
+          existing.profileId = nextProfileId;
+          existing.prevJoints = {};
+          existing.currJoints = {};
+          existing.hasPrevJoints = false;
+        }
+        this.applyJointUpdate(existing, nextProfileId, jf.angles, localReceiveMs);
         updatedIds.add(robotId);
       }
     }
@@ -358,6 +365,7 @@ export class RemoteRobotSyncAdapter {
   toRemoteRobotMotionTargets(nowMs = this.nowFn(), excludeRobotId?: number): NormalizedRobotMotionTarget[] {
     return this.sampleAllRobots(nowMs, excludeRobotId).map((r) => ({
       robotId: r.robotId,
+      profileId: r.profileId,
       position: r.position,
       orientation: r.orientation,
       linearVelocity: r.linearVelocity,

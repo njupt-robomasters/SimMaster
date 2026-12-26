@@ -528,13 +528,17 @@ class NativeSharedFramebufferReader {
     return null;
   }
 
-  startFrameLoop(onFrame, targetFps = 60) {
+  startFrameLoop(onFrame, targetFps = 60, options = {}) {
     this.stopFrameLoop();
     const clampedFps = Math.max(15, Math.min(144, Math.round(targetFps || 60)));
     const intervalMs = Math.max(4, Math.floor(1000 / clampedFps));
+    const canSend = typeof options?.canSend === 'function' ? options.canSend : null;
     this._timer = setInterval(() => {
       if (!this.isOpen) {
         this.stopFrameLoop();
+        return;
+      }
+      if (canSend && !canSend()) {
         return;
       }
       const frame = this.tryReadLatestFrame();

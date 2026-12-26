@@ -2,15 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import { CreateRoomModal, JoinPasswordModal } from './lobby/CreateRoomModal';
-import { JoinedRoomRosterView } from './lobby/JoinedRoomRosterView';
+import { JoinPasswordModal } from './lobby/CreateRoomModal';
 import { LobbyRoomBrowserView } from './lobby/LobbyRoomBrowserView';
-import { NetworkConfigDrawer } from './lobby/NetworkConfigDrawer';
 
 /**
- * Facade for the multiplayer lobby & joined room roster screens.
- * Coordinates Escape-key dismissal, clipboard copy notifications, and shared
- * modals/drawers while delegating view rendering to focused subcomponents.
+ * Facade for the Join Match (`加入比赛`) multiplayer lobby screen.
+ * Joining any room transitions straight into the 3D Arena as a spectator without
+ * stopping on an intermediate waiting room screen.
  */
 export function UnifiedMultiplayerLobby() {
   const { t } = useI18n();
@@ -20,8 +18,6 @@ export function UnifiedMultiplayerLobby() {
   const pushToast = useAppStore((s) => s.pushToast);
   const requestIdentityThen = useAppStore((s) => s.requestIdentityThen);
 
-  const [showCreateDialog, setShowCreateDialog] = useState(false);
-  const [showNetworkDrawer, setShowNetworkDrawer] = useState(false);
   const [passwordTargetRoom, setPasswordTargetRoom] = useState<RoomDirectoryEntry | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -35,17 +31,13 @@ export function UnifiedMultiplayerLobby() {
       }
       if (passwordTargetRoom) {
         setPasswordTargetRoom(null);
-      } else if (showCreateDialog) {
-        setShowCreateDialog(false);
-      } else if (showNetworkDrawer) {
-        setShowNetworkDrawer(false);
       } else if (screen !== 'room') {
         setScreen('menu');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [passwordTargetRoom, showCreateDialog, showNetworkDrawer, screen, setScreen]);
+  }, [passwordTargetRoom, screen, setScreen]);
 
   const handleCopyText = useCallback(
     (text: string, key: string) => {
@@ -63,21 +55,23 @@ export function UnifiedMultiplayerLobby() {
     [pushToast, t],
   );
 
+  // Guard: if any caller ever sets `screen === 'room'` with an active room,
+  // enter the 3D Arena directly as a spectator instead of showing an intermediate page.
+  useEffect(() => {
+    if (screen !== 'room' || !currentRoom) return;
+    const st = useAppStore.getState();
+    st.setSelectedTeam('spectator');
+    st.setSelectedRobotId(0);
+    st.setCameraMode(3);
+    if (st.commands.startMatch) {
+      void st.commands.startMatch();
+    } else {
+      st.setScreen('arena');
+    }
+  }, [screen, currentRoom]);
+
   if (screen === 'room' && currentRoom) {
-    return (
-      <>
-        <JoinedRoomRosterView
-          room={currentRoom}
-          copiedKey={copiedKey}
-          onCopyText={handleCopyText}
-          onOpenNetworkDrawer={() => setShowNetworkDrawer(true)}
-        />
-        <NetworkConfigDrawer
-          open={showNetworkDrawer}
-          onClose={() => setShowNetworkDrawer(false)}
-        />
-      </>
-    );
+    return null;
   }
 
   return (
@@ -85,8 +79,6 @@ export function UnifiedMultiplayerLobby() {
       <LobbyRoomBrowserView
         copiedKey={copiedKey}
         onCopyText={handleCopyText}
-        onOpenNetworkDrawer={() => setShowNetworkDrawer(true)}
-        onOpenCreateRoom={() => setShowCreateDialog(true)}
         onRequestRoomPassword={(entry) => setPasswordTargetRoom(entry)}
         onRequireIdentity={requestIdentityThen}
       />
@@ -94,15 +86,6 @@ export function UnifiedMultiplayerLobby() {
         room={passwordTargetRoom}
         onClose={() => setPasswordTargetRoom(null)}
         onRequireIdentity={requestIdentityThen}
-      />
-      <CreateRoomModal
-        open={showCreateDialog}
-        onClose={() => setShowCreateDialog(false)}
-        onRequireIdentity={requestIdentityThen}
-      />
-      <NetworkConfigDrawer
-        open={showNetworkDrawer}
-        onClose={() => setShowNetworkDrawer(false)}
       />
     </>
   );

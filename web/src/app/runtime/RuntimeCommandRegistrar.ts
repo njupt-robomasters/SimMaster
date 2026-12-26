@@ -1,15 +1,28 @@
-import type { ArenaId, CameraMode, VenueId } from '@/contracts';
+import type {
+  ArenaId,
+  CameraMode,
+  HostMigrationEvent,
+  MatchStartingFormations,
+  RenderPropState,
+  RoomMemberView,
+  VenueId,
+} from '@/contracts';
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
 import {
+  FieldDevice,
+  FieldOperation,
+  buildMatchTickFromSnapshot,
   probeRelay,
   saveRelayPool,
+  type PropPoseStateMsg,
   type RelayPool,
   type TurnCredentialResolver,
   type UnifiedMultiplayerManager,
 } from '@/net';
+import { isValidRobotSeatForArena } from '@/net/sync/ArenaMapCodec';
 import {
   loadRobotZipPackage,
   type ArenaPropLocateTarget,
@@ -143,6 +156,21 @@ function buildSessionAndArenaCommands(
     },
 
     updateRobotParams: async (patch) => {
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp) {
+        if (typeof patch.muzzleSpeedMps === 'number') {
+          deps.multiplayer.updateRobotParameters({
+            projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
+          });
+        }
+        if (mpSnap.isHost || !mpSnap.rules.followHostRobotParams) {
+          deps.session.setRobotParameters({
+            projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
+          });
+        }
+        return;
+      }
       deps.session.setRobotParameters({
         projectileMuzzleSpeedMps: patch.muzzleSpeedMps,
       });
@@ -154,13 +182,55 @@ function buildSessionAndArenaCommands(
     },
 
     applyRefereeCommand: (action, targetId, value) => {
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp && !mpSnap.isHost) {
+        // Non-host Admin routes referee command over Ch3 to Acting Host without local bypass!
+        deps.multiplayer.sendRefereeCommandIntent(action, targetId, value);
+        return;
+      }
       deps.session.applyRefereeCommand(action, targetId, value);
-      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+      const latest = deps.session.getLatestMatchSnapshot();
+      useAppStore.getState().setMatchSnapshot(latest);
+      if (inMp && mpSnap.isHost) {
+        if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
+          deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
+        }
+        const fence = deps.multiplayer.getAuthorityFence();
+        const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
+          metaRevision: fence.metaRevision,
+          arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
+          referee: deps.session.getRefereeEngine(),
+        });
+        deps.multiplayer.publishAuthoritativeMatchTick(tick);
+      }
     },
 
     applyPropOverride: (patch) => {
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      const protoStates = renderPropPatchToProtoStates(patch);
+      if (inMp && !mpSnap.isHost) {
+        for (const ps of protoStates) {
+          deps.multiplayer.sendPropOverrideIntent(ps);
+        }
+        return;
+      }
       deps.session.applyPropOverride(patch);
-      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+      const latest = deps.session.getLatestMatchSnapshot();
+      useAppStore.getState().setMatchSnapshot(latest);
+      if (inMp && mpSnap.isHost) {
+        for (const ps of protoStates) {
+          deps.multiplayer.publishAuthoritativePropOverride(ps);
+        }
+        const fence = deps.multiplayer.getAuthorityFence();
+        const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
+          metaRevision: fence.metaRevision,
+          arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
+          referee: deps.session.getRefereeEngine(),
+        });
+        deps.multiplayer.publishAuthoritativeMatchTick(tick);
+      }
     },
 
     locatePropCamera: (prop, team) => {
@@ -204,8 +274,51 @@ function buildSessionAndArenaCommands(
         'base-fixed': '基地固定目标',
         'base-random': '基地随机目标',
       };
-      deps.session.launchDartTest(team, normalizedTarget);
-      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (inMp && !mpSnap.isHost) {
+        deps.multiplayer.sendPropOverrideIntent({
+          team: team === 'blue' ? 1 : 0,
+          device: FieldDevice.STATION,
+          operation: FieldOperation.EDIT,
+          stationDoor: 1,
+        });
+        const curSnap = deps.session.getLatestMatchSnapshot();
+        if (normalizedTarget === 'outpost') {
+          const curHp = opponent === 'blue' ? curSnap.blueOutpostHp : curSnap.redOutpostHp;
+          deps.multiplayer.sendRefereeCommandIntent(
+            opponent === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp',
+            undefined,
+            Math.max(0, curHp - 250),
+          );
+        } else {
+          const curHp = opponent === 'blue' ? curSnap.blueBaseHp : curSnap.redBaseHp;
+          deps.multiplayer.sendRefereeCommandIntent(
+            opponent === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp',
+            undefined,
+            Math.max(0, curHp - 250),
+          );
+        }
+      } else {
+        deps.session.launchDartTest(team, normalizedTarget);
+        const latest = deps.session.getLatestMatchSnapshot();
+        useAppStore.getState().setMatchSnapshot(latest);
+        if (inMp && mpSnap.isHost) {
+          deps.multiplayer.publishAuthoritativePropOverride({
+            team: team === 'blue' ? 1 : 0,
+            device: FieldDevice.STATION,
+            operation: FieldOperation.EDIT,
+            stationDoor: 1,
+          });
+          const fence = deps.multiplayer.getAuthorityFence();
+          const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
+            metaRevision: fence.metaRevision,
+            arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
+            referee: deps.session.getRefereeEngine(),
+          });
+          deps.multiplayer.publishAuthoritativeMatchTick(tick);
+        }
+      }
       useAppStore
         .getState()
         .pushToast(
@@ -215,6 +328,23 @@ function buildSessionAndArenaCommands(
     },
 
     editScoreboardField: (fieldOrTarget: string, teamOrValue: string | number, maybeValue?: number) => {
+      const dispatchRef = (action: string, targetId?: number, value?: number) => {
+        const cmds = useAppStore.getState().commands;
+        if (cmds.applyRefereeCommand) {
+          cmds.applyRefereeCommand(action, targetId, value);
+        } else {
+          deps.session.applyRefereeCommand(action, targetId, value);
+        }
+      };
+      const dispatchProp = (patch: Partial<RenderPropState>) => {
+        const cmds = useAppStore.getState().commands;
+        if (cmds.applyPropOverride) {
+          cmds.applyPropOverride(patch);
+        } else {
+          deps.session.applyPropOverride(patch);
+        }
+      };
+
       // Support both `(target: ScoreboardEditTarget, value: number, extra?: number)` from ArenaViewport
       // and legacy `(field: 'base-hp' | 'outpost-hp' | ..., team: 'red' | 'blue', value: number)`.
       if (typeof teamOrValue === 'number') {
@@ -222,44 +352,42 @@ function buildSessionAndArenaCommands(
         const val = teamOrValue;
         const extra = maybeValue;
         if (target === 'red-outpost-hp') {
-          deps.session.applyRefereeCommand('set-red-outpost-hp', undefined, val);
-          deps.session.applyPropOverride({ redOutpostHp: val });
+          dispatchRef('set-red-outpost-hp', undefined, val);
+          dispatchProp({ redOutpostHp: val });
         } else if (target === 'blue-outpost-hp') {
-          deps.session.applyRefereeCommand('set-blue-outpost-hp', undefined, val);
-          deps.session.applyPropOverride({ blueOutpostHp: val });
+          dispatchRef('set-blue-outpost-hp', undefined, val);
+          dispatchProp({ blueOutpostHp: val });
         } else if (target === 'red-base-hp') {
-          deps.session.applyRefereeCommand('set-red-base-hp', undefined, val);
-          deps.session.applyPropOverride({ redBaseHp: val });
+          dispatchRef('set-red-base-hp', undefined, val);
+          dispatchProp({ redBaseHp: val });
         } else if (target === 'blue-base-hp') {
-          deps.session.applyRefereeCommand('set-blue-base-hp', undefined, val);
-          deps.session.applyPropOverride({ blueBaseHp: val });
+          dispatchRef('set-blue-base-hp', undefined, val);
+          dispatchProp({ blueBaseHp: val });
         } else if (target === 'rounds') {
-          deps.session.applyRefereeCommand('set-rounds', val, extra);
+          dispatchRef('set-rounds', val, extra);
         } else if (target === 'red-gold') {
           const cur = deps.session.getLatestMatchSnapshot().redGold ?? 0;
-          deps.session.applyRefereeCommand('add-gold', 1, val - cur);
+          dispatchRef('add-gold', 1, val - cur);
         } else if (target === 'blue-gold') {
           const cur = deps.session.getLatestMatchSnapshot().blueGold ?? 0;
-          deps.session.applyRefereeCommand('add-gold', 2, val - cur);
+          dispatchRef('add-gold', 2, val - cur);
         } else {
-          deps.session.applyRefereeCommand(`set-${target}`, undefined, val);
+          dispatchRef(`set-${target}`, undefined, val);
         }
-        useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
         return;
       }
       const field = fieldOrTarget;
       const team = teamOrValue;
       const value = maybeValue ?? 0;
       if (field === 'outpost-hp') {
-        deps.session.applyRefereeCommand(team === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp', undefined, value);
-        deps.session.applyPropOverride(team === 'blue' ? { blueOutpostHp: value } : { redOutpostHp: value });
+        dispatchRef(team === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp', undefined, value);
+        dispatchProp(team === 'blue' ? { blueOutpostHp: value } : { redOutpostHp: value });
       } else if (field === 'base-hp') {
-        deps.session.applyRefereeCommand(team === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp', undefined, value);
-        deps.session.applyPropOverride(team === 'blue' ? { blueBaseHp: value } : { redBaseHp: value });
+        dispatchRef(team === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp', undefined, value);
+        dispatchProp(team === 'blue' ? { blueBaseHp: value } : { redBaseHp: value });
       } else {
-        deps.session.applyRefereeCommand(`set-${team}-${field}`, undefined, value);
+        dispatchRef(`set-${team}-${field}`, undefined, value);
       }
-      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
     },
 
     selectSeat: async (robotId, role) => {
@@ -268,6 +396,8 @@ function buildSessionAndArenaCommands(
         const isSpec = role === 1 || robotId <= 0;
         const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
         const nextRobotId = isSpec ? 0 : robotId;
+        const profileId = s.selectedProfileId;
+        const nextCamMode: CameraMode = isSpec ? 3 : 1;
 
         const mpSnap = deps.multiplayer.getSnapshot();
         if (mpSnap.roomId && mpSnap.status !== 'idle') {
@@ -279,9 +409,9 @@ function buildSessionAndArenaCommands(
             );
             return;
           }
-          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0);
+          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0, profileId);
           if (!seatRes.ok) {
-            s.pushToast('warning', seatRes.reason ?? '无法切换至该席位');
+            s.pushToast('warning', formatSeatRejectReasonZh(seatRes.reason));
             return;
           }
         }
@@ -289,16 +419,25 @@ function buildSessionAndArenaCommands(
         s.setSelectedTeam(nextTeam);
         s.setSelectedRobotId(nextRobotId);
         if (s.screen === 'arena') {
-          await deps.startSoloSession({
-            arenaId: s.arenaId,
-            venueId: s.venueId,
-            profileId: s.selectedProfileId,
-            robotId: nextRobotId,
-            team: nextTeam,
-            controlSource: s.controlSource,
-            silentRestore: true,
-            initialCameraMode: isSpec ? 3 : 1,
-          });
+          if (
+            deps.session.getArenaId?.() === s.arenaId &&
+            typeof deps.session.setLocalPlayerSeat === 'function'
+          ) {
+            await deps.session.setLocalPlayerSeat(nextRobotId, profileId, nextCamMode);
+            s.setCameraMode(nextCamMode);
+            s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+          } else {
+            await deps.startSoloSession({
+              arenaId: s.arenaId,
+              venueId: s.venueId,
+              profileId,
+              robotId: nextRobotId,
+              team: nextTeam,
+              controlSource: s.controlSource,
+              silentRestore: true,
+              initialCameraMode: nextCamMode,
+            });
+          }
         }
       });
     },
@@ -321,10 +460,25 @@ function buildSessionAndArenaCommands(
             );
             return;
           }
-          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0);
-          if (!seatRes.ok) {
-            s.pushToast('warning', seatRes.reason ?? '无法切换至该席位');
-            return;
+          const selfPeerId = deps.multiplayer.getSelfPeerId?.();
+          const selfPublicId =
+            deps.multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId;
+          const selfMember = mpSnap.members.find(
+            (m) =>
+              (selfPeerId && m.peerId === selfPeerId) ||
+              (selfPublicId && m.publicPlayerId === selfPublicId),
+          );
+          const alreadySeatedOnTarget = Boolean(
+            !isSpec && selfMember && selfMember.role === 0 && selfMember.robotId === nextRobotId,
+          );
+          if (alreadySeatedOnTarget && typeof deps.multiplayer.selectVehicle === 'function') {
+            deps.multiplayer.selectVehicle(cfg.profileId, nextRobotId);
+          } else {
+            const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0, cfg.profileId);
+            if (!seatRes.ok) {
+              s.pushToast('warning', formatSeatRejectReasonZh(seatRes.reason));
+              return;
+            }
           }
         }
 
@@ -332,6 +486,18 @@ function buildSessionAndArenaCommands(
         s.setSelectedRobotId(nextRobotId);
         s.setSelectedProfileId(cfg.profileId);
         s.setControlSource(cfg.controlSource);
+
+        if (
+          s.screen === 'arena' &&
+          deps.session.getArenaId?.() === s.arenaId &&
+          typeof deps.session.setLocalPlayerSeat === 'function'
+        ) {
+          await deps.session.setLocalPlayerSeat(nextRobotId, cfg.profileId, nextCamMode);
+          s.setCameraMode(nextCamMode);
+          s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+          return;
+        }
+
         await deps.startSoloSession({
           arenaId: s.arenaId,
           venueId: s.venueId,
@@ -352,12 +518,23 @@ function buildMultiplayerCommands(
 ): Partial<AppCommandBus> {
   return {
     refreshRooms: async () => {
-      await deps.multiplayer.startLobbyDiscovery();
+      await deps.multiplayer.refreshDiscovery();
     },
 
     createRoom: async (params) => {
       try {
-        const arenas = useAppStore.getState().arenaCatalog;
+        const pre = useAppStore.getState();
+        const arenas = pre.arenaCatalog;
+        const preserveSeat = Boolean(
+          params.preserveArenaSession &&
+            pre.screen === 'arena' &&
+            pre.selectedTeam !== 'spectator' &&
+            pre.selectedRobotId > 0,
+        );
+        const initialRole: 0 | 1 = preserveSeat ? 0 : 1;
+        const initialRobotId = preserveSeat ? pre.selectedRobotId : 0;
+        const initialProfileId = pre.selectedProfileId;
+
         const snap = await deps.multiplayer.hostRoom({
           roomName: params.roomName,
           arenaId: params.arenaId,
@@ -365,6 +542,9 @@ function buildMultiplayerCommands(
           format: getFormatForArena(params.arenaId, arenas),
           password: params.password,
           rules: params.rules,
+          role: initialRole,
+          robotId: initialRobotId,
+          profileId: initialProfileId,
         });
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
@@ -402,7 +582,7 @@ function buildMultiplayerCommands(
       } catch (err) {
         useAppStore
           .getState()
-          .pushToast('error', `开房失败: ${err instanceof Error ? err.message : String(err)}`);
+          .pushToast('error', `开房失败：${formatRoomActionErrorZh(err)}`);
       }
     },
 
@@ -412,15 +592,40 @@ function buildMultiplayerCommands(
         const st = useAppStore.getState();
         st.setArenaId(snap.arenaId);
         st.setVenueId(snap.venueId);
-        st.setScreen('room');
-        void deps.switchArenaPreview(snap.arenaId, snap.venueId);
-        if (!snap.seatEligibility.canJoinCombatSeat && snap.seatEligibility.guidanceMessage) {
+        if (snap.rules) st.setLobbyRules(snap.rules);
+        if (snap.roomId) {
+          st.setCurrentRoom({
+            roomId: snap.roomId,
+            roomCode: snap.roomCode ?? entry.roomCode,
+            roomName: snap.roomName || entry.roomName,
+            hostName: snap.members?.find((m) => m.isOwner)?.displayName ?? entry.hostName,
+            arenaId: snap.arenaId,
+            venueId: snap.venueId,
+            format: snap.format,
+            memberCount: Math.max(1, snap.members?.length ?? entry.memberCount),
+            maxMembers: snap.maxMembers || entry.maxMembers,
+            hasPassword: Boolean(password ?? entry.hasPassword),
+            allowDirectControl: snap.rules?.allowDirectControl ?? entry.allowDirectControl,
+            source: snap.transportKind === 'lan-ws' ? 'lan-ws' : entry.source,
+            lastSeenMs: Date.now(),
+          });
+        }
+        await deps.startSoloSession({
+          arenaId: snap.arenaId,
+          venueId: snap.venueId,
+          profileId: st.selectedProfileId,
+          robotId: 0,
+          team: 'spectator',
+          controlSource: st.controlSource,
+          initialCameraMode: 3,
+        });
+        if (snap.seatEligibility && !snap.seatEligibility.canJoinCombatSeat && snap.seatEligibility.guidanceMessage) {
           st.pushToast('warning', snap.seatEligibility.guidanceMessage);
         }
       } catch (err) {
         useAppStore
           .getState()
-          .pushToast('error', `加入房间失败: ${err instanceof Error ? err.message : String(err)}`);
+          .pushToast('error', `加入房间失败：${formatRoomActionErrorZh(err)}`);
       }
     },
 
@@ -440,11 +645,17 @@ function buildMultiplayerCommands(
       await deps.multiplayer.leaveRoom();
       const st = useAppStore.getState();
       st.setCurrentRoom(null);
-      st.setScreen('lobby');
+      if (st.desktopHandoffState.status !== 'parked-in-desktop') {
+        st.setScreen('lobby');
+      }
     },
 
     setReady: async (ready) => {
       deps.multiplayer.setReady(ready);
+    },
+
+    setMemberAdmin: async (peerId, isAdmin) => {
+      deps.multiplayer.setMemberAdmin(peerId, isAdmin);
     },
 
     kickMember: async (peerId) => {
@@ -452,6 +663,10 @@ function buildMultiplayerCommands(
     },
 
     updateLobbyRules: async (rules) => {
+      const maybeFormations = (rules as { startingFormations?: MatchStartingFormations }).startingFormations;
+      if (maybeFormations) {
+        deps.multiplayer.updateStartingFormations(maybeFormations);
+      }
       const elig = deps.multiplayer.applyLobbyRules(rules);
       if (!elig.canJoinCombatSeat && elig.guidanceMessage) {
         useAppStore.getState().pushToast('warning', elig.guidanceMessage);
@@ -460,14 +675,53 @@ function buildMultiplayerCommands(
 
     startMatch: async () => {
       const s = useAppStore.getState();
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inRoom = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      const selfPeerId = deps.multiplayer.getSelfPeerId?.();
+      const selfPublicId =
+        deps.multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId;
+      const selfMember = inRoom
+        ? mpSnap.members.find(
+            (m) =>
+              (selfPeerId && m.peerId === selfPeerId) ||
+              (selfPublicId && m.publicPlayerId === selfPublicId),
+          )
+        : undefined;
+
+      const claimedRobotId = selfMember
+        ? selfMember.role === 0 && selfMember.robotId > 0
+          ? selfMember.robotId
+          : 0
+        : !inRoom && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0
+          ? s.selectedRobotId
+          : 0;
+      const hasClaimedSeat = claimedRobotId > 0;
+      const effectiveProfileId =
+        (selfMember?.profileId && selfMember.profileId.trim().length > 0
+          ? selfMember.profileId.trim()
+          : undefined) ?? s.selectedProfileId;
+      const effectiveTeam = hasClaimedSeat
+        ? claimedRobotId >= 100
+          ? 'blue'
+          : 'red'
+        : 'spectator';
+
+      if (inRoom) {
+        deps.multiplayer.selectSeat(
+          hasClaimedSeat ? claimedRobotId : 0,
+          hasClaimedSeat ? 0 : 1,
+          effectiveProfileId,
+        );
+      }
+
       await deps.startSoloSession({
         arenaId: s.arenaId,
         venueId: s.venueId,
-        profileId: s.selectedProfileId,
-        robotId: 0,
-        team: 'spectator',
+        profileId: effectiveProfileId,
+        robotId: claimedRobotId,
+        team: effectiveTeam,
         controlSource: s.controlSource,
-        initialCameraMode: 3,
+        initialCameraMode: hasClaimedSeat ? 1 : 3,
       });
     },
 
@@ -568,18 +822,117 @@ export async function joinRoomByCodeAndSync(
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
   roomCode: string,
   password?: string,
+  startSoloSession?: (params: StartSoloCommandParams) => Promise<void>,
 ): Promise<void> {
   try {
     const snap = await multiplayer.joinRoomByCode(roomCode, { password });
     const st = useAppStore.getState();
     st.setArenaId(snap.arenaId);
     st.setVenueId(snap.venueId);
-    st.setScreen('room');
-    void switchArenaPreview(snap.arenaId, snap.venueId);
+    if (snap.rules) st.setLobbyRules(snap.rules);
+    if (snap.roomId) {
+      st.setCurrentRoom({
+        roomId: snap.roomId,
+        roomCode: snap.roomCode ?? roomCode,
+        roomName: snap.roomName || `Room ${snap.roomCode ?? roomCode}`,
+        hostName: snap.members?.find((m) => m.isOwner)?.displayName ?? 'Host',
+        arenaId: snap.arenaId,
+        venueId: snap.venueId,
+        format: snap.format,
+        memberCount: Math.max(1, snap.members?.length ?? 1),
+        maxMembers: snap.maxMembers || (snap.format === '7V7' ? 14 : snap.format === '3V3' ? 6 : 2),
+        hasPassword: Boolean(password ?? snap.hasPassword),
+        allowDirectControl: snap.rules?.allowDirectControl ?? true,
+        source: snap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
+        lastSeenMs: Date.now(),
+      });
+    }
+    if (startSoloSession) {
+      await startSoloSession({
+        arenaId: snap.arenaId,
+        venueId: snap.venueId,
+        profileId: st.selectedProfileId,
+        robotId: 0,
+        team: 'spectator',
+        controlSource: st.controlSource,
+        initialCameraMode: 3,
+      });
+    } else {
+      st.setSelectedTeam('spectator');
+      st.setSelectedRobotId(0);
+      st.setCameraMode(3);
+      st.setScreen('arena');
+      void switchArenaPreview(snap.arenaId, snap.venueId);
+    }
+    if (snap.seatEligibility && !snap.seatEligibility.canJoinCombatSeat && snap.seatEligibility.guidanceMessage) {
+      st.pushToast('warning', snap.seatEligibility.guidanceMessage);
+    }
   } catch (err) {
     useAppStore
       .getState()
-      .pushToast('error', `加入房间失败: ${err instanceof Error ? err.message : String(err)}`);
+      .pushToast('error', `加入房间失败：${formatRoomActionErrorZh(err)}`);
+  }
+}
+
+function formatSeatRejectReasonZh(reason?: string): string {
+  if (!reason) return '无法切换至该席位';
+  if (reason === 'DIRECT_CONTROL_DISABLED') {
+    return '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战。';
+  }
+  if (/[\u4e00-\u9fff]/.test(reason)) return reason;
+  return '无法切换至该席位';
+}
+
+function formatRoomActionErrorZh(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (raw === 'PLAYER_IDENTITY_REQUIRED') return '请先创建或导入选手身份';
+  if (/invalid room code/i.test(raw)) return '房间号格式无效';
+  if (/no room transport could be initialized/i.test(raw)) return '联机通道初始化失败，请检查网络后重试';
+  if (/timeout|timed out/i.test(raw)) return '连接超时，请检查网络后重试';
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  return '网络连接异常，请稍后重试';
+}
+
+/**
+ * Formats host migration / owner-return lifecycle events into clean Chinese user-facing toasts.
+ * Never exposes raw English `evt.message` or raw peer IDs.
+ */
+export function formatHostMigrationToastZh(
+  evt: HostMigrationEvent,
+  members: readonly RoomMemberView[] = [],
+): { kind: 'info' | 'success' | 'warning'; message: string } | null {
+  const resolveMemberName = (peerId: string | null, publicId: string | null): string | null => {
+    const found = members.find(
+      (m) =>
+        (peerId && m.peerId === peerId) ||
+        (publicId && m.publicPlayerId === publicId),
+    );
+    const name = found?.displayName?.trim();
+    return name && name.length > 0 ? name : null;
+  };
+
+  switch (evt.kind) {
+    case 'election-started':
+      return { kind: 'info', message: '原房主离线，正在切换代理房主…' };
+    case 'host-migrated': {
+      const actingName = resolveMemberName(evt.actingHostPeerId, evt.actingHostPublicId);
+      return {
+        kind: 'info',
+        message: actingName ? `已由 ${actingName} 接任代理房主` : '代理房主已切换',
+      };
+    }
+    case 'owner-return-started':
+      return { kind: 'info', message: '原房主已重连，正在验证房主身份…' };
+    case 'owner-return-completed':
+      return { kind: 'success', message: '原房主已重连并恢复房主权限' };
+    case 'owner-return-rejected':
+      return { kind: 'warning', message: '房主身份校验未通过，已保持当前房主' };
+    case 'degraded-partial-mesh':
+      return { kind: 'warning', message: '部分成员连接不稳定，正在尝试重连' };
+    case 'ice-restart-requested':
+      return null;
+    default:
+      return null;
   }
 }
 
@@ -590,22 +943,26 @@ export function formatMultiplayerErrorToast(rawError: string): {
   if (rawError.startsWith('VERSION_LOCAL_OUTDATED')) {
     return {
       kind: 'error',
-      message: `本地客户端版本过低，请刷新或升级至与房主一致的版本后再加入（${rawError}）`,
+      message: '本地客户端版本过低，请刷新或升级至与房主一致的版本后再加入',
     };
   }
   if (rawError.startsWith('VERSION_REMOTE_OUTDATED')) {
     return {
       kind: 'error',
-      message: `对方客户端版本过低，请提醒对方升级至最新版本后再联机（${rawError}）`,
+      message: '对方客户端版本过低，请提醒对方升级至最新版本后再联机',
     };
   }
   if (rawError.startsWith('APP_VERSION_MISMATCH')) {
-    return { kind: 'error', message: `版本不一致，无法联机（${rawError}）` };
+    return { kind: 'error', message: '版本不一致，无法联机' };
   }
   if (rawError === 'JOIN_REJECTED_WRONG_PASSWORD') {
     return { kind: 'error', message: '房间密码错误，请核对后重试' };
   }
-  if (rawError === 'JOIN_REJECTED_ROOM_LOCKED') {
+  if (
+    rawError === 'JOIN_REJECTED_ROOM_LOCKED' ||
+    rawError.includes('ROOM_LOCKED') ||
+    rawError.includes('ROOM_FULL')
+  ) {
     return { kind: 'warning', message: '该房间已关闭加入或人数已满' };
   }
   if (rawError === 'MEMBERSHIP_ENDED_HOST_CLOSED') {
@@ -629,7 +986,85 @@ export function formatMultiplayerErrorToast(rawError: string): {
   if (rawError === 'SEAT_REJECTED_UNAVAILABLE') {
     return { kind: 'warning', message: '当前房间已关闭直控，无法进入参战席位' };
   }
-  return { kind: 'error', message: `联机异常：${rawError}` };
+  if (rawError === 'SEAT_REJECTED') {
+    return { kind: 'warning', message: '席位切换请求被拒绝' };
+  }
+  if (
+    rawError.includes('identity signature verification failed') ||
+    rawError.includes('identity challenge expired')
+  ) {
+    return { kind: 'error', message: '成员身份校验失败，已拒绝接入' };
+  }
+  if (rawError.startsWith('Handshake rejected')) {
+    return { kind: 'error', message: '房间握手被拒绝，请检查房间状态后重试' };
+  }
+  if (/[\u4e00-\u9fff]/.test(rawError)) {
+    return { kind: 'error', message: `联机异常：${rawError}` };
+  }
+  return { kind: 'error', message: '联机连接异常，请稍后重试' };
+}
+
+function renderPropPatchToProtoStates(patch: Partial<RenderPropState>): PropPoseStateMsg[] {
+  const out: PropPoseStateMsg[] = [];
+  if (
+    typeof patch.redBaseHp === 'number' ||
+    typeof patch.redBaseOpening === 'number' ||
+    typeof patch.redBaseCrownOffsetMm === 'number'
+  ) {
+    out.push({
+      team: 0,
+      device: FieldDevice.BASE,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.redBaseHp === 'number' ? { baseHp: Math.round(patch.redBaseHp) } : {}),
+      ...(typeof patch.redBaseOpening === 'number' ? { baseOpening: patch.redBaseOpening } : {}),
+      ...(typeof patch.redBaseCrownOffsetMm === 'number' ? { baseOffsetMm: patch.redBaseCrownOffsetMm } : {}),
+    });
+  }
+  if (
+    typeof patch.blueBaseHp === 'number' ||
+    typeof patch.blueBaseOpening === 'number' ||
+    typeof patch.blueBaseCrownOffsetMm === 'number'
+  ) {
+    out.push({
+      team: 1,
+      device: FieldDevice.BASE,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.blueBaseHp === 'number' ? { baseHp: Math.round(patch.blueBaseHp) } : {}),
+      ...(typeof patch.blueBaseOpening === 'number' ? { baseOpening: patch.blueBaseOpening } : {}),
+      ...(typeof patch.blueBaseCrownOffsetMm === 'number' ? { baseOffsetMm: patch.blueBaseCrownOffsetMm } : {}),
+    });
+  }
+  if (typeof patch.redOutpostHp === 'number' || patch.redOutpostOwner !== undefined) {
+    out.push({
+      team: 0,
+      device: FieldDevice.OUTPOST,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.redOutpostHp === 'number' ? { outpostHp: Math.round(patch.redOutpostHp) } : {}),
+      ...(patch.redOutpostOwner ? { outpostColor: patch.redOutpostOwner === 'blue' ? 1 : 0 } : {}),
+    });
+  }
+  if (typeof patch.blueOutpostHp === 'number' || patch.blueOutpostOwner !== undefined) {
+    out.push({
+      team: 1,
+      device: FieldDevice.OUTPOST,
+      operation: FieldOperation.EDIT,
+      ...(typeof patch.blueOutpostHp === 'number' ? { outpostHp: Math.round(patch.blueOutpostHp) } : {}),
+      ...(patch.blueOutpostOwner ? { outpostColor: patch.blueOutpostOwner === 'blue' ? 1 : 0 } : {}),
+    });
+  }
+  if (typeof patch.stationDoorOpenRed === 'number') {
+    out.push({ team: 0, device: FieldDevice.STATION, operation: FieldOperation.EDIT, stationDoor: patch.stationDoorOpenRed });
+  }
+  if (typeof patch.stationDoorOpenBlue === 'number') {
+    out.push({ team: 1, device: FieldDevice.STATION, operation: FieldOperation.EDIT, stationDoor: patch.stationDoorOpenBlue });
+  }
+  if (typeof patch.redCoreTargetDeg === 'number') {
+    out.push({ team: 0, device: FieldDevice.CORE, operation: FieldOperation.EDIT, coreTarget: patch.redCoreTargetDeg });
+  }
+  if (typeof patch.blueCoreTargetDeg === 'number') {
+    out.push({ team: 1, device: FieldDevice.CORE, operation: FieldOperation.EDIT, coreTarget: patch.blueCoreTargetDeg });
+  }
+  return out;
 }
 
 /** Active session bound by `registerRuntimeCommands` for multiplayer map-switch sync. */
@@ -655,21 +1090,42 @@ export function bindMultiplayerStoreSync(
     s.setHostMigration(mpSnap.hostMigration ?? null);
 
     if (mpSnap.roomId && mpSnap.status !== 'idle') {
+      const activeSession = session ?? activeRegisteredSession;
       const nextArenaKey = `${mpSnap.roomId}:${mpSnap.arenaId}:${mpSnap.venueId}`;
       if (lastSyncedRoomArenaKey !== nextArenaKey) {
         lastSyncedRoomArenaKey = nextArenaKey;
         const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
         if (s.arenaId !== mpSnap.arenaId) s.setArenaId(mpSnap.arenaId);
         if (s.venueId !== mpSnap.venueId) s.setVenueId(mpSnap.venueId);
+
+        // Evict invalid local combat seat when authoritative arena no longer contains that robot slot.
+        if (
+          arenaChanged &&
+          s.selectedTeam !== 'spectator' &&
+          s.selectedRobotId > 0 &&
+          !isValidRobotSeatForArena(mpSnap.arenaId, s.selectedRobotId)
+        ) {
+          s.setSelectedTeam('spectator');
+          s.setSelectedRobotId(0);
+          s.setCameraMode(3);
+        }
+
         if (arenaChanged && switchArenaPreview) {
           void switchArenaPreview(mpSnap.arenaId, mpSnap.venueId);
         }
-        const activeSession = session ?? activeRegisteredSession;
-        if (arenaChanged && s.screen === 'arena' && activeSession) {
+        const sessionNeedsSwitch = Boolean(
+          activeSession &&
+            s.screen === 'arena' &&
+            (arenaChanged || activeSession.getArenaId() !== mpSnap.arenaId),
+        );
+        if (sessionNeedsSwitch && activeSession) {
           const stNow = useAppStore.getState();
           const robotId = stNow.selectedTeam === 'spectator' ? 0 : stNow.selectedRobotId;
+          const camMode: CameraMode = robotId > 0 ? stNow.cameraMode : 3;
           void activeSession
-            .startArena(mpSnap.arenaId, mpSnap.venueId, stNow.selectedProfileId, robotId)
+            .startArena(mpSnap.arenaId, mpSnap.venueId, stNow.selectedProfileId, robotId, camMode, {
+              minResetSequence: mpSnap.arenaEpoch,
+            })
             .then(() => {
               const latestStore = useAppStore.getState();
               if (latestStore.screen === 'arena') {
@@ -683,6 +1139,10 @@ export function bindMultiplayerStoreSync(
               );
             });
         }
+      }
+
+      if (activeSession && typeof mpSnap.arenaEpoch === 'number' && mpSnap.arenaEpoch > 0) {
+        activeSession.syncResetSequence(mpSnap.arenaEpoch);
       }
 
       s.setCurrentRoom({
@@ -718,12 +1178,11 @@ export function bindMultiplayerStoreSync(
 
   multiplayer.onHostMigrationEvent((evt) => {
     const s = useAppStore.getState();
-    if (evt.kind === 'degraded-partial-mesh' || evt.kind === 'owner-return-rejected') {
-      s.pushToast('warning', evt.message, 6000);
-    } else if (evt.kind === 'owner-return-completed') {
-      s.pushToast('success', evt.message, 4500);
-    } else if (evt.kind === 'host-migrated' || evt.kind === 'election-started') {
-      s.pushToast('info', evt.message, 4500);
+    const members = multiplayer.getSnapshot?.()?.members ?? s.roomMembers;
+    const toast = formatHostMigrationToastZh(evt, members);
+    if (toast) {
+      const durationMs = toast.kind === 'warning' ? 6000 : 4500;
+      s.pushToast(toast.kind, toast.message, durationMs);
     }
     offlineLogger.info('NET', `HostMigration[${evt.kind}]: ${evt.message}`);
   });

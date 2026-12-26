@@ -2,14 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import type { ExtendedDirectControlInput } from '@/contracts';
+import { DEFAULT_RENDER_QUALITY, MatchStage, type ExtendedDirectControlInput } from '@/contracts';
 import { AssetManager } from '@/assets';
+import { buildMenuOrbitFrame } from '@/app/ArenaViewportController';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { TurnCredentialResolver } from '@/net';
 import {
   PROP_GROUP_CROWN_RED,
   PropAssembly,
 } from '@/render/PropAssembly';
+import {
+  buildPropStatePatch,
+  createInitialPropsConsoleState,
+  syncPropsConsoleFromSnapshot,
+} from '@/ui/arena/console/propsConsoleState';
 import { useAppStore } from '@/store';
 import {
   computePropLocateCameraPose,
@@ -274,6 +280,17 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('red');
     expect(session.getLatestRenderFrame().props.blueOutpostHp).toBe(0);
 
+    // 7. Referee capture/rebuild of a manually destroyed Outpost syncs BOTH flipped owner AND rebuilt 500 HP!
+    session.applyRefereeCommand('skip-to-match');
+    session.applyPropCommand({ type: 'setOutpostHp', team: 'red', hp: 0, commit: true });
+    expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(0);
+    // Advance >5s with no Red defender in Red Outpost territory -> official 2027 rebuild flips owner to Blue at 500 HP
+    for (let i = 0; i < 60; i++) {
+      session.stepFrame(0.1);
+    }
+    expect(session.getLatestRenderFrame().props.redOutpostOwner).toBe('blue');
+    expect(session.getLatestRenderFrame().props.redOutpostHp).toBe(500);
+
     session.dispose();
   });
 
@@ -493,6 +510,154 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.dispose();
   });
 
+  it('Tech Core RenderPropState exports stage/level/targetDeg across Lv.1–Lv.4 and updates stage 6 <-> 7 immediately on setCoreJoints({ roll })', async () => {
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      autoRunLoop: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialRobotId: 0,
+      rng: createMulberry32(3),
+    });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+
+    // Rest state exports stage 0, level 0, default targetDeg 45
+    const restProps = session.getLatestRenderFrame().props;
+    expect(restProps.redCoreStage).toBe(0);
+    expect(restProps.blueCoreStage).toBe(0);
+    expect(restProps.redCoreLevel).toBe(0);
+    expect(restProps.blueCoreLevel).toBe(0);
+    expect(restProps.redCoreTargetDeg).toBe(45);
+    expect(restProps.blueCoreTargetDeg).toBe(45);
+
+    const advanceSec = (sec: number) => {
+      const steps = Math.round(sec * 20);
+      for (let i = 0; i < steps; i++) session.stepFrame(0.05);
+    };
+
+    // Lv.1 (difficulty 0): stages 1 -> 2 -> 3 -> 8 -> 0 (confirm = 4.0s, done = 7.2s)
+    session.applyPropCommand({ type: 'coreAuto', team: 'red', difficulty: 0 });
+    expect(session.getLatestRenderFrame().props.redCoreLevel).toBe(1);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(1);
+    expect(session.getLatestRenderFrame().props.blueCoreLevel).toBe(0);
+    expect(session.getLatestRenderFrame().props.blueCoreStage).toBe(0);
+
+    advanceSec(2.2); // t = 2.2s
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(2);
+    advanceSec(1.4); // t = 3.6s
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(3);
+    advanceSec(0.6); // t = 4.2s
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(8);
+    advanceSec(3.5); // t = 7.7s -> reset
+    expect(session.getLatestRenderFrame().props.redCoreLevel).toBe(0);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(0);
+
+    // Lv.2 (difficulty 1): stages 1 -> 2 -> 3 -> 4 -> 8 -> 0 (confirm = 5.2s, done = 8.4s)
+    session.applyPropCommand({ type: 'coreAuto', team: 'red', difficulty: 1 });
+    expect(session.getLatestRenderFrame().props.redCoreLevel).toBe(2);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(1);
+    advanceSec(2.2); // t = 2.2s
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(2);
+    advanceSec(1.8); // t = 4.0s (lifting)
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(3);
+    advanceSec(0.9); // t = 4.9s (lifted, Lv.2 confirm wait)
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(4);
+    advanceSec(0.6); // t = 5.5s
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(8);
+    advanceSec(3.5); // t = 9.0s -> reset
+    expect(session.getLatestRenderFrame().props.redCoreLevel).toBe(0);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(0);
+
+    // Lv.3 (difficulty 2): full 5-step walkthrough + instant stage 6 <-> 7 on setCoreJoints({ roll })
+    session.applyPropCommand({ type: 'coreStep', team: 'red', difficulty: 2 });
+    const lv3Init = session.getLatestRenderFrame().props;
+    expect(lv3Init.redCoreLevel).toBe(3);
+    expect(lv3Init.redCoreStage).toBe(1);
+    expect(lv3Init.redCoreTargetDeg).toBe(session.getArenaPropUiSnapshot().core[0].targetDeg);
+
+    advanceSec(2.0); // paused at t = 1.8s -> stage 2
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(2);
+
+    session.applyPropCommand({ type: 'coreStep', team: 'red' }); // pauseAt = 3.4s
+    advanceSec(2.0);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(3);
+
+    session.applyPropCommand({ type: 'coreStep', team: 'red' }); // pauseAt = 4.6s
+    advanceSec(1.5);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(4);
+
+    session.applyPropCommand({ type: 'coreStep', team: 'red' }); // pauseAt = 5.95s
+    advanceSec(1.5);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(5);
+
+    // Set deterministic target 45° and step into Step 5 (pauseAt = 7.3s)
+    session.applyPropCommand({ type: 'setCoreTarget', team: 'red', targetDeg: 45 });
+    expect(session.getLatestRenderFrame().props.redCoreTargetDeg).toBe(45);
+    session.applyPropCommand({ type: 'coreStep', team: 'red' });
+    advanceSec(0.6); // t = 6.55s: mid-roll aligning -> stage 6
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(6);
+    advanceSec(1.0); // t = 7.3s: aligned -> stage 7
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(7);
+
+    // Instant stage 7 -> 6 -> 7 via setCoreJoints({ roll }) WITHOUT calling stepFrame!
+    session.applyPropCommand({ type: 'setCoreJoints', team: 'red', joints: { roll: 20 } });
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(6);
+    session.applyPropCommand({ type: 'setCoreJoints', team: 'red', joints: { roll: 45 } });
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(7);
+
+    // Patch redCoreTargetDeg via applyPropOverride -> dispatches setCoreTarget & updates stage immediately
+    session.applyPropOverride({ redCoreTargetDeg: -25 });
+    expect(session.getLatestRenderFrame().props.redCoreTargetDeg).toBe(-25);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(6);
+    session.applyPropCommand({ type: 'setCoreJoints', team: 'red', joints: { roll: -25 } });
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(7);
+
+    // Sync propsConsoleState -> buildPropStatePatch preserves Tech Core stage/level/targetDeg
+    const syncedConsole = syncPropsConsoleFromSnapshot(
+      createInitialPropsConsoleState(),
+      session.getArenaPropUiSnapshot(),
+    );
+    const consolePatch = buildPropStatePatch(syncedConsole);
+    expect(consolePatch.redCoreStage).toBe(7);
+    expect(consolePatch.redCoreLevel).toBe(3);
+    expect(consolePatch.redCoreTargetDeg).toBe(-25);
+
+    // Final step -> stage 8 -> resets back to idle
+    session.applyPropCommand({ type: 'coreStep', team: 'red' });
+    advanceSec(0.2);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(8);
+    advanceSec(3.5);
+    expect(session.getLatestRenderFrame().props.redCoreLevel).toBe(0);
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(0);
+
+    // Lv.4 (difficulty 3): cooperative Red & Blue export independent targets and stages
+    session.applyPropCommand({ type: 'coreAuto', team: 'red', difficulty: 3 });
+    const lv4Start = session.getLatestRenderFrame().props;
+    const lv4Snap = session.getArenaPropUiSnapshot();
+    expect(lv4Start.redCoreLevel).toBe(4);
+    expect(lv4Start.blueCoreLevel).toBe(4);
+    expect(lv4Start.redCoreStage).toBe(1);
+    expect(lv4Start.blueCoreStage).toBe(1);
+    expect(lv4Start.redCoreTargetDeg).toBe(lv4Snap.core[0].targetDeg);
+    expect(lv4Start.blueCoreTargetDeg).toBe(lv4Snap.core[1].targetDeg);
+
+    advanceSec(7.4); // both aligned at stage 7
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(7);
+    expect(session.getLatestRenderFrame().props.blueCoreStage).toBe(7);
+
+    // Perturb ONLY Red roll -> Red flips to stage 6 while Blue remains stage 7!
+    const redTgt = session.getLatestRenderFrame().props.redCoreTargetDeg ?? 45;
+    session.applyPropCommand({
+      type: 'setCoreJoints',
+      team: 'red',
+      joints: { roll: redTgt === 0 ? 30 : 0 },
+    });
+    expect(session.getLatestRenderFrame().props.redCoreStage).toBe(6);
+    expect(session.getLatestRenderFrame().props.blueCoreStage).toBe(7);
+
+    session.dispose();
+  });
+
   it('Dart Station: defaults 0% closed on boot/reset/match start, manual & smooth ~2.0s door, test dart launch without clobbering unrelated props', async () => {
     const assembly = loadRealPropsAssembly();
     const session = new WebLocalSession({
@@ -546,6 +711,101 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     // 6. Reset Red Station closes Red door to 0%
     session.applyPropCommand({ type: 'resetDevice', device: 'station', team: 'red' });
     expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBe(0);
+
+    session.dispose();
+  });
+
+  it('Power Rune spins continuously at pi/3 rad/s on 7V7 menu orbit and in-arena standby/match without activation snap, and freezes during Paused/Settlement', async () => {
+    const TWO_PI = Math.PI * 2;
+    const shortestAngularDelta = (next: number, prev: number) => {
+      let diff = ((next - prev) % TWO_PI + TWO_PI) % TWO_PI;
+      if (diff > Math.PI) diff -= TWO_PI;
+      return diff;
+    };
+
+    // 1. Homepage 7V7 orbit frame rotates Power Rune at pi/3 rad/s (10 RPM) & Outpost at 0.8*pi rad/s
+    const orbit0 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 0, 1000, DEFAULT_RENDER_QUALITY);
+    const orbit1 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 1.5, 2500, DEFAULT_RENDER_QUALITY);
+    const orbit2 = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 3.0, 4000, DEFAULT_RENDER_QUALITY);
+
+    expect(orbit0.props.powerRuneTeam).toBe('none');
+    expect(orbit0.props.powerRuneLitMask).toBe(0);
+    expect(orbit1.props.powerRuneTeam).toBe('none');
+    expect(orbit1.props.powerRuneLitMask).toBe(0);
+    expect(orbit1.props.powerRuneAngleRad - orbit0.props.powerRuneAngleRad).toBeCloseTo(
+      (Math.PI / 3) * 1.5,
+      5,
+    );
+    expect(orbit2.props.powerRuneAngleRad - orbit1.props.powerRuneAngleRad).toBeCloseTo(
+      (Math.PI / 3) * 1.5,
+      5,
+    );
+    expect(orbit1.props.redOutpostAngleRad - orbit0.props.redOutpostAngleRad).toBeCloseTo(
+      0.8 * Math.PI * 1.5,
+      5,
+    );
+    expect(orbit1.props.blueOutpostAngleRad - orbit0.props.blueOutpostAngleRad).toBeCloseTo(
+      0.8 * Math.PI * 1.5,
+      5,
+    );
+
+    // 2. In-arena WebLocalSession spins continuously at pi/3 rad/s during standby & match without snapping on activation
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      autoRunLoop: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialRobotId: 3,
+      rng: createMulberry32(42),
+    });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+
+    // Standby (NotStarted): spins at pi/3 rad/s
+    expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.NotStarted);
+    const s0 = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    session.stepFrame(0.3);
+    const s1 = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    const standbyDelta = shortestAngularDelta(s1, s0);
+    expect(Math.abs(standbyDelta)).toBeCloseTo((Math.PI / 3) * 0.3, 3);
+    const spinSign = Math.sign(standbyDelta);
+    expect(spinSign).not.toBe(0);
+
+    // Match start (InProgress): continues spinning at pi/3 rad/s
+    session.applyRefereeCommand('skip-to-match');
+    expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.InProgress);
+    const m0 = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    session.stepFrame(0.3);
+    const m1 = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    expect(Math.abs(shortestAngularDelta(m1, m0))).toBeCloseTo((Math.PI / 3) * 0.3, 3);
+
+    // Trigger small Power Rune activation -> NO angle snap, keeps same direction & speed
+    const preTriggerAngle = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    const preTriggerSign = Math.sign(shortestAngularDelta(m1, m0));
+    session.applyRefereeCommand('trigger-rune', 3);
+    const postTriggerAngle = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    expect(Math.abs(shortestAngularDelta(postTriggerAngle, preTriggerAngle))).toBeLessThan(1e-4);
+    expect(session.getLatestRenderFrame().props.powerRuneTeam).toBe('red');
+    expect(session.getLatestRenderFrame().props.powerRuneLitMask).toBeGreaterThan(0);
+    session.stepFrame(0.3);
+    const postStepAngle = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    const postActDelta = shortestAngularDelta(postStepAngle, postTriggerAngle);
+    expect(Math.abs(postActDelta)).toBeCloseTo((Math.PI / 3) * 0.3, 3);
+    expect(Math.sign(postActDelta)).toBe(preTriggerSign);
+
+    // Paused: freezes Power Rune rotation completely
+    session.applyRefereeCommand('pause');
+    expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.Paused);
+    const pausedAngle = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    session.stepFrame(0.5);
+    expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(pausedAngle, 6);
+
+    // Resume then Settlement: freezes Power Rune rotation completely in Settlement
+    session.applyRefereeCommand('resume');
+    session.applyRefereeCommand('abort', undefined, 1);
+    expect(session.getLatestMatchSnapshot().stage).toBe(MatchStage.Settlement);
+    const settledAngle = session.getLatestRenderFrame().props.powerRuneAngleRad;
+    session.stepFrame(0.5);
+    expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(settledAngle, 6);
 
     session.dispose();
   });

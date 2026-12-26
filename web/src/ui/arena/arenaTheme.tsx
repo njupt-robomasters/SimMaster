@@ -12,22 +12,50 @@ export const SM_THEME = {
   surfaceElevated: 'rgba(23, 34, 51, 0.90)',
   surfaceCard: 'rgba(10, 17, 29, 0.72)',
   surfaceInset: 'rgba(7, 12, 21, 0.56)',
+  consoleSurface: 'rgba(24, 29, 37, 0.93)',
+  consoleBorder: '#4B5B70',
   border: '#334964',
   borderBright: '#4A6B92',
   borderPill: '#3888C5',
   borderSoft: '#24354B',
   divider: '#253852',
   red: '#E63946',
+  redBright: '#FF4D5A',
+  redTeam: '#EE3026',
   blue: '#00B4D8',
+  blueCyan: '#38C8E8',
+  blueTeam: '#18A6E8',
   blueBright: '#7CE6FC',
   amber: '#F4A261',
   gold: '#F4C461',
   green: '#2ECC71',
   greenBright: '#36D97C',
+  refereeGreen: '#3AA886',
+  propsAmber: '#D69848',
   textPrimary: '#F1F6FC',
   textSecondary: '#95ABC6',
   textDim: '#5F7591',
 } as const;
+
+/**
+ * Resolves live FPS color relative to the configured FPS cap (`30 / 60 / 120 / 0=unlimited`):
+ * - Green (`#36D97C`): meets target cap (`>= min(cap - 2, floor(cap * 0.90))`; `>= 54` when unlimited)
+ * - Amber (`#F4C461`): moderate drop (`>= cap * 0.65`; `>= 30` when unlimited) or unmeasured
+ * - Red (`#E63946`): severe drop (`< cap * 0.65`; `< 30` when unlimited)
+ */
+export function getFpsStatusColor(fps: number, fpsLimit: number): string {
+  if (!Number.isFinite(fps) || fps <= 0.5) return SM_THEME.gold;
+  const rounded = Math.round(fps);
+  if (fpsLimit > 0) {
+    const greenFloor = Math.min(fpsLimit - 2, Math.floor(fpsLimit * 0.9));
+    if (rounded >= greenFloor) return SM_THEME.greenBright;
+    if (rounded >= fpsLimit * 0.65) return SM_THEME.gold;
+    return SM_THEME.red;
+  }
+  if (rounded >= 54) return SM_THEME.greenBright;
+  if (rounded >= 30) return SM_THEME.gold;
+  return SM_THEME.red;
+}
 
 /**
  * Exact native `ChamferFrame.cs` Top-Right + Bottom-Left 45° chamfer clip-path.
@@ -306,7 +334,7 @@ export function NativeSegmentedSelector<T extends string | number>({
   return (
     <div
       role="tablist"
-      className={`flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90 ${className}`}
+      className={`flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85 ${className}`}
       style={{ minHeight: height }}
     >
       {options.map((opt, idx) => {
@@ -318,7 +346,7 @@ export function NativeSegmentedSelector<T extends string | number>({
               <span
                 aria-hidden="true"
                 className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
-                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
+                  showDivider ? 'bg-[#223247] opacity-100' : 'opacity-0'
                 }`}
               />
             )}
@@ -333,15 +361,16 @@ export function NativeSegmentedSelector<T extends string | number>({
               }}
               className={`relative flex-1 inline-flex items-center justify-center gap-1 px-2 rounded-[3px] border text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                 active
-                  ? 'text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
-                  : 'border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
+                  ? 'text-white'
+                  : 'border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
               }`}
               style={{
                 height: innerHeight,
                 ...(active
                   ? {
-                      backgroundColor: `${accentColor}2E`,
+                      backgroundColor: `${accentColor}3D`,
                       borderColor: accentColor,
+                      boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
                     }
                   : undefined),
               }}
@@ -351,6 +380,13 @@ export function NativeSegmentedSelector<T extends string | number>({
                 <span className="px-1 py-0.2 rounded-[2px] bg-slate-900/80 text-[9.5px] font-mono text-[#7CE6FC]">
                   {opt.badge}
                 </span>
+              )}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: accentColor }}
+                />
               )}
             </button>
           </React.Fragment>
@@ -364,6 +400,7 @@ export interface TacticalToggleSwitchProps {
   title: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  accentColor?: string;
   disabled?: boolean;
   compact?: boolean;
   showDivider?: boolean;
@@ -377,6 +414,7 @@ export function TacticalToggleSwitch({
   title,
   checked,
   onChange,
+  accentColor = SM_THEME.blue,
   disabled = false,
   compact = false,
   showDivider = false,
@@ -390,7 +428,7 @@ export function TacticalToggleSwitch({
     <div
       className={`flex items-center justify-between gap-3 ${
         compact ? 'py-1' : 'py-1.5'
-      } ${showDivider ? 'border-b border-[#1D2D42]/80' : ''} ${
+      } ${showDivider ? 'border-b border-[#1C2A3D]/90' : ''} ${
         disabled ? 'opacity-50 pointer-events-none' : ''
       }`}
     >
@@ -412,8 +450,9 @@ export function TacticalToggleSwitch({
         style={{
           width: `${swW}px`,
           height: `${swH}px`,
-          backgroundColor: checked ? '#0E364A' : '#0E1624',
-          borderColor: checked ? '#00B4D8' : '#354D69',
+          backgroundColor: checked ? `${accentColor}40` : 'rgba(8, 13, 21, 0.78)',
+          borderColor: checked ? accentColor : '#364C69',
+          boxShadow: checked ? `0 0 8px ${accentColor}26` : undefined,
         }}
       >
         <span
@@ -421,7 +460,7 @@ export function TacticalToggleSwitch({
           style={{
             left: checked ? '6px' : undefined,
             right: checked ? undefined : '5px',
-            color: checked ? '#E6FAFF' : '#7F95B0',
+            color: checked ? '#FFFFFF' : '#6F86A3',
           }}
         >
           {checked ? 'ON' : 'OFF'}
@@ -432,7 +471,7 @@ export function TacticalToggleSwitch({
             width: `${knobW}px`,
             height: `${swH - 6}px`,
             left: checked ? `${swW - knobW - 4}px` : '2px',
-            backgroundColor: checked ? '#00B4D8' : '#6A7E96',
+            backgroundColor: checked ? accentColor : '#607691',
           }}
         />
       </button>
@@ -441,13 +480,13 @@ export function TacticalToggleSwitch({
 }
 
 export interface TacticalActionBtnProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'ghost' | 'danger' | 'amber' | 'success';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'amber' | 'success';
   active?: boolean;
   cutSize?: number;
 }
 
 /**
- * Clean full-corner subtle rounded action button for popovers, dialogs, and utility strips.
+ * Clean full-corner subtle rounded action button aligned 1:1 with native `TacticalActionButton.cs`.
  */
 export function TacticalActionBtn({
   variant = 'ghost',
@@ -461,22 +500,27 @@ export function TacticalActionBtn({
 }: TacticalActionBtnProps) {
   const palette: Record<
     NonNullable<TacticalActionBtnProps['variant']>,
-    { bg: string; border: string; fg: string }
+    { bg: string; border: string; fg: string; bold?: boolean }
   > = {
-    primary: { bg: '#009FC2', border: '#46DCFF', fg: '#06121C' },
+    primary: { bg: '#009EC0', border: '#7EE7FC', fg: '#060B12', bold: true },
+    secondary: active
+      ? { bg: 'rgba(0, 180, 216, 0.24)', border: '#00B4D8', fg: '#FFFFFF' }
+      : { bg: 'rgba(30, 47, 68, 0.85)', border: '#364D68', fg: '#F1F7FD' },
     ghost: active
-      ? { bg: '#12384C', border: '#00C8EC', fg: '#FFFFFF' }
-      : { bg: '#101A2A', border: '#324B6B', fg: '#D9E8F6' },
-    danger: { bg: '#2A1219', border: '#C93844', fg: '#FF9DA6' },
-    amber: { bg: '#3B2814', border: '#F4A261', fg: '#FFE0B5' },
-    success: { bg: '#14382A', border: '#2ECC71', fg: '#A7F3C9' },
+      ? { bg: 'rgba(0, 180, 216, 0.24)', border: '#00B4D8', fg: '#FFFFFF' }
+      : { bg: 'rgba(17, 26, 41, 0.72)', border: '#334A66', fg: '#F1F6FC' },
+    danger: { bg: 'rgba(217, 54, 68, 0.20)', border: '#E63946', fg: '#FF8C96' },
+    amber: { bg: '#EE9B52', border: '#FFD0A3', fg: '#080D15', bold: true },
+    success: { bg: 'rgba(46, 204, 113, 0.24)', border: '#36D97C', fg: '#E8FFF2', bold: true },
   };
   const p = palette[variant];
 
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] text-[12.5px] font-semibold transition-all cursor-pointer select-none whitespace-nowrap hover:brightness-115 active:brightness-95 disabled:opacity-45 disabled:cursor-not-allowed ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] text-[12.5px] ${
+        p.bold ? 'font-bold' : 'font-semibold'
+      } transition-all cursor-pointer select-none whitespace-nowrap hover:brightness-115 active:brightness-95 disabled:opacity-45 disabled:cursor-not-allowed ${className}`}
       style={{
         backgroundColor: p.bg,
         border: `1px solid ${p.border}`,

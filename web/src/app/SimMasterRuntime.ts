@@ -1,6 +1,6 @@
 import type { ArenaId, AssetLoadProgress, CameraMode, VenueId } from '@/contracts';
 import { assetManager, type AssetManager, type BundleLoadResult } from '@/assets';
-import { audioManager } from '@/audio';
+import { audioManager, readPersistedAudioSettings } from '@/audio';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
 import {
@@ -9,15 +9,19 @@ import {
 } from '@/net';
 import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
 import { useAppStore } from '@/store';
+import { APP_BUILD_ID } from '@/version';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import {
-  attachSessionPersistence, computeManifestHash, evaluateBootRestore, fromPersistedScreen,
-  getRequiredBundleIdsForSession, loadFreshPersistedSession, loadPersistedSession, toPersistedScreen,
+  attachSessionPersistence, clearPersistedSession, computeManifestHash,
+  consumePurgedLegacyLocalSession, evaluateBootRestore, fromPersistedScreen,
+  getRequiredBundleIdsForSession, loadBuildStamp, loadFreshPersistedSession,
+  loadPersistedSession, purgeLegacyLocalSession, saveBuildStamp, toPersistedScreen,
+  type BootRestoreDecision, type PersistedSessionState,
 } from './SessionPersistence';
 import {
   arenaIdToBundle, createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
   resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl,
-  runBlockingColdBootPreload, startDelayedAssemblyTicker,
+  runBlockingColdBootPreload, waitOneAnimationFrame,
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
@@ -30,6 +34,21 @@ import { installRuntimeDiagnostics } from './runtime/RuntimeDiagnostics';
 export type LoadProgressListener = (progress: AssetLoadProgress | null) => void;
 export type ArenaAssetsReadyListener = (arenaId: ArenaId, venueId: VenueId) => void;
 
+interface ActiveSwitchProgressState {
+  seq: number;
+  key: string;
+  arenaId: ArenaId;
+  arenaBundle: string;
+  arenaLabel: string;
+  percent: number;
+  phaseLabel: string;
+  currentFile: string;
+  canCancel: boolean;
+  cachedFileCount: number;
+  totalFileCount: number;
+  updatedFileCount: number;
+}
+
 export interface SimMasterRuntimeOptions {
   assetManager?: AssetManager;
   localEngine?: LocalEngineClient;
@@ -38,6 +57,8 @@ export interface SimMasterRuntimeOptions {
   visualReadyTimeoutMs?: number;
   assemblyOverlayDelayMs?: number;
   registerGlobalDiag?: boolean;
+  /** Optional frontend bundle build fingerprint override (defaults to `APP_BUILD_ID`). */
+  buildVersion?: string;
 }
 
 /**
@@ -56,8 +77,9 @@ export class SimMasterRuntime {
   private readonly assets: AssetManager;
   private readonly shell: PlatformShellAdapter;
   private readonly visualReadyTimeoutMs: number;
-  private readonly assemblyOverlayDelayMs: number;
   private readonly registerGlobalDiag: boolean;
+  private readonly buildVersion: string;
+  private readonly explicitBuildVersion: boolean;
 
   private initialized = false;
   private isBootstrapping = false;
@@ -65,12 +87,22 @@ export class SimMasterRuntime {
   private bootAssetsReadyResolvers: Array<() => void> = [];
   private pendingArenaRestoreSession = false;
   private arenaSessionReadyResolvers: Array<() => void> = [];
+  private pendingArenaSwitchSession = false;
+  private arenaSwitchSessionResolvers: Array<() => void> = [];
   private activeVisualReadyKey: string | null = null;
   private visualReadyWaiters: Array<{ key: string; resolve: (r: boolean) => void; timer: ReturnType<typeof setTimeout> }> = [];
   private arenaAssetsReadyListeners = new Set<ArenaAssetsReadyListener>();
   private activeSwitchKey: string | null = null;
   private activeSwitchPromise: Promise<void> | null = null;
   private activeSwitchSeq = 0;
+  private activeSwitchProgress: ActiveSwitchProgressState | null = null;
+  private activeTransientTaskSeq = 0;
+  private activeTransientTask: {
+    token: number;
+    percent: number;
+    phaseLabel: string;
+    currentFile: string;
+  } | null = null;
   private arenaEntryInFlight = false;
   private customPackages = new Map<string, LoadedRobotZipPackage>();
   private progressListeners = new Set<LoadProgressListener>();
@@ -91,12 +123,22 @@ export class SimMasterRuntime {
     this.assets = options.assetManager ?? assetManager;
     this.shell = options.platformShell ?? platformShellAdapter;
     this.visualReadyTimeoutMs = Math.max(50, options.visualReadyTimeoutMs ?? 8000);
-    this.assemblyOverlayDelayMs = Math.max(10, options.assemblyOverlayDelayMs ?? 150);
     this.registerGlobalDiag = options.registerGlobalDiag ?? true;
+    this.explicitBuildVersion =
+      typeof options.buildVersion === 'string' && options.buildVersion.trim().length > 0;
+    this.buildVersion = this.explicitBuildVersion ? options.buildVersion!.trim() : APP_BUILD_ID;
 
-    // Hydrate `WebLocalSession` synchronously at t = 0 ms from persisted session (or hydrated store)
-    // so F5 reloads into `'arena'` NEVER construct or flash a `'lab_flat'` HUD snapshot!
-    const persisted = loadFreshPersistedSession();
+    // Hydrate `WebLocalSession` synchronously at t = 0 ms from tab-scoped reload session
+    // so same-tab F5 reloads into `'arena'` NEVER construct or flash a `'lab_flat'` HUD snapshot!
+    purgeLegacyLocalSession();
+    const rawPersisted = loadFreshPersistedSession();
+    const rawBuildVersion = rawPersisted?.buildVersion;
+    const isBuildMismatched = Boolean(
+      rawPersisted &&
+        ((rawBuildVersion && rawBuildVersion !== this.buildVersion) ||
+          (this.explicitBuildVersion && !rawBuildVersion && rawPersisted.appVersion !== this.buildVersion)),
+    );
+    const persisted = isBuildMismatched ? null : rawPersisted;
     const storeState = useAppStore.getState();
     const initialArenaId: ArenaId = persisted?.arenaId ?? storeState.arenaId;
     const initialVenueId: VenueId = persisted?.venueId ?? storeState.venueId;
@@ -118,11 +160,16 @@ export class SimMasterRuntime {
       initialCameraMode,
     });
 
+    const existingId = identityService.getIdentity();
+    if (existingId && !storeState.identity) {
+      storeState.setIdentity(existingId);
+    }
+
     if (storeState.screen === 'arena' && storeState.matchSnapshot === null) {
       storeState.setMatchSnapshot(this.session.getLatestMatchSnapshot());
     }
 
-    if (persisted && fromPersistedScreen(persisted.screen) === 'arena') {
+    if (persisted) {
       this.lastLoadProgress = {
         phaseLabel: `校验本地缓存 · ${getArenaDisplayLabel(persisted.arenaId)}`,
         bundleId: arenaIdToBundle(persisted.arenaId),
@@ -153,7 +200,15 @@ export class SimMasterRuntime {
     });
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
-      onDeepLinkJoinCode: (code) => { void joinRoomByCodeAndSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), code); },
+      onDeepLinkJoinCode: (code) => {
+        void joinRoomByCodeAndSync(
+          this.multiplayer,
+          (a, v) => this.switchArenaPreview(a, v),
+          code,
+          undefined,
+          (p) => this.handleStartSolo(p),
+        );
+      },
     });
   }
 
@@ -178,6 +233,26 @@ export class SimMasterRuntime {
         resolve();
       }, timeoutMs);
       this.arenaSessionReadyResolvers.push(done);
+    });
+  }
+
+  isArenaSwitchSessionPending(): boolean {
+    return this.pendingArenaSwitchSession;
+  }
+
+  async waitForArenaSwitchSessionReady(timeoutMs = this.visualReadyTimeoutMs): Promise<void> {
+    if (!this.pendingArenaSwitchSession) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        const i = this.arenaSwitchSessionResolvers.indexOf(done);
+        if (i >= 0) this.arenaSwitchSessionResolvers.splice(i, 1);
+        resolve();
+      }, timeoutMs);
+      this.arenaSwitchSessionResolvers.push(done);
     });
   }
 
@@ -256,27 +331,137 @@ export class SimMasterRuntime {
     }
   }
 
+  /**
+   * Advances the active non-blocking arena-switch progress bar (`AssetLoadingOverlay`)
+   * monotonically from real 3D assembly / shader prewarm milestones (`55% -> 80%..95%`).
+   */
+  reportArenaSwitchProgress(targetKey: string, patch: RestoreProgressPatch): void {
+    if (this.activeSwitchProgress && this.activeSwitchProgress.key === targetKey) {
+      this.advanceSwitchProgress(this.activeSwitchProgress.seq, patch);
+      return;
+    }
+    if (this.restoreTracker && this.restoreTracker.key === targetKey) {
+      this.restoreTracker.advance(patch);
+    }
+  }
+
+  /**
+   * Routes mid-session `WebGPU <-> WebGL2` backend engine switches onto the unified
+   * non-blocking `AssetLoadingOverlay` progress bar (replacing cramped text pills)
+   * and dismisses cleanly right after the new backend commits Frame 1.
+   */
+  beginBackendSwitch(arenaId: ArenaId, venueId: VenueId): void {
+    this.abortInFlightSwitch();
+    this.activeSwitchProgress = null;
+    this.activeTransientTask = null;
+    this.activeVisualReadyKey = null;
+    this.pendingViewportRestorePatch = null;
+    this.stopRestoreVisualProgress(false);
+    this.restoreTracker = createRestoreProgressTracker({
+      arenaId,
+      venueId,
+      visualReadyTimeoutMs: this.visualReadyTimeoutMs,
+      realPipelineDriven: true,
+      completeHoldMs: 0,
+      waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
+      emitProgress: (p) => this.emitLoadProgress(p),
+      onFinished: (t) => {
+        if (this.restoreTracker === t) this.restoreTracker = null;
+      },
+      onTimeoutWarn: (msg) => offlineLogger.warn('RENDER', msg),
+    });
+    this.restoreTracker.advance({
+      percent: 15,
+      phaseLabel: '正在切换渲染引擎…',
+      currentFile: 'WebGPU / WebGL2 渲染管线',
+    });
+  }
+
+  /**
+   * Drives the unified non-blocking `AssetLoadingOverlay` (`isBlocking: false`, `canCancel: false`)
+   * for short in-session tasks (such as robot login / vehicle switch) without clobbering active
+   * arena-switch or restore trackers.
+   */
+  beginTransientTaskProgress(
+    phaseLabel: string,
+    currentFile = '',
+    initialPercent = 15,
+  ): number {
+    const token = ++this.activeTransientTaskSeq;
+    const percent = Math.max(0, Math.min(100, Math.round(initialPercent)));
+    this.activeTransientTask = {
+      token,
+      percent,
+      phaseLabel,
+      currentFile,
+    };
+    if (!this.restoreTracker && !this.activeSwitchProgress) {
+      this.emitTransientTaskSnapshot(this.activeTransientTask);
+    }
+    return token;
+  }
+
+  updateTransientTaskProgress(
+    percent: number,
+    phaseLabel?: string,
+    currentFile?: string,
+    token?: number,
+  ): void {
+    const task = this.activeTransientTask;
+    if (!task) return;
+    if (token !== undefined && task.token !== token) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    if (clamped > task.percent) task.percent = clamped;
+    if (phaseLabel !== undefined) task.phaseLabel = phaseLabel;
+    if (currentFile !== undefined) task.currentFile = currentFile;
+    if (!this.restoreTracker && !this.activeSwitchProgress) {
+      this.emitTransientTaskSnapshot(task);
+    }
+  }
+
+  endTransientTaskProgress(token: number): void {
+    if (!this.activeTransientTask || this.activeTransientTask.token !== token) return;
+    this.activeTransientTask = null;
+    if (!this.restoreTracker && !this.activeSwitchProgress) {
+      this.emitLoadProgress(null);
+    }
+  }
+
+  private emitTransientTaskSnapshot(task: {
+    percent: number;
+    phaseLabel: string;
+    currentFile: string;
+  }): void {
+    this.emitLoadProgress({
+      phaseLabel: task.phaseLabel,
+      bundleId: 'robot',
+      currentFile: task.currentFile,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedBytesPerSec: 0,
+      percent: task.percent,
+      cachedFileCount: 0,
+      totalFileCount: 0,
+      updatedFileCount: 0,
+      isBlocking: false,
+      canCancel: false,
+      error: null,
+    });
+  }
+
   cancelActiveAssetLoad(): void {
-    this.stopRestoreVisualProgress(false); this.abortInFlightSwitch();
-    this.assets.cancelActiveLoad(); this.emitLoadProgress(null);
+    this.stopRestoreVisualProgress(false);
+    this.activeSwitchProgress = null;
+    this.activeTransientTask = null;
+    this.abortInFlightSwitch();
+    this.assets.cancelActiveLoad();
+    this.emitLoadProgress(null);
   }
 
   async bootstrap(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
     this.isBootstrapping = true;
-
-    const earlyPersisted = loadFreshPersistedSession();
-    if (earlyPersisted && fromPersistedScreen(earlyPersisted.screen) === 'arena') {
-      this.pendingArenaRestoreSession = true;
-    }
-    if (earlyPersisted && this.activeVisualReadyKey !== makeVisualKey(earlyPersisted.arenaId, earlyPersisted.venueId)) {
-      this.startRestoreVisualProgress(earlyPersisted.arenaId, earlyPersisted.venueId);
-    }
-
-    await this.engineBridge.initLoggerEnvironment(this.latestAppVersion);
-    this.unsubscribeAssetProgress?.();
-    this.unsubscribeAssetProgress = this.assets.onProgress((p) => this.emitLoadProgress(p));
 
     const store = useAppStore.getState();
     const existingId = identityService.getIdentity();
@@ -286,9 +471,22 @@ export class SimMasterRuntime {
 
     audioManager.installUnlockHooks();
     audioManager.setAssetManager(this.assets);
-    audioManager.setBgmVolume(store.audioConfig.bgmVolume);
-    audioManager.setSfxVolume(store.audioConfig.sfxVolume);
-    audioManager.setMuted(!store.audioConfig.enabled);
+    const savedAudio = readPersistedAudioSettings();
+    const effectiveAudio = {
+      enabled: savedAudio.muted !== undefined ? !savedAudio.muted : store.audioConfig.enabled,
+      bgmVolume: savedAudio.bgmVolume ?? store.audioConfig.bgmVolume,
+      sfxVolume: savedAudio.sfxVolume ?? store.audioConfig.sfxVolume,
+    };
+    audioManager.setBgmVolume(effectiveAudio.bgmVolume, { persist: false });
+    audioManager.setSfxVolume(effectiveAudio.sfxVolume, { persist: false });
+    audioManager.setMuted(!effectiveAudio.enabled, { persist: false });
+    if (
+      store.audioConfig.enabled !== effectiveAudio.enabled ||
+      store.audioConfig.bgmVolume !== effectiveAudio.bgmVolume ||
+      store.audioConfig.sfxVolume !== effectiveAudio.sfxVolume
+    ) {
+      useAppStore.setState({ audioConfig: effectiveAudio });
+    }
 
     this.engineBridge.bind();
     this.sessionBridge.start();
@@ -300,8 +498,73 @@ export class SimMasterRuntime {
       registerCustomPackage: (pkg) => { this.customPackages.set(pkg.profileId, pkg); this.session.registerCustomRobotPackage(pkg); },
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),
-      joinRoomByCode: (code, pwd) => joinRoomByCodeAndSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), code, pwd),
+      joinRoomByCode: (code, pwd) =>
+        joinRoomByCodeAndSync(
+          this.multiplayer,
+          (a, v) => this.switchArenaPreview(a, v),
+          code,
+          pwd,
+          (p) => this.handleStartSolo(p),
+        ),
     });
+
+    // Register AssetManager progress listener BEFORE starting restore tracker and guard against
+    // idle `null` clobbering pre-seeded restore progress, an active restoreTracker, or an arena switch.
+    let registeringAssetProgress = true;
+    this.unsubscribeAssetProgress?.();
+    this.unsubscribeAssetProgress = this.assets.onProgress((p) => {
+      if (
+        p === null &&
+        (registeringAssetProgress ||
+          this.restoreTracker ||
+          this.activeSwitchProgress ||
+          this.activeTransientTask)
+      ) {
+        return;
+      }
+      if (p && !p.isBlocking && this.activeSwitchProgress) {
+        const sw = this.activeSwitchProgress;
+        const scaledPct = Math.max(
+          sw.percent,
+          Math.min(54, Math.round(30 + (Math.max(0, Math.min(95, p.percent)) / 95) * 24)),
+        );
+        sw.percent = scaledPct;
+        sw.cachedFileCount = Math.max(sw.cachedFileCount, p.cachedFileCount);
+        sw.totalFileCount = Math.max(sw.totalFileCount, p.totalFileCount);
+        sw.updatedFileCount = Math.max(sw.updatedFileCount, p.updatedFileCount);
+        if (p.currentFile) sw.currentFile = p.currentFile;
+        this.emitLoadProgress({
+          ...p,
+          percent: scaledPct,
+          phaseLabel: p.totalBytes > 0 ? `正在下载赛场资源 · ${sw.arenaLabel}` : sw.phaseLabel,
+          canCancel: sw.canCancel,
+          isBlocking: false,
+        });
+        return;
+      }
+      this.emitLoadProgress(p);
+    });
+    registeringAssetProgress = false;
+
+    const earlyPersisted = loadFreshPersistedSession();
+    const earlyBuildVersion = earlyPersisted?.buildVersion;
+    const earlyBuildMismatch = Boolean(
+      earlyPersisted &&
+        ((earlyBuildVersion && earlyBuildVersion !== this.buildVersion) ||
+          (this.explicitBuildVersion && !earlyBuildVersion && earlyPersisted.appVersion !== this.buildVersion)),
+    );
+    if (earlyPersisted && !earlyBuildMismatch && fromPersistedScreen(earlyPersisted.screen) === 'arena') {
+      this.pendingArenaRestoreSession = true;
+    }
+    if (
+      earlyPersisted &&
+      !earlyBuildMismatch &&
+      this.activeVisualReadyKey !== makeVisualKey(earlyPersisted.arenaId, earlyPersisted.venueId)
+    ) {
+      this.startRestoreVisualProgress(earlyPersisted.arenaId, earlyPersisted.venueId);
+    }
+
+    await this.engineBridge.initLoggerEnvironment(this.latestAppVersion);
 
     await this.runStartupAssetOrchestration();
     void this.engineBridge.refreshLogStats();
@@ -327,35 +590,96 @@ export class SimMasterRuntime {
 
     const seq = ++this.activeSwitchSeq;
     const prevVisual = parseVisualKey(this.activeVisualReadyKey);
+    const isVenueOnlyToggle = Boolean(prevVisual && prevVisual.arenaId === arenaId && prevVisual.venueId !== venueId);
+    const arenaLabel = getArenaDisplayLabel(arenaId);
     const abortCtrl = new AbortController();
     this.activeAbortController = abortCtrl;
 
+    const revertStoreToPrevVisual = () => {
+      if (!prevVisual) return;
+      const st = useAppStore.getState();
+      if (st.screen !== 'arena' && st.arenaId === arenaId && st.venueId === venueId) {
+        st.setArenaId(prevVisual.arenaId);
+        st.setVenueId(prevVisual.venueId);
+      }
+    };
+
     this.activeSwitchPromise = (async () => {
-      let stopAssembly: (() => void) | null = null;
       try {
         const { roots, arenaBundle } = resolveArenaSwitchBundleRoots(this.assets.getManifest(), arenaId, venueId);
-        const loadResult = await this.loadNonBlockingBundles(roots, arenaBundle, `切换赛场 · ${getArenaDisplayLabel(arenaId)}`, abortCtrl.signal);
-        if (seq !== this.activeSwitchSeq) return;
-        if (loadResult?.cancelled) {
-          if (prevVisual) {
-            const st = useAppStore.getState();
-            if (st.screen !== 'arena' && st.arenaId === arenaId && st.venueId === venueId) {
-              st.setArenaId(prevVisual.arenaId); st.setVenueId(prevVisual.venueId);
-            }
+
+        if (!isVenueOnlyToggle) {
+          // 10%: Paint non-blocking AssetLoadingOverlay IMMEDIATELY and yield 1 rAF BEFORE
+          // any IndexedDB / GPU / GLB work starts — eliminates the click-frame micro-freeze!
+          this.beginSwitchProgress(seq, targetKey, arenaId, arenaBundle, `正在切换赛场 · ${arenaLabel}`, '', true);
+          await waitOneAnimationFrame();
+          if (seq !== this.activeSwitchSeq) return;
+          if (abortCtrl.signal.aborted) {
+            revertStoreToPrevVisual();
+            this.clearSwitchProgress(seq);
+            return;
           }
-          this.emitLoadProgress(null);
+          // 30%: Verify local IndexedDB cache (cached hits jump straight past network)
+          this.advanceSwitchProgress(seq, {
+            percent: 30,
+            phaseLabel: '正在校验本地缓存…',
+            currentFile: 'manifest.json',
+          });
+        }
+
+        const loadResult = await this.loadNonBlockingBundles(
+          roots,
+          arenaBundle,
+          `正在下载赛场资源 · ${arenaLabel}`,
+          abortCtrl.signal,
+        );
+        if (seq !== this.activeSwitchSeq) return;
+        if (loadResult?.cancelled || abortCtrl.signal.aborted) {
+          revertStoreToPrevVisual();
+          this.clearSwitchProgress(seq);
           return;
         }
-        stopAssembly = this.startAssemblyTicker(seq, arenaId, arenaBundle, loadResult);
+
+        if (!isVenueOnlyToggle) {
+          const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
+          const totalFiles = loadResult?.totalFileCount ?? readyFiles;
+          // 55%: Assemble 3D arena & materials (1-wave parallel + off-thread ImageBitmap + VenueRoot reuse)
+          this.advanceSwitchProgress(seq, {
+            percent: 55,
+            phaseLabel: '正在装配 3D 赛场与材质…',
+            currentFile: arenaId === 'lab_flat' ? '' : `arenas/${arenaId}/field.glb`,
+            cachedFileCount: readyFiles,
+            totalFileCount: totalFiles,
+            canCancel: false,
+          });
+        }
+
         this.emitArenaAssetsReady(arenaId, venueId);
-        await this.waitForArenaVisualReady(arenaId, venueId, this.visualReadyTimeoutMs);
-        if (seq === this.activeSwitchSeq) await this.syncCacheSummary();
+        const visualReady = await this.waitForArenaVisualReady(arenaId, venueId, this.visualReadyTimeoutMs);
+        if (seq !== this.activeSwitchSeq) return;
+
+        if (!isVenueOnlyToggle && visualReady) {
+          this.advanceSwitchProgress(seq, {
+            percent: 100,
+            phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
+            currentFile: arenaId === 'lab_flat' ? '' : `arenas/${arenaId}/field.glb`,
+            canCancel: false,
+          });
+        }
+        void this.syncCacheSummary();
       } catch (err) {
-        if ((err as Error)?.name !== 'AbortError') offlineLogger.warn('ASSETS', `Arena switch failed (${arenaId}): ${err instanceof Error ? err.message : String(err)}`);
+        if ((err as Error)?.name === 'AbortError' && seq === this.activeSwitchSeq && abortCtrl.signal.aborted) {
+          revertStoreToPrevVisual();
+        } else if ((err as Error)?.name !== 'AbortError') {
+          offlineLogger.warn('ASSETS', `Arena switch failed (${arenaId}): ${err instanceof Error ? err.message : String(err)}`);
+        }
       } finally {
-        stopAssembly?.();
         if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
-        if (seq === this.activeSwitchSeq) { this.activeSwitchKey = null; this.activeSwitchPromise = null; this.emitLoadProgress(null); }
+        if (seq === this.activeSwitchSeq) {
+          this.activeSwitchKey = null;
+          this.activeSwitchPromise = null;
+          this.clearSwitchProgress(seq);
+        }
       }
     })();
     return this.activeSwitchPromise;
@@ -371,7 +695,16 @@ export class SimMasterRuntime {
     const seq = ++this.activeSwitchSeq;
     const abortCtrl = new AbortController();
     this.activeAbortController = abortCtrl;
-    let stopAssembly: (() => void) | null = null;
+    const targetKey = makeVisualKey(params.arenaId, params.venueId);
+    const prevVisual = parseVisualKey(this.activeVisualReadyKey);
+    const isVenueOnlyToggle = Boolean(
+      prevVisual && prevVisual.arenaId === params.arenaId && prevVisual.venueId !== params.venueId,
+    );
+    const showSwitchProgress =
+      !params.silentRestore &&
+      !isVenueOnlyToggle &&
+      this.activeVisualReadyKey !== targetKey;
+    const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
     const st = useAppStore.getState();
     st.setArenaId(params.arenaId); st.setVenueId(params.venueId); st.setSelectedProfileId(params.profileId);
@@ -381,20 +714,63 @@ export class SimMasterRuntime {
       const { roots, arenaBundle, primaryBundleId } = resolveArenaEntryBundleRoots(
         this.assets.getManifest(), params.arenaId, params.venueId, params.profileId, new Set(this.customPackages.keys()),
       );
-      const loadResult = await this.loadNonBlockingBundles(roots, primaryBundleId, `加载赛场与战车 · ${getArenaDisplayLabel(params.arenaId)}`, abortCtrl.signal);
-      if (loadResult?.cancelled) return;
 
-      if (!params.silentRestore) stopAssembly = this.startAssemblyTicker(seq, params.arenaId, arenaBundle, loadResult);
+      if (showSwitchProgress) {
+        // 10%: Paint non-blocking AssetLoadingOverlay IMMEDIATELY and yield 1 rAF BEFORE
+        // any IndexedDB / GPU / WASM work starts — eliminates the click-frame micro-freeze!
+        this.beginSwitchProgress(seq, targetKey, params.arenaId, arenaBundle, `正在切换赛场 · ${arenaLabel}`, '', true);
+        await waitOneAnimationFrame();
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted) return;
+        // 30%: Verify local IndexedDB cache
+        this.advanceSwitchProgress(seq, {
+          percent: 30,
+          phaseLabel: '正在校验本地缓存…',
+          currentFile: 'manifest.json',
+        });
+      }
 
-      const targetKey = makeVisualKey(params.arenaId, params.venueId);
-      const needsVisualWait = !params.silentRestore && this.arenaAssetsReadyListeners.size > 0 && this.activeVisualReadyKey !== targetKey;
-      if (this.activeVisualReadyKey !== targetKey) this.emitArenaAssetsReady(params.arenaId, params.venueId);
-      await this.syncCacheSummary();
+      const loadResult = await this.loadNonBlockingBundles(
+        roots,
+        primaryBundleId,
+        `正在下载赛场资源 · ${arenaLabel}`,
+        abortCtrl.signal,
+      );
+      if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted) return;
+
+      if (showSwitchProgress) {
+        const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
+        const totalFiles = loadResult?.totalFileCount ?? readyFiles;
+        // 55%: Assemble 3D arena & materials while WASM physics initializes concurrently
+        this.advanceSwitchProgress(seq, {
+          percent: 55,
+          phaseLabel: '正在装配 3D 赛场与材质…',
+          currentFile: params.arenaId === 'lab_flat' ? '' : `arenas/${params.arenaId}/field.glb`,
+          cachedFileCount: readyFiles,
+          totalFileCount: totalFiles,
+          canCancel: false,
+        });
+      }
+
+      const needsVisualWait =
+        !params.silentRestore &&
+        this.arenaAssetsReadyListeners.size > 0 &&
+        this.activeVisualReadyKey !== targetKey;
+      if (needsVisualWait) {
+        this.pendingArenaSwitchSession = true;
+      }
+      if (this.activeVisualReadyKey !== targetKey) {
+        this.emitArenaAssetsReady(params.arenaId, params.venueId);
+      }
 
       const effectiveRobotId = params.team === 'spectator' ? 0 : params.robotId;
       const nextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode);
-      if (needsVisualWait) await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
+      this.resolveArenaSwitchSession();
+
+      if (needsVisualWait) {
+        await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
+      }
+      if (seq !== this.activeSwitchSeq) return;
 
       const sNow = useAppStore.getState();
       this.session.setCameraMode(nextCamMode); sNow.setCameraMode(nextCamMode);
@@ -404,7 +780,17 @@ export class SimMasterRuntime {
       sNow.setScreen('arena');
       if (params.silentRestore) this.resolveArenaRestoreSession();
 
+      if (showSwitchProgress) {
+        this.advanceSwitchProgress(seq, {
+          percent: 100,
+          phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
+          currentFile: params.arenaId === 'lab_flat' ? '' : `arenas/${params.arenaId}/field.glb`,
+          canCancel: false,
+        });
+      }
+
       offlineLogger.info('ARENA', `Entered arena=${params.arenaId} venue=${params.venueId} robot=${params.profileId}#${effectiveRobotId} cam=${nextCamMode}`);
+      void this.syncCacheSummary();
       void this.assets.prefetchStage3Audio();
       this.syncBgmForCurrentContext();
     } catch (err) {
@@ -414,13 +800,95 @@ export class SimMasterRuntime {
         useAppStore.getState().pushToast('error', `进入赛场失败: ${msg}`);
       }
     } finally {
-      stopAssembly?.();
+      this.resolveArenaSwitchSession();
       if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
       if (seq === this.activeSwitchSeq) {
         this.arenaEntryInFlight = false;
-        if (!params.silentRestore || !this.restoreTracker) this.emitLoadProgress(null);
+        if (this.activeSwitchProgress?.seq === seq) {
+          this.clearSwitchProgress(seq);
+        } else if (!params.silentRestore || !this.restoreTracker) {
+          this.emitLoadProgress(null);
+        }
       }
       if (params.silentRestore) this.resolveArenaRestoreSession();
+    }
+  }
+
+  private beginSwitchProgress(
+    seq: number,
+    key: string,
+    arenaId: ArenaId,
+    arenaBundle: string,
+    phaseLabel: string,
+    currentFile: string,
+    canCancel: boolean,
+  ): void {
+    this.activeTransientTask = null;
+    const state: ActiveSwitchProgressState = {
+      seq,
+      key,
+      arenaId,
+      arenaBundle,
+      arenaLabel: getArenaDisplayLabel(arenaId),
+      percent: 10,
+      phaseLabel,
+      currentFile,
+      canCancel,
+      cachedFileCount: 0,
+      totalFileCount: 0,
+      updatedFileCount: 0,
+    };
+    this.activeSwitchProgress = state;
+    this.emitSwitchProgressSnapshot(state);
+  }
+
+  private advanceSwitchProgress(
+    seq: number,
+    patch: RestoreProgressPatch & { canCancel?: boolean },
+  ): void {
+    const sw = this.activeSwitchProgress;
+    if (!sw || sw.seq !== seq) return;
+    if (typeof patch.percent === 'number') {
+      const clamped = Math.max(0, Math.min(100, Math.round(patch.percent)));
+      if (clamped > sw.percent) sw.percent = clamped;
+    }
+    if (patch.phaseLabel) sw.phaseLabel = patch.phaseLabel;
+    if (patch.currentFile !== undefined) sw.currentFile = patch.currentFile;
+    if (typeof patch.canCancel === 'boolean') sw.canCancel = patch.canCancel;
+    else if (sw.percent >= 55) sw.canCancel = false;
+    if (typeof patch.cachedFileCount === 'number' && patch.cachedFileCount > 0) {
+      sw.cachedFileCount = patch.cachedFileCount;
+    }
+    if (typeof patch.totalFileCount === 'number' && patch.totalFileCount > 0) {
+      sw.totalFileCount = Math.max(sw.cachedFileCount, patch.totalFileCount);
+    }
+    this.emitSwitchProgressSnapshot(sw);
+  }
+
+  private emitSwitchProgressSnapshot(sw: ActiveSwitchProgressState): void {
+    this.emitLoadProgress({
+      phaseLabel: sw.phaseLabel,
+      bundleId: sw.arenaBundle,
+      currentFile: sw.currentFile,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedBytesPerSec: 0,
+      percent: sw.percent,
+      cachedFileCount: sw.cachedFileCount,
+      totalFileCount: sw.totalFileCount,
+      updatedFileCount: sw.updatedFileCount,
+      isBlocking: false,
+      canCancel: sw.canCancel,
+      error: null,
+    });
+  }
+
+  private clearSwitchProgress(seq: number): void {
+    if (this.activeSwitchProgress && this.activeSwitchProgress.seq === seq) {
+      this.activeSwitchProgress = null;
+    }
+    if (!this.restoreTracker && !this.activeSwitchProgress && !this.activeTransientTask) {
+      this.emitLoadProgress(null);
     }
   }
 
@@ -430,12 +898,6 @@ export class SimMasterRuntime {
   private async syncCacheSummary(): Promise<void> {
     const summary = await this.assets.getCacheSummary().catch(() => null);
     if (summary) useAppStore.getState().setAssetCacheSummary(summary);
-  }
-  private startAssemblyTicker(seq: number, arenaId: ArenaId, arenaBundle: string, loadResult: BundleLoadResult | null): () => void {
-    return startDelayedAssemblyTicker({
-      arenaId, arenaBundle, loadResult, delayMs: this.assemblyOverlayDelayMs,
-      isCurrent: () => seq === this.activeSwitchSeq, emitProgress: (p) => this.emitLoadProgress(p),
-    });
   }
   private loadNonBlockingBundles(roots: string[], primaryBundleId: string, phaseLabel: string, signal: AbortSignal): Promise<BundleLoadResult | null> {
     if (roots.length === 0) return Promise.resolve(null);
@@ -458,6 +920,11 @@ export class SimMasterRuntime {
     this.pendingArenaRestoreSession = false;
     for (const resolve of this.arenaSessionReadyResolvers.splice(0)) resolve();
   }
+  private resolveArenaSwitchSession(): void {
+    if (!this.pendingArenaSwitchSession && this.arenaSwitchSessionResolvers.length === 0) return;
+    this.pendingArenaSwitchSession = false;
+    for (const resolve of this.arenaSwitchSessionResolvers.splice(0)) resolve();
+  }
   private stopRestoreVisualProgress(clearOverlay = false): void {
     this.restoreTracker?.stop(); this.restoreTracker = null; if (clearOverlay) this.emitLoadProgress(null);
   }
@@ -471,7 +938,7 @@ export class SimMasterRuntime {
     this.restoreTracker = createRestoreProgressTracker({
       arenaId, venueId, visualReadyTimeoutMs: this.visualReadyTimeoutMs, initialCounts,
       realPipelineDriven: hasViewport,
-      completeHoldMs: hasViewport ? 180 : 0,
+      completeHoldMs: 0,
       waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
       emitProgress: (p) => this.emitLoadProgress(p),
       onFinished: (t) => { if (this.restoreTracker === t) this.restoreTracker = null; },
@@ -485,10 +952,22 @@ export class SimMasterRuntime {
   }
 
   private async runStartupAssetOrchestration(): Promise<void> {
+    let shouldOpenVersionUpdatedModal = false;
     try {
+      const purgedLegacy = purgeLegacyLocalSession() ?? consumePurgedLegacyLocalSession();
       const persisted = loadPersistedSession();
       const freshPersisted = loadFreshPersistedSession();
-      if (freshPersisted && fromPersistedScreen(freshPersisted.screen) !== 'menu') {
+      const buildStamp = loadBuildStamp();
+      const persistedBuildVersion = persisted?.buildVersion;
+      const shouldCheckBuildVersion =
+        persistedBuildVersion !== undefined || this.explicitBuildVersion;
+      const freshBuildVersion = freshPersisted?.buildVersion;
+      const freshBuildMismatch = Boolean(
+        freshPersisted &&
+          ((freshBuildVersion && freshBuildVersion !== this.buildVersion) ||
+            (this.explicitBuildVersion && !freshBuildVersion && freshPersisted.appVersion !== this.buildVersion)),
+      );
+      if (freshPersisted && !freshBuildMismatch && fromPersistedScreen(freshPersisted.screen) !== 'menu') {
         const persistedKey = makeVisualKey(freshPersisted.arenaId, freshPersisted.venueId);
         if (this.activeVisualReadyKey !== persistedKey) {
           this.startRestoreVisualProgress(freshPersisted.arenaId, freshPersisted.venueId);
@@ -499,7 +978,62 @@ export class SimMasterRuntime {
       const preCache = await this.assets.getCacheSummary().catch(() => null);
       const completed = new Set((preCache?.bundles ?? []).filter((b) => b.isComplete).map((b) => b.bundleId));
       const required = manifest && persisted ? getRequiredBundleIdsForSession(manifest, persisted) : ['core'];
-      const decision = manifest ? evaluateBootRestore(persisted, manifest, { cachedBundlesReady: required.every((id) => completed.has(id)) }) : null;
+
+      let decision: BootRestoreDecision | null;
+      if (persisted) {
+        decision = manifest
+          ? evaluateBootRestore(persisted, manifest, {
+              cachedBundlesReady: required.every((id) => completed.has(id)),
+              ...(shouldCheckBuildVersion ? { currentBuildVersion: this.buildVersion } : {}),
+            })
+          : shouldCheckBuildVersion
+            ? (() => {
+                const offlineBuildCheck = evaluateBootRestore(persisted, null, {
+                  currentBuildVersion: this.buildVersion,
+                });
+                return offlineBuildCheck.mode === 'full-reload-updated' ? offlineBuildCheck : null;
+              })()
+            : null;
+      } else {
+        // Fresh tab/window open: NEVER restore a match from localStorage, but DO detect cross-visit
+        // build/manifest updates via the lightweight build stamp (or purged legacy localStorage key)
+        // so stale non-identity caches wipe silently on Main Menu without showing a modal.
+        const stampBaseline = buildStamp
+          ? {
+              buildVersion: buildStamp.buildVersion,
+              appVersion: buildStamp.appVersion,
+              manifestHash: buildStamp.manifestHash,
+            }
+          : purgedLegacy
+            ? {
+                buildVersion: purgedLegacy.buildVersion ?? purgedLegacy.appVersion,
+                appVersion: purgedLegacy.appVersion,
+                manifestHash: purgedLegacy.manifestHash,
+              }
+            : null;
+        const manifestHash = this.latestManifestHash;
+        const crossVisitUpdated = Boolean(
+          stampBaseline &&
+            (stampBaseline.buildVersion !== this.buildVersion ||
+              (manifest &&
+                (stampBaseline.appVersion !== manifest.appVersion ||
+                  (stampBaseline.manifestHash.length > 0 &&
+                    stampBaseline.manifestHash !== manifestHash)))),
+        );
+        decision = crossVisitUpdated
+          ? {
+              mode: 'full-reload-updated',
+              skipSplash: false,
+              reason: 'app-or-assets-updated',
+              fallbackScreen: 'menu',
+              previousVersion: stampBaseline!.buildVersion,
+              nextVersion: this.buildVersion,
+              manifestHash,
+            }
+          : manifest
+            ? evaluateBootRestore(null, manifest)
+            : null;
+      }
       useAppStore.getState().setBootDecision(decision);
 
       if (decision?.mode === 'instant-restore' && decision.skipSplash) {
@@ -560,11 +1094,35 @@ export class SimMasterRuntime {
       } else {
         this.resolveArenaRestoreSession();
         this.stopRestoreVisualProgress(false);
-        if (useAppStore.getState().screen !== 'menu') {
-          useAppStore.getState().setScreen('menu');
-        }
         if (decision?.mode === 'full-reload-updated') {
-          useAppStore.getState().pushToast('info', '检测到版本或资源更新，正在为您重新同步最新资源包…', 4200);
+          // Clean-slate version update: wipe ALL non-identity configs, caches & storage
+          // (strictly preserving ONLY Ed25519 identity vault & UID). Show VersionUpdatedModal
+          // ONLY when returning from Arena or sub-pages; remain silent when already on Menu.
+          const wasNonMenuScreen = Boolean(
+            persisted && fromPersistedScreen(persisted.screen) !== 'menu',
+          );
+          clearPersistedSession();
+          await useAppStore.getState().clearNonIdentityWebCaches({
+            beforeClear: async () => {
+              await this.assets.clearCache();
+            },
+            reload: false,
+          });
+          const st = useAppStore.getState();
+          st.closeAllOverlays();
+          st.setCurrentRoom(null);
+          st.setRoomMembers([]);
+          st.setScreen('menu');
+          st.setArenaId('rmuc2027_7v7');
+          st.setVenueId('default_studio');
+          st.setSelectedProfileId('wheel_leg');
+          st.setSelectedTeam('red');
+          st.setSelectedRobotId(3);
+          st.setControlSource('direct');
+          st.setCameraMode(3);
+          shouldOpenVersionUpdatedModal = wasNonMenuScreen;
+        } else if (useAppStore.getState().screen !== 'menu') {
+          useAppStore.getState().setScreen('menu');
         }
         const { arenaId, venueId } = useAppStore.getState();
         await runBlockingColdBootPreload({
@@ -585,6 +1143,16 @@ export class SimMasterRuntime {
     } finally {
       this.resolveBootAssetsReady(); this.resolveArenaRestoreSession(); this.isBootstrapping = false;
       if (!this.restoreTracker) this.emitLoadProgress(null);
+      if (shouldOpenVersionUpdatedModal) {
+        useAppStore.getState().setVersionUpdatedModalOpen(true);
+      }
+      saveBuildStamp({
+        schemaVersion: 1,
+        buildVersion: this.buildVersion,
+        appVersion: this.latestAppVersion,
+        manifestHash: this.latestManifestHash,
+        savedAtMs: Date.now(),
+      });
       this.enableSessionPersistence();
       void this.assets.prefetchStage3Audio();
       this.syncBgmForCurrentContext();
@@ -637,21 +1205,33 @@ export class SimMasterRuntime {
     this.unsubscribePersist = attachSessionPersistence(
       () => {
         const s = useAppStore.getState();
-        const key = `${s.screen}|${s.arenaId}|${s.venueId}|${s.selectedProfileId}|${s.selectedTeam}|${s.selectedRobotId}|${s.controlSource}|${s.cameraMode}|${s.currentRoom?.roomCode ?? ''}`;
-        return {
-          key,
-          state: {
-            schemaVersion: 2, appVersion: this.latestAppVersion, manifestHash: this.latestManifestHash,
-            savedAtMs: Date.now(), screen: toPersistedScreen(s.screen), arenaId: s.arenaId, venueId: s.venueId,
-            selectedProfileId: s.selectedProfileId, selectedTeam: s.selectedTeam, selectedRobotId: s.selectedRobotId,
-            controlSource: s.controlSource, cameraMode: s.cameraMode, roomCode: s.currentRoom?.roomCode,
-            roomName: s.currentRoom?.roomName, hadCompletedInitialLoad: true,
-            wasRoomOwner: Boolean(
-              (s.hostMigration?.actingHostPublicId && s.identity?.publicPlayerId && s.hostMigration.actingHostPublicId === s.identity.publicPlayerId) ||
-              s.roomMembers.some((m) => m.isOwner),
-            ),
-          },
+        const key = `${s.screen}|${s.arenaId}|${s.venueId}|${s.selectedProfileId}|${s.selectedTeam}|${s.selectedRobotId}|${s.controlSource}|${s.cameraMode}|${s.currentRoom?.roomCode ?? ''}|${this.buildVersion}`;
+        const state: PersistedSessionState & { buildVersion?: string } = {
+          schemaVersion: 2,
+          appVersion: this.latestAppVersion,
+          buildVersion: this.buildVersion,
+          manifestHash: this.latestManifestHash,
+          savedAtMs: Date.now(),
+          screen: toPersistedScreen(s.screen),
+          arenaId: s.arenaId,
+          venueId: s.venueId,
+          selectedProfileId: s.selectedProfileId,
+          selectedTeam: s.selectedTeam,
+          selectedRobotId: s.selectedRobotId,
+          controlSource: s.controlSource,
+          cameraMode: s.cameraMode,
+          roomCode: s.currentRoom?.roomCode,
+          roomName: s.currentRoom?.roomName,
+          hadCompletedInitialLoad: true,
+          wasRoomOwner: Boolean(
+            s.identity?.publicPlayerId &&
+              (s.hostMigration?.actingHostPublicId === s.identity.publicPlayerId ||
+                s.roomMembers.some(
+                  (m) => m.isOwner && m.publicPlayerId === s.identity?.publicPlayerId,
+                )),
+          ),
         };
+        return { key, state };
       },
       (listener) => useAppStore.subscribe(() => listener()),
     );

@@ -31,9 +31,11 @@ import {
   deriveHostMigrationStatus,
   formatBackendShortLabel,
   formatConnectionPath,
+  getFpsStatusColor,
   getMcuRtfColor,
   trBlChamferClipPath,
 } from '../index';
+import { QuickAudioPopover } from '../QuickAudioPopover';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
@@ -44,6 +46,10 @@ import { SplashView, shouldDisplaySplash } from '@/ui/panels/SplashView';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 import { SettlementOverlay } from '@/ui/hud/SettlementOverlay';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
+import {
+  PageBreadcrumbBar,
+  resolvePageBreadcrumbEyebrow,
+} from '@/ui/common/PageBreadcrumbBar';
 import {
   deriveCanManageRoom,
   derivePenaltyScreenState,
@@ -323,7 +329,17 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(simHtml).toContain('瞄准设置');
     expect(simHtml).toContain('单片机仿真');
     expect(simHtml).toContain('一键扶正');
+    expect(simHtml).toContain('实时示波器');
+    expect(simHtml).not.toContain('完整设置');
+    expect(simHtml).not.toContain('data-open-full-settings-btn');
+    expect(simHtml).not.toContain('席位与切车');
     expect(simHtml).not.toContain('simmaster://');
+
+    const audioHtml = renderWithI18n(
+      React.createElement(QuickAudioPopover, { onClose: () => {} })
+    );
+    expect(audioHtml).toContain('音频控制');
+    expect(audioHtml).not.toContain('完整设置');
 
     const gfxHtml = renderWithI18n(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} })
@@ -342,6 +358,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(gfxHtml).toContain('本地渲染器');
     expect(gfxHtml).not.toContain('SimRender');
     expect(gfxHtml).not.toContain('场地头顶血条');
+    expect(gfxHtml).not.toContain('完整设置');
     expect(gfxHtml).not.toContain('simmaster://');
 
     // Expanded 成像细节 for 直播 (clean) shows 自动曝光 + 曝光补偿 (EV) + 色彩 + 灯条辉光
@@ -493,9 +510,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       React.createElement(HudConsole, { defaultTab: 'referee', defaultVerdictOpen: true })
     );
     expect(verdictOpenHtml).toContain('data-verdict-menu');
-    expect(verdictOpenHtml).toContain('判红胜');
-    expect(verdictOpenHtml).toContain('判蓝胜');
-    expect(verdictOpenHtml).toContain('判平局');
+    expect(verdictOpenHtml).toContain('判红方负');
+    expect(verdictOpenHtml).toContain('判蓝方负');
+    expect(verdictOpenHtml).toContain('中止比赛');
 
     const propsConsoleHtml = renderWithI18n(
       React.createElement(HudConsole, { defaultTab: 'props' })
@@ -530,7 +547,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(pPanelHtml).toContain('data-login-seat-select');
     expect(pPanelHtml).toContain('data-login-logout-btn');
     expect(pPanelHtml).toContain('性能设置');
-    expect(pPanelHtml).toContain('图传解码方式');
+    expect(pPanelHtml).toContain('图传成像');
     expect(pPanelHtml).toContain('硬件设置/图形设置');
     expect(pPanelHtml).toContain('UI 设置/操作设置');
     expect(pPanelHtml).toContain('键鼠控制指令来源');
@@ -624,8 +641,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(idProfileHtml).toContain('4829-1034-7261');
     expect(idProfileHtml).toContain('复制 PEM 私钥');
     expect(idProfileHtml).toContain('下载 .pem 备份');
-    expect(idProfileHtml).toContain('该文件/文本为您的');
-    expect(idProfileHtml).toContain('私钥');
+    expect(idProfileHtml).toContain('本机私钥');
     expect(idProfileHtml).toContain('删除本机身份');
 
     const barHtml = renderWithI18n(
@@ -644,6 +660,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const mainMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
     expect(mainMenuHtml).toContain('data-global-top-chrome');
     expect(mainMenuHtml).toContain('ROBOMASTER');
+    expect(mainMenuHtml).toContain('SimMaster');
+    expect(mainMenuHtml).not.toContain('emblem.png');
+    expect(mainMenuHtml).not.toContain('开源机器人仿真平台');
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
     expect(mainMenuHtml).toContain('系统设置');
@@ -666,19 +685,55 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     const soloHtml = renderWithI18n(React.createElement(SoloSetupPanel));
     expect(soloHtml).toContain('data-global-top-chrome');
+    expect(soloHtml).toContain('data-page-breadcrumb-bar');
+    expect(soloHtml).toContain('data-page-breadcrumb-eyebrow');
+    expect(soloHtml).toContain('SIMMASTER');
     expect(soloHtml).toContain('开始比赛');
+    expect(soloHtml).not.toContain('SimMaster  /  开始比赛');
+    expect(soloHtml).not.toContain('SIMMASTER / 开始比赛');
     expect(soloHtml).toContain('data-start-match-minimap-preview');
     expect(soloHtml).not.toContain('场馆环境');
     expect(soloHtml).not.toContain('初始战车与操控');
 
     const lobbyHtml = renderWithI18n(React.createElement(UnifiedMultiplayerLobby));
     expect(lobbyHtml).toContain('data-global-top-chrome');
+    expect(lobbyHtml).toContain('data-page-breadcrumb-bar');
+    expect(lobbyHtml).toContain('SIMMASTER');
     expect(lobbyHtml).toContain('加入比赛');
-    expect(lobbyHtml).toContain('主菜单');
+    expect(lobbyHtml).not.toContain('主菜单');
     expect(lobbyHtml).not.toContain('返回主菜单');
     expect(lobbyHtml).not.toContain('6 位房间号快速加入');
-    expect(lobbyHtml.match(/创建房间/g)).toHaveLength(1);
-    expect(lobbyHtml.match(/刷新列表/g)).toHaveLength(1);
+    expect(lobbyHtml).not.toContain('分享码');
+    expect(lobbyHtml).not.toContain('导入分享码');
+    expect(lobbyHtml).not.toContain('创建房间');
+    expect(lobbyHtml).toContain('刷新列表');
+
+    const systemPrefsHtml = renderWithI18n(
+      React.createElement(SettingsOverlay, { isOpen: true, mode: 'system-preferences' }),
+    );
+    expect(systemPrefsHtml).toContain('data-page-breadcrumb-bar');
+    expect(systemPrefsHtml).toContain('SIMMASTER');
+    expect(systemPrefsHtml).toContain('系统设置');
+    expect(systemPrefsHtml).not.toContain('SimMaster  /  系统设置');
+    expect(systemPrefsHtml).not.toContain('SIMMASTER / 系统设置');
+
+    // Pure eyebrow helper strips duplicate trailing page titles regardless of case/spacing
+    expect(resolvePageBreadcrumbEyebrow(undefined, '加入比赛')).toBe('SIMMASTER');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster  /  开始比赛', '开始比赛')).toBe('SIMMASTER');
+    expect(resolvePageBreadcrumbEyebrow('主菜单 / 加入比赛', '加入比赛')).toBe('主菜单');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster / System Settings', 'System Settings')).toBe('SIMMASTER');
+    expect(resolvePageBreadcrumbEyebrow('SimMaster / 联机 / 加入比赛', '加入比赛')).toBe('SIMMASTER / 联机');
+    const customBarHtml = renderWithI18n(
+      React.createElement(PageBreadcrumbBar, {
+        breadcrumbTrail: 'SimMaster / 开始比赛',
+        pageTitle: '开始比赛',
+        onBack: () => {},
+      }),
+    );
+    expect(customBarHtml).toContain('>SIMMASTER<');
+    expect(customBarHtml).toContain('>开始比赛<');
+    expect(customBarHtml).toContain('>返回<');
+    expect(customBarHtml).not.toContain('返回主菜单');
   });
 
   it('renders SplashView telemetry on cold boot, suppresses on skipSplash, and renders SettlementOverlay at z-[95]', () => {
@@ -1143,11 +1198,11 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(tunnelStripHtml).not.toContain('腿高');
   });
 
-  it('renders MCU QuickSimPopover sensors/firmware/faults/online-count/GDB and GlobalTopChromeView RTF color thresholds accurately', () => {
+  it('renders native 1:1 MCU QuickSimPopover (telemetry pill, McuBoardCard, 3-card AlgorithmPeripheralsSection) and GlobalTopChromeView phases/FPS accurately', () => {
     expect(getMcuRtfColor(1.0)).toBe(SM_THEME.greenBright);
     expect(getMcuRtfColor(0.95)).toBe(SM_THEME.greenBright);
-    expect(getMcuRtfColor(0.94)).toBe(SM_THEME.amber);
-    expect(getMcuRtfColor(0.6)).toBe(SM_THEME.amber);
+    expect(getMcuRtfColor(0.94)).toBe(SM_THEME.gold);
+    expect(getMcuRtfColor(0.6)).toBe(SM_THEME.gold);
     expect(getMcuRtfColor(0.59)).toBe(SM_THEME.red);
     expect(getMcuRtfColor(0)).toBe(SM_THEME.red);
 
@@ -1163,14 +1218,17 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         role: 'stm32f407',
         firmwarePath: 'C:\\robots\\wheel_leg\\up.elf',
         running: true,
-        simSpeedRatio: 0.78, // amber (0.60..0.95)
+        simSpeedRatio: 0.78, // gold (0.60..0.95)
         mips: 45,
-        gdbPort: 0, // disabled -> MUST hide ":0"
+        gdbPort: 0,
         gdbConnected: false,
+        gdbEnabled: false,
         canTxRateHz: 500,
         canRxRateHz: 500,
         uartTxBytes: 0,
         uartRxBytes: 0,
+        uptimeUs: 65_000_000,
+        userFirmware: false,
         faultText: null,
       },
       {
@@ -1181,58 +1239,165 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         running: false,
         simSpeedRatio: 0.42, // red (< 0.60)
         mips: 45,
-        gdbPort: 3333, // enabled -> shows GDB:3333
+        gdbPort: 3333,
         gdbConnected: true,
+        gdbEnabled: true,
         canTxRateHz: 0,
         canRxRateHz: 0,
         uartTxBytes: 0,
         uartRxBytes: 0,
+        uptimeUs: 0,
+        userFirmware: true,
         faultText: 'Invalid ELF32 header',
       },
     ];
 
+    // 1. Starting phase: crisp starting banner + header 3-metric telemetry pill (no stale "未检测到" copy)
+    const startingPopoverHtml = renderWithI18n(
+      React.createElement(QuickSimPopover, {
+        onClose: () => {},
+        controlSourceOverride: 'mcu',
+        capabilitiesOverride: mcuCaps,
+        mcuRuntimeOverride: {
+          phase: 'starting',
+          rtf: 0,
+          loadPct: -1,
+          systemCpuPct: -1,
+          error: null,
+        },
+        mcuBoardsOverride: [],
+      }),
+    );
+    expect(startingPopoverHtml).toContain('data-mcu-telemetry-pill');
+    expect(startingPopoverHtml).toContain('启动中…');
+    expect(startingPopoverHtml).toContain('负载 --');
+    expect(startingPopoverHtml).toContain('CPU --');
+    expect(startingPopoverHtml).toContain('单片机仿真启动中…');
+    expect(startingPopoverHtml).not.toContain('未检测到运行中的电控板卡');
+    expect(startingPopoverHtml).not.toContain('将自动');
+
+    // 2. Running phase: native 3-metric header pill, McuBoardCard (SWD · OpenOCD, no .elf/CAN Hz), 3-card 算法外设, clean MCU params
     const mcuPopoverHtml = renderWithI18n(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
         controlSourceOverride: 'mcu',
         capabilitiesOverride: mcuCaps,
+        mcuRuntimeOverride: {
+          phase: 'running',
+          rtf: 0.78,
+          loadPct: 42.4,
+          systemCpuPct: 68.2,
+          error: null,
+        },
         mcuBoardsOverride: boards,
       }),
     );
-    // 算法外设 visible ONLY in MCU mode + categorized MCU parameter cards with protocol-backed Supply Voltage (no fake battery resistance slider)
-    expect(mcuPopoverHtml).toContain('算法外设');
-    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-energy"');
-    expect(mcuPopoverHtml).toContain('底盘与能源');
-    expect(mcuPopoverHtml).toContain('供电电压');
-    expect(mcuPopoverHtml).not.toContain('电池内阻');
-    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-spread"');
-    expect(mcuPopoverHtml).toContain('弹道散布');
-    // Online boards counted via boards.filter(b => b.running).length (1 of 2 running)
-    expect(mcuPopoverHtml).toContain('1 板在线');
-    expect(mcuPopoverHtml).not.toContain('2 板在线');
-    // GDB hides ":0" when port <= 0, shows GDB:3333 when active
+    // Header 3-metric native telemetry pill (replaces old "1 板在线")
+    expect(mcuPopoverHtml).toContain('data-mcu-telemetry-pill');
+    expect(mcuPopoverHtml).toContain('0.78×');
+    expect(mcuPopoverHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(mcuPopoverHtml).toContain('负载 42%');
+    expect(mcuPopoverHtml).toContain('CPU 68%');
+    expect(mcuPopoverHtml).not.toContain('板在线');
+
+    // McuBoardCard: SWD · OpenOCD switch, NO raw .elf filename / CAN Hz / GDB:3333 clutter
+    expect(mcuPopoverHtml).toContain('SWD · OpenOCD');
+    expect(mcuPopoverHtml).not.toContain('up.elf');
+    expect(mcuPopoverHtml).not.toContain('down.elf');
+    expect(mcuPopoverHtml).not.toContain('CAN 500/500Hz');
     expect(mcuPopoverHtml).not.toContain('GDB:0');
-    expect(mcuPopoverHtml).toContain('GDB:3333');
-    // Firmware actions & fault text displayed clearly
+    expect(mcuPopoverHtml).not.toContain('GDB:3333');
+    expect(mcuPopoverHtml).toContain('data-mcu-reset-btn="up"');
     expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="up"');
     expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="up"');
     expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="up"');
     expect(mcuPopoverHtml).toContain('data-mcu-board-fault="down"');
     expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
-    // RTF colors applied accurately (0.78 -> amber, 0.42 -> red)
-    expect(mcuPopoverHtml).toContain(SM_THEME.amber);
-    expect(mcuPopoverHtml).toContain(SM_THEME.red);
 
-    // GlobalTopChromeView RTF badge reflects live threshold color
-    const amberChromeHtml = renderWithI18n(
+    // 3-card collapsible 算法外设 (工业相机, USB 串口, MID-360 雷达)
+    expect(mcuPopoverHtml).toContain('算法外设');
+    expect(mcuPopoverHtml).toContain('data-sensor-card="camera"');
+    expect(mcuPopoverHtml).toContain('工业相机');
+    expect(mcuPopoverHtml).toContain('data-sensor-card="serial"');
+    expect(mcuPopoverHtml).toContain('USB 串口');
+    expect(mcuPopoverHtml).toContain('data-sensor-card="lidar"');
+    expect(mcuPopoverHtml).toContain('MID-360 雷达');
+
+    // Native MCU parameter cards: 仿真参数设置, 底盘与能量 (no duplicate MIPS footer), 弹道散布 (no 弹丸初速)
+    expect(mcuPopoverHtml).toContain('仿真参数设置');
+    expect(mcuPopoverHtml).not.toContain('电控与弹道参数');
+    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-energy"');
+    expect(mcuPopoverHtml).toContain('底盘与能量');
+    expect(mcuPopoverHtml).toContain('供电电压');
+    expect(mcuPopoverHtml).toContain('电池内阻');
+    expect(mcuPopoverHtml).not.toContain('指令吞吐');
+    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-spread"');
+    expect(mcuPopoverHtml).toContain('弹道散布');
+    expect(mcuPopoverHtml).toContain('弹速极差');
+    expect(mcuPopoverHtml).not.toContain('弹丸初速');
+
+    // 3. GlobalTopChromeView phases, unmeasured FPS ("-- FPS"), and clean tooltip (no "算法外设" leak)
+    const directChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'direct',
+      }),
+    );
+    expect(directChromeHtml).toContain('title="战车与操控"');
+    expect(directChromeHtml).not.toContain('算法外设');
+    expect(directChromeHtml).toContain('style="color:#8DA5BF" data-top-chrome-fps="true">-- FPS');
+    expect(directChromeHtml).not.toContain('60 FPS');
+
+    const startingChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'mcu',
+        mcuRuntimeOverride: {
+          phase: 'starting',
+          rtf: 0,
+          loadPct: -1,
+          systemCpuPct: -1,
+          error: null,
+        },
+      }),
+    );
+    expect(startingChromeHtml).toContain('启动中…');
+    expect(startingChromeHtml).toContain(`color:${SM_THEME.gold}`);
+
+    const idleChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'mcu',
+      }),
+    );
+    expect(idleChromeHtml).toContain('未运行');
+    expect(idleChromeHtml).toContain(`color:${SM_THEME.gold}`);
+
+    const errorChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'mcu',
+        mcuRuntimeOverride: {
+          phase: 'error',
+          rtf: 0,
+          loadPct: -1,
+          systemCpuPct: -1,
+          error: 'Renode crashed',
+        },
+      }),
+    );
+    expect(errorChromeHtml).toContain('异常');
+    expect(errorChromeHtml).toContain(`color:${SM_THEME.red}`);
+
+    const goldChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {
         inline: true,
         controlSourceOverride: 'mcu',
         mcuBoardsOverride: boards,
       }),
     );
-    expect(amberChromeHtml).toContain('0.78×');
-    expect(amberChromeHtml).toContain(`color:${SM_THEME.amber}`);
+    expect(goldChromeHtml).toContain('0.78×');
+    expect(goldChromeHtml).toContain(`color:${SM_THEME.gold}`);
 
     const redChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {
@@ -1295,6 +1460,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     ];
     for (const c of cases) {
       applyRayTracingMode(c.mode, useAppStore.getState().patchRenderQuality);
+      useAppStore.getState().patchCapabilities({
+        canUseNativeSimRender: c.mode === 'hw',
+        localEngineConnected: c.mode === 'hw',
+      });
+      useAppStore
+        .getState()
+        .setActiveRenderBackendId(c.mode === 'hw' ? 'simrender-shm' : 'three-webgpu');
       const q = useAppStore.getState().renderQuality;
       expect(q).toMatchObject(c.expectedPatch);
       expect(getRayTracingMode(q)).toBe(c.mode);
@@ -1304,6 +1476,11 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           onClose: () => {},
           defaultRtDetailsOpen: true,
           renderQualityOverride: q,
+          activeRenderBackendIdOverride: c.mode === 'hw' ? 'simrender-shm' : 'three-webgpu',
+          capabilitiesOverride: {
+            canUseNativeSimRender: c.mode === 'hw',
+            localEngineConnected: c.mode === 'hw',
+          },
         }),
       );
       expect(html).toContain('关闭');
@@ -1399,7 +1576,14 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       lastError: null,
     });
     expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');
-    expect(startArenaMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+    expect(startArenaMock).toHaveBeenCalledWith(
+      'rmul2027_3v3',
+      'default_studio',
+      'wheel_leg',
+      3,
+      expect.anything(),
+      expect.anything(),
+    );
 
     // 3. ArenaPropsDebugger renders cleanly without raw unstyled sliders in core tab
     const propsState = createInitialPropsConsoleState();
@@ -1410,15 +1594,97 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
         onSelectPropTab: () => {},
         onSelectTeam: () => {},
         onPropCommand: () => {},
-        onSetDartTarget: () => {},
         onLocateProp: () => {},
         onResetActiveProp: () => {},
         onResetAllProps: () => {},
-        onLaunchDart: () => {},
       }),
     );
     expect(coreHtml).toContain('任务难度');
     expect(coreHtml).toContain('展开详细参数');
+    // Native crisp Primary (#009EC0) & Amber (#EE9B52) action fills instead of muddy dark fills
+    expect(coreHtml).toContain('#009EC0');
+    expect(coreHtml).toContain('#EE9B52');
+    expect(coreHtml).not.toContain('#12394A');
+    expect(coreHtml).not.toContain('#4E3516');
+    useAppStore.getState().resetStore();
+  });
+
+  it('evaluates FPS status color relative to active fpsLimit (crisp green at cap, never yellow) and restores native crisp console palette', () => {
+    // 1. 30 FPS cap: 27..30 -> green, 20..26 -> amber, <=19 -> red
+    expect(getFpsStatusColor(30, 30)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(29.4, 30)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(28, 30)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(24, 30)).toBe(SM_THEME.gold);
+    expect(getFpsStatusColor(18, 30)).toBe(SM_THEME.red);
+
+    // 2. 60 FPS cap: 54..60 -> green (NEVER yellow!), 39..53 -> amber, <=38 -> red
+    expect(getFpsStatusColor(60, 60)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(59.6, 60)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(55, 60)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(45, 60)).toBe(SM_THEME.gold);
+    expect(getFpsStatusColor(35, 60)).toBe(SM_THEME.red);
+
+    // 3. 120 FPS cap: 108..120 -> green, 78..107 -> amber, <=77 -> red
+    expect(getFpsStatusColor(120, 120)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(115, 120)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(108, 120)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(90, 120)).toBe(SM_THEME.gold);
+    expect(getFpsStatusColor(60, 120)).toBe(SM_THEME.red);
+
+    // 4. Unlimited (0): >=54 -> green, 30..53 -> amber, <30 -> red
+    expect(getFpsStatusColor(144, 0)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(60, 0)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(55, 0)).toBe(SM_THEME.greenBright);
+    expect(getFpsStatusColor(42, 0)).toBe(SM_THEME.gold);
+    expect(getFpsStatusColor(30, 0)).toBe(SM_THEME.gold);
+    expect(getFpsStatusColor(24, 0)).toBe(SM_THEME.red);
+
+    // 5. GlobalTopChromeView renders crisp green (#36D97C) at 60/60 cap & 30/30 cap, amber on moderate drop, red on severe drop
+    const baseStats = useAppStore.getState().renderStats;
+    const green60Html = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
+        renderStatsOverride: { ...baseStats, fps: 59.6 },
+      }),
+    );
+    expect(green60Html).toContain(`style="color:${SM_THEME.greenBright}" data-top-chrome-fps="true">60 FPS`);
+
+    const green30Html = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 30 },
+        renderStatsOverride: { ...baseStats, fps: 29.2 },
+      }),
+    );
+    expect(green30Html).toContain(`style="color:${SM_THEME.greenBright}" data-top-chrome-fps="true">29 FPS`);
+
+    const yellowHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
+        renderStatsOverride: { ...baseStats, fps: 46 },
+      }),
+    );
+    expect(yellowHtml).toContain(`style="color:${SM_THEME.gold}" data-top-chrome-fps="true">46 FPS`);
+
+    const redHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
+        renderStatsOverride: { ...baseStats, fps: 28 },
+      }),
+    );
+    expect(redHtml).toContain(`style="color:${SM_THEME.red}" data-top-chrome-fps="true">28 FPS`);
+
+    // 6. RefereeActionGrid uses official RoboMaster Prep Stage colors (#55B59C, #EF3B31) & Props amber (#D69848)
+    const refHtml = renderWithI18n(React.createElement(HudConsole, { defaultTab: 'referee' }));
+    expect(refHtml).toContain('#55B59C');
+    expect(refHtml).toContain('#EF3B31');
+
+    const propsTabHtml = renderWithI18n(React.createElement(HudConsole, { defaultTab: 'props' }));
+    expect(propsTabHtml).toContain('#D69848');
+    expect(propsTabHtml).not.toContain('#C77B24');
     useAppStore.getState().resetStore();
   });
 });

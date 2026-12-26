@@ -27,11 +27,9 @@ export interface ArenaPropsDebuggerProps {
   onSelectPropTab: (activeProp: PropTabId) => void;
   onSelectTeam: (team: PropTeamSide) => void;
   onPropCommand: (cmd: ArenaPropCommand) => void;
-  onSetDartTarget: (target: PropsConsoleState['station']['dartTarget']) => void;
   onLocateProp: () => void;
   onResetActiveProp: () => void;
   onResetAllProps: () => void;
-  onLaunchDart: () => void;
 }
 
 const SPIN_OPTIONS: ReadonlyArray<{ value: SpinDirMode; label: string }> = [
@@ -49,11 +47,9 @@ export function ArenaPropsDebugger({
   onSelectPropTab,
   onSelectTeam,
   onPropCommand,
-  onSetDartTarget,
   onLocateProp,
   onResetActiveProp,
   onResetAllProps,
-  onLaunchDart,
 }: ArenaPropsDebuggerProps) {
   const [coreDetailsOpen, setCoreDetailsOpen] = useState(false);
   const [coreRawJointsOpen, setCoreRawJointsOpen] = useState(false);
@@ -114,7 +110,7 @@ export function ArenaPropsDebugger({
           type="button"
           data-prop-locate-btn
           onClick={onLocateProp}
-          className="h-[23px] px-2 rounded-[3px] bg-[#183046] border border-[#00B4D8]/80 text-[11px] font-semibold text-[#7CE6FC] hover:brightness-115 cursor-pointer"
+          className="h-[23px] px-2 rounded-[3px] bg-[#1A3248] hover:bg-[#00B4D8]/28 border border-[#00B4D8] text-[11px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
         >
           定位
         </button>
@@ -122,7 +118,7 @@ export function ArenaPropsDebugger({
           type="button"
           data-prop-reset-btn
           onClick={onResetActiveProp}
-          className="h-[23px] px-2 rounded-[3px] bg-[#1A273A] border border-[#334B68] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer"
+          className="h-[23px] px-2 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] hover:text-white transition-colors cursor-pointer"
         >
           复位
         </button>
@@ -130,7 +126,7 @@ export function ArenaPropsDebugger({
           type="button"
           data-prop-reset-all-btn
           onClick={onResetAllProps}
-          className="h-[23px] px-2 rounded-[3px] bg-[#1A273A] border border-[#334B68] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer"
+          className="h-[23px] px-2 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] text-[#DCE8F5] hover:border-[#00B4D8] hover:text-white transition-colors cursor-pointer"
         >
           全复位
         </button>
@@ -162,19 +158,6 @@ export function ArenaPropsDebugger({
                 }
               />
             </div>
-            <PropRangeValueRow
-              label="旋转速度"
-              min={0}
-              max={5.0}
-              step={0.1}
-              value={activeOutpost.speedRadS}
-              display={`${activeOutpost.speedRadS.toFixed(1)} r/s`}
-              valueWidthClass="grid-cols-[62px_1fr_52px]"
-              valueTextClass="text-[10.8px] text-[#7CE6FC]"
-              onChange={(speedRadS) =>
-                onPropCommand({ type: 'setOutpostSpeed', team: teamSide, speedRadS })
-              }
-            />
             <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
               <span className="text-[11px] text-[#B4C6DA]">灯条阵营</span>
               <NativeSegmentedSelector<PropTeamSide>
@@ -189,26 +172,6 @@ export function ArenaPropsDebugger({
                   onPropCommand({ type: 'setOutpostOwner', team: teamSide, owner })
                 }
               />
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  onPropCommand({ type: 'setOutpostHp', team: teamSide, hp: 0, commit: true })
-                }
-                className="py-1 rounded-[3px] bg-[#2D141B] border border-[#E63946]/70 text-[11px] font-semibold text-[#FF9BA4] hover:brightness-115 cursor-pointer"
-              >
-                摧毁前哨 (0 HP)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onPropCommand({ type: 'setOutpostHp', team: teamSide, hp: 1000, commit: true })
-                }
-                className="py-1 rounded-[3px] bg-[#143629] border border-[#2ECC71]/70 text-[11px] font-semibold text-[#A7F3C9] hover:brightness-115 cursor-pointer"
-              >
-                满血恢复 (1000)
-              </button>
             </div>
           </div>
         )}
@@ -235,25 +198,6 @@ export function ArenaPropsDebugger({
                 onPropCommand({ type: 'setBaseOpening', team: teamSide, opening: pct / 100 })
               }
             />
-            <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">平滑开合</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onPropCommand({ type: 'setBaseOpenSmooth', team: teamSide, open: true })}
-                  className="py-1 rounded-[3px] bg-[#143629] border border-[#2ECC71]/70 text-[11px] font-semibold text-[#A7F3C9] hover:brightness-115 cursor-pointer"
-                >
-                  展开装甲
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onPropCommand({ type: 'setBaseOpenSmooth', team: teamSide, open: false })}
-                  className="py-1 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] font-semibold text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer"
-                >
-                  合拢装甲
-                </button>
-              </div>
-            </div>
             <PropRangeValueRow
               label="底部偏移"
               min={-280}
@@ -308,10 +252,10 @@ export function ArenaPropsDebugger({
                     isLarge: propsState.energy.isLarge,
                   })
                 }
-                className={`py-1.5 rounded-[3px] border text-[11.2px] font-semibold transition ${
+                className={`py-1.5 rounded-[3px] border text-[11.2px] font-bold transition ${
                   energyStepDisabled
-                    ? 'bg-[#17212E] border-[#29384D] text-[#60748C] cursor-not-allowed'
-                    : 'bg-[#12394A] border-[#00B4D8] text-[#B8F2FF] hover:brightness-115 cursor-pointer'
+                    ? 'bg-[#1B2838] border-[#3A4F68] text-[#8FA6BF] opacity-85 cursor-not-allowed'
+                    : 'bg-[#009EC0] hover:bg-[#14C6EB] active:bg-[#007E9A] border-[#7EE7FC] text-[#060B12] cursor-pointer'
                 }`}
               >
                 {energyStepLabel}
@@ -326,10 +270,10 @@ export function ArenaPropsDebugger({
                     isLarge: propsState.energy.isLarge,
                   })
                 }
-                className={`py-1.5 rounded-[3px] border text-[11.2px] font-semibold transition ${
+                className={`py-1.5 rounded-[3px] border text-[11.2px] font-bold transition ${
                   energyAutoDisabled
-                    ? 'bg-[#2A2218] border-[#4A3B28] text-[#7D6C58] cursor-not-allowed'
-                    : 'bg-[#4E3516] border-[#F4A261] text-[#FFE0B5] hover:brightness-115 cursor-pointer'
+                    ? 'bg-[#1B2838] border-[#3A4F68] text-[#8FA6BF] opacity-85 cursor-not-allowed'
+                    : 'bg-[#EE9B52] hover:bg-[#FFB474] active:bg-[#D8823B] border-[#FFD0A3] text-[#080D15] cursor-pointer'
                 }`}
               >
                 {energyAutoLabel}
@@ -390,10 +334,10 @@ export function ArenaPropsDebugger({
                     difficulty: (propsState.core.difficulty - 1) as 0 | 1 | 2 | 3,
                   })
                 }
-                className={`py-1.5 rounded-[3px] border text-[11.2px] font-semibold transition ${
+                className={`py-1.5 rounded-[3px] border text-[11.2px] font-bold transition ${
                   coreStepDisabled
-                    ? 'bg-[#17212E] border-[#29384D] text-[#60748C] cursor-not-allowed'
-                    : 'bg-[#12394A] border-[#00B4D8] text-[#B8F2FF] hover:brightness-115 cursor-pointer'
+                    ? 'bg-[#1B2838] border-[#3A4F68] text-[#8FA6BF] opacity-85 cursor-not-allowed'
+                    : 'bg-[#009EC0] hover:bg-[#14C6EB] active:bg-[#007E9A] border-[#7EE7FC] text-[#060B12] cursor-pointer'
                 }`}
               >
                 {coreStepLabel}
@@ -408,10 +352,10 @@ export function ArenaPropsDebugger({
                     difficulty: (propsState.core.difficulty - 1) as 0 | 1 | 2 | 3,
                   })
                 }
-                className={`py-1.5 rounded-[3px] border text-[11.2px] font-semibold transition ${
+                className={`py-1.5 rounded-[3px] border text-[11.2px] font-bold transition ${
                   coreAutoDisabled
-                    ? 'bg-[#2A2218] border-[#4A3B28] text-[#7D6C58] cursor-not-allowed'
-                    : 'bg-[#4E3516] border-[#F4A261] text-[#FFE0B5] hover:brightness-115 cursor-pointer'
+                    ? 'bg-[#1B2838] border-[#3A4F68] text-[#8FA6BF] opacity-85 cursor-not-allowed'
+                    : 'bg-[#EE9B52] hover:bg-[#FFB474] active:bg-[#D8823B] border-[#FFD0A3] text-[#080D15] cursor-pointer'
                 }`}
               >
                 {coreAutoLabel}
@@ -540,58 +484,6 @@ export function ArenaPropsDebugger({
                 onPropCommand({ type: 'setStationDoor', team: teamSide, door: pct / 100 })
               }
             />
-
-            <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">平滑开关</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPropCommand({ type: 'setStationDoorSmooth', team: teamSide, open: true })
-                  }
-                  className="py-1 rounded-[3px] bg-[#4E3516] border border-[#F4A261]/80 text-[11px] font-semibold text-[#FFE0B5] hover:brightness-115 cursor-pointer"
-                >
-                  开启闸门
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPropCommand({ type: 'setStationDoorSmooth', team: teamSide, open: false })
-                  }
-                  className="py-1 rounded-[3px] bg-[#1C2A3E] border border-[#35506F] text-[11px] font-semibold text-[#DCE8F5] hover:border-[#00B4D8] cursor-pointer"
-                >
-                  关闭闸门
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
-              <span className="text-[11px] text-[#B4C6DA]">打击目标</span>
-              <NativeSegmentedSelector<PropsConsoleState['station']['dartTarget']>
-                height={23}
-                accentColor={SM_THEME.amber}
-                value={propsState.station.dartTarget}
-                options={[
-                  { value: 'outpost', label: '前哨站' },
-                  { value: 'base-fixed', label: '基地固定' },
-                  { value: 'base-random', label: '基地随机' },
-                ]}
-                onChange={onSetDartTarget}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={onLaunchDart}
-                className="flex-1 py-1 rounded-[3px] bg-[#5C431C] border border-[#F4A261] text-[11.5px] font-bold text-[#FFE0B5] hover:brightness-115 cursor-pointer"
-              >
-                发射飞镖测试
-              </button>
-              <span className="font-mono text-[10.8px] text-[#95ABC6]">
-                已发 {propsState.station.launchCount} 枚
-              </span>
-            </div>
           </div>
         )}
       </div>

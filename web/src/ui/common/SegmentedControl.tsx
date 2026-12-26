@@ -42,7 +42,7 @@ export function SegmentedControl<T extends string | number>({
     <div
       role="tablist"
       data-segmented-control
-      className={`inline-flex items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90 ${fullWidth ? 'w-full' : ''} ${className}`}
+      className={`inline-flex items-center p-[2px] rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85 ${fullWidth ? 'w-full' : ''} ${className}`}
     >
       {options.map((opt, idx) => {
         const active = opt.value === value;
@@ -54,7 +54,7 @@ export function SegmentedControl<T extends string | number>({
               <span
                 aria-hidden="true"
                 className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
-                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
+                  showDivider ? 'bg-[#223247] opacity-100' : 'opacity-0'
                 }`}
               />
             )}
@@ -71,14 +71,15 @@ export function SegmentedControl<T extends string | number>({
                 fullWidth ? 'flex-1' : ''
               } ${SIZE_CLASSES[size]} ${
                 active
-                  ? 'text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
-                  : 'border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
+                  ? 'text-white'
+                  : 'border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
               }`}
               style={
                 active
                   ? {
-                      backgroundColor: `${accentColor}2E`,
+                      backgroundColor: `${accentColor}3D`,
                       borderColor: accentColor,
+                      boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
                     }
                   : undefined
               }
@@ -88,12 +89,19 @@ export function SegmentedControl<T extends string | number>({
                 <span
                   className="px-1.5 py-0.2 rounded-[2px] text-[10px] sm-mono"
                   style={{
-                    backgroundColor: active ? `${accentColor}38` : 'rgba(19, 29, 45, 0.9)',
-                    color: active ? '#F0F4F8' : '#7F97B4',
+                    backgroundColor: active ? `${accentColor}40` : 'rgba(19, 29, 45, 0.9)',
+                    color: active ? '#FFFFFF' : '#7F97B4',
                   }}
                 >
                   {opt.badge}
                 </span>
+              )}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: accentColor }}
+                />
               )}
             </button>
           </React.Fragment>

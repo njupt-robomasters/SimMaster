@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Lock } from 'lucide-react';
 import type { ArenaId, LobbyRules } from '@/contracts';
+import { BUILTIN_FALLBACK_ZH, useI18n } from '@/i18n';
+import { useAppStore } from '@/store';
 import { TacticalToggleSwitch } from '../arenaTheme';
 import { EnclosedSegmentedControl } from './RoomPanelChrome';
 
@@ -12,37 +14,24 @@ export interface RoomFairnessSectionProps {
   onRulePatch: (patch: Partial<LobbyRules>) => void;
 }
 
-const ARENA_OPTIONS: ReadonlyArray<{ value: ArenaId; label: string }> = [
-  { value: 'rmuc2027_7v7', label: '7V7' },
-  { value: 'rmul2027_3v3', label: '3V3' },
-  { value: 'rmul2027_1v1', label: '1V1' },
-  { value: 'lab_flat', label: '平地' },
-];
-
 const CONTROL_RULE_ROWS: ReadonlyArray<{
   key: keyof LobbyRules;
-  label: string;
+  i18nKey: string;
 }> = [
-  { key: 'allowDirectControl', label: '允许游戏直控' },
-  { key: 'followHostRobotParams', label: '跟随房主战车参数' },
-  { key: 'allowManualSentryControl', label: '允许手动控制哨兵' },
-  { key: 'allowRobotUpright', label: '允许一键扶正' },
-  { key: 'allowReturnToSpawn', label: '允许一键回出生点' },
+  { key: 'allowDirectControl', i18nKey: 'web.room.ruleAllowDirect' },
+  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
+  { key: 'allowManualSentryControl', i18nKey: 'web.room.ruleManualSentry' },
+  { key: 'allowRobotUpright', i18nKey: 'web.room.ruleRobotUpright' },
+  { key: 'allowReturnToSpawn', i18nKey: 'web.room.ruleReturnSpawn' },
 ];
 
 const VISIBILITY_RULE_ROWS: ReadonlyArray<{
   key: keyof LobbyRules;
-  label: string;
+  i18nKey: string;
 }> = [
-  { key: 'allowOverheadHealthBars', label: '头顶血条' },
-  { key: 'showEnemyInfo', label: '显示敌方信息' },
-  { key: 'allowExtraCameras', label: '允许额外视角' },
-];
-
-const MINIMAP_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: '关闭' },
-  { value: 1, label: '仅己方' },
-  { value: 2, label: '全图可见' },
+  { key: 'allowOverheadHealthBars', i18nKey: 'web.room.ruleOverheadHp' },
+  { key: 'showEnemyInfo', i18nKey: 'web.room.ruleEnemyInfo' },
+  { key: 'allowExtraCameras', i18nKey: 'web.room.ruleExtraCameras' },
 ];
 
 /**
@@ -56,6 +45,33 @@ export function RoomFairnessSection({
   onArenaChange,
   onRulePatch,
 }: RoomFairnessSectionProps) {
+  const { t: i18nT, language, languagePreference, loadedLanguages } = useI18n();
+  const storeLanguage = useAppStore((s) => s.language);
+  // Standalone previews/tests mounted without <I18nProvider> inherit jsdom's en-US navigator
+  // default while the rest of HudRoomPanel defaults to zh-CN; honor explicit en-US or live provider.
+  const useStandaloneZhFallback =
+    language === 'en-US' &&
+    languagePreference === 'auto' &&
+    storeLanguage === 'auto' &&
+    loadedLanguages.length === 0;
+  const t = useCallback(
+    (key: string) => (useStandaloneZhFallback ? (BUILTIN_FALLBACK_ZH[key] ?? i18nT(key)) : i18nT(key)),
+    [i18nT, useStandaloneZhFallback],
+  );
+
+  const arenaOptions: ReadonlyArray<{ value: ArenaId; label: string; disabled: boolean }> = [
+    { value: 'rmuc2027_7v7', label: '7V7', disabled: !canManageRoom },
+    { value: 'rmul2027_3v3', label: '3V3', disabled: !canManageRoom },
+    { value: 'rmul2027_1v1', label: '1V1', disabled: !canManageRoom },
+    { value: 'lab_flat', label: t('web.room.arenaFlat'), disabled: !canManageRoom },
+  ];
+
+  const minimapOptions: ReadonlyArray<{ value: number; label: string; disabled: boolean }> = [
+    { value: 0, label: t('web.room.minimapOff'), disabled: !canManageRoom },
+    { value: 1, label: t('web.room.minimapTeam'), disabled: !canManageRoom },
+    { value: 2, label: t('web.room.minimapAll'), disabled: !canManageRoom },
+  ];
+
   return (
     <div className="space-y-2.5 text-xs" data-room-fairness-section>
       {!canManageRoom && (
@@ -64,7 +80,7 @@ export function RoomFairnessSection({
           data-fairness-readonly-banner
         >
           <Lock className="w-3.5 h-3.5 text-[#7CE6FC] shrink-0" />
-          <span>只读查看：仅房主和管理员可修改房间公平性设置</span>
+          <span>{t('web.room.fairnessReadonly')}</span>
         </div>
       )}
 
@@ -74,11 +90,11 @@ export function RoomFairnessSection({
           !canManageRoom ? 'opacity-65' : ''
         }`}
       >
-        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">赛场地图</div>
+        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('web.room.arenaMap')}</div>
         <EnclosedSegmentedControl<ArenaId>
           height={26}
           value={arenaId}
-          options={ARENA_OPTIONS.map((opt) => ({ ...opt, disabled: !canManageRoom }))}
+          options={arenaOptions}
           onChange={(next) => {
             if (canManageRoom) onArenaChange(next);
           }}
@@ -91,7 +107,9 @@ export function RoomFairnessSection({
           !canManageRoom ? 'opacity-65' : ''
         }`}
       >
-        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">对战与控制规则</div>
+        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">
+          {t('web.room.rulesCardControls')}
+        </div>
         <div className="space-y-1">
           {CONTROL_RULE_ROWS.map((row) => (
             <div
@@ -99,7 +117,7 @@ export function RoomFairnessSection({
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch
-                title={row.label}
+                title={t(row.i18nKey)}
                 compact
                 showDivider={false}
                 disabled={!canManageRoom}
@@ -117,15 +135,19 @@ export function RoomFairnessSection({
           !canManageRoom ? 'opacity-65' : ''
         }`}
       >
-        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">视野与信息</div>
+        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">
+          {t('web.room.visibilitySection')}
+        </div>
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
-            <span className="text-[11.3px] text-[#C2D4E8] shrink-0">小地图可见性</span>
+            <span className="text-[11.3px] text-[#C2D4E8] shrink-0">
+              {t('web.room.ruleMinimap')}
+            </span>
             <div className="w-[228px]">
               <EnclosedSegmentedControl<number>
                 height={24}
                 value={rules.minimapVisibility}
-                options={MINIMAP_OPTIONS.map((opt) => ({ ...opt, disabled: !canManageRoom }))}
+                options={minimapOptions}
                 onChange={(minimapVisibility) => {
                   if (canManageRoom) onRulePatch({ minimapVisibility });
                 }}
@@ -138,7 +160,7 @@ export function RoomFairnessSection({
               className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
             >
               <TacticalToggleSwitch
-                title={row.label}
+                title={t(row.i18nKey)}
                 compact
                 showDivider={false}
                 disabled={!canManageRoom}

@@ -110,6 +110,17 @@ export interface InputAdapterCallbacks {
   onVt13KeysChange?: (keyMask: number, pressedCodes: ReadonlySet<string>) => void;
 }
 
+export interface DriverContext {
+  isLoggedInPlayer?: boolean;
+  robotActiveOnline?: boolean;
+  allowDirectDrive?: boolean;
+  allowExtraCameras?: boolean;
+  allowRobotUpright?: boolean;
+  autoAimMode?: 'off' | 'enemy' | 'both';
+  canActivatePowerRune?: boolean;
+  robotCapabilities?: RobotInputCapabilities;
+}
+
 export interface InputAdapterOptions {
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   mouseSensitivity?: number;
@@ -125,6 +136,8 @@ export interface InputAdapterOptions {
   isLoggedInPlayer?: boolean;
   robotActiveOnline?: boolean;
   allowDirectDrive?: boolean;
+  allowExtraCameras?: boolean;
+  allowRobotUpright?: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
   /** Official BigRuneStatus gate (logged-in alive Infantry + activatable rune). Defaults true for unit tests. */
   canActivatePowerRune?: boolean;
@@ -155,6 +168,8 @@ export class InputAdapter {
   private isLoggedInPlayer: boolean;
   private robotActiveOnline: boolean;
   private allowDirectDrive: boolean;
+  private allowExtraCameras: boolean;
+  private allowRobotUpright: boolean;
   private autoAimMode: 'off' | 'enemy' | 'both';
   private canActivatePowerRune: boolean;
   private lastVt13KeyMask = 0;
@@ -191,6 +206,8 @@ export class InputAdapter {
     this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
     this.robotActiveOnline = options.robotActiveOnline ?? true;
     this.allowDirectDrive = options.allowDirectDrive ?? true;
+    this.allowExtraCameras = options.allowExtraCameras ?? true;
+    this.allowRobotUpright = options.allowRobotUpright ?? true;
     this.autoAimMode = options.autoAimMode ?? 'enemy';
     this.canActivatePowerRune = options.canActivatePowerRune ?? true;
     this.callbacks = options.callbacks ?? {};
@@ -266,17 +283,12 @@ export class InputAdapter {
     return merged;
   }
 
-  public setDriverContext(ctx: {
-    isLoggedInPlayer?: boolean;
-    robotActiveOnline?: boolean;
-    allowDirectDrive?: boolean;
-    autoAimMode?: 'off' | 'enemy' | 'both';
-    canActivatePowerRune?: boolean;
-    robotCapabilities?: RobotInputCapabilities;
-  }): void {
+  public setDriverContext(ctx: DriverContext): void {
     if (ctx.isLoggedInPlayer !== undefined) this.isLoggedInPlayer = ctx.isLoggedInPlayer;
     if (ctx.robotActiveOnline !== undefined) this.robotActiveOnline = ctx.robotActiveOnline;
     if (ctx.allowDirectDrive !== undefined) this.allowDirectDrive = ctx.allowDirectDrive;
+    if (ctx.allowExtraCameras !== undefined) this.allowExtraCameras = ctx.allowExtraCameras;
+    if (ctx.allowRobotUpright !== undefined) this.allowRobotUpright = ctx.allowRobotUpright;
     if (ctx.autoAimMode !== undefined) this.autoAimMode = ctx.autoAimMode;
     if (ctx.canActivatePowerRune !== undefined) {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
@@ -334,6 +346,13 @@ export class InputAdapter {
   }
   public getCameraMode(): CameraMode { return this.cameraMode; }
   public cycleCameraMode(): CameraMode {
+    if (this.isLoggedInPlayer && !this.allowExtraCameras) {
+      if (this.cameraMode !== 1) {
+        this.setCameraMode(1);
+        this.callbacks.onCameraModeChange?.(1);
+      }
+      return 1;
+    }
     const next = ((this.cameraMode % 5) + 1) as CameraMode;
     this.setCameraMode(next);
     this.callbacks.onCameraModeChange?.(next);
@@ -375,6 +394,7 @@ export class InputAdapter {
   public addTouchAimDelta(dxPx: number, dyPx: number): void { this.pointer.addTouchAimDelta(dxPx, dyPx, this.suspended, this.pointerCallbacks()); }
   public triggerTouchAction(action: PlayerActionKind): void {
     if (this.suspended) return;
+    if (action === 'upright-robot' && !this.allowRobotUpright) return;
     this.setActiveDevice('touch');
     this.callbacks.onAction?.(action);
   }
@@ -417,7 +437,10 @@ export class InputAdapter {
     const kbJump = this.latch.isJumpBlockedByFold() ? false : this.isCodePressed(resolveJumpCode(kb));
 
     const gp = this.gamepad.sample(resolvedDt, {
-      onAction: (a) => this.callbacks.onAction?.(a),
+      onAction: (a) => {
+        if (a === 'upright-robot' && !this.allowRobotUpright) return;
+        this.callbacks.onAction?.(a);
+      },
       onOpenSettings: () => this.callbacks.onOpenSettings?.(),
       onCycleCameraMode: () => { this.cycleCameraMode(); },
       onActive: () => this.setActiveDevice('gamepad'),
@@ -572,7 +595,14 @@ export class InputAdapter {
       return;
     }
     const camMode = CAMERA_MODE_CODES[code];
-    if (camMode !== undefined) { this.setCameraMode(camMode); this.callbacks.onCameraModeChange?.(camMode); return; }
+    if (camMode !== undefined) {
+      if (this.isLoggedInPlayer && !this.allowExtraCameras && camMode !== 1) {
+        return;
+      }
+      this.setCameraMode(camMode);
+      this.callbacks.onCameraModeChange?.(camMode);
+      return;
+    }
     if (code === 'Tab') { this.callbacks.onCycleSpectatorTarget?.(); return; }
     if (this.canDriveRobot() && this.latch.applyDrivingKeyDown(code, kb, this.latchCallbacks())) return;
 
@@ -581,7 +611,9 @@ export class InputAdapter {
     else if (isMatchingKeyCode(code, kb.quickRespawn)) (this.callbacks.onOpenBuyRespawn ?? (() => this.callbacks.onAction?.('confirm-respawn')))();
     else if (isMatchingKeyCode(code, kb.confirmAction ?? NATIVE_KEY_BINDINGS.confirmAction)) this.callbacks.onConfirm?.();
     else if (isMatchingKeyCode(code, kb.cancelAction ?? NATIVE_KEY_BINDINGS.cancelAction)) this.callbacks.onCancel?.();
-    else if (isMatchingKeyCode(code, kb.uprightRobot)) this.callbacks.onAction?.('upright-robot');
+    else if (isMatchingKeyCode(code, kb.uprightRobot)) {
+      if (this.allowRobotUpright) this.callbacks.onAction?.('upright-robot');
+    }
     else if (isMatchingKeyCode(code, kb.toggleCursor)) this.togglePointerLock();
     else if (isMatchingKeyCode(code, kb.openOscilloscope)) this.callbacks.onOpenOscilloscope?.();
     else if (isMatchingKeyCode(code, kb.openVt13)) this.callbacks.onOpenVt13?.();

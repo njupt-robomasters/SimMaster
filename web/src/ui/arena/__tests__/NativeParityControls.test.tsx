@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@/i18n';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { useAppStore } from '@/store';
+import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
+import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
+import { QuickGraphicsPopover } from '../QuickGraphicsPopover';
+import { PlayerSettingsPanelView } from '../PlayerSettingsPanelView';
+import { QuickSimPopover } from '../QuickSimPopover';
+import { AlgorithmPeripheralsSection } from '../AlgorithmPeripheralsSection';
+import { clearMarkers, getSelectedMarkerIds } from '@/ui/panels/oscilloscope/markerSelectionStore';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let hostEl: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+function mount(node: React.ReactElement): HTMLDivElement {
+  hostEl = document.createElement('div');
+  document.body.appendChild(hostEl);
+  root = createRoot(hostEl);
+  act(() => {
+    root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
+  });
+  return hostEl;
+}
+
+function click(el: Element | null): void {
+  expect(el).not.toBeNull();
+  act(() => {
+    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+}
+
+function setRangeValue(input: HTMLInputElement | null, value: string): void {
+  expect(input).not.toBeNull();
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(input, value);
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+    input!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  vi.useRealTimers();
+  useAppStore.getState().resetStore();
+  useAppStore.getState().setLanguage('zh-CN');
+  clearMarkers();
+});
+
+afterEach(() => {
+  if (root) {
+    act(() => root!.unmount());
+    root = null;
+  }
+  if (hostEl) {
+    hostEl.remove();
+    hostEl = null;
+  }
+  clearMarkers();
+  useAppStore.getState().resetStore();
+  vi.restoreAllMocks();
+});
+
+describe('Native Parity UI & Controls Suite', () => {
+  it('1. SoloSetupPanel exposes 允许额外视角 (allowExtraCameras) and wires it into store & multiplayer createRoom', () => {
+    const createRoomSpy = vi.fn().mockResolvedValue(undefined);
+    useAppStore.getState().setIdentity({
+      version: 1,
+      algorithm: 'ECDSA-P256',
+      publicPlayerId: 'sm1_100020003000',
+      displayName: 'Pilot',
+      publicKeyB64: 'pub',
+      privateKeyB64: 'priv',
+      identityCode: 'SMID-1-TEST',
+      createdAtIso: new Date().toISOString(),
+    });
+    useAppStore.getState().registerCommands({ createRoom: createRoomSpy });
+
+    const container = mount(<SoloSetupPanel />);
+    const fairnessBox = container.querySelector('[data-fairness-container]');
+    expect(fairnessBox?.textContent).toContain('允许额外视角');
+
+    const extraCamSwitch = Array.from(container.querySelectorAll('button[role="switch"]')).find(
+      (btn) => btn.textContent?.includes('允许额外视角'),
+    ) ?? null;
+    expect(extraCamSwitch).not.toBeNull();
+    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(true);
+
+    click(extraCamSwitch);
+    expect(useAppStore.getState().lobbyRules.allowExtraCameras).toBe(false);
+
+    // Switch to 开放联机 and submit -> createRoom receives allowExtraCameras: false
+    const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '开放联机',
+    ) ?? null;
+    click(openMatchTab);
+    const launchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('开房并进入'),
+    ) ?? null;
+    click(launchBtn);
+    expect(createRoomSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rules: expect.objectContaining({ allowExtraCameras: false }),
+      }),
+    );
+  });
+
+  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and plateFinish/cncFinish in 画质细节 without cluttering collapsed presets', () => {
+    const collapsed = mount(<QuickGraphicsPopover onClose={() => {}} />);
+    expect(collapsed.textContent).not.toContain('视场角 (FOV)');
+    expect(collapsed.textContent).not.toContain('战车板材');
+    expect(collapsed.textContent).not.toContain('战车 CNC 件');
+    act(() => root!.unmount());
+    hostEl!.remove();
+    root = null;
+    hostEl = null;
+
+    const expanded = mount(
+      <QuickGraphicsPopover
+        onClose={() => {}}
+        defaultQualityDetailsOpen
+        defaultImagingDetailsOpen
+      />,
+    );
+    expect(expanded.querySelector('[data-quality-details-panel]')).not.toBeNull();
+    expect(expanded.querySelector('[data-surface-finish-controls]')).not.toBeNull();
+    expect(expanded.querySelector('[data-camera-fov-section]')).not.toBeNull();
+
+    // Adjust FOV slider -> updates renderQuality.cameraFovDeg
+    const fovSlider = expanded.querySelector<HTMLInputElement>('input[type="range"][min="45"][max="105"]');
+    setRangeValue(fovSlider, '84');
+    expect(useAppStore.getState().renderQuality.cameraFovDeg).toBe(84);
+
+    // Switch plateFinish -> green FR-4, cncFinish -> raw brushed aluminum
+    const greenBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '绿 FR-4',
+    ) ?? null;
+    const rawBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '本色拉丝铝',
+    ) ?? null;
+    click(greenBtn);
+    click(rawBtn);
+    expect(useAppStore.getState().renderQuality.plateFinish).toBe('green');
+    expect(useAppStore.getState().renderQuality.cncFinish).toBe('raw');
+  });
+
+  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/videoChannel and wires real 4-card 1380px controls', () => {
+    const container = mount(<PlayerSettingsPanelView isOpen onClose={() => {}} />);
+    expect(container.innerHTML).toContain('w-[1380px]');
+    expect(container.textContent).not.toContain('垂直同步');
+    expect(container.textContent).not.toContain('图传解码方式');
+    expect(container.textContent).not.toContain('信道配置');
+
+    const imagingSelect = container.querySelector<HTMLSelectElement>('select[aria-label="图传成像"]');
+    const qualitySelect = container.querySelector<HTMLSelectElement>('select[aria-label="画质预设"]');
+    expect(imagingSelect).not.toBeNull();
+    expect(qualitySelect).not.toBeNull();
+
+    act(() => {
+      imagingSelect!.value = 'fpv-link';
+      imagingSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+      qualitySelect!.value = 'ultra';
+      qualitySelect!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('fpv-link');
+    expect(useAppStore.getState().renderQuality.preset).toBe('ultra');
+  });
+
+  it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches batteryResistanceMilliOhm to mcuStartHil', () => {
+    vi.useFakeTimers();
+    const startHilSpy = vi.fn().mockResolvedValue({ running: true });
+    vi.spyOn(simMasterRuntime.engineBridge, 'isMcuHilActive').mockReturnValue(true);
+    vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
+    vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
+
+    const container = mount(
+      <QuickSimPopover
+        onClose={() => {}}
+        controlSourceOverride="mcu"
+        capabilitiesOverride={{
+          localEngineConnected: true,
+          canRunRenodeMcu: true,
+          canBridgeWslSensors: true,
+        }}
+      />,
+    );
+    const energyCard = container.querySelector('[data-sim-card="mcu-energy"]');
+    expect(energyCard?.textContent).toContain('车轮摩擦');
+    expect(energyCard?.textContent).toContain('供电电压');
+    expect(energyCard?.textContent).toContain('电池内阻');
+
+    const resSlider = energyCard?.querySelector<HTMLInputElement>('input[type="range"][min="0"][max="100"]') ?? null;
+    setRangeValue(resSlider, '65');
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(startHilSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        batteryResistanceMilliOhm: 65,
+      }),
+    );
+  });
+
+  it('5. AlgorithmPeripheralsSection renders 定位 buttons (camera & lidar) and USB 串口 dialout hint + copy command + mount error', () => {
+    const locateSpy = vi.fn();
+    const copySpy = vi.fn();
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    });
+
+    const container = mount(
+      <AlgorithmPeripheralsSection
+        sensorsStatus={{
+          ...DEFAULT_SENSORS_STATUS,
+          enabled: true,
+          cdcSerialEnabled: true,
+          cdcSerialAttached: false,
+          mid360UdpEnabled: true,
+          lastError: 'WSL2 usbip attach failed',
+        }}
+        unlocked
+        profileId="wheel_leg"
+        onConfigure={() => {}}
+        onLocateSensor={locateSpy}
+        onCopyNotice={copySpy}
+      />,
+    );
+
+    const camLocate = container.querySelector<HTMLButtonElement>('[data-sensor-locate-btn="camera"]');
+    const lidarLocate = container.querySelector<HTMLButtonElement>('[data-sensor-locate-btn="lidar"]');
+    expect(camLocate?.textContent?.trim()).toBe('定位');
+    expect(lidarLocate?.textContent?.trim()).toBe('定位');
+
+    click(camLocate);
+    expect(locateSpy).toHaveBeenCalledWith('camera', true);
+    expect(Array.from(getSelectedMarkerIds()).some((id) => id.startsWith('sensor_cam_'))).toBe(true);
+
+    click(lidarLocate);
+    expect(locateSpy).toHaveBeenCalledWith('lidar', true);
+    expect(Array.from(getSelectedMarkerIds()).some((id) => id.startsWith('sensor_lidar_'))).toBe(true);
+
+    // USB serial dialout hint + copy command + mount error hint
+    const dialoutRow = container.querySelector('[data-serial-dialout-row]');
+    expect(dialoutRow?.textContent).toContain('sudo usermod -aG dialout $USER');
+    click(container.querySelector('[data-copy-dialout-btn]'));
+    expect(writeTextSpy).toHaveBeenCalledWith('sudo usermod -aG dialout $USER');
+
+    const serialErrorRow = container.querySelector('[data-serial-error-row]');
+    expect(serialErrorRow?.textContent).toContain('WSL2 usbip attach failed');
+    click(container.querySelector('[data-copy-serial-mount-btn]'));
+    expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining('usbip attach'));
+  });
+});

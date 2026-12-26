@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { AssetManifest } from '@/contracts';
 import {
+  BUILD_STAMP_STORAGE_KEY,
+  clearBuildStamp,
   clearPersistedSession,
   computeManifestHash,
   DEFAULT_SESSION_MAX_AGE_MS,
   evaluateBootRestore,
   fromPersistedScreen,
   getRequiredBundleIdsForSession,
+  isReloadNavigation,
+  loadBuildStamp,
+  loadFreshPersistedSession,
   loadPersistedSession,
   parsePersistedSession,
+  purgeLegacyLocalSession,
+  saveBuildStamp,
   savePersistedSession,
   SESSION_STORAGE_KEY,
   toPersistedScreen,
@@ -319,7 +326,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     }
   });
 
-  it('saves to both localStorage and sessionStorage, prefers sessionStorage tab mirror, and survives corruption', () => {
+  it('saves strictly to tab-scoped sessionStorage (never localStorage), scrubs legacy localStorage, and gates restore on reload navigation', () => {
     const manifest = makeManifest();
     const local = createMemoryStorage();
     const session = createMemoryStorage();
@@ -327,24 +334,43 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     const stateMenu = makePersistedState(manifest, { screen: 'menu', cameraMode: 3 });
     const stateArena = makePersistedState(manifest, { screen: 'arena', cameraMode: 1 });
 
-    expect(savePersistedSession(stateMenu, { local, session })).toBe(true);
-    expect(local.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
-    expect(session.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
+    // Pre-seed a legacy cross-tab localStorage arena session (pre-fix bug vector)
+    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
 
-    // Tab mirror overrides localStorage if another tab wrote a different screen
-    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
-    const loaded = loadPersistedSession({ local, session });
-    expect(loaded?.screen).toBe('arena');
-    expect(loaded?.cameraMode).toBe(1);
-
-    // Corrupted sessionStorage falls back cleanly to valid localStorage
-    session.setItem(SESSION_STORAGE_KEY, '{corrupted-json!!!');
-    const fallbackLoaded = loadPersistedSession({ local, session });
-    expect(fallbackLoaded?.screen).toBe('menu');
-
-    // Both corrupted -> returns null without throwing
-    local.setItem(SESSION_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, bad: true }));
+    // Fresh tab with empty sessionStorage MUST NEVER inherit stale arena from localStorage!
     expect(loadPersistedSession({ local, session })).toBeNull();
+    expect(loadFreshPersistedSession({ local, session }, { nowMs: stateArena.savedAtMs + 1000 })).toBeNull();
+
+    // purgeLegacyLocalSession removes legacy localStorage entry and returns metadata for version check only
+    const purged = purgeLegacyLocalSession({ local, session });
+    expect(purged?.screen).toBe('arena');
+    expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
+
+    // savePersistedSession writes ONLY to sessionStorage and removes any legacy localStorage key
+    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
+    expect(savePersistedSession(stateMenu, { local, session })).toBe(true);
+    expect(session.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
+    expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
+
+    // Same-tab reload ('reload') restores tab session; fresh open ('navigate') or 'back_forward' does NOT!
+    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
+    expect(isReloadNavigation('reload')).toBe(true);
+    expect(isReloadNavigation('navigate')).toBe(false);
+    expect(isReloadNavigation('back_forward')).toBe(false);
+    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })?.screen).toBe('arena');
+    expect(loadPersistedSession({ local, session }, { navigationType: 'navigate' })).toBeNull();
+    expect(loadPersistedSession({ local, session }, { navigationType: 'back_forward' })).toBeNull();
+    expect(
+      loadFreshPersistedSession(
+        { local, session },
+        { nowMs: stateArena.savedAtMs + 1000, navigationType: 'navigate' },
+      ),
+    ).toBeNull();
+
+    // Corrupted sessionStorage returns null without falling back to localStorage or throwing
+    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateMenu));
+    session.setItem(SESSION_STORAGE_KEY, '{corrupted-json!!!');
+    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })).toBeNull();
 
     // Invalid enum / field validation checks
     expect(parsePersistedSession('')).toBeNull();
@@ -360,8 +386,27 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
       ),
     ).toBeNull();
 
-    // Clear removes both mirrors
+    // Lightweight localStorage build stamp stores ONLY build/manifest fingerprint (never screen/match state)
+    expect(
+      saveBuildStamp(
+        {
+          schemaVersion: 1,
+          buildVersion: '3da95a0#build1',
+          appVersion: '0.13.0',
+          manifestHash: computeManifestHash(manifest),
+          savedAtMs: 1_700_000_000_000,
+        },
+        { local, session },
+      ),
+    ).toBe(true);
+    expect(local.getItem(BUILD_STAMP_STORAGE_KEY)).toBeTruthy();
+    expect(loadBuildStamp({ local, session })?.buildVersion).toBe('3da95a0#build1');
+    clearBuildStamp({ local, session });
+    expect(loadBuildStamp({ local, session })).toBeNull();
+
+    // Clear removes sessionStorage & any legacy localStorage mirror
     savePersistedSession(stateArena, { local, session });
+    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
     clearPersistedSession({ local, session });
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(session.getItem(SESSION_STORAGE_KEY)).toBeNull();

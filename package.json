@@ -9,7 +9,6 @@
     "web:dev": "pnpm --filter @simmaster/web dev",
     "web:build": "pnpm --filter @simmaster/web build",
     "web:test": "pnpm --filter @simmaster/web test",
-    "preview:publish": "node scripts/publish-preview.mjs",
     "preview:serve": "node scripts/preview-server.mjs",
     "desktop:dev": "pnpm --filter @simmaster/desktop dev",
     "desktop:package": "node scripts/package-desktop.mjs",

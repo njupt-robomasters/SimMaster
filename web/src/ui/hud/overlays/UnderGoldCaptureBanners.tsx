@@ -13,15 +13,25 @@ export const BANNER_INTERPOLATION_LIMIT_SECONDS = 0.65;
 export const FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS = 0.15;
 
 export const CAPTURE_BANNER_COLORS = {
-  surface: 'rgba(10, 24, 34, 0.93)', // Legacy Avalonia #EE0A1822
-  cardSurface: 'rgba(10, 24, 34, 0.90)', // Legacy Avalonia #E50A1822
-  track: '#243846',
-  cardTrack: '#314455',
-  labelText: '#EBF5FF',
-  cyan: '#38B6FF',
-  cyanBorder: 'rgba(56, 182, 255, 0.67)', // Legacy Avalonia #AA38B6FF
-  red: '#FF8993',
-  blue: '#79CDFF',
+  surface: 'rgba(10, 24, 34, 0.93)',
+  cardSurface: 'rgba(10, 24, 34, 0.90)',
+  redOwnedSurface: 'linear-gradient(90deg, rgba(230, 57, 70, 0.32) 0%, rgba(16, 18, 28, 0.92) 100%)',
+  redCapturingSurface: 'linear-gradient(90deg, rgba(230, 57, 70, 0.18) 0%, rgba(12, 18, 28, 0.92) 100%)',
+  blueOwnedSurface: 'linear-gradient(90deg, rgba(31, 164, 245, 0.32) 0%, rgba(12, 20, 32, 0.92) 100%)',
+  blueCapturingSurface: 'linear-gradient(90deg, rgba(31, 164, 245, 0.18) 0%, rgba(12, 20, 32, 0.92) 100%)',
+  track: '#1A2736',
+  cardTrack: '#1A2736',
+  labelText: '#F0F6FC',
+  cyan: '#1FA4F5',
+  cyanBorder: 'rgba(31, 164, 245, 0.82)',
+  red: '#FF4655',
+  redDeep: '#E63946',
+  redBarGradient: 'linear-gradient(90deg, #E63946 0%, #FF4655 100%)',
+  redBorder: 'rgba(255, 70, 85, 0.82)',
+  blue: '#1FA4F5',
+  blueBright: '#28B2FF',
+  blueBarGradient: 'linear-gradient(90deg, #1FA4F5 0%, #28B2FF 100%)',
+  blueBorder: 'rgba(31, 164, 245, 0.82)',
   neutral: '#B8C7DB',
   amberAccent: '#F4A261',
   amberBar: '#FFD376',
@@ -196,22 +206,30 @@ export function evaluateTerritoryBanner(
           ? `前哨阵地占领回退中  ${valueStr}s / 5.0s`
           : `占领敌方前哨阵地中  ${valueStr}s / 5.0s`;
 
+  // Active capturing/holding team keeps its vivid official Red/Blue color across capture, retreat, and recovery.
+  const activeTeam: 'red' | 'blue' =
+    restoring && (territory.temporaryOwner === 'red' || territory.temporaryOwner === 'blue')
+      ? territory.temporaryOwner
+      : territory.fullOwner === 'red'
+        ? 'blue'
+        : 'red';
+  const teamColor =
+    activeTeam === 'red' ? CAPTURE_BANNER_COLORS.red : CAPTURE_BANNER_COLORS.blue;
+  const teamBorder =
+    activeTeam === 'red' ? CAPTURE_BANNER_COLORS.redBorder : CAPTURE_BANNER_COLORS.blueBorder;
+
   const accentColor =
     mode === 'contested'
       ? CAPTURE_BANNER_COLORS.amberBar
-      : mode === 'retreat'
-        ? CAPTURE_BANNER_COLORS.amberAccent
-        : CAPTURE_BANNER_COLORS.cyan;
+      : teamColor;
   const barColor =
     mode === 'contested'
       ? CAPTURE_BANNER_COLORS.amberBar
-      : mode === 'retreat'
-        ? CAPTURE_BANNER_COLORS.amberBar
-        : CAPTURE_BANNER_COLORS.cyan;
+      : teamColor;
   const borderColor =
-    mode === 'contested' || mode === 'retreat'
+    mode === 'contested'
       ? CAPTURE_BANNER_COLORS.amberBorder
-      : CAPTURE_BANNER_COLORS.cyanBorder;
+      : teamBorder;
 
   return {
     mode,
@@ -286,6 +304,9 @@ export function evaluateFortressBanner(
 
   if (active) {
     const value = Math.min(10, bestCapture + Math.min(FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS, safeElapsed));
+    const isRedAttacker = attacker.team === 'red';
+    const teamColor = isRedAttacker ? CAPTURE_BANNER_COLORS.red : CAPTURE_BANNER_COLORS.blue;
+    const teamBorder = isRedAttacker ? CAPTURE_BANNER_COLORS.redBorder : CAPTURE_BANNER_COLORS.blueBorder;
     return {
       mode: 'capture',
       text: `堡垒占领中 ${value.toFixed(1)}s / 10s`,
@@ -295,9 +316,9 @@ export function evaluateFortressBanner(
       holdSeconds: rawHold,
       animate: !isPaused && safeElapsed < FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS,
       attackerRobotId: attacker.robotId,
-      accentColor: CAPTURE_BANNER_COLORS.cyan,
-      barColor: CAPTURE_BANNER_COLORS.cyan,
-      borderColor: CAPTURE_BANNER_COLORS.cyanBorder,
+      accentColor: teamColor,
+      barColor: teamColor,
+      borderColor: teamBorder,
     };
   }
 
@@ -462,7 +483,7 @@ function buildSnapshotKey(snapshot: MatchSnapshot, focusRobotId: number | null |
     )
     .join('|');
 
-  return `${snapshot.stage}#${focusRobotId ?? 'spec'}#${territoryKey}#${fortressKey}#${zoneKey}`;
+  return `${snapshot.arenaId}#${snapshot.resetSequence}#${snapshot.stage}#${focusRobotId ?? 'spec'}#${territoryKey}#${fortressKey}#${zoneKey}`;
 }
 
 interface ChamferProgressBannerProps {
@@ -527,7 +548,12 @@ function ChamferProgressBanner({
           className="h-full"
           style={{
             width: `${pct.toFixed(1)}%`,
-            background: barColor,
+            background:
+              barColor === CAPTURE_BANNER_COLORS.red
+                ? CAPTURE_BANNER_COLORS.redBarGradient
+                : barColor === CAPTURE_BANNER_COLORS.blue
+                  ? CAPTURE_BANNER_COLORS.blueBarGradient
+                  : barColor,
           }}
         />
       </div>
@@ -641,12 +667,28 @@ export function UnderGoldCaptureBanners({
         >
           {zoneCards.map((card) => {
             const pct = clamp((card.progressSeconds / card.maximum) * 100, 0, 100);
+            const cardBackground =
+              card.team === 'red'
+                ? card.owner
+                  ? CAPTURE_BANNER_COLORS.redOwnedSurface
+                  : CAPTURE_BANNER_COLORS.redCapturingSurface
+                : card.team === 'blue'
+                  ? card.owner
+                    ? CAPTURE_BANNER_COLORS.blueOwnedSurface
+                    : CAPTURE_BANNER_COLORS.blueCapturingSurface
+                  : CAPTURE_BANNER_COLORS.cardSurface;
+            const barBackground =
+              card.team === 'red'
+                ? CAPTURE_BANNER_COLORS.redBarGradient
+                : card.team === 'blue'
+                  ? CAPTURE_BANNER_COLORS.blueBarGradient
+                  : card.color;
             return (
               <div
                 key={card.id}
                 className="flex h-[34px] flex-col justify-between rounded-[3px] px-[5px] py-[2px]"
                 style={{
-                  background: CAPTURE_BANNER_COLORS.cardSurface,
+                  background: cardBackground,
                   border: `1px solid ${card.borderColor}`,
                 }}
                 data-control-zone-card={card.id}
@@ -670,7 +712,7 @@ export function UnderGoldCaptureBanners({
                       className="h-full"
                       style={{
                         width: `${pct.toFixed(1)}%`,
-                        background: card.color,
+                        background: barBackground,
                       }}
                     />
                   </div>

@@ -87,6 +87,7 @@ const CONTROL_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: stri
 const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
   { key: 'allowOverheadHealthBars', zh: '头顶血条', en: 'Overhead Health Bars' },
   { key: 'showEnemyInfo', zh: '查看对方信息', en: 'Show Enemy Details' },
+  { key: 'allowExtraCameras', zh: '允许额外视角', en: 'Allow Extra Cameras' },
 ];
 
 /**
@@ -198,7 +199,8 @@ export function SoloSetupPanel() {
         <PageBreadcrumbBar
           breadcrumbTrail={isEn ? 'SIMMASTER  /  START MATCH' : 'SimMaster  /  开始比赛'}
           pageTitle={isEn ? 'Start Match' : '开始比赛'}
-          showBackButton={false}
+          backLabel={isEn ? 'Back' : '返回'}
+          showBackButton
           onBack={() => setScreen('menu')}
           className="mb-2.5 shrink-0"
         />

@@ -8,6 +8,7 @@ import {
 } from '@/contracts';
 import {
   SimRenderShmBackend,
+  setDefaultSimRenderEngineTransport,
   type SimMasterDesktopBridge,
   type SimRenderEngineTransport,
   type SimRenderRayFallbackEvent,
@@ -137,6 +138,7 @@ describe('SimRenderShmBackend', () => {
   const originalWindow = globalThis.window;
 
   afterEach(() => {
+    setDefaultSimRenderEngineTransport(null);
     if (originalWindow === undefined) {
       delete (globalThis as Record<string, unknown>).window;
     } else {
@@ -287,6 +289,74 @@ describe('SimRenderShmBackend', () => {
         quality: expect.objectContaining({ rayTracing: false }),
       }),
     );
+
+    backend.dispose();
+  });
+
+  it('uses registered default engine transport, sends fire-and-forget frame envelopes, and acks/replays SHM frames', async () => {
+    const ackMock = vi.fn();
+    const replayMock = vi.fn();
+    let frameCb: ((f: { width: number; height: number; pixels: Uint8Array; format: 'bgra8' }) => void) | null = null;
+
+    const sentEnvelopes: Array<{ type: string; payload: unknown }> = [];
+    const sendRequestMock = vi.fn(async () => ({
+      available: true,
+      running: true,
+      shmName: 'simmaster_fb_99',
+      width: 1280,
+      height: 720,
+      backendName: 'SimRender · D3D12',
+      activeGpu: 'RTX Test',
+    }));
+
+    const liveTransport: SimRenderEngineTransport = {
+      isConnected: () => true,
+      sendRequest: sendRequestMock as SimRenderEngineTransport['sendRequest'],
+      sendEnvelope: vi.fn((env) => {
+        sentEnvelopes.push(env);
+        return true;
+      }),
+      onStatePush: () => () => {},
+    };
+    setDefaultSimRenderEngineTransport(liveTransport);
+
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1,
+      simmasterDesktop: {
+        isElectron: true,
+        configureSimRender: vi.fn(),
+        onSimRenderFrame: (cb) => {
+          frameCb = cb as typeof frameCb;
+          return () => {
+            frameCb = null;
+          };
+        },
+        ackSimRenderFrame: ackMock,
+        requestSimRenderFrameReplay: replayMock,
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const backend = new SimRenderShmBackend();
+    await backend.init(createMockCanvas(1280, 720), DEFAULT_RENDER_QUALITY);
+    expect(replayMock).toHaveBeenCalledTimes(1);
+    expect(sendRequestMock).toHaveBeenCalledTimes(1);
+
+    // Duplicate resize with identical dimensions must NOT spam duplicate configure requests
+    backend.resize(1280, 720, 1);
+    expect(sendRequestMock).toHaveBeenCalledTimes(1);
+
+    // Incoming SHM frame must trigger backpressure ack
+    expect(frameCb).not.toBeNull();
+    frameCb!({ width: 2, height: 2, pixels: new Uint8Array(16), format: 'bgra8' });
+    expect(ackMock).toHaveBeenCalledTimes(1);
+    expect(backend.getReceivedFrameCount()).toBe(1);
+
+    // Frame state sync uses fire-and-forget sendEnvelope (zero sendRequest status flood)
+    sendRequestMock.mockClear();
+    backend.render(createSampleFrame('rmuc2027_7v7'));
+    expect(sendRequestMock).not.toHaveBeenCalled();
+    expect(sentEnvelopes).toHaveLength(1);
+    expect(sentEnvelopes[0].type).toBe('render.simRenderConfigure');
 
     backend.dispose();
   });

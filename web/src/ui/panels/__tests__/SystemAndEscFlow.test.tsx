@@ -209,11 +209,13 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     expect(useAppStore.getState().audioConfig.sfxVolume).toBeCloseTo(0.42, 2);
     expect(useAppStore.getState().audioConfig.bgmVolume).toBeCloseTo(0.65, 2);
 
-    // Click test sound buttons
+    // Click test sound buttons (SFX uses ui-confirm, BGM uses previewBgm on bgmGain)
+    const previewBgmSpy = vi.spyOn(audioManager, 'previewBgm').mockReturnValue(true);
     click(popover!.querySelector('[data-audio-test="sfx"]'));
     click(popover!.querySelector('[data-audio-test="bgm"]'));
     expect(playSfxSpy).toHaveBeenCalledWith('ui-confirm');
-    expect(playSfxSpy).toHaveBeenCalledWith('countdown-tick');
+    expect(previewBgmSpy).toHaveBeenCalledTimes(1);
+    previewBgmSpy.mockRestore();
 
     // Toggle Global Mute ON -> audioConfig.enabled becomes false
     const muteSwitch = popover!.querySelector('button[role="switch"]');
@@ -248,7 +250,7 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
 });
 
 describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
-  it('enforces exact ESC behavior across menu, solo-setup, lobby, system page, and arena (solo + host)', () => {
+  it('enforces exact ESC behavior across menu, solo-setup, lobby, system page, and arena (solo + host)', async () => {
     const leaveSpy = vi.fn();
     useAppStore.getState().registerCommands({ leaveToMenu: leaveSpy });
 
@@ -263,8 +265,9 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
 
     // 2. Standalone System Preferences Page -> ESC closes back to Main Menu
-    act(() => {
+    await act(async () => {
       useAppStore.getState().openOverlay('settings');
+      await vi.dynamicImportSettled();
     });
     expect(container.querySelector('[data-system-preferences-page]')).not.toBeNull();
     pressEscape();
@@ -272,25 +275,28 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     expect(useAppStore.getState().screen).toBe('menu');
 
     // 3. Create Room (solo-setup) -> ESC cleanly returns to Main Menu
-    act(() => {
+    await act(async () => {
       useAppStore.getState().setScreen('solo-setup');
+      await vi.dynamicImportSettled();
     });
     pressEscape();
     expect(useAppStore.getState().screen).toBe('menu');
     expect(useAppStore.getState().openOverlays.settings).toBe(false);
 
     // 4. Join Match (lobby) -> ESC cleanly returns to Main Menu
-    act(() => {
+    await act(async () => {
       useAppStore.getState().setScreen('lobby');
+      await vi.dynamicImportSettled();
     });
     pressEscape();
     expect(useAppStore.getState().screen).toBe('menu');
     expect(useAppStore.getState().openOverlays.settings).toBe(false);
 
     // 5. Inside Arena (Solo): if F9 oscilloscope is open, ESC closes F9 first (NOT exit modal)
-    act(() => {
+    await act(async () => {
       useAppStore.getState().setScreen('arena');
       useAppStore.getState().openOverlay('oscilloscope');
+      await vi.dynamicImportSettled();
     });
     pressEscape();
     expect(useAppStore.getState().openOverlays.oscilloscope).toBe(false);
@@ -333,7 +339,7 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     pressEscape();
     const hostModal = container.querySelector('[data-arena-esc-modal]');
     expect(hostModal).not.toBeNull();
-    expect(hostModal!.textContent).toContain('确认返回主菜单？退出后将自动移交房主权限。');
+    expect(hostModal!.textContent).toContain('确认返回主菜单？退出后房主权限将移交其他成员。');
 
     click(hostModal!.querySelector('[data-arena-esc-confirm]'));
     expect(leaveSpy).toHaveBeenCalledTimes(1);
@@ -464,13 +470,22 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(page).not.toBeNull();
     const text = page!.textContent ?? '';
 
-    // Required clean sections present
+    // 3 crisp top-level tabs present
+    const tabBar = page!.querySelector('[data-system-prefs-tabs]');
+    expect(tabBar).not.toBeNull();
+    const generalTab = page!.querySelector('[data-system-tab="general"]');
+    const identityTab = page!.querySelector('[data-system-tab="identity"]');
+    const networkTab = page!.querySelector('[data-system-tab="network"]');
+    expect(generalTab?.textContent).toContain('常规与缓存');
+    expect(identityTab?.textContent).toContain('选手身份');
+    expect(networkTab?.textContent).toContain('工具与网络');
+    expect(generalTab?.getAttribute('aria-selected')).toBe('true');
+
+    // Tab 1 (`常规与缓存`): clean sections present
     expect(text).toContain('界面语言');
     expect(text).toContain('跟随系统');
     expect(text).toContain('简体中文');
     expect(text).toContain('English');
-    expect(text).toContain('选手身份密钥');
-    expect(text).toContain('管理 / 导入 / 导出密钥');
     expect(text).toContain('离线资产');
     expect(text).toContain('离线日志');
     expect(text).toContain('Error');
@@ -548,6 +563,137 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(clearLoggerSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-log-record-count]')?.textContent).toBe('0');
   });
+
+  it('switches cleanly across 常规与缓存 | 选手身份 | 工具与网络 tabs, edits nickname/PEM/relays/LAN share, and keeps Arena ESC untouched', async () => {
+    const samplePem = [
+      '-----BEGIN PRIVATE KEY-----',
+      'MC4CAQAwBQYDK2VwBCIEIK9n3mG0Q7w0j8cB4j8m2nV0x5f6p7r8s9t0u1v2w3x4',
+      '-----END PRIVATE KEY-----',
+    ].join('\n');
+    const createIdentitySpy = vi.fn(async (name: string) => {
+      const rec = {
+        version: 1 as const,
+        algorithm: 'Ed25519' as const,
+        publicPlayerId: '4829-1034-7261',
+        displayName: name,
+        publicKeyB64: 'pub-test',
+        privateKeyB64: 'priv-test',
+        identityCode: samplePem,
+        createdAtIso: '2026-12-26T00:00:00.000Z',
+      };
+      useAppStore.getState().setIdentity(rec);
+      return rec;
+    });
+    const renameIdentitySpy = vi.fn(async (name: string) => {
+      const cur = useAppStore.getState().identity;
+      if (cur) useAppStore.getState().setIdentity({ ...cur, displayName: name });
+    });
+    const saveRelaysSpy = vi.fn();
+    const toggleLanSpy = vi.fn().mockResolvedValue(undefined);
+
+    useAppStore.getState().registerCommands({
+      createIdentity: createIdentitySpy,
+      renameIdentity: renameIdentitySpy,
+      saveRelays: saveRelaysSpy,
+      toggleLanWebServer: toggleLanSpy,
+    });
+    useAppStore.getState().patchCapabilities({
+      localEngineConnected: true,
+      canHostLanWebServer: true,
+      canOfflineLanMdns: true,
+      isSecureContext: true,
+    });
+    useAppStore.getState().setLanWebServerStatus({
+      enabled: false,
+      port: 18088,
+      urls: ['http://192.168.1.25:18088'],
+      connectedClients: 0,
+    });
+
+    const container = mount(React.createElement(SettingsOverlay, { isOpen: true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const setTextVal = (el: HTMLInputElement | null, val: string) => {
+      expect(el).not.toBeNull();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        setter?.call(el, val);
+        el!.dispatchEvent(new Event('input', { bubbles: true }));
+        el!.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+
+    // Switch to Tab 2: 选手身份 (starts in lazy-create mode when identity === null)
+    click(container.querySelector('[data-system-tab="identity"]'));
+    expect(container.querySelector('[data-system-tab="identity"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-system-identity-lazy-create]')).not.toBeNull();
+
+    // Create identity lazily -> renders profile with 12-digit UID, inline nickname edit, and PEM backup controls
+    setTextVal(container.querySelector<HTMLInputElement>('[data-system-identity-create-name-input]'), 'InfantryZero');
+    await act(async () => {
+      container.querySelector('[data-system-identity-create-btn]')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(createIdentitySpy).toHaveBeenCalledWith('InfantryZero');
+    const sysUidEl = container.querySelector<HTMLElement>('[data-system-identity-uid]');
+    expect(sysUidEl?.textContent).toBe('4829-1034-7261');
+    expect(sysUidEl?.className).toContain('text-[#7CE6FC]');
+    expect(sysUidEl?.className).not.toContain('text-[#36D97C]');
+    expect(container.querySelector('[data-system-identity-copy-pem-btn]')).not.toBeNull();
+    expect(container.querySelector('[data-system-identity-download-pem-btn]')).not.toBeNull();
+    expect(container.querySelector('[data-system-identity-import-text]')).not.toBeNull();
+
+    // Edit display name inline in Tab 2
+    setTextVal(container.querySelector<HTMLInputElement>('[data-system-identity-nickname-input]'), 'CaptainHero');
+    await act(async () => {
+      container.querySelector('[data-system-identity-nickname-save-btn]')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(renameIdentitySpy).toHaveBeenCalledWith('CaptainHero');
+    expect(useAppStore.getState().identity?.displayName).toBe('CaptainHero');
+
+    // Switch to Tab 3: 工具与网络 -> relay list, TURN config, desktop LAN web share, local network status
+    click(container.querySelector('[data-system-tab="network"]'));
+    expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-turn-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-lan-share-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-network-status-section]')).not.toBeNull();
+
+    // Add a custom relay & click Save
+    setTextVal(container.querySelector<HTMLInputElement>('[data-relay-url-input]'), 'wss://custom.relay.example/mqtt');
+    click(container.querySelector('[data-add-relay-btn]'));
+    expect(useAppStore.getState().relays.some((r) => r.url === 'wss://custom.relay.example/mqtt')).toBe(true);
+    click(container.querySelector('[data-save-relays-btn]'));
+    expect(saveRelaysSpy).toHaveBeenCalled();
+
+    // Toggle desktop LAN web sharing
+    const lanSwitch = container.querySelector('[data-system-lan-share-section] button[role="switch"]');
+    click(lanSwitch);
+    expect(toggleLanSpy).toHaveBeenCalledWith(true);
+
+    // Strictly verify Arena ESC NEVER opens SystemPreferencesPage (only minimalist ArenaEscConfirmModal!)
+    act(() => root!.unmount());
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+
+    useAppStore.getState().setScreen('arena');
+    useAppStore.getState().closeOverlay('settings');
+    const arenaApp = mount(React.createElement(App));
+    pressEscape();
+    expect(arenaApp.querySelector('[data-arena-esc-modal]')).not.toBeNull();
+    expect(arenaApp.querySelector('[data-system-preferences-page]')).toBeNull();
+    expect(arenaApp.querySelector('[data-system-prefs-tabs]')).toBeNull();
+  });
 });
 
 describe('MainMenuPanel bottom-left diagnostics & concise system subtitle', () => {
@@ -596,7 +742,8 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       }),
     );
 
-    expect(container.textContent).toContain('垂直同步');
+    expect(container.textContent).not.toContain('垂直同步');
+    expect(container.textContent).toContain('画质预设');
     expect(container.textContent).toContain('帧率设置');
     expect(container.textContent).toContain('图传方向');
 
@@ -611,7 +758,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(onCloseSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('UI-2 & UI-4: QuickSimPopover 完整设置 opens SystemPreferencesPage inside Arena, ESC cancels keybind capture first, and blocking modals auto-dismiss popovers', () => {
+  it('UI-2 & UI-4: QuickSimPopover omits 完整设置/席位与切车, ESC cancels keybind capture first, and blocking modals auto-dismiss popovers', async () => {
     const mockSession = {
       getStartingFormations: () => ({
         red: { left: 1, center: 3, right: 4, reserve: 7 },
@@ -659,8 +806,16 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(container.querySelector('[data-quick-sim-popover]')).not.toBeNull();
     expect(container.querySelector('[data-keybind-capturing="true"]')).toBeNull();
 
-    // Clicking 完整设置 inside Arena opens SystemPreferencesPage (NOT ArenaEscConfirmModal!)
-    click(container.querySelector('[data-open-full-settings-btn]'));
+    // QuickSimPopover no longer exposes stale 完整设置 or 席位与切车 links
+    expect(container.querySelector('[data-open-full-settings-btn]')).toBeNull();
+    expect(simPopover!.textContent).not.toContain('完整设置');
+    expect(simPopover!.textContent).not.toContain('席位与切车');
+
+    // Opening SystemPreferencesPage (blocking modal) auto-dismisses both QuickSimPopover and HudRoomPanel popover!
+    await act(async () => {
+      useAppStore.getState().openSystemPreferences();
+      await vi.dynamicImportSettled();
+    });
     expect(container.querySelector('[data-quick-sim-popover]')).toBeNull();
     expect(container.querySelector('[data-system-preferences-page]')).not.toBeNull();
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
@@ -693,7 +848,8 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     await bridge.switchRenderBackend('simrender-shm');
 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
-    expect(toasts.some((m) => m.includes('已连接桌面端 v0.13.0'))).toBe(true);
+    // Pure Web one-way handoff parks Web directly in DesktopHandoffOverlay without echoing "桌面端已连接".
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
     expect(toasts.some((m) => m.includes('本地渲染器需使用桌面端'))).toBe(true);
     expect(toasts.some((m) => m.includes('SimRender') || m.includes('SimMaster.Engine'))).toBe(false);
 
@@ -773,7 +929,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       }),
     );
 
-    expect(drawnTexts).toContain('AIMBOT CAM · HIKVISION LOW-EXP · 1.5 ms');
+    expect(drawnTexts).toContain('自瞄相机 · 海康低曝光 · 1.5 ms');
     expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
 
     // Derived fallback from aimbotExposureEv (-3.0 EV -> 2.0 ms)
@@ -791,7 +947,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
         </I18nProvider>,
       );
     });
-    expect(drawnTexts).toContain('AIMBOT CAM · HIKVISION LOW-EXP · 2.0 ms');
+    expect(drawnTexts).toContain('自瞄相机 · 海康低曝光 · 2.0 ms');
     expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
   });
 });
@@ -892,17 +1048,12 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     expect(unlockedSelect!.textContent).not.toContain('高性能 GPU');
   });
 
-  it('P1-1: DesktopClientHoverTip anchors 8px left of enclosing docked popover card instead of overlapping sibling controls', () => {
-    // Pure helper verification: right-column trigger at left=1159 inside graphics popover left=956
-    const pos = computeAnchoredPos(
-      new DOMRect(1159, 100, 98, 25),
-      'left',
-      228,
-      78,
-      new DOMRect(956, 36, 312, 420),
-    );
-    expect(pos.left).toBe(956 - 228 - 8); // 720 -> right edge 948, 8px clear of popover left=956
-    expect(pos.left + 228).toBeLessThanOrEqual(956 - 8);
+  it('P1-1: DesktopClientHoverTip anchors tightly (6px) right below hovered button in amber warning tone', () => {
+    const vw = window.innerWidth;
+    // Pure helper verification: right-column trigger -> clamped cleanly inside viewport, 6px below trigger
+    const pos = computeAnchoredPos(new DOMRect(vw - 155, 120, 125, 28), 'bottom', 236, 82);
+    expect(pos.top).toBe(120 + 28 + 6); // 154px -> directly 6px below trigger
+    expect(pos.left).toBe(vw - 236 - 10); // stays right next to the button without overflowing viewport
 
     // Live DOM portal check inside [data-quick-sim-popover]
     const container = mount(
@@ -912,25 +1063,26 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
         </DesktopClientHoverTip>
       </div>,
     );
-    const popoverEl = container.querySelector<HTMLElement>('[data-quick-sim-popover]')!;
     const triggerEl = container.querySelector<HTMLElement>('[data-desktop-hover-tip]')!;
-    vi.spyOn(popoverEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(988, 36, 280, 480));
-    vi.spyOn(triggerEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(1125, 120, 125, 28));
+    vi.spyOn(triggerEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(vw - 155, 120, 125, 28));
 
     act(() => {
       triggerEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     });
     const tipEl = document.body.querySelector<HTMLElement>('[data-desktop-hover-popover]');
     expect(tipEl).not.toBeNull();
-    expect(tipEl!.style.left).toBe(`${988 - 228 - 8}px`); // 752px -> zero overlap into 988px popover
+    expect(tipEl!.dataset.desktopHoverTone).toBe('warning');
+    expect(tipEl!.style.top).toBe(`${120 + 28 + 6}px`);
+    expect(tipEl!.style.left).toBe(`${vw - 236 - 10}px`);
   });
 
-  it('P1-3: App hides MainMenuPanel while SystemPreferencesPage is open and applies backdrop-blur-md', () => {
+  it('P1-3: App hides MainMenuPanel while SystemPreferencesPage is open and applies backdrop-blur-md', async () => {
     const container = mount(React.createElement(App));
     expect(container.querySelector('[data-main-menu-scrim]')).not.toBeNull();
 
-    act(() => {
+    await act(async () => {
       useAppStore.getState().openSystemPreferences();
+      await vi.dynamicImportSettled();
     });
     const sysPage = container.querySelector('[data-system-preferences-page]');
     expect(sysPage).not.toBeNull();
@@ -1438,6 +1590,7 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     const container = mount(React.createElement(App));
     await act(async () => {
       await bridge.wakeupLocalEngine('mcu');
+      await vi.dynamicImportSettled();
     });
 
     expect(triggeredUris).toHaveLength(1);
@@ -1466,9 +1619,9 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     });
 
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
-    expect(selectSeatSpy).toHaveBeenCalledWith(0, 1);
     expect(useAppStore.getState().selectedTeam).toBe('spectator');
     expect(useAppStore.getState().selectedRobotId).toBe(0);
+    expect(useAppStore.getState().screen).toBe('menu');
     expect(audioManager.getState().muted).toBe(true);
     expect(container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]')).not.toBeNull();
 
@@ -1479,9 +1632,10 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       latestVersion: 'v0.14.0',
     });
 
-    // Click 「切回网页端继续」 -> reclaims session to idle and restores audio mute state
-    click(container.querySelector('[data-handoff-action="resume-web"]'));
+    // Click 「返回主菜单」 -> closes overlay, stays on Main Menu, and restores audio mute state
+    click(container.querySelector('[data-handoff-action="return-menu"]'));
     expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(useAppStore.getState().screen).toBe('menu');
     expect(audioManager.getState().muted).toBe(false);
     expect(container.querySelector('[data-desktop-handoff-overlay]')).toBeNull();
 

@@ -10,11 +10,13 @@ import {
   type RenderQualityConfig,
   type VenueId,
 } from '@/contracts';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
+import { useAppStore } from '@/store';
 
 export type RayTracingMode = 'off' | 'planar' | 'sim' | 'hw';
 
 export const DESKTOP_CLIENT_REQUIRED_TIP = '需安装本地桌面客户端';
-export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '桌面客户端安装包即将上线';
+export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '请前往 SimMaster Releases 页面下载桌面客户端';
 
 export const VENUE_OPTIONS: Array<{ value: VenueId; label: string }> = [
   { value: 'default_studio', label: '默认体育馆' },
@@ -420,9 +422,27 @@ export function invokeLocalClientWakeup(
 
 export function notifyDesktopClientDownload(
   pushToast: (kind: 'info' | 'success' | 'warning' | 'error', message: string) => void,
-  isEn = false
+  isEn = false,
+  commands?: {
+    openDesktopDownload?: () => void;
+    openDesktopManualDownload?: (url?: string) => void;
+  }
 ): void {
-  pushToast('info', isEn ? 'Desktop client installer coming soon' : DESKTOP_CLIENT_DOWNLOAD_TOAST);
+  const storeCommands = useAppStore.getState().commands;
+  const openDownload = commands?.openDesktopDownload ?? storeCommands.openDesktopDownload;
+  if (openDownload) {
+    openDownload();
+    return;
+  }
+  const openManual = commands?.openDesktopManualDownload ?? storeCommands.openDesktopManualDownload;
+  if (openManual) {
+    openManual(DEFAULT_DESKTOP_RELEASES_URL);
+    return;
+  }
+  pushToast(
+    'info',
+    isEn ? 'Download the SimMaster Desktop client from Releases' : DESKTOP_CLIENT_DOWNLOAD_TOAST
+  );
 }
 
 export function formatByteSize(bytes: number): string {

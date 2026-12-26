@@ -1,4 +1,5 @@
 import type { ArenaId, MatchSnapshot, MatchStage, Vec3Tuple } from '@/contracts';
+import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { clamp } from '../math3d';
 import {
@@ -7,7 +8,10 @@ import {
   HERO_42MM_RAW_DAMAGE,
   INFANTRY_17MM_RAW_DAMAGE,
   MatchWinReasonCode,
+  RefereeBuffKind,
+  RefereeBuffSource,
   RefereeTerritoryKind,
+  RuneStage,
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
@@ -79,6 +83,8 @@ export interface RefereeEngineOptions {
    * Defaults to `false` so standalone rule-math unit tests remain backward-compatible.
    */
   defaultRobotsOffline?: boolean;
+  /** Optional initial monotonic resetSequence preserved across arena switches. */
+  initialResetSequence?: number;
 }
 
 /**
@@ -97,6 +103,13 @@ export class RefereeEngine2027 {
   ) {
     this.defaultRobotsOffline = options?.defaultRobotsOffline ?? false;
     this.state = createRefereeRuntimeState(arenaId, rng, this.defaultRobotsOffline);
+    if (
+      typeof options?.initialResetSequence === 'number' &&
+      Number.isSafeInteger(options.initialResetSequence) &&
+      options.initialResetSequence > 0
+    ) {
+      this.state.resetSequence = options.initialResetSequence;
+    }
   }
 
   get onSupplyDelivered(): ((robotId: number, ammo: number, healHp: number) => void) | undefined {
@@ -110,9 +123,354 @@ export class RefereeEngine2027 {
 
   get arenaId(): ArenaId { return this.state.rules.arenaId; }
   get currentStage(): MatchStage { return this.state.stage; }
+  get pausedFromStage(): MatchStage { return this.state.pausedFrom; }
   get openBaseBitmask(): number { return this.state.openBaseMask; }
+  get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
   getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
+  getRuneMeta(): { granted: number; stopped: boolean } {
+    return { granted: this.state.runeGranted, stopped: this.state.runeStopped };
+  }
+  getBaseShields(): [boolean, boolean] {
+    return [this.state.baseShields[0], this.state.baseShields[1]];
+  }
+  getFortressSeconds(): [number, number] {
+    return [this.state.enemyVisit[0], this.state.enemyVisit[1]];
+  }
+  getFortressSpent(): [number, number] {
+    return [this.state.fortressSpent[0], this.state.fortressSpent[1]];
+  }
+  getMatchTotalSeconds(): number {
+    return this.state.rules.matchSeconds;
+  }
+  getTeamInternalStats(team: 'red' | 'blue'): {
+    control: number;
+    controlRemainder: number;
+    damageDealt: number;
+    ammoFired: number;
+    ammoPurchased: number;
+    dartWindowSeconds: number | null;
+    minimumBaseHp: number;
+    firstDamageTime: number | null;
+    firstShotTime: number | null;
+    shield: boolean;
+    logistics: number;
+  } {
+    const t = team === 'red' ? this.state.red : this.state.blue;
+    const displayedControl =
+      this.state.rules.arenaId === 'rmul2027_3v3'
+        ? Math.ceil(t.control - 1e-8)
+        : Math.floor(t.control + 1e-8);
+    const controlRemainder = t.control - displayedControl;
+    return {
+      control: displayedControl,
+      controlRemainder: Math.abs(controlRemainder) > 1e-9 ? controlRemainder : 0,
+      damageDealt: t.damageDealt,
+      ammoFired: t.ammoFired,
+      ammoPurchased: t.ammoPurchased,
+      dartWindowSeconds: t.dartWindowSeconds,
+      minimumBaseHp: t.minimumBaseHp,
+      firstDamageTime: t.firstDamageTime,
+      firstShotTime: t.firstShotTime,
+      shield: this.state.baseShields[teamIndex(team)],
+      logistics: getLogisticsLambdaForTeam(this.state, team),
+    };
+  }
+
+  /** Monotonically raises `resetSequence` so arena switches never regress below previous rounds. */
+  setResetSequence(seq: number): void {
+    if (Number.isSafeInteger(seq) && seq > this.state.resetSequence) {
+      this.state.resetSequence = seq;
+    }
+  }
+
+  /**
+   * Hydrates full internal referee state losslessly from an authoritative `MatchTickMsg`.
+   * Ensures multiplayer Guests maintain exact live referee state AND Host Migration
+   * continues an active match seamlessly with zero reset to `NotStarted / 0:00`.
+   */
+  hydrateFromMatchTick(
+    tick: MatchTickMsg,
+    options?: { preserveOnlineRobotId?: number },
+  ): void {
+    if (!tick || typeof tick !== 'object') return;
+    const s = this.state;
+
+    if (typeof tick.sequence === 'number' && Number.isFinite(tick.sequence)) {
+      s.sequence = Math.max(s.sequence, Math.round(tick.sequence));
+    }
+    if (typeof tick.resetSequence === 'number' && Number.isSafeInteger(tick.resetSequence) && tick.resetSequence >= 0) {
+      s.resetSequence = Math.max(s.resetSequence, tick.resetSequence);
+    }
+    if (typeof tick.eventSequence === 'number' && Number.isFinite(tick.eventSequence)) {
+      s.eventSequence = Math.max(s.eventSequence, Math.round(tick.eventSequence));
+    }
+    if (typeof tick.stage === 'number' && Number.isInteger(tick.stage)) {
+      s.stage = tick.stage as MatchStage;
+    }
+    if (typeof tick.pausedFromPhase === 'number' && Number.isInteger(tick.pausedFromPhase)) {
+      s.pausedFrom = tick.pausedFromPhase as MatchStage;
+    }
+    if (typeof tick.elapsed === 'number' && Number.isFinite(tick.elapsed)) {
+      s.matchElapsed = Math.max(0, tick.elapsed);
+    }
+    if (typeof tick.phaseRemainingSeconds === 'number' && Number.isFinite(tick.phaseRemainingSeconds)) {
+      const rem = Math.max(0, tick.phaseRemainingSeconds);
+      s.phaseRemaining = rem;
+      if (s.stage === MATCH_STAGE.InProgress || s.stage === MATCH_STAGE.Settlement) {
+        s.matchRemaining = rem;
+      } else if (s.stage === MATCH_STAGE.Paused && s.pausedFrom === MATCH_STAGE.InProgress) {
+        s.matchRemaining = rem;
+      }
+    }
+
+    if (typeof tick.redGold === 'number' && Number.isFinite(tick.redGold)) s.red.gold = Math.max(0, tick.redGold);
+    if (typeof tick.blueGold === 'number' && Number.isFinite(tick.blueGold)) s.blue.gold = Math.max(0, tick.blueGold);
+    if (typeof tick.redBaseHp === 'number' && Number.isFinite(tick.redBaseHp)) s.red.baseHp = Math.max(0, tick.redBaseHp);
+    if (typeof tick.blueBaseHp === 'number' && Number.isFinite(tick.blueBaseHp)) s.blue.baseHp = Math.max(0, tick.blueBaseHp);
+    if (typeof tick.redOutpostHp === 'number' && Number.isFinite(tick.redOutpostHp)) s.red.outpostHp = Math.max(0, tick.redOutpostHp);
+    if (typeof tick.blueOutpostHp === 'number' && Number.isFinite(tick.blueOutpostHp)) s.blue.outpostHp = Math.max(0, tick.blueOutpostHp);
+    if (typeof tick.redScore === 'number' && Number.isFinite(tick.redScore)) s.redScore = Math.max(0, Math.round(tick.redScore));
+    if (typeof tick.blueScore === 'number' && Number.isFinite(tick.blueScore)) s.blueScore = Math.max(0, Math.round(tick.blueScore));
+    if (typeof tick.currentRound === 'number' && Number.isFinite(tick.currentRound)) s.currentRound = Math.max(1, Math.round(tick.currentRound));
+    if (typeof tick.totalRounds === 'number' && Number.isFinite(tick.totalRounds)) s.totalRounds = Math.max(1, Math.round(tick.totalRounds));
+    if (typeof tick.winnerTeam === 'number') {
+      s.winner = tick.winnerTeam === 1 ? 'red' : tick.winnerTeam === 2 ? 'blue' : null;
+    }
+    if (typeof tick.winReasonCode === 'number') {
+      s.winReason = tick.winReasonCode as MatchWinReasonCode;
+      s.aborted = tick.winReasonCode === MatchWinReasonCode.Aborted;
+    }
+    if (typeof tick.openBaseMask === 'number' && Number.isFinite(tick.openBaseMask)) {
+      s.openBaseMask = tick.openBaseMask & 0x03;
+    }
+    if (typeof tick.stoppedOutposts === 'number' && Number.isFinite(tick.stoppedOutposts)) {
+      s.outpostSpinStoppedMask = tick.stoppedOutposts & 0x03;
+    }
+    if (typeof tick.redRebuilds === 'number' && Number.isFinite(tick.redRebuilds)) {
+      s.rebuildCounts[0] = Math.max(0, Math.round(tick.redRebuilds));
+    }
+    if (typeof tick.blueRebuilds === 'number' && Number.isFinite(tick.blueRebuilds)) {
+      s.rebuildCounts[1] = Math.max(0, Math.round(tick.blueRebuilds));
+    }
+    if (typeof tick.redFortressSeconds === 'number' && Number.isFinite(tick.redFortressSeconds)) {
+      s.enemyVisit[0] = Math.max(0, tick.redFortressSeconds);
+    }
+    if (typeof tick.blueFortressSeconds === 'number' && Number.isFinite(tick.blueFortressSeconds)) {
+      s.enemyVisit[1] = Math.max(0, tick.blueFortressSeconds);
+    }
+    if (typeof tick.redFortressSpent === 'number' && Number.isFinite(tick.redFortressSpent)) {
+      s.fortressSpent[0] = Math.max(0, Math.round(tick.redFortressSpent));
+    }
+    if (typeof tick.blueFortressSpent === 'number' && Number.isFinite(tick.blueFortressSpent)) {
+      s.fortressSpent[1] = Math.max(0, Math.round(tick.blueFortressSpent));
+    }
+
+    const hydrateTeam = (src: MatchTickMsg['red'], dst: typeof s.red, idx: 0 | 1) => {
+      if (!src) return;
+      if (typeof src.control === 'number' && Number.isFinite(src.control)) {
+        const rem = typeof src.controlRemainder === 'number' && Number.isFinite(src.controlRemainder) ? src.controlRemainder : 0;
+        dst.control = Math.max(0, src.control + rem);
+      }
+      if (typeof src.damage === 'number' && Number.isFinite(src.damage)) dst.damageDealt = Math.max(0, src.damage);
+      if (typeof src.shots === 'number' && Number.isFinite(src.shots)) dst.ammoFired = Math.max(0, src.shots);
+      if (typeof src.ammoPurchased === 'number' && Number.isFinite(src.ammoPurchased)) dst.ammoPurchased = Math.max(0, src.ammoPurchased);
+      if (typeof src.shield === 'boolean') s.baseShields[idx] = src.shield;
+      if (typeof src.dartWindowSeconds === 'number' && Number.isFinite(src.dartWindowSeconds)) {
+        dst.dartWindowSeconds = src.dartWindowSeconds;
+      } else if (src.dartWindowSeconds === undefined && s.stage === MATCH_STAGE.NotStarted) {
+        dst.dartWindowSeconds = null;
+      }
+      if (typeof src.minimumBaseHp === 'number' && Number.isFinite(src.minimumBaseHp)) {
+        dst.minimumBaseHp = Math.max(0, src.minimumBaseHp);
+      } else {
+        dst.minimumBaseHp = Math.min(dst.minimumBaseHp, dst.baseHp);
+      }
+      if (typeof src.firstDamage === 'number' && Number.isFinite(src.firstDamage)) dst.firstDamageTime = src.firstDamage;
+      if (typeof src.firstShot === 'number' && Number.isFinite(src.firstShot)) dst.firstShotTime = src.firstShot;
+    };
+    hydrateTeam(tick.red, s.red, 0);
+    hydrateTeam(tick.blue, s.blue, 1);
+
+    if (Array.isArray(tick.zones) && tick.zones.length > 0) {
+      for (const tz of tick.zones) {
+        if (!tz || typeof tz.id !== 'number') continue;
+        let zone = s.controlZones.find((z) => z.id === tz.id);
+        if (!zone) {
+          zone = { id: tz.id, owner: null, redProgress: 0, blueProgress: 0, redActive: false, blueActive: false };
+          s.controlZones.push(zone);
+        }
+        zone.owner = tz.owner === 1 ? 'red' : tz.owner === 2 ? 'blue' : null;
+        if (typeof tz.red === 'number' && Number.isFinite(tz.red)) zone.redProgress = tz.red;
+        if (typeof tz.blue === 'number' && Number.isFinite(tz.blue)) zone.blueProgress = tz.blue;
+        if (typeof tz.redActive === 'boolean') zone.redActive = tz.redActive;
+        if (typeof tz.blueActive === 'boolean') zone.blueActive = tz.blueActive;
+      }
+    }
+
+    if (Array.isArray(tick.territories) && tick.territories.length > 0) {
+      for (const tt of tick.territories) {
+        if (!tt) continue;
+        const team: 'red' | 'blue' = tt.team === 1 ? 'blue' : 'red';
+        const kind = (tt.territoryKind ?? 0) as RefereeTerritoryKind;
+        let ter = s.territories.find((t) => t.team === team && t.kind === kind);
+        if (!ter) {
+          ter = {
+            team,
+            kind,
+            fullOwner: team,
+            temporaryOwner: null,
+            highGroundHolder: null,
+            captureProgress: 0,
+            fullControlProgress: 0,
+            redActive: false,
+            blueActive: false,
+          };
+          s.territories.push(ter);
+        }
+        ter.fullOwner = tt.fullOwner === 1 ? 'blue' : 'red';
+        ter.temporaryOwner = tt.temporaryOwner === 1 ? 'red' : tt.temporaryOwner === 2 ? 'blue' : null;
+        ter.highGroundHolder = tt.highGroundHolder === 1 ? 'red' : tt.highGroundHolder === 2 ? 'blue' : null;
+        if (typeof tt.captureProgressSeconds === 'number' && Number.isFinite(tt.captureProgressSeconds)) {
+          ter.captureProgress = tt.captureProgressSeconds;
+        }
+        if (typeof tt.fullControlProgressSeconds === 'number' && Number.isFinite(tt.fullControlProgressSeconds)) {
+          ter.fullControlProgress = tt.fullControlProgressSeconds;
+        }
+        if (typeof tt.redActive === 'boolean') ter.redActive = tt.redActive;
+        if (typeof tt.blueActive === 'boolean') ter.blueActive = tt.blueActive;
+      }
+    } else {
+      if (typeof tick.redOutpostOwner === 'number') {
+        const t = s.territories.find((x) => x.team === 'red' && x.kind === RefereeTerritoryKind.Outpost);
+        if (t) t.fullOwner = tick.redOutpostOwner === 1 ? 'blue' : 'red';
+      }
+      if (typeof tick.blueOutpostOwner === 'number') {
+        const t = s.territories.find((x) => x.team === 'blue' && x.kind === RefereeTerritoryKind.Outpost);
+        if (t) t.fullOwner = tick.blueOutpostOwner === 1 ? 'blue' : 'red';
+      }
+    }
+
+    if (tick.rune) {
+      if (typeof tick.rune.angle === 'number' && Number.isFinite(tick.rune.angle)) s.runeMotion.angle = tick.rune.angle;
+      if (tick.rune.direction === -1 || tick.rune.direction === 1) s.runeMotion.direction = tick.rune.direction;
+      if (typeof tick.rune.time === 'number' && Number.isFinite(tick.rune.time)) s.runeMotion.time = tick.rune.time;
+      if (typeof tick.rune.amplitude === 'number' && Number.isFinite(tick.rune.amplitude)) s.runeMotion.amplitude = tick.rune.amplitude;
+      if (typeof tick.rune.frequency === 'number' && Number.isFinite(tick.rune.frequency)) s.runeMotion.frequency = tick.rune.frequency;
+      if (typeof tick.rune.granted === 'number' && Number.isFinite(tick.rune.granted)) s.runeGranted = tick.rune.granted;
+      if (typeof tick.rune.stopped === 'boolean') s.runeStopped = tick.rune.stopped;
+
+      const hydrateRuneSide = (src: NonNullable<MatchTickMsg['rune']>['red'], dst: RuneSideState) => {
+        if (!src) return;
+        if (typeof src.stage === 'number') dst.stage = src.stage as RuneStage;
+        if (typeof src.large === 'boolean') dst.large = src.large;
+        if (typeof src.noTimeout === 'boolean') dst.noTimeout = src.noTimeout;
+        if (typeof src.opportunities === 'number') dst.opportunities = src.opportunities;
+        if (typeof src.completedLarge === 'number') dst.completedLarge = src.completedLarge;
+        if (typeof src.lit === 'number') dst.lit = src.lit;
+        if (typeof src.locked === 'number') dst.locked = src.locked;
+        if (typeof src.groups === 'number') dst.groups = src.groups;
+        if (typeof src.remaining === 'number' && Number.isFinite(src.remaining)) dst.remaining = src.remaining;
+        if (typeof src.armTime === 'number' && Number.isFinite(src.armTime)) dst.armTime = src.armTime;
+        if (typeof src.blanking === 'number' && Number.isFinite(src.blanking)) dst.blanking = src.blanking;
+        if (typeof src.bonusExperience === 'number' && Number.isFinite(src.bonusExperience)) dst.bonusExperience = src.bonusExperience;
+        if (Array.isArray(src.rings) && src.rings.length > 0) {
+          dst.rings = src.rings.slice(0, 10);
+          while (dst.rings.length < 10) dst.rings.push(0);
+        }
+      };
+      hydrateRuneSide(tick.rune.red, s.runes[0]);
+      hydrateRuneSide(tick.rune.blue, s.runes[1]);
+    }
+
+    const buffsByRobot = new Map<number, RefereeBuffState[]>();
+    if (Array.isArray(tick.robotBuffs)) {
+      for (const b of tick.robotBuffs) {
+        const rid = b?.robotId ?? 0;
+        if (rid <= 0) continue;
+        const list = buffsByRobot.get(rid) ?? [];
+        list.push({
+          kind: (b.buffKind ?? 0) as RefereeBuffKind,
+          value: typeof b.value === 'number' && Number.isFinite(b.value) ? b.value : 0,
+          remainingSeconds: typeof b.remainingSeconds === 'number' && Number.isFinite(b.remainingSeconds) ? b.remainingSeconds : 0,
+          totalSeconds: typeof b.totalDurationSeconds === 'number' && Number.isFinite(b.totalDurationSeconds) ? b.totalDurationSeconds : 0,
+          source: 'sync',
+          sourceCode: (b.sourceCode ?? 0) as RefereeBuffSource,
+          isSustainedActive: Boolean(b.sustainedActive),
+          ...(b.outpostSide === 1 ? { outpostSide: 'red' as const } : b.outpostSide === 2 ? { outpostSide: 'blue' as const } : {}),
+        });
+        buffsByRobot.set(rid, list);
+      }
+    }
+
+    if (Array.isArray(tick.robots)) {
+      for (const tr of tick.robots) {
+        const rid = tr?.robotId ?? 0;
+        if (rid <= 0) continue;
+        const r = s.robots.get(rid);
+        if (!r) continue;
+        if (typeof tr.hp === 'number' && Number.isFinite(tr.hp)) r.hp = Math.max(0, Math.round(tr.hp));
+        if (typeof tr.maxHp === 'number' && Number.isFinite(tr.maxHp) && tr.maxHp > 0) r.maxHp = Math.round(tr.maxHp);
+        if (typeof tr.heatLimit === 'number' && Number.isFinite(tr.heatLimit)) r.heatLimit = Math.max(0, tr.heatLimit);
+        if (typeof tr.ammoRemaining === 'number' && Number.isFinite(tr.ammoRemaining)) r.ammoRemaining = Math.round(tr.ammoRemaining);
+        if (typeof tr.level === 'number' && Number.isFinite(tr.level) && tr.level >= 1) r.level = Math.round(tr.level);
+        const mask1 = tr.rfidMask1 ?? tr.rfidMask_1;
+        const mask2 = tr.rfidMask2 ?? tr.rfidMask_2;
+        if (mask1 !== undefined || mask2 !== undefined) {
+          r.rfidMask = (BigInt((mask2 ?? 0) >>> 0) << 32n) | BigInt((mask1 ?? 0) >>> 0);
+        }
+        if (typeof tr.currentHeat === 'number' && Number.isFinite(tr.currentHeat)) r.heat = Math.max(0, tr.currentHeat);
+        if (typeof tr.cooling === 'number' && Number.isFinite(tr.cooling)) r.coolingPerSecond = Math.max(0, tr.cooling);
+        if (typeof tr.reserve === 'number' && Number.isFinite(tr.reserve)) r.ammoReserve = Math.max(0, Math.round(tr.reserve));
+        if (typeof tr.experience === 'number' && Number.isFinite(tr.experience)) r.experience = Math.max(0, tr.experience);
+        if (typeof tr.online === 'boolean') {
+          if (options?.preserveOnlineRobotId === rid) {
+            r.isOnline = true;
+            r.participated = true;
+          } else {
+            r.isOnline = tr.online;
+            if (tr.online) r.participated = true;
+          }
+        }
+        if (typeof tr.hasEverJoined === 'boolean') r.participated = tr.hasEverJoined || r.isOnline;
+        if (typeof tr.respawn === 'number' && Number.isFinite(tr.respawn)) r.respawnRemaining = Math.max(0, tr.respawn);
+        if (typeof tr.respawnTotal === 'number' && Number.isFinite(tr.respawnTotal)) r.respawnTotal = Math.max(0, tr.respawnTotal);
+        if (typeof tr.invulnerable === 'number' && Number.isFinite(tr.invulnerable)) r.invulnerableRemaining = Math.max(0, tr.invulnerable);
+        if (typeof tr.invulnerableTotal === 'number' && Number.isFinite(tr.invulnerableTotal)) r.invulnerableTotal = Math.max(0, tr.invulnerableTotal);
+        if (typeof tr.invulnerableElapsed === 'number' && Number.isFinite(tr.invulnerableElapsed)) r.invulnerableElapsed = Math.max(0, tr.invulnerableElapsed);
+        if (typeof tr.damage === 'number' && Number.isFinite(tr.damage)) r.damageDealt = Math.max(0, tr.damage);
+        if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) r.kills = Math.max(0, Math.round(tr.kills));
+        if (typeof tr.supply === 'boolean') r.atSupply = tr.supply;
+        if (typeof tr.chassisPowerWatts === 'number' && Number.isFinite(tr.chassisPowerWatts)) {
+          r.measuredPowerWatts = Math.max(0, tr.chassisPowerWatts);
+        }
+        if (typeof tr.weaknessRemaining === 'number' && Number.isFinite(tr.weaknessRemaining)) r.weaknessRemaining = Math.max(0, tr.weaknessRemaining);
+        if (typeof tr.weaknessTotal === 'number' && Number.isFinite(tr.weaknessTotal)) r.weaknessTotal = Math.max(0, tr.weaknessTotal);
+        if (typeof tr.pendingAmmoDelay === 'number' && Number.isFinite(tr.pendingAmmoDelay)) r.pendingAmmoDelay = Math.max(0, tr.pendingAmmoDelay);
+        if (typeof tr.pendingAmmo === 'number' && Number.isFinite(tr.pendingAmmo)) r.pendingAmmo = Math.max(0, Math.round(tr.pendingAmmo));
+        if (typeof tr.pendingHealDelay === 'number' && Number.isFinite(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
+        if (typeof tr.pendingHealAmount === 'number' && Number.isFinite(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
+        if (typeof tr.redCardEjected === 'boolean') r.ejected = tr.redCardEjected;
+        if (typeof tr.yellowCards === 'number' && Number.isFinite(tr.yellowCards)) r.yellowCards = Math.max(0, Math.round(tr.yellowCards));
+        if (typeof tr.yellowWindowSeconds === 'number' && Number.isFinite(tr.yellowWindowSeconds)) r.yellowWindowSeconds = Math.max(0, tr.yellowWindowSeconds);
+        if (typeof tr.screenBlockSeconds === 'number' && Number.isFinite(tr.screenBlockSeconds)) r.screenBlockSeconds = Math.max(0, tr.screenBlockSeconds);
+        if (typeof tr.chassisCutSeconds === 'number' && Number.isFinite(tr.chassisCutSeconds)) r.chassisCutSeconds = Math.max(0, tr.chassisCutSeconds);
+        if (typeof tr.fireLockRemainingSeconds === 'number' && Number.isFinite(tr.fireLockRemainingSeconds)) r.fireLockRemaining = Math.max(0, tr.fireLockRemainingSeconds);
+        if (typeof tr.fireLockTotalSeconds === 'number' && Number.isFinite(tr.fireLockTotalSeconds)) r.fireLockTotal = Math.max(0, tr.fireLockTotalSeconds);
+        if (typeof tr.isMatchFireLocked === 'boolean') r.matchLockActive = tr.isMatchFireLocked;
+        if (typeof tr.isHeatLocked === 'boolean') r.heatLockActive = tr.isHeatLocked;
+        if (typeof tr.heatAtLock === 'number' && Number.isFinite(tr.heatAtLock)) r.heatAtLock = Math.max(0, tr.heatAtLock);
+        if (typeof tr.captureSeconds === 'number' && Number.isFinite(tr.captureSeconds)) r.captureSeconds = Math.max(0, tr.captureSeconds);
+        if (typeof tr.captureHoldSeconds === 'number' && Number.isFinite(tr.captureHoldSeconds)) r.captureHoldSeconds = Math.max(0, tr.captureHoldSeconds);
+        if (typeof tr.overpowerRemainingSeconds === 'number' && Number.isFinite(tr.overpowerRemainingSeconds)) r.overpowerRemainingSeconds = Math.max(0, tr.overpowerRemainingSeconds);
+        if (typeof tr.chassis === 'number') r.chassisPriority = tr.chassis === 1 ? 'power' : 'health';
+        if (typeof tr.weapon === 'number') r.weaponPriority = tr.weapon === 1 ? 'burst' : 'cooling';
+        if (Array.isArray(tick.robotBuffs)) {
+          r.buffs = buffsByRobot.get(rid) ?? [];
+        }
+      }
+    }
+  }
 
   getRuneSides(): [RuneSideState, RuneSideState] {
     return [

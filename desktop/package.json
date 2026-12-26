@@ -5,6 +5,12 @@
   "description": "SimMaster 2027 cross-platform desktop client",
   "private": true,
   "main": "src/main.cjs",
+  "build": {
+    "directories": {
+      "buildResources": "resources",
+      "output": "../build/desktop"
+    }
+  },
   "scripts": {
     "dev": "electron .",
     "build": "node scripts/build-desktop.cjs",

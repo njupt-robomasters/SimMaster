@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Check, Copy, Network, Share2, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Network, X } from 'lucide-react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import type { RoomTopologyModel } from './meshTopologyAdapter';
 
@@ -44,7 +44,7 @@ export function deriveHostMigrationStatus(
       originalHostName: orig?.displayName ?? currentRoom.hostName,
       originalHostOnline: Boolean(orig?.isOnline),
       actingHostName: acting?.displayName ?? hostMigrationSnap.actingHostPublicId,
-      reason: hostMigrationSnap.lastEventMessage ?? '原房主暂时离线，已自动选举代理房主持有房间控制权',
+      reason: '原房主离线，当前由代理房主暂管房间权限',
     };
   }
   const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner);
@@ -57,7 +57,7 @@ export function deriveHostMigrationStatus(
     originalHostName: owner?.displayName ?? currentRoom.hostName,
     originalHostOnline: false,
     actingHostName: acting?.displayName ?? null,
-    reason: '原房主暂时离线，已自动选举代理房主持有房间控制权',
+    reason: '原房主离线，当前由代理房主暂管房间权限',
   };
 }
 
@@ -128,50 +128,61 @@ export interface RoomPopoverHeaderProps {
   roomCode?: string;
   copiedKey: string | null;
   onCopyCode: () => void;
-  onCopyShareCode: () => void;
   onClose: () => void;
 }
 
 export function RoomPopoverHeader({
-  activeTab, onTabChange, roomCode, copiedKey, onCopyCode, onCopyShareCode, onClose,
+  activeTab, onTabChange, roomCode, copiedKey, onCopyCode, onClose,
 }: RoomPopoverHeaderProps) {
-  const hasRoom = Boolean(roomCode);
   return (
-    <div className="flex items-center justify-between gap-1.5 mb-2.5 shrink-0" data-room-header-row>
-      <div className={`p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95 ${hasRoom ? 'flex items-center gap-1 shrink-0' : 'flex-1 grid grid-cols-3 gap-1'}`}>
-        {ROOM_PANEL_TABS.map(([tabId, label]) => (
-          <button
-            key={tabId} type="button" onClick={() => onTabChange(tabId)} data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
-            className={`h-[26px] ${hasRoom ? 'px-2 text-[11px]' : 'w-full text-[11.2px]'} rounded-[4px] border font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              activeTab === tabId
-                ? 'border-[#38BDF8] bg-[rgba(0,180,216,0.22)] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.2)]'
-                : 'border-[#1E3148] bg-[#101C2D]/85 text-[#B4C6DC] hover:border-[#3A5678] hover:text-white'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="flex items-center gap-1 shrink-0">
-        {roomCode && (
-          <>
-            <button type="button" onClick={onCopyCode} title="复制 6 位房间号"
-              className="inline-flex items-center gap-1 h-[28px] px-1.5 rounded-md bg-[#0E1E30] border border-[#2F4D70] font-mono text-[10.2px] text-[#F4C461] hover:border-[#38BDF8] whitespace-nowrap cursor-pointer">
-              <span>#{roomCode}</span>
-              {copiedKey === 'code' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
+    <div className="mb-2.5 shrink-0 space-y-2" data-room-header-row>
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
+          {ROOM_PANEL_TABS.map(([tabId, label]) => (
+            <button
+              key={tabId} type="button" onClick={() => onTabChange(tabId)} data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
+              className={`h-[26px] w-full text-[11.2px] rounded-[4px] border font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeTab === tabId
+                  ? 'border-[#38BDF8] bg-[rgba(0,180,216,0.22)] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.2)]'
+                  : 'border-[#1E3148] bg-[#101C2D]/85 text-[#B4C6DC] hover:border-[#3A5678] hover:text-white'
+              }`}
+            >
+              {label}
             </button>
-            <button type="button" onClick={onCopyShareCode} title="复制房间分享码"
-              className="inline-flex items-center gap-1 h-[28px] px-1.5 rounded-md bg-[#0E2236] border border-[#2C5B7C] text-[10.2px] font-semibold text-[#7CE6FC] hover:border-[#38BDF8] whitespace-nowrap cursor-pointer">
-              <Share2 className="w-2.5 h-2.5" />
-              <span>{copiedKey === 'share' ? '已复制' : '复制分享码'}</span>
-            </button>
-          </>
-        )}
+          ))}
+        </div>
         <button type="button" onClick={onClose} aria-label="关闭房间面板"
           className="inline-flex items-center justify-center w-[28px] h-[28px] rounded-md border border-[#2C415C] bg-[#0B1422]/90 text-[#95ABC6] hover:border-[#38BDF8] hover:text-white cursor-pointer shrink-0 transition-colors">
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {roomCode && (
+        <div
+          data-room-code-bar
+          className="px-2.5 py-1.5 rounded-md bg-[#0A1A2B]/95 border border-[#00B4D8]/65 flex items-center justify-between gap-2"
+        >
+          <div className="flex items-baseline gap-2 min-w-0 leading-none">
+            <span className="text-[10.8px] leading-none font-semibold text-[#8FB5D4] shrink-0">房间号</span>
+            <span
+              data-room-code-value
+              className="font-mono text-[12px] leading-none font-bold tracking-[0.14em] text-[#7CE6FC]"
+            >
+              {roomCode}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onCopyCode}
+            data-room-header-code-btn
+            title="复制 6 位房间号"
+            className="inline-flex items-center gap-1 h-[22px] px-2 rounded-[4px] bg-[#0E263D] border border-[#00B4D8]/80 text-[10.2px] leading-none font-semibold text-[#7CE6FC] hover:border-[#38C8E8] hover:text-white whitespace-nowrap cursor-pointer transition-colors shrink-0"
+          >
+            {copiedKey === 'code' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedKey === 'code' ? '已复制' : '复制'}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -189,6 +200,17 @@ export function RoomMigrationBanner({ migration }: { migration: HostMigrationSta
   );
 }
 
+export function formatMeshStatusOneLine(summary: RoomTopologyModel['summary']): string {
+  const transitCount = summary.multiHopCount + summary.relayCount;
+  const base =
+    transitCount > 0
+      ? `${summary.directCount} 直连 · ${transitCount} 中转`
+      : summary.unreachableCount > 0
+        ? '部分受限'
+        : '全直连组网';
+  return summary.avgRttMs !== null ? `${base} · 均 ${summary.avgRttMs}ms` : base;
+}
+
 export function RoomMeshStatusCard({
   summary,
   topologyOpen,
@@ -198,33 +220,43 @@ export function RoomMeshStatusCard({
   topologyOpen: boolean;
   onToggleTopology: () => void;
 }) {
+  const statusText = formatMeshStatusOneLine(summary);
+  const transitCount = summary.multiHopCount + summary.relayCount;
+  const statusColor =
+    summary.unreachableCount > 0
+      ? '#FCA5A5'
+      : transitCount > 0
+        ? '#F4C461'
+        : '#7CE6FC';
+
   return (
-    <div className="p-2.5 rounded-md bg-[#0B1422]/90 border border-[#2C415C] flex items-center justify-between gap-2" data-mesh-status-card>
-      <div className="min-w-0 space-y-0.5">
-        <div className="flex items-center gap-1.5">
-          <Network className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
-          <span className="text-[11.2px] font-bold text-[#EEF5FC]">组网拓扑</span>
-          <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#13293F] border border-[#2F5B84] text-[9.6px] font-semibold text-[#7CE6FC]">{summary.modeLabel}</span>
-        </div>
-        <div className="flex items-center gap-2 font-mono text-[10px] text-[#A9C2DC] flex-wrap">
-          <span>节点 {summary.onlineNodes}/{summary.totalNodes}</span>
-          <span>直连 {summary.directCount}</span>
-          {summary.multiHopCount > 0 && <span>多跳 {summary.multiHopCount}</span>}
-          {summary.relayCount > 0 && <span>中继 {summary.relayCount}</span>}
-          {summary.avgRttMs !== null && <span className="text-[#34D399]">均 {summary.avgRttMs}ms</span>}
-        </div>
+    <div
+      className="px-2.5 py-1.5 rounded-md bg-[#0B1422]/90 border border-[#2C415C] flex items-center justify-between gap-2 flex-nowrap"
+      data-mesh-status-card
+    >
+      <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
+        <Network className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
+        <span className="text-[11px] font-bold text-[#EEF5FC] shrink-0 whitespace-nowrap">组网拓扑</span>
+        <span className="text-[#4B6684] shrink-0">·</span>
+        <span
+          data-mesh-status-line
+          className="text-[10.5px] font-mono font-semibold truncate"
+          style={{ color: statusColor }}
+        >
+          {statusText}
+        </span>
       </div>
       <button
         type="button"
         onClick={onToggleTopology}
         data-toggle-topology-btn
-        className={`px-2.5 py-1.5 rounded-[4px] text-[10.8px] font-bold border transition-colors cursor-pointer shrink-0 ${
+        className={`px-2 py-1 rounded-[4px] text-[10.5px] font-bold border transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
           topologyOpen
             ? 'border-[#38BDF8] bg-[rgba(0,180,216,0.22)] text-white'
-            : 'border-[#2E6B92] bg-[#102236] text-[#7CE6FC] hover:border-[#38BDF8] hover:text-white'
+            : 'border-[#00B4D8]/75 bg-[#0E2236] text-[#7CE6FC] hover:border-[#38C8E8] hover:text-white'
         }`}
       >
-        {topologyOpen ? '收起拓扑图' : '展开拓扑图'}
+        {topologyOpen ? '收起拓扑图' : '拓扑图'}
       </button>
     </div>
   );

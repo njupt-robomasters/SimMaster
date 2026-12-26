@@ -6,6 +6,8 @@ namespace SimMaster.Mcu;
 public sealed partial class RenodeSession
 {
     private readonly Dictionary<string, byte> wires = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Board, string Bus), byte> wireIndex = new(PairIgnoreCaseComparer.Instance);
+    private readonly Dictionary<(string Board, string Peripheral), byte> uartIndex = new(PairIgnoreCaseComparer.Instance);
     private readonly List<(string Board, string Name)> canPorts = [];
     private readonly List<(string Board, string Name)> uartPorts = [];
     private readonly List<CdcChannel> cdc = [];
@@ -13,7 +15,21 @@ public sealed partial class RenodeSession
     internal long CdcEpochNs { get; set; }
     private readonly MemoryStream txBuffer = new(1024);
     private readonly MemoryStream rxBuffer = new(4096);
+    private BinaryWriter? txWriter;
+    private BinaryReader? rxReader;
     private long tick;
+
+    private sealed class PairIgnoreCaseComparer : IEqualityComparer<(string A, string B)>
+    {
+        public static readonly PairIgnoreCaseComparer Instance = new();
+        public bool Equals((string A, string B) x, (string A, string B) y) =>
+            string.Equals(x.A, y.A, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(x.B, y.B, StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode((string A, string B) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.A),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.B));
+    }
 
     private void MapWires(IReadOnlyList<string[]> links)
     {
@@ -42,6 +58,10 @@ public sealed partial class RenodeSession
         }
         foreach (var port in canPorts)
             if (wires.TryAdd(port.Board + "." + port.Name, next)) next++;
+        for (int i = 0; i < uartPorts.Count; i++)
+            uartIndex[uartPorts[i]] = checked((byte)i);
+        foreach (var port in canPorts)
+            wireIndex[port] = wires[port.Board + "." + port.Name];
     }
 
     private void Configure(BinaryWriter setup, BoardStorage[] stores)
@@ -80,7 +100,7 @@ public sealed partial class RenodeSession
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             txBuffer.Position = 0;
-            using var writer = new BinaryWriter(txBuffer, System.Text.Encoding.UTF8, true);
+            var writer = txWriter ??= new BinaryWriter(txBuffer, System.Text.Encoding.UTF8, true);
             writer.Write(tick);
             foreach (var board in boards)
             {
@@ -91,22 +111,26 @@ public sealed partial class RenodeSession
                 WriteVector(writer, sample.AngularVelocity, 0.0010652644360316953);
             }
             writer.Write(checked((ushort)serial.Count));
-            foreach (var packet in serial)
+            for (int i = 0; i < serial.Count; i++)
             {
-                int index = uartPorts.IndexOf((packet.BoardId, packet.Peripheral));
-                if (index == -1) throw new InvalidDataException($"Unknown UART {packet.BoardId}.{packet.Peripheral}");
-                writer.Write((byte)index);
+                var packet = serial[i];
+                if (!uartIndex.TryGetValue((packet.BoardId, packet.Peripheral), out byte index))
+                    throw new InvalidDataException($"Unknown UART {packet.BoardId}.{packet.Peripheral}");
+                writer.Write(index);
                 writer.Write(checked((ushort)packet.Data.Length));
                 writer.Write(packet.Data);
             }
-            foreach (var channel in cdc) channel.WriteRequest(writer);
+            for (int i = 0; i < cdc.Count; i++) cdc[i].WriteRequest(writer);
             writer.Write(checked((ushort)can.Count));
-            foreach (var packet in can)
+            for (int i = 0; i < can.Count; i++)
             {
+                var packet = can[i];
                 var frame = packet.Frame;
                 if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff) || frame.Data.Length > 8)
                     throw new InvalidDataException("Invalid classical CAN frame.");
-                writer.Write(wires[packet.BoardId + "." + packet.Bus]);
+                if (!wireIndex.TryGetValue((packet.BoardId, packet.Bus), out byte wireId))
+                    throw new InvalidDataException($"Unknown CAN bus {packet.BoardId}.{packet.Bus}");
+                writer.Write(wireId);
                 writer.Write(Math.Max(frame.TimestampUs, tick * 1000));
                 writer.Write(frame.Id);
                 writer.Write(frame.Extended);
@@ -146,8 +170,10 @@ public sealed partial class RenodeSession
 
     private BusFrame[] ReadArrivals()
     {
-        using var reader = new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
-        var can = new BusFrame[reader.ReadUInt16()];
+        var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
+        int count = reader.ReadUInt16();
+        if (count == 0) return [];
+        var can = new BusFrame[count];
         for (int i = 0; i < can.Length; i++)
         {
             var port = canPorts[reader.ReadByte()];
@@ -162,7 +188,7 @@ public sealed partial class RenodeSession
 
     private RenodeTick ReadReply(BusFrame[] can)
     {
-        using var reader = new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
+        var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
         long time = reader.ReadInt64();
         var status = new BoardStatus[boards.Length];
         for (int i = 0; i < status.Length; i++)

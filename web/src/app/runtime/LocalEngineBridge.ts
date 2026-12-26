@@ -15,8 +15,9 @@ import {
 } from '@/contracts';
 import { VT13_KEY_BITMASK_MAP } from '@/input';
 import { offlineLogger } from '@/logging';
-import type { LocalEngineClient, Mid360FrameBatch } from '@/net';
+import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
+import { setDefaultSimRenderEngineTransport } from '@/render/SimRenderShmBackend';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState, Vt13ControlState } from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
@@ -256,6 +257,10 @@ export class LocalEngineBridge {
   private lastRefereeSyncMs = 0;
   private lastSyncedRefereeStage: number | null = null;
   private lastSyncedRefereeResetSeq: number | null = null;
+  private openedShmKey: string | null = null;
+  private lastNonSimRenderBackendId: RenderBackendId | null = null;
+  private simRenderSwitchInFlight = false;
+  private intentionalSimRenderStop = false;
   private bound = false;
   private disposed = false;
 
@@ -271,7 +276,10 @@ export class LocalEngineBridge {
   async initLoggerEnvironment(appVersion: string): Promise<void> {
     const store = useAppStore.getState();
     await offlineLogger.init().catch(() => {});
-    offlineLogger.setLevel(store.logLevel);
+    const persistedLevel = offlineLogger.getLevel();
+    if (store.logLevel !== persistedLevel) {
+      useAppStore.setState({ logLevel: persistedLevel });
+    }
     offlineLogger.updateEnvironment({
       appVersion,
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
@@ -291,6 +299,9 @@ export class LocalEngineBridge {
     if (this.bound) return;
     this.bound = true;
     this.disposed = false;
+    if (typeof this.localEngine.sendRequest === 'function') {
+      setDefaultSimRenderEngineTransport(this.localEngine);
+    }
 
     const store = useAppStore.getState();
     store.registerCommands({
@@ -458,6 +469,7 @@ export class LocalEngineBridge {
         this.lastRefereeSyncMs = 0;
         this.lastSyncedRefereeStage = null;
         this.lastSyncedRefereeResetSeq = null;
+        this.openedShmKey = null;
         if (s.capabilities.localEngineConnected) {
           s.clearLocalEngineConnection();
           offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
@@ -476,11 +488,38 @@ export class LocalEngineBridge {
       if (push.simRender) {
         s.setSimRenderStatus(push.simRender);
         if (push.simRender.running && push.simRender.shmName && this.shell.hasSimRenderShmBridge()) {
-          void this.shell.openSimRenderShm(
-            push.simRender.shmName,
-            push.simRender.width || 1280,
-            push.simRender.height || 720,
-          );
+          const w = push.simRender.width || 1280;
+          const h = push.simRender.height || 720;
+          const nextKey = `${push.simRender.shmName}|${w}|${h}`;
+          if (nextKey !== this.openedShmKey) {
+            this.openedShmKey = nextKey;
+            void this.shell
+              .openSimRenderShm(push.simRender.shmName, w, h)
+              .then((res) => {
+                if (res && !res.ok && this.openedShmKey === nextKey) {
+                  this.openedShmKey = null;
+                }
+              })
+              .catch(() => {
+                if (this.openedShmKey === nextKey) this.openedShmKey = null;
+              });
+          }
+        } else if (!push.simRender.running) {
+          this.openedShmKey = null;
+          if (
+            !this.intentionalSimRenderStop &&
+            !this.simRenderSwitchInFlight &&
+            s.activeRenderBackendId === 'simrender-shm'
+          ) {
+            if (this.shell.isElectron()) {
+              void this.shell.closeSimRenderShm();
+            }
+            const fallbackBackend: RenderBackendId =
+              this.lastNonSimRenderBackendId ??
+              (s.capabilities.hasWebGpu ? 'three-webgpu' : 'three-webgl2');
+            s.setActiveRenderBackendId(fallbackBackend);
+            s.pushToast('error', '本地渲染器异常退出，已自动切回浏览器 GPU 渲染');
+          }
         }
       }
     });
@@ -488,9 +527,7 @@ export class LocalEngineBridge {
 
     // 4. Live MCU HIL status notifications
     const unsubHilStatus = this.localEngine.onMcuHilStatus((status) => {
-      if (Array.isArray(status.boards)) {
-        useAppStore.getState().setMcuBoards(status.boards);
-      }
+      this.applyMcuHilStatusToRuntime(status);
     });
     this.cleanupFns.push(unsubHilStatus);
 
@@ -583,6 +620,61 @@ export class LocalEngineBridge {
     }
   }
 
+  private clearCachedMcuHilPose(): void {
+    (this.localEngine as { clearLatestMcuHilPose?: () => void }).clearLatestMcuHilPose?.();
+  }
+
+  private applyMcuHilStatusToRuntime(status: McuHilStatusPayload | null | undefined): void {
+    if (!status || this.disposed) return;
+    const st = useAppStore.getState();
+    if (Array.isArray(status.boards)) {
+      st.setMcuBoards(status.boards);
+    }
+    const ext = status as McuHilStatusPayload & {
+      cpuLoadPct?: number;
+      loadPct?: number;
+      systemCpuPct?: number;
+    };
+    const rawLoad =
+      typeof ext.cpuLoadPct === 'number' && Number.isFinite(ext.cpuLoadPct)
+        ? ext.cpuLoadPct
+        : typeof ext.loadPct === 'number' && Number.isFinite(ext.loadPct)
+          ? ext.loadPct
+          : undefined;
+    const rawSystemCpu =
+      typeof ext.systemCpuPct === 'number' && Number.isFinite(ext.systemCpuPct)
+        ? ext.systemCpuPct
+        : undefined;
+
+    if (status.running) {
+      if (st.controlSource !== 'mcu') return;
+      const rtf = Number.isFinite(status.localRobotTimeScale)
+        ? Math.max(0, status.localRobotTimeScale)
+        : 0;
+      st.setMcuRuntime({
+        phase: 'running',
+        rtf,
+        loadPct: rawLoad ?? st.mcuRuntime.loadPct,
+        systemCpuPct: rawSystemCpu ?? st.mcuRuntime.systemCpuPct,
+        error: null,
+      });
+      return;
+    }
+
+    this.clearCachedMcuHilPose();
+    if (status.error && status.error.trim().length > 0) {
+      st.setMcuRuntime({
+        phase: 'error',
+        rtf: 0,
+        loadPct: -1,
+        ...(rawSystemCpu !== undefined ? { systemCpuPct: rawSystemCpu } : {}),
+        error: status.error,
+      });
+    } else {
+      st.resetMcuRuntime('idle');
+    }
+  }
+
   private dispatchMcuStartHil(desiredKey: string): void {
     const s = useAppStore.getState();
     const seq = ++this.hilSyncSeq;
@@ -590,6 +682,15 @@ export class LocalEngineBridge {
     this.lastRefereeSyncMs = 0;
     this.lastSyncedRefereeStage = null;
     this.lastSyncedRefereeResetSeq = null;
+
+    this.clearCachedMcuHilPose();
+    s.setMcuRuntime({
+      phase: 'starting',
+      rtf: 0,
+      loadPct: -1,
+      systemCpuPct: -1,
+      error: null,
+    });
 
     offlineLogger.info(
       'MCU',
@@ -606,9 +707,7 @@ export class LocalEngineBridge {
       })
       .then((status) => {
         if (this.disposed || seq !== this.hilSyncSeq) return;
-        if (Array.isArray(status?.boards)) {
-          useAppStore.getState().setMcuBoards(status.boards);
-        }
+        this.applyMcuHilStatusToRuntime(status);
         if (status?.running && useAppStore.getState().matchSnapshot) {
           this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
         } else if (status?.error) {
@@ -623,6 +722,12 @@ export class LocalEngineBridge {
         if (this.activeHilKey === desiredKey) {
           this.activeHilKey = null;
         }
+        useAppStore.getState().setMcuRuntime({
+          phase: 'error',
+          rtf: 0,
+          loadPct: -1,
+          error: msg,
+        });
         useAppStore.getState().pushToast('error', `单片机仿真启动失败: ${msg}`);
       });
   }
@@ -662,6 +767,10 @@ export class LocalEngineBridge {
       this.lastRefereeSyncMs = 0;
       this.lastSyncedRefereeStage = null;
       this.lastSyncedRefereeResetSeq = null;
+      this.clearCachedMcuHilPose();
+      if (s.mcuRuntime.phase !== 'idle') {
+        s.resetMcuRuntime('idle');
+      }
 
       if (this.localEngine.isConnected() && s.lease.isSelfActiveController) {
         const reason =
@@ -674,8 +783,8 @@ export class LocalEngineBridge {
         void this.localEngine
           .mcuStopHil(reason)
           .then((status) => {
-            if (!this.disposed && Array.isArray(status?.boards)) {
-              useAppStore.getState().setMcuBoards(status.boards);
+            if (!this.disposed && status) {
+              this.applyMcuHilStatusToRuntime(status);
             }
           })
           .catch(() => {});
@@ -731,8 +840,9 @@ export class LocalEngineBridge {
   }
 
   probeSilently(): void {
+    // Pure Web and Desktop App run completely independently; never silently auto-connect
+    // to a running localhost Desktop engine on Web page boot (connect only during explicit handoff).
     if (!this.shell.isElectron()) {
-      void this.localEngine.probeAndConnect({ mode: 'auto-silent' }).catch(() => {});
       return;
     }
     void this.probeElectronEngineWithBackoff(0);
@@ -905,13 +1015,27 @@ export class LocalEngineBridge {
       s.setDesktopHandoffState(markDesktopHandoffParked(s.desktopHandoffState));
     }
 
-    // Automatically log Web out to spectator so desktop never hits double-login / dual-driver conflict.
-    if (s.selectedTeam !== 'spectator' || s.selectedRobotId !== 0) {
-      if (s.commands.selectSeat) {
-        void s.commands.selectSeat(0, 1);
+    // Terminate ALL web session & multiplayer activity so Web and Desktop never double-connect.
+    if (s.currentRoom || s.roomMembers.length > 0) {
+      if (s.commands.leaveRoom) {
+        void s.commands.leaveRoom();
       } else {
-        s.setSelectedTeam('spectator');
-        s.setSelectedRobotId(0);
+        s.setCurrentRoom(null);
+        s.setRoomMembers([]);
+      }
+    }
+
+    s.setSelectedTeam('spectator');
+    s.setSelectedRobotId(0);
+    s.closeAllOverlays();
+    s.setScreen('menu');
+
+    // Close the probe WebSocket in pure Web mode (Web and Desktop run independently).
+    if (!this.shell.isElectron() && typeof this.localEngine.disconnect === 'function') {
+      try {
+        this.localEngine.disconnect();
+      } catch {
+        // Ignore disconnect errors on mock clients
       }
     }
 
@@ -923,9 +1047,9 @@ export class LocalEngineBridge {
       }
     }
 
-    // Pause Web audio cleanly while parked in Desktop.
+    // Stop Web audio cleanly after handing off to Desktop without clobbering saved user mute pref.
     audioManager.stopBgm();
-    audioManager.setMuted(true);
+    audioManager.setMuted(true, { persist: false });
     this.parkedAudioByHandoff = true;
   }
 
@@ -962,10 +1086,11 @@ export class LocalEngineBridge {
             if (!this.shell.isElectron()) {
               this.evaluateWebDesktopVersion(welcome.engineVersion);
               this.parkWebSessionForDesktop();
+            } else {
+              useAppStore
+                .getState()
+                .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
             }
-            useAppStore
-              .getState()
-              .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
           } else {
             this.scheduleWakeupFollowup(attempt + 1);
           }
@@ -1019,7 +1144,6 @@ export class LocalEngineBridge {
 
     if (welcome) {
       this.evaluateWebDesktopVersion(welcome.engineVersion);
-      useAppStore.getState().pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
       this.parkWebSessionForDesktop();
       return;
     }
@@ -1037,10 +1161,14 @@ export class LocalEngineBridge {
     this.clearHandoffTimeoutTimer();
     this.clearMcuConfigDebounceTimer();
     const st = useAppStore.getState();
+    const wasParked = st.desktopHandoffState.status === 'parked-in-desktop';
     st.setDesktopHandoffState(cancelOrResumeWebHandoff(st.desktopHandoffState));
+    if (wasParked) {
+      st.setScreen('menu');
+    }
     if (this.parkedAudioByHandoff) {
       this.parkedAudioByHandoff = false;
-      audioManager.setMuted(!st.audioConfig.enabled);
+      audioManager.setMuted(!st.audioConfig.enabled, { persist: false });
     }
   }
 
@@ -1131,6 +1259,90 @@ export class LocalEngineBridge {
       });
   }
 
+  private waitForSimRenderStatusPush(
+    timeoutMs: number,
+  ): Promise<import('@/contracts').SimRenderStatus> {
+    const snap =
+      typeof this.localEngine.getSnapshot === 'function'
+        ? this.localEngine.getSnapshot()?.simRender
+        : null;
+    if (snap?.running && snap.shmName) {
+      return Promise.resolve(snap);
+    }
+    if (typeof this.localEngine.onStatePush !== 'function') {
+      return Promise.reject(new Error('无法等待本地渲染器就绪状态'));
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        fn();
+      };
+      const timer = setTimeout(() => {
+        finish(() => reject(new Error('本地渲染器初始化超时')));
+      }, timeoutMs);
+
+      unsub = this.localEngine.onStatePush((push) => {
+        const sr = push?.simRender;
+        if (!sr) return;
+        if (sr.running && sr.shmName) {
+          finish(() => resolve(sr));
+        } else if (!sr.running) {
+          finish(() => reject(new Error('本地渲染器启动中断，请检查日志')));
+        }
+      });
+    });
+  }
+
+  private waitForFirstSimRenderFrame(timeoutMs: number): Promise<void> {
+    const bridge = this.shell.getBridge();
+    const onSimRenderFrame = bridge?.onSimRenderFrame;
+    if (!onSimRenderFrame) {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let unsubFrame: (() => void) | void;
+      let unsubPush: (() => void) | null = null;
+
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (typeof unsubFrame === 'function') unsubFrame();
+        unsubPush?.();
+        fn();
+      };
+
+      const timer = setTimeout(() => {
+        finish(() => reject(new Error('本地渲染器首帧等待超时')));
+      }, timeoutMs);
+
+      unsubFrame = onSimRenderFrame((frame) => {
+        if (frame && (frame.pixels || frame.data) && frame.width > 0 && frame.height > 0) {
+          bridge?.ackSimRenderFrame?.();
+          finish(() => resolve());
+        }
+      });
+
+      if (typeof this.localEngine.onStatePush === 'function') {
+        unsubPush = this.localEngine.onStatePush((push) => {
+          if (push?.simRender && !push.simRender.running) {
+            finish(() => reject(new Error('本地渲染器在加载场景时意外退出')));
+          }
+        });
+      }
+
+      bridge?.requestSimRenderFrameReplay?.();
+    });
+  }
+
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
     const store = useAppStore.getState();
     const prevBackendId = store.activeRenderBackendId;
@@ -1148,36 +1360,111 @@ export class LocalEngineBridge {
         store.pushToast('warning', '本地渲染器需使用桌面端');
         return;
       }
+      if (this.simRenderSwitchInFlight) {
+        store.pushToast('info', '本地渲染器正在启动中，请稍候…');
+        return;
+      }
+
+      this.simRenderSwitchInFlight = true;
+      if (prevBackendId !== 'simrender-shm') {
+        this.lastNonSimRenderBackendId = prevBackendId;
+      }
+      const alreadyRunning = Boolean(store.simRenderStatus.running && store.simRenderStatus.shmName);
+      if (!alreadyRunning && this.shell.hasSimRenderShmBridge()) {
+        store.pushToast('info', '正在启动本地渲染器，首次启动编译着色器可能需要 10–25 秒…');
+      }
+
       try {
         const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
         const cssWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
         const cssHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
-        const res = await this.localEngine.configureSimRender({
+        const configurePayload = {
           enabled: true,
           width: Math.max(640, Math.round(cssWidth * dpr)),
           height: Math.max(360, Math.round(cssHeight * dpr)),
           adapterId: store.renderQuality.selectedAdapterId,
+          arenaId: store.arenaId,
+          venueId: store.venueId,
           quality: store.renderQuality,
-        });
+        };
+
+        let res;
+        try {
+          res = await this.localEngine.configureSimRender(configurePayload);
+        } catch (cfgErr) {
+          const msg = cfgErr instanceof Error ? cfgErr.message : String(cfgErr);
+          if (/timed out after/i.test(msg)) {
+            // Cold discrete GPU wakeup may exceed the 5s default WS request timeout; wait for status push.
+            res = await this.waitForSimRenderStatusPush(30_000);
+          } else {
+            throw cfgErr;
+          }
+        }
+
+        if (this.disposed) return;
         store.setSimRenderStatus(res);
-        if (res.shmName && this.shell.hasSimRenderShmBridge()) {
-          await this.shell.openSimRenderShm(res.shmName, res.width, res.height);
+
+        if (!res || !res.running || !res.shmName) {
+          throw new Error('未能初始化共享显存画面，请确认本地渲染器及原生资产完整');
+        }
+
+        if (this.shell.hasSimRenderShmBridge()) {
+          const w = res.width || configurePayload.width;
+          const h = res.height || configurePayload.height;
+          const nextKey = `${res.shmName}|${w}|${h}`;
+          const shmRes = await this.shell.openSimRenderShm(res.shmName, w, h);
+          if (shmRes && !shmRes.ok) {
+            this.openedShmKey = null;
+            this.intentionalSimRenderStop = true;
+            await this.localEngine
+              .configureSimRender({ enabled: false, width: 1280, height: 720 })
+              .catch(() => {});
+            this.intentionalSimRenderStop = false;
+            throw new Error(shmRes.error || '共享显存打开失败');
+          }
+          this.openedShmKey = nextKey;
+
+          // Keep Three.js rendering smoothly until SimRender publishes Frame 1 (zero black screen).
+          try {
+            await this.waitForFirstSimRenderFrame(45_000);
+          } catch (frameErr) {
+            this.openedShmKey = null;
+            this.intentionalSimRenderStop = true;
+            await this.shell.closeSimRenderShm();
+            await this.localEngine
+              .configureSimRender({ enabled: false, width: 1280, height: 720 })
+              .catch(() => {});
+            this.intentionalSimRenderStop = false;
+            throw frameErr;
+          }
         }
       } catch (err) {
-        store.pushToast(
-          'error',
-          `本地渲染器启动失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        if (!this.disposed) {
+          useAppStore
+            .getState()
+            .pushToast(
+              'error',
+              `本地渲染器启动失败: ${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
         return;
+      } finally {
+        this.simRenderSwitchInFlight = false;
       }
     } else if (prevBackendId === 'simrender-shm') {
-      if (this.shell.isElectron()) {
-        await this.shell.closeSimRenderShm();
-      }
-      if (this.localEngine.isConnected()) {
-        await this.localEngine
-          .configureSimRender({ enabled: false, width: 1280, height: 720 })
-          .catch(() => {});
+      this.intentionalSimRenderStop = true;
+      this.openedShmKey = null;
+      try {
+        if (this.shell.isElectron()) {
+          await this.shell.closeSimRenderShm();
+        }
+        if (this.localEngine.isConnected()) {
+          await this.localEngine
+            .configureSimRender({ enabled: false, width: 1280, height: 720 })
+            .catch(() => {});
+        }
+      } finally {
+        this.intentionalSimRenderStop = false;
       }
     }
 
@@ -1214,8 +1501,10 @@ export class LocalEngineBridge {
       if (Array.isArray(resp?.boards)) {
         useAppStore.getState().setMcuBoards(resp.boards);
       }
-    } catch {
-      // Errors surfaced via telemetry/faultText or ignored if disconnected.
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      offlineLogger.warn('MCU', `mcu.openOcdToggle failed (${boardId}, ${enabled}): ${msg}`);
+      useAppStore.getState().pushToast('error', `SWD 调试开关切换失败: ${msg}`);
     }
   }
 
@@ -1225,8 +1514,10 @@ export class LocalEngineBridge {
       if (Array.isArray(resp?.boards)) {
         useAppStore.getState().setMcuBoards(resp.boards);
       }
-    } catch {
-      // ignore if disconnected
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      offlineLogger.warn('MCU', `mcu.resetBoard failed (${boardId}): ${msg}`);
+      useAppStore.getState().pushToast('error', `板卡重启失败 (${boardId}): ${msg}`);
     }
   }
 
@@ -1375,6 +1666,10 @@ export class LocalEngineBridge {
     this.activeHilKey = null;
     this.wslListFetchedForConnection = false;
     this.parkedAudioByHandoff = false;
+    this.openedShmKey = null;
+    this.simRenderSwitchInFlight = false;
+    this.intentionalSimRenderStop = false;
+    setDefaultSimRenderEngineTransport(null);
     this.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.clearMcuConfigDebounceTimer();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import type { ArenaPropLightTarget } from './arenaPropSetup';
 import {
+  CORE_ALIGN_GREEN,
   CORE_UNLIT_FROSTED,
   CRYSTAL_GLASS_TINT,
   DART_GREEN,
@@ -21,35 +22,65 @@ export interface ArenaPropHpTracker {
   outpostMaxHp: number;
 }
 
-const TECH_CORE_ACTIVE_TRACKS: readonly (keyof NonNullable<RenderPropState['redCoreJoints']>)[] = [
-  'shoulder',
-  'elbow',
-  'wrist',
-  'yaw',
-  'spin',
-  'roll',
-  'lift',
-];
+export interface TechCoreLightStyle {
+  teamColor: THREE.Color;
+  unlitColor: THREE.Color;
+  diffuserDark: THREE.Color;
+  litColorScale: number;
+  idleBarIntensity: number;
+  activeIntensity: number;
+  whiteActiveIntensity: number;
+}
 
-const _tmpWorkCol = new THREE.Color();
+const RED_CORE_STYLE: TechCoreLightStyle = {
+  teamColor: TEAM_RED,
+  unlitColor: CORE_UNLIT_FROSTED,
+  diffuserDark: DIFFUSER_DARK,
+  litColorScale: 0.14,
+  idleBarIntensity: 5.8,
+  activeIntensity: 7.2,
+  whiteActiveIntensity: 6.8,
+};
 
-function isTechCoreDeployed(props: RenderPropState, team: 0 | 1): boolean {
-  const turnDeg = team === 0 ? props.redCoreTurnDeg : props.blueCoreTurnDeg;
-  if (typeof turnDeg === 'number' && Math.abs(turnDeg) > 0.5) return true;
-  const joints = team === 0 ? props.redCoreJoints : props.blueCoreJoints;
-  if (!joints) return false;
-  for (const key of TECH_CORE_ACTIVE_TRACKS) {
-    const val = joints[key];
-    if (typeof val === 'number' && Math.abs(val) > 0.5) return true;
-  }
-  if (
-    typeof joints.pitch === 'number' &&
-    Math.abs(joints.pitch) > 0.5 &&
-    Math.abs(joints.pitch - 45) > 0.5
-  ) {
-    return true;
-  }
-  return false;
+const BLUE_CORE_STYLE: TechCoreLightStyle = {
+  teamColor: TEAM_BLUE,
+  unlitColor: CORE_UNLIT_FROSTED,
+  diffuserDark: DIFFUSER_DARK,
+  litColorScale: 0.14,
+  idleBarIntensity: 5.8,
+  activeIntensity: 7.2,
+  whiteActiveIntensity: 6.8,
+};
+
+function fract(value: number): number {
+  const f = value - Math.floor(value);
+  return f >= 1 ? 0 : f;
+}
+
+/**
+ * Convert a Tech Core roll angle in degrees (`-90..+90`) to its 37-tick slot index (`0..36`, 5°/tick).
+ * Matches `Core::tick` (`clamp(floor((angleDeg + 90) / 5 + 0.5), 0, 36)`).
+ */
+export function coreAngleToTickSlot(angleDeg: number): number {
+  if (!Number.isFinite(angleDeg)) return 18;
+  return THREE.MathUtils.clamp(Math.floor((angleDeg + 90) / 5 + 0.5), 0, 36);
+}
+
+/**
+ * Match a physical 36-slot arc diffuser index (`0..17, 19..36`) against a tick index (`0..36`).
+ * At 0° apex (`tick === 18`), both adjacent slots `17` and `19` illuminate simultaneously.
+ */
+export function matchesCoreTickSlot(slot: number, tick: number): boolean {
+  return tick === 18 ? slot === 17 || slot === 19 : slot === tick;
+}
+
+export function resolveTechCoreStage(stage: number | undefined): number {
+  if (typeof stage !== 'number' || !Number.isFinite(stage)) return 0;
+  return THREE.MathUtils.clamp(Math.trunc(stage), 0, 8);
+}
+
+export function resolveTechCoreAngleDeg(angle: number | undefined, fallback: number): number {
+  return typeof angle === 'number' && Number.isFinite(angle) ? angle : fallback;
 }
 
 function applyDartGuideLed(
@@ -120,9 +151,15 @@ function updateEnergyRuneTarget(
             : activeFlowTex;
       }
     }
-    if (material.emissiveMap !== desiredMap) {
+    const prevMap = material.emissiveMap;
+    if (prevMap !== desiredMap) {
       material.emissiveMap = desiredMap;
-      material.needsUpdate = true;
+      // Only rebuild shader/NodeBuilder when toggling USE_EMISSIVEMAP (`null <-> Texture`);
+      // in-place DataTexture updates (`texture.needsUpdate = true`) & Texture->Texture swaps
+      // avoid 51 Hz WebGPU bind-group/material churn during active Power Rune.
+      if (Boolean(prevMap) !== Boolean(desiredMap)) {
+        material.needsUpdate = true;
+      }
     }
 
     material.emissive.copy(teamCol);
@@ -296,40 +333,136 @@ function updateCrystalSleeveTarget(
   }
 }
 
-function updateTechCoreTarget(
-  target: ArenaPropLightTarget,
-  teamCol: THREE.Color,
-  coreActive: boolean,
-  coreWave: number,
+/**
+ * Evaluates all 9 official 2027 Tech Core LED stages (`0..8`) across all 3 light zones
+ * (`role 7` 36-slot arc, `role 8` side strips, `role 9` MARK vision reticle).
+ * Updates material uniforms only (zero `material.needsUpdate` churn).
+ */
+export function applyTechCoreLightState(
+  material: THREE.MeshStandardMaterial,
+  lightRole: number,
+  slot: number,
+  stage: number,
+  targetDeg: number,
+  rollDeg: number,
+  timeSec: number,
+  style: TechCoreLightStyle,
 ): void {
-  const { material, lightRole, slot } = target;
+  const {
+    teamColor,
+    unlitColor,
+    diffuserDark,
+    litColorScale,
+    idleBarIntensity,
+    activeIntensity,
+    whiteActiveIntensity,
+  } = style;
+
   if (lightRole === 7) {
-    if (!coreActive) {
+    if (stage === 0) {
       material.emissive.copy(OFF);
       material.emissiveIntensity = 0;
-      material.color.copy(CORE_UNLIT_FROSTED);
+      material.color.copy(unlitColor);
       return;
     }
-    const posNorm = (slot > 18 ? slot - 1 : slot) / 36;
-    const tail = (coreWave - posNorm + 1) % 1;
-    const glow = tail < 0.22 ? 1 - THREE.MathUtils.smoothstep(tail, 0.02, 0.22) : 0;
-    if (glow > 0.03) {
-      _tmpWorkCol.copy(teamCol).lerp(WHITE, 0.30 * glow);
-      material.emissive.copy(_tmpWorkCol);
-      material.emissiveIntensity = 3.6 + 4.8 * glow;
-      material.color.copy(CORE_UNLIT_FROSTED);
+
+    if (stage === 1) {
+      const pos = slot > 18 ? slot - 1 : slot;
+      const tail = fract(timeSec * 0.6 - pos / 36);
+      const glow = 1 - THREE.MathUtils.smoothstep(tail, 0.025, 0.24);
+      if (glow > 0.005) {
+        material.emissive.copy(WHITE);
+        material.emissiveIntensity = whiteActiveIntensity * glow;
+        material.color.copy(unlitColor);
+      } else {
+        material.emissive.copy(OFF);
+        material.emissiveIntensity = 0;
+        material.color.copy(unlitColor);
+      }
+      return;
+    }
+
+    if (stage >= 2 && stage <= 5) {
+      const on = fract(timeSec * 1.0) < 0.5;
+      if (on) {
+        material.emissive.copy(WHITE);
+        material.emissiveIntensity = whiteActiveIntensity;
+        material.color.copy(WHITE).multiplyScalar(litColorScale);
+      } else {
+        material.emissive.copy(OFF);
+        material.emissiveIntensity = 0;
+        material.color.copy(unlitColor);
+      }
+      return;
+    }
+
+    if (stage === 6) {
+      const targetTick = coreAngleToTickSlot(targetDeg);
+      const currentTick = coreAngleToTickSlot(rollDeg);
+      if (matchesCoreTickSlot(slot, targetTick)) {
+        material.emissive.copy(teamColor);
+        material.emissiveIntensity = activeIntensity;
+        material.color.copy(teamColor).multiplyScalar(litColorScale);
+      } else if (matchesCoreTickSlot(slot, currentTick)) {
+        material.emissive.copy(WHITE);
+        material.emissiveIntensity = whiteActiveIntensity;
+        material.color.copy(WHITE).multiplyScalar(litColorScale);
+      } else {
+        material.emissive.copy(OFF);
+        material.emissiveIntensity = 0;
+        material.color.copy(unlitColor);
+      }
+      return;
+    }
+
+    if (stage === 7) {
+      const targetTick = coreAngleToTickSlot(targetDeg);
+      if (matchesCoreTickSlot(slot, targetTick)) {
+        material.emissive.copy(CORE_ALIGN_GREEN);
+        material.emissiveIntensity = activeIntensity;
+        material.color.copy(CORE_ALIGN_GREEN).multiplyScalar(litColorScale);
+      } else {
+        material.emissive.copy(OFF);
+        material.emissiveIntensity = 0;
+        material.color.copy(unlitColor);
+      }
+      return;
+    }
+
+    // stage === 8: Confirmed / Recycling -> 3 Hz WHITE blink
+    const on = fract(timeSec * 3.0) < 0.5;
+    if (on) {
+      material.emissive.copy(WHITE);
+      material.emissiveIntensity = activeIntensity;
+      material.color.copy(WHITE).multiplyScalar(litColorScale);
     } else {
       material.emissive.copy(OFF);
       material.emissiveIntensity = 0;
-      material.color.copy(CORE_UNLIT_FROSTED);
+      material.color.copy(unlitColor);
     }
     return;
   }
 
-  // Inner pedestal bars (8) & square socket reticle (9)
-  material.emissive.copy(teamCol);
-  material.emissiveIntensity = coreActive ? 7.2 : 5.8;
-  material.color.copy(teamCol).multiplyScalar(0.14);
+  // Group 2 (role 8, side strips) & Group 3 (role 9, MARK vision reticle)
+  let hz = 0;
+  if (stage === 2) {
+    hz = 1;
+  } else if (stage === 3) {
+    hz = lightRole === 9 ? 3 : 1;
+  } else if (stage === 4 || stage === 8) {
+    hz = 3;
+  }
+
+  const on = hz === 0 ? true : fract(timeSec * hz) < 0.5;
+  if (on) {
+    material.emissive.copy(teamColor);
+    material.emissiveIntensity = stage === 0 ? idleBarIntensity : activeIntensity;
+    material.color.copy(teamColor).multiplyScalar(litColorScale);
+  } else {
+    material.emissive.copy(OFF);
+    material.emissiveIntensity = 0;
+    material.color.copy(diffuserDark);
+  }
 }
 
 /**
@@ -352,22 +485,23 @@ export function updateArenaPropEmissiveMaterials(
   const baseMaxHp = Math.max(1, hpTracker.baseMaxHp);
   const outpostMaxHp = Math.max(1, hpTracker.outpostMaxHp);
 
-  const coreWave = (timeSec * 0.6) % 1;
   const litMask5 = props.powerRuneLitMask & 0x1f;
   const lockedMask5 = props.powerRuneLockedMask & 0x1f;
   const runeAnyActive = litMask5 !== 0 || lockedMask5 !== 0;
   const runeAllCompleted = lockedMask5 === 0x1f;
   const runeLarge = Boolean(props.powerRuneLargeMode);
   const runeProgress = props.powerRuneProgress ?? 0;
-  const redCoreActive = isTechCoreDeployed(props, 0);
-  const blueCoreActive = isTechCoreDeployed(props, 1);
+  const redCoreStage = resolveTechCoreStage(props.redCoreStage);
+  const blueCoreStage = resolveTechCoreStage(props.blueCoreStage);
+  const redCoreTargetDeg = resolveTechCoreAngleDeg(props.redCoreTargetDeg, 45);
+  const blueCoreTargetDeg = resolveTechCoreAngleDeg(props.blueCoreTargetDeg, 45);
+  const redCoreRollDeg = resolveTechCoreAngleDeg(props.redCoreJoints?.roll, 0);
+  const blueCoreRollDeg = resolveTechCoreAngleDeg(props.blueCoreJoints?.roll, 0);
 
   if (runePatterns && runeAnyActive && !runeAllCompleted) {
     redrawEnergyRuneFlowArm(runePatterns, timeSec, runeLarge, runeProgress);
   }
-  const activeFlowTex = runePatterns
-    ? runePatterns.flowArmTextures[runePatterns.flowActiveSlot]
-    : null;
+  const activeFlowTex = runePatterns ? runePatterns.flowArmTexture : null;
 
   for (const target of targets) {
     const { material, lightRole, team } = target;
@@ -420,7 +554,16 @@ export function updateArenaPropEmissiveMaterials(
     }
 
     if (lightRole === 7 || lightRole === 8 || lightRole === 9) {
-      updateTechCoreTarget(target, teamCol, team === 0 ? redCoreActive : blueCoreActive, coreWave);
+      applyTechCoreLightState(
+        material,
+        lightRole,
+        target.slot,
+        team === 0 ? redCoreStage : blueCoreStage,
+        team === 0 ? redCoreTargetDeg : blueCoreTargetDeg,
+        team === 0 ? redCoreRollDeg : blueCoreRollDeg,
+        timeSec,
+        team === 0 ? RED_CORE_STYLE : BLUE_CORE_STYLE,
+      );
       continue;
     }
 

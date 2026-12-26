@@ -188,6 +188,12 @@ interface WebGlReflectorUniforms {
   uIsLabFlat: THREE.IUniform<number>;
 }
 
+interface SavedLightShadowState {
+  shadow: THREE.LightShadow | null;
+  autoUpdate: boolean;
+  needsUpdate: boolean;
+}
+
 const BIAS_MATRIX = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
   0.0, 0.5, 0.0, 0.5,
@@ -231,6 +237,7 @@ export class SimulatedFloorReflector {
   private readonly textureMatrix = new THREE.Matrix4();
   private readonly scratchBox = new THREE.Box3();
   private readonly scratchMeshBox = new THREE.Box3();
+  private readonly _savedLightStates: SavedLightShadowState[] = [];
 
   constructor(scene: THREE.Scene, isWebGpu: boolean) {
     this.scene = scene;
@@ -440,19 +447,20 @@ export class SimulatedFloorReflector {
     }
 
     // Pause shadow map updates so the reflection pass reuses the already-baked shadow map at 0 shadow cost
-    const savedLightStates: Array<{
-      shadow: THREE.LightShadow;
-      autoUpdate: boolean;
-      needsUpdate: boolean;
-    }> = [];
+    // (reuses hoisted `_savedLightStates` entries -> 0 per-frame allocations)
+    let savedCount = 0;
     for (const child of this.scene.children) {
       const light = child as THREE.Light & { shadow?: THREE.LightShadow };
       if (!light.isLight || !light.shadow || !light.castShadow) continue;
-      savedLightStates.push({
-        shadow: light.shadow,
-        autoUpdate: light.shadow.autoUpdate,
-        needsUpdate: light.shadow.needsUpdate,
-      });
+      let entry = this._savedLightStates[savedCount];
+      if (!entry) {
+        entry = { shadow: null, autoUpdate: false, needsUpdate: false };
+        this._savedLightStates.push(entry);
+      }
+      entry.shadow = light.shadow;
+      entry.autoUpdate = light.shadow.autoUpdate;
+      entry.needsUpdate = light.shadow.needsUpdate;
+      savedCount += 1;
       light.shadow.autoUpdate = false;
       light.shadow.needsUpdate = false;
     }
@@ -495,9 +503,13 @@ export class SimulatedFloorReflector {
       if ('autoUpdate' in renderer.shadowMap && prevRendererShadowAutoUpdate !== undefined) {
         renderer.shadowMap.autoUpdate = prevRendererShadowAutoUpdate;
       }
-      for (const s of savedLightStates) {
-        s.shadow.autoUpdate = s.autoUpdate;
-        s.shadow.needsUpdate = s.needsUpdate;
+      for (let i = 0; i < savedCount; i++) {
+        const s = this._savedLightStates[i];
+        if (s.shadow) {
+          s.shadow.autoUpdate = s.autoUpdate;
+          s.shadow.needsUpdate = s.needsUpdate;
+          s.shadow = null;
+        }
       }
       this.overlayMesh.visible = renderedOk && !this.disposed;
     }
@@ -723,5 +735,6 @@ export class SimulatedFloorReflector {
     this.renderTarget = null;
     this.webglUniforms = null;
     this.webgpuUniforms = null;
+    this._savedLightStates.length = 0;
   }
 }

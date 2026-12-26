@@ -23,6 +23,7 @@ import {
   PEM_PRIVATE_KEY_HEADER,
 } from '@/identity';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena';
 
@@ -168,7 +169,7 @@ export function IdentityModal({
         await pendingAction(record);
       }
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err));
     }
     return true;
   };
@@ -190,7 +191,7 @@ export function IdentityModal({
       downloadPemFile(currentPem, identity.publicPlayerId);
       pushToast('success', `已下载私钥备份：simmaster-identity-${identity.publicPlayerId}.pem`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeRuntimeError(err));
     }
   };
 
@@ -212,7 +213,7 @@ export function IdentityModal({
         setTab('profile');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeRuntimeError(err));
     } finally {
       setBusy(false);
     }
@@ -230,7 +231,7 @@ export function IdentityModal({
       setImportText(text);
       setLoadedFileName(file.name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeRuntimeError(err));
     }
   };
 
@@ -257,7 +258,7 @@ export function IdentityModal({
         setTab('profile');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeRuntimeError(err));
     } finally {
       setBusy(false);
     }
@@ -276,7 +277,7 @@ export function IdentityModal({
       setTab('create');
       pushToast('info', '已从本机删除身份私钥');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeRuntimeError(err));
     } finally {
       setBusy(false);
     }
@@ -428,10 +429,13 @@ export function IdentityModal({
                 <div className="space-y-1">
                   <div className="text-[11px] text-[#95ABC6]">公开选手 UID（12 位）</div>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 px-2.5 py-1.5 rounded-[2px] bg-[#0C1422] border border-[#24364C] text-xs font-mono tracking-wider text-[#36D97C] truncate">
+                    <code
+                      data-identity-modal-uid
+                      className="flex-1 inline-flex items-center h-[30px] px-2.5 rounded-[2px] bg-[#081322] border border-[#00B4D8]/40 text-xs leading-none font-mono font-semibold tracking-wider text-[#7CE6FC] select-all truncate"
+                    >
                       {identity.publicPlayerId}
                     </code>
-                    <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" onClick={() => void copyText(identity.publicPlayerId, 'id')}>
+                    <TacticalActionBtn variant="ghost" className="h-[30px] py-0 px-2.5 text-[11px] leading-none shrink-0" onClick={() => void copyText(identity.publicPlayerId, 'id')}>
                       {copiedField === 'id' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
                       <span>{t('web.common.copy')}</span>
                     </TacticalActionBtn>
@@ -464,7 +468,7 @@ export function IdentityModal({
 
               <div className="flex items-start gap-2 text-[11.5px] text-[#FFE0B5] bg-[#F4A261]/15 border border-[#F4A261]/50 rounded-[3px] px-3 py-2" role="alert">
                 <ShieldAlert className="w-4 h-4 shrink-0 text-[#F4A261] mt-0.5" />
-                <span>该文件/文本为您的<strong>私钥</strong>，请妥善保管切勿公开分享。</span>
+                <span>该文件/文本为<strong>本机私钥</strong>，请妥善保管切勿公开分享。</span>
               </div>
 
               {confirmDelete ? (

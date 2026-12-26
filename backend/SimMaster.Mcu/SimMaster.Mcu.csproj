@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SimMaster.Tests" />
+    <InternalsVisibleTo Include="SimMaster.Engine.Tests" />
     <EmbeddedResource Include="Devices/*.json" />
     <ProjectReference Include="../SimMaster.Core/SimMaster.Core.csproj" />
     <ProjectReference Include="../SimMaster.Physics/SimMaster.Physics.csproj" />

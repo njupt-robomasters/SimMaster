@@ -1,19 +1,13 @@
 # Build & dependencies
 node_modules/
 **/node_modules/
-web/dist/
-desktop/dist/
-desktop/out/
-backend/.artifacts/
-backend/build/
+/build/
 backend/**/bin/
 backend/**/obj/
-backend/SimRender/build/
 
-# Release, preview & temporary outputs
-release/
-dist-preview/
-tmp/
+# Release & temporary outputs
+/release/
+/tmp/
 __pycache__/
 *.pyc
 *.log

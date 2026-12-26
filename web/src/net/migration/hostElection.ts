@@ -22,6 +22,9 @@ export interface AuthorityTieBreakCandidate {
   peerId: string;
   publicPlayerId: string;
   isVerifiedOriginalOwner: boolean;
+  authorityEpoch?: number;
+  memberCount?: number;
+  metaRevision?: number;
   status: HostMigrationStatus;
   unreachableCount: number;
 }
@@ -76,13 +79,25 @@ export interface AuthorityOps {
   requestOwnerReturn: (actingHostPeerId?: string) => boolean;
 }
 
-/** Deterministic total order for same-epoch split-brain conflict resolution (negative => `a` wins). */
+/**
+ * Deterministic total order for split-brain conflict resolution (negative => `a` wins):
+ * verified original owner > healthy/fewer unreachable > higher `(authorityEpoch, memberCount, metaRevision)` > lex `publicPlayerId`/`peerId`.
+ */
 export function compareAuthorityPreference(a: AuthorityTieBreakCandidate, b: AuthorityTieBreakCandidate): number {
   if (a.isVerifiedOriginalOwner !== b.isVerifiedOriginalOwner) return a.isVerifiedOriginalOwner ? -1 : 1;
   const aDeg = a.status === 'degraded-partial-mesh';
   const bDeg = b.status === 'degraded-partial-mesh';
   if (aDeg !== bDeg) return aDeg ? 1 : -1;
   if (a.unreachableCount !== b.unreachableCount) return a.unreachableCount - b.unreachableCount;
+  const aEpoch = typeof a.authorityEpoch === 'number' && Number.isFinite(a.authorityEpoch) ? a.authorityEpoch : 0;
+  const bEpoch = typeof b.authorityEpoch === 'number' && Number.isFinite(b.authorityEpoch) ? b.authorityEpoch : 0;
+  if (aEpoch > 0 && bEpoch > 0 && aEpoch !== bEpoch) return bEpoch - aEpoch;
+  const aMembers = typeof a.memberCount === 'number' && Number.isFinite(a.memberCount) ? a.memberCount : 0;
+  const bMembers = typeof b.memberCount === 'number' && Number.isFinite(b.memberCount) ? b.memberCount : 0;
+  if (aMembers !== bMembers) return bMembers - aMembers;
+  const aMetaRev = typeof a.metaRevision === 'number' && Number.isFinite(a.metaRevision) ? a.metaRevision : 0;
+  const bMetaRev = typeof b.metaRevision === 'number' && Number.isFinite(b.metaRevision) ? b.metaRevision : 0;
+  if (aMetaRev !== bMetaRev) return bMetaRev - aMetaRev;
   const aHasPub = a.publicPlayerId.length > 0;
   const bHasPub = b.publicPlayerId.length > 0;
   if (aHasPub !== bHasPub) return aHasPub ? -1 : 1;
@@ -318,9 +333,54 @@ export function applyInboundHeartbeat(
     return;
   }
 
-  // A healthy acting host must NEVER be dethroned by an unauthenticated higher-epoch heartbeat.
+  const localCandidate = currentAuthorityCandidate(state, ops.callbacks);
+  const remoteUnreachableCount =
+    typeof msg.unreachableCount === 'number' && Number.isSafeInteger(msg.unreachableCount) && msg.unreachableCount >= 0
+      ? msg.unreachableCount : msg.status === 'degraded-partial-mesh' ? 1 : 0;
+  const remoteMemberCount =
+    typeof msg.memberCount === 'number' && Number.isSafeInteger(msg.memberCount) && msg.memberCount >= 0
+      ? msg.memberCount : 0;
+  const remoteMetaRevision =
+    typeof msg.metaRevision === 'number' && Number.isSafeInteger(msg.metaRevision) && msg.metaRevision >= 0
+      ? msg.metaRevision : 0;
+  const remoteCandidate: AuthorityTieBreakCandidate = {
+    peerId: fromPeerId,
+    publicPlayerId: msg.hostPublicId ?? '',
+    isVerifiedOriginalOwner: state.originalHostPeerId !== null && fromPeerId === state.originalHostPeerId,
+    authorityEpoch: msg.authorityEpoch,
+    memberCount: remoteMemberCount,
+    metaRevision: remoteMetaRevision,
+    status: msg.status,
+    unreachableCount: remoteUnreachableCount,
+  };
+
+  // Dual-host split-brain resolution when a local acting host receives a higher-epoch heartbeat:
+  // Only allow step-down when the remote host is a verified original owner OR is a legitimate
+  // majority/reconnected room member (strictly higher memberCount or local degraded partition),
+  // blocking unauthenticated third-party spoofing (SEC-2.2).
   if (wasLocalActing && fromPeerId !== state.selfPeerId && msg.authorityEpoch > state.authorityEpoch) {
-    return;
+    const isKnownVerifiedPeer = Boolean(
+      state.latestCheckpoint?.members?.some(
+        (m) =>
+          (m.peerId === fromPeerId || (msg.hostPublicId && m.publicPlayerId === msg.hostPublicId)) &&
+          m.isVerifiedIdentity,
+      ),
+    );
+    const localMembers = localCandidate.memberCount ?? 0;
+    const isMajorityOrRecoveredPartition =
+      remoteCandidate.isVerifiedOriginalOwner ||
+      (isKnownVerifiedPeer &&
+        (state.status === 'degraded-partial-mesh' ||
+          remoteMemberCount > localMembers ||
+          (remoteMemberCount > 0 && remoteMemberCount === localMembers && remoteMetaRevision > (localCandidate.metaRevision ?? 0))));
+    if (!isMajorityOrRecoveredPartition) {
+      return;
+    }
+    const cmp = compareAuthorityPreference(remoteCandidate, localCandidate);
+    if (cmp >= 0) {
+      reassertCurrentAuthority(state, fromPeerId, ops);
+      return;
+    }
   }
 
   // Non-acting peers must NOT abandon a healthy current acting host on an unauthenticated higher-epoch heartbeat.
@@ -342,17 +402,7 @@ export function applyInboundHeartbeat(
     msg.authorityEpoch > state.authorityEpoch || state.actingHostPeerId === null || state.actingHostPeerId === fromPeerId;
 
   if (!shouldAccept && msg.authorityEpoch === state.authorityEpoch && state.actingHostPeerId !== null) {
-    const remoteUnreachableCount =
-      typeof msg.unreachableCount === 'number' && Number.isSafeInteger(msg.unreachableCount) && msg.unreachableCount >= 0
-        ? msg.unreachableCount : msg.status === 'degraded-partial-mesh' ? 1 : 0;
-    const cmp = compareAuthorityPreference(
-      {
-        peerId: fromPeerId, publicPlayerId: msg.hostPublicId ?? '',
-        isVerifiedOriginalOwner: state.originalHostPeerId !== null && fromPeerId === state.originalHostPeerId,
-        status: msg.status, unreachableCount: remoteUnreachableCount,
-      },
-      currentAuthorityCandidate(state),
-    );
+    const cmp = compareAuthorityPreference(remoteCandidate, localCandidate);
     if (cmp < 0) shouldAccept = true;
     else if (isLocalActing()) { reassertCurrentAuthority(state, fromPeerId, ops); return; }
   }
@@ -442,10 +492,15 @@ export function assumeActingHostAuthority(
     ops.emitEvent('ice-restart-requested', `Requested WebRTC ICE restart / TURN reconnect for unreachable peers: [${unreachable.join(', ')}].`);
   }
 
+  const onlineMemberCount = checkpoint.members.filter((m) => m.isOnline).length;
+  const metaRevision = ops.callbacks.getMetaRevision?.() ?? checkpoint.metaRevision ?? checkpoint.roomMeta?.revision ?? 0;
   const claim: HostClaimMessage = {
     type: 'host_claim', claimedByPeerId: state.selfPeerId, claimedByPublicId: state.selfPublicId,
     originalHostPublicId: state.originalHostPublicId ?? state.selfPublicId, authorityEpoch: nextEpoch,
-    status: state.status, unreachablePeerIds: unreachable, checkpoint, reason: msgText, sentAtMs: now,
+    status: state.status, unreachablePeerIds: unreachable,
+    memberCount: onlineMemberCount,
+    metaRevision,
+    checkpoint, reason: msgText, sentAtMs: now,
   };
   ops.sendControl(3, claim);
   ops.broadcastHeartbeat();
@@ -458,12 +513,17 @@ export function reassertCurrentAuthority(state: MigrationRuntimeState, targetPee
   const cp = state.latestCheckpoint
     ? cloneCheckpoint(state.latestCheckpoint)
     : buildCheckpointSnapshot(state, state.authorityEpoch, now, ops.callbacks.captureCheckpointState());
+  const memberCount = ops.callbacks.getMemberCount?.() ?? cp.members.filter((m) => m.isOnline).length;
+  const metaRevision = ops.callbacks.getMetaRevision?.() ?? cp.metaRevision ?? cp.roomMeta?.revision ?? 0;
   ops.sendControl(
     3,
     {
       type: 'host_claim', claimedByPeerId: state.selfPeerId, claimedByPublicId: state.selfPublicId,
       originalHostPublicId: state.originalHostPublicId ?? state.selfPublicId, authorityEpoch: state.authorityEpoch,
-      status: state.status, unreachablePeerIds: [...state.unreachablePeerIds], checkpoint: cp,
+      status: state.status, unreachablePeerIds: [...state.unreachablePeerIds],
+      memberCount,
+      metaRevision,
+      checkpoint: cp,
       reason: `Split-brain resolved in favor of ${state.selfPublicId || state.selfPeerId} (epoch ${state.authorityEpoch})`,
       sentAtMs: now,
     },
@@ -472,11 +532,19 @@ export function reassertCurrentAuthority(state: MigrationRuntimeState, targetPee
   ops.broadcastHeartbeat(targetPeerId);
 }
 
-export function currentAuthorityCandidate(state: MigrationRuntimeState): AuthorityTieBreakCandidate {
+export function currentAuthorityCandidate(
+  state: MigrationRuntimeState,
+  callbacks?: Pick<HostMigrationControllerCallbacks, 'getMemberCount' | 'getMetaRevision'>,
+): AuthorityTieBreakCandidate {
+  const cpMembers = state.latestCheckpoint?.members?.filter((m) => m.isOnline).length ?? 0;
+  const cpMetaRev = state.latestCheckpoint?.metaRevision ?? state.latestCheckpoint?.roomMeta?.revision ?? 0;
   return {
     peerId: state.actingHostPeerId ?? '',
     publicPlayerId: state.actingHostPublicId ?? '',
     isVerifiedOriginalOwner: state.originalHostPeerId !== null && state.actingHostPeerId === state.originalHostPeerId,
+    authorityEpoch: state.authorityEpoch,
+    memberCount: callbacks?.getMemberCount?.() ?? cpMembers,
+    metaRevision: callbacks?.getMetaRevision?.() ?? cpMetaRev,
     status: state.status,
     unreachableCount: state.unreachablePeerIds.length,
   };

@@ -2,6 +2,7 @@
 
 declare global {
   const __SIMMASTER_BUILD_VERSION__: string | undefined;
+  const __SIMMASTER_BUILD_ID__: string | undefined;
 
   interface Window {
     __SIMMASTER_DIAG__?: {

@@ -1,18 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type {
-  ArenaId,
-  FormationSlotKey,
-  FormationTeam,
-  LobbyRules,
-  MatchStartingFormations,
-  PeerConnectionPath,
-  PlayerIdentityRecord,
-  RoomMemberView,
-  TeamSide,
-  TeamStartingFormation,
+import {
+  assignFormationSlotWithSwap,
+  createDefaultMatchFormations,
+  createDefaultTeamFormation,
+  type ArenaId,
+  type FormationSlotKey,
+  type FormationTeam,
+  type LobbyRules,
+  type MatchStartingFormations,
+  type PeerConnectionPath,
+  type PlayerIdentityRecord,
+  type RoomMemberView,
+  type TeamSide,
+  type TeamStartingFormation,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import type { UnifiedMultiplayerManager } from '@/net';
 import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
@@ -21,13 +25,23 @@ import { buildRoomTopologyModel, formatSeatBadge, type MeshEdgeHint } from './ro
 import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
-import { RoomMembersAndAdminsSection } from './room/RoomMembersAndAdminsSection';
+import {
+  RoomMembersAndAdminsSection,
+  formatMemberDisplayUid,
+  isRoomMemberSpectator,
+  partitionAndSortRoomMembers,
+  selectRemovableRegularMemberPeerIds,
+  selectRemovableRegularSpectatorPeerIds,
+  selectRevocableAdminPeerIds,
+  sortRoomMembers,
+} from './room/RoomMembersAndAdminsSection';
 import { RoomMultiplayerSection } from './room/RoomMultiplayerSection';
 import {
   RoomMeshStatusCard,
   RoomMigrationBanner,
   RoomPopoverHeader,
   deriveHostMigrationStatus,
+  formatMeshStatusOneLine,
   type HostMigrationStatus,
   type RoomPanelTabId,
 } from './room/RoomPanelChrome';
@@ -41,7 +55,15 @@ export {
   RoomMembersAndAdminsSection,
   buildRoomTopologyModel,
   deriveHostMigrationStatus,
+  formatMemberDisplayUid,
+  formatMeshStatusOneLine,
+  isRoomMemberSpectator,
+  partitionAndSortRoomMembers,
   resolveFormationPermissions,
+  selectRemovableRegularMemberPeerIds,
+  selectRemovableRegularSpectatorPeerIds,
+  selectRevocableAdminPeerIds,
+  sortRoomMembers,
 };
 export type { HostMigrationStatus, RoomPanelTabId };
 
@@ -70,6 +92,7 @@ export interface HudRoomPanelProps {
   hostMigration?: HostMigrationStatus;
   localConnectionPath?: PeerConnectionPath;
   session?: WebLocalSession;
+  multiplayer?: UnifiedMultiplayerManager;
   onFormationChange?: (team: FormationTeam, formation: TeamStartingFormation) => void;
   onToggleAdmin?: (peerId: string, nextAdmin: boolean) => void;
   onTransferHost?: (peerId: string) => void;
@@ -91,6 +114,7 @@ export function HudRoomPanel({
   hostMigration: hostMigrationProp,
   localConnectionPath = 'local-host',
   session: sessionProp,
+  multiplayer: multiplayerProp,
   onFormationChange,
   onToggleAdmin,
   onTransferHost,
@@ -103,6 +127,7 @@ export function HudRoomPanel({
   className = '',
 }: HudRoomPanelProps) {
   const activeSession = sessionProp ?? simMasterRuntime.session;
+  const activeMultiplayer = multiplayerProp ?? simMasterRuntime?.multiplayer;
   const scale = useHudScale();
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -126,7 +151,7 @@ export function HudRoomPanel({
   const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
   const [mpAccess, setMpAccess] = useState(() => {
-    const snap = simMasterRuntime?.multiplayer?.getSnapshot?.();
+    const snap = activeMultiplayer?.getSnapshot?.();
     return { allowJoin: snap?.allowJoin ?? true, publicVisible: snap?.publicVisible ?? true };
   });
 
@@ -140,12 +165,12 @@ export function HudRoomPanel({
   }, [activeSession]);
 
   useEffect(() => {
-    const mp = simMasterRuntime?.multiplayer;
+    const mp = activeMultiplayer;
     if (!mp) return;
     const snap = mp.getSnapshot?.();
     if (snap) setMpAccess({ allowJoin: snap.allowJoin, publicVisible: snap.publicVisible });
     return mp.subscribe?.((s) => setMpAccess({ allowJoin: s.allowJoin, publicVisible: s.publicVisible }));
-  }, []);
+  }, [activeMultiplayer]);
 
   useEffect(() => {
     if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
@@ -172,16 +197,24 @@ export function HudRoomPanel({
     }];
   }, [roomMembers, identity, remarkDraft, selectedTeam, selectedRobotId, selectedProfileId, localConnectionPath, capabilities.localEngineConnected]);
 
-  const selfMember = useMemo(() => {
-    if (identity) {
-      const byId = effectiveMembers.find((m) => m.publicPlayerId === identity.publicPlayerId);
-      if (byId) return byId;
+  const activeMpSelfPeerId = activeMultiplayer?.getSelfPeerId?.();
+  const selfMember = useMemo<RoomMemberView | undefined>(() => {
+    // SECURITY: in multiplayer (`roomMembers.length > 0`), NEVER fall back to `effectiveMembers[0]`
+    // (which is typically the Host!) or `connectionPath === 'local-host'` when identity has not matched yet!
+    if (roomMembers.length > 0) {
+      if (identity?.publicPlayerId) {
+        const byPub = roomMembers.find((m) => m.publicPlayerId === identity.publicPlayerId);
+        if (byPub) return byPub;
+      }
+      if (activeMpSelfPeerId && activeMpSelfPeerId !== 'local') {
+        const byPeer = roomMembers.find((m) => m.peerId === activeMpSelfPeerId);
+        if (byPeer) return byPeer;
+      }
+      return roomMembers.find((m) => m.peerId === 'local-self');
     }
-    return effectiveMembers.find((m) => m.peerId === 'local-self')
-      ?? effectiveMembers.find((m) => m.connectionPath === 'local-host')
-      ?? effectiveMembers[0];
-  }, [effectiveMembers, identity]);
-  const selfPeerId = selfMember?.peerId ?? 'local-self';
+    return effectiveMembers[0];
+  }, [roomMembers, effectiveMembers, identity?.publicPlayerId, activeMpSelfPeerId]);
+  const selfPeerId = selfMember?.peerId ?? activeMpSelfPeerId ?? 'local-self';
 
   const migration = useMemo(
     () => hostMigrationProp ?? deriveHostMigrationStatus(effectiveMembers, currentRoom, hostMigrationSnap),
@@ -204,8 +237,8 @@ export function HudRoomPanel({
     [effectiveMembers, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, hostMigrationSnap?.unreachablePeerIds]
   );
 
-  const playerCount = effectiveMembers.filter((m) => m.role === 0).length;
-  const specCount = effectiveMembers.filter((m) => m.role !== 0).length;
+  const playerCount = effectiveMembers.filter((m) => !isRoomMemberSpectator(m)).length;
+  const specCount = effectiveMembers.filter((m) => isRoomMemberSpectator(m)).length;
   const isLocalActingHost = Boolean(
     currentRoom &&
     actingHostPeerId === selfPeerId &&
@@ -225,15 +258,20 @@ export function HudRoomPanel({
     [canManageRoom, viewerTeam]
   );
 
-  const copyValue = async (val: string, key: string, label: string) => {
+  const copyValue = async (val: string, key: string, label: string, toastMessage?: string) => {
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(val);
       setCopiedKey(key);
-      pushToast('success', `已复制${label}`);
+      pushToast('success', toastMessage ?? `已复制${label}`);
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
     } catch {
       pushToast('info', `${label}: ${val}`);
     }
+  };
+
+  const isLiveMultiplayerRoom = () => {
+    const mpSnap = activeMultiplayer?.getSnapshot?.();
+    return Boolean(currentRoom && mpSnap?.roomId && mpSnap.status !== 'idle');
   };
 
   const syncRulesToCommands = (nextRules: LobbyRules) => {
@@ -245,6 +283,15 @@ export function HudRoomPanel({
   const applyRulePatch = (patch: Partial<LobbyRules>) => {
     if (!canManageRoom) return;
     const nextRules: LobbyRules = { ...lobbyRules, ...patch };
+    if (isLiveMultiplayerRoom()) {
+      // STRICT HOST AUTHORITY: dispatch intent ONLY without local mutation before Host confirms!
+      if (commands.updateLobbyRules) {
+        syncRulesToCommands(nextRules);
+      } else {
+        activeMultiplayer?.applyLobbyRules?.(patch);
+      }
+      return;
+    }
     patchLobbyRules(patch);
     syncRulesToCommands(nextRules);
   };
@@ -254,12 +301,20 @@ export function HudRoomPanel({
     const st = useAppStore.getState();
     const isMultiplayer = Boolean(currentRoom);
     const nextRules = getDefaultLobbyRulesForMode(nextArenaId, isMultiplayer);
+
+    if (isLiveMultiplayerRoom()) {
+      // STRICT HOST AUTHORITY: zero local setArenaId/setCurrentRoom/startSoloSession bypass!
+      // Host applies atomically & broadcasts RoomMeta+checkpoint; non-host Admin sends UpdateConfig over Ch3.
+      activeMultiplayer?.updateArena?.(nextArenaId, undefined, nextRules);
+      return;
+    }
+
     setArenaId(nextArenaId);
     if (currentRoom) {
       const nextFormat =
         nextArenaId === 'rmuc2027_7v7' ? '7V7' : nextArenaId === 'rmul2027_3v3' ? '3V3' : nextArenaId === 'rmul2027_1v1' ? '1V1' : 'LAB';
       setCurrentRoom({ ...currentRoom, arenaId: nextArenaId, format: nextFormat });
-      simMasterRuntime?.multiplayer?.updateArena?.(nextArenaId);
+      activeMultiplayer?.updateArena?.(nextArenaId, undefined, nextRules);
     }
     st.setLobbyRules(nextRules);
     syncRulesToCommands(nextRules);
@@ -295,6 +350,14 @@ export function HudRoomPanel({
   const handleAssignFormationSlot = (team: FormationTeam, slot: FormationSlotKey, robotId: number) => {
     if (team === 'red' && !formationPerms.canEditRed) return;
     if (team === 'blue' && !formationPerms.canEditBlue) return;
+    if (isLiveMultiplayerRoom()) {
+      // STRICT HOST AUTHORITY: dispatch formation intent without bypassing Host!
+      const nextTeam = assignFormationSlotWithSwap(formations[team], slot, robotId);
+      const nextAll: MatchStartingFormations = { ...formations, [team]: nextTeam };
+      activeMultiplayer?.updateStartingFormations?.(nextAll, team);
+      onFormationChange?.(team, nextTeam);
+      return;
+    }
     const nextTeam = activeSession.setFormationSlot(team, slot, robotId);
     onFormationChange?.(team, nextTeam);
     syncFormationsToRoom(activeSession.getStartingFormations());
@@ -305,6 +368,16 @@ export function HudRoomPanel({
     if (team === 'red' && !formationPerms.canEditRed) return;
     if (team === 'blue' && !formationPerms.canEditBlue) return;
     const targetTeam = team ?? (formationPerms.canEditRed && formationPerms.canEditBlue ? undefined : formationPerms.canEditRed ? 'red' : 'blue');
+    if (isLiveMultiplayerRoom()) {
+      const nextAll: MatchStartingFormations = targetTeam
+        ? { ...formations, [targetTeam]: createDefaultTeamFormation(targetTeam) }
+        : createDefaultMatchFormations();
+      activeMultiplayer?.updateStartingFormations?.(nextAll, targetTeam);
+      if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
+      if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
+      pushToast('info', '已恢复默认出生阵型排布');
+      return;
+    }
     const nextAll = activeSession.resetTeamFormation(targetTeam);
     if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
     if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
@@ -317,7 +390,11 @@ export function HudRoomPanel({
     const target = effectiveMembers.find((m) => m.peerId === peerId);
     if (!target || target.isOwner || target.peerId === selfPeerId) return;
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === peerId ? { ...m, isAdmin: nextAdmin } : m)));
-    simMasterRuntime?.multiplayer?.setMemberAdmin?.(peerId, nextAdmin);
+    if (commands.setMemberAdmin) {
+      void commands.setMemberAdmin(peerId, nextAdmin);
+    } else {
+      simMasterRuntime?.multiplayer?.setMemberAdmin?.(peerId, nextAdmin);
+    }
     onToggleAdmin?.(peerId, nextAdmin);
     syncRulesToCommands({ ...lobbyRules });
     pushToast('info', nextAdmin ? `已将 ${target.displayName} 设为管理员` : `已撤销 ${target.displayName} 管理员权限`);
@@ -329,9 +406,9 @@ export function HudRoomPanel({
     if (!target || !target.isOnline || target.peerId === selfPeerId) return;
     if (roomMembers.length > 0) {
       setRoomMembers(roomMembers.map((m) =>
-        m.peerId === peerId ? { ...m, isOwner: true, isActingHost: true, isAdmin: true }
-          : (m.isOwner || m.peerId === selfPeerId) ? { ...m, isOwner: false, isActingHost: false, isAdmin: true }
-            : { ...m, isOwner: false, isActingHost: false }
+        m.peerId === peerId ? { ...m, isOwner: true, isOriginalOwner: true, isActingHost: true, isAdmin: true }
+          : (m.isOwner || m.peerId === selfPeerId) ? { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false, isAdmin: true }
+            : { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false }
       ));
     }
     if (currentRoom) setCurrentRoom({ ...currentRoom, hostName: target.displayName });
@@ -343,10 +420,14 @@ export function HudRoomPanel({
 
   const handleKickMember = (peerId: string) => {
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    const targetIsHostOrActing = Boolean(target && (target.isOwner || target.isActingHost || target.peerId === actingHostPeerId));
+    const targetIsHostOrActing = Boolean(target && (target.isOwner || target.isOriginalOwner || target.isActingHost || target.peerId === actingHostPeerId));
     if (!target || targetIsHostOrActing || target.peerId === selfPeerId) return;
     if (!(isLocalHost || isLocalActingHost) && (!isLocalAdmin || target.isAdmin)) return;
-    void commands.kickMember?.(peerId);
+    if (commands.kickMember) {
+      void commands.kickMember(peerId);
+    } else {
+      simMasterRuntime?.multiplayer?.kickMember?.(peerId);
+    }
     if (roomMembers.length > 0) setRoomMembers(roomMembers.filter((m) => m.peerId !== peerId));
     if (selectedPeerId === peerId) setSelectedPeerId(null);
     pushToast('info', `已将 ${target.displayName} 移出房间`);
@@ -354,26 +435,36 @@ export function HudRoomPanel({
 
   const handleKickBatch = (spectatorsOnly: boolean) => {
     if (!canManageRoom) return;
-    const targets = effectiveMembers.filter(
-      (m) => !m.isOwner && !m.isActingHost && m.peerId !== actingHostPeerId && !m.isAdmin && m.peerId !== selfPeerId && (!spectatorsOnly || m.role !== 0),
-    );
-    if (targets.length === 0) return;
-    for (const t of targets) void commands.kickMember?.(t.peerId);
-    const ids = new Set(targets.map((t) => t.peerId));
+    const targetIds = spectatorsOnly
+      ? selectRemovableRegularSpectatorPeerIds(effectiveMembers, { selfPeerId, actingHostPeerId })
+      : selectRemovableRegularMemberPeerIds(effectiveMembers, { selfPeerId, actingHostPeerId });
+    if (targetIds.length === 0) return;
+    for (const peerId of targetIds) {
+      if (commands.kickMember) void commands.kickMember(peerId);
+      else simMasterRuntime?.multiplayer?.kickMember?.(peerId);
+    }
+    const ids = new Set(targetIds);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.filter((m) => !ids.has(m.peerId)));
-    pushToast('info', spectatorsOnly ? `已移出 ${targets.length} 名观众` : `已移出 ${targets.length} 名普通成员`);
+    if (selectedPeerId && ids.has(selectedPeerId)) setSelectedPeerId(null);
+    pushToast('info', spectatorsOnly ? `已移除 ${targetIds.length} 名普通观众` : `已移除 ${targetIds.length} 名普通成员`);
   };
 
   const handleRevokeAllAdmins = () => {
     if (!(isLocalHost || isLocalActingHost)) return;
-    const isProtected = (m: RoomMemberView) => m.isOwner || m.peerId === selfPeerId || m.peerId === actingHostPeerId;
-    const admins = effectiveMembers.filter((m) => m.isAdmin && !isProtected(m));
-    if (admins.length === 0) return;
-    if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (isProtected(m) ? m : { ...m, isAdmin: false })));
-    simMasterRuntime?.multiplayer?.revokeAllAdmins?.();
-    for (const adm of admins) onToggleAdmin?.(adm.peerId, false);
+    const targetIds = selectRevocableAdminPeerIds(effectiveMembers, { selfPeerId, actingHostPeerId });
+    if (targetIds.length === 0) return;
+    const targetSet = new Set(targetIds);
+    if (roomMembers.length > 0) {
+      setRoomMembers(roomMembers.map((m) => (targetSet.has(m.peerId) ? { ...m, isAdmin: false } : m)));
+    }
+    if (commands.setMemberAdmin) {
+      for (const peerId of targetIds) void commands.setMemberAdmin(peerId, false);
+    } else {
+      simMasterRuntime?.multiplayer?.revokeAllAdmins?.();
+    }
+    for (const peerId of targetIds) onToggleAdmin?.(peerId, false);
     syncRulesToCommands({ ...lobbyRules });
-    pushToast('info', `已撤销 ${admins.length} 名管理员权限`);
+    pushToast('info', `已撤销 ${targetIds.length} 名管理员权限`);
   };
 
   const handleSaveRemark = () => {
@@ -382,13 +473,6 @@ export function HudRoomPanel({
     void commands.renameIdentity?.(nextName);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === selfPeerId ? { ...m, displayName: nextName } : m)));
     pushToast('success', `已更新昵称：${nextName}`);
-  };
-
-  const handleCopyShareCode = async () => {
-    if (!currentRoom?.roomCode) return;
-    const fromCmd = await Promise.resolve(commands.copyRoomShareCode?.());
-    const shareCode = typeof fromCmd === 'string' && fromCmd.trim() ? fromCmd.trim() : `SMROOM-${currentRoom.roomCode}`;
-    await copyValue(shareCode, 'share', '房间分享码');
   };
 
   const otherOnlineCount = effectiveMembers.filter((m) => m.isOnline && m.peerId !== selfPeerId).length;
@@ -411,7 +495,7 @@ export function HudRoomPanel({
   const executeReturnToSolo = async () => {
     setConfirmLeaveSolo(false);
     try {
-      const mp = simMasterRuntime?.multiplayer;
+      const mp = activeMultiplayer;
       if (isLocalHost) await mp?.closeRoom?.();
       else await mp?.leaveRoom?.();
     } catch { /* fallback to solo cleanly */ }
@@ -434,7 +518,7 @@ export function HudRoomPanel({
 
   const handleUpdateRoomAccess = (patch: { allowJoin?: boolean; publicVisible?: boolean }) => {
     if (!(isLocalHost || isLocalActingHost)) return;
-    const next = simMasterRuntime?.multiplayer?.setRoomAccess?.(patch);
+    const next = activeMultiplayer?.setRoomAccess?.(patch);
     if (next) { setMpAccess(next); return; }
     setMpAccess((prev) => {
       const allowJoin = patch.allowJoin ?? prev.allowJoin;
@@ -456,7 +540,7 @@ export function HudRoomPanel({
         <RoomPopoverHeader
           activeTab={activeTab} onTabChange={setActiveTab} roomCode={currentRoom ? roomCode : undefined} copiedKey={copiedKey}
           onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'code', '房间号'); }}
-          onCopyShareCode={() => void handleCopyShareCode()} onClose={() => setExpanded(false)}
+          onClose={() => setExpanded(false)}
         />
         <RoomMigrationBanner migration={migration} />
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
@@ -471,6 +555,8 @@ export function HudRoomPanel({
                 selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}
                 onSelectPeer={setSelectedPeerId} onHoverPeer={setHoveredPeerId}
                 onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
+                onCopyMemberUid={(peerId, uid) => { void copyValue(uid, `uid:${peerId}`, '玩家 UID', `已复制玩家 UID：${uid}`); }}
+                copiedKey={copiedKey}
                 onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
               />
               {currentRoom && <RoomMeshStatusCard summary={topologyModel.summary} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} />}
@@ -480,10 +566,9 @@ export function HudRoomPanel({
               <RoomMultiplayerSection
                 currentRoom={currentRoom} canControlSession={isLocalHost || isLocalActingHost} enablingMultiplayer={enablingMultiplayer}
                 allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
-                confirmLeaveSolo={confirmLeaveSolo} copiedKey={copiedKey}
+                confirmLeaveSolo={confirmLeaveSolo}
                 onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
                 onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
-                onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'code', '房间号'); }} onCopyShareCode={() => void handleCopyShareCode()}
               />
               <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
             </div>

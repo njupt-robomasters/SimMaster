@@ -103,6 +103,10 @@ let rendererReady = false;
 const pendingDeepLinks = [];
 const pendingIncomingHandoffs = [];
 const shmReader = new NativeSharedFramebufferReader();
+const SHM_FRAME_ACK_WATCHDOG_MS = 200;
+let shmFrameInFlight = false;
+let shmFrameSentAtMs = 0;
+let lastShmFrame = null;
 let lastSimRenderConfig = null;
 let lastSimRenderFrameState = null;
 let shmTargetFps = 60;
@@ -542,9 +546,9 @@ function resolveWindowIconPath() {
     ? ['icon.ico', 'icon.png']
     : ['icon.png', 'icon.ico'];
   const candidateDirs = [
-    path.join(resourcesPath, 'app', 'build'),
-    path.join(desktopRoot, 'build'),
-    path.resolve(__dirname, '..', 'build'),
+    path.join(resourcesPath, 'app', 'resources'),
+    path.join(desktopRoot, 'resources'),
+    path.resolve(__dirname, '..', 'resources'),
   ];
   for (const dir of candidateDirs) {
     for (const file of iconFiles) {
@@ -570,8 +574,7 @@ function resolveWebEntryUrl() {
   const candidates = [
     path.join(resourcesPath, 'app', 'web', 'index.html'),
     path.join(desktopRoot, 'web', 'index.html'),
-    path.join(repoRoot, 'web', 'dist', 'index.html'),
-    path.join(repoRoot, 'tmp', 'preview', 'web', 'index.html'),
+    path.join(repoRoot, 'build', 'web', 'index.html'),
   ];
   for (const file of candidates) {
     if (fs.existsSync(file)) {
@@ -594,6 +597,9 @@ function resolveEngineLaunchSpec() {
 
   const exeCandidates = [
     path.join(resourcesPath, 'runtime', 'engine', exeName),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'publish', exeName),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'release', exeName),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'debug', exeName),
     path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, exeName),
     path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', exeName),
     path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', exeName),
@@ -606,6 +612,9 @@ function resolveEngineLaunchSpec() {
 
   const dllCandidates = [
     path.join(resourcesPath, 'runtime', 'engine', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'publish', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
+    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
     path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, 'SimMaster.Engine.dll'),
     path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
     path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
@@ -809,9 +818,39 @@ async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN
   engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
 }
 
+function resetShmIpcState() {
+  shmFrameInFlight = false;
+  shmFrameSentAtMs = 0;
+  lastShmFrame = null;
+}
+
+function sendShmFrameWithBackpressure(frame) {
+  if (!frame || !mainWindow || mainWindow.isDestroyed()) return;
+  lastShmFrame = frame;
+  shmFrameInFlight = true;
+  shmFrameSentAtMs = Date.now();
+  mainWindow.webContents.send('simmaster:shm-frame', frame);
+}
+
+function startShmFramePump(fps) {
+  shmTargetFps = fps;
+  shmReader.startFrameLoop(
+    (frame) => {
+      sendShmFrameWithBackpressure(frame);
+    },
+    fps,
+    {
+      canSend: () =>
+        Boolean(mainWindow && !mainWindow.isDestroyed()) &&
+        (!shmFrameInFlight || Date.now() - shmFrameSentAtMs >= SHM_FRAME_ACK_WATCHDOG_MS),
+    },
+  );
+}
+
 function cleanupResources() {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  resetShmIpcState();
   shmReader.close();
   stopEmbeddedEngineSync();
 }
@@ -819,6 +858,7 @@ function cleanupResources() {
 function cleanupResourcesAsync(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
   if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
+  resetShmIpcState();
   shmReader.close();
   shutdownPromise = stopEmbeddedEngineGracefully(timeoutMs);
   return shutdownPromise;
@@ -895,6 +935,7 @@ function createMainWindow() {
   });
 
   win.on('closed', () => {
+    resetShmIpcState();
     shmReader.close();
     saveDesktopConfig(configDir, desktopConfig);
     mainWindow = null;
@@ -1033,26 +1074,52 @@ function registerIpcHandlers() {
 
   ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
     const { shmName, width, height, slotBytes, options = {} } = payload;
+    const reqWidth = Number(width);
+    const reqHeight = Number(height);
+    const reqSlotBytes = Number(slotBytes);
     // Skip redundant main-process CPU BGRA->RGBA swizzle by default: SimRenderShmBackend
     // swizzles BGRA8 on the GPU via WebGL2 (`uSwapBR`) at zero CPU cost.
     const resolvedOptions = { convertToRgba: false, ...options };
-    const ok = shmReader.open(shmName, Number(width), Number(height), Number(slotBytes), resolvedOptions);
+    const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
+
+    // Idempotent reopen guard: avoid tearing down & reallocating a multi-MB mapping when already open.
+    if (
+      shmReader.isOpen &&
+      shmReader.name === shmName &&
+      shmReader.width === reqWidth &&
+      shmReader.height === reqHeight &&
+      shmReader.slotBytes === reqSlotBytes
+    ) {
+      if (fps !== shmTargetFps) {
+        startShmFramePump(fps);
+      }
+      return { ok: true, error: null, reused: true, status: shmReader.getStatus(), targetFps: shmTargetFps };
+    }
+
+    resetShmIpcState();
+    const ok = shmReader.open(shmName, reqWidth, reqHeight, reqSlotBytes, resolvedOptions);
     if (!ok) {
       return { ok: false, error: shmReader.lastError, status: shmReader.getStatus() };
     }
-    const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
-    shmTargetFps = fps;
-    shmReader.startFrameLoop((frame) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('simmaster:shm-frame', frame);
-      }
-    }, fps);
+    startShmFramePump(fps);
     return { ok: true, error: null, status: shmReader.getStatus(), targetFps: fps };
   });
 
   ipcMain.handle('simmaster:close-shm', async () => {
+    resetShmIpcState();
     shmReader.close();
     return { ok: true };
+  });
+
+  ipcMain.on('simmaster:shm-frame-ack', () => {
+    shmFrameInFlight = false;
+  });
+
+  ipcMain.on('simmaster:shm-frame-replay', () => {
+    shmFrameInFlight = false;
+    if (lastShmFrame && mainWindow && !mainWindow.isDestroyed()) {
+      sendShmFrameWithBackpressure(lastShmFrame);
+    }
   });
 
   ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
@@ -1081,12 +1148,7 @@ function registerIpcHandlers() {
         : getTargetRefreshRate();
 
     if (shmReader.isOpen && desiredFps !== shmTargetFps) {
-      shmTargetFps = desiredFps;
-      shmReader.startFrameLoop((frame) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('simmaster:shm-frame', frame);
-        }
-      }, desiredFps);
+      startShmFramePump(desiredFps);
     }
 
     return {

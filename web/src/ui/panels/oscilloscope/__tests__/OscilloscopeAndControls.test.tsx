@@ -30,6 +30,7 @@ import {
   SCOPE_CHANNEL_PALETTE,
   SCOPE_PACKETS,
   allocateChannelColor,
+  deriveLiveRefereeValues,
   getPacketsForCategory,
   getRefereeSignalById,
   getSignalsForPacket,
@@ -684,6 +685,111 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
     ).toBe('');
+  });
+
+  it('removes fake 演示波形, uses 2027 己方 1 号重装血量 naming, derives real non-sinusoidal telemetry, and supports bottom-right resize grip clamping', () => {
+    const mock2d = createMockCanvas2dContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mock2d.ctx as never);
+
+    // 2027 naming for slot-1 robot
+    const ally1Hp = getRefereeSignalById('ref.0x0003.ally_1_robot_HP');
+    expect(ally1Hp?.zhLabel).toBe('己方 1 号重装血量');
+
+    // No fake sinusoidal wheel RPM or hardcoded 5800 friction wheel RPM
+    const snap = createSampleMatchSnapshot();
+    const basePerf = useAppStore.getState().perfStats;
+    const derivedT1 = deriveLiveRefereeValues({
+      matchSnapshot: snap,
+      selectedRobotId: 3,
+      perfStats: basePerf,
+      mcuBoards: [],
+      controlSource: 'direct',
+      timeSec: 1.0,
+    });
+    const derivedT2 = deriveLiveRefereeValues({
+      matchSnapshot: snap,
+      selectedRobotId: 3,
+      perfStats: basePerf,
+      mcuBoards: [],
+      controlSource: 'direct',
+      timeSec: 1.5,
+    });
+    expect(derivedT1.wheel_left_rpm).toBe(0);
+    expect(derivedT2.wheel_left_rpm).toBe(0);
+    expect(derivedT1.friction_wheel_rpm).toBe(0);
+
+    // Preserves real physics/MCU sample telemetry for 0x0203, 0x0206, 0x0105, and motors
+    const derivedReal = deriveLiveRefereeValues({
+      matchSnapshot: snap,
+      selectedRobotId: 3,
+      perfStats: basePerf,
+      mcuBoards: [],
+      controlSource: 'mcu',
+      timeSec: 2.0,
+      rawSample: {
+        x: 6.25,
+        y: -2.4,
+        armor_id: 2,
+        hit_sequence: 3,
+        hit_position_x: 72,
+        hit_position_y: 44,
+        dart_remaining_time: 12,
+        dart_info: 0x200,
+        wheel_left_rpm: 145.5,
+        friction_wheel_rpm: 7120,
+        chassis_speed_mps: 2.35,
+      },
+    });
+    expect(derivedReal.x).toBe(6.25);
+    expect(derivedReal.y).toBe(-2.4);
+    expect(derivedReal.armor_id).toBe(2);
+    expect(derivedReal.hit_sequence).toBe(3);
+    expect(derivedReal.hit_position_x).toBe(72);
+    expect(derivedReal.dart_remaining_time).toBe(12);
+    expect(derivedReal.wheel_left_rpm).toBe(145.5);
+    expect(derivedReal.friction_wheel_rpm).toBe(7120);
+    expect(derivedReal.chassis_speed_mps).toBe(2.35);
+
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen />);
+    });
+
+    // Zero fake demo waveform button or empty-state prompt
+    expect(container.querySelector('[data-scope-toggle-demo]')).toBeNull();
+    expect(container.textContent).not.toContain('演示波形');
+    const drawnTexts = mock2d.ctx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(drawnTexts.some((txt) => txt.includes('演示波形'))).toBe(false);
+
+    // Bottom-right resize grip adjusts size cleanly and clamps to min bounds
+    const scopeEl = container.querySelector('[data-scope-view]') as HTMLDivElement;
+    const gripEl = container.querySelector('[data-scope-resize-grip]') as HTMLDivElement;
+    expect(scopeEl).toBeTruthy();
+    expect(gripEl).toBeTruthy();
+
+    const startW = parseFloat(scopeEl.style.width);
+    const startH = parseFloat(scopeEl.style.height);
+    const PointerEvt = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+
+    act(() => {
+      gripEl.dispatchEvent(new PointerEvt('pointerdown', { bubbles: true, clientX: 900, clientY: 500 }));
+    });
+    act(() => {
+      window.dispatchEvent(new PointerEvt('pointermove', { bubbles: true, clientX: 780, clientY: 420 }));
+    });
+    const shrunkW = parseFloat(scopeEl.style.width);
+    const shrunkH = parseFloat(scopeEl.style.height);
+    expect(shrunkW).toBeLessThan(startW);
+    expect(shrunkH).toBeLessThan(startH);
+    expect(shrunkW).toBeGreaterThanOrEqual(640);
+    expect(shrunkH).toBeGreaterThanOrEqual(380);
+
+    // Clamps strictly to min dimensions on extreme inward drag
+    act(() => {
+      window.dispatchEvent(new PointerEvt('pointermove', { bubbles: true, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvt('pointerup', { bubbles: true }));
+    });
+    expect(parseFloat(scopeEl.style.width)).toBe(640);
+    expect(parseFloat(scopeEl.style.height)).toBe(380);
   });
 
   it('switches to Tab 2 (3D 位置指示), organizes 3 clean categories (裁判系统/电机与机构/电控与传感), keeps unchecked rows compact, expands 6-DOF pose when checked, and remembers selection across close/reopen', () => {

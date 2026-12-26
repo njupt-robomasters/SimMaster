@@ -1,49 +1,71 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Fingerprint,
-  Link2,
   Lock,
-  Plus,
   RefreshCw,
-  Settings2,
   Users,
 } from 'lucide-react';
+import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { identityService } from '@/identity';
+import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
 import {
   ChamferPanel,
   ControlHintStrip,
-  SegmentedControl,
+  PageBreadcrumbBar,
   TacticalButton,
 } from '@/ui/common';
 import {
   formatArenaBadge,
   RoomSourceBadge,
-  type LobbySourceFilter,
 } from './lobbyBadges';
 
 export interface LobbyRoomBrowserViewProps {
   copiedKey: string | null;
   onCopyText: (text: string, key: string) => void;
-  onOpenNetworkDrawer: () => void;
-  onOpenCreateRoom: () => void;
   onRequestRoomPassword: (entry: RoomDirectoryEntry) => void;
   onRequireIdentity?: (action: PendingIdentityAction) => void;
 }
 
 /**
- * Primary multiplayer room browser: unified public + LAN room directory,
- * source filters, 6-digit room code / share link direct connect, and identity badge.
+ * Resolves a 6-digit room code (or transparently pasted `#123456`, `SMROOM-...`, or invite URL)
+ * into a join token accepted by `UnifiedMultiplayerManager.joinRoomByCode`.
+ */
+export function resolveDirectRoomCodeInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const digitsMatch = trimmed.match(/^#?(\d{6})$/);
+  if (digitsMatch) return digitsMatch[1];
+  if (parseRoomShareCode(trimmed)) return trimmed;
+  try {
+    const parsedUrl = new URL(trimmed);
+    const param =
+      parsedUrl.searchParams.get('room') ??
+      parsedUrl.searchParams.get('roomCode') ??
+      parsedUrl.searchParams.get('code');
+    if (param) {
+      const clean = param.trim();
+      if (/^\d{6}$/.test(clean) || parseRoomShareCode(clean)) return clean;
+    }
+  } catch {
+    // Not a URL
+  }
+  return null;
+}
+
+/**
+ * Clean Join Match (`加入比赛`) room browser:
+ * inline editable player nickname strip, unified discovered public rooms list,
+ * and single 6-digit room code direct join card.
  */
 export function LobbyRoomBrowserView({
   copiedKey,
   onCopyText,
-  onOpenNetworkDrawer,
-  onOpenCreateRoom,
   onRequestRoomPassword,
   onRequireIdentity,
 }: LobbyRoomBrowserViewProps) {
@@ -52,29 +74,42 @@ export function LobbyRoomBrowserView({
 
   const rooms = useAppStore((s) => s.rooms);
   const identity = useAppStore((s) => s.identity);
-  const relays = useAppStore((s) => s.relays);
+  const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
+  const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
   const commands = useAppStore((s) => s.commands);
+  const setIdentity = useAppStore((s) => s.setIdentity);
   const pushToast = useAppStore((s) => s.pushToast);
   const setScreen = useAppStore((s) => s.setScreen);
-  const openOverlay = useAppStore((s) => s.openOverlay);
   const storeRequestIdentityThen = useAppStore((s) => s.requestIdentityThen);
   const runWithIdentity = onRequireIdentity ?? storeRequestIdentityThen;
 
-  const [sourceFilter, setSourceFilter] = useState<LobbySourceFilter>('all');
+  const platformUsername = getPlatformSystemUsername(
+    localEngineConnected ? desktopSystemUsername : null,
+  );
+
+  const hasEditedNicknameRef = useRef(false);
+  const [nicknameDraft, setNicknameDraft] = useState(
+    () => identity?.displayName ?? platformUsername ?? '',
+  );
+  const [savingNickname, setSavingNickname] = useState(false);
   const [quickCode, setQuickCode] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
-  const [shareCodeInput, setShareCodeInput] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
-  const filteredRooms = rooms.filter((r) => {
-    if (sourceFilter === 'webrtc') return r.source === 'webrtc-public';
-    if (sourceFilter === 'lan') return r.source === 'mdns-offline' || r.source === 'lan-ws';
-    return true;
-  });
+  // Sync inline nickname draft with store identity updates.
+  useEffect(() => {
+    if (identity) {
+      hasEditedNicknameRef.current = false;
+      setNicknameDraft(identity.displayName);
+    } else if (!hasEditedNicknameRef.current) {
+      setNicknameDraft(platformUsername ?? '');
+    }
+  }, [identity, platformUsername]);
 
-  const lanRooms = filteredRooms.filter((r) => r.source !== 'webrtc-public');
-  const publicRooms = filteredRooms.filter((r) => r.source === 'webrtc-public');
-  const onlineRelayCount = relays.filter((r) => r.enabled && r.status === 'online').length;
+  // Automatically start/refresh room directory discovery upon entering Join Match.
+  useEffect(() => {
+    void Promise.resolve(useAppStore.getState().commands.refreshRooms?.()).catch(() => {});
+  }, []);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -87,6 +122,55 @@ export function LobbyRoomBrowserView({
     }
   };
 
+  const handleSaveNickname = async () => {
+    const nextName = nicknameDraft.trim().slice(0, 32);
+    if (!nextName || savingNickname) return;
+
+    setSavingNickname(true);
+    try {
+      const currentIdentity = useAppStore.getState().identity;
+      if (currentIdentity) {
+        const extCommands = useAppStore.getState().commands as typeof commands & {
+          updateDisplayName?: (name: string) => Promise<unknown> | unknown;
+        };
+        if (extCommands.renameIdentity) {
+          await extCommands.renameIdentity(nextName);
+        } else if (extCommands.updateDisplayName) {
+          await extCommands.updateDisplayName(nextName);
+        } else {
+          const updated = identityService.updateDisplayName(nextName);
+          setIdentity(updated ?? { ...currentIdentity, displayName: nextName });
+        }
+
+        const latest = useAppStore.getState().identity;
+        if (latest && latest.displayName !== nextName) {
+          const updated = identityService.updateDisplayName(nextName);
+          setIdentity(updated ?? { ...latest, displayName: nextName });
+        }
+        hasEditedNicknameRef.current = false;
+        pushToast('success', isEn ? `Nickname updated: ${nextName}` : `已更新昵称：${nextName}`);
+      } else {
+        const created = commands.createIdentity
+          ? await commands.createIdentity(nextName)
+          : await identityService.createIdentity(nextName);
+        if (created && useAppStore.getState().identity?.publicPlayerId !== created.publicPlayerId) {
+          setIdentity(created);
+        }
+        hasEditedNicknameRef.current = false;
+        pushToast(
+          'success',
+          isEn
+            ? `Identity created: ${created.displayName}`
+            : `已创建身份并保存昵称：${created.displayName}`,
+        );
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingNickname(false);
+    }
+  };
+
   const handleJoinEntry = (entry: RoomDirectoryEntry) => {
     if (entry.hasPassword) {
       onRequestRoomPassword(entry);
@@ -96,71 +180,29 @@ export function LobbyRoomBrowserView({
       try {
         await useAppStore.getState().commands.joinRoom?.(entry);
       } catch (err) {
-        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+        useAppStore
+          .getState()
+          .pushToast('error', err instanceof Error ? err.message : String(err));
       }
     });
   };
 
+  const resolvedQuickCode = resolveDirectRoomCodeInput(quickCode);
+
   const handleJoinByCode = () => {
-    if (quickCode.length !== 6) return;
-    const code = quickCode;
+    if (!resolvedQuickCode) return;
+    const code = resolvedQuickCode;
     const password = quickPassword || undefined;
     runWithIdentity(async () => {
       try {
         await useAppStore.getState().commands.joinRoomByCode?.(code, password);
       } catch (err) {
-        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
+        useAppStore
+          .getState()
+          .pushToast('error', err instanceof Error ? err.message : String(err));
       }
     });
   };
-
-  const handleImportShareCode = () => {
-    const cleanShareCode = shareCodeInput.trim();
-    if (!cleanShareCode) return;
-    runWithIdentity(async () => {
-      try {
-        await useAppStore.getState().commands.importRoomShareCode?.(cleanShareCode);
-        setShareCodeInput('');
-      } catch (err) {
-        useAppStore.getState().pushToast('error', err instanceof Error ? err.message : String(err));
-      }
-    });
-  };
-
-  const identityHeaderBadge = (
-    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#0F1622]/85 border border-[#334964] text-xs">
-      <Fingerprint className="w-3.5 h-3.5 text-[#00B4D8] shrink-0" />
-      <button
-        type="button"
-        onClick={() => openOverlay('identityModal')}
-        className="flex items-center gap-1.5 text-left hover:text-white transition-colors cursor-pointer"
-        title={isEn ? 'Manage / Import Identity Key' : '点击管理或导入身份密钥'}
-      >
-        <span className="font-semibold text-[#F0F4F8] max-w-[110px] truncate">
-          {identity?.displayName ?? (isEn ? 'No Identity' : '未设置身份')}
-        </span>
-        {identity && (
-          <span className="sm-mono text-[10.5px] text-[#9BB0C9]">
-            {identity.publicPlayerId.slice(0, 8)}
-          </span>
-        )}
-      </button>
-      {identity && (
-        <button
-          type="button"
-          onClick={() => onCopyText(identity.publicPlayerId, 'playerId')}
-          className="p-0.5 text-[#9BB0C9] hover:text-[#00B4D8] cursor-pointer"
-          title={isEn ? 'Copy Public ID' : '复制选手 ID'}
-        >
-          {copiedKey === 'playerId' ? (
-            <Check className="w-3 h-3 text-[#2ECC71]" />
-          ) : (
-            <Copy className="w-3 h-3" />
-          )}
-        </button>
-      )}
-    </div>
-  );
 
   const renderRoomRow = (room: RoomDirectoryEntry) => {
     const isLan = room.source !== 'webrtc-public';
@@ -193,8 +235,8 @@ export function LobbyRoomBrowserView({
             </span>
             {room.hasPassword && <Lock className="w-3.5 h-3.5 text-[#F4A261] shrink-0" />}
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] sm-mono text-[#9BB0C9]">
-            <span className="text-[#38BDF8]">#{room.roomCode}</span>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] sm-mono leading-none text-[#9BB0C9]">
+            <span className="font-semibold text-[#7CE6FC]">#{room.roomCode}</span>
             <span className="truncate max-w-[130px]">{room.hostName}</span>
             <span>{t('web.lobby.membersRatio', room.memberCount, room.maxMembers)}</span>
             <span className={room.allowDirectControl ? 'text-[#2ECC71]' : 'text-[#F4A261]'}>
@@ -245,147 +287,170 @@ export function LobbyRoomBrowserView({
       <GlobalTopChromeView showRobotPill={false} />
 
       <div className="relative z-10 flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-10 pb-4 max-w-[1200px] w-full mx-auto">
-        <header className="flex flex-wrap items-end justify-between gap-4 pb-3 mb-3.5 border-b border-[#2A3D57]/80 shrink-0">
-          <div className="min-w-0">
-            <nav
-              aria-label="Breadcrumb"
-              className="flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.12em]"
+        <PageBreadcrumbBar
+          pageTitle={isEn ? 'Join Match' : '加入比赛'}
+          backLabel={isEn ? 'Back' : '返回'}
+          showBackButton
+          onBack={() => setScreen('menu')}
+          backButtonProps={{ 'data-lobby-back-btn': '' }}
+          className="mb-4 shrink-0"
+          rightSlot={
+            /* Inline Editable Player Nickname & Identity Strip */
+            <div
+              data-lobby-identity-bar
+              className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-[3px] bg-[#0B121F]/90 border border-[#334964] shrink-0"
             >
-              <button
-                type="button"
-                onClick={() => setScreen('menu')}
-                className="text-[#00C4EA] hover:text-[#8CE9FC] transition-colors cursor-pointer"
+              <Fingerprint className="w-3.5 h-3.5 text-[#00B4D8] shrink-0" />
+              <label
+                htmlFor="lobby-nickname-input"
+                className="text-[11.5px] leading-none font-semibold text-[#9BB0C9] shrink-0"
               >
-                {isEn ? 'MAIN MENU' : '主菜单'}
-              </button>
-              <span className="text-[#4E6987]">/</span>
-              <span className="text-[#8DA8C6]">{isEn ? 'JOIN MATCH' : '加入比赛'}</span>
-            </nav>
-            <h1 className="text-[24px] font-bold leading-tight text-[#F3F7FC] tracking-wide truncate mt-1">
-              {isEn ? 'Join Match' : '加入比赛'}
-            </h1>
-          </div>
+                {isEn ? 'My Nickname' : '我的昵称'}
+              </label>
+              <input
+                id="lobby-nickname-input"
+                type="text"
+                maxLength={32}
+                data-lobby-nickname-input
+                value={nicknameDraft}
+                onChange={(e) => {
+                  hasEditedNicknameRef.current = true;
+                  setNicknameDraft(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveNickname();
+                  }
+                }}
+                placeholder={isEn ? 'Enter display name' : '输入显示昵称'}
+                className="w-[152px] sm:w-[176px] h-[28px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D4561] text-[12px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+              />
+              <TacticalButton
+                variant="primary"
+                size="xs"
+                loading={savingNickname}
+                disabled={!nicknameDraft.trim() || savingNickname}
+                className="h-[28px] py-0 leading-none"
+                data-lobby-nickname-save-btn
+                onClick={() => void handleSaveNickname()}
+              >
+                {isEn ? 'Save' : '保存'}
+              </TacticalButton>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {identityHeaderBadge}
-            <TacticalButton
-              variant="ghost"
-              size="sm"
-              leftIcon={<Settings2 className="w-3.5 h-3.5 text-[#00B4D8]" />}
-              onClick={onOpenNetworkDrawer}
-            >
-              {isEn ? 'Network & Relays' : '中继与网络'}
-            </TacticalButton>
-            <TacticalButton
-              variant="amber"
-              size="sm"
-              leftIcon={<Plus className="w-3.5 h-3.5" />}
-              data-lobby-open-create-btn
-              onClick={onOpenCreateRoom}
-            >
-              {isEn ? 'Create Room' : '创建房间'}
-            </TacticalButton>
-          </div>
-        </header>
-
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 mb-3">
-          <SegmentedControl<LobbySourceFilter>
-            size="xs"
-            value={sourceFilter}
-            options={[
-              { value: 'all', label: t('web.lobby.filterAll'), badge: String(rooms.length) },
-              {
-                value: 'webrtc',
-                label: isEn ? 'Public Match' : '公网联机',
-                badge: String(rooms.filter((r) => r.source === 'webrtc-public').length),
-              },
-              {
-                value: 'lan',
-                label: isEn ? 'LAN Match' : '局域网联机',
-                badge: String(rooms.filter((r) => r.source !== 'webrtc-public').length),
-              },
-            ]}
-            onChange={setSourceFilter}
-          />
-          <TacticalButton
-            variant="ghost"
-            size="xs"
-            loading={refreshing}
-            leftIcon={<RefreshCw className="w-3 h-3" />}
-            onClick={() => void handleRefresh()}
-          >
-            {isEn ? 'Refresh' : '刷新列表'}
-          </TacticalButton>
-        </div>
+              {identity ? (
+                <div className="inline-flex items-center h-[28px] pl-2 ml-0.5 border-l border-[#253B55]">
+                  <div
+                    data-lobby-player-uid-pill
+                    className="inline-flex items-center h-[28px] gap-1.5 px-2.5 rounded-[2px] bg-[#00B4D8]/12 border border-[#00B4D8]/40"
+                  >
+                    <span className="inline-flex items-baseline gap-1.5 leading-none">
+                      <span
+                        data-lobby-player-uid-label
+                        className="sm-mono text-[11px] leading-none font-semibold tracking-wider text-[#8FB5D4] select-none"
+                      >
+                        UID
+                      </span>
+                      <span
+                        className="sm-mono text-[11px] leading-none font-semibold tracking-[0.06em] text-[#7CE6FC]"
+                        data-lobby-player-uid
+                      >
+                        {identity.publicPlayerId}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onCopyText(identity.publicPlayerId, 'playerId')}
+                      className="inline-flex items-center justify-center w-4 h-4 rounded-[2px] text-[#8FB5D4] hover:text-[#7CE6FC] transition-colors cursor-pointer shrink-0"
+                      title={isEn ? 'Copy Public UID' : '复制选手 UID'}
+                    >
+                      {copiedKey === 'playerId' ? (
+                        <Check className="w-3 h-3 text-[#36D97C]" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <span
+                  className="inline-flex items-center h-[28px] text-[10.5px] leading-none text-[#7D95B2] pl-2 border-l border-[#253B55]"
+                  data-lobby-identity-lazy-hint
+                >
+                  {isEn ? 'Not created · Save to create' : '未建档 · 保存即建档'}
+                </span>
+              )}
+            </div>
+          }
+        />
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.52fr_1fr] gap-4 overflow-hidden">
+          {/* Unified Discovered Public Rooms List (No Scope Filter Tabs) */}
           <ChamferPanel
-            accent="amber"
+            accent="cyan"
             accentEdge="top"
-            accentColor="#F4A261"
+            accentColor="#00B4D8"
             cutSize={12}
-            surfaceColor="rgba(13, 20, 32, 0.80)"
+            surfaceColor="rgba(13, 20, 32, 0.82)"
             className="min-h-0 flex flex-col"
-            bodyClassName="flex-1 min-h-0 overflow-y-auto sm-scroll p-5 space-y-4"
+            bodyClassName="flex-1 min-h-0 flex flex-col p-5 gap-3.5 overflow-hidden"
           >
-            <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[12.5px] font-bold text-[#00B4D8]">
-                  {isEn ? 'LAN Rooms' : '局域网联机'}
+            <div className="shrink-0 flex items-center justify-between gap-3 pb-2.5 border-b border-[#253952]/80">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[14px] font-bold text-[#F1F6FC] truncate">
+                  {isEn ? 'Public Rooms' : '公开房间列表'}
                 </span>
-                <span className="text-[11px] sm-mono text-[#627893]">{lanRooms.length}</span>
-              </div>
-
-              {lanRooms.length === 0 ? (
-                <p className="text-[12px] text-[#738CA8] pl-0.5">
-                  {isEn ? 'No LAN rooms discovered yet.' : '暂未发现局域网房间。'}
-                </p>
-              ) : (
-                <div className="space-y-2">{lanRooms.map(renderRoomRow)}</div>
-              )}
-            </section>
-
-            <div className="h-[1px] bg-[#283C55]/80" />
-
-            <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[12.5px] font-bold text-[#F4A261]">
-                  {isEn ? 'Public Rooms' : '公网联机'}
+                <span
+                  data-lobby-room-count
+                  className="px-1.5 py-0.5 rounded-[2px] sm-mono text-[10.5px] bg-[#00B4D8]/16 border border-[#00B4D8]/45 text-[#7CE6FC]"
+                >
+                  {rooms.length}
                 </span>
-                <span className="text-[11px] sm-mono text-[#627893]">{publicRooms.length}</span>
               </div>
+              <TacticalButton
+                variant="ghost"
+                size="xs"
+                loading={refreshing}
+                leftIcon={<RefreshCw className="w-3 h-3" />}
+                data-lobby-refresh-btn
+                onClick={() => void handleRefresh()}
+              >
+                {isEn ? 'Refresh' : '刷新列表'}
+              </TacticalButton>
+            </div>
 
-              {publicRooms.length === 0 ? (
-                <div className="py-10 px-4 text-center space-y-2 rounded-[3px] bg-[#0B121F]/55 border border-[#223348]/85">
-                  <Users className="w-7 h-7 text-[#456284] mx-auto" />
+            <div className="flex-1 min-h-0 overflow-y-auto sm-scroll pr-0.5" data-lobby-room-list>
+              {rooms.length === 0 ? (
+                <div className="h-full min-h-[220px] flex flex-col items-center justify-center py-10 px-4 text-center space-y-2 rounded-[3px] bg-[#0B121F]/60 border border-[#223348]/85">
+                  <Users className="w-7 h-7 text-[#456284]" />
                   <p className="text-[12.5px] text-[#9BB0C9]">
-                    {isEn ? 'No public rooms online' : '暂无可用公网房间'}
+                    {isEn ? 'No public rooms discovered yet' : '暂未发现可用公开房间'}
                   </p>
                   <p className="text-[11px] text-[#667F9B]">
                     {isEn
-                      ? 'Use room code on the right to connect directly'
-                      : '可在右侧输入 6 位房间号或分享码直连'}
+                      ? 'Click Refresh above or enter a 6-digit room code on the right to connect directly'
+                      : '可点击上方刷新列表，或在右侧输入 6 位房间号直连'}
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2">{publicRooms.map(renderRoomRow)}</div>
+                <div className="space-y-2">{rooms.map(renderRoomRow)}</div>
               )}
-            </section>
+            </div>
           </ChamferPanel>
 
+          {/* Single 6-Digit Room Code Direct Connect Card */}
           <ChamferPanel
             accent="cyan"
             showBrackets
             cutSize={12}
-            surfaceColor="rgba(13, 20, 32, 0.80)"
+            surfaceColor="rgba(13, 20, 32, 0.82)"
             className="min-h-0 flex flex-col self-start w-full"
             bodyClassName="p-5 space-y-3.5"
           >
-            <div className="space-y-0.5">
-              <div className="sm-eyebrow">{isEn ? 'DIRECT CONNECT' : '直连入口'}</div>
-              <div className="text-[15px] font-bold text-[#F1F6FC]">
-                {isEn ? 'Room Code / Share Link' : '房间号 / 分享码直连'}
-              </div>
+            <div className="shrink-0 flex items-center justify-between gap-3 pb-2.5 border-b border-[#253952]/80">
+              <span className="text-[14px] font-bold text-[#F1F6FC] truncate">
+                {isEn ? 'Join by Room Code' : '房间号直连'}
+              </span>
             </div>
 
             <div className="space-y-1">
@@ -394,10 +459,19 @@ export function LobbyRoomBrowserView({
               </label>
               <input
                 type="text"
-                maxLength={6}
                 data-lobby-room-code-input
                 value={quickCode}
-                onChange={(e) => setQuickCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (/^[\d\s#]*$/.test(raw)) {
+                    setQuickCode(raw.replace(/\D/g, '').slice(0, 6));
+                  } else {
+                    setQuickCode(raw.trim());
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && resolvedQuickCode) handleJoinByCode();
+                }}
                 placeholder={isEn ? 'e.g. 482916' : '如 482916'}
                 className="sm-input w-full sm-mono tracking-[0.22em]"
               />
@@ -412,6 +486,9 @@ export function LobbyRoomBrowserView({
                 data-lobby-room-password-input
                 value={quickPassword}
                 onChange={(e) => setQuickPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && resolvedQuickCode) handleJoinByCode();
+                }}
                 placeholder={isEn ? 'Leave blank if open' : '公开房间留空即可'}
                 className="sm-input w-full"
               />
@@ -422,55 +499,11 @@ export function LobbyRoomBrowserView({
               size="md"
               className="w-full"
               data-lobby-join-code-btn
-              disabled={quickCode.length !== 6}
+              disabled={!resolvedQuickCode}
               onClick={handleJoinByCode}
             >
               {isEn ? 'Connect & Enter Match' : '连接并进入赛场'}
             </TacticalButton>
-
-            <div className="h-[1px] bg-[#253952]/80" />
-
-            <div className="space-y-2">
-              <div className="text-[12px] font-semibold text-[#DCE8F5]">
-                {t('web.lobby.importShareCode')}
-              </div>
-              <input
-                type="text"
-                data-lobby-share-code-input
-                value={shareCodeInput}
-                onChange={(e) => setShareCodeInput(e.target.value)}
-                placeholder={t('web.lobby.shareCodePlaceholder')}
-                className="sm-input w-full sm-mono text-xs"
-              />
-              <TacticalButton
-                variant="ghost"
-                size="sm"
-                className="w-full"
-                data-lobby-import-share-btn
-                leftIcon={<Link2 className="w-3.5 h-3.5" />}
-                disabled={!shareCodeInput.trim()}
-                onClick={handleImportShareCode}
-              >
-                {t('web.lobby.importShareCode')}
-              </TacticalButton>
-            </div>
-
-            <div className="h-[1px] bg-[#253952]/80" />
-
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#8DA6C2]">
-              <span className="sm-mono">
-                {isEn
-                  ? `Relays: ${relays.filter((r) => r.enabled).length} enabled${onlineRelayCount > 0 ? ` (${onlineRelayCount} online)` : ''}`
-                  : `中继节点: ${relays.filter((r) => r.enabled).length} 已启用${onlineRelayCount > 0 ? ` · ${onlineRelayCount} 在线` : ''}`}
-              </span>
-              <button
-                type="button"
-                onClick={onOpenNetworkDrawer}
-                className="text-[#00B4D8] hover:text-[#7CE6FC] transition-colors cursor-pointer"
-              >
-                {isEn ? 'Configure' : '配置节点'}
-              </button>
-            </div>
           </ChamferPanel>
         </div>
       </div>

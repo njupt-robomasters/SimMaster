@@ -19,6 +19,7 @@ export function PropRangeNumberRow({
   onChange: (value: number) => void;
   onCommit?: (value: number) => void;
 }) {
+  const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(1e-9, max - min)) * 100));
   return (
     <div className="grid grid-cols-[62px_1fr_64px] items-center gap-1.5">
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
@@ -32,7 +33,10 @@ export function PropRangeNumberRow({
         onPointerUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
         onKeyUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
         onBlur={(e) => onCommit?.(Number(e.target.value))}
-        className="accent-[#00B4D8]"
+        className="sm-range-slider w-full cursor-pointer accent-[#00B4D8]"
+        style={{
+          background: `linear-gradient(to right, #00B4D8 0%, #00B4D8 ${pct}%, #253447 ${pct}%, #253447 100%)`,
+        }}
       />
       <input
         type="number"
@@ -69,6 +73,7 @@ export function PropRangeValueRow({
   onChange,
   valueWidthClass = 'grid-cols-[62px_1fr_50px]',
   accentClass = 'accent-[#00B4D8]',
+  trackColor,
   valueTextClass = 'text-[11px] text-[#7CE6FC]',
 }: {
   label: string;
@@ -80,8 +85,11 @@ export function PropRangeValueRow({
   onChange: (value: number) => void;
   valueWidthClass?: string;
   accentClass?: string;
+  trackColor?: string;
   valueTextClass?: string;
 }) {
+  const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(1e-9, max - min)) * 100));
+  const fillColor = trackColor ?? (accentClass.includes('#F4C461') ? '#F4C461' : '#00B4D8');
   return (
     <div className={`grid ${valueWidthClass} items-center gap-1.5`}>
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
@@ -92,7 +100,10 @@ export function PropRangeValueRow({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className={accentClass}
+        className={`sm-range-slider w-full cursor-pointer ${accentClass}`}
+        style={{
+          background: `linear-gradient(to right, ${fillColor} 0%, ${fillColor} ${pct}%, #253447 ${pct}%, #253447 100%)`,
+        }}
       />
       <span className={`text-right font-mono ${valueTextClass}`}>{display}</span>
     </div>
@@ -139,12 +150,26 @@ export function EnergyBladeGrid({
       </div>
       <div className="grid grid-cols-5 gap-1">
         {blades.map((bState, idx) => {
+          const lockedBorder = team === 'red' ? SM_THEME.redBright : '#00D4FF';
           const style: React.CSSProperties =
             bState === 'locked'
-              ? { backgroundColor: `${activeColor}44`, borderColor: activeColor, color: '#FFFFFF' }
+              ? {
+                  backgroundColor: `${activeColor}52`,
+                  borderColor: lockedBorder,
+                  color: '#FFFFFF',
+                  boxShadow: `0 0 8px ${activeColor}33`,
+                }
               : bState === 'lit'
-                ? { backgroundColor: 'rgba(244, 162, 97, 0.25)', borderColor: SM_THEME.amber, color: '#FFE0B5' }
-                : { backgroundColor: '#101824', borderColor: '#2E435E', color: '#8FA5BF' };
+                ? {
+                    backgroundColor: 'rgba(244, 162, 97, 0.30)',
+                    borderColor: SM_THEME.amber,
+                    color: '#FFE8C8',
+                  }
+                : {
+                    backgroundColor: 'rgba(8, 13, 22, 0.85)',
+                    borderColor: '#2B3E57',
+                    color: '#8AA0BA',
+                  };
           return (
             <button
               key={idx}

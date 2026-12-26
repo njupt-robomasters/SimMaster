@@ -14,15 +14,17 @@
   --sm-border-soft: #24354B;
   --sm-border-strong: #4A6A8F;
 
-  --sm-text-primary: #F0F4F8;
-  --sm-text-secondary: #9BB0C9;
-  --sm-text-muted: #627893;
+  --sm-text-primary: #F1F6FC;
+  --sm-text-secondary: #95ABC6;
+  --sm-text-muted: #5F7591;
 
   --sm-team-red: #E63946;
   --sm-team-blue: #00B4D8;
   --sm-accent-gold: #F4A261;
+  --sm-accent-gold-bright: #F4C461;
   --sm-accent-green: #2ECC71;
-  --sm-accent-cyan: #38BDF8;
+  --sm-accent-green-bright: #36D97C;
+  --sm-accent-cyan: #38C8E8;
 
   /* Legacy alias tokens preserved for compatibility */
   --sm-bg: #070B12;
@@ -158,6 +160,49 @@ html, body, #root {
 
 .sm-select:focus {
   border-color: #00B4D8;
+}
+
+/* Native TacticalTheme horizontal slider thumb (10x14 rectangular high-contrast grip) */
+.sm-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3.5px;
+  border-radius: 2px;
+  outline: none;
+}
+
+.sm-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 14px;
+  border-radius: 2px;
+  background: #E6F2FA;
+  border: 1.2px solid #00B8DC;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.sm-range-slider:hover::-webkit-slider-thumb {
+  background: #FFFFFF;
+  border-color: #52E8FF;
+  box-shadow: 0 0 6px rgba(82, 232, 255, 0.45);
+}
+
+.sm-range-slider::-moz-range-thumb {
+  width: 10px;
+  height: 14px;
+  border-radius: 2px;
+  background: #E6F2FA;
+  border: 1.2px solid #00B8DC;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.sm-range-slider:hover::-moz-range-thumb {
+  background: #FFFFFF;
+  border-color: #52E8FF;
+  box-shadow: 0 0 6px rgba(82, 232, 255, 0.45);
 }
 
 /* Glass & Tactical Grid helpers */

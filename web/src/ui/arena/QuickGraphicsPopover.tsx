@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import type {
+  EngineCapabilities,
   GpuPreference,
   IspProfile,
   QualityPreset,
   RenderBackendId,
   RenderQualityConfig,
+  RobotCncFinish,
+  RobotPlateFinish,
   VenueId,
 } from '@/contracts';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
@@ -38,6 +42,7 @@ import {
 } from '@/ui/settings/graphicsPresetUtils';
 import {
   ArenaChamferFrame,
+  getFpsStatusColor,
   NativeSegmentedSelector,
   SM_THEME,
   TacticalToggleSwitch,
@@ -46,12 +51,18 @@ import {
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
   onToggleAimbotPreview?: () => void;
+  /** Optional initial state for the collapsible quality details drawer (used by tests/deep-links). */
+  defaultQualityDetailsOpen?: boolean;
   /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */
   defaultImagingDetailsOpen?: boolean;
   /** Optional initial state for the collapsible ray-tracing details drawer (used by tests/deep-links). */
   defaultRtDetailsOpen?: boolean;
   /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
   renderQualityOverride?: RenderQualityConfig;
+  /** Optional active render backend override for SSR tests. */
+  activeRenderBackendIdOverride?: RenderBackendId;
+  /** Optional capabilities override for SSR tests. */
+  capabilitiesOverride?: Partial<EngineCapabilities>;
   /** Maximum logical height before touching the bottom hint bar */
   maxHeightPx?: number;
   className?: string;
@@ -81,7 +92,7 @@ function CapabilitySegmentedBar<T extends string>({
   return (
     <div
       role="tablist"
-      className="flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90"
+      className="flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3E57] bg-[#080D16]/85"
       style={{ minHeight: height }}
     >
       {options.map((opt, idx) => {
@@ -101,22 +112,30 @@ function CapabilitySegmentedBar<T extends string>({
               compactLabels ? 'px-1.5 text-[11px]' : 'px-2 text-[11.5px]'
             } rounded-[3px] border font-semibold transition-colors whitespace-nowrap ${
               opt.disabled
-                ? 'border-transparent opacity-45 cursor-not-allowed text-[#7E96B2]'
+                ? 'border-transparent opacity-45 cursor-not-allowed text-[#5E738E]'
                 : active
-                  ? 'cursor-pointer text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
-                  : 'cursor-pointer border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
+                  ? 'cursor-pointer text-white'
+                  : 'cursor-pointer border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
             }`}
             style={{
               height: innerHeight,
               ...(active
                 ? {
-                    backgroundColor: `${accentColor}2E`,
+                    backgroundColor: `${accentColor}3D`,
                     borderColor: accentColor,
+                    boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
                   }
                 : undefined),
             }}
           >
             <span className="truncate">{opt.label}</span>
+            {active && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                style={{ backgroundColor: accentColor }}
+              />
+            )}
           </button>
         );
         const item =
@@ -152,23 +171,59 @@ function CapabilitySegmentedBar<T extends string>({
   );
 }
 
+const DEFAULT_CAMERA_FOV_DEG = 68;
+const MIN_CAMERA_FOV_DEG = 45;
+const MAX_CAMERA_FOV_DEG = 105;
+
+const PLATE_FINISH_OPTIONS: Array<{ value: RobotPlateFinish; label: string }> = [
+  { value: 'carbon', label: '3K 碳纤' },
+  { value: 'matte', label: '黑玻纤' },
+  { value: 'green', label: '绿 FR-4' },
+  { value: 'amber', label: '琥珀' },
+];
+
+const CNC_FINISH_OPTIONS: Array<{ value: RobotCncFinish; label: string }> = [
+  { value: 'anodized', label: '黑色阳极氧化' },
+  { value: 'raw', label: '本色拉丝铝' },
+];
+
 /**
  * Top-right Quick Graphics popover sharing preset/ISP helpers with `SettingsGraphicsTab`.
  */
-export function QuickGraphicsPopover({
+export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   onClose,
+  defaultQualityDetailsOpen = false,
   defaultImagingDetailsOpen = false,
   defaultRtDetailsOpen = false,
   renderQualityOverride,
+  activeRenderBackendIdOverride,
+  capabilitiesOverride,
   maxHeightPx,
   className = '',
 }: QuickGraphicsPopoverProps) {
+  const [qualityDetailsOpen, setQualityDetailsOpen] = useState(defaultQualityDetailsOpen);
+  const [rtDetailsOpen, setRtDetailsOpen] = useState(defaultRtDetailsOpen);
+  const [imagingDetailsOpen, setImagingDetailsOpen] = useState(defaultImagingDetailsOpen);
+
   const storeRenderQuality = useAppStore((s) => s.renderQuality);
   const renderQuality = renderQualityOverride ?? storeRenderQuality;
-  const renderStats = useAppStore((s) => s.renderStats);
-  const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
+  const roundedFps = useAppStore((s) =>
+    Number.isFinite(s.renderStats.fps) && s.renderStats.fps > 0.5
+      ? Math.round(s.renderStats.fps)
+      : 0,
+  );
+  const frameMs = useAppStore((s) =>
+    s.renderStats.frameTimeMs > 0 ? s.renderStats.frameTimeMs.toFixed(1) : '--',
+  );
+  const renderGpuName = useAppStore((s) => s.renderStats.gpuName);
+  const rtDrawCalls = useAppStore((s) => (rtDetailsOpen ? s.renderStats.drawCalls : 0));
+  const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
+  const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
   const availableGpus = useAppStore((s) => s.availableGpus);
-  const capabilities = useAppStore((s) => s.capabilities);
+  const storeCapabilities = useAppStore((s) => s.capabilities);
+  const capabilities = capabilitiesOverride
+    ? { ...storeCapabilities, ...capabilitiesOverride }
+    : storeCapabilities;
   const venueId = useAppStore((s) => s.venueId);
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -177,16 +232,18 @@ export function QuickGraphicsPopover({
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
   const setActiveRenderBackendId = useAppStore((s) => s.requestRenderBackendSwitch);
 
-  const [qualityDetailsOpen, setQualityDetailsOpen] = useState(false);
-  const [rtDetailsOpen, setRtDetailsOpen] = useState(defaultRtDetailsOpen);
-  const [imagingDetailsOpen, setImagingDetailsOpen] = useState(defaultImagingDetailsOpen);
-
-  const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
-  const hasHardwareRt = capabilities.canUseNativeSimRender;
+  const hasLiveFps = roundedFps > 0;
+  const popFpsColor = hasLiveFps
+    ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
+    : SM_THEME.gold;
+  const hasHardwareRt = Boolean(
+    capabilities.canUseNativeSimRender ||
+      (capabilities as typeof capabilities & { canRunSimRender?: boolean }).canRunSimRender
+  );
   const nativeGpus = availableGpus.filter((g) => !g.id.startsWith('pref:'));
   const hasNativeGpuPicker =
-    (capabilities.isElectronShell || capabilities.canUseNativeSimRender) && nativeGpus.length > 0;
-  const detectedGpuLabel = formatDetectedGpuName(renderStats.gpuName);
+    (capabilities.isElectronShell || hasHardwareRt) && nativeGpus.length > 0;
+  const detectedGpuLabel = formatDetectedGpuName(renderGpuName);
   const rtMode = getRayTracingMode(renderQuality);
 
   const mainImaging = renderQuality.mainImaging;
@@ -194,9 +251,42 @@ export function QuickGraphicsPopover({
   const autoExposureOn = !isHikvision && mainImaging.autoExposure !== false;
   const manualExposureMs = resolveManualExposureMs(renderQuality);
   const manualGainDb = resolveGainDb(isHikvision ? renderQuality.aimbotImaging : mainImaging);
+  const cameraFovDeg =
+    typeof renderQuality.cameraFovDeg === 'number' && Number.isFinite(renderQuality.cameraFovDeg)
+      ? Math.min(MAX_CAMERA_FOV_DEG, Math.max(MIN_CAMERA_FOV_DEG, Math.round(renderQuality.cameraFovDeg)))
+      : DEFAULT_CAMERA_FOV_DEG;
+  const plateFinish: RobotPlateFinish = renderQuality.plateFinish ?? 'carbon';
+  const cncFinish: RobotCncFinish = renderQuality.cncFinish ?? 'anodized';
+
+  const handleCameraFovChange = (nextFov: number) => {
+    const clamped = Math.min(
+      MAX_CAMERA_FOV_DEG,
+      Math.max(MIN_CAMERA_FOV_DEG, Math.round(nextFov)),
+    );
+    patchRenderQuality({ cameraFovDeg: clamped });
+    const cam = simMasterRuntime?.session?.getCameraStateMachine?.() as unknown as
+      | {
+          currentMode?: number;
+          setFovDeg?: (v: number) => void;
+          focusFreeCamera?: (
+            eye: { x: number; y: number; z: number },
+            target: { x: number; y: number; z: number },
+            fovDeg?: number,
+          ) => void;
+        }
+      | undefined;
+    if (cam?.setFovDeg) {
+      cam.setFovDeg(clamped);
+    } else if (cam && cam.currentMode === 5 && cam.focusFreeCamera) {
+      const pose = simMasterRuntime?.session?.getLatestRenderFrame?.()?.mainCamera;
+      if (pose) {
+        cam.focusFreeCamera(pose.position, pose.target, clamped);
+      }
+    }
+  };
 
   const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
-  const handleDownload = () => notifyDesktopClientDownload(pushToast);
+  const handleDownload = () => notifyDesktopClientDownload(pushToast, false, commands);
 
   return (
     <ArenaChamferFrame
@@ -212,10 +302,18 @@ export function QuickGraphicsPopover({
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
         <div className="flex items-center gap-2">
-          {frameMs !== '--' && (
-            <span className="font-mono text-[10.5px] font-semibold text-[#7CE6FC] sm-tabular">
-              {frameMs} ms
-            </span>
+          {(hasLiveFps || frameMs !== '--') && (
+            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] bg-[#101C2B]/80 border border-[#344C68] font-mono text-[10.5px] sm-tabular">
+              {hasLiveFps && (
+                <span className="font-bold" style={{ color: popFpsColor }} data-quick-graphics-fps>
+                  {roundedFps} FPS
+                </span>
+              )}
+              {hasLiveFps && frameMs !== '--' && <span className="text-[#58708C]">·</span>}
+              {frameMs !== '--' && (
+                <span className="font-semibold text-[#7CE6FC]">{frameMs} ms</span>
+              )}
+            </div>
           )}
           <button
             type="button"
@@ -292,6 +390,7 @@ export function QuickGraphicsPopover({
             <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
             <NativeSegmentedSelector<number>
               height={24}
+              accentColor={SM_THEME.blueCyan}
               value={renderQuality.maxFps}
               options={FPS_LIMIT_OPTIONS}
               onChange={(maxFps) => patchRenderQuality({ maxFps })}
@@ -322,7 +421,10 @@ export function QuickGraphicsPopover({
               onChange={(preset) => applyQualityPreset(preset, patchRenderQuality)}
             />
             {qualityDetailsOpen && (
-              <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
+              <div
+                className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
+                data-quality-details-panel
+              >
                 <div className="space-y-1">
                   <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
                   <NativeSegmentedSelector<number>
@@ -348,6 +450,26 @@ export function QuickGraphicsPopover({
                       )
                     }
                   />
+                </div>
+                <div className="pt-1 border-t border-[#1D3048] space-y-1.5" data-surface-finish-controls>
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] text-[#95ABC6]">战车板材</div>
+                    <NativeSegmentedSelector<RobotPlateFinish>
+                      height={23}
+                      value={plateFinish}
+                      options={PLATE_FINISH_OPTIONS}
+                      onChange={(nextPlate) => patchRenderQuality({ plateFinish: nextPlate })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] text-[#95ABC6]">战车 CNC 件</div>
+                    <NativeSegmentedSelector<RobotCncFinish>
+                      height={23}
+                      value={cncFinish}
+                      options={CNC_FINISH_OPTIONS}
+                      onChange={(nextCnc) => patchRenderQuality({ cncFinish: nextCnc })}
+                    />
+                  </div>
                 </div>
                 {!hasNativeGpuPicker && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
@@ -380,7 +502,19 @@ export function QuickGraphicsPopover({
               accentColor={SM_THEME.amber}
               value={rtMode}
               options={getRayTracingOptions(hasHardwareRt)}
-              onChange={(mode) => applyRayTracingMode(mode, patchRenderQuality)}
+              onChange={(mode) => {
+                applyRayTracingMode(mode, patchRenderQuality);
+                if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'simrender-shm') {
+                  const extCommands = commands as typeof commands & {
+                    selectRenderBackend?: (id: RenderBackendId) => Promise<void> | void;
+                  };
+                  if (extCommands.selectRenderBackend) {
+                    void extCommands.selectRenderBackend('simrender-shm');
+                  } else {
+                    setActiveRenderBackendId('simrender-shm');
+                  }
+                }
+              }}
               tipPlacement="top"
               onWakeup={handleWakeup}
               onDownload={handleDownload}
@@ -393,7 +527,7 @@ export function QuickGraphicsPopover({
                 <div>
                   当前管线：
                   <span className="text-[#DCE8F5]">
-                    {renderQuality.rayTracing
+                    {activeRenderBackendId === 'simrender-shm' && renderQuality.rayTracing
                       ? '硬件光追（本地渲染器）'
                       : renderQuality.simulatedRayTracing
                         ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
@@ -403,7 +537,7 @@ export function QuickGraphicsPopover({
                   </span>
                 </div>
                 <div>
-                  当前显卡：{detectedGpuLabel} · Draw Calls {renderStats.drawCalls}
+                  当前显卡：{detectedGpuLabel} · Draw Calls {rtDrawCalls}
                 </div>
               </div>
             )}
@@ -427,13 +561,32 @@ export function QuickGraphicsPopover({
           </div>
           <NativeSegmentedSelector<IspProfile>
             height={25}
-            accentColor="#00D4FF"
+            accentColor={SM_THEME.blueCyan}
             value={mainImaging.ispProfile}
             options={ISP_PROFILE_OPTIONS_COMPACT}
             onChange={(isp) => applyImagingPreset(isp, renderQuality, patchRenderQuality)}
           />
           {imagingDetailsOpen && (
             <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-2" data-imaging-details-panel>
+              {/* 镜头视角 */}
+              <div className="space-y-1.5" data-camera-fov-section>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold text-[#EEF4FC] whitespace-nowrap">— 镜头视角</span>
+                  <div className="flex-1 h-px bg-[#24374F]" />
+                </div>
+                <TacticalNumberSlider
+                  label="视场角 (FOV)"
+                  labelClassName="w-[76px]"
+                  min={MIN_CAMERA_FOV_DEG}
+                  max={MAX_CAMERA_FOV_DEG}
+                  step={1}
+                  precision={0}
+                  unit="°"
+                  value={cameraFovDeg}
+                  onChange={handleCameraFovChange}
+                />
+              </div>
+
               {/* 曝光 */}
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
@@ -603,4 +756,4 @@ export function QuickGraphicsPopover({
       </div>
     </ArenaChamferFrame>
   );
-}
+});

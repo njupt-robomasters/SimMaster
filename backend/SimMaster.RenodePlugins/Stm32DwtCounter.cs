@@ -1,5 +1,7 @@
 // Minimal Cortex-M DWT Cycle Counter peripheral for Renode.
 // Compatible with STM32F4 (168 MHz) and STM32H7 (520 MHz, with LAR unlock).
+// Interpolates sub-quantum virtual cycles from TranslationCPU.ExecutedInstructions
+// so tight CYCCNT polling loops avoid hundreds of thousands of SyncTime() calls/sec.
 using System;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Peripherals.Bus;
@@ -12,17 +14,24 @@ namespace Antmicro.Renode.Peripherals.Timers
     {
         private readonly IMachine machine;
         private readonly ICPU cpu;
+        private readonly TranslationCPU translationCpu;
         private readonly ulong frequency;
+        private readonly double cyclesPerNs;
         private uint ctrl;
         private uint baseCycles;
         private TimeInterval startTime;
+        private TimeInterval lastClockValue;
+        private ulong lastClockIns;
+        private ulong lastMonotonicTicks;
         private bool unlocked = true;
 
         public Stm32DwtCounter(IMachine machine, ulong frequency = 168000000, ICPU cpu = null)
         {
             this.machine = machine;
             this.cpu = cpu;
+            translationCpu = cpu as TranslationCPU;
             this.frequency = frequency;
+            cyclesPerNs = frequency * 1e-9;
             Reset();
         }
 
@@ -33,25 +42,55 @@ namespace Antmicro.Renode.Peripherals.Timers
             ctrl = 0x40000000;
             baseCycles = 0;
             startTime = TimeInterval.Empty;
+            lastClockValue = TimeInterval.Empty;
+            lastClockIns = 0;
+            lastMonotonicTicks = 0;
             unlocked = true;
         }
 
-        private TimeInterval Now()
+        private TimeInterval SyncAndNow()
         {
-            // MC02 polls CYCCNT inside its 1 kHz control loop. Account for
-            // instructions since the last scheduled peripheral event first.
             if (cpu?.OnPossessedThread == true) cpu.SyncTime();
-            // Peripheral time excludes intervals spent halted under SWD.
-            return machine.ClockSource.CurrentValue;
+            var now = machine.ClockSource.CurrentValue;
+            lastClockValue = now;
+            lastClockIns = translationCpu?.ExecutedInstructions ?? 0UL;
+            return now;
         }
 
         private uint CurrentCycles()
         {
             if ((ctrl & 1u) == 0u)
                 return baseCycles;
-            var elapsed = Now() - startTime;
-            var ticks = (ulong)(elapsed.TotalSeconds * frequency);
-            return unchecked(baseCycles + (uint)ticks);
+
+            if (translationCpu != null && translationCpu.OnPossessedThread)
+            {
+                var clockNow = machine.ClockSource.CurrentValue;
+                ulong ins = translationCpu.ExecutedInstructions;
+                if (clockNow != lastClockValue || ins < lastClockIns)
+                {
+                    lastClockValue = clockNow;
+                    lastClockIns = ins;
+                }
+                if (clockNow < startTime)
+                {
+                    startTime = clockNow;
+                    lastMonotonicTicks = 0;
+                }
+                ulong mips = (ulong)Math.Max(1u, translationCpu.PerformanceInMips);
+                ulong baseNs = (ulong)(clockNow - startTime).TotalNanoseconds;
+                ulong extraNs = ((ins - lastClockIns) * 1000UL) / mips;
+                ulong elapsedNs = baseNs + extraNs;
+                ulong secs = elapsedNs / 1_000_000_000UL;
+                ulong remNs = elapsedNs - secs * 1_000_000_000UL;
+                ulong ticks = secs * frequency + (ulong)(remNs * cyclesPerNs);
+                if (ticks < lastMonotonicTicks) ticks = lastMonotonicTicks;
+                else lastMonotonicTicks = ticks;
+                return unchecked(baseCycles + (uint)ticks);
+            }
+
+            var elapsed = SyncAndNow() - startTime;
+            var fallbackTicks = (ulong)(elapsed.TotalSeconds * frequency);
+            return unchecked(baseCycles + (uint)fallbackTicks);
         }
 
         public uint ReadDoubleWord(long offset)
@@ -78,13 +117,15 @@ namespace Antmicro.Renode.Peripherals.Timers
                     }
                     else if (!wasEnabled && nowEnabled)
                     {
-                        startTime = Now();
+                        startTime = SyncAndNow();
+                        lastMonotonicTicks = 0;
                     }
                     ctrl = (value & 0x0FFFFFFFu) | 0x40000000u;
                     break;
                 case 0x004:
                     baseCycles = value;
-                    startTime = Now();
+                    startTime = SyncAndNow();
+                    lastMonotonicTicks = 0;
                     break;
                 case 0xFB0: // LAR (used by STM32H7 Cortex-M7)
                     unlocked = (value == 0xC5ACCE55u);

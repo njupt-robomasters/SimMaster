@@ -68,7 +68,7 @@ function drawScopeCanvas(
     const msg =
       activeChannels.length === 0
         ? '请在左侧勾选开启至少一条波形通道'
-        : '暂无波形采样 · 进入赛场或开启「演示波形」';
+        : '暂无波形采样 · 进入赛场后自动采集实时遥测';
     ctx.fillText(msg, padLeft + plotW / 2, padTop + plotH / 2);
     return;
   }
@@ -211,16 +211,23 @@ export function OscilloscopeCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    if (!canvasRef.current) return;
-    drawScopeCanvas(
-      canvasRef.current,
-      visibleSamples,
-      activeChannels,
-      timebaseSec,
-      autoScale,
-      normalize,
-      cursorRatio,
-    );
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const redraw = () =>
+      drawScopeCanvas(
+        canvas,
+        visibleSamples,
+        activeChannels,
+        timebaseSec,
+        autoScale,
+        normalize,
+        cursorRatio,
+      );
+    redraw();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(redraw);
+    ro.observe(canvas);
+    return () => ro.disconnect();
   }, [visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio]);
 
   return (

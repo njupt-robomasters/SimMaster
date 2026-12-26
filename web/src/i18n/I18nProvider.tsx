@@ -79,7 +79,7 @@ export async function loadLanguageDictionary(
   baseUrl = './assets/i18n'
 ): Promise<Record<string, string>> {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
-  const response = await fetch(`${normalizedBase}/${lang}.json`, { cache: 'no-cache' });
+  const response = await fetch(`${normalizedBase}/${lang}.json`);
   if (!response.ok) {
     throw new Error(`Failed to load i18n dictionary ${lang}: HTTP ${response.status}`);
   }
@@ -154,11 +154,46 @@ export function I18nProvider({
     [baseUrl, loadDictionary]
   );
 
-  // Load current language immediately and prefetch alternate language in background for instant switching
+  // Fetch active language immediately; defer alternate language prefetch until idle so boot
+  // network and JSON parsing prioritize the visible locale.
   useEffect(() => {
+    let cancelled = false;
     void ensureLoaded(language);
+
     const other: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    void ensureLoaded(other);
+    if (loadedRef.current.has(other) || loadingRef.current.has(other)) {
+      return;
+    }
+
+    const runPrefetch = () => {
+      if (!cancelled) {
+        void ensureLoaded(other);
+      }
+    };
+
+    const g = globalThis as typeof globalThis & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    if (typeof g.requestIdleCallback === 'function') {
+      idleId = g.requestIdleCallback(runPrefetch, { timeout: 1500 });
+    } else {
+      timerId = setTimeout(runPrefetch, 1500);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof g.cancelIdleCallback === 'function') {
+        g.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
   }, [language, ensureLoaded]);
 
   useEffect(() => {

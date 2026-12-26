@@ -40,6 +40,7 @@ export interface DecodedJointPayload {
 
 export interface NormalizedRobotMotionTarget {
   robotId: number;
+  profileId?: string;
   position: Vec3Tuple;
   orientation: QuatTuple;
   linearVelocity: Vec3Tuple;

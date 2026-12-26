@@ -23,7 +23,8 @@ resolve_desktop_bin() {
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
         [[ "$base" == .* ]] && continue
-        [[ "$base" == *-"$rid" || "$base" == *-"$rid"-* ]] || continue
+        [[ "$base" == *-web || "$base" == *-web-* ]] && continue
+        [[ "$base" == SimMaster-*-"$rid" || "$base" == SimMaster-*-"$rid"-* ]] || continue
 
         cand=""
         if [[ "$os_name" == "Darwin" ]]; then
@@ -51,6 +52,21 @@ resolve_desktop_bin() {
     return 1
 }
 
+has_unpacked_web() {
+    local unpacked_root="$REPO_ROOT/release/unpacked"
+    [[ -d "$unpacked_root" ]] || return 1
+    local d base
+    for d in "$unpacked_root"/*; do
+        [[ -d "$d" ]] || continue
+        base="$(basename "$d")"
+        [[ "$base" == .* ]] && continue
+        if [[ "$base" == SimMaster-*-web || "$base" == SimMaster-*-web-* ]] && [[ -f "$d/index.html" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 DESKTOP_BIN="$(resolve_desktop_bin || true)"
 
 show_help() {
@@ -63,13 +79,13 @@ Usage:
   ./SimMaster.sh <command> [args...]
 
 Commands:
-  web [--dev | --port N | --dir PATH]  Serve tmp/preview/web/ (or Vite dev with --dev)
+  web [--dev | --port N | --dir PATH]  Serve build/web/ (or newest unpacked web, or Vite dev with --dev)
   desktop [--dev | args...]            Launch newest packaged desktop app (or Electron dev)
-  build [engine args...]               Build web, desktop shell, and .NET engine
+  build [engine args...]               Build web (build/web/), desktop shell, and .NET engine (build/backend/)
   build-assets [args...]               Build shared compressed 3D assets and manifest
   test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package release/dist/ (*.zip + SHA256SUMS.txt), release/unpacked/, and release/web/
-  clean                                Remove build, preview mirror, and release outputs
+  package [args...]                    Package release/dist/ (*.zip + SHA256SUMS.txt) and release/unpacked/
+  clean [--all]                        Remove build/ (pass --all to also remove release/ and tmp/)
   install-deps [pnpm args...]          Install workspace dependencies and generate proto
   help                                 Show this help message
 EOF
@@ -99,13 +115,12 @@ find_running_preview_url() {
     return 1
 }
 
-ensure_preview_ready() {
-    if [[ ! -f "$REPO_ROOT/tmp/preview/web/index.html" ]]; then
-        if [[ ! -f "$REPO_ROOT/web/dist/index.html" ]]; then
-            require_tool pnpm; (cd "$REPO_ROOT" && pnpm --filter @simmaster/web build)
-        fi
-        require_tool node; (cd "$REPO_ROOT" && node scripts/publish-preview.mjs)
+ensure_web_preview_ready() {
+    if [[ -f "$REPO_ROOT/build/web/index.html" ]] || has_unpacked_web; then
+        return 0
     fi
+    require_tool pnpm
+    (cd "$REPO_ROOT" && pnpm --filter @simmaster/web build)
 }
 
 if [[ $# -eq 0 ]]; then
@@ -113,7 +128,7 @@ if [[ $# -eq 0 ]]; then
     if running_url="$(find_running_preview_url)"; then
         echo "SimMaster web preview is running at $running_url"; open_browser "$running_url"; exit 0
     fi
-    ensure_preview_ready; require_tool node; open_browser "$PREVIEW_URL"
+    ensure_web_preview_ready; require_tool node; open_browser "$PREVIEW_URL"
     cd "$REPO_ROOT" && exec node scripts/preview-server.mjs
 fi
 
@@ -121,13 +136,21 @@ cmd="$1"; shift
 case "$cmd" in
     help|-h|--help) show_help ;;
     web)
-        use_dev=0; pass=()
-        for arg in "$@"; do [[ "$arg" == "--dev" ]] && use_dev=1 || pass+=("$arg"); done
+        use_dev=0; has_explicit_dir=0; pass=()
+        for arg in "$@"; do
+            if [[ "$arg" == "--dev" ]]; then
+                use_dev=1
+            else
+                [[ "$arg" == "--dir" || "$arg" == --dir=* ]] && has_explicit_dir=1
+                pass+=("$arg")
+            fi
+        done
         cd "$REPO_ROOT"
         if [[ "$use_dev" -eq 1 ]]; then
             require_tool pnpm; exec pnpm --filter @simmaster/web dev ${pass[@]+"${pass[@]}"}
         fi
-        ensure_preview_ready; require_tool node; exec node scripts/preview-server.mjs ${pass[@]+"${pass[@]}"}
+        [[ "$has_explicit_dir" -eq 0 ]] && ensure_web_preview_ready
+        require_tool node; exec node scripts/preview-server.mjs ${pass[@]+"${pass[@]}"}
         ;;
     desktop)
         use_dev=0; pass=()
@@ -138,7 +161,6 @@ case "$cmd" in
     build)
         require_tool pnpm; require_tool node; cd "$REPO_ROOT"
         pnpm --filter @simmaster/web build
-        node scripts/publish-preview.mjs
         pnpm --filter @simmaster/desktop build
         node scripts/build-engine.mjs "$@"
         ;;
@@ -151,12 +173,28 @@ case "$cmd" in
         ;;
     package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
     clean)
-        for rel in web/dist desktop/dist desktop/out backend/.artifacts release tmp/preview; do
+        clean_all=0
+        for arg in "$@"; do
+            if [[ "$arg" == "--all" || "$arg" == "-a" ]]; then
+                clean_all=1
+            else
+                echo "Unknown clean option '$arg'. Usage: ./SimMaster.sh clean [--all]" >&2
+                exit 1
+            fi
+        done
+        targets=(build)
+        [[ "$clean_all" -eq 1 ]] && targets=(build release tmp)
+        removed_any=0
+        for rel in "${targets[@]}"; do
             if [[ -e "$REPO_ROOT/$rel" ]]; then
                 rm -rf "${REPO_ROOT:?}/$rel"
                 echo "Removed $rel"
+                removed_any=1
             fi
         done
+        if [[ "$removed_any" -eq 0 ]]; then
+            echo "Nothing to clean (${targets[*]})."
+        fi
         ;;
     install-deps)
         require_tool node; require_tool pnpm; cd "$REPO_ROOT"

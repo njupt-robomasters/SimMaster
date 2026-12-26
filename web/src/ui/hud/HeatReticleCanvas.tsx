@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
+import { useI18n, type SupportedLanguage } from '@/i18n';
+import { useAppStore } from '@/store';
 import {
   computeVirtualViewportTransform,
   HUD_VIRTUAL_HEIGHT,
@@ -16,6 +18,7 @@ export interface HeatReticleCanvasProps {
   aimbotExposureEv?: number;
   aimbotExposureMs?: number;
   isMatchFinished?: boolean;
+  language?: SupportedLanguage;
 }
 
 export interface ReticleTelemetryDisplay {
@@ -221,6 +224,65 @@ function drawArc(
   ctx.stroke();
 }
 
+function areHeatReticlePropsEqual(
+  prev: HeatReticleCanvasProps,
+  next: HeatReticleCanvasProps,
+): boolean {
+  if (
+    prev.visible !== next.visible ||
+    prev.showOuterArcs !== next.showOuterArcs ||
+    prev.previewAimbotCamera !== next.previewAimbotCamera ||
+    prev.isMatchFinished !== next.isMatchFinished ||
+    prev.language !== next.language
+  ) {
+    return false;
+  }
+  if (
+    next.previewAimbotCamera &&
+    (prev.aimbotExposureEv !== next.aimbotExposureEv ||
+      prev.aimbotExposureMs !== next.aimbotExposureMs)
+  ) {
+    return false;
+  }
+  if (prev.muzzleSpeedMps !== next.muzzleSpeedMps) {
+    const prevValid = Number.isFinite(prev.muzzleSpeedMps) && prev.muzzleSpeedMps > 0;
+    const nextValid = Number.isFinite(next.muzzleSpeedMps) && next.muzzleSpeedMps > 0;
+    if (prevValid !== nextValid) return false;
+    if (prevValid) {
+      if (prev.muzzleSpeedMps.toFixed(1) !== next.muzzleSpeedMps.toFixed(1)) return false;
+      const prevOver = prev.muzzleSpeedMps > RM_17MM_SPEED_LIMIT_MPS + 0.001;
+      const nextOver = next.muzzleSpeedMps > RM_17MM_SPEED_LIMIT_MPS + 0.001;
+      if (prevOver !== nextOver) return false;
+    }
+  }
+  const pr = prev.robot;
+  const nr = next.robot;
+  if (pr === nr) return true;
+  if (!pr || !nr) return false;
+  const prevRawHeat = Math.max(0, pr.currentHeat);
+  const nextRawHeat = Math.max(0, nr.currentHeat);
+  const prevRawLimit = Math.max(1, pr.heatLimit);
+  const nextRawLimit = Math.max(1, nr.heatLimit);
+  const prevOverheat = Boolean(pr.isHeatLocked || prevRawHeat > prevRawLimit);
+  const nextOverheat = Boolean(nr.isHeatLocked || nextRawHeat > nextRawLimit);
+  const prevFireLock = Math.max(0, pr.fireLockRemainingSeconds);
+  const nextFireLock = Math.max(0, nr.fireLockRemainingSeconds);
+  const prevLocked = prevFireLock > 0.05;
+  const nextLocked = nextFireLock > 0.05;
+  return (
+    Math.round(prevRawHeat * 10) === Math.round(nextRawHeat * 10) &&
+    Math.round(prevRawLimit) === Math.round(nextRawLimit) &&
+    Math.trunc(pr.ammoRemaining) === Math.trunc(nr.ammoRemaining) &&
+    Math.max(0, Math.trunc(pr.ammoReserve)) === Math.max(0, Math.trunc(nr.ammoReserve)) &&
+    pr.isHeatLocked === nr.isHeatLocked &&
+    prevOverheat === nextOverheat &&
+    prevLocked === nextLocked &&
+    (prevLocked ? Math.round(prevFireLock * 10) : 0) ===
+      (nextLocked ? Math.round(nextFireLock * 10) : 0) &&
+    (prevLocked ? Math.ceil(prevFireLock) : 0) === (nextLocked ? Math.ceil(nextFireLock) : 0)
+  );
+}
+
 /**
  * 1:1 port of `SimMaster.DesignSystem.Controls.HeatReticleControl` (`06-native-arena-lab-flat.png`):
  * - Curved outer bracket arcs (976/992 aspect) + right-flank telemetry box (`射击初速度` & `允许发弹量`).
@@ -229,7 +291,7 @@ function drawArc(
  * - Clean official FPV crosshair (no extra direct-control auto-aim lock diamond overlay).
  * - Low-exposure industrial aimbot camera framing overlay when previewing.
  */
-export function HeatReticleCanvas({
+export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   robot,
   muzzleSpeedMps,
   visible,
@@ -238,9 +300,51 @@ export function HeatReticleCanvas({
   aimbotExposureEv = -3.0,
   aimbotExposureMs,
   isMatchFinished = false,
+  language: languageProp,
 }: HeatReticleCanvasProps) {
+  const { language: i18nLanguage, languagePreference } = useI18n();
+  const storeLanguage = useAppStore((s) => s.language);
+  const isEn =
+    languageProp === 'en-US' ||
+    (languageProp === undefined &&
+      (storeLanguage === 'en-US' || (languagePreference === 'en-US' && i18nLanguage === 'en-US')));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  // Extract primitive display values before useEffect so 25 Hz robot snapshot object churn
+  // never triggers full-viewport 2D canvas clear+repaint when reticle telemetry is static.
+  const hasRobot = Boolean(robot);
+  const rawHeat = Math.max(0, robot?.currentHeat ?? 0);
+  const rawHeatLimit = Math.max(1, robot?.heatLimit ?? 100);
+  const heatQ = Math.round(rawHeat * 10);
+  const heatLimit = Math.max(1, Math.round(rawHeatLimit));
+  const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
+  const ammoReserve = Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
+  const isHeatLocked = Boolean(robot?.isHeatLocked);
+  const isOverheated = Boolean(
+    !isMatchFinished && hasRobot && (isHeatLocked || rawHeat > rawHeatLimit),
+  );
+  const rawFireLock = Math.max(0, robot?.fireLockRemainingSeconds ?? 0);
+  const isFireLocked = !isMatchFinished && rawFireLock > 0.05;
+  const fireLockQ = isFireLocked ? Math.round(rawFireLock * 10) : 0;
+  const fireLockSec = isFireLocked ? Math.ceil(rawFireLock) : 0;
+  const muzzleQ =
+    Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0 ? Math.round(muzzleSpeedMps * 10) : 0;
+  const {
+    speedLabel,
+    speedText,
+    overspeed,
+    ammoLabel,
+    ammoText,
+    ammoAlert,
+    reserveText,
+  } = formatReticleTelemetry({ ammoRemaining, ammoReserve }, muzzleSpeedMps, isMatchFinished);
+  const exposureText = previewAimbotCamera
+    ? (aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
+        ? aimbotExposureMs
+        : exposureEvToMs(aimbotExposureEv)
+      ).toFixed(1)
+    : '';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -309,12 +413,12 @@ export function HeatReticleCanvas({
         ctx.lineTo(lx + fw, ly + fh - tick);
         ctx.stroke();
 
-        const resolvedExposureMs =
-          aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
-            ? aimbotExposureMs
-            : exposureEvToMs(aimbotExposureEv);
-        const badgeText = `AIMBOT CAM · HIKVISION LOW-EXP · ${resolvedExposureMs.toFixed(1)} ms`;
-        ctx.font = '700 16px "Consolas", "Cascadia Mono", monospace';
+        const badgeText = isEn
+          ? `AIMBOT CAM · HIKVISION LOW-EXP · ${exposureText} ms`
+          : `自瞄相机 · 海康低曝光 · ${exposureText} ms`;
+        ctx.font = isEn
+          ? '700 16px "Consolas", "Cascadia Mono", monospace'
+          : '700 15px "Microsoft YaHei UI", "PingFang SC", "Consolas", sans-serif';
         const tw = ctx.measureText(badgeText).width + 28;
         ctx.fillStyle = 'rgba(9, 27, 45, 0.84)';
         ctx.fillRect(cx - tw * 0.5, ly - 40, tw, 28);
@@ -348,8 +452,7 @@ export function HeatReticleCanvas({
           ctx.lineTo(cx + radiusX, cy);
           ctx.stroke();
 
-          const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
-          const boxLayout = computeReticleBoxLayout(cx, cy, telemetry.reserveText !== null);
+          const boxLayout = computeReticleBoxLayout(cx, cy, reserveText !== null);
           drawReticleTelemetryBox(ctx, cx, cy, boxLayout);
 
           ctx.save();
@@ -362,35 +465,32 @@ export function HeatReticleCanvas({
 
           ctx.font = RETICLE_LABEL_FONT;
           ctx.fillStyle = RETICLE_LABEL_COLOR;
-          ctx.fillText(telemetry.speedLabel, boxLayout.textCenterX, boxLayout.rows.speedLabelY);
+          ctx.fillText(speedLabel, boxLayout.textCenterX, boxLayout.rows.speedLabelY);
 
           ctx.font = RETICLE_NUMERIC_FONT;
-          ctx.fillStyle = telemetry.overspeed ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
-          ctx.fillText(telemetry.speedText, boxLayout.textCenterX, boxLayout.rows.speedValueY);
+          ctx.fillStyle = overspeed ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
+          ctx.fillText(speedText, boxLayout.textCenterX, boxLayout.rows.speedValueY);
 
           ctx.font = RETICLE_LABEL_FONT;
           ctx.fillStyle = RETICLE_LABEL_COLOR;
-          ctx.fillText(telemetry.ammoLabel, boxLayout.textCenterX, boxLayout.rows.ammoLabelY);
+          ctx.fillText(ammoLabel, boxLayout.textCenterX, boxLayout.rows.ammoLabelY);
 
           ctx.font = RETICLE_NUMERIC_FONT;
-          ctx.fillStyle = telemetry.ammoAlert ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
-          ctx.fillText(telemetry.ammoText, boxLayout.textCenterX, boxLayout.rows.ammoValueY);
+          ctx.fillStyle = ammoAlert ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
+          ctx.fillText(ammoText, boxLayout.textCenterX, boxLayout.rows.ammoValueY);
 
-          if (telemetry.reserveText !== null && boxLayout.rows.reserveValueY !== null) {
+          if (reserveText !== null && boxLayout.rows.reserveValueY !== null) {
             ctx.font = RETICLE_RESERVE_FONT;
             ctx.fillStyle = RETICLE_RESERVE_COLOR;
-            ctx.fillText(telemetry.reserveText, boxLayout.textCenterX, boxLayout.rows.reserveValueY);
+            ctx.fillText(reserveText, boxLayout.textCenterX, boxLayout.rows.reserveValueY);
           }
           ctx.restore();
         }
 
         // Full 360-degree barrel heat ring (r = 76)
-        const heatLimit = Math.max(1, robot?.heatLimit ?? 100);
-        const currentHeat = Math.max(0, robot?.currentHeat ?? 0);
+        const currentHeat = heatQ / 10;
         const heatRatio = Math.max(0, Math.min(1, currentHeat / heatLimit));
-        const overheated = Boolean(
-          !isMatchFinished && robot && (robot.isHeatLocked || currentHeat > heatLimit),
-        );
+        const overheated = isOverheated;
 
         ctx.lineCap = 'butt';
         ctx.strokeStyle = 'rgba(18, 26, 36, 0.40)';
@@ -435,8 +535,8 @@ export function HeatReticleCanvas({
         }
 
         // Fire-lock recovery ring (r = innerR + 14)
-        const fireLockRem = Math.max(0, robot?.fireLockRemainingSeconds ?? 0);
-        const locked = !isMatchFinished && fireLockRem > 0.05;
+        const fireLockRem = fireLockQ / 10;
+        const locked = isFireLocked;
         if (locked && !overheated) {
           const lockRadius = innerR + 14;
           const progress = Math.max(0, Math.min(1, 1 - fireLockRem / Math.max(2, fireLockRem)));
@@ -454,7 +554,7 @@ export function HeatReticleCanvas({
           ctx.fillStyle = '#FF5258';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
-          ctx.fillText(`已超限，锁定 ${Math.ceil(fireLockRem)}s`, cx, cy + innerR + 28);
+          ctx.fillText(`已超限，锁定 ${fireLockSec}s`, cx, cy + innerR + 28);
         }
 
         if (overheated) {
@@ -512,14 +612,30 @@ export function HeatReticleCanvas({
       }
     };
   }, [
-    robot,
-    muzzleSpeedMps,
     visible,
     showOuterArcs,
     previewAimbotCamera,
-    aimbotExposureEv,
-    aimbotExposureMs,
+    exposureText,
     isMatchFinished,
+    isEn,
+    hasRobot,
+    heatQ,
+    heatLimit,
+    isHeatLocked,
+    isOverheated,
+    isFireLocked,
+    fireLockQ,
+    fireLockSec,
+    ammoRemaining,
+    ammoReserve,
+    muzzleQ,
+    speedLabel,
+    speedText,
+    overspeed,
+    ammoLabel,
+    ammoText,
+    ammoAlert,
+    reserveText,
   ]);
 
   if (!visible && !previewAimbotCamera) return null;
@@ -532,4 +648,4 @@ export function HeatReticleCanvas({
       aria-hidden="true"
     />
   );
-}
+}, areHeatReticlePropsEqual);

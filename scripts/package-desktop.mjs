@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * Release packager for SimMaster (web static bundle + cross-platform Electron desktop).
- * Outputs a clean 3-directory release layout into `release/`:
- *   - `release/dist/`                                     (pure upload folder: current `.zip` batch + `SHA256SUMS.txt` only)
- *   - `release/unpacked/SimMaster-<ver>-<rid>/`           (unpacked desktop app matching `.zip` 1:1; `-2`/`-3` if locked; history kept)
- *   - `release/web/`                                      (latest static web app + shared `assets/`)
+ * Outputs a clean symmetric 2-directory release layout into `release/`:
+ *   - `release/dist/`                                     (pure upload folder: latest `.zip` batch + `SHA256SUMS.txt` only)
+ *   - `release/unpacked/SimMaster-<ver>-web/`             (standalone static web bundle + `assets/`, matching `.zip` 1:1)
+ *   - `release/unpacked/SimMaster-<ver>-<rid>/`           (standalone desktop app matching `.zip` 1:1; `-2`/`-3` if locked; history kept)
  *
+ * All intermediate staging files live under `build/desktop/`.
  * Uses `electron-builder` when installed locally, and falls back to the deterministic
  * cross-platform staging assembler otherwise.
  *
@@ -26,6 +27,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
+const BUILD_ROOT = path.join(REPO_ROOT, 'build');
+const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
 
 const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
 const ZIP_LOCAL_FILE_HEADER_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
@@ -219,6 +222,101 @@ function firstExistingFile(candidates) {
   return null;
 }
 
+function hasWebCompressedGlbExtensions(glbPath) {
+  if (!glbPath || !exists(glbPath)) return false;
+  try {
+    const fd = fsSync.openSync(glbPath, 'r');
+    try {
+      const hdr = Buffer.alloc(20);
+      if (fsSync.readSync(fd, hdr, 0, 20, 0) < 20) return false;
+      if (hdr.readUInt32LE(0) !== 0x46546c67) return false;
+      const jsonLen = hdr.readUInt32LE(12);
+      const chunkType = hdr.readUInt32LE(16);
+      if (chunkType !== 0x4e4f534a || jsonLen === 0 || jsonLen > 4 * 1024 * 1024) return false;
+      const jsonBuf = Buffer.alloc(jsonLen);
+      const read = fsSync.readSync(fd, jsonBuf, 0, jsonLen, 20);
+      if (read <= 0) return false;
+      const doc = JSON.parse(jsonBuf.subarray(0, read).toString('utf8'));
+      const req = Array.isArray(doc?.extensionsRequired) ? doc.extensionsRequired : [];
+      return req.includes('EXT_meshopt_compression') || req.includes('EXT_texture_webp');
+    } finally {
+      fsSync.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function resolveNativeSimRenderAssetsDir() {
+  const candidates = [
+    process.env.SIMMASTER_SIMRENDER_ASSETS_DIR || null,
+    path.join(REPO_ROOT, 'assets-native'),
+    path.join(REF_SIMMASTER_ROOT, 'assets'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    const fieldGlb = path.join(dir, 'arenas', 'rmuc2027_7v7', 'field.glb');
+    if (exists(fieldGlb) && !hasWebCompressedGlbExtensions(fieldGlb)) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+function isNativeSimRenderAssetRelPath(relPosix) {
+  const normalized = relPosix.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized) return false;
+  const base = path.posix.basename(normalized);
+  if (normalized === 'arenas/manifest.json') return true;
+  if (normalized.startsWith('arenas/')) {
+    return (
+      base.endsWith('.glb') ||
+      base === 'floor-print.json' ||
+      base === 'floor-print.png' ||
+      base === 'props.xml' ||
+      base === 'env.hdr' ||
+      base === 'stadium.hdr' ||
+      normalized.includes('/stickers/') ||
+      normalized.includes('/textures/')
+    );
+  }
+  if (normalized.startsWith('robots/')) {
+    return (
+      base === 'robot.json' ||
+      base === 'materials.json' ||
+      base.endsWith('.glb') ||
+      normalized.includes('/textures/') ||
+      normalized.startsWith('robots/common/')
+    );
+  }
+  if (normalized.startsWith('venues/')) {
+    return true;
+  }
+  return false;
+}
+
+function makeNativeSimRenderAssetFilter(rootDir) {
+  return (fullPath, entry) => {
+    const rel = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+    if (entry.isDirectory()) {
+      if (rel.startsWith('robots/') && (rel.endsWith('/firmware') || rel.endsWith('/physics') || rel.includes('/physics/'))) {
+        return false;
+      }
+      if (rel.startsWith('arenas/') && rel.includes('/physics/')) {
+        return false;
+      }
+      return (
+        rel === 'arenas' ||
+        rel.startsWith('arenas/') ||
+        rel === 'robots' ||
+        rel.startsWith('robots/') ||
+        rel === 'venues' ||
+        rel.startsWith('venues/')
+      );
+    }
+    return isNativeSimRenderAssetRelPath(rel);
+  };
+}
+
 function resolvePythonCommand() {
   if (cachedPythonCmd) return cachedPythonCmd;
   const candidates = process.platform === 'win32'
@@ -377,41 +475,66 @@ function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   return refreshed;
 }
 
+function resolveSimRenderDir(rid, spec) {
+  const simRenderBin = spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender';
+  const strictOutCandidates = [
+    path.join(BUILD_ROOT, 'render', rid, 'out'),
+    path.join(REPO_ROOT, 'backend', '.artifacts', 'render', rid),
+    path.join(REPO_ROOT, 'backend', 'SimRender', 'build', 'out', rid),
+    path.join(REF_SIMMASTER_ROOT, 'build', spec.platformDir, 'out', 'runtime', 'render'),
+  ];
+  const directCandidates = [
+    path.join(BUILD_ROOT, 'render', rid),
+    path.join(REPO_ROOT, 'backend', 'SimRender', 'build'),
+  ];
+
+  for (const dir of strictOutCandidates) {
+    if (exists(path.join(dir, simRenderBin))) return dir;
+  }
+  for (const dir of directCandidates) {
+    if (exists(path.join(dir, simRenderBin)) && !exists(path.join(dir, 'CMakeCache.txt'))) {
+      return dir;
+    }
+  }
+  return firstExistingDir(strictOutCandidates);
+}
+
 function resolveSources(rid, spec) {
-  const stagedRenodeCandidate = path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', rid, 'runtime', 'renode');
+  const stagedRenodeCandidates = [
+    path.join(BUILD_ROOT, 'backend', rid, 'publish', 'runtime', 'renode'),
+    path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', rid, 'runtime', 'renode'),
+  ];
   const portableRenodeDir = firstExistingDir([
     path.join(REPO_ROOT, 'tools', spec.platformDir, 'renode'),
     path.join(REF_SIMMASTER_ROOT, 'tools', spec.platformDir, 'renode'),
   ]);
-  const stagedRenodeDir = isCompleteRenodeRuntimeDir(stagedRenodeCandidate, spec) ? stagedRenodeCandidate : null;
+  const stagedRenodeDir = stagedRenodeCandidates.find((dir) => isCompleteRenodeRuntimeDir(dir, spec)) || null;
 
   return {
     electronDist: path.join(DESKTOP_ROOT, 'node_modules', 'electron', 'dist'),
     desktopSrc: path.join(DESKTOP_ROOT, 'src'),
-    desktopBuildDir: firstExistingDir([path.join(DESKTOP_ROOT, 'build')]),
+    desktopResourcesDir: firstExistingDir([path.join(DESKTOP_ROOT, 'resources')]),
     iconIco: firstExistingFile([
-      path.join(DESKTOP_ROOT, 'build', 'icon.ico'),
+      path.join(DESKTOP_ROOT, 'resources', 'icon.ico'),
       path.join(REF_SIMMASTER_ROOT, 'src', 'SimMaster.Shell', 'Assets', 'SimMaster.ico'),
     ]),
     iconPng: firstExistingFile([
-      path.join(DESKTOP_ROOT, 'build', 'icon.png'),
+      path.join(DESKTOP_ROOT, 'resources', 'icon.png'),
     ]),
     koffiDir: path.join(DESKTOP_ROOT, 'node_modules', 'koffi'),
     webSource: firstExistingDir([
-      path.join(REPO_ROOT, 'web', 'dist'),
-      path.join(REPO_ROOT, 'tmp', 'preview', 'web'),
+      path.join(BUILD_ROOT, 'web'),
     ]),
     sharedAssets: exists(path.join(REPO_ROOT, 'assets')) ? path.join(REPO_ROOT, 'assets') : null,
     engineSource: firstExistingDir([
+      path.join(BUILD_ROOT, 'backend', rid, 'publish'),
+      path.join(BUILD_ROOT, 'backend', rid, 'bin', 'SimMaster.Engine', 'release'),
       path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', rid),
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'publish', 'SimMaster.Engine', 'release'),
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
-    simRenderDir: firstExistingDir([
-      path.join(REPO_ROOT, 'backend', '.artifacts', 'render', rid),
-      path.join(REPO_ROOT, 'backend', 'SimRender', 'build', 'out', rid),
-      path.join(REF_SIMMASTER_ROOT, 'build', spec.platformDir, 'out', 'runtime', 'render'),
-    ]),
+    simRenderDir: resolveSimRenderDir(rid, spec),
+    nativeSimRenderAssets: resolveNativeSimRenderAssetsDir(),
     portableRenodeDir,
     renodeDir: stagedRenodeDir || portableRenodeDir,
     usbipAttachScript: firstExistingFile([
@@ -609,7 +732,7 @@ function stampWindowsPeResources(exePath, iconIcoPath, appVersion) {
       'fixed_info = struct.pack("<13I", 0xFEEF04BD, 0x00010000, v_ms, v_ls, v_ms, v_ls, 0x3F, 0, 0x00040004, 0x00000001, 0, 0, 0)',
       'strings = [',
       '    ("CompanyName", "SimMaster Contributors"),',
-      '    ("FileDescription", "RoboMaster SimMaster"),',
+      '    ("FileDescription", "SimMaster"),',
       '    ("FileVersion", ver_str),',
       '    ("InternalName", "SimMaster"),',
       '    ("LegalCopyright", "Copyright (c) SimMaster Contributors"),',
@@ -649,7 +772,7 @@ function stampWindowsPeResources(exePath, iconIcoPath, appVersion) {
       '    if not kernel32.EndUpdateResourceW(hupd, not ok_all):',
       '        raise OSError(f"EndUpdateResourceW failed: {ctypes.get_last_error()}")',
       '',
-      '# Post-verify every stamped RT_ICON frame matches desktop/build/icon.ico byte-for-byte',
+      '# Post-verify every stamped RT_ICON frame matches desktop/resources/icon.ico byte-for-byte',
       'hver = kernel32.LoadLibraryExW(exe_path, None, 0x00000002)',
       'if not hver:',
       '    raise OSError(f"Verification LoadLibraryExW failed: {ctypes.get_last_error()}")',
@@ -690,7 +813,7 @@ function stampWindowsPeResources(exePath, iconIcoPath, appVersion) {
         exePath,
         '--set-icon', iconIcoPath,
         '--set-version-string', 'ProductName', 'SimMaster',
-        '--set-version-string', 'FileDescription', 'RoboMaster SimMaster',
+        '--set-version-string', 'FileDescription', 'SimMaster',
         '--set-version-string', 'CompanyName', 'SimMaster Contributors',
         '--set-version-string', 'OriginalFilename', 'SimMaster.exe',
         '--set-version-string', 'InternalName', 'SimMaster',
@@ -873,68 +996,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   }
 }
 
-async function syncDirLockSafe(stageDir, targetDir, { label, moveStage = false } = {}) {
-  const parent = path.dirname(targetDir);
-  await fs.mkdir(parent, { recursive: true });
-  const backupDir = path.join(parent, `.${path.basename(targetDir)}-old-${Date.now()}`);
-  let movedOld = false;
-
-  if (exists(targetDir)) {
-    try {
-      await fs.rename(targetDir, backupDir);
-      movedOld = true;
-    } catch (err) {
-      if (isLockError(err)) {
-        warnYellow(
-          `[package-desktop] WARNING: ${targetDir} is currently locked by a running process (${err.code}); skipped updating ${label}.`,
-        );
-        return { updated: false, skippedLocked: true };
-      }
-      throw err;
-    }
-  }
-
-  const tmpSyncDir = path.join(parent, `.sync-tmp-${path.basename(targetDir)}-${Date.now()}`);
-  try {
-    if (moveStage) {
-      try {
-        await fs.rename(stageDir, targetDir);
-      } catch (err) {
-        if (err && err.code === 'EXDEV') {
-          await copyDir(stageDir, tmpSyncDir);
-          await fs.rename(tmpSyncDir, targetDir);
-          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
-        } else {
-          throw err;
-        }
-      }
-    } else {
-      await copyDir(stageDir, tmpSyncDir);
-      await fs.rename(tmpSyncDir, targetDir);
-    }
-  } catch (err) {
-    await fs.rm(tmpSyncDir, { recursive: true, force: true }).catch(() => {});
-    if (movedOld && !exists(targetDir) && exists(backupDir)) {
-      await fs.rename(backupDir, targetDir).catch(() => {});
-    }
-    if (isLockError(err)) {
-      warnYellow(
-        `[package-desktop] WARNING: ${targetDir} is currently locked (${err.code}); skipped updating ${label}.`,
-      );
-      return { updated: false, skippedLocked: true };
-    }
-    throw err;
-  }
-
-  if (movedOld && exists(backupDir)) {
-    await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
-  }
-
-  console.log(`[package-desktop] Synced ${label} -> ${targetDir}`);
-  return { updated: true, skippedLocked: false };
-}
-
-async function publishUnpackedDesktop(stageDir, unpackedRoot, baseName) {
+async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, label = 'unpacked artifact') {
   await fs.mkdir(unpackedRoot, { recursive: true });
   const maxAttempts = 99;
 
@@ -999,20 +1061,20 @@ async function publishUnpackedDesktop(stageDir, unpackedRoot, baseName) {
       });
     }
 
-    console.log(`[package-desktop] Published unpacked desktop -> ${targetDir}`);
+    console.log(`[package-desktop] Published ${label} -> ${targetDir}`);
     return { targetDir, suffixIndex: attempt };
   }
 
   throw new Error(
-    `Failed to publish unpacked desktop under ${unpackedRoot}: all ${maxAttempts} suffixes for ${baseName} were locked.`,
+    `Failed to publish ${label} under ${unpackedRoot}: all ${maxAttempts} suffixes for ${baseName} were locked.`,
   );
 }
 
 async function cleanupObsoleteReleaseArtifacts(releaseDir) {
   if (!exists(releaseDir)) return;
 
-  // Remove obsolete release/builds/ and legacy top-level release/<rid>/ directories if unlocked
-  for (const dirName of ['builds', ...Object.keys(RID_SPECS)]) {
+  // Remove obsolete directories (web, builds, electron-builder, legacy release/<rid>/) if unlocked
+  for (const dirName of ['web', 'builds', 'electron-builder', ...Object.keys(RID_SPECS)]) {
     const obsoleteDir = path.join(releaseDir, dirName);
     if (!exists(obsoleteDir)) continue;
     try {
@@ -1235,13 +1297,13 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, engineDst, spec, engineBund
 }
 
 async function copyDesktopIcons(sources, appDir) {
-  const buildDst = path.join(appDir, 'build');
-  await fs.mkdir(buildDst, { recursive: true });
+  const resourcesDst = path.join(appDir, 'resources');
+  await fs.mkdir(resourcesDst, { recursive: true });
   if (sources.iconIco && exists(sources.iconIco)) {
-    await fs.copyFile(sources.iconIco, path.join(buildDst, 'icon.ico'));
+    await fs.copyFile(sources.iconIco, path.join(resourcesDst, 'icon.ico'));
   }
   if (sources.iconPng && exists(sources.iconPng)) {
-    await fs.copyFile(sources.iconPng, path.join(buildDst, 'icon.png'));
+    await fs.copyFile(sources.iconPng, path.join(resourcesDst, 'icon.png'));
   }
 }
 
@@ -1274,13 +1336,14 @@ async function writeComplianceNotices(stageDir, sources, appVersion) {
 
 async function packageWebRelease(sources, opts, releaseVer) {
   if (!sources.webSource) {
-    throw new Error('Web build not found (expected web/dist/ or tmp/preview/web/). Run web build first.');
+    throw new Error('Web build not found (expected build/web/). Run web build first.');
   }
   const distDir = path.join(opts.releaseDir, 'dist');
-  const webTargetDir = path.join(opts.releaseDir, 'web');
-  const zipName = `SimMaster-${releaseVer}-web.zip`;
+  const unpackedRoot = path.join(opts.releaseDir, 'unpacked');
+  const webBaseName = `SimMaster-${releaseVer}-web`;
+  const zipName = `${webBaseName}.zip`;
   const destZip = path.join(distDir, zipName);
-  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-web-${Date.now()}`);
+  const stageDir = path.join(DESKTOP_BUILD_ROOT, `stage-web-${Date.now()}`);
 
   try {
     await fs.mkdir(stageDir, { recursive: true });
@@ -1298,7 +1361,7 @@ async function packageWebRelease(sources, opts, releaseVer) {
       console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04)`);
     }
 
-    await syncDirLockSafe(stageDir, webTargetDir, { label: 'web static output', moveStage: true });
+    await publishUnpackedArtifact(stageDir, unpackedRoot, webBaseName, 'unpacked web');
     return destZip;
   } finally {
     if (exists(stageDir)) {
@@ -1313,7 +1376,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   const unpackedRoot = path.join(releaseDir, 'unpacked');
   const unpackedBaseName = `SimMaster-${releaseVer}-${rid}`;
 
-  // 1. Ensure official window icon assets are in resources/app/build/
+  // 1. Ensure official window icon assets are in resources/app/resources/
   const appDir = path.join(stageDir, 'resources', 'app');
   await copyDesktopIcons(sources, appDir);
 
@@ -1347,6 +1410,32 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   if (!exists(stagedAttachPy)) {
     throw new Error(`Standalone verification failed: missing ${stagedAttachPy}`);
   }
+  const stagedSimRenderBin = path.join(
+    stageDir,
+    'resources',
+    'runtime',
+    'render',
+    spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender',
+  );
+  if (exists(stagedSimRenderBin)) {
+    const stagedNativeField = path.join(
+      stageDir,
+      'resources',
+      'runtime',
+      'render',
+      'assets',
+      'arenas',
+      'rmuc2027_7v7',
+      'field.glb',
+    );
+    if (!exists(stagedNativeField) || hasWebCompressedGlbExtensions(stagedNativeField)) {
+      warnYellow(
+        `[package-desktop] WARNING: SimRender binary is bundled, but uncompressed native assets are missing at ${stagedNativeField}. Native renderer requires uncompressed GLB/PNG assets.`,
+      );
+    } else {
+      console.log('[package-desktop] Verified uncompressed native assets staged for SimRender.');
+    }
+  }
   console.log('[package-desktop] Verified standalone engine, Renode plugins/.repl, usbip_attach.py, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
@@ -1364,14 +1453,14 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   }
 
   // 6. Publish unpacked desktop 1:1 into release/unpacked/SimMaster-<ver>-<rid>/ (falling back to -2/-3 only if locked)
-  await publishUnpackedDesktop(stageDir, unpackedRoot, unpackedBaseName);
+  await publishUnpackedArtifact(stageDir, unpackedRoot, unpackedBaseName, 'unpacked desktop');
 }
 
 async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer) {
   const { rid, spec } = opts;
-  const ebWorkDir = path.join(REPO_ROOT, 'tmp', `electron-builder-${rid}-${Date.now()}`);
+  const ebWorkDir = path.join(DESKTOP_BUILD_ROOT, `eb-${rid}-${Date.now()}`);
   const ebOutDir = path.join(ebWorkDir, 'out');
-  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-${rid}-${Date.now()}`);
+  const stageDir = path.join(DESKTOP_BUILD_ROOT, `stage-${rid}-${Date.now()}`);
   const resolvedConfigPath = path.join(ebWorkDir, 'electron-builder.resolved.json');
   await fs.mkdir(ebOutDir, { recursive: true });
 
@@ -1390,6 +1479,27 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
   }
   if (sources.simRenderDir) {
     extraResources.push({ from: sources.simRenderDir, to: 'runtime/render', filter: ['**/*'] });
+    if (sources.nativeSimRenderAssets) {
+      extraResources.push({
+        from: sources.nativeSimRenderAssets,
+        to: 'runtime/render/assets',
+        filter: [
+          'arenas/manifest.json',
+          'arenas/**/*.glb',
+          'arenas/**/floor-print.json',
+          'arenas/**/floor-print.png',
+          'arenas/**/physics/props.xml',
+          'arenas/**/stickers/**/*',
+          'arenas/**/textures/**/*',
+          'robots/**/robot.json',
+          'robots/**/materials.json',
+          'robots/**/*.glb',
+          'robots/**/textures/**/*',
+          'robots/common/**/*',
+          'venues/**/*',
+        ],
+      });
+    }
   }
   if (sources.renodeDir) {
     extraResources.push({ from: sources.renodeDir, to: 'runtime/renode', filter: ['**/*'] });
@@ -1411,23 +1521,23 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
 
   const resolvedConfig = {
     extends: path.join(DESKTOP_ROOT, 'electron-builder.yml'),
-    directories: { app: '.', buildResources: 'build', output: ebOutDir },
+    directories: { app: '.', buildResources: 'resources', output: ebOutDir },
     electronLanguages: ['en-US', 'zh-CN', 'zh-TW'],
     extraResources,
     win: {
-      icon: 'build/icon.ico',
+      icon: 'resources/icon.ico',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
       target: [{ target: 'dir', arch: ['x64'] }],
     },
     linux: {
-      icon: 'build/icon.png',
+      icon: 'resources/icon.png',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
       target: [{ target: 'dir', arch: ['x64'] }],
     },
     mac: {
-      icon: 'build/icon.png',
+      icon: 'resources/icon.png',
       extraResources: [],
       files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
       target: [{ target: 'dir', arch: ['arm64'] }],
@@ -1473,13 +1583,13 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
 
 async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) {
   const { rid, spec } = opts;
-  const stageDir = path.join(REPO_ROOT, 'tmp', `pkg-stage-${rid}-${Date.now()}`);
+  const stageDir = path.join(DESKTOP_BUILD_ROOT, `stage-${rid}-${Date.now()}`);
 
   if (!exists(sources.electronDist)) {
     throw new Error(`Electron runtime not found at ${sources.electronDist}. Run pnpm install first.`);
   }
   if (!sources.webSource) {
-    throw new Error('Web build not found (expected web/dist/ or tmp/preview/web/). Run web build first.');
+    throw new Error('Web build not found (expected build/web/). Run web build first.');
   }
 
   try {
@@ -1543,6 +1653,13 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     }
     if (sources.simRenderDir) {
       await copyDir(sources.simRenderDir, simRenderDst);
+      if (sources.nativeSimRenderAssets) {
+        await copyDir(
+          sources.nativeSimRenderAssets,
+          path.join(simRenderDst, 'assets'),
+          makeNativeSimRenderAssetFilter(sources.nativeSimRenderAssets),
+        );
+      }
     }
     if (sources.renodeDir) {
       await copyDir(sources.renodeDir, renodeDst);
@@ -1677,8 +1794,8 @@ async function main() {
         `  --rid, -r <rid>        Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
         `  --output, -o <dir>     Release output directory (default: ${path.join(REPO_ROOT, 'release')})`,
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
-        '  --web-only             Package only release/web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
-        '  --skip-web             Skip updating release/web/ and release/dist/SimMaster-<ver>-web.zip',
+        '  --web-only             Package only release/unpacked/SimMaster-<ver>-web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
+        '  --skip-web             Skip updating release/unpacked/SimMaster-<ver>-web/ and release/dist/SimMaster-<ver>-web.zip',
         '  --no-electron-builder  Force deterministic staging assembler even if electron-builder is installed',
         '  --dry-run              Inspect resolved sources, output layout, and size estimates without writing',
         '  --help, -h             Show this help message',
@@ -1698,7 +1815,9 @@ async function main() {
   const distDir = path.join(opts.releaseDir, 'dist');
   const unpackedDir = path.join(opts.releaseDir, 'unpacked');
 
-  const webZipName = `SimMaster-${releaseVer}-web.zip`;
+  const webBaseName = `SimMaster-${releaseVer}-web`;
+  const webZipName = `${webBaseName}.zip`;
+  const webUnpackedDir = path.join(unpackedDir, webBaseName);
   const desktopBaseName = `SimMaster-${releaseVer}-${opts.rid}`;
   const desktopArchiveName = `${desktopBaseName}.zip`;
   const desktopUnpackedDir = path.join(unpackedDir, desktopBaseName);
@@ -1708,13 +1827,15 @@ async function main() {
   console.log(`[package-desktop] Version:   ${appVersion} (release: ${releaseVer})`);
   console.log(`[package-desktop] RID:       ${opts.rid}`);
   console.log(`[package-desktop] Packager:  ${ebBin ? `electron-builder (${ebBin})` : 'deterministic staging assembler'}`);
+  console.log(`[package-desktop] Staging:   ${DESKTOP_BUILD_ROOT}`);
   console.log(`[package-desktop] Release:   ${opts.releaseDir}`);
   console.log(`[package-desktop] Icons:     ico=${sources.iconIco || '(missing)'}, png=${sources.iconPng || '(missing)'}`);
-  console.log(`[package-desktop] Web src:   ${sources.webSource || '(missing)'}`);
+  console.log(`[package-desktop] Web src:   ${sources.webSource || `(not built; expected ${path.join(BUILD_ROOT, 'web')})`}`);
   console.log(
-    `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : '(not built -> will build self-contained)'}`,
+    `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : `(not built -> will build self-contained into ${path.join(BUILD_ROOT, 'backend', opts.rid, 'publish')})`}`,
   );
-  console.log(`[package-desktop] SimRender: ${sources.simRenderDir || '(not built; skipped)'}`);
+  console.log(`[package-desktop] SimRender: ${sources.simRenderDir || `(not built; expected ${path.join(BUILD_ROOT, 'render', opts.rid, 'out')})`}`);
+  console.log(`[package-desktop] SimRender native assets: ${sources.nativeSimRenderAssets || '(not found; native SimRender disabled unless provided)'}`);
   console.log(
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
   );
@@ -1725,9 +1846,9 @@ async function main() {
     // Verify Python zipfile availability even in dry-run
     const py = resolvePythonCommand();
     console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
-    console.log('[package-desktop] Planned outputs (3-dir layout: release/dist/, release/unpacked/, release/web/):');
+    console.log('[package-desktop] Planned outputs (symmetric 2-dir layout: release/dist/ + release/unpacked/):');
     if (!opts.skipWeb) {
-      console.log(`  - ${path.join(opts.releaseDir, 'web', 'index.html')}`);
+      console.log(`  - ${path.join(webUnpackedDir, 'index.html')} (lock-safe suffix -2/-3 if in use)`);
       if (!opts.skipZip || opts.webOnly) {
         console.log(`  - ${path.join(distDir, webZipName)}`);
       }
@@ -1757,7 +1878,7 @@ async function main() {
     );
 
     const sSize = await measureDir(sources.desktopSrc);
-    const bSize = sources.desktopBuildDir ? await measureDir(sources.desktopBuildDir) : { bytes: 0, files: 0 };
+    const bSize = sources.desktopResourcesDir ? await measureDir(sources.desktopResourcesDir) : { bytes: 0, files: 0 };
     const kSize = await measureDir(path.join(sources.koffiDir, 'build', 'koffi', opts.spec.koffiAbi));
     const wSize = sources.webSource ? await measureDir(sources.webSource) : { bytes: 0, files: 0 };
     const aSize = sources.sharedAssets ? await measureDir(sources.sharedAssets) : { bytes: 0, files: 0 };
@@ -1765,6 +1886,13 @@ async function main() {
       ? await measureDir(sources.engineSource, (full) => !isInsideEngineRenodeSubdir(sources.engineSource, full))
       : { bytes: 0, files: 0 };
     const rSize = sources.simRenderDir ? await measureDir(sources.simRenderDir) : { bytes: 0, files: 0 };
+    const rNativeAssetsSize =
+      sources.simRenderDir && sources.nativeSimRenderAssets
+        ? await measureDir(
+            sources.nativeSimRenderAssets,
+            makeNativeSimRenderAssetFilter(sources.nativeSimRenderAssets),
+          )
+        : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
     const sensorSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
@@ -1780,7 +1908,7 @@ async function main() {
       { name: 'Web Bundle', bytes: wSize.bytes, zipEst: Math.round(wSize.bytes * 0.35), files: wSize.files },
       { name: 'Shared Assets', bytes: aSize.bytes, zipEst: Math.round(aSize.bytes * 0.90), files: aSize.files },
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
-      { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
+      { name: 'SimRender', bytes: rSize.bytes + rNativeAssetsSize.bytes, zipEst: Math.round(rSize.bytes * 0.43 + rNativeAssetsSize.bytes * 0.37), files: rSize.files + rNativeAssetsSize.files },
       { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
       { name: 'Sensor Runtime Helpers', bytes: sensorSize.bytes, zipEst: Math.round(sensorSize.bytes * 0.35), files: sensorSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },

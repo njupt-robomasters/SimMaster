@@ -140,18 +140,35 @@ internal sealed class CanNetwork
 
     private void Arbitrate(Wire wire, long now)
     {
-        while (wire.Waiting.Count > 0)
+        var waiting = wire.Waiting;
+        while (waiting.Count > 0)
         {
-            long start = Math.Max(Math.Max(now, wire.FreeUs), wire.Waiting.Min(p => p.ReadyUs));
+            long minReady = waiting[0].ReadyUs;
+            for (int i = 1; i < waiting.Count; i++)
+            {
+                long r = waiting[i].ReadyUs;
+                if (r < minReady) minReady = r;
+            }
+            long start = Math.Max(Math.Max(now, wire.FreeUs), minReady);
             if (start >= now + 1000) return;
+            int nextIndex = -1;
             Packet next = null;
-            foreach (var candidate in wire.Waiting)
-                if (candidate.ReadyUs <= start && (next == null || candidate.Priority < next.Priority)) next = candidate;
-            wire.Waiting.Remove(next);
+            for (int i = 0; i < waiting.Count; i++)
+            {
+                var candidate = waiting[i];
+                if (candidate.ReadyUs <= start && (next == null || candidate.Priority < next.Priority))
+                {
+                    next = candidate;
+                    nextIndex = i;
+                }
+            }
+            waiting.RemoveAt(nextIndex);
             // Nominal 1 Mbit/s including IFS, excluding data-dependent bit stuffing.
             wire.FreeUs = next.EndUs = start + (next.Frame.ExtendedFormat ? 67 : 47) + next.Frame.Data.Length * 8;
-            foreach (var port in wire.Ports)
+            var wirePorts = wire.Ports;
+            for (int i = 0; i < wirePorts.Count; i++)
             {
+                var port = wirePorts[i];
                 if (port == next.Source || port.Board.Offline || next.ReadyUs < port.Board.ResumeUs) continue;
                 port.Rx.Add(new CanArrival { Frame = next.Frame, AtUs = next.EndUs });
             }

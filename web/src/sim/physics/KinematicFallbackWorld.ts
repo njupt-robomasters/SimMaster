@@ -30,6 +30,7 @@ export interface RobotSpawnPose {
 
 export interface RemoteRobotMotionTarget {
   robotId: number;
+  profileId?: string;
   position?: Vec3Tuple;
   orientation?: QuatTuple;
   linearVelocity?: Vec3Tuple;
@@ -249,6 +250,34 @@ export class KinematicFallbackWorld {
     this.bodies.delete(robotId);
   }
 
+  /**
+   * Hot-swaps a robot body's manifest in place WITHOUT resetting its world position or orientation.
+   * Clears stale joints/wheel angles and seeds the new manifest's standing joints cleanly.
+   */
+  setRobotManifest(robotId: number, manifest: RobotManifest): void {
+    const body = this.bodies.get(robotId);
+    if (!body) return;
+    body.manifest = manifest;
+    body.joints = buildStandingJoints(manifest);
+    const wheelAngles: Record<string, number> = {};
+    for (const w of manifest.kinematics.wheelJoints) {
+      wheelAngles[w] = 0;
+    }
+    body.wheelAngles = wheelAngles;
+    body.isFolded = false;
+    body.wantFold = false;
+    const fold = manifest.kinematics.fold;
+    body.foldSmallYawRad = fold ? fold.yawStandingRad : 0;
+    body.foldPitchRad = fold ? fold.pitchStandingRad : 0;
+    const hasLegs = hasFiveBarLegs(manifest);
+    const wheelR = manifest.standingPose.wheelRadiusM;
+    body.legHeightM = hasLegs
+      ? (manifest.kinematics.lowLengthM ?? Math.max(0.08, manifest.standingPose.baseHeightM - wheelR))
+      : manifest.standingPose.baseHeightM;
+    body.legStance = 'low';
+    this.applySuspensionAndFoldJoints(body);
+  }
+
   setChassisPowerLimit(robotId: number, limitW: number, cutSeconds = 0): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
@@ -364,6 +393,8 @@ export class KinematicFallbackWorld {
       if (ext.legStance) b.legStance = ext.legStance;
       if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
       else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
+      // Update 3D turret/barrel joints immediately from live mouse aim (0-frame gimbal visual lag).
+      this.updateGimbalJoints(b, 0, b.wantFold);
     }
 
     if (localDtSec > 0) {
@@ -418,8 +449,8 @@ export class KinematicFallbackWorld {
         if (remoteTarget.gimbalPitchRad !== undefined) {
           body.gimbalPitchRad = remoteTarget.gimbalPitchRad;
         }
-        if (remoteTarget.joints) {
-          Object.assign(body.joints, remoteTarget.joints);
+        if (remoteTarget.joints && Object.keys(remoteTarget.joints).length > 0) {
+          body.joints = { ...remoteTarget.joints };
         }
       } else {
         body.position.x += body.linearVelocity.x * worldDtSec;

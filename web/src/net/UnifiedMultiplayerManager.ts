@@ -1,15 +1,17 @@
 import {
   DEFAULT_LOBBY_RULES,
   type ArenaId, type DataChannelIndex, type EngineCapabilities, type HostMigrationEvent,
-  type HostMigrationSnapshot, type LanHostRoomPayload, type LobbyRules, type RoomDirectoryEntry,
+  type HostMigrationSnapshot, type LanHostRoomPayload, type LobbyRules,
+  type MatchStartingFormations, type RoomDirectoryEntry,
   type RoomMemberView, type VenueId,
 } from '@/contracts';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   MembershipEndCode, RoomCommandKind, SeatRejectCode,
-  encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
+  decodeEnvelope, decodePackedRobotPose, encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
   type DecodedNetEnvelope, type MatchTickMsg, type NetEnvelopePayload,
-  type PropPoseStateMsg, type RobotParametersStateMsg, type RoomCommandMsg, type WorldFrameMsg,
+  type PlayerActionReqMsg, type PropPoseStateMsg, type RobotParametersStateMsg,
+  type RoomCommandMsg, type UpdateConfigMsg, type WorldFrameMsg,
 } from './ProtoCodec';
 import {
   RemoteRobotSyncAdapter,
@@ -20,7 +22,7 @@ import { TurnCredentialResolver, turnCredentialResolver as defaultTurnResolver }
 import { RelayPool, relayPool as defaultRelayPool } from './RelayPool';
 import {
   WebRtcLobbyDirectory, WebRtcRoomTransport, generateRoomCode,
-  type PeerPathDiagnosis, type WebRtcRoomTransportOptions,
+  type MqttLobbyWebSocketConstructorLike, type PeerPathDiagnosis, type WebRtcRoomTransportOptions,
 } from './WebRtcRoomTransport';
 import {
   BroadcastChannelLobbyDirectory, BroadcastChannelRoomTransport, isBroadcastChannelAvailable,
@@ -29,6 +31,13 @@ import {
 import { LocalEngineClient, localEngineClient as defaultLocalEngineClient } from './LocalEngineClient';
 import { LanWsClient, probeLanServer } from './LanWsClient';
 import { diagnoseMemberConnectionPath, type MemberPathBadgeSummary } from './WebRtcPathDiagnosis';
+import {
+  arenaIdToFormat, arenaIdToMaxMembers, arenaIdToWireMapId,
+  decodeWireMapIdDefaultZero, encodeRefereeCommandAction, isValidRobotSeatForArena,
+} from './sync/ArenaMapCodec';
+import {
+  cloneStartingFormations, sanitizeStartingFormations, type RoomAuthorityFence,
+} from './sync/AuthoritativeRoomStore';
 import {
   cloneMultiplayerSnapshot, createFallbackLanRoomEntry, createHostMember,
   createInitialMultiplayerSnapshot, createLanHostMember, evaluateSeatEligibility,
@@ -39,12 +48,12 @@ import {
 } from './multiplayer/roomShareAndDirectory';
 import {
   PeerAuthProtocol, buildHelloReqPayload, createPendingPeerMember,
-  openLanWsClient, openWebRtcRoomTransport, type PeerAuthContext,
+  openLanWsClient, openWebRtcRoomTransport, tryDecodeAuthFrame, type PeerAuthContext,
 } from './multiplayer/peerAuthProtocol';
 import {
   MultiplayerStateSync, applyDirectControlRuleToMembers, buildHostedLobbyEntry,
   buildHostedSnapshotPatch, buildIdleSnapshotPatch, buildJoinWebRtcSnapshotPatch,
-  buildLanJoinSnapshotPatch, createMigrationControllerCallbacks,
+  buildLanJoinSnapshotPatch, createMigrationControllerCallbacks, sanitizeLobbyRules,
 } from './multiplayer/multiplayerStateSync';
 
 export {
@@ -71,6 +80,8 @@ export class UnifiedMultiplayerManager {
   private readonly enableBroadcastChannel: boolean;
   private readonly broadcastChannelName?: string;
   private readonly broadcastChannelImpl?: BroadcastChannelConstructorLike;
+  private readonly mqttWebSocketImpl?: MqttLobbyWebSocketConstructorLike;
+  private readonly enableTimers: boolean;
   private readonly hostMigration: HostMigrationController;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync = new MultiplayerStateSync();
@@ -84,6 +95,11 @@ export class UnifiedMultiplayerManager {
   private hostedHasPassword = false;
   private localPeerId = '';
   private activePeerIds = new Set<string>();
+  private readonly lanRelayPeerIds = new Set<string>();
+  private lastLanRelayPeerId = 'lan-client';
+  private antiEntropyTimer: ReturnType<typeof setInterval> | null = null;
+  private lastStateSyncReqMs = 0;
+  private relayUrlSignature = '';
   private webrtcRooms: RoomDirectoryEntry[] = [];
   private bcRooms: RoomDirectoryEntry[] = [];
   private mdnsRooms: RoomDirectoryEntry[] = [];
@@ -106,7 +122,10 @@ export class UnifiedMultiplayerManager {
     this.enableBroadcastChannel = options.enableBroadcastChannel ?? (options.webrtcStrategyLoader === undefined);
     this.broadcastChannelName = options.broadcastChannelName;
     this.broadcastChannelImpl = options.BroadcastChannelImpl;
+    this.mqttWebSocketImpl = options.mqttWebSocketImpl;
+    this.enableTimers = options.hostMigrationConfig?.enableTimers !== false;
     this.peerAuth = new PeerAuthProtocol(this.identity);
+    this.relayUrlSignature = this.computeRelaySignature();
 
     this.hostMigration = new HostMigrationController({
       identityService: this.identity,
@@ -124,6 +143,8 @@ export class UnifiedMultiplayerManager {
         getMigrationSnapshot: () => this.hostMigration.getSnapshot(),
         updateSnapshot: (patch) => this.updateSnapshot(patch),
         notifyMigrationEvent: (ev) => safeNotifyListeners(this.migrationEventListeners, (l) => l(ev)),
+        onStateSyncRequested: (fromPeerId) => this.handleInboundStateSyncRequest(fromPeerId),
+        onFormationUpdateRequested: (fromPeerId, msg) => this.handleInboundFormationUpdate(fromPeerId, msg),
       }),
     });
 
@@ -139,6 +160,13 @@ export class UnifiedMultiplayerManager {
       }),
       this.engine.onLanRooms((rooms) => { this.mdnsRooms = rooms; this.rebuildDirectory(); }),
       this.engine.onNetRelay((ev) => this.sendRawChannelBytes(ev.channel, ev.data, ev.peerId)),
+      this.relays.subscribe(() => {
+        const nextSig = this.computeRelaySignature();
+        if (nextSig !== this.relayUrlSignature) {
+          this.relayUrlSignature = nextSig;
+          void this.restartWebRtcLobbyDirectoryIfActive();
+        }
+      }),
     );
   }
 
@@ -157,33 +185,66 @@ export class UnifiedMultiplayerManager {
     return Array.from(this.activePeerIds);
   }
 
+  getAuthorityFence(): RoomAuthorityFence {
+    return this.stateSync.getAuthorityFence();
+  }
+
+  getArenaEpoch(): number {
+    return this.stateSync.getAuthorityFence().arenaEpoch;
+  }
+
+  syncArenaEpoch(minEpoch: number): number {
+    const next = this.stateSync.syncArenaEpoch(minEpoch);
+    if (next !== this.snapshot.arenaEpoch) {
+      this.updateSnapshot({ arenaEpoch: next });
+    }
+    return next;
+  }
+
+  bumpArenaEpoch(minEpoch?: number): number {
+    const next = this.stateSync.bumpArenaEpoch(minEpoch);
+    if (next !== this.snapshot.arenaEpoch) {
+      this.updateSnapshot({ arenaEpoch: next });
+    }
+    return next;
+  }
+
+  requestStateSync(): boolean {
+    if (!this.isInActiveRoom() || this.snapshot.isHost) return false;
+    const now = Date.now();
+    if (now - this.lastStateSyncReqMs < 200) return false;
+    this.lastStateSyncReqMs = now;
+    const fence = this.stateSync.getAuthorityFence();
+    return this.hostMigration.sendStateSyncRequest(fence.metaRevision, fence.arenaEpoch);
+  }
+
   subscribe(l: (snap: MultiplayerSnapshot) => void): () => void { this.stateListeners.add(l); return () => this.stateListeners.delete(l); }
   onEnvelope(l: (peerId: string, channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void): () => void { this.envelopeListeners.add(l); return () => this.envelopeListeners.delete(l); }
   onWorldFrame(l: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void): () => void { this.worldFrameListeners.add(l); return () => this.worldFrameListeners.delete(l); }
   onMatchTick(l: (tick: MatchTickMsg, peerId: string) => void): () => void { this.matchTickListeners.add(l); return () => this.matchTickListeners.delete(l); }
   onHostMigrationEvent(l: (event: HostMigrationEvent) => void): () => void { this.migrationEventListeners.add(l); return () => this.migrationEventListeners.delete(l); }
 
+  async refreshDiscovery(): Promise<void> {
+    await this.startLobbyDiscovery();
+  }
+
   async startLobbyDiscovery(): Promise<void> {
-    if (!this.lobbyDirectory) {
-      const iceConfig = await this.turn.resolve({ peerId: this.identity.getIdentity()?.publicPlayerId ?? 'lobby' });
-      this.lobbyDirectory = new WebRtcLobbyDirectory({
-        iceServers: iceConfig.iceServers,
-        mqttRelayUrls: this.relays.getEnabledUrls('mqtt'),
-        nostrRelayUrls: this.relays.getEnabledUrls('nostr'),
-        strategyLoader: this.webrtcStrategyLoader,
-      });
-      this.lobbyDirectory.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
-      await this.lobbyDirectory.start();
+    // 1. BroadcastChannel local directory runs IMMEDIATELY and NEVER awaits TURN / WebRTC!
+    const bcTask = this.ensureBcLobbyDirectory();
+
+    // 2. Local desktop engine mDNS discovery runs independently.
+    if (this.engine.isConnected()) {
+      void this.engine.requestLanDiscovery().catch(() => {});
     }
-    if (this.enableBroadcastChannel && !this.bcLobbyDirectory && isBroadcastChannelAvailable(this.broadcastChannelImpl)) {
-      this.bcLobbyDirectory = new BroadcastChannelLobbyDirectory({
-        channelName: this.broadcastChannelName,
-        BroadcastChannelImpl: this.broadcastChannelImpl,
-      });
-      this.bcLobbyDirectory.subscribe((rooms) => { this.bcRooms = rooms; this.rebuildDirectory(); });
-      await this.bcLobbyDirectory.start();
-    }
-    if (this.engine.isConnected()) void this.engine.requestLanDiscovery().catch(() => {});
+
+    // 3. Auto-probe current browser LAN HTTP origin (`/lan-room`) independently.
+    const lanOriginTask = this.probeCurrentOriginLanRoom().catch(() => {});
+
+    // 4. WebRTC + Direct MQTT WebSocket lobby directory runs in its own isolated try/catch
+    //    so a TURN failure or slow WAN never blocks local BroadcastChannel / LAN scanning.
+    const webrtcTask = this.ensureWebRtcLobbyDirectory().catch(() => {});
+
+    await Promise.all([bcTask, lanOriginTask, webrtcTask]);
   }
 
   async stopLobbyDiscovery(): Promise<void> {
@@ -216,20 +277,29 @@ export class UnifiedMultiplayerManager {
     const roomCode = options.roomCode ?? generateRoomCode();
     const roomId = `room_${roomCode}_${Date.now().toString(36)}`;
     const rules: LobbyRules = { ...DEFAULT_LOBBY_RULES, ...options.rules };
-    const format = options.format ?? '3V3';
-    const maxMembers = options.maxMembers ?? (format === '7V7' ? 14 : format === '3V3' ? 6 : 2);
+    const format = options.format ?? arenaIdToFormat(options.arenaId);
+    const maxMembers = options.maxMembers ?? arenaIdToMaxMembers(options.arenaId);
     const allowJoin = options.allowJoin !== false;
     const publicVisible = allowJoin && options.broadcastInLobby !== false;
     this.hostedHasPassword = Boolean(options.password);
     const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
     const caps = this.engine.getCapabilities();
     const seatEligibility = evaluateSeatEligibility(rules, caps);
-    const hostMember = createHostMember(id, seatEligibility, caps.localEngineConnected);
+    const hostMember = createHostMember(id, seatEligibility, caps.localEngineConnected, {
+      role: options.role,
+      robotId: options.robotId,
+      profileId: options.profileId,
+    });
 
     this.updateSnapshot(
       buildHostedSnapshotPatch({
         roomId, roomCode, format, maxMembers, allowJoin, publicVisible, rules, seatEligibility, hostMember, iceConfig,
-        robotParameters: this.stateSync.initForHostedRoom(options.robotParameters), options,
+        robotParameters: this.stateSync.initForHostedRoom(options.robotParameters, {
+          arenaId: options.arenaId,
+          venueId: options.venueId,
+          format,
+        }),
+        options,
       }),
     );
     this.stateSync.setLatestRoomMetaFromSnapshot(this.snapshot);
@@ -240,18 +310,27 @@ export class UnifiedMultiplayerManager {
     this.stateSync.setLatestRoomMetaFromSnapshot(this.snapshot);
 
     if (publicVisible) {
-      if (!this.lobbyDirectory && !this.bcLobbyDirectory) await this.startLobbyDiscovery();
+      await this.ensureBcLobbyDirectory();
       const hostedEntry = buildHostedLobbyEntry({
         roomId, roomCode, hostName: id.displayName, format, maxMembers,
         allowDirectControl: rules.allowDirectControl, options,
       });
-      this.lobbyDirectory?.setHostedRoom(hostedEntry);
       this.bcLobbyDirectory?.setHostedRoom(hostedEntry);
+      // Ensure WebRTC + direct MQTT lobby directory is started and receives the hosted beacon.
+      void this.ensureWebRtcLobbyDirectory()
+        .then(() => {
+          if (this.snapshot.isHost && this.snapshot.roomId === roomId && this.snapshot.allowJoin && this.snapshot.publicVisible) {
+            this.lobbyDirectory?.setHostedRoom(this.buildCurrentHostedLobbyEntry());
+          }
+        })
+        .catch(() => {});
+      this.lobbyDirectory?.setHostedRoom(hostedEntry);
     }
 
     // Notify local SimMaster.Engine to advertise mDNS / LAN room info and attach LAN WS host relay if active.
     this.notifyEngineLanHostRoom();
     void this.tryAttachHostLanWsRelay();
+    this.startAntiEntropyLoop();
 
     saveMultiplayerLastSession(this.identity, {
       roomId, roomCode, roomName: options.roomName, role: hostMember.role,
@@ -270,6 +349,11 @@ export class UnifiedMultiplayerManager {
     const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
     const initialRules = options.initialRoomMeta?.rules;
     const initialEligibility = initialRules ? evaluateSeatEligibility(initialRules, this.engine.getCapabilities()) : undefined;
+    this.stateSync.initForMemberRoom({
+      arenaId: options.initialRoomMeta?.arenaId,
+      venueId: options.initialRoomMeta?.venueId,
+      format: options.initialRoomMeta?.format,
+    });
     this.updateSnapshot(
       buildJoinWebRtcSnapshotPatch(parsed, iceConfig, {
         ...options.initialRoomMeta,
@@ -310,6 +394,11 @@ export class UnifiedMultiplayerManager {
     if ((entry.source === 'lan-ws' || entry.source === 'mdns-offline') && entry.lanAddress && entry.lanPort) {
       await this.leaveRoom();
       this.localPeerId = id.publicPlayerId;
+      this.stateSync.initForMemberRoom({
+        arenaId: entry.arenaId,
+        venueId: entry.venueId,
+        format: entry.format,
+      });
       this.updateSnapshot(buildLanJoinSnapshotPatch(entry, nextRules, seatEligibility));
       this.lanClient = await openLanWsClient({
         lanAddress: entry.lanAddress, lanPort: entry.lanPort, identity: id, roomCode: entry.roomCode,
@@ -354,70 +443,154 @@ export class UnifiedMultiplayerManager {
 
   applyLobbyRules(rules: Partial<LobbyRules>): SeatEligibility {
     const merged: LobbyRules = { ...this.snapshot.rules, ...rules };
+    if (this.isInActiveRoom() && !this.snapshot.isHost) {
+      // STRICT HOST-ONLY MUTATION: non-host Admins dispatch UpdateConfig over Ch3 without local mutation!
+      if (this.isSelfAdmin()) {
+        this.sendUpdateConfigToHost({
+          mapId: arenaIdToWireMapId(this.snapshot.arenaId),
+          rules: merged,
+        });
+      }
+      return this.snapshot.seatEligibility;
+    }
+
     const eligibility = evaluateSeatEligibility(merged, this.engine.getCapabilities());
     const members = applyDirectControlRuleToMembers(
       this.snapshot.members, merged.allowDirectControl, this.identity.getIdentity()?.publicPlayerId, this.snapshot.isHost,
     );
     const robotParameters = this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, merged.followHostRobotParams);
     this.updateSnapshot({ rules: merged, seatEligibility: eligibility, members, robotParameters });
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
+    if (this.snapshot.isHost && this.isInActiveRoom()) {
+      this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
     }
     return eligibility;
   }
 
   setRoomAccess(patch: { allowJoin?: boolean; publicVisible?: boolean }): { allowJoin: boolean; publicVisible: boolean } {
+    if (this.isInActiveRoom() && !this.snapshot.isHost) {
+      return { allowJoin: this.snapshot.allowJoin, publicVisible: this.snapshot.publicVisible };
+    }
     const nextAllowJoin = patch.allowJoin ?? this.snapshot.allowJoin;
     // Toggling `allowJoin` off cascades `publicVisible` off and preserves all existing online members.
     const nextPublicVisible = nextAllowJoin ? (patch.publicVisible ?? this.snapshot.publicVisible) : false;
     this.updateSnapshot({ allowJoin: nextAllowJoin, publicVisible: nextPublicVisible });
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
+    if (this.snapshot.isHost && this.isInActiveRoom()) {
+      this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
       this.notifyEngineLanHostRoom();
     }
     return { allowJoin: nextAllowJoin, publicVisible: nextPublicVisible };
   }
 
-  updateArena(arenaId: ArenaId, venueId?: VenueId): boolean {
-    const format = arenaId === 'rmuc2027_7v7' ? '7V7' : arenaId === 'rmul2027_3v3' ? '3V3' : arenaId === 'rmul2027_1v1' ? '1V1' : 'LAB';
-    const maxMembers = format === '7V7' ? 14 : format === '3V3' ? 6 : 2;
-    this.updateSnapshot({
+  updateArena(arenaId: ArenaId, venueId?: VenueId, rulesOverride?: Partial<LobbyRules>): boolean {
+    if (this.isInActiveRoom() && !this.snapshot.isHost) {
+      // STRICT HOST-ONLY MUTATION: non-host Admins send UpdateConfig over Ch3 to Acting Host!
+      if (!this.isSelfAdmin()) return false;
+      const mergedRules = rulesOverride ? { ...this.snapshot.rules, ...rulesOverride } : undefined;
+      return this.sendUpdateConfigToHost({
+        mapId: arenaIdToWireMapId(arenaId),
+        ...(mergedRules ? { rules: mergedRules } : {}),
+      });
+    }
+
+    if (!this.isInActiveRoom()) {
+      const format = arenaIdToFormat(arenaId);
+      const maxMembers = arenaIdToMaxMembers(arenaId);
+      this.updateSnapshot({
+        arenaId,
+        ...(venueId ? { venueId } : {}),
+        format,
+        maxMembers,
+      });
+      return false;
+    }
+
+    return this.applyAuthoritativeHostConfigUpdate({
       arenaId,
-      ...(venueId ? { venueId } : {}),
-      format,
-      maxMembers,
+      venueId,
+      rules: rulesOverride ? { ...this.snapshot.rules, ...rulesOverride } : undefined,
     });
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
-      this.syncHostedLobbyBeacon();
-      this.notifyEngineLanHostRoom();
+  }
+
+  updateStartingFormations(
+    formations: MatchStartingFormations,
+    team?: 'red' | 'blue',
+  ): boolean {
+    const sanitized = sanitizeStartingFormations(formations, this.snapshot.startingFormations);
+    if (!this.isInActiveRoom()) {
+      this.stateSync.roomStore.commitInboundState({ startingFormations: sanitized });
+      this.updateSnapshot({ startingFormations: cloneStartingFormations(sanitized) });
       return true;
     }
-    return false;
+
+    if (!this.snapshot.isHost) {
+      // STRICT HOST-ONLY MUTATION: dispatch formation intent to Acting Host over Ch3!
+      const self = this.findSelfMember();
+      if (!self) return false;
+      const canEditBoth = Boolean(self.isAdmin || self.isOwner || self.isActingHost);
+      const selfTeam = self.role === 0 && self.robotId > 0 ? (self.robotId >= 100 ? 'blue' : 'red') : null;
+      if (!canEditBoth) {
+        if (!selfTeam) return false;
+        if (team && team !== selfTeam) return false;
+        return this.hostMigration.sendFormationUpdate(sanitized, selfTeam);
+      }
+      return this.hostMigration.sendFormationUpdate(sanitized, team);
+    }
+
+    const nextFormations = team
+      ? {
+          red: team === 'red' ? { ...sanitized.red } : { ...this.snapshot.startingFormations.red },
+          blue: team === 'blue' ? { ...sanitized.blue } : { ...this.snapshot.startingFormations.blue },
+        }
+      : sanitized;
+    this.commitAndBroadcastHostState({ startingFormations: nextFormations });
+    return true;
+  }
+
+  sendRefereeCommandIntent(action: string, targetId?: number, value?: number): boolean {
+    if (!this.isInActiveRoom() || this.snapshot.isHost) return false;
+    if (!this.isSelfAdmin()) return false;
+    const encoded = encodeRefereeCommandAction(action, targetId, value);
+    if (!encoded) return false;
+    const target = this.getActingHostTargetPeerId();
+    return this.sendEnvelope({ refereeCmd: encoded }, target);
+  }
+
+  sendPlayerActionIntent(req: PlayerActionReqMsg): boolean {
+    if (!this.isInActiveRoom() || this.snapshot.isHost) return false;
+    const target = this.getActingHostTargetPeerId();
+    return this.sendEnvelope({ playerAction: req }, target);
+  }
+
+  sendPropOverrideIntent(prop: PropPoseStateMsg): boolean {
+    if (!this.isInActiveRoom()) return false;
+    if (this.snapshot.isHost) {
+      return this.publishAuthoritativePropOverride(prop);
+    }
+    if (!this.isSelfAdmin()) return false;
+    const target = this.getActingHostTargetPeerId();
+    return this.sendEnvelope({ propOverride: { state: prop } }, target);
   }
 
   setReady(ready: boolean): boolean {
     if (!this.snapshot.roomId || this.snapshot.status === 'idle') return false;
-    const selfId = this.getSelfPeerId();
+    this.updateSnapshot({
+      members: this.snapshot.members.map((m) => (this.isSelfMember(m) ? { ...m, isReady: ready } : m)),
+    });
     if (this.snapshot.isHost) {
-      this.updateSnapshot({
-        members: this.snapshot.members.map((m) => (m.peerId === selfId ? { ...m, isReady: ready } : m)),
-      });
       this.broadcastHostRoomMetaAndCheckpoint();
       return true;
     }
-    this.updateSnapshot({
-      members: this.snapshot.members.map((m) => (m.peerId === selfId ? { ...m, isReady: ready } : m)),
-    });
     return this.sendRoomCommandToHost({ kind: RoomCommandKind.SET_READY, flag: ready });
   }
 
-  selectSeat(robotId: number, role: 0 | 1): { ok: boolean; reason?: string } {
-    const isSpec = role === 1 || robotId <= 0;
+  selectSeat(robotId: number, role: number, profileId?: string): { ok: boolean; reason?: string } {
+    const isSpec = role !== 0 || robotId <= 0;
     const targetRole: 0 | 1 = isSpec ? 1 : 0;
-    const targetRobotId = isSpec ? 0 : robotId;
+    const targetRobotId = isSpec ? 0 : Math.floor(robotId);
+    const cleanProfileId =
+      typeof profileId === 'string' && profileId.trim().length > 0 ? profileId.trim() : undefined;
 
     if (targetRole === 0 && !this.snapshot.seatEligibility.canJoinCombatSeat) {
       return {
@@ -430,45 +603,88 @@ export class UnifiedMultiplayerManager {
       return { ok: true };
     }
 
-    const selfId = this.getSelfPeerId();
+    const selfMember = this.snapshot.members.find((m) => this.isSelfMember(m));
+    const prevRobotId = selfMember?.robotId ?? 0;
+
     if (targetRole === 0) {
       const occupiedByOther = this.snapshot.members.some(
-        (m) => m.peerId !== selfId && m.isOnline && m.role === 0 && m.robotId === targetRobotId,
+        (m) => !this.isSelfMember(m) && m.isOnline && m.role === 0 && m.robotId === targetRobotId,
       );
       if (occupiedByOther) {
         return { ok: false, reason: `席位 #${targetRobotId} 已被其他选手占用` };
       }
     }
 
-    if (this.snapshot.isHost) {
-      this.updateSnapshot({
-        members: this.snapshot.members.map((m) =>
-          m.peerId === selfId ? { ...m, role: targetRole, robotId: targetRobotId } : m,
-        ),
-      });
-      this.broadcastHostRoomMetaAndCheckpoint();
-      return { ok: true };
+    if (prevRobotId > 0 && prevRobotId !== targetRobotId) {
+      this.remoteSync.removeRobot(prevRobotId);
     }
 
     this.updateSnapshot({
       members: this.snapshot.members.map((m) =>
-        m.peerId === selfId ? { ...m, role: targetRole, robotId: targetRobotId } : m,
+        this.isSelfMember(m)
+          ? {
+              ...m,
+              role: targetRole,
+              robotId: targetRobotId,
+              ...(cleanProfileId ? { profileId: cleanProfileId } : {}),
+            }
+          : m,
       ),
     });
+
+    if (this.snapshot.isHost) {
+      this.broadcastHostRoomMetaAndCheckpoint();
+      return { ok: true };
+    }
+
     this.sendRoomCommandToHost({
       kind: RoomCommandKind.SEAT_UPDATE,
       value: targetRobotId,
       flag: targetRole === 1,
     });
+    if (targetRole === 0 && targetRobotId > 0 && cleanProfileId) {
+      this.sendRoomCommandToHost({
+        kind: RoomCommandKind.SELECT_VEHICLE,
+        value: targetRobotId,
+        text: cleanProfileId,
+      });
+    }
     return { ok: true };
+  }
+
+  selectVehicle(profileId: string, robotId?: number): boolean {
+    const cleanProfileId = typeof profileId === 'string' ? profileId.trim().slice(0, 64) : '';
+    if (!cleanProfileId || !this.snapshot.roomId || this.snapshot.status === 'idle') return false;
+
+    const selfMember = this.snapshot.members.find((m) => this.isSelfMember(m));
+    const targetRobotId =
+      typeof robotId === 'number' && Number.isInteger(robotId) && robotId > 0
+        ? robotId
+        : (selfMember?.robotId ?? 0);
+
+    this.updateSnapshot({
+      members: this.snapshot.members.map((m) =>
+        this.isSelfMember(m) ? { ...m, profileId: cleanProfileId } : m,
+      ),
+    });
+
+    if (this.snapshot.isHost) {
+      this.broadcastHostRoomMetaAndCheckpoint();
+      return true;
+    }
+
+    return this.sendRoomCommandToHost({
+      kind: RoomCommandKind.SELECT_VEHICLE,
+      value: targetRobotId > 0 ? targetRobotId : 0,
+      text: cleanProfileId,
+    });
   }
 
   renameSelf(displayName: string): boolean {
     const clean = displayName.trim().slice(0, 32);
     if (!clean || !this.snapshot.roomId || this.snapshot.status === 'idle') return false;
-    const selfId = this.getSelfPeerId();
     this.updateSnapshot({
-      members: this.snapshot.members.map((m) => (m.peerId === selfId ? { ...m, displayName: clean } : m)),
+      members: this.snapshot.members.map((m) => (this.isSelfMember(m) ? { ...m, displayName: clean } : m)),
     });
     if (this.snapshot.isHost) {
       this.broadcastHostRoomMetaAndCheckpoint();
@@ -559,20 +775,42 @@ export class UnifiedMultiplayerManager {
     const code = target.role !== 0 ? MembershipEndCode.KICKED_SPECTATOR : MembershipEndCode.KICKED;
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);
+    if (target.robotId > 0) {
+      this.remoteSync.removeRobot(target.robotId);
+    }
     this.updateSnapshot({ members: this.snapshot.members.filter((m) => m.peerId !== peerId) });
-    if (this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
+    if (this.isInActiveRoom()) {
+      this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
     }
     return true;
   }
 
   updateRobotParameters(params: RobotParametersStateMsg): boolean {
-    this.stateSync.updateLocalRobotParameters(params, this.snapshot.isHost);
-    const effective = this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, this.snapshot.rules.followHostRobotParams);
+    if (this.isInActiveRoom() && !this.snapshot.isHost) {
+      // STRICT HOST-ONLY MUTATION: non-host Admins dispatch UpdateConfig over Ch3!
+      if (!this.snapshot.rules.followHostRobotParams) {
+        this.stateSync.updateLocalRobotParameters(params, false);
+        const effective = this.stateSync.resolveEffectiveRobotParameters(false, false);
+        this.updateSnapshot({ robotParameters: effective });
+      }
+      if (this.isSelfAdmin()) {
+        return this.sendUpdateConfigToHost({
+          mapId: arenaIdToWireMapId(this.snapshot.arenaId),
+          robotParameters: params,
+        });
+      }
+      return false;
+    }
+
+    this.stateSync.updateLocalRobotParameters(params, this.snapshot.isHost || !this.isInActiveRoom());
+    const effective = this.stateSync.resolveEffectiveRobotParameters(
+      this.snapshot.isHost || !this.isInActiveRoom(),
+      this.snapshot.rules.followHostRobotParams,
+    );
     this.updateSnapshot({ robotParameters: effective });
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
+    if (this.snapshot.isHost && this.isInActiveRoom()) {
+      this.commitAndBroadcastHostState();
       return true;
     }
     return false;
@@ -592,25 +830,49 @@ export class UnifiedMultiplayerManager {
 
   broadcastWorldFrame(includeJoints = true): boolean {
     if (!this.snapshot.isHost || !this.hasActiveRoomTransport()) return false;
-    return this.sendEnvelope({ worldFrame: this.remoteSync.buildWorldFrameFromTracks({ includeJoints }) });
+    return this.sendEnvelope({
+      worldFrame: this.remoteSync.buildWorldFrameFromTracks({
+        includeJoints,
+        mapId: arenaIdToWireMapId(this.snapshot.arenaId),
+      }),
+    });
   }
 
   publishAuthoritativeMatchTick(tick: MatchTickMsg): boolean {
-    this.stateSync.recordMatchTickState(tick, (seq) => this.hostMigration.recordWorldSequence(seq));
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc' && !this.hostMigration.isMutationFrozen()) {
-      return this.sendEnvelope({ matchTick: tick });
+    const fence = this.stateSync.getAuthorityFence();
+    const stampedTick: MatchTickMsg = {
+      ...tick,
+      metaRevision: tick.metaRevision ?? (fence.metaRevision > 0 ? fence.metaRevision : undefined),
+      resetSequence: Math.max(
+        typeof tick.resetSequence === 'number' && Number.isSafeInteger(tick.resetSequence) ? tick.resetSequence : 0,
+        fence.arenaEpoch,
+      ),
+    };
+    this.stateSync.recordMatchTickState(stampedTick, (seq) => this.hostMigration.recordWorldSequence(seq));
+    if (stampedTick.resetSequence !== undefined && stampedTick.resetSequence > this.snapshot.arenaEpoch) {
+      this.updateSnapshot({ arenaEpoch: stampedTick.resetSequence });
+    }
+    if (this.snapshot.isHost && this.hasActiveRoomTransport() && !this.hostMigration.isMutationFrozen()) {
+      return this.sendEnvelope({ matchTick: stampedTick });
     }
     return false;
   }
 
   publishAuthoritativePropOverride(prop: PropPoseStateMsg): boolean {
     this.stateSync.mergePropState(prop);
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc' && !this.hostMigration.isMutationFrozen()) {
+    this.updateSnapshot({ propStates: this.stateSync.getPropStatesCopy() });
+    if (this.snapshot.isHost && this.hasActiveRoomTransport() && !this.hostMigration.isMutationFrozen()) {
       const ok = this.sendEnvelope({ propOverride: { state: prop } });
       this.hostMigration.broadcastCheckpoint();
       return ok;
     }
     return false;
+  }
+
+  syncAuthoritativePropStates(states: readonly PropPoseStateMsg[]): void {
+    if (!this.snapshot.isHost) return;
+    this.stateSync.setPropStates(states);
+    this.updateSnapshot({ propStates: this.stateSync.getPropStatesCopy() });
   }
 
   requestOriginalHostReturn(): boolean { return this.hostMigration.requestOriginalHostReturn(); }
@@ -627,7 +889,7 @@ export class UnifiedMultiplayerManager {
   }
 
   async closeRoom(): Promise<void> {
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc' && this.hasActiveRoomTransport()) {
+    if (this.snapshot.isHost && this.hasActiveRoomTransport()) {
       this.sendEnvelope({ membershipEnded: { code: MembershipEndCode.HOST_CLOSED } });
     }
     await this.leaveRoom();
@@ -635,6 +897,7 @@ export class UnifiedMultiplayerManager {
 
   async leaveRoom(): Promise<void> {
     const wasHost = this.snapshot.isHost;
+    this.stopAntiEntropyLoop();
     this.peerAuth.clear();
     this.hostMigration.stop();
     this.remoteSync.clear();
@@ -642,6 +905,9 @@ export class UnifiedMultiplayerManager {
     this.hostedHasPassword = false;
     this.localPeerId = '';
     this.activePeerIds.clear();
+    this.lanRelayPeerIds.clear();
+    this.lastLanRelayPeerId = 'lan-client';
+    this.lastStateSyncReqMs = 0;
 
     if (wasHost) {
       this.lobbyDirectory?.setHostedRoom(null);
@@ -680,21 +946,160 @@ export class UnifiedMultiplayerManager {
     this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.migrationEventListeners.clear();
   }
 
+  private isInActiveRoom(): boolean {
+    return Boolean(this.snapshot.roomId && this.snapshot.status !== 'idle');
+  }
+
+  private findSelfMember(): RoomMemberView | undefined {
+    return this.snapshot.members.find((m) => this.isSelfMember(m));
+  }
+
+  private isSelfAdmin(): boolean {
+    if (this.snapshot.isHost) return true;
+    const self = this.findSelfMember();
+    return Boolean(self && (self.isAdmin || self.isOwner || self.isActingHost));
+  }
+
+  private getActingHostTargetPeerId(): string | undefined {
+    return this.snapshot.transportKind === 'lan-ws'
+      ? undefined
+      : (this.hostMigration.getSnapshot().actingHostPeerId ?? undefined);
+  }
+
+  private isSelfMember(m: RoomMemberView): boolean {
+    const selfId = this.getSelfPeerId();
+    const selfPublicId = this.identity.getIdentity()?.publicPlayerId;
+    return m.peerId === selfId || Boolean(selfPublicId && m.publicPlayerId === selfPublicId);
+  }
+
   private hasActiveRoomTransport(): boolean {
     return Boolean(this.webrtcTransport || this.bcTransport?.isActive || this.lanHostRelayClient?.isConnected());
   }
 
   private sendRoomCommandToHost(cmd: RoomCommandMsg): boolean {
-    const target = this.snapshot.transportKind === 'lan-ws'
-      ? undefined
-      : (this.hostMigration.getSnapshot().actingHostPeerId ?? undefined);
-    return this.sendEnvelope({ roomCommand: cmd }, target);
+    return this.sendEnvelope({ roomCommand: cmd }, this.getActingHostTargetPeerId());
+  }
+
+  private sendUpdateConfigToHost(cfg: UpdateConfigMsg): boolean {
+    return this.sendEnvelope({ updateConfig: cfg }, this.getActingHostTargetPeerId());
+  }
+
+  private commitAndBroadcastHostState(options?: {
+    arenaId?: ArenaId;
+    venueId?: VenueId;
+    startingFormations?: MatchStartingFormations;
+    bumpArenaEpoch?: boolean;
+  }): void {
+    if (!this.snapshot.isHost) return;
+    const committed = this.stateSync.commitHostMutation(this.snapshot, {
+      authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
+      ...options,
+    });
+    const st = this.stateSync.roomStore.getState();
+    this.updateSnapshot({
+      metaRevision: committed.fence.metaRevision,
+      arenaEpoch: committed.fence.arenaEpoch,
+      startingFormations: cloneStartingFormations(st.startingFormations),
+      propStates: this.stateSync.getPropStatesCopy(),
+    });
+    if (!this.hasActiveRoomTransport()) return;
+    // Emit ONE atomic RoomMeta + unified SMM1 checkpoint sharing exact (authorityEpoch, metaRevision, arenaEpoch)!
+    this.sendEnvelope({ roomMeta: committed.meta });
+    this.hostMigration.broadcastCheckpoint();
   }
 
   private broadcastHostRoomMetaAndCheckpoint(): void {
-    if (!this.snapshot.isHost || !this.hasActiveRoomTransport()) return;
-    this.sendEnvelope({ roomMeta: this.stateSync.bumpAndBuildRoomMeta(this.snapshot) });
-    this.hostMigration.broadcastCheckpoint();
+    this.commitAndBroadcastHostState();
+  }
+
+  private applyAuthoritativeHostConfigUpdate(params: {
+    arenaId?: ArenaId;
+    venueId?: VenueId;
+    rules?: LobbyRules;
+    robotParameters?: RobotParametersStateMsg;
+    roomName?: string;
+    allowJoin?: boolean;
+    publicVisible?: boolean;
+  }): boolean {
+    if (!this.snapshot.isHost || !this.isInActiveRoom()) return false;
+
+    const targetArenaId = params.arenaId ?? this.snapshot.arenaId;
+    const arenaChanged = targetArenaId !== this.snapshot.arenaId;
+    if (arenaChanged) {
+      // Emit immediate pre-transition heartbeat before heavy map switches to prevent false timeouts!
+      this.hostMigration.broadcastPreTransitionHeartbeat();
+    }
+
+    const nextRules = params.rules ? sanitizeLobbyRules(params.rules, this.snapshot.rules) : this.snapshot.rules;
+    const nextFormat = arenaIdToFormat(targetArenaId);
+    const nextMaxMembers = arenaIdToMaxMembers(targetArenaId);
+    const eligibility = evaluateSeatEligibility(nextRules, this.engine.getCapabilities());
+
+    let nextMembers = applyDirectControlRuleToMembers(
+      this.snapshot.members,
+      nextRules.allowDirectControl,
+      this.identity.getIdentity()?.publicPlayerId,
+      true,
+    );
+
+    if (arenaChanged) {
+      // Evict invalid combat robot seats for the new map and clear all stale remote pose tracks!
+      nextMembers = nextMembers.map((m) =>
+        m.role === 0 && m.robotId > 0 && !isValidRobotSeatForArena(targetArenaId, m.robotId)
+          ? { ...m, role: 1, robotId: 0, isReady: false }
+          : m,
+      );
+      this.remoteSync.clear();
+    }
+
+    if (params.robotParameters) {
+      this.stateSync.setAuthoritativeRobotParameters(params.robotParameters);
+    }
+    const effectiveParams = this.stateSync.resolveEffectiveRobotParameters(true, nextRules.followHostRobotParams);
+
+    const nextAllowJoin = params.allowJoin ?? this.snapshot.allowJoin;
+    const nextPublicVisible = nextAllowJoin ? (params.publicVisible ?? this.snapshot.publicVisible) : false;
+
+    this.updateSnapshot({
+      arenaId: targetArenaId,
+      ...(params.venueId ? { venueId: params.venueId } : {}),
+      ...(params.roomName ? { roomName: params.roomName } : {}),
+      format: nextFormat,
+      maxMembers: nextMaxMembers,
+      allowJoin: nextAllowJoin,
+      publicVisible: nextPublicVisible,
+      rules: nextRules,
+      seatEligibility: eligibility,
+      members: nextMembers,
+      robotParameters: effectiveParams,
+    });
+
+    this.commitAndBroadcastHostState({
+      arenaId: targetArenaId,
+      venueId: params.venueId,
+    });
+    this.syncHostedLobbyBeacon();
+    this.notifyEngineLanHostRoom();
+    return true;
+  }
+
+  private startAntiEntropyLoop(): void {
+    this.stopAntiEntropyLoop();
+    if (!this.enableTimers) return;
+    this.antiEntropyTimer = setInterval(() => {
+      if (!this.snapshot.isHost || !this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
+      if (this.hostMigration.isMutationFrozen()) return;
+      const meta = this.stateSync.buildCurrentRoomMeta(this.snapshot);
+      this.sendEnvelope({ roomMeta: meta });
+      this.hostMigration.broadcastCheckpoint();
+    }, 1000);
+  }
+
+  private stopAntiEntropyLoop(): void {
+    if (this.antiEntropyTimer !== null) {
+      clearInterval(this.antiEntropyTimer);
+      this.antiEntropyTimer = null;
+    }
   }
 
   private requireIdentity(): LocalIdentityRecord {
@@ -780,7 +1185,7 @@ export class UnifiedMultiplayerManager {
         this.bcTransport.send(channel, bytes, targetPeerId);
         return;
       }
-      if (targetPeerId === 'lan-client' && this.lanHostRelayClient?.isConnected()) {
+      if ((targetPeerId === 'lan-client' || this.lanRelayPeerIds.has(targetPeerId)) && this.lanHostRelayClient?.isConnected()) {
         this.lanHostRelayClient.sendChannel(channel, bytes);
         return;
       }
@@ -851,11 +1256,15 @@ export class UnifiedMultiplayerManager {
     if (!this.activePeerIds.delete(peerId)) return;
 
     this.peerAuth.handlePeerLeave(peerId);
+    const departed = this.snapshot.members.find((m) => m.peerId === peerId);
+    if (departed && departed.robotId > 0) {
+      this.remoteSync.removeRobot(departed.robotId);
+    }
     const nextMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
     if (nextMembers.length !== this.snapshot.members.length) this.updateSnapshot({ members: nextMembers });
     this.hostMigration.handlePeerLeave(peerId);
-    if (this.snapshot.isHost && this.snapshot.transportKind === 'webrtc') {
-      this.broadcastHostRoomMetaAndCheckpoint();
+    if (this.snapshot.isHost && this.isInActiveRoom()) {
+      this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
     }
   }
@@ -895,9 +1304,28 @@ export class UnifiedMultiplayerManager {
             return;
           }
         }
+        if (sender.robotId > 0 && sender.robotId !== targetRobotId) {
+          this.remoteSync.removeRobot(sender.robotId);
+        }
         this.updateSnapshot({
           members: this.snapshot.members.map((m) =>
             m.peerId === senderPeerId ? { ...m, role: targetRole, robotId: targetRobotId } : m,
+          ),
+        });
+        this.broadcastHostRoomMetaAndCheckpoint();
+        break;
+      }
+      case RoomCommandKind.SELECT_VEHICLE: {
+        const nextProfileId = typeof cmd.text === 'string' ? cmd.text.trim().slice(0, 64) : '';
+        if (!nextProfileId) return;
+        const requestedRobotId =
+          typeof cmd.value === 'number' && cmd.value > 0 ? Math.floor(cmd.value) : 0;
+        if (requestedRobotId > 0 && sender.robotId > 0 && requestedRobotId !== sender.robotId) {
+          return;
+        }
+        this.updateSnapshot({
+          members: this.snapshot.members.map((m) =>
+            m.peerId === senderPeerId ? { ...m, profileId: nextProfileId } : m,
           ),
         });
         this.broadcastHostRoomMetaAndCheckpoint();
@@ -944,6 +1372,77 @@ export class UnifiedMultiplayerManager {
     }
   }
 
+  private handleInboundUpdateConfig(senderPeerId: string, cfg: UpdateConfigMsg): void {
+    if (!this.snapshot.isHost || !this.isInActiveRoom()) return;
+    const sender = this.snapshot.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+    if (!sender || !(sender.isOwner || sender.isActingHost || sender.isAdmin)) return;
+
+    const targetArenaId = decodeWireMapIdDefaultZero(cfg.mapId);
+    if (!targetArenaId) return;
+
+    const isOwnerOrActing = Boolean(sender.isOwner || sender.isActingHost);
+    const nextRoomName =
+      isOwnerOrActing && typeof cfg.roomName === 'string' && cfg.roomName.trim().length > 0
+        ? cfg.roomName.trim().slice(0, 64)
+        : undefined;
+    const nextAllowJoin =
+      isOwnerOrActing && typeof cfg.acceptsNewConnections === 'boolean'
+        ? cfg.acceptsNewConnections
+        : undefined;
+    const nextPublicVisible =
+      isOwnerOrActing && typeof cfg.broadcastInLobby === 'boolean'
+        ? cfg.broadcastInLobby
+        : undefined;
+
+    this.applyAuthoritativeHostConfigUpdate({
+      arenaId: targetArenaId,
+      rules: cfg.rules ? sanitizeLobbyRules(cfg.rules, this.snapshot.rules) : undefined,
+      robotParameters: cfg.robotParameters,
+      roomName: nextRoomName,
+      allowJoin: nextAllowJoin,
+      publicVisible: nextPublicVisible,
+    });
+  }
+
+  private handleInboundFormationUpdate(
+    senderPeerId: string,
+    msg: { team?: 'red' | 'blue'; formations: MatchStartingFormations },
+  ): void {
+    if (!this.snapshot.isHost || !this.isInActiveRoom()) return;
+    const sender = this.snapshot.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
+    if (!sender) return;
+
+    const isManager = Boolean(sender.isOwner || sender.isActingHost || sender.isAdmin);
+    const senderTeam = sender.role === 0 && sender.robotId > 0 ? (sender.robotId >= 100 ? 'blue' : 'red') : null;
+    if (!isManager && !senderTeam) return;
+
+    const incoming = sanitizeStartingFormations(msg.formations, this.snapshot.startingFormations);
+    const current = this.snapshot.startingFormations;
+    let nextFormations: MatchStartingFormations;
+    if (isManager) {
+      if (msg.team === 'red') {
+        nextFormations = { red: { ...incoming.red }, blue: { ...current.blue } };
+      } else if (msg.team === 'blue') {
+        nextFormations = { red: { ...current.red }, blue: { ...incoming.blue } };
+      } else {
+        nextFormations = incoming;
+      }
+    } else if (senderTeam === 'red') {
+      nextFormations = { red: { ...incoming.red }, blue: { ...current.blue } };
+    } else {
+      nextFormations = { red: { ...current.red }, blue: { ...incoming.blue } };
+    }
+
+    this.commitAndBroadcastHostState({ startingFormations: nextFormations });
+  }
+
+  private handleInboundStateSyncRequest(fromPeerId: string): void {
+    if (!this.snapshot.isHost || !this.isInActiveRoom() || !fromPeerId) return;
+    this.hostMigration.broadcastHostHeartbeat(fromPeerId, 3);
+    this.sendEnvelope({ roomMeta: this.stateSync.buildCurrentRoomMeta(this.snapshot) }, fromPeerId);
+    this.hostMigration.broadcastCheckpoint(fromPeerId);
+  }
+
   private notifyEngineLanHostRoom(): void {
     if (!this.snapshot.isHost || !this.engine.isConnected() || !this.snapshot.roomId) return;
     const lanWeb = this.engine.getSnapshot().lanWebServer;
@@ -956,12 +1455,73 @@ export class UnifiedMultiplayerManager {
       memberCount: Math.max(1, this.snapshot.members.filter((m) => m.isOnline).length),
       hasPassword: this.hostedHasPassword,
       roomCode: this.snapshot.roomCode,
-      lanVisible: this.snapshot.allowJoin,
+      lanVisible: this.snapshot.allowJoin && this.snapshot.publicVisible,
     };
     void this.engine.sendRequest<LanHostRoomPayload, unknown>('lan.hostRoom', payload, 1500).catch(() => {});
     if (this.lanHostRelayClient?.isConnected()) {
       this.publishHostLanRoomInfo(this.lanHostRelayClient);
     }
+  }
+
+  private resolveLanRelayPeerId(
+    channel: DataChannelIndex,
+    payload: Uint8Array,
+    explicitPeerId?: string,
+  ): string {
+    if (explicitPeerId && explicitPeerId.trim().length > 0) {
+      const clean = explicitPeerId.trim();
+      this.lanRelayPeerIds.add(clean);
+      this.lastLanRelayPeerId = clean;
+      return clean;
+    }
+
+    if (channel === 3) {
+      const auth = tryDecodeAuthFrame(payload);
+      if (auth?.type === 'auth.response' && auth.response?.proof?.publicPlayerId) {
+        const pubId = auth.response.proof.publicPlayerId;
+        const matched = this.snapshot.members.find((m) => m.publicPlayerId === pubId);
+        if (matched?.peerId) {
+          this.lanRelayPeerIds.add(matched.peerId);
+          this.lastLanRelayPeerId = matched.peerId;
+          return matched.peerId;
+        }
+        const derived = `lan_${pubId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)}`;
+        this.lanRelayPeerIds.add(derived);
+        this.lastLanRelayPeerId = derived;
+        return derived;
+      }
+    }
+
+    try {
+      const env = decodeEnvelope(payload);
+      if (env.helloReq) {
+        const key = (env.helloReq.accountId || env.helloReq.platformId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+        const derived = key ? `lan_${key}` : `lan_client_${this.lanRelayPeerIds.size + 1}`;
+        this.lanRelayPeerIds.add(derived);
+        this.lastLanRelayPeerId = derived;
+        return derived;
+      }
+      if (env.clientFrame?.packedRobot) {
+        const pose = decodePackedRobotPose(env.clientFrame.packedRobot, 0);
+        const matched = this.snapshot.members.find((m) => m.isOnline && m.role === 0 && m.robotId === pose.robotId);
+        if (matched?.peerId) {
+          this.lanRelayPeerIds.add(matched.peerId);
+          return matched.peerId;
+        }
+      }
+      if (env.playerAction?.robotId) {
+        const matched = this.snapshot.members.find((m) => m.isOnline && m.role === 0 && m.robotId === env.playerAction?.robotId);
+        if (matched?.peerId) {
+          this.lanRelayPeerIds.add(matched.peerId);
+          return matched.peerId;
+        }
+      }
+    } catch {
+      // Non-protobuf control frame (e.g. SMM1); fall back to last active LAN peer ID.
+    }
+
+    this.lanRelayPeerIds.add(this.lastLanRelayPeerId);
+    return this.lastLanRelayPeerId;
   }
 
   private async tryAttachHostLanWsRelay(): Promise<void> {
@@ -972,8 +1532,18 @@ export class UnifiedMultiplayerManager {
     const relay = new LanWsClient(
       { wsPath: '/lan-room', connectTimeoutMs: 2500 },
       {
-        onChannelFrame: (ch, payload) => {
-          void this.handleTransportBytes('lan-client', ch, payload);
+        onChannelFrame: (ch, payload, explicitPeerId) => {
+          const resolvedPeerId = this.resolveLanRelayPeerId(ch, payload, explicitPeerId);
+          this.activePeerIds.add(resolvedPeerId);
+          void this.handleTransportBytes(resolvedPeerId, ch, payload);
+        },
+        onPeerJoin: (peerId) => {
+          this.lanRelayPeerIds.add(peerId);
+          this.activePeerIds.add(peerId);
+        },
+        onPeerLeave: (peerId) => {
+          this.lanRelayPeerIds.delete(peerId);
+          this.handleTransportPeerLeave(peerId);
         },
         onStateChange: (state) => {
           if (state === 'disconnected' && this.lanHostRelayClient === relay) {
@@ -1030,7 +1600,14 @@ export class UnifiedMultiplayerManager {
         this.hostMigration.broadcastCheckpoint(peerId);
       },
       onHostPeerVerified: (peerId) => {
-        this.sendEnvelope({ roomMeta: this.stateSync.bumpAndBuildRoomMeta(this.snapshot) }, peerId);
+        const committed = this.stateSync.commitHostMutation(this.snapshot, {
+          authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
+        });
+        this.updateSnapshot({
+          metaRevision: committed.fence.metaRevision,
+          arenaEpoch: committed.fence.arenaEpoch,
+        });
+        this.sendEnvelope({ roomMeta: committed.meta }, peerId);
         this.hostMigration.broadcastCheckpoint();
         this.syncHostedLobbyBeacon();
         this.notifyEngineLanHostRoom();
@@ -1041,22 +1618,100 @@ export class UnifiedMultiplayerManager {
   private handleTransportBytes(peerId: string, channel: DataChannelIndex, bytes: Uint8Array): Promise<void> {
     return this.peerAuth.dispatchInboundBytes(
       {
-        isHost: this.snapshot.isHost, transportKind: this.snapshot.transportKind, engineConnected: this.engine.isConnected(),
+        isHost: this.snapshot.isHost,
+        transportKind: this.snapshot.transportKind,
+        localArenaId: this.snapshot.arenaId,
+        authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
+        engineConnected: this.engine.isConnected(),
         relayToEngine: (p, ch, b) => this.engine.relayWebRtcFrame(p, ch, b),
         handleMigrationControl: (p, m) => this.hostMigration.handleControlMessage(p, m),
         getPeerAuthContext: () => this.peerAuthContext(), remoteSync: this.remoteSync,
-        acceptMatchTick: (t) => this.stateSync.acceptInboundMatchTick(t, (seq) => this.hostMigration.recordWorldSequence(seq)),
-        mergePropState: (prop) => this.stateSync.mergePropState(prop), acceptRoomMeta: (meta) => this.stateSync.acceptInboundRoomMeta(meta),
-        applyRoomMeta: (patch) => this.updateSnapshot(patch),
+        acceptMatchTick: (t) =>
+          this.stateSync.acceptInboundMatchTick(
+            t,
+            (seq) => this.hostMigration.recordWorldSequence(seq),
+            () => { this.requestStateSync(); },
+          ),
+        mergePropState: (prop) => {
+          this.stateSync.mergePropState(prop);
+          this.updateSnapshot({ propStates: this.stateSync.getPropStatesCopy() });
+        },
+        acceptRoomMeta: (meta, epoch) => this.stateSync.acceptInboundRoomMeta(meta, epoch),
+        applyRoomMeta: (patch) => {
+          if (patch.arenaChanged) {
+            this.remoteSync.clear();
+          } else if (patch.members) {
+            const activeSeatedIds = new Set<number>();
+            for (const m of patch.members) {
+              if (m.isOnline && m.role === 0 && m.robotId > 0) {
+                activeSeatedIds.add(m.robotId);
+              }
+            }
+            for (const prev of this.snapshot.members) {
+              if (prev.robotId > 0 && !activeSeatedIds.has(prev.robotId)) {
+                this.remoteSync.removeRobot(prev.robotId);
+              }
+            }
+          }
+          const nextRules = patch.rules ?? this.snapshot.rules;
+          const nextEligibility = patch.rules
+            ? evaluateSeatEligibility(nextRules, this.engine.getCapabilities())
+            : this.snapshot.seatEligibility;
+          const nextMembers = patch.members
+            ? applyDirectControlRuleToMembers(
+                patch.members,
+                nextRules.allowDirectControl,
+                this.identity.getIdentity()?.publicPlayerId,
+                this.snapshot.isHost,
+              )
+            : patch.rules
+              ? applyDirectControlRuleToMembers(
+                  this.snapshot.members,
+                  nextRules.allowDirectControl,
+                  this.identity.getIdentity()?.publicPlayerId,
+                  this.snapshot.isHost,
+                )
+              : undefined;
+          const effectiveRobotParams =
+            patch.robotParameters !== undefined || patch.rules !== undefined
+              ? this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, nextRules.followHostRobotParams)
+              : undefined;
+          this.updateSnapshot({
+            ...(patch.roomName ? { roomName: patch.roomName } : {}),
+            ...(patch.arenaId ? { arenaId: patch.arenaId } : {}),
+            ...(patch.format ? { format: patch.format } : {}),
+            ...(patch.maxMembers !== undefined ? { maxMembers: patch.maxMembers } : {}),
+            ...(patch.hasPassword !== undefined ? { hasPassword: patch.hasPassword } : {}),
+            ...(patch.allowJoin !== undefined ? { allowJoin: patch.allowJoin } : {}),
+            ...(patch.publicVisible !== undefined ? { publicVisible: patch.publicVisible } : {}),
+            ...(patch.metaRevision !== undefined ? { metaRevision: patch.metaRevision } : {}),
+            ...(patch.arenaEpoch !== undefined ? { arenaEpoch: patch.arenaEpoch } : {}),
+            ...(patch.rules ? { rules: nextRules, seatEligibility: nextEligibility } : {}),
+            ...(nextMembers ? { members: nextMembers } : {}),
+            ...(effectiveRobotParams !== undefined ? { robotParameters: effectiveRobotParams } : {}),
+            ...(patch.arenaChanged ? { propStates: [] } : {}),
+          });
+        },
         applyRobotParameters: () => {
           const effective = this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, this.snapshot.rules.followHostRobotParams);
           this.updateSnapshot({ robotParameters: effective });
         },
-        applyLobbyRules: (rules) => void this.applyLobbyRules(rules),
-        onHandshakeAccepted: (hostPeerId) => {
+        applyLobbyRules: (rules) => {
+          const eligibility = evaluateSeatEligibility(rules, this.engine.getCapabilities());
+          const members = applyDirectControlRuleToMembers(
+            this.snapshot.members, rules.allowDirectControl, this.identity.getIdentity()?.publicPlayerId, this.snapshot.isHost,
+          );
+          const robotParameters = this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, rules.followHostRobotParams);
+          this.updateSnapshot({ rules, seatEligibility: eligibility, members, robotParameters });
+        },
+        onHandshakeAccepted: (hostPeerId, assignedPeerId) => {
+          if (assignedPeerId) {
+            this.applySelfPeerId(assignedPeerId);
+          }
           this.hostMigration.bindInitialActingHostFromHandshake(hostPeerId);
         },
         onRoomCommand: (senderPeerId, cmd) => this.handleInboundRoomCommand(senderPeerId, cmd),
+        onUpdateConfig: (senderPeerId, cfg) => this.handleInboundUpdateConfig(senderPeerId, cfg),
         onSeatRejected: (rej) => {
           const reason =
             rej.code === SeatRejectCode.OCCUPIED
@@ -1088,15 +1743,13 @@ export class UnifiedMultiplayerManager {
     );
   }
 
-  private syncHostedLobbyBeacon(): void {
-    if ((!this.lobbyDirectory && !this.bcLobbyDirectory) || !this.snapshot.isHost || !this.snapshot.roomId || !this.snapshot.roomCode) return;
-    if (!this.snapshot.publicVisible || !this.snapshot.allowJoin) {
-      this.lobbyDirectory?.setHostedRoom(null);
-      this.bcLobbyDirectory?.setHostedRoom(null);
-      return;
-    }
-    const hostName = this.identity.getIdentity()?.displayName ?? this.snapshot.members.find((m) => m.isOwner)?.displayName ?? 'Host';
-    const entry: RoomDirectoryEntry = {
+  private buildCurrentHostedLobbyEntry(): RoomDirectoryEntry | null {
+    if (!this.snapshot.isHost || !this.snapshot.roomId || !this.snapshot.roomCode) return null;
+    const hostName =
+      this.identity.getIdentity()?.displayName ??
+      this.snapshot.members.find((m) => m.isOwner)?.displayName ??
+      'Host';
+    return {
       roomId: this.snapshot.roomId,
       roomCode: this.snapshot.roomCode,
       roomName: this.snapshot.roomName,
@@ -1111,8 +1764,120 @@ export class UnifiedMultiplayerManager {
       source: 'webrtc-public',
       lastSeenMs: Date.now(),
     };
-    this.lobbyDirectory?.setHostedRoom(entry);
-    this.bcLobbyDirectory?.setHostedRoom(entry);
+  }
+
+  private syncHostedLobbyBeacon(): void {
+    if (!this.snapshot.isHost || !this.snapshot.roomId || !this.snapshot.roomCode) return;
+    if (!this.snapshot.publicVisible || !this.snapshot.allowJoin) {
+      this.lobbyDirectory?.setHostedRoom(null);
+      this.bcLobbyDirectory?.setHostedRoom(null);
+      return;
+    }
+    const entry = this.buildCurrentHostedLobbyEntry();
+    if (!entry) return;
+
+    // Ensure BOTH BroadcastChannel AND WebRTC/MQTT directories are started before advertising!
+    if (this.bcLobbyDirectory) {
+      this.bcLobbyDirectory.setHostedRoom(entry);
+    } else if (this.enableBroadcastChannel && isBroadcastChannelAvailable(this.broadcastChannelImpl)) {
+      void this.ensureBcLobbyDirectory().then(() => {
+        if (this.snapshot.isHost && this.snapshot.allowJoin && this.snapshot.publicVisible) {
+          this.bcLobbyDirectory?.setHostedRoom(this.buildCurrentHostedLobbyEntry());
+        }
+      });
+    }
+
+    if (this.lobbyDirectory) {
+      this.lobbyDirectory.setHostedRoom(entry);
+    } else {
+      void this.ensureWebRtcLobbyDirectory()
+        .then(() => {
+          if (this.snapshot.isHost && this.snapshot.allowJoin && this.snapshot.publicVisible) {
+            this.lobbyDirectory?.setHostedRoom(this.buildCurrentHostedLobbyEntry());
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  private async ensureBcLobbyDirectory(): Promise<void> {
+    if (!this.enableBroadcastChannel || !isBroadcastChannelAvailable(this.broadcastChannelImpl)) {
+      return;
+    }
+    if (!this.bcLobbyDirectory) {
+      this.bcLobbyDirectory = new BroadcastChannelLobbyDirectory({
+        channelName: this.broadcastChannelName,
+        BroadcastChannelImpl: this.broadcastChannelImpl,
+      });
+      this.bcLobbyDirectory.subscribe((rooms) => { this.bcRooms = rooms; this.rebuildDirectory(); });
+      await this.bcLobbyDirectory.start();
+    } else {
+      this.bcLobbyDirectory.queryNow();
+    }
+  }
+
+  private getLobbyDirectory(): WebRtcLobbyDirectory | null {
+    return this.lobbyDirectory;
+  }
+
+  private async ensureWebRtcLobbyDirectory(): Promise<void> {
+    if (this.lobbyDirectory) {
+      this.lobbyDirectory.queryNow();
+      return;
+    }
+    let iceServers: RTCIceServer[] = [];
+    try {
+      const iceConfig = await this.turn.resolve({ peerId: this.identity.getIdentity()?.publicPlayerId ?? 'lobby' });
+      iceServers = iceConfig.iceServers;
+    } catch {
+      // Even if TURN resolution fails, direct MQTT WS lobby discovery can still operate cleanly!
+      iceServers = [];
+    }
+    const existingAfterAwait = this.getLobbyDirectory();
+    if (existingAfterAwait) {
+      existingAfterAwait.queryNow();
+      return;
+    }
+    const dir = new WebRtcLobbyDirectory({
+      iceServers,
+      mqttRelayUrls: this.relays.getEnabledUrls('mqtt'),
+      nostrRelayUrls: this.relays.getEnabledUrls('nostr'),
+      strategyLoader: this.webrtcStrategyLoader,
+      mqttWebSocketImpl: this.mqttWebSocketImpl,
+    });
+    this.lobbyDirectory = dir;
+    dir.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
+    await dir.start();
+  }
+
+  private async probeCurrentOriginLanRoom(): Promise<void> {
+    if (typeof window === 'undefined' || !window.location?.hostname) return;
+    const rawPort = window.location.port;
+    const port = rawPort ? Number(rawPort) : 0;
+    if (!Number.isInteger(port) || port <= 0) return;
+    const hostname = window.location.hostname;
+    const res = await probeLanServer(hostname, port, { wsPath: '/lan-room', timeoutMs: 1200 });
+    if (res.reachable && res.roomEntry && res.roomEntry.roomCode && res.roomEntry.roomCode !== '000000') {
+      const entry = res.roomEntry;
+      this.lanWsRooms = [...this.lanWsRooms.filter((r) => r.roomId !== entry.roomId), entry];
+      this.rebuildDirectory();
+    }
+  }
+
+  private computeRelaySignature(): string {
+    return `${this.relays.getEnabledUrls('mqtt').join(',')}|${this.relays.getEnabledUrls('nostr').join(',')}`;
+  }
+
+  private async restartWebRtcLobbyDirectoryIfActive(): Promise<void> {
+    if (!this.lobbyDirectory) return;
+    const prev = this.lobbyDirectory;
+    this.lobbyDirectory = null;
+    await prev.stop().catch(() => {});
+    await this.ensureWebRtcLobbyDirectory().catch(() => {});
+    const restarted = this.getLobbyDirectory();
+    if (restarted && this.snapshot.isHost && this.snapshot.allowJoin && this.snapshot.publicVisible) {
+      restarted.setHostedRoom(this.buildCurrentHostedLobbyEntry());
+    }
   }
 
   private recomputeSeatEligibility(capabilities: EngineCapabilities): void {
@@ -1129,7 +1894,15 @@ export class UnifiedMultiplayerManager {
   }
 
   private updateSnapshot(patch: Partial<MultiplayerSnapshot>): void {
+    const wasHost = this.snapshot.isHost;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.snapshot.isHost !== wasHost) {
+      if (this.snapshot.isHost && this.isInActiveRoom()) {
+        this.startAntiEntropyLoop();
+      } else {
+        this.stopAntiEntropyLoop();
+      }
+    }
     const snap = this.getSnapshot();
     safeNotifyListeners(this.stateListeners, (l) => l(snap));
   }

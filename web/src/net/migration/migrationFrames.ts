@@ -6,8 +6,10 @@ import {
   type HostMigrationStatus,
   type IdentityChallenge,
   type LobbyRules,
+  type MatchStartingFormations,
   type RoomMemberView,
   type SignedIdentityResponse,
+  type VenueId,
 } from '@/contracts';
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentityService';
@@ -24,7 +26,7 @@ const MIGRATION_FRAME_MAGIC = new Uint8Array([0x53, 0x4d, 0x4d, 0x31]);
 
 export const DEFAULT_GOSSIP_INTERVAL_MS = 1500;
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 1000;
-export const DEFAULT_HOST_TIMEOUT_MS = 3500;
+export const DEFAULT_HOST_TIMEOUT_MS = 8000;
 export const DEFAULT_CHECKPOINT_INTERVAL_MS = 2000;
 export const DEFAULT_OWNER_CHALLENGE_TTL_MS = 15_000;
 export const DEFAULT_ELECTION_CLAIM_GRACE_MS = 2500;
@@ -44,6 +46,10 @@ export interface AuthoritativeRoomCheckpoint {
   roomCode: string;
   originalHostPublicId: string;
   authorityEpoch: number;
+  metaRevision?: number;
+  arenaEpoch?: number;
+  venueId?: VenueId;
+  startingFormations?: MatchStartingFormations;
   seq: number;
   capturedAtMs: number;
   matchTick: MatchTickMsg | null;
@@ -66,11 +72,15 @@ export interface HostMigrationControllerCallbacks {
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
   getLocalHasEngine: () => boolean;
+  getMemberCount?: () => number;
+  getMetaRevision?: () => number;
   captureCheckpointState: () => CheckpointCapturePayload;
   applyCheckpointState: (checkpoint: AuthoritativeRoomCheckpoint) => void;
   onAuthorityChanged?: (snapshot: HostMigrationSnapshot, isLocalActingHost: boolean) => void;
   onMigrationEvent?: (event: HostMigrationEvent) => void;
   onRequestIceRestart?: (unreachablePeerIds: string[]) => void;
+  onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
+  onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
 }
 
 export interface HostMigrationControllerOptions {
@@ -136,6 +146,8 @@ export interface HostHeartbeatMessage {
   seq: number;
   status: HostMigrationStatus;
   unreachableCount?: number;
+  memberCount?: number;
+  metaRevision?: number;
   sentAtMs: number;
 }
 
@@ -152,10 +164,28 @@ export interface HostClaimMessage {
   authorityEpoch: number;
   status: HostMigrationStatus;
   unreachablePeerIds: string[];
+  memberCount?: number;
+  metaRevision?: number;
   checkpoint: AuthoritativeRoomCheckpoint;
   reason: string;
   sentAtMs: number;
   ownerProof?: SignedIdentityResponse;
+}
+
+export interface StateSyncRequestMessage {
+  type: 'state_sync_request';
+  fromPeerId: string;
+  localMetaRevision: number;
+  localArenaEpoch: number;
+  requestedAtMs: number;
+}
+
+export interface FormationUpdateMessage {
+  type: 'formation_update';
+  fromPeerId: string;
+  team?: 'red' | 'blue';
+  formations: MatchStartingFormations;
+  sentAtMs: number;
 }
 
 export interface OwnerReturnHelloMessage {
@@ -204,7 +234,9 @@ export type MigrationControlMessage =
   | OwnerReturnChallengeMessage
   | OwnerReturnProofMessage
   | OwnerReturnRejectedMessage
-  | HostHandoverSnapshotMessage;
+  | HostHandoverSnapshotMessage
+  | StateSyncRequestMessage
+  | FormationUpdateMessage;
 
 const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
   'mesh_reachability',
@@ -216,6 +248,8 @@ const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
   'owner_return_proof',
   'owner_return_rejected',
   'host_handover_snapshot',
+  'state_sync_request',
+  'formation_update',
 ]);
 
 export function createInitialMigrationState(): MigrationRuntimeState {
@@ -356,16 +390,40 @@ export function buildCheckpointSnapshot(
   const propState = live.propState?.length ? live.propState : (fallback?.propState ?? []);
   const members = live.members?.length ? live.members : (fallback?.members ?? []);
 
+  const resolvedRoomMeta = live.roomMeta ?? fallback?.roomMeta ?? null;
+  const resolvedMetaRevision =
+    typeof live.metaRevision === 'number' && Number.isSafeInteger(live.metaRevision) && live.metaRevision > 0
+      ? live.metaRevision
+      : typeof resolvedRoomMeta?.revision === 'number' && Number.isSafeInteger(resolvedRoomMeta.revision) && resolvedRoomMeta.revision > 0
+        ? resolvedRoomMeta.revision
+        : fallback?.metaRevision;
+  const resolvedArenaEpoch =
+    typeof live.arenaEpoch === 'number' && Number.isSafeInteger(live.arenaEpoch) && live.arenaEpoch >= 0
+      ? live.arenaEpoch
+      : typeof syncedMatchTick?.resetSequence === 'number' && Number.isSafeInteger(syncedMatchTick.resetSequence) && syncedMatchTick.resetSequence >= 0
+        ? syncedMatchTick.resetSequence
+        : fallback?.arenaEpoch;
+  const resolvedVenueId = live.venueId ?? fallback?.venueId;
+  const resolvedFormations = live.startingFormations
+    ? { red: { ...live.startingFormations.red }, blue: { ...live.startingFormations.blue } }
+    : fallback?.startingFormations
+      ? { red: { ...fallback.startingFormations.red }, blue: { ...fallback.startingFormations.blue } }
+      : undefined;
+
   return {
     roomId: state.roomId,
     roomCode: state.roomCode,
     originalHostPublicId: state.originalHostPublicId ?? fallback?.originalHostPublicId ?? state.selfPublicId,
     authorityEpoch: epoch,
+    ...(resolvedMetaRevision !== undefined ? { metaRevision: resolvedMetaRevision } : {}),
+    ...(resolvedArenaEpoch !== undefined ? { arenaEpoch: resolvedArenaEpoch } : {}),
+    ...(resolvedVenueId !== undefined ? { venueId: resolvedVenueId } : {}),
+    ...(resolvedFormations !== undefined ? { startingFormations: resolvedFormations } : {}),
     seq: state.checkpointSeq,
     capturedAtMs,
     matchTick: syncedMatchTick,
     controlRemainder,
-    roomMeta: live.roomMeta ?? fallback?.roomMeta ?? null,
+    roomMeta: resolvedRoomMeta,
     lobbyRules: { ...DEFAULT_LOBBY_RULES, ...(fallback?.lobbyRules ?? {}), ...(live.lobbyRules ?? {}) },
     robotParameters: live.robotParameters ?? fallback?.robotParameters ?? null,
     propState: propState.map((p) => ({ ...p })),

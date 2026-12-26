@@ -14,5 +14,5 @@
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/SimMaster.Engine`。
 
 ## 依赖边界与测试
-- **运行时依赖**：`electron`、`koffi`；加载构建后的 `web/dist/` 与 `backend/.artifacts/publish/<rid>/`。
+- **运行时依赖**：`electron`、`koffi`；图标资源归 `desktop/resources/`；加载构建后的 `build/web/` 与 `build/backend/<rid>/publish/`。
 - **测试**：`test/shm-bridge.test.cjs`（`pnpm --filter @simmaster/desktop build` 或 `pnpm --filter @simmaster/desktop test`）。

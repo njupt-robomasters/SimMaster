@@ -18,7 +18,10 @@ import {
   type RenderStats,
 } from '@/contracts';
 import { ArenaSceneManager } from './ArenaSceneManager';
-import type { PmremGeneratorLike } from './ArenaEnvironmentAndLighting';
+import {
+  waitForSceneInitialHdrReady,
+  type PmremGeneratorLike,
+} from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader, type AssetUrlResolver } from './AssetModelLoader';
 import { mujocoCameraToThree } from './CoordinateTransform';
 import {
@@ -134,7 +137,16 @@ function disposeWebGpuRendererCleanly(renderer: WebGpuRendererLike | null): void
 
 export interface ScenePrewarmOptions {
   cameraPose?: RenderFrameState['mainCamera'];
+  robots?: RenderFrameState['robots'];
   onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
+}
+
+interface PassNodeLike {
+  renderTarget?: THREE.RenderTarget;
+  setPixelRatio?: (pixelRatio: number) => void;
+  setSize?: (width: number, height: number) => void;
+  getMRT?: () => unknown;
+  dispose?: () => void;
 }
 
 let cachedWebGpuAdapterName: string | null = null;
@@ -162,9 +174,19 @@ function objectContainsMesh(root: THREE.Object3D): boolean {
   return false;
 }
 
+function objectContainsLight(root: THREE.Object3D): boolean {
+  if ((root as THREE.Light).isLight) return true;
+  for (const child of root.children) {
+    if (child.visible && objectContainsLight(child)) return true;
+  }
+  return false;
+}
+
 export const DEFAULT_BLOOM_THRESHOLD = 1.85;
 export const DEFAULT_BLOOM_STRENGTH = 0.17;
 export const DEFAULT_BLOOM_RADIUS = 0.36;
+/** Maximum non-light child wrappers compiled per `PropsRoot` `compileAsync` sub-batch (keeps every batch <= 80 ms). */
+export const MAX_PROP_COMPILE_BATCH_NODES = 6;
 // Live photographic studio bloom: significantly tighter radius & restrained strength matching real RMUC broadcast photography
 // (crisp saturated LED strips with only a subtle 2-5px tight edge glare — zero wide neon haze bleeding onto dark armor).
 const LIVE_BLOOM_THRESHOLD = 2.55;
@@ -320,7 +342,9 @@ export function normalizeRenderPropState(frame: RenderFrameState): RenderPropSta
     powerRuneTeam: 'none',
     powerRuneLitMask: 0,
     powerRuneLockedMask: 0,
-  };
+    redCoreStage: 0,
+    blueCoreStage: 0,
+  } as RenderPropState & { redCoreStage: number; blueCoreStage: number };
 }
 
 const WEBGL_RCAS_SHADER = {
@@ -356,14 +380,16 @@ const WEBGL_RCAS_SHADER = {
       float nz = 0.25 * (bL + dL + fL + hL) - eL;
       float rangeL = max(max(max(bL, dL), max(fL, hL)), eL) - min(min(min(bL, dL), min(fL, hL)), eL);
       nz = 1.0 - 0.5 * clamp(abs(nz) / max(rangeL, 1e-4), 0.0, 1.0);
+      float highContrastDamp = mix(1.0, 0.42, smoothstep(0.55, 0.85, rangeL));
 
       vec3 mn4 = min(min(b, d), min(f, h));
       vec3 mx4 = max(max(b, d), max(f, h));
       vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1e-5));
       vec3 hitMax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3(-1e-5));
       vec3 lobe3 = max(-hitMin, hitMax);
-      float lobe = clamp(max(lobe3.r, max(lobe3.g, lobe3.b)), -0.1875, 0.0) * uSharpness * nz;
-      vec3 outCol = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
+      float lobe = clamp(max(lobe3.r, max(lobe3.g, lobe3.b)), -0.1875, 0.0) * uSharpness * nz * highContrastDamp;
+      vec3 rawOut = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+      vec3 outCol = clamp(clamp(rawOut, min(mn4, e) - 0.015, max(mx4, e) + 0.015), 0.0, 1.0);
       gl_FragColor = vec4(outCol, eSample.a);
     }
   `,
@@ -465,6 +491,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private lastDrawCalls = 0;
   private lastTriangles = 0;
   private pendingArenaKey = '';
+  private arenaLoadInFlight = 0;
+  private lastPrewarmedPipelineSig = '';
+  private lastPrewarmedVenueSignature = '';
+  private lastPrewarmedRobotsSignature = '';
 
   private readonly handleContextLost = (ev: Event) => {
     ev.preventDefault();
@@ -503,6 +533,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     const powerPref = mapGpuPreference(this.quality.gpuPreference);
+    // Overlap 128 KB studio env.hdr fetch/parse with async WebGPU adapter/post-pipeline boot so
+    // initEnvironment() can bake HDR PMREM directly once without a throwaway procedural pass.
+    if (this.preferredBackend === 'three-webgpu') {
+      void this.loader.loadHdr('venues/default_studio/env.hdr');
+    }
     const initializedWebGpu =
       this.preferredBackend === 'three-webgpu'
         ? await this.tryInitWebGpu(canvas, powerPref)
@@ -575,9 +610,18 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       const gpuPower: GPUPowerPreference | undefined =
         powerPref === 'default' ? undefined : powerPref;
 
-      // Single WebGPU adapter/device acquisition via WebGPURenderer.init() (avoids duplicate
-      // navigator.gpu.requestAdapter() IPC round-trip that added ~207-269 ms to every reload).
-      const webgpuMod = await import('three/webgpu');
+      // Parallelize WebGPU core + TSL + BloomNode (+ SMAANode on Ultra) dynamic imports up-front so
+      // the 3-hop module waterfall collapses into 1 parallel fetch overlapping with requestAdapter/requestDevice.
+      const webgpuModPromise = import('three/webgpu');
+      const warmPostImports: Array<Promise<unknown>> = [
+        import('three/tsl'),
+        import('three/examples/jsm/tsl/display/BloomNode.js'),
+      ];
+      if (this.quality.msaa && this.quality.preset === 'ultra') {
+        warmPostImports.push(import('three/examples/jsm/tsl/display/SMAANode.js'));
+      }
+      void Promise.allSettled(warmPostImports);
+      const webgpuMod = await webgpuModPromise;
       if (this.disposed) return false;
 
       webgpuRenderer = new webgpuMod.WebGPURenderer({
@@ -656,7 +700,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private async tryInitWebGpuBloom(): Promise<void> {
     if (this.disposed || !this.isWebGpuActive || !this.renderer || !this.scene) return;
     const msaaEnabled = Boolean(this.quality.msaa);
-    if (this.webGpuBloom && this.webGpuBloom.msaaEnabled === msaaEnabled && !this.webGpuBloomInitPromise) {
+    const smaaEnabled = Boolean(this.quality.msaa && this.quality.preset === 'ultra');
+    if (
+      this.webGpuBloom &&
+      this.webGpuBloom.msaaEnabled === msaaEnabled &&
+      this.webGpuBloom.smaaEnabled === smaaEnabled &&
+      !this.webGpuBloomInitPromise
+    ) {
       return;
     }
 
@@ -673,7 +723,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           this.mainCamera,
           {
             msaaEnabled,
-            smaaEnabled: false,
+            smaaEnabled,
             bloomStrength: LIVE_BLOOM_STRENGTH,
             bloomRadius: LIVE_BLOOM_RADIUS,
             bloomThreshold: LIVE_BLOOM_THRESHOLD,
@@ -821,16 +871,27 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   async loadArena(arenaId: string, venueId: string): Promise<void> {
     if (this.disposed || !this.arenaManager) return;
     this.pendingArenaKey = `${arenaId}|${venueId}`;
-    await this.arenaManager.loadArena(arenaId, venueId);
-    if (this.disposed) return;
-    this.floorReflector?.syncArenaBounds(arenaId);
-    this.lastArenaQualityKey = '';
-    this.applyQualityInternal();
+    this.arenaLoadInFlight += 1;
+    try {
+      await this.arenaManager.loadArena(arenaId, venueId);
+      if (this.disposed) return;
+      this.floorReflector?.syncArenaBounds(arenaId);
+      this.lastArenaQualityKey = '';
+    this.lastPrewarmedPipelineSig = '';
+    this.lastPrewarmedVenueSignature = '';
+    this.lastPrewarmedRobotsSignature = '';
+      this.applyQualityInternal();
+    } finally {
+      this.arenaLoadInFlight = Math.max(0, this.arenaLoadInFlight - 1);
+    }
   }
 
   /**
    * Yielded incremental GPU shader & texture pre-warming (`compileAsync` + rAF yield per batch).
-   * Eliminates single-frame >1s main-thread freezes on reload while smoothly advancing progress.
+   * On WebGPU, binds `webGpuBloom.scenePass.renderTarget` (`rgba16float` HalfFloatType + `depth24plus` +
+   * matching MSAA sampleCount) and matches `PostProcessing.render()`'s linear HDR output state while
+   * compiling against `this.scene` directly (keeping all scene & prop lights visible so `RenderContext`,
+   * `LightsNode`, and `RenderObjects` hit 100% cache on Frame 1 with zero synchronous stall).
    */
   async prewarmSceneAsync(options: ScenePrewarmOptions = {}): Promise<void> {
     if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
@@ -838,6 +899,28 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     if (typeof compileAsync !== 'function') {
       options.onStage?.(1, '渲染管线已就绪');
       return;
+    }
+
+    // 1. Wait up to 120 ms for fast locally-cached `env.hdr` PMREM upgrade so materials bind the
+    // final `envMap.id` BEFORE the single `compileAsync` pass (zero mid-boot WebGPU recompile churn).
+    await waitForSceneInitialHdrReady(this.scene, 120);
+    if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
+
+    if (this.webGpuBloomInitPromise) {
+      await this.webGpuBloomInitPromise;
+      if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
+    }
+
+    // 2. If arena boot already decoded a robot profile & hydrated initial robot state, instantiate
+    // it in `RobotsRoot` now so robot PBR/carbon/CNC/LED pipelines precompile before Frame 1.
+    if (options.robots && options.robots.length > 0 && this.robotManager) {
+      this.robotManager.syncRobots(
+        options.robots,
+        0,
+        Boolean(this.quality.showOverheadHealthBars),
+        2,
+        false,
+      );
     }
 
     if (options.cameraPose) {
@@ -850,24 +933,118 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.scene.updateMatrixWorld(true);
     this.mainCamera.updateMatrixWorld(true);
 
-    // Collect balanced visible mesh-bearing batches; split top-level groups with 2..6 direct children
-    // (e.g. arenaGroup -> field, perimeter, floor-print decals) so heavy uploads yield cleanly.
-    const batches: Array<{ obj: THREE.Object3D; label: string; file?: string }> = [];
+    // 3. Collect balanced visible non-light mesh batches (`ArenaRoot`, `VenueRoot`, `PropsRoot`,
+    // `RobotsRoot`, etc.). Groups containing lights (e.g. `PropsRoot` holding `StationChamberLamp_*`)
+    // stay visible while only their non-light mesh children are isolated, guaranteeing identical
+    // `LightsNode` keys across every batch and Frame 1.
+    // On cached arena switches (`7V7 <-> 3V3 <-> 1V1`), skip `VenueRoot` and unchanged `RobotsRoot`
+    // when their GPU pipelines were already compiled under the exact same `envMap.id` & MSAA mode.
+    const envId = this.scene.environment?.id ?? 0;
+    const msaaBit = this.isWebGpuActive && this.webGpuBloom?.msaaEnabled ? 1 : 0;
+    const pipelineSig = `${this.isWebGpuActive ? 'gpu' : 'gl'}|${envId}|${msaaBit}`;
+    const venueSig = `${pipelineSig}|v${this.arenaManager?.getVenueGeneration() ?? 0}`;
+    const arenaFromCache = Boolean(this.arenaManager?.wasLastArenaLoadFromCache());
+    const pipelineChanged =
+      this.lastPrewarmedPipelineSig !== '' && this.lastPrewarmedPipelineSig !== pipelineSig;
+    const skipCachedArenaRoots = arenaFromCache && !pipelineChanged;
+    let compiledVenueInThisPass = false;
+    let compiledRobotsSigInThisPass = '';
+
+    const batches: Array<{ nodes: THREE.Object3D[]; label: string; file?: string }> = [];
+    const skippedMeshRoots: THREE.Object3D[] = [];
     for (const child of this.scene.children) {
       if (!child.visible || (child as THREE.Light).isLight) continue;
       if (!objectContainsMesh(child)) continue;
 
+      if (child.name === 'ArenaRoot' && skipCachedArenaRoots) {
+        skippedMeshRoots.push(child);
+        continue;
+      }
+
+      if (child.name === 'VenueRoot') {
+        if (this.arenaManager?.wasLastVenueReused() && this.lastPrewarmedVenueSignature === venueSig) {
+          skippedMeshRoots.push(child);
+          continue;
+        }
+        compiledVenueInThisPass = true;
+      }
+
+      if (objectContainsLight(child)) {
+        const meshNodes = child.children.filter(
+          (sub) =>
+            sub.visible &&
+            !(sub as THREE.Light).isLight &&
+            !objectContainsLight(sub) &&
+            objectContainsMesh(sub),
+        );
+        if (child.name === 'PropsRoot' && skipCachedArenaRoots) {
+          // Keep PropsRoot & its StationChamberLamp_* lights visible while hiding already-compiled prop meshes
+          skippedMeshRoots.push(...meshNodes);
+          continue;
+        }
+        if (meshNodes.length > 0) {
+          const chunkCount = Math.ceil(meshNodes.length / MAX_PROP_COMPILE_BATCH_NODES);
+          for (let offset = 0; offset < meshNodes.length; offset += MAX_PROP_COMPILE_BATCH_NODES) {
+            const slice = meshNodes.slice(offset, offset + MAX_PROP_COMPILE_BATCH_NODES);
+            const chunkIdx = Math.floor(offset / MAX_PROP_COMPILE_BATCH_NODES) + 1;
+            batches.push({
+              nodes: slice,
+              label:
+                child.name === 'PropsRoot'
+                  ? '编译赛场道具着色器'
+                  : `预热 ${child.name || '场景'} 管线`,
+              file:
+                chunkCount > 1 && child.name
+                  ? `${child.name}[${chunkIdx}/${chunkCount}]`
+                  : child.name || undefined,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (child.name === 'PropsRoot' && skipCachedArenaRoots) {
+        skippedMeshRoots.push(child);
+        continue;
+      }
+
+      if (child.name === 'RobotsRoot') {
+        const robotsSig = `${pipelineSig}|${child.children.map((c) => c.uuid).join(',')}`;
+        if (this.lastPrewarmedRobotsSignature === robotsSig && robotsSig.length > pipelineSig.length + 1) {
+          skippedMeshRoots.push(child);
+          continue;
+        }
+        compiledRobotsSigInThisPass = robotsSig;
+        batches.push({
+          nodes: [child],
+          label: '编译战车着色器管线',
+          file: 'RobotsRoot',
+        });
+        continue;
+      }
+
       const meshSubChildren = child.children.filter((sub) => sub.visible && objectContainsMesh(sub));
-      if (meshSubChildren.length >= 2 && meshSubChildren.length <= 6) {
+      if (child.name === 'PropsRoot' && meshSubChildren.length > MAX_PROP_COMPILE_BATCH_NODES) {
+        const chunkCount = Math.ceil(meshSubChildren.length / MAX_PROP_COMPILE_BATCH_NODES);
+        for (let offset = 0; offset < meshSubChildren.length; offset += MAX_PROP_COMPILE_BATCH_NODES) {
+          const slice = meshSubChildren.slice(offset, offset + MAX_PROP_COMPILE_BATCH_NODES);
+          const chunkIdx = Math.floor(offset / MAX_PROP_COMPILE_BATCH_NODES) + 1;
+          batches.push({
+            nodes: slice,
+            label: '编译赛场道具着色器',
+            file: `PropsRoot[${chunkIdx}/${chunkCount}]`,
+          });
+        }
+      } else if (meshSubChildren.length >= 2 && meshSubChildren.length <= 6) {
         for (let i = 0; i < meshSubChildren.length; i += 1) {
           const sub = meshSubChildren[i];
           const label =
             i === 0 ? '编译场地着色器' : i === meshSubChildren.length - 1 ? '上传地贴与贴花纹理' : '编译围栏与结构管线';
-          batches.push({ obj: sub, label, file: sub.name || undefined });
+          batches.push({ nodes: [sub], label, file: sub.name || undefined });
         }
       } else {
         batches.push({
-          obj: child,
+          nodes: [child],
           label: child.name ? `预热 ${child.name} 管线` : '预热 3D 场景着色器',
           file: child.name || undefined,
         });
@@ -879,27 +1056,131 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       return;
     }
 
+    // 4. Prepare the exact WebGPU `PassNode` offscreen `rgba16float` RenderTarget matching Frame 1
+    const useWebGpuPassTarget =
+      this.isWebGpuActive && Boolean(this.webGpuBloom) && !this.webGpuBloomFailed;
+    let passTargetRt: THREE.RenderTarget | null = null;
+    let passMrt: unknown = null;
+    let ownedFallbackRt: THREE.RenderTarget | null = null;
+
+    if (useWebGpuPassTarget && this.webGpuBloom) {
+      const passNode = this.webGpuBloom.scenePass as PassNodeLike;
+      const effectiveScale = THREE.MathUtils.clamp(this.quality.renderScale || 1.0, 0.5, 1.5);
+      const effectiveRatio = Math.min(2.25, this.viewportDpr * effectiveScale);
+      passNode.setPixelRatio?.(effectiveRatio);
+      passNode.setSize?.(this.viewportWidth, this.viewportHeight);
+      passMrt = passNode.getMRT?.() ?? null;
+
+      if (passNode.renderTarget) {
+        passTargetRt = passNode.renderTarget;
+      } else {
+        const fallbackRt = new THREE.RenderTarget(16, 16, {
+          type: THREE.HalfFloatType,
+          samples: this.webGpuBloom.msaaEnabled ? 4 : 0,
+          depthBuffer: true,
+          stencilBuffer: false,
+        });
+        const depthTex = new THREE.DepthTexture(16, 16);
+        (depthTex as THREE.DepthTexture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture = true;
+        fallbackRt.depthTexture = depthTex;
+        passTargetRt = fallbackRt;
+        ownedFallbackRt = fallbackRt;
+      }
+    }
+
+    const allBatchNodes: THREE.Object3D[] = [];
+    const savedVisibility = new Map<THREE.Object3D, boolean>();
+    for (const node of skippedMeshRoots) {
+      if (!savedVisibility.has(node)) {
+        savedVisibility.set(node, node.visible);
+        allBatchNodes.push(node);
+      }
+    }
+    for (const batch of batches) {
+      for (const node of batch.nodes) {
+        if (!savedVisibility.has(node)) {
+          savedVisibility.set(node, node.visible);
+          allBatchNodes.push(node);
+        }
+      }
+    }
+
     try {
       await waitAnimationFrame();
       for (let i = 0; i < batches.length; i += 1) {
         if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
         const batch = batches[i];
+
+        // Isolate batch meshes while preserving all scene/prop lights, and disable frustumCulled
+        // temporarily so three@0.175.0 `compileAsync()`'s un-refreshed `_frustum` never skips meshes.
+        const savedFrustumCulled: Array<{ obj: THREE.Object3D; prev: boolean }> = [];
+        const prevRt = this.renderer.getRenderTarget?.() ?? null;
+        const prevMrt = this.renderer.getMRT?.() ?? null;
+        const prevToneMapping = this.renderer.toneMapping;
+        const prevColorSpace = this.renderer.outputColorSpace;
+
         try {
-          await compileAsync.call(this.renderer, batch.obj, this.mainCamera, this.scene);
+          for (const node of allBatchNodes) node.visible = false;
+          for (const node of batch.nodes) {
+            node.visible = true;
+            node.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) {
+                if (obj.frustumCulled) {
+                  savedFrustumCulled.push({ obj, prev: obj.frustumCulled });
+                  obj.frustumCulled = false;
+                }
+              }
+            });
+          }
+
+          if (useWebGpuPassTarget && passTargetRt) {
+            this.renderer.setRenderTarget?.(passTargetRt);
+            this.renderer.setMRT?.(passMrt);
+            // Match PostProcessing.render() (`three.webgpu.js:70593-70594`) linear HDR scene-pass state
+            this.renderer.toneMapping = THREE.NoToneMapping;
+            this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+          }
+
+          await compileAsync.call(this.renderer, this.scene, this.mainCamera);
         } catch {
           // Non-fatal driver quirk: fall back to lazy compilation during live render
+        } finally {
+          if (this.renderer && useWebGpuPassTarget && passTargetRt) {
+            this.renderer.setRenderTarget?.(prevRt);
+            this.renderer.setMRT?.(prevMrt);
+            this.renderer.toneMapping = prevToneMapping;
+            this.renderer.outputColorSpace = prevColorSpace;
+          }
+          for (const entry of savedFrustumCulled) {
+            entry.obj.frustumCulled = entry.prev;
+          }
+          for (const node of allBatchNodes) {
+            node.visible = savedVisibility.get(node) ?? true;
+          }
         }
+
         if (this.disposed || this.contextLost) return;
         const fraction = (i + 1) / (batches.length + 1);
         options.onStage?.(fraction, batch.label, batch.file);
         await waitAnimationFrame();
       }
       if (!this.disposed && !this.contextLost) {
+        this.lastPrewarmedPipelineSig = pipelineSig;
+        if (compiledVenueInThisPass) {
+          this.lastPrewarmedVenueSignature = venueSig;
+        }
+        if (compiledRobotsSigInThisPass) {
+          this.lastPrewarmedRobotsSignature = compiledRobotsSigInThisPass;
+        }
         options.onStage?.(1, '渲染管线预热完成');
-        await waitAnimationFrame();
       }
     } catch {
       // ignore prewarm cancellation
+    } finally {
+      for (const node of allBatchNodes) {
+        node.visible = savedVisibility.get(node) ?? true;
+      }
+      ownedFallbackRt?.dispose();
     }
   }
 
@@ -912,6 +1193,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     if (this.disposed) return;
     const prevScale = this.quality.renderScale;
     const prevMsaa = Boolean(this.quality.msaa);
+    const prevSmaa = Boolean(this.quality.msaa && this.quality.preset === 'ultra');
     this.quality = {
       ...quality,
       mainImaging: { ...quality.mainImaging },
@@ -919,10 +1201,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     };
     this.applyQualityInternal();
     const nextMsaa = Boolean(this.quality.msaa);
-    if (prevMsaa !== nextMsaa && this.renderer && this.scene) {
+    const nextSmaa = Boolean(this.quality.msaa && this.quality.preset === 'ultra');
+    if ((prevMsaa !== nextMsaa || prevSmaa !== nextSmaa) && this.renderer && this.scene) {
       if (this.isWebGpuActive) {
         void this.tryInitWebGpuBloom();
-      } else if (this.webglRenderer) {
+      } else if (prevMsaa !== nextMsaa && this.webglRenderer) {
         this.initWebGl2Bloom();
         this.resize(this.viewportWidth, this.viewportHeight, this.viewportDpr);
       }
@@ -1068,7 +1351,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.robotManager?.setSurfaceFinishes(q.plateFinish, q.cncFinish);
 
     const desiredArenaKey = `${frame.arenaId}|${frame.venueId}`;
-    if (frame.arenaId && desiredArenaKey !== this.pendingArenaKey) {
+    if (this.arenaLoadInFlight === 0 && frame.arenaId && desiredArenaKey !== this.pendingArenaKey) {
       this.pendingArenaKey = desiredArenaKey;
       void this.loadArena(frame.arenaId, frame.venueId);
     }
@@ -1178,9 +1461,15 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     );
     const rcasSharpness = isHikvision ? 0.0 : DEFAULT_RCAS_SHARPNESS;
 
+    const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
     if (this.isWebGpuActive) {
-      if (this.webGpuBloom && this.webGpuBloom.msaaEnabled !== wantMsaa && !this.webGpuBloomInitPromise) {
+      if (
+        this.webGpuBloom &&
+        (this.webGpuBloom.msaaEnabled !== wantMsaa || this.webGpuBloom.smaaEnabled !== wantSmaa) &&
+        !this.webGpuBloomInitPromise
+      ) {
         this.quality.msaa = wantMsaa;
+        this.quality.preset = q.preset;
         void this.tryInitWebGpuBloom();
       }
       const useWebGpuPost = Boolean(this.webGpuBloom) && !this.webGpuBloomFailed;
@@ -1246,6 +1535,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.initialShadowMapBaked = true;
     this.hasRenderedFrame = true;
     this.renderedInCurrentTick = true;
+    this.arenaManager?.notifyFrameRendered();
     queueMicrotask(() => {
       this.renderedInCurrentTick = false;
     });
@@ -1442,6 +1732,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.hasRenderedFrame = false;
     this.renderedInCurrentTick = false;
     this.lastArenaQualityKey = '';
+    this.lastPrewarmedPipelineSig = '';
+    this.lastPrewarmedVenueSignature = '';
+    this.lastPrewarmedRobotsSignature = '';
     this.isWebGpuActive = false;
     this.floorReflector = null;
     this.robotManager = null;

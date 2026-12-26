@@ -41,7 +41,7 @@ export function deriveIsMultiplayerHost(params: {
 /**
  * Clean Settings / ESC Facade:
  * - `'esc-confirm'` (default on ESC in Arena) -> lean centered `ArenaEscConfirmModal`
- * - `'system-preferences'` (Main Menu `系统设置` or Arena `完整设置`) -> standalone `SystemPreferencesPage`
+ * - `'system-preferences'` (Main Menu `系统设置`) -> standalone `SystemPreferencesPage`
  */
 export function SettingsOverlay({
   isOpen: controlledOpen,

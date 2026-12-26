@@ -249,6 +249,22 @@ public sealed class McuSimulation : IDisposable
 
     private void Run(RobotHardware hardware, RenodeSession session)
     {
+        var previousPriority = Thread.CurrentThread.Priority;
+        try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; }
+        catch { }
+        try
+        {
+            RunLoop(hardware, session);
+        }
+        finally
+        {
+            try { Thread.CurrentThread.Priority = previousPriority; }
+            catch { }
+        }
+    }
+
+    private void RunLoop(RobotHardware hardware, RenodeSession session)
+    {
         using var waiter = PlatformServices.Current.CreateHighResWaiter();
         var clock = Stopwatch.StartNew();
         var telemetry = new McuTelemetryTracker();

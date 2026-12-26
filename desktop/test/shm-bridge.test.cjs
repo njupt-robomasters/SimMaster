@@ -448,10 +448,47 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
   assert.match(mainSrc, /simmaster:simrender-frame-state/);
   assert.match(mainSrc, /simmaster:simrender-configure/);
+  assert.match(mainSrc, /simmaster:shm-frame-ack/);
+  assert.match(mainSrc, /simmaster:shm-frame-replay/);
+  assert.match(mainSrc, /reused:\s*true/);
   assert.match(mainSrc, /convertToRgba:\s*false/);
   assert.match(preloadSrc, /sendSimRenderFrameState:/);
   assert.match(preloadSrc, /configureSimRender:/);
+  assert.match(preloadSrc, /ackSimRenderFrame:/);
+  assert.match(preloadSrc, /requestSimRenderFrameReplay:/);
   assert.match(preloadSrc, /onSimRenderRayFallback:/);
+});
+
+test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend gate', async () => {
+  const reader = new NativeSharedFramebufferReader();
+  reader.isOpen = true;
+  let readCalls = 0;
+  let allowSend = false;
+  const received = [];
+  reader.tryReadLatestFrame = () => {
+    readCalls += 1;
+    return { seq: String(readCalls), width: 2, height: 2, stride: 8, format: 'bgra8', timestampNs: '1', pixels: new Uint8Array(16) };
+  };
+
+  reader.startFrameLoop(
+    (frame) => {
+      received.push(frame);
+      allowSend = false;
+    },
+    100,
+    { canSend: () => allowSend },
+  );
+
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(readCalls, 0, 'tryReadLatestFrame must not run while canSend() is false');
+  assert.equal(received.length, 0);
+
+  allowSend = true;
+  await new Promise((r) => setTimeout(r, 45));
+  reader.stopFrameLoop();
+  reader.isOpen = false;
+  assert.equal(readCalls, 1, 'exactly one frame should be read before backpressure closes the gate again');
+  assert.equal(received.length, 1);
 });
 
 test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {

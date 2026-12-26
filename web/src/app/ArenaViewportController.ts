@@ -4,7 +4,6 @@ import {
   type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
-import { audioManager } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
 import type { McuHilPosePayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
@@ -16,7 +15,7 @@ import {
 } from '@/sim';
 import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
 import { useAppStore, type RobotCatalogEntry } from '@/store';
-import { getArenaDisplayLabel } from './runtime/bundleCatalogResolver';
+import { getArenaDisplayLabel, waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
 
 interface RenderBackendExtended extends IRenderBackend {
@@ -24,6 +23,7 @@ interface RenderBackendExtended extends IRenderBackend {
   drawLastFrameToCanvas?: (target: HTMLCanvasElement) => boolean;
   prewarmSceneAsync?: (options?: {
     cameraPose?: RenderFrameState['mainCamera'];
+    robots?: RenderFrameState['robots'];
     onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
   }) => Promise<void>;
 }
@@ -32,7 +32,6 @@ interface RenderBackendExtended extends IRenderBackend {
 // mid-session backend switches always roll back cleanly to the last known working backend.
 let lastConfirmedWorkingBackendId: RenderBackendId | null = null;
 const failedBackendsSinceSuccess = new Set<RenderBackendId>();
-let hasEverCommittedVisualReady = false;
 
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
   1: '1 第一人称 (FPV)', 2: '2 第三人称 (TPV)', 3: '3 导播视角', 4: '4 俯视视角', 5: '5 自由飞行',
@@ -250,10 +249,10 @@ export function buildMenuOrbitFrame(
     timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3,
     mainCamera: computeMenuOrbitPose(arenaId, orbitSec), robots: [], projectiles: [], quality,
     props: {
-      redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 5000, blueBaseHp: 5000,
+      redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 10000, blueBaseHp: 10000,
       redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
       redOutpostHp: 1000, blueOutpostHp: 1000, redOutpostOwner: 'red', blueOutpostOwner: 'blue',
-      powerRuneAngleRad: 0, powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'red',
+      powerRuneAngleRad: (orbitSec * (Math.PI / 3)) % (Math.PI * 2), powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'none',
       stationDoorOpenRed: 0, stationDoorOpenBlue: 0,
     },
   };
@@ -490,7 +489,9 @@ export class ArenaViewportController {
   private disposed = false;
   private mountToken = 0;
   private arenaLoadEpoch = 0;
+  private arenaSwitchInFlight = false;
   private loadedArenaKey: string | null = null;
+  private queuedArenaCommit: { arenaId: ArenaId; venueId: VenueId } | null = null;
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
   private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
   private lastWorkingBackendId: RenderBackendId | null = lastConfirmedWorkingBackendId;
@@ -510,6 +511,9 @@ export class ArenaViewportController {
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
   private latestMcuHilPose: McuHilPosePayload | null = null;
+  private ignoreSeededLocalEnginePose = false;
+  private robotPrewarmScheduled = false;
+  private robotPrewarmTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly manifestRegistry = new RobotManifestRegistry();
   private readonly mid360Model = new Mid360ReflectivityModel({ seed: 0x360905 });
   private lastMid360PushMs = 0;
@@ -536,15 +540,19 @@ export class ArenaViewportController {
     this.mountedCanvas = canvas;
     this.inputAdapter = inputAdapter;
     this.backendReady = false;
+    this.arenaSwitchInFlight = false;
     this.loadedArenaKey = null;
+    this.queuedArenaCommit = null;
     this.pendingVisualNotify = null;
+    this.ignoreSeededLocalEnginePose = false;
+    this.robotPrewarmScheduled = false;
     this.callbacks.onVisualReadyKeyChange?.(null);
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
-    if (existingPose?.running) {
+    if (existingPose?.running && useAppStore.getState().controlSource === 'mcu') {
       this.latestMcuHilPose = existingPose;
     }
     this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
@@ -575,6 +583,8 @@ export class ArenaViewportController {
     this.disposed = true;
     this.mountToken += 1;
     this.backendReady = false;
+    this.arenaSwitchInFlight = false;
+    this.queuedArenaCommit = null;
     if (this.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = 0;
     this.resizeObserver?.disconnect(); this.resizeObserver = null;
@@ -583,7 +593,13 @@ export class ArenaViewportController {
     this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    if (this.robotPrewarmTimer !== null) {
+      clearTimeout(this.robotPrewarmTimer);
+      this.robotPrewarmTimer = null;
+    }
+    this.robotPrewarmScheduled = false;
     this.latestMcuHilPose = null;
+    this.ignoreSeededLocalEnginePose = false;
     this.prevMid360LinVel = null;
     this.lastVt13Signature = '';
     this.mcuCaptureOverrideActive = false;
@@ -696,7 +712,6 @@ export class ArenaViewportController {
     this.runtime.session.onArmorHit = (hit) => {
       if (hit.shooterId === selectedRobotId) {
         this.callbacks.onArmorHit?.({ timestampMs: this.nowFn(), isKill: false });
-        audioManager.playSfx('hitmarker');
       } else if (hit.targetId === selectedRobotId) {
         const physics = this.runtime.session.getPhysicsBridge?.();
         const frame = this.runtime.session.getLatestRenderFrame?.();
@@ -744,6 +759,32 @@ export class ArenaViewportController {
     return ok;
   }
 
+  /** Clears any cached MCU HIL pose so stale RTF/pose never leaks across mode/robot switches. */
+  clearLatestMcuHilPose(): void {
+    this.latestMcuHilPose = null;
+    this.ignoreSeededLocalEnginePose = true;
+  }
+
+  private syncMultiplayerSeatIfConnected(robotId: number, role: 0 | 1, profileId: string): void {
+    const mp = this.runtime.multiplayer as
+      | {
+          isConnected?: () => boolean;
+          getSnapshot?: () => { roomId: string | null; status: string };
+          selectSeat?: (robotId: number, role: number, profileId?: string) => unknown;
+        }
+      | undefined;
+    if (!mp || typeof mp.selectSeat !== 'function') return;
+    const connected =
+      typeof mp.isConnected === 'function'
+        ? Boolean(mp.isConnected())
+        : (() => {
+            const snap = mp.getSnapshot?.();
+            return Boolean(snap && snap.roomId && snap.status !== 'idle');
+          })();
+    if (!connected) return;
+    mp.selectSeat(robotId, role, profileId);
+  }
+
   async applyPlayerVehicleConfig(cfg: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
     inputAdapter?.setOfficialMouseSensitivity(cfg.sensitivity);
     const st = useAppStore.getState();
@@ -765,6 +806,7 @@ export class ArenaViewportController {
         (sessionExt.localProfileId !== undefined && sessionExt.localProfileId !== cfg.profileId));
 
     if (isSpec) {
+      this.clearLatestMcuHilPose();
       if (typeof sessionExt.setLocalPlayerSeat === 'function') {
         await Promise.resolve(sessionExt.setLocalPlayerSeat(0, cfg.profileId, 3));
       } else {
@@ -778,46 +820,81 @@ export class ArenaViewportController {
       st.setSelectedTeam('spectator');
       st.setSelectedRobotId(0);
       st.setCameraMode(3);
+      this.syncMultiplayerSeatIfConnected(0, 1, cfg.profileId);
       st.setMatchSnapshot(session.getLatestMatchSnapshot());
       return;
     }
 
-    if (needsFullPhysicsReload && st.commands.switchPlayerRobot) {
-      await Promise.resolve(
-        st.commands.switchPlayerRobot({
-          team: cfg.team,
-          robotId: cfg.robotId,
-          profileId: cfg.profileId,
-          controlSource: cfg.controlSource,
-        }),
-      );
-    } else if (typeof sessionExt.setLocalPlayerSeat === 'function') {
-      await Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1));
-      st.setSelectedTeam(cfg.team);
-      st.setSelectedRobotId(cfg.robotId);
-      st.setSelectedProfileId(cfg.profileId);
-      st.setControlSource(cfg.controlSource);
-      st.setCameraMode(1);
-    } else {
-      if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
-        session.setRemotePlayerOnline(prevRobotId, false);
-      }
-      sessionExt.localRobotId = cfg.robotId;
-      sessionExt.localProfileId = cfg.profileId;
-      session.setRemotePlayerOnline(cfg.robotId, true, cfg.profileId);
-      session.setSpectatorMode(false);
-      session.setObservedRobotId(cfg.robotId);
-      session.setCameraMode(1);
-      this.ensureRobotModelIfInArena(true, cfg.profileId);
-      st.setSelectedTeam(cfg.team);
-      st.setSelectedRobotId(cfg.robotId);
-      st.setSelectedProfileId(cfg.profileId);
-      st.setControlSource(cfg.controlSource);
-      st.setCameraMode(1);
+    if (
+      cfg.controlSource !== st.controlSource ||
+      cfg.robotId !== st.selectedRobotId ||
+      cfg.profileId !== st.selectedProfileId
+    ) {
+      this.clearLatestMcuHilPose();
     }
 
-    this.runtime.session.getRefereeEngine().setPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
-    useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
+    const modelFile = `robots/${cfg.profileId}/model/robot.glb`;
+    const progressToken = this.runtime.beginTransientTaskProgress?.('正在部署战车…', modelFile);
+    try {
+      // Yield 1 animation frame so PlayerSettingsPanelView closes and the non-blocking progress bar paints (< 16ms).
+      await waitOneAnimationFrame();
+      if (this.disposed) return;
+
+      this.runtime.updateTransientTaskProgress?.(45, '正在加载战车模型与物理…', modelFile);
+      const modelPromise =
+        this.backend && this.backendReady
+          ? Promise.resolve(this.backend.ensureRobotModel(cfg.profileId)).catch(() => {})
+          : Promise.resolve();
+
+      if (needsFullPhysicsReload && st.commands.switchPlayerRobot) {
+        await Promise.all([
+          modelPromise,
+          Promise.resolve(
+            st.commands.switchPlayerRobot({
+              team: cfg.team,
+              robotId: cfg.robotId,
+              profileId: cfg.profileId,
+              controlSource: cfg.controlSource,
+            }),
+          ),
+        ]);
+      } else if (typeof sessionExt.setLocalPlayerSeat === 'function') {
+        await Promise.all([
+          modelPromise,
+          Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1)),
+        ]);
+        st.setSelectedTeam(cfg.team);
+        st.setSelectedRobotId(cfg.robotId);
+        st.setSelectedProfileId(cfg.profileId);
+        st.setControlSource(cfg.controlSource);
+        st.setCameraMode(1);
+      } else {
+        await modelPromise;
+        if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
+          session.setRemotePlayerOnline(prevRobotId, false);
+        }
+        sessionExt.localRobotId = cfg.robotId;
+        sessionExt.localProfileId = cfg.profileId;
+        session.setRemotePlayerOnline(cfg.robotId, true, cfg.profileId);
+        session.setSpectatorMode(false);
+        session.setObservedRobotId(cfg.robotId);
+        session.setCameraMode(1);
+        st.setSelectedTeam(cfg.team);
+        st.setSelectedRobotId(cfg.robotId);
+        st.setSelectedProfileId(cfg.profileId);
+        st.setControlSource(cfg.controlSource);
+        st.setCameraMode(1);
+      }
+
+      this.syncMultiplayerSeatIfConnected(cfg.robotId, 0, cfg.profileId);
+      this.runtime.session.getRefereeEngine().setPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
+      useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
+      this.runtime.updateTransientTaskProgress?.(100, '战车已就绪', modelFile);
+    } finally {
+      if (progressToken !== undefined) {
+        this.runtime.endTransientTaskProgress?.(progressToken);
+      }
+    }
   }
 
   /** Executes one simulation + render stepping tick (public for headless unit testing). */
@@ -828,11 +905,13 @@ export class ArenaViewportController {
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTickMs) / 1000));
     this.lastTickMs = nowMs;
     const st = useAppStore.getState();
+    // Pause 3D WebGPU/WebGL2 render loop while parked in Desktop so Web uses 0% GPU/VRAM.
+    if (st.desktopHandoffState.status === 'parked-in-desktop') return;
     const shouldRender = this.fpsPacer.shouldRender(nowMs, st.renderQuality.maxFps);
 
     if (st.screen !== 'arena') {
       this.orbitElapsedSec += dtSec;
-      if (shouldRender) {
+      if (shouldRender && !this.arenaSwitchInFlight) {
         const { arenaId, venueId } = this.renderedArena;
         backend.render(buildMenuOrbitFrame(arenaId, venueId, this.orbitElapsedSec, nowMs, st.renderQuality));
         const p = this.pendingVisualNotify;
@@ -912,9 +991,15 @@ export class ArenaViewportController {
       this.maybePushMid360Frame(nowMs, frame, activeHilPose);
     }
 
-    if (shouldRender) {
+    if (shouldRender && !this.arenaSwitchInFlight) {
       const frameToRender = applyVideoOrientationToFrame(
-        { ...frame, quality: st.renderQuality },
+        {
+          ...frame,
+          ...(this.loadedArenaKey
+            ? { arenaId: this.renderedArena.arenaId, venueId: this.renderedArena.venueId }
+            : {}),
+          quality: st.renderQuality,
+        },
         this.videoOrientation,
       );
       backend.render(frameToRender);
@@ -932,8 +1017,11 @@ export class ArenaViewportController {
   }
 
   private syncMcuInputCapturePolicy(): void {
-    if (!this.inputAdapter) return;
     const st = useAppStore.getState();
+    if (st.controlSource !== 'mcu') {
+      this.clearLatestMcuHilPose();
+    }
+    if (!this.inputAdapter) return;
     const isMcuDriver =
       st.screen === 'arena' &&
       st.controlSource === 'mcu' &&
@@ -949,8 +1037,12 @@ export class ArenaViewportController {
   }
 
   private handleMcuHilPose(pose: McuHilPosePayload): void {
+    if (!pose.running) {
+      this.latestMcuHilPose = null;
+      return;
+    }
+    this.ignoreSeededLocalEnginePose = false;
     this.latestMcuHilPose = pose;
-    if (!pose.running) return;
 
     this.applyHilPoseToFallbackWorld(pose);
 
@@ -978,9 +1070,13 @@ export class ArenaViewportController {
     if (st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
       return null;
     }
-    const pose = this.latestMcuHilPose ?? this.runtime.localEngine.getLatestMcuHilPose();
+    const pose =
+      this.latestMcuHilPose ??
+      (this.ignoreSeededLocalEnginePose ? null : this.runtime.localEngine?.getLatestMcuHilPose?.());
     if (!pose || !pose.running) return null;
     if (pose.robotId > 0 && pose.robotId !== st.selectedRobotId) return null;
+    if (pose.profileId && st.selectedProfileId && pose.profileId !== st.selectedProfileId) return null;
+    if (pose.arenaId && st.arenaId && pose.arenaId !== st.arenaId) return null;
     return pose;
   }
 
@@ -1153,23 +1249,53 @@ export class ArenaViewportController {
     const st = useAppStore.getState();
     const snap = this.runtime.session.getLatestMatchSnapshot();
     const perf = this.runtime.session.getPerformanceStats();
-    const activeHilPose = this.getActiveMcuHilPose(st);
-    const effectivePerf: SimPerformanceStats = activeHilPose
-      ? {
+    if (st.controlSource !== 'mcu') {
+      this.clearLatestMcuHilPose();
+    }
+    const isMcuDriver =
+      st.controlSource === 'mcu' &&
+      st.selectedTeam !== 'spectator' &&
+      st.selectedRobotId > 0;
+    const activeHilPose = isMcuDriver ? this.getActiveMcuHilPose(st) : null;
+    let effectivePerf: SimPerformanceStats;
+    if (isMcuDriver) {
+      if (activeHilPose) {
+        const rtf = Number.isFinite(activeHilPose.localRobotTimeScale)
+          ? Math.max(0, activeHilPose.localRobotTimeScale)
+          : 0;
+        const loadPct = Number.isFinite(activeHilPose.cpuLoadPct)
+          ? activeHilPose.cpuLoadPct
+          : -1;
+        const systemCpuPct = (activeHilPose as { systemCpuPct?: number }).systemCpuPct;
+        effectivePerf = {
           ...perf,
-          localRobotTimeScale: Number.isFinite(activeHilPose.localRobotTimeScale)
-            ? Math.max(0, activeHilPose.localRobotTimeScale)
-            : perf.localRobotTimeScale,
+          localRobotTimeScale: rtf,
           physicsStepMs: Number.isFinite(activeHilPose.physicsStepMs)
             ? activeHilPose.physicsStepMs
             : perf.physicsStepMs,
           physicsHz: 1000,
-          isLocalSlowdownActive:
-            Number.isFinite(activeHilPose.localRobotTimeScale) &&
-            activeHilPose.localRobotTimeScale < 0.95,
+          isLocalSlowdownActive: rtf > 0 && rtf < 0.95,
           engineBackend: 'local-dotnet-mujoco',
-        }
-      : perf;
+        };
+        useAppStore.getState().setMcuRuntime({
+          phase: 'running',
+          rtf,
+          loadPct,
+          ...(typeof systemCpuPct === 'number' && Number.isFinite(systemCpuPct)
+            ? { systemCpuPct }
+            : {}),
+          error: null,
+        });
+      } else {
+        effectivePerf = {
+          ...perf,
+          localRobotTimeScale: 0,
+          isLocalSlowdownActive: false,
+        };
+      }
+    } else {
+      effectivePerf = perf;
+    }
     st.setMatchSnapshot(snap);
     st.setPerfStats(effectivePerf);
     st.setRenderStats(backend.getStats());
@@ -1184,14 +1310,202 @@ export class ArenaViewportController {
       observerPose: selfPose ? { x: selfPose.x, y: selfPose.y, yawRad: selfPose.gimbalYawRad ?? selfPose.yawRad } : undefined,
     });
 
-    const selfMatch = snap.robots.find((r) => r.robotId === st.selectedRobotId);
+    const selfMatch = snap.robots.find((r) => r.robotId === st.selectedRobotId) ?? snap.robots[0];
     if (selfMatch && st.openOverlays.oscilloscope) {
+      const sampleT = snap.elapsedSeconds || nowMs / 1000;
+      const prevSample = st.oscilloscopeSamples[st.oscilloscopeSamples.length - 1];
+      const prevVals = prevSample?.values;
+      const selfFrame = frame.robots.find((r) => r.robotId === selfMatch.robotId);
+      const physics = this.runtime.session.getPhysicsBridge?.();
+      const selfPhys = physics?.getRobotState?.(selfMatch.robotId) ?? null;
+      const localEnergy =
+        physics?.getLocalEnergyTelemetry?.(selfMatch.robotId) ??
+        (snap.localChassisEnergy?.robotId === selfMatch.robotId ? snap.localChassisEnergy : null);
+
+      const pos = activeHilPose?.position ?? selfPhys?.position ?? selfFrame?.position;
+      const linVel = activeHilPose?.linearVelocity ?? selfPhys?.linearVelocity;
+      const angVel = activeHilPose?.angularVelocity ?? selfPhys?.angularVelocity;
+      const chassisSpeedMps = linVel ? Math.hypot(linVel.x, linVel.y) : 0;
+      const baseYawRad = activeHilPose?.orientation
+        ? yawFromQuatZUp(activeHilPose.orientation)
+        : (selfPose?.yawRad ?? 0);
+      const gimbalYawRad =
+        activeHilPose?.gimbalYawRad ??
+        selfPose?.gimbalYawRad ??
+        selfPhys?.gimbalWorldYawRad ??
+        baseYawRad;
+      const gimbalPitchRad =
+        activeHilPose?.gimbalPitchRad ??
+        selfFrame?.gimbalPitchRad ??
+        selfPhys?.gimbalPitchRad ??
+        0;
+      const headingDeg = ((((gimbalYawRad * 180) / Math.PI) % 360) + 360) % 360;
+
+      const chassisPowerW = localEnergy?.powerW ?? selfMatch.chassisPowerWatts;
+      const capRatio = Math.max(0, Math.min(1, localEnergy?.capacitorRatio ?? selfMatch.superCapEnergyRatio));
+      const bufferEnergyJ = localEnergy?.bufferJ ?? capRatio * 60;
+      const capEnergyJ = localEnergy?.capacitorJ ?? capRatio * (localEnergy?.capacityJ ?? 2000);
+      const capTerminalV = 23.85 * Math.sqrt(capRatio);
+      const busVoltageV = 24.0 - Math.min(2.4, chassisPowerW * 0.0085);
+      const busCurrentA = busVoltageV > 0.1 ? chassisPowerW / busVoltageV : 0;
+
+      const radSToRpm = 60 / (Math.PI * 2);
+      const hilMotors = activeHilPose?.motors ?? null;
+      const findHilMotor = (re: RegExp) => hilMotors?.find((m) => re.test(m.name));
+      const mLeft = findHilMotor(/left.*wheel|wheel.*left|wheel_l|fl_wheel|m3508_1/i);
+      const mRight = findHilMotor(/right.*wheel|wheel.*right|wheel_r|fr_wheel|m3508_2/i);
+      const mFeeder = findHilMotor(/feed|loader|dial|trigger|m2006/i);
+      const mFriction = findHilMotor(/fric|flywheel|shoot/i);
+
+      const forwardMps = linVel ? linVel.x * Math.cos(baseYawRad) + linVel.y * Math.sin(baseYawRad) : 0;
+      const yawRateRadS = angVel?.z ?? 0;
+      const wheelRadiusM = Math.max(
+        0.03,
+        this.manifestRegistry.getSync(selfMatch.profileId)?.standingPose.wheelRadiusM ?? 0.08,
+      );
+      const wLeftRadS = (forwardMps - yawRateRadS * 0.22) / wheelRadiusM;
+      const wRightRadS = (forwardMps + yawRateRadS * 0.22) / wheelRadiusM;
+      const wheelLeftRpm = mLeft ? mLeft.speedRadS * radSToRpm : wLeftRadS * radSToRpm;
+      const wheelRightRpm = mRight ? mRight.speedRadS * radSToRpm : wRightRadS * radSToRpm;
+      const wheelLeftTorqueNm = mLeft
+        ? mLeft.torqueNm
+        : Math.abs(wLeftRadS) > 0.25
+          ? Math.max(-12, Math.min(12, (chassisPowerW * 0.5) / wLeftRadS))
+          : 0;
+      const wheelRightTorqueNm = mRight
+        ? mRight.torqueNm
+        : Math.abs(wRightRadS) > 0.25
+          ? Math.max(-12, Math.min(12, (chassisPowerW * 0.5) / wRightRadS))
+          : 0;
+
+      const isHeavy = selfMatch.robotId % 100 === 1;
+      const prevAmmo = isHeavy
+        ? prevVals?.projectile_allowance_42mm
+        : prevVals?.projectile_allowance_17mm;
+      const dtSec = prevSample ? Math.max(0.02, sampleT - prevSample.timestampS) : 0.05;
+      const shotsInStep =
+        (activeHilPose?.shots?.length ?? 0) > 0
+          ? activeHilPose!.shots!.length
+          : prevAmmo !== undefined && selfMatch.ammoRemaining < prevAmmo
+            ? prevAmmo - selfMatch.ammoRemaining
+            : 0;
+      const launchingFreqHz = shotsInStep > 0 ? Math.min(30, Math.round(shotsInStep / dtSec)) : 0;
+      const feederRpm = mFeeder ? mFeeder.speedRadS * radSToRpm : launchingFreqHz * 7.5;
+      const frictionWheelRpm = mFriction
+        ? mFriction.speedRadS * radSToRpm
+        : selfMatch.isAlive && !selfMatch.isDisabled
+          ? Math.round((snap.muzzleSpeedMps / (Math.PI * 2 * 0.03)) * 60)
+          : 0;
+
+      const armorHits = this.runtime.session.getLastArmorHits?.() ?? [];
+      let latestSelfHit = undefined;
+      for (let i = armorHits.length - 1; i >= 0; i -= 1) {
+        const hit = armorHits[i];
+        if (hit.targetId === selfMatch.robotId && hit.surfaceKind === 'robot-armor') {
+          latestSelfHit = hit;
+          break;
+        }
+      }
+      const prevHp = prevVals?.current_HP ?? prevVals?.['referee.hp'];
+      let armorId = prevVals?.armor_id ?? 0;
+      let hpDeductReason = prevVals?.HP_deduction_reason ?? 0;
+      let hitSeq = prevVals?.hit_sequence ?? 0;
+      let hitPosX = prevVals?.hit_position_x ?? 0;
+      let hitPosY = prevVals?.hit_position_y ?? 0;
+      if (latestSelfHit) {
+        armorId = latestSelfHit.armorId;
+        hpDeductReason = 0;
+        hitSeq += 1;
+        hitPosX = Math.round(latestSelfHit.hitPosXMm);
+        hitPosY = Math.round(latestSelfHit.hitPosYMm);
+      } else if (prevHp !== undefined && selfMatch.hp < prevHp) {
+        hpDeductReason = selfMatch.isHeatLocked ? 2 : selfMatch.chassisCutSeconds > 0 ? 4 : 0;
+        hitSeq += 1;
+      }
+
+      const teamStats = this.runtime.session.getRefereeEngine?.()?.getTeamInternalStats?.(selfMatch.team);
+      const propSnap = this.runtime.session.getArenaPropUiSnapshot?.();
+      const dartRemainingTime =
+        typeof teamStats?.dartWindowSeconds === 'number' && Number.isFinite(teamStats.dartWindowSeconds)
+          ? Math.max(0, Math.round(teamStats.dartWindowSeconds))
+          : 0;
+      const teamStation = propSnap?.station[selfMatch.team === 'blue' ? 1 : 0];
+      const stationDoor = teamStation?.door ?? 0;
+      const stationMoving = Boolean(teamStation?.moving);
+      const dartInfoBits = (stationMoving ? 2 : stationDoor >= 0.95 ? 0 : 1) << 9;
+
+      const allyPosBySlot = (slot: number) =>
+        frame.robots.find((r) => r.team === selfMatch.team && r.robotId % 100 === slot)?.position;
+      const ally1Pos = allyPosBySlot(1);
+      const ally3Pos = allyPosBySlot(3);
+      const ally4Pos = allyPosBySlot(4);
+
       st.pushOscilloscopeSample({
-        timestampS: snap.elapsedSeconds || nowMs / 1000,
+        timestampS: sampleT,
         values: {
-          'power.chassis_w': selfMatch.chassisPowerWatts, 'power.supercap_pct': selfMatch.superCapEnergyRatio * 100,
-          'referee.heat': selfMatch.currentHeat, 'referee.hp': selfMatch.hp,
-          'motor.gimbal_yaw': (selfPose?.gimbalYawRad ?? selfPose?.yawRad ?? 0) * (180 / Math.PI), 'sim.local_scale': effectivePerf.localRobotTimeScale * 100,
+          'power.chassis_w': chassisPowerW,
+          'power.supercap_pct': capRatio * 100,
+          'referee.heat': selfMatch.currentHeat,
+          'referee.hp': selfMatch.hp,
+          'motor.gimbal_yaw': gimbalYawRad * (180 / Math.PI),
+          'sim.local_scale': effectivePerf.localRobotTimeScale * 100,
+          'robot_pos.x': pos?.x ?? 0,
+          'robot_pos.y': pos?.y ?? 0,
+          'chassis.speed_mps': chassisSpeedMps,
+          stage_remain_time: snap.phaseRemainingSeconds,
+          current_HP: selfMatch.hp,
+          chassis_power: chassisPowerW,
+          buffer_energy: bufferEnergyJ,
+          chassis_voltage: Math.round(busVoltageV * 1000),
+          chassis_current: Math.round(busCurrentA * 1000),
+          shooter_17mm_barrel_heat: isHeavy ? 0 : selfMatch.currentHeat,
+          shooter_42mm_barrel_heat: isHeavy ? selfMatch.currentHeat : 0,
+          projectile_allowance_17mm: isHeavy ? 0 : selfMatch.ammoRemaining,
+          projectile_allowance_42mm: isHeavy ? selfMatch.ammoRemaining : 0,
+          x: pos?.x ?? 0,
+          y: pos?.y ?? 0,
+          angle: headingDeg,
+          armor_id: armorId,
+          HP_deduction_reason: hpDeductReason,
+          hit_sequence: hitSeq,
+          hit_position_x: hitPosX,
+          hit_position_y: hitPosY,
+          dart_remaining_time: dartRemainingTime,
+          dart_info: dartInfoBits,
+          launching_frequency: launchingFreqHz,
+          initial_speed: snap.muzzleSpeedMps,
+          heavyengineer_x: ally1Pos?.x ?? 0,
+          heavyengineer_y: ally1Pos?.y ?? 0,
+          standard_3_x: ally3Pos?.x ?? 0,
+          standard_3_y: ally3Pos?.y ?? 0,
+          standard_4_x: ally4Pos?.x ?? 0,
+          standard_4_y: ally4Pos?.y ?? 0,
+          chassis_speed_mps: chassisSpeedMps,
+          wheel_left_rpm: wheelLeftRpm,
+          wheel_right_rpm: wheelRightRpm,
+          wheel_left_torque_nm: wheelLeftTorqueNm,
+          wheel_right_torque_nm: wheelRightTorqueNm,
+          gimbal_yaw_rad: gimbalYawRad,
+          gimbal_pitch_rad: gimbalPitchRad,
+          feeder_rpm: feederRpm,
+          friction_wheel_rpm: frictionWheelRpm,
+          battery_bus_voltage_v: busVoltageV,
+          battery_bus_current_a: busCurrentA,
+          battery_bus_power_w: chassisPowerW,
+          battery_voltage_drop_v: Math.max(0, 24.0 - busVoltageV),
+          cap_energy_pct: capRatio * 100,
+          cap_energy_j: capEnergyJ,
+          cap_terminal_v: capTerminalV,
+          cap_virtual_buffer_j: bufferEnergyJ,
+          cap_target_power_w: localEnergy?.limitW ?? selfMatch.chassisPowerLimitWatts,
+          ...(activeHilPose
+            ? {
+                SyncTimeStamp: Math.round(activeHilPose.simTimeSec * 1000),
+                'mcu.can_tx_hz': activeHilPose.boards?.[0]?.canTxRateHz ?? 0,
+                'mcu.can_rx_hz': activeHilPose.boards?.[0]?.canRxRateHz ?? 0,
+                'mcu.cpu_load_pct': activeHilPose.cpuLoadPct,
+              }
+            : {}),
         },
       });
     }
@@ -1199,9 +1513,40 @@ export class ArenaViewportController {
 
   private commitVisualReady(arenaId: ArenaId, venueId: VenueId): void {
     this.pendingVisualNotify = null;
-    hasEverCommittedVisualReady = true;
     this.callbacks.onVisualReadyKeyChange?.(`${arenaId}|${venueId}`);
     this.runtime.notifyArenaVisualReady(arenaId, venueId);
+    this.scheduleBackgroundRobotModelPrewarm();
+  }
+
+  private scheduleBackgroundRobotModelPrewarm(): void {
+    if (this.robotPrewarmScheduled || this.disposed || !this.backend || !this.backendReady) return;
+    this.robotPrewarmScheduled = true;
+    const token = this.mountToken;
+    const backend = this.backend;
+    this.robotPrewarmTimer = setTimeout(() => {
+      this.robotPrewarmTimer = null;
+      void this.runBackgroundRobotModelPrewarm(backend, token);
+    }, 300);
+  }
+
+  private async runBackgroundRobotModelPrewarm(backend: IRenderBackend, token: number): Promise<void> {
+    if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
+    const profileIds = useAppStore
+      .getState()
+      .robotCatalog.filter((entry) => !entry.isCustomImported && Boolean(entry.profileId))
+      .map((entry) => entry.profileId);
+
+    for (let i = 0; i < profileIds.length; i += 1) {
+      if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
+      try {
+        await backend.ensureRobotModel(profileIds[i]);
+      } catch {
+        // Non-fatal background prewarm; robot model loads on demand during login if needed.
+      }
+      if (i + 1 < profileIds.length) {
+        await waitOneAnimationFrame();
+      }
+    }
   }
 
   private resolveRollbackBackendId(failedId: RenderBackendId): RenderBackendId | null {
@@ -1239,29 +1584,32 @@ export class ArenaViewportController {
     };
 
     try {
-      await backend.init(canvas, useAppStore.getState().renderQuality);
-      if (stale()) return;
+      // Overlap GPU device/backend initialization with boot asset manifest & cache verification
+      const bootAssetsPromise = this.runtime.waitForBootAssetsReady();
+      const initPromise = backend.init(canvas, useAppStore.getState().renderQuality).then(() => {
+        if (stale()) return;
 
-      // Re-apply active industrial camera config right after backend init succeeds so
-      // WebGPU <-> WebGL2 switches never drop an active camera stream.
-      this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
+        // Re-apply active industrial camera config right after backend init succeeds so
+        // WebGPU <-> WebGL2 switches never drop an active camera stream.
+        this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
 
-      this.lastWorkingBackendId = backend.id;
-      lastConfirmedWorkingBackendId = backend.id;
-      failedBackendsSinceSuccess.clear();
+        this.lastWorkingBackendId = backend.id;
+        lastConfirmedWorkingBackendId = backend.id;
+        failedBackendsSinceSuccess.clear();
 
-      const rect = canvas.getBoundingClientRect();
-      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-      backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
+        const rect = canvas.getBoundingClientRect();
+        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+        backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
 
-      const initStats = backend.getStats();
-      this.runtime.reportRestoreProgress({
-        percent: 30,
-        phaseLabel: `GPU 渲染后端就绪 · ${initStats.backendBadge}`,
-        currentFile: initStats.gpuName,
+        const initStats = backend.getStats();
+        this.runtime.reportRestoreProgress({
+          percent: 30,
+          phaseLabel: `GPU 渲染后端就绪 · ${initStats.backendBadge}`,
+          currentFile: initStats.gpuName,
+        });
       });
 
-      await this.runtime.waitForBootAssetsReady();
+      await Promise.all([initPromise, bootAssetsPromise]);
       if (stale()) return;
 
       const stInit = useAppStore.getState();
@@ -1269,26 +1617,36 @@ export class ArenaViewportController {
       const arenaLabel = getArenaDisplayLabel(initArena);
       const initEpoch = ++this.arenaLoadEpoch;
 
-      this.runtime.reportRestoreProgress({
-        percent: 45,
-        phaseLabel: `解码赛场 3D 资产 · ${arenaLabel}`,
-        currentFile: `arenas/${initArena}/field.glb`,
-      });
-      await backend.loadArena(initArena, initVenue);
-      if (stale()) return;
-
       const shouldPreloadRobot =
         stInit.screen === 'arena' ||
         (stInit.bootDecision?.mode === 'instant-restore' && stInit.bootDecision.targetState.screen === 'arena');
+
+      this.runtime.reportRestoreProgress({
+        percent: 45,
+        phaseLabel: shouldPreloadRobot
+          ? `并行解码赛场与战车 3D 资产 · ${arenaLabel}`
+          : `解码赛场 3D 资产 · ${arenaLabel}`,
+        currentFile: `arenas/${initArena}/field.glb`,
+      });
+
       if (shouldPreloadRobot) {
-        this.runtime.reportRestoreProgress({
-          percent: 60,
-          phaseLabel: `加载战车 3D 模型 · ${stInit.selectedProfileId}`,
-          currentFile: `robots/${stInit.selectedProfileId}/model/robot.glb`,
-        });
-        await backend.ensureRobotModel(stInit.selectedProfileId);
-        if (stale()) return;
+        // Arena (`ArenaRoot`/`VenueRoot`/`PropsRoot`) and Robot (`RobotsRoot`) load independent GLBs safely in parallel
+        await Promise.all([
+          backend.loadArena(initArena, initVenue),
+          backend.ensureRobotModel(stInit.selectedProfileId).then(() => {
+            if (!this.disposed && token === this.mountToken) {
+              this.runtime.reportRestoreProgress({
+                percent: 60,
+                phaseLabel: `战车 3D 模型已就绪 · ${stInit.selectedProfileId}`,
+                currentFile: `robots/${stInit.selectedProfileId}/model/robot.glb`,
+              });
+            }
+          }),
+        ]);
+      } else {
+        await backend.loadArena(initArena, initVenue);
       }
+      if (stale()) return;
 
       this.runtime.reportRestoreProgress({
         percent: 70,
@@ -1297,8 +1655,14 @@ export class ArenaViewportController {
       });
       const backendExt = backend as RenderBackendExtended;
       if (typeof backendExt.prewarmSceneAsync === 'function') {
+        const initialFrame = shouldPreloadRobot
+          ? this.runtime.session?.getLatestRenderFrame?.()
+          : undefined;
         await backendExt.prewarmSceneAsync({
-          cameraPose: computeMenuOrbitPose(initArena, 0),
+          cameraPose: initialFrame?.mainCamera ?? computeMenuOrbitPose(initArena, 0),
+          ...(initialFrame?.robots && initialFrame.robots.length > 0
+            ? { robots: initialFrame.robots }
+            : {}),
           onStage: (fraction01, stageLabel, currentFile) => {
             if (this.disposed || token !== this.mountToken) return;
             const percent = Math.round(75 + Math.max(0, Math.min(1, fraction01)) * 20);
@@ -1334,14 +1698,18 @@ export class ArenaViewportController {
         this.pendingVisualNotify = {
           arenaId: initArena,
           venueId: initVenue,
-          framesRemaining: hasEverCommittedVisualReady ? 2 : 1,
+          framesRemaining: 1,
         };
       }
       this.backendReady = true;
 
+      const queued = this.queuedArenaCommit;
+      this.queuedArenaCommit = null;
       const stAfter = useAppStore.getState();
-      if (stAfter.arenaId !== initArena || stAfter.venueId !== initVenue) {
-        void this.runtime.switchArenaPreview(stAfter.arenaId, stAfter.venueId);
+      if (queued && (queued.arenaId !== initArena || queued.venueId !== initVenue) && queued.arenaId === stAfter.arenaId && queued.venueId === stAfter.venueId) {
+        void this.loadAndCommitArena(queued.arenaId, queued.venueId);
+      } else if (stAfter.arenaId !== initArena || stAfter.venueId !== initVenue) {
+        void this.loadAndCommitArena(stAfter.arenaId, stAfter.venueId);
       }
 
       const stats = backend.getStats();
@@ -1401,26 +1769,78 @@ export class ArenaViewportController {
 
   private async loadAndCommitArena(nextArenaId: ArenaId, nextVenueId: VenueId): Promise<void> {
     const backend = this.backend;
-    if (this.disposed || !backend || !this.backendReady) return;
+    if (this.disposed) return;
+    if (!backend || !this.backendReady) {
+      this.queuedArenaCommit = { arenaId: nextArenaId, venueId: nextVenueId };
+      return;
+    }
     const targetKey = `${nextArenaId}|${nextVenueId}`;
     if (this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
       this.commitVisualReady(nextArenaId, nextVenueId);
       return;
     }
+    const isVenueOnlyToggle = this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId !== nextVenueId;
     const epoch = ++this.arenaLoadEpoch;
+    this.arenaSwitchInFlight = !isVenueOnlyToggle;
     try {
+      if (!isVenueOnlyToggle) {
+        this.runtime.reportArenaSwitchProgress?.(targetKey, {
+          percent: 55,
+          phaseLabel: '正在装配 3D 赛场与材质…',
+          currentFile: nextArenaId === 'lab_flat' ? '' : `arenas/${nextArenaId}/field.glb`,
+        });
+      }
+
       await backend.loadArena(nextArenaId, nextVenueId);
       if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+
+      const backendExt = backend as RenderBackendExtended;
+      if (!isVenueOnlyToggle && typeof backendExt.prewarmSceneAsync === 'function') {
+        this.runtime.reportArenaSwitchProgress?.(targetKey, {
+          percent: 80,
+          phaseLabel: '正在预热渲染管线…',
+          currentFile: nextArenaId === 'lab_flat' ? '' : `arenas/${nextArenaId}/field.glb`,
+        });
+        const st = useAppStore.getState();
+        const sessionFrame =
+          st.screen === 'arena' ? this.runtime.session?.getLatestRenderFrame?.() : undefined;
+        await backendExt.prewarmSceneAsync({
+          cameraPose:
+            sessionFrame && sessionFrame.arenaId === nextArenaId
+              ? sessionFrame.mainCamera
+              : computeMenuOrbitPose(nextArenaId, 0),
+          onStage: (fraction01, stageLabel, currentFile) => {
+            if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+            const percent = Math.round(80 + Math.max(0, Math.min(1, fraction01)) * 16);
+            this.runtime.reportArenaSwitchProgress?.(targetKey, {
+              percent,
+              phaseLabel: fraction01 >= 1 ? '正在预热渲染管线…' : `正在预热渲染管线 · ${stageLabel}`,
+              ...(currentFile ? { currentFile } : {}),
+            });
+          },
+        });
+        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      }
+
+      if (!isVenueOnlyToggle && this.runtime.isArenaSwitchSessionPending?.()) {
+        await this.runtime.waitForArenaSwitchSessionReady?.();
+        if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      }
+
       this.loadedArenaKey = targetKey;
       this.renderedArena = { arenaId: nextArenaId, venueId: nextVenueId };
       this.pendingVisualNotify = {
         arenaId: nextArenaId,
         venueId: nextVenueId,
-        framesRemaining: hasEverCommittedVisualReady ? 2 : 1,
+        framesRemaining: 1,
       };
     } catch (err) {
       offlineLogger.warn('RENDER', `Arena switch mount error (${nextArenaId}): ${err instanceof Error ? err.message : String(err)}`);
       if (epoch === this.arenaLoadEpoch) this.commitVisualReady(nextArenaId, nextVenueId);
+    } finally {
+      if (epoch === this.arenaLoadEpoch) {
+        this.arenaSwitchInFlight = false;
+      }
     }
   }
 }

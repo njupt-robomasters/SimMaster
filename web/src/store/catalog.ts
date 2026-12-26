@@ -161,6 +161,6 @@ export const DEFAULT_VT13_STATE: Vt13ControlState = {
   fn2: false,
   pause: false,
   power: true,
-  leds: [true, true, false, false],
+  leds: [true, true, true, true],
   pressedKeys: {},
 };

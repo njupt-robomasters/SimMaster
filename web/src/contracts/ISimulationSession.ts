@@ -156,6 +156,8 @@ export interface MatchSnapshot {
   blueGold: number;
   redBaseHp: number;
   blueBaseHp: number;
+  redBaseInvulnerable?: boolean;
+  blueBaseInvulnerable?: boolean;
   redOutpostHp: number;
   blueOutpostHp: number;
   redScore: number;
@@ -197,16 +199,28 @@ export interface McuBoardTelemetry {
   mips: number;
   gdbPort: number;
   gdbConnected: boolean;
+  gdbEnabled?: boolean;
   canTxRateHz: number;
   canRxRateHz: number;
   uartTxBytes: number;
   uartRxBytes: number;
   faultText: string | null;
+  uptimeUs?: number;
+  userFirmware?: boolean;
 }
 
 export interface OscilloscopeSample {
   timestampS: number;
   values: Record<string, number>;
+}
+
+export interface SensorSerialNodeInfo {
+  boardName: string;
+  peripheralName: string;
+  devicePath: string;
+  opened: boolean;
+  txBytesPerSec?: number;
+  rxBytesPerSec?: number;
 }
 
 export interface SensorsBridgeStatus {
@@ -227,6 +241,25 @@ export interface SensorsBridgeStatus {
   selectedWslDistro: string;
   availableWslDistros: string[];
   lastError: string | null;
+  cdcSerialEnabled?: boolean;
+  cameraExposureMs?: number;
+  cameraGainDb?: number;
+  cameraNodes?: string[];
+  cameraVendorProduct?: string;
+  cameraModelName?: string;
+  cameraSerialNumber?: string;
+  cameraCustomName?: string;
+  cameraDeviceName?: string;
+  cameraSymlink?: string;
+  serialNodes?: SensorSerialNodeInfo[];
+  serialVendorProduct?: string;
+  serialDeviceName?: string;
+  serialSerialNumber?: string;
+  serialSymlink?: string;
+  lidarSourceIp?: string;
+  lidarPointHz?: number;
+  lidarImuHz?: number;
+  lidarNoiseMm?: number;
 }
 
 export interface SimPerformanceStats {

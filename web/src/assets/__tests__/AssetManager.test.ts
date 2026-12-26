@@ -647,4 +647,159 @@ describe('AssetManager', () => {
 
     manager.dispose();
   });
+
+  it('caches IndexedDB metadata in memory (zero repeated full-store scans) and reads each record at most once in getObjectUrl / getArrayBuffer', async () => {
+    const manifest = makeManifest();
+    const storeMap = new Map<string, CachedAssetRecord>();
+    let getAllCalls = 0;
+    let openCursorCalls = 0;
+    let getCalls = 0;
+
+    const fakeIdb = {
+      deleteDatabase: () => {
+        const req = { onsuccess: null as (() => void) | null, onerror: null, onblocked: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      },
+      open: () => {
+        const req = {
+          result: null as unknown as IDBDatabase,
+          error: null,
+          onupgradeneeded: null as ((ev: { oldVersion: number }) => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          const db = {
+            objectStoreNames: Object.assign(['assets'], {
+              contains: (name: string) => name === 'assets',
+            }),
+            createObjectStore: () => ({ createIndex: () => {} }),
+            deleteObjectStore: () => {},
+            transaction: () => {
+              const tx = {
+                oncomplete: null as (() => void) | null,
+                onerror: null,
+                onabort: null,
+                objectStore: () => ({
+                  put: (rec: CachedAssetRecord) => {
+                    storeMap.set(rec.path, rec);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  get: (key: string) => {
+                    getCalls += 1;
+                    const r = { result: storeMap.get(key), onsuccess: null as (() => void) | null, onerror: null };
+                    queueMicrotask(() => r.onsuccess?.());
+                    return r;
+                  },
+                  getAll: () => {
+                    getAllCalls += 1;
+                    const r = {
+                      result: Array.from(storeMap.values()),
+                      onsuccess: null as (() => void) | null,
+                      onerror: null,
+                    };
+                    queueMicrotask(() => r.onsuccess?.());
+                    return r;
+                  },
+                  openCursor: () => {
+                    openCursorCalls += 1;
+                    const values = Array.from(storeMap.values());
+                    let idx = 0;
+                    const r = { result: null as unknown, onsuccess: null as (() => void) | null, onerror: null };
+                    const step = () => {
+                      if (idx >= values.length) {
+                        r.result = null;
+                      } else {
+                        const value = values[idx++];
+                        r.result = { value, continue: () => queueMicrotask(step) };
+                      }
+                      r.onsuccess?.();
+                    };
+                    queueMicrotask(step);
+                    return r;
+                  },
+                  delete: (key: string) => {
+                    storeMap.delete(key);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  clear: () => {
+                    storeMap.clear();
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => {},
+          } as unknown as IDBDatabase;
+          req.result = db;
+          req.onsuccess?.();
+        });
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn(() => 'blob:mock/asset-url');
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === './assets/manifest.json') {
+          return new Response(JSON.stringify(manifest), { status: 200 });
+        }
+        return makeStreamingResponse(`payload:${url}`);
+      });
+
+      const manager = new AssetManager({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        indexedDB: fakeIdb,
+      });
+
+      await manager.loadBundleWithDeps('arena_rmuc2027_7v7', { blocking: false });
+      expect(getAllCalls).toBe(1);
+      expect(openCursorCalls).toBe(0);
+
+      // Repeated getCacheSummary() + loadBundleWithDeps() hits in-memory metaCache with ZERO extra IDB scans or gets!
+      const getsBefore = getCalls;
+      await manager.getCacheSummary();
+      await manager.getCacheSummary();
+      await manager.getCacheSummary();
+      const reloaded = await manager.loadBundleWithDeps('arena_rmuc2027_7v7', {
+        blocking: false,
+        forceManifestRefresh: false,
+      });
+      expect(reloaded.cachedFileCount).toBe(5);
+      expect(openCursorCalls).toBe(0);
+      expect(getAllCalls).toBe(1);
+      expect(getCalls).toBe(getsBefore);
+
+      // getObjectUrl() performs at most ONE IDB record read, and subsequent call hits objectUrls cache with ZERO IDB reads!
+      const getsBeforeUrl = getCalls;
+      const url1 = await manager.getObjectUrl('arenas/rmuc2027_7v7/field.glb');
+      expect(url1).toBe('blob:mock/asset-url');
+      expect(getCalls - getsBeforeUrl).toBe(1);
+
+      const url2 = await manager.getObjectUrl('arenas/rmuc2027_7v7/field.glb');
+      expect(url2).toBe('blob:mock/asset-url');
+      expect(getCalls - getsBeforeUrl).toBe(1);
+
+      // getArrayBuffer() reads Blob.arrayBuffer() directly without calling URL.createObjectURL
+      createObjectUrlSpy.mockClear();
+      const buf = await manager.getArrayBuffer('arenas/rmuc2027_7v7/field.glb');
+      expect(buf).not.toBeNull();
+      expect(buf!.byteLength).toBeGreaterThan(0);
+      expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+      manager.dispose();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
 });

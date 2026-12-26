@@ -239,11 +239,52 @@ export async function applyInboundHostClaim(
 
   const now = ops.nowFn();
   const localActingNow = isLocalActing();
+  const localCandidate = currentAuthorityCandidate(state, ops.callbacks);
+  const remoteMemberCount =
+    typeof msg.memberCount === 'number' && Number.isSafeInteger(msg.memberCount) && msg.memberCount >= 0
+      ? msg.memberCount
+      : msg.checkpoint?.members?.filter((m) => m.isOnline).length ?? 0;
+  const remoteMetaRevision =
+    typeof msg.metaRevision === 'number' && Number.isSafeInteger(msg.metaRevision) && msg.metaRevision >= 0
+      ? msg.metaRevision
+      : msg.checkpoint?.metaRevision ?? msg.checkpoint?.roomMeta?.revision ?? 0;
+  const remoteCandidate = {
+    peerId: fromPeerId,
+    publicPlayerId: msg.claimedByPublicId ?? '',
+    isVerifiedOriginalOwner:
+      ownerCheck.verifiedOwnerClaim || (state.originalHostPeerId !== null && fromPeerId === state.originalHostPeerId),
+    authorityEpoch: msg.authorityEpoch,
+    memberCount: remoteMemberCount,
+    metaRevision: remoteMetaRevision,
+    status: msg.status,
+    unreachableCount: remoteUnreachable.length,
+  };
 
   if (msg.authorityEpoch > state.authorityEpoch && fromPeerId !== state.actingHostPeerId) {
-    // Healthy local acting host can NEVER be dethroned by an unauthenticated higher-epoch host_claim.
+    // Healthy local acting host can NEVER be dethroned by an unauthenticated rogue host_claim,
+    // EXCEPT when resolving a legitimate healed split-brain partition from a known verified member
+    // with higher (authorityEpoch, memberCount, metaRevision) or when local host is degraded!
     if (localActingNow && !ownerCheck.verifiedOwnerClaim) {
-      return;
+      const isKnownVerifiedPeer = Boolean(
+        state.latestCheckpoint?.members?.some(
+          (m) =>
+            (m.peerId === fromPeerId || (msg.claimedByPublicId && m.publicPlayerId === msg.claimedByPublicId)) &&
+            m.isVerifiedIdentity,
+        ),
+      );
+      const localMembers = localCandidate.memberCount ?? 0;
+      const canResolveDualHost =
+        isKnownVerifiedPeer &&
+        (state.status === 'degraded-partial-mesh' ||
+          remoteMemberCount > localMembers ||
+          (remoteMemberCount > 0 && remoteMemberCount === localMembers && remoteMetaRevision > (localCandidate.metaRevision ?? 0)));
+      if (!canResolveDualHost) {
+        return;
+      }
+      if (compareAuthorityPreference(remoteCandidate, localCandidate) >= 0) {
+        reassertCurrentAuthority(state, fromPeerId, ops);
+        return;
+      }
     }
     // Non-acting peers must reject unauthenticated higher-epoch claims while the current acting host
     // heartbeat is still fresh and no election is underway (unless this is a cryptographically verified owner return).
@@ -257,17 +298,7 @@ export async function applyInboundHostClaim(
   }
 
   if (msg.authorityEpoch === state.authorityEpoch && state.actingHostPeerId !== null && state.actingHostPeerId !== fromPeerId) {
-    const cmp = compareAuthorityPreference(
-      {
-        peerId: fromPeerId,
-        publicPlayerId: msg.claimedByPublicId ?? '',
-        isVerifiedOriginalOwner:
-          ownerCheck.verifiedOwnerClaim || (state.originalHostPeerId !== null && fromPeerId === state.originalHostPeerId),
-        status: msg.status,
-        unreachableCount: remoteUnreachable.length,
-      },
-      currentAuthorityCandidate(state),
-    );
+    const cmp = compareAuthorityPreference(remoteCandidate, localCandidate);
     if (cmp >= 0) {
       if (localActingNow) reassertCurrentAuthority(state, fromPeerId, ops);
       return;
@@ -625,6 +656,8 @@ export class OwnerReturnVerifier {
       authorityEpoch: state.authorityEpoch,
       status: 'normal',
       unreachablePeerIds: [],
+      memberCount: restored.members.filter((m) => m.isOnline).length,
+      metaRevision: restored.metaRevision ?? restored.roomMeta?.revision ?? 0,
       checkpoint: restored,
       reason,
       sentAtMs: now,

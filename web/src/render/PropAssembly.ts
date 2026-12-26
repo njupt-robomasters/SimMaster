@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import { mjcfWxyzQuatToThree, mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
+import {
+  applyTechCoreLightState,
+  resolveTechCoreAngleDeg,
+  resolveTechCoreStage,
+  type TechCoreLightStyle,
+} from './props/arenaPropAnimator';
 
 export const PROP_TRANSFORM_COUNT = 49;
 export const PROP_GROUP_OUTPOST_RED_ROTOR = 8;
@@ -121,12 +127,30 @@ const _tmpPivotOffset = new THREE.Vector3();
 const _tmpTeamRed = new THREE.Color(1.0, 0.005, 0.002);
 const _tmpTeamBlue = new THREE.Color(0.006, 0.055, 1.0);
 const _tmpGreen = new THREE.Color(0.015, 1.0, 0.025);
-const _tmpWhite = new THREE.Color(1.0, 1.0, 1.0);
 const _tmpOff = new THREE.Color(0.0, 0.0, 0.0);
 const _tmpDiffuserDark = new THREE.Color(0.024, 0.028, 0.036);
 const _tmpCoreUnlit = new THREE.Color(0.115, 0.120, 0.128);
 const _tmpCrystalGlass = new THREE.Color(0.065, 0.095, 0.13);
-const _tmpWorkCol = new THREE.Color();
+
+const _propRedCoreStyle: TechCoreLightStyle = {
+  teamColor: _tmpTeamRed,
+  unlitColor: _tmpCoreUnlit,
+  diffuserDark: _tmpDiffuserDark,
+  litColorScale: 0.18,
+  idleBarIntensity: 7.5,
+  activeIntensity: 10.0,
+  whiteActiveIntensity: 9.5,
+};
+
+const _propBlueCoreStyle: TechCoreLightStyle = {
+  teamColor: _tmpTeamBlue,
+  unlitColor: _tmpCoreUnlit,
+  diffuserDark: _tmpDiffuserDark,
+  litColorScale: 0.18,
+  idleBarIntensity: 7.5,
+  activeIntensity: 10.0,
+  whiteActiveIntensity: 9.5,
+};
 
 function createPropHpColumnStrip(): PropHpColumnStrip | undefined {
   if (typeof document === 'undefined') return undefined;
@@ -506,46 +530,13 @@ export function configurePropRoleMaterial(
 }
 
 /**
- * Determine whether a team's Tech Core assembly arm is actively deployed away from its rest pose.
- * Matches `SimRender/core/props.hpp:55` (`stage == 0` idle) so the outer 36-slot ring stays unlit
- * at match start / Main Menu and only illuminates when actively assembling or manipulated.
- */
-function isTechCoreDeployed(props: RenderPropState, team: 0 | 1): boolean {
-  const turnDeg = team === 0 ? props.redCoreTurnDeg : props.blueCoreTurnDeg;
-  if (typeof turnDeg === 'number' && Math.abs(turnDeg) > 0.5) return true;
-  const joints = team === 0 ? props.redCoreJoints : props.blueCoreJoints;
-  if (!joints) return false;
-  const activeTracks: Array<keyof NonNullable<RenderPropState['redCoreJoints']>> = [
-    'shoulder',
-    'elbow',
-    'wrist',
-    'yaw',
-    'spin',
-    'roll',
-    'lift',
-  ];
-  for (const key of activeTracks) {
-    const val = joints[key];
-    if (typeof val === 'number' && Math.abs(val) > 0.5) return true;
-  }
-  if (
-    typeof joints.pitch === 'number' &&
-    Math.abs(joints.pitch) > 0.5 &&
-    Math.abs(joints.pitch - 45) > 0.5
-  ) {
-    return true;
-  }
-  return false;
-}
-
-/**
  * Update emissive states on interactive prop LEDs matching `SimRender/shaders/props.hlsli:157-274`,
- * `SimRender/core/props.hpp:9-60`, and real RMUC broadcast photography:
+ * `SimRender/core/props.hpp:9-60`, and official 2027 prop lighting rules:
  *  - role 1, 14: Power rune blades, center R hub, and 5 target bullseyes (100% OFF when idle!)
  *  - role 6: Outpost green dart indicator (ALWAYS crisp emerald when alive)
  *  - role 4, 16: Outpost team armor & status bar LEDs
  *  - role 2, 3, 5, 15: Base status/armor/vertical HP core/green dart crown
- *  - role 7, 8, 9: Tech core ring (OFF on idle!) & subtle steady inner pedestal bars
+ *  - role 7, 8, 9: Tech core 9-stage LEDs (36-slot arc, side strips, MARK reticle)
  *  - role 10: Base crystal sleeve glass tint + HP-driven inner scatter glow
  *  - role 11, 13: Supply station white R & warm chamber lamp
  *  - role 12: Explicit off
@@ -555,13 +546,16 @@ export function updatePropEmissiveMaterials(
   props: RenderPropState,
   timeSec: number,
 ): void {
-  const coreWave = (timeSec * 0.6) % 1;
   const litMask5 = props.powerRuneLitMask & 0x1f;
   const lockedMask5 = props.powerRuneLockedMask & 0x1f;
   const runeAnyActive = litMask5 !== 0 || lockedMask5 !== 0;
   const runeAllCompleted = lockedMask5 === 0x1f;
-  const redCoreActive = isTechCoreDeployed(props, 0);
-  const blueCoreActive = isTechCoreDeployed(props, 1);
+  const redCoreStage = resolveTechCoreStage(props.redCoreStage);
+  const blueCoreStage = resolveTechCoreStage(props.blueCoreStage);
+  const redCoreTargetDeg = resolveTechCoreAngleDeg(props.redCoreTargetDeg, 45);
+  const blueCoreTargetDeg = resolveTechCoreAngleDeg(props.blueCoreTargetDeg, 45);
+  const redCoreRollDeg = resolveTechCoreAngleDeg(props.redCoreJoints?.roll, 0);
+  const blueCoreRollDeg = resolveTechCoreAngleDeg(props.blueCoreJoints?.roll, 0);
 
   for (const target of targets) {
     const { material, lightRole, team, slot } = target;
@@ -704,37 +698,18 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Center tech core LEDs (lightRole === 7, 8, 9) matching SimRender/core/props.hpp:55 (`color{0,1,1}`)
+    // Center tech core LEDs (lightRole === 7, 8, 9): official 9-stage state table
     if (lightRole === 7 || lightRole === 8 || lightRole === 9) {
-      const coreActive = team === 0 ? redCoreActive : blueCoreActive;
-      if (lightRole === 7) {
-        if (!coreActive) {
-          // Idle state (props.hlsli:162 `stage == 0 && hue == 0 -> return 0`): outer 36-slot ring 100% OFF!
-          material.emissive.copy(_tmpOff);
-          material.emissiveIntensity = 0;
-          material.color.copy(_tmpCoreUnlit);
-        } else {
-          // Active assembly sweep along the 36-slot orbital ring (props.hlsli:172-175)
-          const posNorm = (slot > 18 ? slot - 1 : slot) / 36;
-          const tail = (coreWave - posNorm + 1) % 1;
-          const glow = tail < 0.22 ? 1 - THREE.MathUtils.smoothstep(tail, 0.02, 0.22) : 0;
-          if (glow > 0.02) {
-            _tmpWorkCol.copy(teamCol).lerp(_tmpWhite, 0.18);
-            material.emissive.copy(_tmpWorkCol);
-            material.emissiveIntensity = 4.5 + 8.5 * glow;
-            material.color.copy(_tmpWorkCol).multiplyScalar(0.18);
-          } else {
-            material.emissive.copy(teamCol);
-            material.emissiveIntensity = 2.4;
-            material.color.copy(_tmpCoreUnlit);
-          }
-        }
-      } else {
-        // Core inner pedestal / socket side bars (roles 8, 9): steady team accent with crisp studio bloom
-        material.emissive.copy(teamCol);
-        material.emissiveIntensity = coreActive ? 10.0 : 7.5;
-        material.color.copy(teamCol).multiplyScalar(0.18);
-      }
+      applyTechCoreLightState(
+        material,
+        lightRole,
+        slot,
+        team === 0 ? redCoreStage : blueCoreStage,
+        team === 0 ? redCoreTargetDeg : blueCoreTargetDeg,
+        team === 0 ? redCoreRollDeg : blueCoreRollDeg,
+        timeSec,
+        team === 0 ? _propRedCoreStyle : _propBlueCoreStyle,
+      );
       continue;
     }
 

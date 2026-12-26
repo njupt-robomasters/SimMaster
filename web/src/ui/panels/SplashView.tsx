@@ -51,7 +51,7 @@ export function SplashView({
   onEnter,
   onCancel,
   onRetry,
-  emblemUrl = './assets/images/brand/emblem.png',
+  emblemUrl = './assets/images/brand/emblem.png?v=sm3',
   className = '',
 }: SplashViewProps) {
   const { language } = useI18n();
@@ -143,7 +143,7 @@ export function SplashView({
       {/* Center tactical stack */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-8">
         <div className="w-full max-w-[600px] flex flex-col items-center gap-5">
-          {/* Animated Hexagonal Emblem (156x156 native geometry) */}
+          {/* Animated Orbital Scan Rings + Hexagonal SimMaster Emblem */}
           <div className="relative w-[148px] h-[148px] flex items-center justify-center">
             <svg
               viewBox="0 0 156 156"
@@ -157,7 +157,7 @@ export function SplashView({
                   r="74"
                   fill="none"
                   stroke="#00B4D8"
-                  strokeOpacity="0.34"
+                  strokeOpacity="0.38"
                   strokeWidth="1.2"
                   strokeDasharray="10 6"
                 />
@@ -169,34 +169,29 @@ export function SplashView({
                   r="64"
                   fill="none"
                   stroke="#F4A261"
-                  strokeOpacity="0.4"
-                  strokeWidth="1"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.1"
                   strokeDasharray="4 8"
                 />
               </g>
-              <polygon
-                points="78,10 137,44 137,112 78,146 19,112 19,44"
-                fill="rgba(13, 22, 38, 0.86)"
-                stroke="#00B4D8"
-                strokeWidth="2"
-              />
-              <polygon
-                points="78,24 123,50 123,106 78,132 33,106 33,50"
-                fill="rgba(0, 180, 216, 0.10)"
-                stroke="#F4A261"
-                strokeOpacity="0.45"
-                strokeWidth="1"
-              />
+              {emblemFailed && (
+                <polygon
+                  points="78,24 125,51 125,105 78,132 31,105 31,51"
+                  fill="rgba(11, 20, 34, 0.92)"
+                  stroke="#00D4FF"
+                  strokeWidth="2.4"
+                />
+              )}
             </svg>
             {!emblemFailed ? (
               <img
                 src={emblemUrl}
                 alt="SimMaster"
-                className="relative z-10 w-[70px] h-[70px] object-contain drop-shadow-[0_0_16px_rgba(0,180,216,0.4)]"
+                className="relative z-10 w-[104px] h-[104px] object-contain drop-shadow-[0_0_18px_rgba(0,180,216,0.42)]"
                 onError={() => setEmblemFailed(true)}
               />
             ) : (
-              <span className="relative z-10 text-[36px] font-black tracking-[0.12em] text-[#F1F6FC]">
+              <span className="relative z-10 text-[34px] font-black tracking-[0.12em] text-[#F1F6FC]">
                 SM
               </span>
             )}
@@ -206,8 +201,8 @@ export function SplashView({
           <div className="text-center space-y-1">
             <div className="sm-eyebrow text-[11px]">
               {isEn
-                ? 'ROBOMASTER 2027 · OPEN SIMULATION PLATFORM'
-                : 'ROBOMASTER 2027 · 开源仿真实训平台'}
+                ? 'ROBOMASTER · OPEN ROBOTICS SIMULATION PLATFORM'
+                : 'ROBOMASTER · 开源机器人仿真实训平台'}
             </div>
             <h1 className="text-[50px] sm:text-[54px] font-black leading-none tracking-[0.07em] text-[#F1F6FC]">
               SimMaster

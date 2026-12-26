@@ -358,4 +358,40 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
 
     bridge.dispose();
   });
+
+  it('fetches arena.xml, props.xml, robot.xml in parallel and fetches all collision .stl meshes concurrently', async () => {
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const mockWorker = new MockWorker();
+    const blobRobotXml =
+      '<mujoco><asset><mesh name="m1" file="collision/a.stl"/><mesh name="m2" file="collision/b.stl"/><mesh name="m3" file="collision/c.stl"/></asset><worldbody/></mujoco>';
+
+    let inFlight = 0;
+    let maxXmlConcurrency = 0;
+    let maxStlConcurrency = 0;
+
+    const bridge = new PhysicsBridge({
+      enableWasmWorker: true,
+      workerFactory: () => mockWorker as unknown as Worker,
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        inFlight += 1;
+        if (url.endsWith('.xml')) maxXmlConcurrency = Math.max(maxXmlConcurrency, inFlight);
+        if (url.endsWith('.stl')) maxStlConcurrency = Math.max(maxStlConcurrency, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        if (url.endsWith('robot.xml')) return new Response(blobRobotXml, { status: 200 });
+        if (url.endsWith('.xml')) return new Response('<mujoco><worldbody/></mujoco>', { status: 200 });
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    await bridge.loadArena('rmuc2027_7v7', 3, manifest);
+    await bridge.waitForPendingLoad();
+
+    expect(bridge.getPhysicsError()).toBeNull();
+    expect(maxXmlConcurrency).toBe(3);
+    expect(maxStlConcurrency).toBe(3);
+
+    bridge.dispose();
+  });
 });

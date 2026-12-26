@@ -249,7 +249,7 @@ export function AssetCacheInspector({
       <div className="pt-2.5 border-t border-[#22354D] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 text-[11.2px] text-[#B8CCE0] min-w-0">
           <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#36D97C]" />
-          <span className="truncate">清理全部网页缓存并刷新（自动保留身份私钥）</span>
+          <span className="truncate">清空网页缓存并刷新（保留选手身份）</span>
         </div>
         <TacticalActionBtn variant="danger" className="py-1.5 px-3 text-[11px] shrink-0" disabled={clearingAllCaches} onClick={onClearAllWebCaches} data-clear-all-web-caches-btn>
           <RefreshCw className={`w-3 h-3 ${clearingAllCaches ? 'animate-spin' : ''}`} />

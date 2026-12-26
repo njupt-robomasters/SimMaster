@@ -24,6 +24,8 @@ export interface DesktopHandoffOverlayProps {
   arenaLabel?: string;
   seatLabel?: string;
   onCancel?: () => void;
+  onReturnToMenu?: () => void;
+  /** @deprecated Alias for onReturnToMenu */
   onResumeWeb?: () => void;
   onDownloadDesktop?: () => void;
   onContinueWeb?: () => void;
@@ -41,6 +43,7 @@ export function DesktopHandoffOverlay({
   arenaLabel,
   seatLabel,
   onCancel,
+  onReturnToMenu,
   onResumeWeb,
   onDownloadDesktop,
   onContinueWeb,
@@ -148,10 +151,10 @@ export function DesktopHandoffOverlay({
                   id="sm-desktop-handoff-title"
                   className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
                 >
-                  当前会话已流转至桌面端运行
+                  当前会话已切至桌面端运行
                 </h2>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-                  网页端已进入静默驻留状态，控制权与渲染任务由本地桌面端接管。
+                  网页端已终止当前对局与连接，请直接在桌面端继续操作。
                 </p>
               </div>
             </div>
@@ -180,7 +183,7 @@ export function DesktopHandoffOverlay({
                   {payload?.roomCode && (
                     <div className="min-w-0">
                       <span className="text-[#6E86A3]">房间号</span>
-                      <div className="truncate font-medium text-[#E5F0FB] sm-mono">
+                      <div className="truncate font-semibold text-[#7CE6FC] sm-mono">
                         {payload.roomCode}
                       </div>
                     </div>
@@ -192,12 +195,12 @@ export function DesktopHandoffOverlay({
             <div className="mt-5 flex items-center justify-end">
               <button
                 type="button"
-                onClick={onResumeWeb}
-                data-handoff-action="resume-web"
+                onClick={onReturnToMenu ?? onResumeWeb}
+                data-handoff-action="return-menu"
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#009EC0] hover:bg-[#14C1E6] active:bg-[#0086A3] text-[#051018] shadow-[0_6px_20px_rgba(0,180,216,0.28)] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
-                <span>切回网页端继续</span>
+                <span>返回主菜单</span>
               </button>
             </div>
           </div>

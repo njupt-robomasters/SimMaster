@@ -6,9 +6,13 @@ import { LocalEngineClient } from '@/net';
 import { useAppStore } from '@/store';
 import { readHydratedSessionInitials } from '@/store/useAppStore';
 import {
+  BUILD_STAMP_STORAGE_KEY,
   clearPersistedSession,
   computeManifestHash,
+  loadBuildStamp,
+  saveBuildStamp,
   savePersistedSession,
+  SESSION_STORAGE_KEY,
 } from '../SessionPersistence';
 import { SimMasterRuntime } from '../SimMasterRuntime';
 
@@ -230,13 +234,13 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(blockingEvents.some((e) => e.phaseLabel === '正在装配 3D 赛场...' && e.percent === 100)).toBe(true);
     expect(events[events.length - 1]).toBeNull();
 
-    // 3) Quiet startup local engine probe uses mode: 'auto-silent', while manual wakeup uses 'manual-full'
-    expect(probeSpy).toHaveBeenCalledWith({ mode: 'auto-silent' });
+    // 3) Pure Web stays independent from Desktop on cold boot (zero silent localhost probe; only explicit handoff probes)
+    expect(probeSpy).not.toHaveBeenCalled();
 
     // 4) Desktop download toast uses concise player-facing copy without raw internal dev paths
     useAppStore.getState().commands.openDesktopDownload?.();
     const toasts = useAppStore.getState().toastNotifications;
-    expect(toasts.some((t) => t.message.includes('SimMaster 桌面版'))).toBe(true);
+    expect(toasts.some((t) => t.message.includes('SimMaster 桌面端'))).toBe(true);
     expect(toasts.some((t) => t.message.includes('release/win-x64'))).toBe(false);
     expect(toasts.some((t) => t.message.includes('dist-preview'))).toBe(false);
 
@@ -380,7 +384,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     manager.dispose();
   });
 
-  it('drives non-blocking progress bar for uncached arena switch, shows 3D assembly when slow, and emits ZERO popup on instant cached switch', async () => {
+  it('drives unified non-blocking AssetLoadingOverlay milestones (10% -> rAF yield -> 30% -> 55% -> 80% -> 100% -> null) across uncached & cached arena switches and keeps venue-only toggles instant', async () => {
     const manifest = makeTestManifest();
     const { manager } = makeMockAssetManager(manifest);
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
@@ -390,8 +394,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const runtime = new SimMasterRuntime({
       assetManager: manager,
       localEngine: mockEngine,
+      enableWasmWorker: false,
       visualReadyTimeoutMs: 1000,
-      assemblyOverlayDelayMs: 35,
       registerGlobalDiag: false,
     });
     const unsubBoot = runtime.subscribeArenaAssetsReady((a, v) => {
@@ -400,57 +404,145 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     await runtime.bootstrap();
     unsubBoot();
 
-    // Case A: Switch to uncached 3V3 with slow 3D GLB assembly (> 35ms)
+    // Case A: Switch to uncached 3V3 -> emits 10% -> 30% -> [download] -> 55% -> 80% (viewport prewarm) -> 100% -> null
     const switchEventsA: Array<AssetLoadProgress | null> = [];
     const unsubProgressA = runtime.subscribeLoadProgress((p) => switchEventsA.push(p));
-    const unsubSlow = runtime.subscribeArenaAssetsReady((a, v) => {
+    const unsubViewportA = runtime.subscribeArenaAssetsReady((a, v) => {
       if (a === 'rmul2027_3v3') {
-        setTimeout(() => runtime.notifyArenaVisualReady(a, v), 85);
+        setTimeout(() => {
+          runtime.reportArenaSwitchProgress(`${a}|${v}`, {
+            percent: 80,
+            phaseLabel: '正在预热渲染管线…',
+            currentFile: `arenas/${a}/field.glb`,
+          });
+          runtime.notifyArenaVisualReady(a, v);
+        }, 20);
       }
     });
 
     await runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
-    unsubSlow();
+    unsubViewportA();
     unsubProgressA();
 
     const nonBlockingA = switchEventsA.filter(
       (e): e is AssetLoadProgress => Boolean(e && !e.isBlocking),
     );
-    expect(nonBlockingA.some((e) => e.phaseLabel.includes('RMUL 2027 3V3'))).toBe(true);
-    expect(nonBlockingA.some((e) => e.phaseLabel === '正在装配 3D 赛场...' && e.percent >= 96)).toBe(true);
+    expect(switchEventsA.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+    expect(nonBlockingA.some((e) => e.percent === 10 && e.phaseLabel.includes('正在切换赛场 · RMUL 2027 3V3'))).toBe(true);
+    expect(nonBlockingA.some((e) => e.percent === 30 && e.phaseLabel === '正在校验本地缓存…')).toBe(true);
+    expect(nonBlockingA.some((e) => e.percent === 55 && e.phaseLabel === '正在装配 3D 赛场与材质…')).toBe(true);
+    expect(nonBlockingA.some((e) => e.percent === 80 && e.phaseLabel === '正在预热渲染管线…')).toBe(true);
+    expect(nonBlockingA.some((e) => e.percent === 100 && e.phaseLabel.includes('首帧就绪'))).toBe(true);
     expect(switchEventsA[switchEventsA.length - 1]).toBeNull();
 
-    // Case B: Switch back to ALREADY cached 7V7 with fast in-memory GLB mount (< 35ms) -> ZERO progress popup!
+    // Strictly monotonic percentages across the switch lifecycle
+    const percentsA = nonBlockingA.map((e) => e.percent);
+    for (let i = 1; i < percentsA.length; i += 1) {
+      expect(percentsA[i]).toBeGreaterThanOrEqual(percentsA[i - 1]);
+    }
+
+    // Case B: Switch back to ALREADY cached 7V7 -> yields 1 rAF right after 10% BEFORE cache/GPU work,
+    // skips network download, reports 10% -> 30% -> 55% -> 80% -> 100% and dismisses cleanly with zero hold!
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+
+    const loadBundlesSpy = vi.spyOn(manager, 'loadBundlesWithDeps');
     const switchEventsB: Array<AssetLoadProgress | null> = [];
     const unsubProgressB = runtime.subscribeLoadProgress((p) => switchEventsB.push(p));
     const unsubFast = runtime.subscribeArenaAssetsReady((a, v) => {
-      // Mounts synchronously / immediately (<35ms)
+      runtime.reportArenaSwitchProgress(`${a}|${v}`, {
+        percent: 80,
+        phaseLabel: '正在预热渲染管线…',
+        currentFile: `arenas/${a}/field.glb`,
+      });
       runtime.notifyArenaVisualReady(a, v);
     });
 
-    await runtime.switchArenaPreview('rmuc2027_7v7', 'default_studio');
-    unsubFast();
-    unsubProgressB();
+    try {
+      const switchPromiseB = runtime.switchArenaPreview('rmuc2027_7v7', 'default_studio');
+      // Immediately on click tick BEFORE rAF fires: 10% overlay is ALREADY emitted, heavy bundle/GPU work has NOT started!
+      expect(switchEventsB.some((e) => e && !e.isBlocking && e.percent === 10 && e.phaseLabel === '正在切换赛场 · RMUC 2027 7V7')).toBe(true);
+      expect(loadBundlesSpy).not.toHaveBeenCalled();
+      expect(rafCallbacks.length).toBe(1);
 
-    const anyPopupB = switchEventsB.filter((e) => e !== null);
-    expect(anyPopupB).toHaveLength(0);
+      // Flush the 1-frame yield so the cached switch completes cleanly on Frame 1
+      const tResume = performance.now();
+      rafCallbacks.shift()!(tResume);
+      await switchPromiseB;
+      expect(performance.now() - tResume).toBeLessThan(120);
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      unsubFast();
+      unsubProgressB();
+    }
 
-    // Case C: Switch to ALREADY cached 3V3 with slow GLB mount (> 35ms) -> no download bar, transitions to "正在装配 3D 赛场..."
+    const nonBlockingB = switchEventsB.filter((e): e is AssetLoadProgress => Boolean(e && !e.isBlocking));
+    expect(nonBlockingB.some((e) => e.percent === 10 && e.phaseLabel === '正在切换赛场 · RMUC 2027 7V7')).toBe(true);
+    expect(nonBlockingB.some((e) => e.percent === 30 && e.phaseLabel === '正在校验本地缓存…')).toBe(true);
+    expect(nonBlockingB.some((e) => e.percent === 55 && e.phaseLabel === '正在装配 3D 赛场与材质…')).toBe(true);
+    expect(nonBlockingB.some((e) => e.percent === 80 && e.phaseLabel === '正在预热渲染管线…')).toBe(true);
+    expect(nonBlockingB.some((e) => e.percent === 100)).toBe(true);
+    expect(nonBlockingB.every((e) => e.totalBytes === 0)).toBe(true);
+    expect(switchEventsB[switchEventsB.length - 1]).toBeNull();
+
+    // Case C: Venue-only toggle on the SAME arena (7V7 default_studio -> none) stays instant with ZERO overlay popup
     const switchEventsC: Array<AssetLoadProgress | null> = [];
     const unsubProgressC = runtime.subscribeLoadProgress((p) => switchEventsC.push(p));
-    const unsubSlowCached = runtime.subscribeArenaAssetsReady((a, v) => {
-      setTimeout(() => runtime.notifyArenaVisualReady(a, v), 85);
+    const unsubVenue = runtime.subscribeArenaAssetsReady((a, v) => {
+      runtime.notifyArenaVisualReady(a, v);
     });
-
-    await runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
-    unsubSlowCached();
+    await runtime.switchArenaPreview('rmuc2027_7v7', 'none');
+    unsubVenue();
     unsubProgressC();
+    expect(switchEventsC.filter((e) => e !== null)).toHaveLength(0);
 
-    const popupsC = switchEventsC.filter((e): e is AssetLoadProgress => e !== null);
-    expect(popupsC.length).toBeGreaterThanOrEqual(1);
-    expect(popupsC.every((e) => !e.isBlocking && e.phaseLabel === '正在装配 3D 赛场...')).toBe(true);
-    expect(switchEventsC[switchEventsC.length - 1]).toBeNull();
+    // Case D: In-arena map switch via handleStartSolo (7V7 -> 3V3) emits identical non-blocking milestones
+    // and dismisses cleanly right after Frame 1 commits
+    const switchEventsD: Array<AssetLoadProgress | null> = [];
+    const unsubProgressD = runtime.subscribeLoadProgress((p) => switchEventsD.push(p));
+    const unsubSolo = runtime.subscribeArenaAssetsReady((a, v) => {
+      runtime.reportArenaSwitchProgress(`${a}|${v}`, {
+        percent: 80,
+        phaseLabel: '正在预热渲染管线…',
+        currentFile: `arenas/${a}/field.glb`,
+      });
+      runtime.notifyArenaVisualReady(a, v);
+    });
+    await runtime.handleStartSolo({
+      arenaId: 'rmul2027_3v3',
+      venueId: 'default_studio',
+      profileId: 'wheel_leg',
+      robotId: 0,
+      team: 'spectator',
+      controlSource: 'direct',
+    });
+    unsubSolo();
+    unsubProgressD();
 
+    const nonBlockingD = switchEventsD.filter((e): e is AssetLoadProgress => Boolean(e && !e.isBlocking));
+    expect(switchEventsD.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+    expect(nonBlockingD.some((e) => e.percent === 10 && e.phaseLabel === '正在切换赛场 · RMUL 2027 3V3')).toBe(true);
+    expect(nonBlockingD.some((e) => e.percent === 30 && e.phaseLabel === '正在校验本地缓存…')).toBe(true);
+    expect(nonBlockingD.some((e) => e.percent === 55 && e.phaseLabel === '正在装配 3D 赛场与材质…')).toBe(true);
+    expect(nonBlockingD.some((e) => e.percent === 80 && e.phaseLabel === '正在预热渲染管线…')).toBe(true);
+    expect(nonBlockingD.some((e) => e.percent === 100)).toBe(true);
+    expect(switchEventsD[switchEventsD.length - 1]).toBeNull();
+
+    // Case E: Backend engine switch routes cleanly onto unified non-blocking AssetLoadingOverlay
+    const switchEventsE: Array<AssetLoadProgress | null> = [];
+    const unsubProgressE = runtime.subscribeLoadProgress((p) => switchEventsE.push(p));
+    runtime.beginBackendSwitch('rmul2027_3v3', 'default_studio');
+    expect(switchEventsE.some((e) => e && !e.isBlocking && e.percent === 15 && e.phaseLabel === '正在切换渲染引擎…')).toBe(true);
+    runtime.notifyArenaVisualReady('rmul2027_3v3', 'default_studio');
+    await new Promise((r) => setTimeout(r, 35));
+    unsubProgressE();
+    expect(switchEventsE[switchEventsE.length - 1]).toBeNull();
+
+    runtime.session.dispose();
     manager.dispose();
   });
 
@@ -632,6 +724,195 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     });
     expect(readHydratedSessionInitials()).toBeNull();
 
+    manager.dispose();
+  });
+
+  it('pre-seeds non-blocking restore progress for all persisted screens, registers commands before async logger init, and never flickers null during bootstrap', async () => {
+    const manifest = makeTestManifest();
+    const { manager } = makeMockAssetManager(manifest);
+    const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+
+    savePersistedSession({
+      schemaVersion: 2,
+      appVersion: manifest.appVersion,
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+      screen: 'menu',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      selectedProfileId: 'wheel_leg',
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      controlSource: 'direct',
+      cameraMode: 3,
+      hadCompletedInitialLoad: true,
+    });
+
+    const runtime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      enableWasmWorker: false,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+    });
+
+    // Non-blocking restore progress is pre-seeded at t = 0 even for 'menu' persisted sessions
+    expect(runtime.getLastLoadProgress()).not.toBeNull();
+    expect(runtime.getLastLoadProgress()?.isBlocking).toBe(false);
+
+    // Delay initLoggerEnvironment to verify commands are registered synchronously BEFORE it resolves
+    let releaseLogger!: () => void;
+    vi.spyOn(runtime.engineBridge, 'initLoggerEnvironment').mockImplementation(
+      () => new Promise<void>((resolve) => { releaseLogger = resolve; }),
+    );
+
+    const detachViewport = runtime.attachViewportBootDriver();
+    const observed: Array<AssetLoadProgress | null> = [];
+    const unsub = runtime.subscribeLoadProgress((p) => observed.push(p));
+
+    const bootPromise = runtime.bootstrap();
+
+    // Before initLoggerEnvironment resolves: commands are ALREADY wired and ZERO null flicker occurred!
+    expect(typeof useAppStore.getState().commands.startSoloSession).toBe('function');
+    expect(typeof useAppStore.getState().commands.leaveToMenu).toBe('function');
+    expect(observed.every((e) => e !== null && !e.isBlocking)).toBe(true);
+
+    releaseLogger();
+    await bootPromise;
+
+    // Still zero null flicker while waiting for visual-ready
+    expect(observed.every((e) => e !== null && !e.isBlocking)).toBe(true);
+
+    // Notifying visual-ready completes and clears promptly (completeHoldMs = 0, no 180ms hold)
+    const tBeforeReady = performance.now();
+    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(observed[observed.length - 1]).toBeNull();
+    expect(performance.now() - tBeforeReady).toBeLessThan(150);
+
+    unsub();
+    detachViewport();
+    runtime.session.dispose();
+    manager.dispose();
+  });
+
+  it('fresh tab/open NEVER jumps into an old match from legacy localStorage or non-reload navigate, and triggers silent clean-slate on build stamp change', async () => {
+    const manifest = makeTestManifest();
+    const { manager } = makeMockAssetManager(manifest);
+    const clearCacheSpy = vi.spyOn(manager, 'clearCache');
+    const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+
+    // Case 1: Legacy pre-fix localStorage still contains an old 'arena' session while sessionStorage is empty (fresh tab)
+    window.localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: 2,
+        appVersion: manifest.appVersion,
+        buildVersion: 'old-build#1',
+        manifestHash: computeManifestHash(manifest),
+        savedAtMs: Date.now(),
+        screen: 'arena',
+        arenaId: 'rmul2027_3v3',
+        venueId: 'none',
+        selectedProfileId: 'wheel_leg',
+        selectedTeam: 'red',
+        selectedRobotId: 3,
+        controlSource: 'direct',
+        cameraMode: 1,
+        hadCompletedInitialLoad: true,
+      }),
+    );
+    window.localStorage.setItem('simmaster.legacy.pref', 'stale');
+
+    // Synchronous store hydration MUST return null (stays on Main Menu) and scrub legacy localStorage key
+    expect(readHydratedSessionInitials()).toBeNull();
+    expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+
+    const runtime1 = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      enableWasmWorker: false,
+      visualReadyTimeoutMs: 120,
+      registerGlobalDiag: false,
+      buildVersion: 'new-build#2',
+    });
+    const unsub1 = runtime1.subscribeArenaAssetsReady((a, v) => {
+      runtime1.notifyArenaVisualReady(a, v);
+    });
+    await runtime1.bootstrap();
+    unsub1();
+
+    // Landed cleanly on Main Menu, wiped stale caches silently (NO VersionUpdatedModal on fresh open!), and recorded new build stamp
+    expect(useAppStore.getState().screen).toBe('menu');
+    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(false);
+    expect(clearCacheSpy).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem('simmaster.legacy.pref')).toBeNull();
+    expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(BUILD_STAMP_STORAGE_KEY)).toBeTruthy();
+    expect(loadBuildStamp()?.buildVersion).toBe('new-build#2');
+    runtime1.session.dispose();
+
+    // Case 2: Non-reload 'navigate' into '/' MUST stay on Main Menu even if sessionStorage had an 'arena' entry!
+    useAppStore.getState().resetStore();
+    clearCacheSpy.mockClear();
+    saveBuildStamp({
+      schemaVersion: 1,
+      buildVersion: 'new-build#2',
+      appVersion: manifest.appVersion,
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+    });
+    savePersistedSession({
+      schemaVersion: 2,
+      appVersion: manifest.appVersion,
+      buildVersion: 'new-build#2',
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+      screen: 'arena',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      selectedProfileId: 'wheel_leg',
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      controlSource: 'direct',
+      cameraMode: 1,
+      hadCompletedInitialLoad: true,
+    });
+
+    const navSpy = vi
+      .spyOn(performance, 'getEntriesByType')
+      .mockImplementation((type: string) =>
+        type === 'navigation' ? ([{ type: 'navigate' }] as unknown as PerformanceEntryList) : [],
+      );
+
+    expect(readHydratedSessionInitials()).toBeNull();
+
+    const runtime2 = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      enableWasmWorker: false,
+      visualReadyTimeoutMs: 120,
+      registerGlobalDiag: false,
+      buildVersion: 'new-build#2',
+    });
+    const unsub2 = runtime2.subscribeArenaAssetsReady((a, v) => {
+      runtime2.notifyArenaVisualReady(a, v);
+    });
+    await runtime2.bootstrap();
+    unsub2();
+    navSpy.mockRestore();
+
+    expect(useAppStore.getState().screen).toBe('menu');
+    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(false);
+    expect(clearCacheSpy).not.toHaveBeenCalled();
+
+    runtime2.session.dispose();
     manager.dispose();
   });
 });

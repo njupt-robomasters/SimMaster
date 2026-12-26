@@ -123,20 +123,16 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     // P1 #11: exact reset warning
     expect(html).toContain('一键重置所有设置项，请谨慎使用');
 
-    // P1 #12: exact 2 decode options
-    expect(html).toContain('>自动调节<');
-    expect(html).toContain('>强制软解<');
-    expect(html).not.toContain('硬件解码');
-    expect(html).not.toContain('软件解码');
+    // P1 #12: real wired imaging & quality controls (zero hollow VSync/decode controls)
+    expect(html).toContain('图传方向');
+    expect(html).toContain('图传成像');
+    expect(html).toContain('画质预设');
+    expect(html).not.toContain('垂直同步');
 
-    // P1 #13-#16: exact 4 official tooltip strings
+    // P1 #13-#16: exact official tooltip strings for wired controls
     expect(html).toContain(
       '每局比赛需设置机器人性能，准备及自检阶段允许修改性能设置，比赛过程中不允许修改已有性能设置；若比赛前未手动选择，比赛开始后底盘和发射机构类型将被系统设置为指定类型',
     );
-    expect(html).toContain(
-      '推荐自动模式，系统将自动选择信道。如自动模式将多台设备分配至同一信道，可手动为设备分配信道。信道切换需要同步时间，请勿频繁切换。',
-    );
-    expect(html).toContain('启用垂直同步可以显著减少屏幕撕裂现象，但可能会增加画面延迟');
     expect(html).toContain('自定义客户端和官方客户端同时仅能通过一个来源生成发送给机器人的键鼠指令。');
 
     // P1 #17: logged-in circular green ✓ check icon (#8AE59D)

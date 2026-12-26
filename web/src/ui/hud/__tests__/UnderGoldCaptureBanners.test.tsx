@@ -17,6 +17,7 @@ import {
   RefereeTerritoryKind,
 } from '@/sim/referee';
 import { derive3v3ControlZones } from '../hudUtils';
+import { CONTROL_ZONE_COLORS, ControlZoneStrip } from '../ControlZoneStrip';
 import {
   CAPTURE_BANNER_COLORS,
   UnderGoldCaptureBanners,
@@ -192,8 +193,47 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     const retStart = evaluateTerritoryBanner(retreatingSnap, 103, 0);
     expect(retStart!.mode).toBe('retreat');
     expect(retStart!.value).toBeCloseTo(0.5, 4);
+    expect(retStart!.barColor).toBe(CAPTURE_BANNER_COLORS.blue);
+    expect(retStart!.barColor).toBe('#1FA4F5');
     expect(retStart!.text).toContain('前哨阵地占领回退中');
     expect(retStart!.text).toContain('0.5s / 5.0s');
+
+    // Red attacking Blue's outpost uses vivid official RoboMaster Red (#FF4655) and keeps it on retreat & recovery
+    const blueOutpostRfid = 1 << 9; // Blue Outpost point bit 9
+    const redAttacker = makeRobot({ robotId: 3, team: 'red', rfidMask1: blueOutpostRfid });
+    const redCapturingBlueSnap = makeSnapshot({
+      robots: [redAttacker, makeRobot({ robotId: 103, team: 'blue' })],
+      territories: [
+        makeTerritory({
+          team: 'blue',
+          fullOwner: 'blue',
+          captureProgressSeconds: 2.2,
+          redActive: true,
+          blueActive: false,
+        }),
+      ],
+    });
+    const redCap = evaluateTerritoryBanner(redCapturingBlueSnap, 3, 0);
+    expect(redCap!.mode).toBe('capture');
+    expect(redCap!.barColor).toBe('#FF4655');
+    expect(redCap!.accentColor).toBe('#FF4655');
+
+    const redRetreatSnap = makeSnapshot({
+      robots: [makeRobot({ robotId: 3, team: 'red', rfidMask1: 0 }), makeRobot({ robotId: 103, team: 'blue' })],
+      territories: [
+        makeTerritory({
+          team: 'blue',
+          fullOwner: 'blue',
+          captureProgressSeconds: 1.4,
+          redActive: false,
+          blueActive: false,
+        }),
+      ],
+    });
+    const redRet = evaluateTerritoryBanner(redRetreatSnap, 3, 0);
+    expect(redRet!.mode).toBe('retreat');
+    expect(redRet!.barColor).toBe('#FF4655');
+    expect(redRet!.accentColor).toBe('#FF4655');
 
     const retMid = evaluateTerritoryBanner(retreatingSnap, 103, 0.3);
     expect(retMid!.value).toBeCloseTo(0.2, 4);
@@ -403,12 +443,12 @@ describe('UnderGoldCaptureBanners — 3V3 ControlZoneStrip 3-Card Row', () => {
       [1, '蓝方高地'],
     ]);
 
-    // Red High Ground rising: 2.5 + 0.5 = 3.0/5
+    // Red High Ground rising: 2.5 + 0.5 = 3.0/5 in vivid official RoboMaster Red (#FF4655)
     expect(cards[0].progressSeconds).toBeCloseTo(3.0, 4);
     expect(cards[0].timeText).toBe('3.0/5');
     expect(cards[0].statusText).toBe('红方占领中');
-    expect(cards[0].color).toBe('#FF8993');
-    expect(cards[0].borderColor).toBe('#FF8993');
+    expect(cards[0].color).toBe('#FF4655');
+    expect(cards[0].borderColor).toBe('#FF4655');
 
     // Center Control Zone contested: frozen at 1.8/5 with #FFD376 border
     expect(cards[1].contested).toBe(true);
@@ -418,12 +458,12 @@ describe('UnderGoldCaptureBanners — 3V3 ControlZoneStrip 3-Card Row', () => {
     expect(cards[1].borderColor).toBe('#FFD376');
     expect(cards[1].animate).toBe(false);
 
-    // Blue High Ground vacated: decaying 4.0 - 0.5 = 3.5/5
+    // Blue High Ground vacated: decaying 4.0 - 0.5 = 3.5/5 in vivid official RoboMaster Blue (#1FA4F5)
     expect(cards[2].owner).toBe('blue');
     expect(cards[2].progressSeconds).toBeCloseTo(3.5, 4);
     expect(cards[2].timeText).toBe('3.5/5');
     expect(cards[2].statusText).toBe('蓝方已占领');
-    expect(cards[2].color).toBe('#79CDFF');
+    expect(cards[2].color).toBe('#1FA4F5');
 
     const html = renderToStaticMarkup(
       React.createElement(UnderGoldCaptureBanners, {
@@ -441,6 +481,27 @@ describe('UnderGoldCaptureBanners — 3V3 ControlZoneStrip 3-Card Row', () => {
     expect(html).toContain('3.5/5');
     expect(html).toContain('data-zone-contested="true"');
     expect(html).toContain('data-border-color="#FFD376"');
+    expect(html).toContain('#FF4655');
+    expect(html).toContain('#1FA4F5');
+    expect(html).not.toContain('#FF8993');
+    expect(html).not.toContain('#79CDFF');
+
+    // Standalone ControlZoneStrip uses the same vivid official RoboMaster Red & Blue palette
+    expect(CONTROL_ZONE_COLORS.red).toBe('#FF4655');
+    expect(CONTROL_ZONE_COLORS.blue).toBe('#1FA4F5');
+    const stripHtml = renderToStaticMarkup(
+      React.createElement(ControlZoneStrip, {
+        zones: derive3v3ControlZones(snap3v3),
+        width: 522,
+      }),
+    );
+    expect(stripHtml).toContain('data-control-zone-strip');
+    expect(stripHtml).toContain('data-zone-color="#FF4655"');
+    expect(stripHtml).toContain('data-zone-color="#1FA4F5"');
+    expect(stripHtml).toContain('#E63946');
+    expect(stripHtml).toContain('#28B2FF');
+    expect(stripHtml).not.toContain('#FF8993');
+    expect(stripHtml).not.toContain('#79CDFF');
   });
 });
 

@@ -256,11 +256,7 @@ export class AssetManager {
       }>;
     }>;
   }> {
-    const allMeta = await this.storage.getAllMeta();
-    const metaByPath = new Map<string, CachedAssetMeta>();
-    for (const meta of allMeta) {
-      metaByPath.set(meta.path, meta);
-    }
+    const metaByPath = await this.storage.getMetaMap();
 
     const origin =
       typeof window !== 'undefined' && window.location?.origin
@@ -622,19 +618,19 @@ export class AssetManager {
 
     const toFetch: Array<{ entry: AssetFileEntry; isUpdate: boolean }> = [];
 
-    // Phase 1: Hash freshness check against atomic IndexedDB record (metadata + blob).
+    // Phase 1: Hash freshness check against in-memory metadata index (single pass, zero per-file IDB reads).
+    const metaMap = await this.storage.getMetaMap();
     for (const entry of uniqueFiles) {
-      const record = await this.storage.getRecord(entry.path);
+      const meta = metaMap.get(entry.path);
       if (
-        record &&
-        record.sha256 === entry.sha256 &&
-        record.blob &&
-        (entry.sizeBytes === 0 || record.blob.size > 0)
+        meta &&
+        meta.sha256 === entry.sha256 &&
+        (entry.sizeBytes === 0 || meta.sizeBytes > 0)
       ) {
         cachedFileCount += 1;
         cachedBytes += entry.sizeBytes;
       } else {
-        toFetch.push({ entry, isUpdate: Boolean(record && record.sha256 !== entry.sha256) });
+        toFetch.push({ entry, isUpdate: Boolean(meta && meta.sha256 !== entry.sha256) });
       }
     }
 
@@ -968,12 +964,13 @@ export class AssetManager {
     }
   }
 
-  async getBlob(relPath: string): Promise<Blob | null> {
-    const normalized = normalizeAssetPath(relPath);
+  private async getRecordOrFetch(
+    normalized: string,
+  ): Promise<{ blob: Blob; sha256: string } | null> {
     const entry = this.filesByPath.get(normalized);
     const cachedRecord = await this.storage.getRecord(normalized);
     if (cachedRecord && (!entry || cachedRecord.sha256 === entry.sha256)) {
-      return cachedRecord.blob;
+      return { blob: cachedRecord.blob, sha256: cachedRecord.sha256 };
     }
 
     if (!entry) return null;
@@ -1006,7 +1003,13 @@ export class AssetManager {
       },
       blob,
     );
-    return blob;
+    return { blob, sha256: entry.sha256 };
+  }
+
+  async getBlob(relPath: string): Promise<Blob | null> {
+    const normalized = normalizeAssetPath(relPath);
+    const resolved = await this.getRecordOrFetch(normalized);
+    return resolved?.blob ?? null;
   }
 
   /**
@@ -1178,8 +1181,8 @@ export class AssetManager {
   async getJson<T = unknown>(relPath: string): Promise<T | null> {
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
-    const existingRecord = await this.storage.getRecord(normalized);
-    if (!existingRecord && !entry) return null;
+    const existingMeta = await this.storage.getMeta(normalized);
+    if (!existingMeta && !entry) return null;
     try {
       return await this.decodeWithSelfHeal<T>(normalized, async (blob) => {
         const text = await blob.text();
@@ -1195,20 +1198,21 @@ export class AssetManager {
 
   async getObjectUrl(relPath: string): Promise<string | null> {
     const normalized = normalizeAssetPath(relPath);
-    const meta = await this.storage.getMeta(normalized);
     const expectedSha = this.filesByPath.get(normalized)?.sha256;
     const existing = this.objectUrls.get(normalized);
-    if (
-      existing &&
-      meta &&
-      existing.sha256 === meta.sha256 &&
-      (!expectedSha || meta.sha256 === expectedSha)
-    ) {
-      return existing.url;
+    if (existing) {
+      const cachedMeta = await this.storage.getMeta(normalized);
+      if (
+        cachedMeta &&
+        existing.sha256 === cachedMeta.sha256 &&
+        (!expectedSha || cachedMeta.sha256 === expectedSha)
+      ) {
+        return existing.url;
+      }
     }
 
-    const blob = await this.getBlob(normalized);
-    if (!blob) return null;
+    const resolved = await this.getRecordOrFetch(normalized);
+    if (!resolved) return null;
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
       return this.getAssetUrl(normalized);
@@ -1217,9 +1221,8 @@ export class AssetManager {
     if (existing) {
       URL.revokeObjectURL(existing.url);
     }
-    const latestMeta = meta ?? (await this.storage.getMeta(normalized));
-    const url = URL.createObjectURL(blob);
-    this.objectUrls.set(normalized, { url, sha256: latestMeta?.sha256 ?? '' });
+    const url = URL.createObjectURL(resolved.blob);
+    this.objectUrls.set(normalized, { url, sha256: resolved.sha256 });
     return url;
   }
 
@@ -1234,11 +1237,7 @@ export class AssetManager {
   }
 
   async getCacheSummary(): Promise<AssetCacheSummary> {
-    const allMeta = await this.storage.getAllMeta();
-    const metaByPath = new Map<string, CachedAssetMeta>();
-    for (const meta of allMeta) {
-      metaByPath.set(meta.path, meta);
-    }
+    const metaByPath = await this.storage.getMetaMap();
 
     const bundleSummaries: AssetCacheSummary['bundles'] = [];
     let totalCachedBytes = 0;
@@ -1269,7 +1268,7 @@ export class AssetManager {
       }
     } else {
       const grouped = new Map<string, { files: number; bytes: number }>();
-      for (const meta of allMeta) {
+      for (const meta of metaByPath.values()) {
         totalCachedFiles += 1;
         totalCachedBytes += meta.sizeBytes;
         const entry = grouped.get(meta.bundleId) ?? { files: 0, bytes: 0 };

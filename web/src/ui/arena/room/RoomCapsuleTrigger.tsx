@@ -47,16 +47,17 @@ export function RoomCapsuleTrigger({
       <div className="flex flex-col gap-[2px] min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: isMigrated ? SM_THEME.amber : hasRoom ? SM_THEME.greenBright : SM_THEME.blue }} />
-          <span className="text-[11.5px] font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
-          {roomCode && (
+          <span className="text-[11.5px] leading-none font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
+          {!expanded && roomCode && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onCopyCode(); }}
               title="点击复制房间号"
-              className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#F4C461] hover:text-[#FFE099] cursor-pointer"
+              data-capsule-room-code
+              className="inline-flex items-center gap-0.5 text-[10px] leading-none font-mono font-semibold text-[#7CE6FC] hover:text-white cursor-pointer shrink-0"
             >
-              <span>#{roomCode}</span>
-              {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-75" />}
+              <span className="leading-none">#{roomCode}</span>
+              {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-80" />}
             </button>
           )}
         </div>

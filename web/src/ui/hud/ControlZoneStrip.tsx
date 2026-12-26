@@ -10,10 +10,22 @@ export interface ControlZoneStripProps {
   className?: string;
 }
 
-const COLOR_RED = '#FF8993';
-const COLOR_BLUE = '#79CDFF';
-const COLOR_NEUTRAL = '#B8C7DB';
-const COLOR_CONTESTED = '#FFD376';
+export const CONTROL_ZONE_COLORS = {
+  red: '#FF4655',
+  redDeep: '#E63946',
+  redBarGradient: 'linear-gradient(90deg, #E63946 0%, #FF4655 100%)',
+  redOwnedBg: 'linear-gradient(90deg, rgba(230, 57, 70, 0.32) 0%, rgba(16, 18, 28, 0.92) 100%)',
+  redCapturingBg: 'linear-gradient(90deg, rgba(230, 57, 70, 0.18) 0%, rgba(12, 18, 28, 0.92) 100%)',
+  blue: '#1FA4F5',
+  blueBright: '#28B2FF',
+  blueBarGradient: 'linear-gradient(90deg, #1FA4F5 0%, #28B2FF 100%)',
+  blueOwnedBg: 'linear-gradient(90deg, rgba(31, 164, 245, 0.32) 0%, rgba(12, 20, 32, 0.92) 100%)',
+  blueCapturingBg: 'linear-gradient(90deg, rgba(31, 164, 245, 0.18) 0%, rgba(12, 20, 32, 0.92) 100%)',
+  neutral: '#B8C7DB',
+  neutralBg: 'rgba(10, 24, 34, 0.90)',
+  track: '#1A2736',
+  contested: '#FFD376',
+} as const;
 
 /**
  * 1:1 port of `SimMaster.Shell.Controls.ControlZoneStrip` for RMUL 2027 3V3:
@@ -51,8 +63,28 @@ export function ControlZoneStrip({
                 ? 'blue'
                 : null);
           const color =
-            team === 'red' ? COLOR_RED : team === 'blue' ? COLOR_BLUE : COLOR_NEUTRAL;
-          const borderColor = z.contested ? COLOR_CONTESTED : color;
+            team === 'red'
+              ? CONTROL_ZONE_COLORS.red
+              : team === 'blue'
+                ? CONTROL_ZONE_COLORS.blue
+                : CONTROL_ZONE_COLORS.neutral;
+          const borderColor = z.contested ? CONTROL_ZONE_COLORS.contested : color;
+          const cardBackground =
+            team === 'red'
+              ? z.owner
+                ? CONTROL_ZONE_COLORS.redOwnedBg
+                : CONTROL_ZONE_COLORS.redCapturingBg
+              : team === 'blue'
+                ? z.owner
+                  ? CONTROL_ZONE_COLORS.blueOwnedBg
+                  : CONTROL_ZONE_COLORS.blueCapturingBg
+                : CONTROL_ZONE_COLORS.neutralBg;
+          const barBackground =
+            team === 'red'
+              ? CONTROL_ZONE_COLORS.redBarGradient
+              : team === 'blue'
+                ? CONTROL_ZONE_COLORS.blueBarGradient
+                : CONTROL_ZONE_COLORS.neutral;
           const pct = Math.max(
             0,
             Math.min(100, (z.progressSec / Math.max(0.1, z.maxProgressSec)) * 100),
@@ -67,9 +99,12 @@ export function ControlZoneStrip({
               key={z.id}
               className="flex h-[34px] flex-col justify-between rounded-[3px] px-[5px] py-[2px]"
               style={{
-                background: 'rgba(10, 24, 34, 0.90)',
+                background: cardBackground,
                 border: `1px solid ${borderColor}`,
               }}
+              data-control-zone-id={z.id}
+              data-zone-color={color}
+              data-border-color={borderColor}
             >
               <div className="flex items-center justify-between gap-1 text-[11.5px] leading-none">
                 <span className="truncate font-medium text-white">{z.title}</span>
@@ -78,10 +113,13 @@ export function ControlZoneStrip({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <div className="h-[4px] flex-1 overflow-hidden rounded-full bg-[#314455]">
+                <div
+                  className="h-[4px] flex-1 overflow-hidden rounded-full"
+                  style={{ background: CONTROL_ZONE_COLORS.track }}
+                >
                   <div
                     className="h-full transition-[width] duration-100"
-                    style={{ width: `${pct.toFixed(1)}%`, background: color }}
+                    style={{ width: `${pct.toFixed(1)}%`, background: barBackground }}
                   />
                 </div>
                 <span className="shrink-0 font-mono text-[10px] leading-none text-white">

@@ -10,7 +10,7 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { audioManager } from '@/audio';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
-import { useAppStore } from '@/store';
+import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
   ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp,
@@ -147,7 +147,7 @@ function deriveHudHostMigration(
       hostMigration.status === 'degraded-partial-mesh'
         ? `部分节点 P2P 不互通（${hostMigration.unreachablePeerIds.length} 个孤岛节点正在尝试重连）`
         : hostMigration.status === 'migrated'
-          ? '原房主暂时离线，已自动切换代理房主；原房主回归后将自动交回权限'
+          ? '原房主离线，当前由代理房主暂管；原房主重连后恢复权限'
           : undefined,
   };
 }
@@ -164,7 +164,6 @@ export function ArenaViewport() {
   const controllerRef = useRef<ArenaViewportController | null>(null);
   const hasShownAnyFrameRef = useRef(false);
   const [freezeVisible, setFreezeVisible] = useState(false);
-  const [transitionHint, setTransitionHint] = useState<string | null>(null);
   const selected3dMarkers = useSelected3dMarkers();
 
   const screen = useAppStore((s) => s.screen);
@@ -198,12 +197,12 @@ export function ArenaViewport() {
 
   const [visualReadyKey, setVisualReadyKey] = useState<string | null>(() => simMasterRuntime.getActiveVisualReadyKey());
   const arenaVisualReady = visualReadyKey === `${arenaId}|${venueId}`;
+  const keepCanvasOpaque = arenaVisualReady || hasShownAnyFrameRef.current;
 
   useEffect(() => {
     if (arenaVisualReady) {
       hasShownAnyFrameRef.current = true;
       setFreezeVisible(false);
-      setTransitionHint(null);
     }
   }, [arenaVisualReady]);
 
@@ -311,7 +310,10 @@ export function ArenaViewport() {
         onOpenOscilloscope: () => useAppStore.getState().toggleOverlay('oscilloscope'),
         onOpenVt13: () => {
           const st = useAppStore.getState();
-          if (st.screen !== 'arena' || st.controlSource !== 'mcu') { if (st.openOverlays.vt13) st.closeOverlay('vt13'); return; }
+          if (st.screen !== 'arena' || st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
+            if (st.openOverlays.vt13) st.closeOverlay('vt13');
+            return;
+          }
           st.toggleOverlay('vt13');
         },
         onToggleFullscreen: togglePlatformFullscreen,
@@ -479,17 +481,20 @@ export function ArenaViewport() {
   useEffect(() => {
     inputAdapter.setKeyBindings(keyBindings);
     inputAdapter.setCameraMode(cameraMode);
-    inputAdapter.setSuspended(anyModalOpen);
+    inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
     inputAdapter.setDriverContext({
       isLoggedInPlayer: isArenaScreen && !isSpectator,
       robotActiveOnline: isArenaScreen && !isSpectator && Boolean(localMatchRobot?.isOnline ?? true),
-      allowDirectDrive: lobbyRules.allowDirectControl && hudUiPrefs.keyboardControlSource === 'official',
+      allowDirectDrive: (isMcuMode || lobbyRules.allowDirectControl) && hudUiPrefs.keyboardControlSource === 'official',
+      allowExtraCameras: lobbyRules.allowExtraCameras,
+      allowRobotUpright: lobbyRules.allowRobotUpright,
       canActivatePowerRune,
       robotCapabilities: activeRobotCapabilities,
     });
   }, [
-    inputAdapter, keyBindings, cameraMode, anyModalOpen, isArenaScreen, isSpectator,
-    localMatchRobot?.isOnline, lobbyRules.allowDirectControl, hudUiPrefs.keyboardControlSource,
+    inputAdapter, keyBindings, cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
+    localMatchRobot?.isOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
+    lobbyRules.allowRobotUpright, hudUiPrefs.keyboardControlSource,
     canActivatePowerRune, activeRobotCapabilities,
   ]);
 
@@ -519,12 +524,32 @@ export function ArenaViewport() {
     inputAdapter.clearTransientInputs();
   }, [inputAdapter, selectedProfileId, selectedRobotId, activeRobotCapabilities]);
 
+  const mcuRemoteTargetRef = useRef<string>('');
+  const isMcuDriver = isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0;
   useEffect(() => {
-    if ((!isArenaScreen || !isMcuMode) && useAppStore.getState().openOverlays.vt13) useAppStore.getState().closeOverlay('vt13');
-  }, [isArenaScreen, isMcuMode]);
+    const st = useAppStore.getState();
+    if (!isMcuDriver) {
+      mcuRemoteTargetRef.current = '';
+      if (st.openOverlays.vt13) {
+        st.closeOverlay('vt13');
+      }
+      return;
+    }
+
+    const targetKey = `${arenaId}|${selectedRobotId}|${selectedProfileId}`;
+    if (mcuRemoteTargetRef.current !== targetKey) {
+      mcuRemoteTargetRef.current = targetKey;
+      st.setVt13State({
+        ...DEFAULT_VT13_STATE,
+        leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean],
+        pressedKeys: {},
+      });
+      st.openOverlay('vt13');
+    }
+  }, [isMcuDriver, arenaId, selectedRobotId, selectedProfileId]);
 
   useEffect(() => {
-    if (!isArenaScreen || anyModalOpen) { setActiveKeys({}); return; }
+    if (!isArenaScreen || anyModalOpen || !keepCanvasOpaque) { setActiveKeys({}); return; }
     const onDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement) {
         if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA') return;
@@ -541,7 +566,7 @@ export function ArenaViewport() {
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
     return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); };
-  }, [isArenaScreen, anyModalOpen]);
+  }, [isArenaScreen, anyModalOpen, keepCanvasOpaque]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -563,7 +588,8 @@ export function ArenaViewport() {
     return () => {
       if (hasShownAnyFrameRef.current && freezeCanvasRef.current && ctrl.drawLastFrameToCanvas(freezeCanvasRef.current)) {
         setFreezeVisible(true);
-        setTransitionHint('正在切换渲染引擎…');
+        const stNow = useAppStore.getState();
+        simMasterRuntime.beginBackendSwitch(stNow.arenaId, stNow.venueId);
       }
       ctrl.dispose();
       if (controllerRef.current === ctrl) controllerRef.current = null;
@@ -580,6 +606,8 @@ export function ArenaViewport() {
       setSupplyModal('none');
       setBigMapOpen(false);
       setMinimapPings([]);
+      setNotices([]);
+      setHitMarker(null);
     }
     if (
       arenaChanged &&
@@ -588,12 +616,16 @@ export function ArenaViewport() {
       controllerRef.current?.drawLastFrameToCanvas(freezeCanvasRef.current)
     ) {
       setFreezeVisible(true);
-      setTransitionHint('正在切换赛场…');
     }
     controllerRef.current?.requestArenaSwitch(arenaId, venueId);
   }, [arenaId, venueId]);
   useEffect(() => { controllerRef.current?.ensureRobotModelIfInArena(isArenaScreen, selectedProfileId); }, [isArenaScreen, selectedProfileId]);
-  useEffect(() => { controllerRef.current?.applyRenderQuality(renderQuality); }, [renderQuality]);
+  useEffect(() => {
+    controllerRef.current?.applyRenderQuality({
+      ...renderQuality,
+      showOverheadHealthBars: renderQuality.showOverheadHealthBars && lobbyRules.allowOverheadHealthBars,
+    });
+  }, [renderQuality, lobbyRules.allowOverheadHealthBars]);
   useEffect(() => {
     controllerRef.current?.configureIndustrialCamera({
       enabled: capabilities.localEngineConnected && sensorsStatus.enabled,
@@ -758,7 +790,6 @@ export function ArenaViewport() {
     return latestRenderFrame.robots.find((r) => r.robotId === targetId) ?? latestRenderFrame.robots[0] ?? null;
   }, [latestRenderFrame, isSpectator, selectedRobotId, spectatorAttachedRobotId]);
 
-  const keepCanvasOpaque = arenaVisualReady || hasShownAnyFrameRef.current;
   const isReversedOnboardView =
     hudUiPrefs.videoOrientation === 'reversed' &&
     (cameraMode === 1 || renderQuality.previewAimbotCamera);
@@ -778,7 +809,13 @@ export function ArenaViewport() {
         data-pointer-captured={pointerCaptured ? 'true' : undefined}
         className={`block w-full h-full transition-opacity duration-300 ease-out ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
-        } ${isArenaScreen ? (pointerCaptured ? 'cursor-none' : 'cursor-default') : 'pointer-events-none'}`}
+        } ${
+          !isArenaScreen || !keepCanvasOpaque
+            ? 'pointer-events-none'
+            : pointerCaptured
+              ? 'cursor-none'
+              : 'cursor-default'
+        }`}
       />
       <canvas
         ref={freezeCanvasRef}
@@ -787,14 +824,6 @@ export function ArenaViewport() {
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {freezeVisible && transitionHint && (
-        <div
-          role="status"
-          className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-[62] px-3.5 py-1.5 rounded-full bg-[#09101a]/82 border border-[#2c4a6b] text-[12px] text-[#dcebf9] backdrop-blur-sm shadow-lg"
-        >
-          {transitionHint}
-        </div>
-      )}
       {isArenaScreen && openOverlays.oscilloscope && latestRenderFrame && markerTargetRobot && selected3dMarkers.size > 0 && (
         <Robot3dMarkerOverlay
           cameraPos={latestRenderFrame.mainCamera.position}
@@ -812,10 +841,8 @@ export function ArenaViewport() {
 
       {isArenaScreen && (
         <div
-          data-arena-hud-ready={keepCanvasOpaque ? 'true' : 'false'}
-          className={`relative z-10 transition-opacity duration-300 ease-out ${
-            keepCanvasOpaque ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
+          data-arena-hud-ready={snapshot.arenaId === arenaId ? 'true' : 'false'}
+          className="relative z-10 opacity-100"
         >
           <ArenaHudRoot
             snapshot={snapshot}
@@ -830,7 +857,7 @@ export function ArenaViewport() {
             minimapRobots={minimapRobots}
             observerPose={observerPose}
             minimapPings={minimapPings}
-            showCrosshair={cameraMode === 1 && hudUiPrefs.showCrosshair}
+            showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
             showMinimap={hudUiPrefs.showMinimap}
             showCustomUi={hudUiPrefs.showCustomUi && !customUiCleared}
             showTopRightStats={false}
@@ -891,7 +918,6 @@ export function ArenaViewport() {
                   onRefereeCommand={(a, t, v) => { useAppStore.getState().commands.applyRefereeCommand?.(a, t, v); }}
                   onPropsPatch={(p) => useAppStore.getState().commands.applyPropOverride?.(p)}
                   onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)}
-                  onLaunchDart={(team, target) => useAppStore.getState().commands.launchDartTest?.(team, target)}
                 />
               ) : undefined
             }
@@ -923,7 +949,12 @@ export function ArenaViewport() {
               oscilloscopeOpen={openOverlays.oscilloscope} vt13Open={openOverlays.vt13}
               onSelectCameraMode={handleSelectCameraMode}
               onOpenOscilloscope={() => useAppStore.getState().toggleOverlay('oscilloscope')}
-              onOpenVt13={() => { const st = useAppStore.getState(); if (st.controlSource === 'mcu') st.toggleOverlay('vt13'); }}
+              onOpenVt13={() => {
+                const st = useAppStore.getState();
+                if (st.controlSource === 'mcu' && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0) {
+                  st.toggleOverlay('vt13');
+                }
+              }}
               onToggleFullscreen={togglePlatformFullscreen}
               onOpenMenu={() => useAppStore.getState().toggleOverlay('settings')}
             />

@@ -105,6 +105,14 @@ public sealed record SimRenderStatusDto(
     string BackendName,
     string ActiveGpu);
 
+public sealed record SensorSerialNodeInfoDto(
+    string BoardName,
+    string PeripheralName,
+    string DevicePath,
+    bool Opened,
+    double? TxBytesPerSec = null,
+    double? RxBytesPerSec = null);
+
 public sealed record SensorsBridgeStatusDto(
     bool Enabled,
     int UsbipPort,
@@ -122,7 +130,26 @@ public sealed record SensorsBridgeStatusDto(
     long Mid360PointsPerSec,
     string SelectedWslDistro,
     IReadOnlyList<string> AvailableWslDistros,
-    string? LastError);
+    string? LastError,
+    bool CdcSerialEnabled = true,
+    double? CameraExposureMs = null,
+    double? CameraGainDb = null,
+    IReadOnlyList<string>? CameraNodes = null,
+    string? CameraVendorProduct = null,
+    string? CameraModelName = null,
+    string? CameraSerialNumber = null,
+    string? CameraCustomName = null,
+    string? CameraDeviceName = null,
+    string? CameraSymlink = null,
+    IReadOnlyList<SensorSerialNodeInfoDto>? SerialNodes = null,
+    string? SerialVendorProduct = null,
+    string? SerialDeviceName = null,
+    string? SerialSerialNumber = null,
+    string? SerialSymlink = null,
+    string? LidarSourceIp = null,
+    int? LidarPointHz = null,
+    int? LidarImuHz = null,
+    double? LidarNoiseMm = null);
 
 public sealed record McuBoardTelemetryDto(
     string BoardId,
@@ -138,7 +165,10 @@ public sealed record McuBoardTelemetryDto(
     double CanRxRateHz,
     long UartTxBytes,
     long UartRxBytes,
-    string? FaultText);
+    string? FaultText,
+    bool GdbEnabled = false,
+    long UptimeUs = 0,
+    bool UserFirmware = false);
 
 public sealed record EngineWelcomePayload(
     int ProtocolVersion,
@@ -250,7 +280,23 @@ public sealed record SensorsConfigurePayload(
     string? Mid360TargetHost = null,
     int? Mid360TargetPort = null,
     bool? CdcSerialEnabled = null,
-    int? UsbipPort = null);
+    int? UsbipPort = null,
+    double? CameraExposureMs = null,
+    double? CameraGainDb = null,
+    string? CameraVendorProduct = null,
+    string? CameraModelName = null,
+    string? CameraSerialNumber = null,
+    string? CameraCustomName = null,
+    string? CameraDeviceName = null,
+    string? CameraSymlink = null,
+    string? SerialVendorProduct = null,
+    string? SerialDeviceName = null,
+    string? SerialSerialNumber = null,
+    string? SerialSymlink = null,
+    string? LidarSourceIp = null,
+    int? LidarPointHz = null,
+    int? LidarImuHz = null,
+    double? LidarNoiseMm = null);
 
 public sealed record SensorsWslListResponseDto(
     IReadOnlyList<string> Distros,
@@ -473,7 +519,11 @@ public sealed record McuStartHilPayload(
     int? Mips = null,
     double? WheelFriction = null,
     double? SupplyVoltage = null,
-    double? PublishHz = null);
+    double? PublishHz = null,
+    double? BatteryResistanceMilliOhm = null,
+    bool? GdbEnabled = null,
+    int? GdbPort = null,
+    int? TclPort = null);
 
 public sealed record McuStopHilPayload(
     string? Reason = null);
@@ -543,7 +593,16 @@ public sealed record McuHilPosePayload(
     IReadOnlyList<McuBoardTelemetryDto> Boards,
     IReadOnlyList<McuMotorTelemetryDto>? Motors = null,
     IReadOnlyList<HilShotEventDto>? Shots = null,
-    string? Error = null);
+    string? Error = null,
+    double SystemCpuPct = -1,
+    string Phase = "running",
+    double Rtf = 0,
+    double LoadPct = 0,
+    double HostCpuPct = -1,
+    double CpuUsagePct = -1,
+    bool GdbEnabled = false,
+    string? GdbBoardId = null,
+    int GdbPort = 0);
 
 public sealed record McuHilStatusDto(
     bool Running,
@@ -556,4 +615,14 @@ public sealed record McuHilStatusDto(
     int PropJointCount,
     int ActiveRemoteCount,
     IReadOnlyList<McuBoardTelemetryDto> Boards,
-    string? Error = null);
+    string? Error = null,
+    double SystemCpuPct = -1,
+    string Phase = "idle",
+    double Rtf = 0,
+    double LoadPct = 0,
+    double CpuLoadPct = 0,
+    double HostCpuPct = -1,
+    double CpuUsagePct = -1,
+    bool GdbEnabled = false,
+    string? GdbBoardId = null,
+    int GdbPort = 0);

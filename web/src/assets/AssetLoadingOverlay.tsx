@@ -48,7 +48,7 @@ function EmblemMark({ emblemUrl }: { emblemUrl: string }) {
  */
 export function AssetLoadingOverlay({
   progress,
-  emblemUrl = './assets/images/brand/emblem.png',
+  emblemUrl = './assets/images/brand/emblem.png?v=sm3',
   onCancel,
   onRetry,
   className = '',
@@ -177,7 +177,10 @@ export function AssetLoadingOverlay({
 
   // Non-blocking Stage 2 mid-session reload / arena switch progress bar (clean 2-row minimal layout).
   const isAssembling3d =
-    !hasError && progress.speedBytesPerSec <= 0 && /装配|3D|初始化|着色器|管线|纹理|预热/i.test(progress.phaseLabel);
+    !hasError &&
+    progress.speedBytesPerSec <= 0 &&
+    /装配|3D|初始化|着色器|管线|纹理|预热|切换|校验/i.test(progress.phaseLabel);
+  const isComplete = !hasError && percent >= 100;
   const isNetworkTransfer = !hasError && progress.totalBytes > 0;
   const fileBasename = progress.currentFile
     ? progress.currentFile.split('/').filter(Boolean).pop() ?? progress.currentFile
@@ -189,19 +192,21 @@ export function AssetLoadingOverlay({
       role="status"
       aria-live="polite"
       data-asset-switch-overlay
-      className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] w-[340px] max-w-[92vw] rounded-md px-3.5 py-2.5 bg-[#0B121F]/92 backdrop-blur-md text-slate-100 shadow-[0_12px_36px_rgba(2,6,14,0.65)] border border-[#2C415C] ${className}`}
+      className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] w-[368px] max-w-[92vw] rounded-lg px-4 py-3 bg-[#0B121F]/94 backdrop-blur-md text-slate-100 shadow-[0_14px_40px_rgba(2,6,14,0.72)] border border-[#2C415C] ${className}`}
     >
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="min-w-0 flex items-center gap-1.5 text-[12px] font-medium text-slate-100">
-          {isAssembling3d || !isNetworkTransfer ? (
-            <Loader2 className="w-3.5 h-3.5 shrink-0 text-sky-300 animate-spin" />
+      <div className="flex items-center justify-between gap-2.5 mb-2">
+        <div className="min-w-0 flex items-center gap-2 text-[13px] font-medium tracking-[0.01em] text-slate-100">
+          {isComplete ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+          ) : isAssembling3d || !isNetworkTransfer ? (
+            <Loader2 className="w-4 h-4 shrink-0 text-sky-300 animate-spin" />
           ) : (
-            <Download className={`w-3.5 h-3.5 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
+            <Download className={`w-4 h-4 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
           )}
           <span className="truncate">{progress.phaseLabel}</span>
         </div>
         <div className="shrink-0 flex items-center gap-2">
-          <span className="text-[11.5px] font-mono font-semibold text-sky-300 tabular-nums">
+          <span className="text-[12px] font-mono font-semibold text-sky-300 tabular-nums">
             {percent.toFixed(0)}%
           </span>
           {progress.canCancel && onCancel && (
@@ -209,28 +214,28 @@ export function AssetLoadingOverlay({
               type="button"
               onClick={onCancel}
               aria-label="取消资源切换"
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/50 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white bg-slate-800/85 hover:bg-slate-700/85 border border-slate-600/50 transition-colors cursor-pointer"
             >
-              <X className="w-2.5 h-2.5" />
+              <X className="w-3 h-3" />
               取消
             </button>
           )}
         </div>
       </div>
 
-      <div className="h-[3.5px] w-full rounded-full bg-slate-900/95 overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-slate-900/95 overflow-hidden border border-slate-800/80">
         <div
           className={`h-full rounded-full transition-all duration-150 ${
             hasError
               ? 'bg-red-500'
-              : 'bg-gradient-to-r from-sky-500 via-cyan-300 to-sky-400'
+              : 'bg-gradient-to-r from-sky-500 via-cyan-300 to-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.45)]'
           }`}
           style={{ width: `${percent}%` }}
         />
       </div>
 
       {(isNetworkTransfer || fileBasename) && !hasError && (
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] font-mono text-slate-400">
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
           <span className="truncate" title={progress.currentFile || undefined}>
             {isNetworkTransfer
               ? fileBasename

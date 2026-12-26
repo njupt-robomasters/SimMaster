@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { AssetLoadingOverlay } from '@/assets';
@@ -6,21 +6,37 @@ import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
-import { DesktopHandoffOverlay } from '@/ui/common/DesktopHandoffOverlay';
 import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
+import { VersionUpdatedModal } from '@/ui/common/VersionUpdatedModal';
 import { APP_BUILD_VERSION } from '@/version';
-import {
-  IdentityModal,
-  MainMenuPanel,
-  OscilloscopeOverlay,
-  SettingsOverlay,
-  SoloSetupPanel,
-  SplashView,
-  UnifiedMultiplayerLobby,
-  Vt13Overlay,
-} from '@/ui/panels';
-import { TouchLayoutEditor } from '@/ui/mobile';
+import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
+import { SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
+
+const SettingsOverlay = lazy(() =>
+  import('@/ui/panels/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })),
+);
+const OscilloscopeOverlay = lazy(() =>
+  import('@/ui/panels/OscilloscopeOverlay').then((m) => ({ default: m.OscilloscopeOverlay })),
+);
+const Vt13Overlay = lazy(() =>
+  import('@/ui/panels/Vt13Overlay').then((m) => ({ default: m.Vt13Overlay })),
+);
+const TouchLayoutEditor = lazy(() =>
+  import('@/ui/mobile/TouchLayoutEditor').then((m) => ({ default: m.TouchLayoutEditor })),
+);
+const UnifiedMultiplayerLobby = lazy(() =>
+  import('@/ui/panels/UnifiedMultiplayerLobby').then((m) => ({ default: m.UnifiedMultiplayerLobby })),
+);
+const SoloSetupPanel = lazy(() =>
+  import('@/ui/panels/SoloSetupPanel').then((m) => ({ default: m.SoloSetupPanel })),
+);
+const DesktopHandoffOverlay = lazy(() =>
+  import('@/ui/common/DesktopHandoffOverlay').then((m) => ({ default: m.DesktopHandoffOverlay })),
+);
+const IdentityModal = lazy(() =>
+  import('@/ui/panels/IdentityModal').then((m) => ({ default: m.IdentityModal })),
+);
 
 const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
@@ -52,9 +68,18 @@ type DesktopShellUpdateBridge = {
 
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
+  const isMcuVt13DockEligible = useAppStore(
+    (s) =>
+      s.screen === 'arena' &&
+      s.controlSource === 'mcu' &&
+      s.selectedTeam !== 'spectator' &&
+      s.selectedRobotId > 0,
+  );
   const openOverlays = useAppStore((s) => s.openOverlays);
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);
+  const versionUpdatedModalOpen = useAppStore((s) => s.versionUpdatedModalOpen);
+  const setVersionUpdatedModalOpen = useAppStore((s) => s.setVersionUpdatedModalOpen);
   const desktopUpdateState = useAppStore((s) => s.desktopUpdateState);
   const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
@@ -156,6 +181,13 @@ function SimMasterShell() {
       }
 
       const st = useAppStore.getState();
+
+      // Priority -1: z-[130] VersionUpdatedModal blocks Escape from leaking underneath
+      if (st.versionUpdatedModalOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
 
       // Priority 0: z-[120] Desktop handoff overlay blocks ESC from leaking into arena/menu modals
       if (st.desktopHandoffState.status !== 'idle') {
@@ -360,7 +392,7 @@ function SimMasterShell() {
       desktopUpdateState?.status === 'update-available');
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#070B12] text-slate-100">
+    <div className="relative w-full h-full overflow-hidden bg-[#05080d] text-slate-100">
       {/* Layer 0: Persistent Live 3D Arena Canvas (OrbitMenu behind menus, Full Gameplay in Arena) */}
       <ArenaViewport />
 
@@ -368,8 +400,10 @@ function SimMasterShell() {
       {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
         <div className="relative z-10 w-full h-full pointer-events-auto">
           {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} />}
-          {screen === 'solo-setup' && <SoloSetupPanel />}
-          {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
+          <Suspense fallback={null}>
+            {screen === 'solo-setup' && <SoloSetupPanel />}
+            {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
+          </Suspense>
         </div>
       )}
 
@@ -428,31 +462,35 @@ function SimMasterShell() {
       <ControlLeaseBanner />
 
       {/* Global Overlays & Diagnostics */}
-      {openOverlays.settings && (
-        <SettingsOverlay
-          isOpen={openOverlays.settings}
-          onClose={() => closeOverlay('settings')}
-        />
-      )}
-      {openOverlays.identityModal && <IdentityModal />}
-      {openOverlays.vt13 && <Vt13Overlay />}
-      {openOverlays.oscilloscope && <OscilloscopeOverlay />}
-      <TouchLayoutEditor
-        open={openOverlays.touchEditor}
-        onClose={() => closeOverlay('touchEditor')}
-      />
+      <Suspense fallback={null}>
+        {openOverlays.settings && (
+          <SettingsOverlay
+            isOpen={openOverlays.settings}
+            onClose={() => closeOverlay('settings')}
+          />
+        )}
+        {openOverlays.identityModal && <IdentityModal />}
+        {(openOverlays.vt13 || isMcuVt13DockEligible) && <Vt13Overlay />}
+        {openOverlays.oscilloscope && <OscilloscopeOverlay />}
+        {openOverlays.touchEditor && (
+          <TouchLayoutEditor
+            open={openOverlays.touchEditor}
+            onClose={() => closeOverlay('touchEditor')}
+          />
+        )}
 
-      {/* Global Web <-> Desktop Zero-Conflict Session Handoff Overlay */}
-      {desktopHandoffState.status !== 'idle' && (
-        <DesktopHandoffOverlay
-          status={desktopHandoffState.status}
-          payload={desktopHandoffState.payload}
-          onCancel={handleCancelDesktopHandoff}
-          onResumeWeb={handleReclaimFromDesktop}
-          onContinueWeb={handleCancelDesktopHandoff}
-          onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
-        />
-      )}
+        {/* Global Web -> Desktop One-Way Session Handoff Overlay */}
+        {desktopHandoffState.status !== 'idle' && (
+          <DesktopHandoffOverlay
+            status={desktopHandoffState.status}
+            payload={desktopHandoffState.payload}
+            onCancel={handleCancelDesktopHandoff}
+            onReturnToMenu={handleReclaimFromDesktop}
+            onContinueWeb={handleCancelDesktopHandoff}
+            onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
+          />
+        )}
+      </Suspense>
 
       {/* Native-Styled SplashView (strictly skipped on zero-splash cache-hit browser refreshes!) */}
       <SplashView
@@ -476,6 +514,12 @@ function SimMasterShell() {
 
       {/* Global Toast Notifications */}
       <ToastStack />
+
+      {/* Clean-Slate Version Update Confirmation Modal (root-mounted above all screens) */}
+      <VersionUpdatedModal
+        open={versionUpdatedModalOpen}
+        onConfirm={() => setVersionUpdatedModalOpen(false)}
+      />
     </div>
   );
 }

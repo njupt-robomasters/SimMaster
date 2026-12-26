@@ -62,7 +62,7 @@ export function ArenaEscConfirmModal({
           data-arena-esc-message
         >
           {isHost
-            ? '确认返回主菜单？退出后将自动移交房主权限。'
+            ? '确认返回主菜单？退出后房主权限将移交其他成员。'
             : '确认离开当前赛场并返回主菜单？'}
         </p>
 
