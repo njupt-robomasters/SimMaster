@@ -1025,4 +1025,77 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     runtime.session.dispose();
     manager.dispose();
   });
+
+  it('uses the slim non-blocking bottom bar (never popping full-screen Splash) on fresh tab reopen when cache is warm and version unchanged, while showing Splash at Frame 0 on true cold visit or version update', async () => {
+    const manifest = makeTestManifest();
+    const { manager } = makeMockAssetManager(manifest);
+    const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+
+    // Pre-cache all default startup bundles (core + shared_arena_textures + arena_rmuc2027_7v7 + venue_default_studio)
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+
+    // Simulate closing the tab (sessionStorage cleared) while keeping localStorage buildStamp for the same version
+    window.sessionStorage.clear();
+    saveBuildStamp({
+      schemaVersion: 1,
+      buildVersion: 'v0.1.0-same',
+      appVersion: manifest.appVersion,
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+    });
+
+    const warmRuntime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+      buildVersion: 'v0.1.0-same',
+    });
+
+    // Frame 0 synchronously skips blocking Splash on warm-cache same-version reopen!
+    expect(warmRuntime.getInitialBlockingSplashProgress()).toBeNull();
+
+    const warmEvents: Array<AssetLoadProgress | null> = [];
+    const unsubWarm = warmRuntime.subscribeLoadProgress((p) => warmEvents.push(p));
+    await warmRuntime.bootstrap();
+    unsubWarm();
+
+    expect(useAppStore.getState().bootDecision?.skipSplash).toBe(true);
+    expect(warmEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+    expect(warmEvents.some((e) => Boolean(e && !e.isBlocking))).toBe(true);
+    warmRuntime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    await new Promise((r) => setTimeout(r, 25));
+    expect(warmRuntime.getLastLoadProgress()).toBeNull();
+
+    // Conversely, on a new version update or true first-ever visit, Frame 0 synchronously returns blocking Splash
+    const updateRuntime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+      buildVersion: 'v0.1.0-next',
+    });
+    const frame0Update = updateRuntime.getInitialBlockingSplashProgress();
+    expect(frame0Update).not.toBeNull();
+    expect(frame0Update?.isBlocking).toBe(true);
+    expect(frame0Update?.phaseLabel).toContain('新版本');
+
+    window.localStorage.clear();
+    const coldRuntime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+      buildVersion: 'v0.1.0-next',
+    });
+    const frame0Cold = coldRuntime.getInitialBlockingSplashProgress();
+    expect(frame0Cold).not.toBeNull();
+    expect(frame0Cold?.isBlocking).toBe(true);
+
+    warmRuntime.session.dispose();
+    updateRuntime.session.dispose();
+    coldRuntime.session.dispose();
+    manager.dispose();
+  });
 });

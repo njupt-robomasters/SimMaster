@@ -104,8 +104,11 @@ function SimMasterShell() {
   const desktopUpdateState = useAppStore((s) => s.desktopUpdateState);
   const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
-  const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(() =>
-    simMasterRuntime.getLastLoadProgress?.() ?? null,
+  const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(
+    () =>
+      simMasterRuntime.getLastLoadProgress?.() ??
+      simMasterRuntime.getInitialBlockingSplashProgress?.() ??
+      null,
   );
 
   const handleOpenSystemPreferences = useCallback(() => {

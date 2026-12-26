@@ -35,7 +35,7 @@ import {
 import {
   arenaIdToBundle, createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
   resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl,
-  runBlockingColdBootPreload, waitOneAnimationFrame,
+  resolveTransitiveStartupBundleIds, runBlockingColdBootPreload, waitOneAnimationFrame,
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
@@ -1001,9 +1001,67 @@ export class SimMasterRuntime {
     }
   }
 
+  /**
+   * Synchronously predicts whether Frame 0 should immediately show the blocking SplashView
+   * (true first-ever empty-cache visit or version upgrade), preventing MainMenuPanel from
+   * flashing briefly before SplashView pops over it.
+   * Returns `null` on Desktop local builds, F5 refreshes, and warm-cache same-version reopens.
+   */
+  public getInitialBlockingSplashProgress(): AssetLoadProgress | null {
+    if (this.shell.isElectron() || this.assets.isLocalBundledMode()) return null;
+    const persisted = loadPersistedSession();
+    if (persisted && persisted.hadCompletedInitialLoad) {
+      const baseline = persisted.buildVersion ?? persisted.appVersion;
+      const versionChanged =
+        (persisted.buildVersion !== undefined || this.explicitBuildVersion) &&
+        baseline !== this.buildVersion;
+      if (!versionChanged) return null;
+      return {
+        phaseLabel: '检测到新版本，正在同步最新资源…',
+        bundleId: 'core',
+        currentFile: '',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedBytesPerSec: 0,
+        percent: 0,
+        cachedFileCount: 0,
+        totalFileCount: 0,
+        updatedFileCount: 0,
+        isBlocking: true,
+        canCancel: false,
+        error: null,
+      };
+    }
+
+    const buildStamp = loadBuildStamp();
+    if (buildStamp && buildStamp.buildVersion === this.buildVersion) {
+      return null;
+    }
+
+    return {
+      phaseLabel: buildStamp ? '检测到新版本，正在同步最新资源…' : '正在初始化仿真环境…',
+      bundleId: 'core',
+      currentFile: '',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedBytesPerSec: 0,
+      percent: 0,
+      cachedFileCount: 0,
+      totalFileCount: 0,
+      updatedFileCount: 0,
+      isBlocking: true,
+      canCancel: false,
+      error: null,
+    };
+  }
+
   private async runStartupAssetOrchestration(): Promise<void> {
     let shouldNotifyVersionUpdated = false;
     try {
+      const initialBlockingProgress = this.getInitialBlockingSplashProgress();
+      if (initialBlockingProgress && !this.lastLoadProgress) {
+        this.emitLoadProgress(initialBlockingProgress);
+      }
       const purgedLegacy = purgeLegacyLocalSession() ?? consumePurgedLegacyLocalSession();
       const persisted = loadPersistedSession();
       const freshPersisted = loadFreshPersistedSession();
@@ -1090,6 +1148,23 @@ export class SimMasterRuntime {
       );
       if (decision?.mode === 'full-reload-updated') {
         decision = { ...decision, silent: !wasNonMenuScreen };
+      }
+
+      const currentStoreState = useAppStore.getState();
+      const startupBundleIds = resolveTransitiveStartupBundleIds(
+        manifest,
+        currentStoreState.arenaId,
+        currentStoreState.venueId,
+      );
+      const warmCacheReopen = Boolean(
+        !persisted &&
+          decision?.mode === 'cold-boot' &&
+          manifest &&
+          startupBundleIds.length > 0 &&
+          startupBundleIds.every((id) => completed.has(id)),
+      );
+      if (warmCacheReopen && decision?.mode === 'cold-boot') {
+        decision = { ...decision, skipSplash: true };
       }
       useAppStore.getState().setBootDecision(decision);
 
@@ -1248,6 +1323,51 @@ export class SimMasterRuntime {
           offlineLogger.info(
             'BOOT',
             `Electron local bundled assets ready (${totalFiles} files on disk; skipped IndexedDB copy & blocking splash)`,
+          );
+        } else if (warmCacheReopen) {
+          // Fresh tab/window reopen when version is unchanged and all startup assets are already cached:
+          // skip the full-screen SplashView and use the same sleek bottom progress bar as F5 refresh.
+          const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
+          const totalCount = Math.max(cachedCount, manifest?.files.length ?? cachedCount);
+          const targetKey = makeVisualKey(arenaId, venueId);
+          const realDriven = this.hasViewportBootDriver();
+          if (this.activeVisualReadyKey !== targetKey) {
+            this.startRestoreVisualProgress(arenaId, venueId, {
+              cachedFileCount: cachedCount,
+              totalFileCount: totalCount,
+            });
+            this.restoreTracker?.advance({
+              percent: realDriven ? 15 : 55,
+              phaseLabel: realDriven
+                ? `本地缓存校验完成 · ${getArenaDisplayLabel(arenaId)}`
+                : `读取本地缓存赛场 · ${getArenaDisplayLabel(arenaId)}`,
+              currentFile: `arenas/${arenaId}/field.glb`,
+              cachedFileCount: cachedCount,
+              totalFileCount: totalCount,
+            });
+          } else if (this.lastLoadProgress?.isBlocking) {
+            this.emitLoadProgress(null);
+          }
+          await this.assets
+            .loadStage0Core({
+              blocking: false,
+              silent: true,
+              forceManifestRefresh: false,
+              skipEmitWhenFullyCached: true,
+            })
+            .catch(() => {});
+          this.resolveBootAssetsReady();
+          if (!realDriven && this.activeVisualReadyKey !== targetKey) {
+            this.restoreTracker?.advance({
+              percent: 85,
+              phaseLabel: `装配道具与 3D 场馆 · ${getArenaDisplayLabel(arenaId)}`,
+              currentFile: `arenas/${arenaId}/field.glb`,
+            });
+          }
+          this.emitArenaAssetsReady(arenaId, venueId);
+          offlineLogger.info(
+            'BOOT',
+            `Warm-cache tab reopen skipped blocking splash (arena=${arenaId}, cached=${cachedCount}/${totalCount})`,
           );
         } else {
           await runBlockingColdBootPreload({

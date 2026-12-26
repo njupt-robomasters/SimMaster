@@ -69,7 +69,7 @@ export type BootRestoreDecision =
     }
   | {
       mode: 'cold-boot';
-      skipSplash: false;
+      skipSplash: boolean;
       reason: 'no-prior-state' | 'initial-load-incomplete' | 'expired' | 'cache-missing';
       fallbackScreen: 'menu';
       manifestHash: string;

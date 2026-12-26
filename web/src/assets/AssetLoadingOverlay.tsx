@@ -182,14 +182,24 @@ export function AssetLoadingOverlay({
     /装配|3D|初始化|着色器|管线|纹理|预热|切换|校验/i.test(progress.phaseLabel);
   const isComplete = !hasError && percent >= 100;
   const isNetworkTransfer = !hasError && progress.totalBytes > 0;
-  const rawCurrentFile = progress.currentFile?.trim() ?? '';
+  const rawCurrentFile = progress.currentFile?.trim().replaceAll('\\', '/') ?? '';
   const looksLikeFilePath =
     Boolean(rawCurrentFile) &&
-    !/\s/.test(rawCurrentFile) &&
+    !/\s|\[|\]/.test(rawCurrentFile) &&
     /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(rawCurrentFile);
-  const fileBasename = looksLikeFilePath
-    ? rawCurrentFile.split('/').filter(Boolean).pop() ?? rawCurrentFile
-    : rawCurrentFile;
+  const displayFilePath = (() => {
+    if (!looksLikeFilePath) return rawCurrentFile;
+    if (/^https?:\/\//i.test(rawCurrentFile)) {
+      try {
+        const cleanPathname = new URL(rawCurrentFile).pathname.replace(/^\/+/, '');
+        return cleanPathname || rawCurrentFile;
+      } catch {
+        return rawCurrentFile;
+      }
+    }
+    const stripped = rawCurrentFile.split(/[?#]/)[0].replace(/^\.\/+/, '').replace(/^\/+/, '');
+    return stripped.startsWith('assets/') ? stripped : `assets/${stripped}`;
+  })();
   const showSpeed = isNetworkTransfer && progress.speedBytesPerSec > 0;
 
   return (
@@ -197,7 +207,7 @@ export function AssetLoadingOverlay({
       role="status"
       aria-live="polite"
       data-asset-switch-overlay
-      className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] w-[368px] max-w-[92vw] rounded-lg px-4 py-3 bg-[#0B121F]/94 backdrop-blur-md text-slate-100 shadow-[0_14px_40px_rgba(2,6,14,0.72)] border border-[#2C415C] ${className}`}
+      className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] w-[440px] max-w-[92vw] rounded-lg px-4 py-3 bg-[#0B121F]/94 backdrop-blur-md text-slate-100 shadow-[0_14px_40px_rgba(2,6,14,0.72)] border border-[#2C415C] ${className}`}
     >
       <div className="flex items-center justify-between gap-2.5 mb-2">
         <div className="min-w-0 flex items-center gap-2 text-[13px] font-medium tracking-[0.01em] text-slate-100">
@@ -239,14 +249,14 @@ export function AssetLoadingOverlay({
         />
       </div>
 
-      {(isNetworkTransfer || fileBasename) && !hasError && (
+      {(isNetworkTransfer || displayFilePath) && !hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-          <span className="truncate" title={progress.currentFile || undefined}>
+          <span className="truncate" title={displayFilePath || progress.currentFile || undefined}>
             {isNetworkTransfer
-              ? fileBasename
-                ? `${transferredText} · ${fileBasename}`
+              ? displayFilePath
+                ? `${transferredText} · ${displayFilePath}`
                 : transferredText
-              : fileBasename}
+              : displayFilePath}
           </span>
           {showSpeed && <span className="shrink-0 text-sky-300/90 tabular-nums">{speedText}</span>}
         </div>

@@ -120,6 +120,31 @@ export function resolveStartupBundleRoots(
   return roots;
 }
 
+export function resolveTransitiveStartupBundleIds(
+  manifest: AssetManifest | null,
+  arenaId: ArenaId,
+  venueId: VenueId,
+): string[] {
+  if (!manifest) return [];
+  const roots = resolveStartupBundleRoots(manifest, arenaId, venueId);
+  const resolved: string[] = [];
+  const visited = new Set<string>();
+  const visit = (id: string) => {
+    if (visited.has(id)) return;
+    const bundle = manifest.bundles[id];
+    if (!bundle) return;
+    visited.add(id);
+    for (const dep of bundle.dependencies) {
+      visit(dep);
+    }
+    resolved.push(id);
+  };
+  for (const root of roots) {
+    visit(root);
+  }
+  return resolved;
+}
+
 export function resolveArenaSwitchBundleRoots(
   manifest: AssetManifest | null,
   arenaId: ArenaId,
