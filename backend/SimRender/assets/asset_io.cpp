@@ -4,10 +4,13 @@
 #define STBI_ONLY_HDR
 #define STBI_ONLY_PNG
 #include <stb_image.h>
+#include <webp/decode.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -25,12 +28,21 @@ namespace simrender::asset_io {
 RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContext *context, const std::string &name,
                                             const void *encodedBytes, size_t encodedSize, bool srgb, bool hdr) {
     int w = 0, h = 0, channels = 0;
-    const auto *raw = static_cast<const stbi_uc *>(encodedBytes);
-    const int length = static_cast<int>(encodedSize);
-    void *decoded = hdr ? static_cast<void *>(stbi_loadf_from_memory(raw, length, &w, &h, &channels, 4))
-                        : static_cast<void *>(stbi_load_from_memory(raw, length, &w, &h, &channels, 4));
-    std::unique_ptr<void, decltype(&stbi_image_free)> bytes(decoded, stbi_image_free);
-    if (!bytes) throw std::runtime_error("Cannot decode image: " + name);
+    const auto *raw = static_cast<const uint8_t *>(encodedBytes);
+    const bool isWebp = !hdr && raw && encodedSize >= 12 &&
+                        std::memcmp(raw, "RIFF", 4) == 0 && std::memcmp(raw + 8, "WEBP", 4) == 0;
+
+    std::unique_ptr<void, void (*)(void *)> bytes(nullptr, [](void *) {});
+    if (isWebp) {
+        uint8_t *decoded = WebPDecodeRGBA(raw, encodedSize, &w, &h);
+        bytes = std::unique_ptr<void, void (*)(void *)>(decoded, +[](void *p) { WebPFree(p); });
+    } else {
+        const int length = static_cast<int>(encodedSize);
+        void *decoded = hdr ? static_cast<void *>(stbi_loadf_from_memory(raw, length, &w, &h, &channels, 4))
+                            : static_cast<void *>(stbi_load_from_memory(raw, length, &w, &h, &channels, 4));
+        bytes = std::unique_ptr<void, void (*)(void *)>(decoded, +[](void *p) { stbi_image_free(p); });
+    }
+    if (!bytes || w <= 0 || h <= 0) throw std::runtime_error("Cannot decode image: " + name);
     TextureDesc desc{};
     desc.Name = name.c_str();
     desc.Type = RESOURCE_DIM_TEX_2D;

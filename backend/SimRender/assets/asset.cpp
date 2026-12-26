@@ -76,21 +76,23 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     float fieldMaxZ = std::numeric_limits<float>::lowest();
 
     auto loadTexForFile = [&](const fs::path &file, const cgltf_texture_view &view, bool srgb) {
-        if (!view.texture || !view.texture->image)
+        const auto *img = resolveTextureImage(view.texture);
+        if (!img)
             throw std::runtime_error("Missing arena texture in " + file.u8string());
-        const auto *img = view.texture->image;
         if (img->uri) {
-            auto key = std::make_pair((file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal().u8string(), srgb);
+            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            auto key = std::make_pair(resolvedPath.u8string(), srgb);
             auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-            if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
+            if (fresh) textures.push_back(loadImage(device, context, resolvedPath, srgb));
             return entry->second;
         }
-        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
-            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
-            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
-            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-            if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
-            return entry->second;
+        if (img->buffer_view) {
+            if (const auto *bytes = cgltf_buffer_view_data(img->buffer_view)) {
+                auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+                auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+                if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+                return entry->second;
+            }
         }
         throw std::runtime_error("Missing external or embedded arena texture in " + file.u8string());
     };
@@ -103,8 +105,10 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
             throw std::runtime_error("Cannot open arena GLB: " + name);
         std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
-        if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success ||
-            cgltf_validate(parsed) != cgltf_result_success)
+        if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
+            throw std::runtime_error("Invalid arena GLB: " + name);
+        decodeMeshoptBuffers(parsed);
+        if (cgltf_validate(parsed) != cgltf_result_success)
             throw std::runtime_error("Invalid arena GLB: " + name);
         auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
         if (!scene || !scene->nodes_count) throw std::runtime_error("Empty scene: " + name);
@@ -169,30 +173,26 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
             m.maps[3] = src.emissive_texture.texture ? loadTexForFile(file, src.emissive_texture, true) : m.maps[0];
             materials.push_back(m);
         }
-        ReplacedFaces replaced;
+        FloorPrintReplacement replaced;
         if (!surfaces.empty() && parsed->bin && parsed->file_data) {
             const auto size = static_cast<const char *>(parsed->bin) - static_cast<const char *>(parsed->file_data)
                             + parsed->bin_size;
             replaced = buildFloorPrint(*this, device, context, file, parsed->file_data, size,
                                        vertexData, indexData, surfaces, trace);
         }
-        std::function<void(cgltf_node *, int)> visit = [&](cgltf_node *node, int joint) {
-            const std::string nodeName = node->name ? node->name : "";
+        std::function<void(cgltf_node *, int, const std::string &)> visit = [&](cgltf_node *node, int joint, const std::string &inheritedName) {
+            const std::string nodeName = (node->name && node->name[0]) ? std::string(node->name) : inheritedName;
             if (isProp && nodeName == "rotor_armor") joint = 1;
             if (isProp && nodeName == "static_base") joint = 0;
-            for (size_t child = 0; child < node->children_count; ++child) visit(node->children[child], joint);
+            for (size_t child = 0; child < node->children_count; ++child) visit(node->children[child], joint, nodeName);
             auto *mesh = node->mesh;
             if (!mesh) return;
             if (isProp && joint < 0) throw std::runtime_error("Unbound prop node: " + nodeName);
-            float world[16];
+            float world[16], normalMat[9];
             cgltf_node_transform_world(node, world);
-            for (int row = 0; row < 3; ++row)
-                for (int col = 0; col < 3; ++col) {
-                    float product = 0;
-                    for (int index = 0; index < 3; ++index) product += world[row * 4 + index] * world[col * 4 + index];
-                    if (std::abs(product - float(row == col)) > .0001f)
-                        throw std::runtime_error("Non-rigid node: " + nodeName);
-                }
+            if (!computeNormalMatrix(world, normalMat))
+                throw std::runtime_error("Degenerate or mirrored node transform: " + nodeName);
+            const bool applyTransform = node->parent || node->has_rotation || node->has_matrix || node->has_translation || node->has_scale;
             for (size_t i = 0; i < mesh->primitives_count; ++i) {
                 auto &pr = mesh->primitives[i];
                 const std::string matName = pr.material && pr.material->name ? pr.material->name : "";
@@ -211,16 +211,8 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
                         !cgltf_accessor_read_float(uv, j, v.uv, 2))
                         throw std::runtime_error("Unreadable arena attributes");
-                    if (node->parent || node->has_rotation || node->has_matrix || node->has_translation || node->has_scale) {
-                        auto original = v;
-                        for (int row = 0; row < 3; ++row) {
-                            v.position[row] = world[12 + row];
-                            v.normal[row] = 0;
-                            for (int col = 0; col < 3; ++col) {
-                                v.position[row] += world[col * 4 + row] * original.position[col];
-                                v.normal[row] += world[col * 4 + row] * original.normal[col];
-                            }
-                        }
+                    if (applyTransform) {
+                        transformVertexAffine(v.position, v.normal, world, normalMat);
                     }
                     if (trackFieldBounds) {
                         fieldMinX = std::min(fieldMinX, v.position[0]);
@@ -241,13 +233,23 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                     draw.center[axisIndex] = (high + low) * .5f;
                     draw.extent[axisIndex] = (high - low) * .5f + .0001f;
                 }
-                const auto replacement = replaced.find(draw.material);
-                for (size_t j = 0; j < pr.indices->count; ++j) {
-                    if (replacement != replaced.end() && j / 3 < replacement->second.size() &&
-                        replacement->second[j / 3]) continue;
-                    auto local = cgltf_accessor_read_index(pr.indices, j);
-                    if (local >= pos->count) throw std::runtime_error("Invalid arena index");
-                    indexData.push_back(base + static_cast<Uint32>(local));
+                for (size_t j = 0; j < pr.indices->count; j += 3) {
+                    const auto i0 = cgltf_accessor_read_index(pr.indices, j);
+                    const auto i1 = cgltf_accessor_read_index(pr.indices, j + 1);
+                    const auto i2 = cgltf_accessor_read_index(pr.indices, j + 2);
+                    if (i0 >= pos->count || i1 >= pos->count || i2 >= pos->count)
+                        throw std::runtime_error("Invalid arena index");
+                    const Uint32 v0 = base + static_cast<Uint32>(i0);
+                    const Uint32 v1 = base + static_cast<Uint32>(i1);
+                    const Uint32 v2 = base + static_cast<Uint32>(i2);
+                    if (replaced.shouldRemoveFace(draw.material, j / 3,
+                                                  vertexData[v0].position,
+                                                  vertexData[v1].position,
+                                                  vertexData[v2].position))
+                        continue;
+                    indexData.push_back(v0);
+                    indexData.push_back(v1);
+                    indexData.push_back(v2);
                 }
                 draw.count = static_cast<Uint32>(indexData.size() - draw.first);
                 if (!draw.count) continue;
@@ -324,7 +326,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                 }
             }
         };
-        for (size_t index = 0; index < scene->nodes_count; ++index) visit(scene->nodes[index], -1);
+        for (size_t index = 0; index < scene->nodes_count; ++index) visit(scene->nodes[index], -1, "");
     };
 
     report("load_field", "splash.LoadingArenaAndProps", 20);

@@ -128,12 +128,12 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         {
             var custom = EngineAssetLocator.BuildAssetSlotPaths(overrideDir);
             var customProbe = custom.Rmuc2027FieldGlbPath ?? custom.LabFlatFieldGlbPath;
-            bool customCompat = !EngineAssetLocator.HasWebCompressedGlbExtensions(customProbe);
+            bool customCompat = !string.IsNullOrWhiteSpace(customProbe) && File.Exists(customProbe);
             return (custom, customCompat);
         }
 
         var probeGlb = primaryAssets.Rmuc2027FieldGlbPath ?? primaryAssets.LabFlatFieldGlbPath;
-        if (!EngineAssetLocator.HasWebCompressedGlbExtensions(probeGlb))
+        if (!string.IsNullOrWhiteSpace(probeGlb) && File.Exists(probeGlb))
             return (primaryAssets, true);
 
         var candidates = new List<string>();
@@ -157,29 +157,17 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         }
 
         AddCandidate(Path.Combine(paths.AppRootDir, "runtime", "render", "assets"));
-        AddCandidate(Path.Combine(paths.AppRootDir, "app", "web", "assets-native"));
-
-        foreach (var start in new[] { paths.AppRootDir, primaryAssets.RepoRoot })
-        {
-            if (string.IsNullOrWhiteSpace(start)) continue;
-            var cur = new DirectoryInfo(start);
-            for (int depth = 0; depth < 6 && cur is not null; depth++, cur = cur.Parent)
-            {
-                AddCandidate(Path.Combine(cur.FullName, "assets-native"));
-                AddCandidate(Path.Combine(cur.FullName, "SimMaster", "assets"));
-            }
-        }
+        AddCandidate(Path.Combine(paths.AppRootDir, "app", "web", "assets"));
 
         foreach (var dir in candidates)
         {
             if (!Directory.Exists(dir)) continue;
-            var field = Path.Combine(dir, "arenas", "rmuc2027_7v7", "field.glb");
-            if (!File.Exists(field)) continue;
-            if (!EngineAssetLocator.HasWebCompressedGlbExtensions(field))
+            var candidateAssets = EngineAssetLocator.BuildAssetSlotPaths(dir);
+            var candidateProbe = candidateAssets.Rmuc2027FieldGlbPath ?? candidateAssets.LabFlatFieldGlbPath;
+            if (!string.IsNullOrWhiteSpace(candidateProbe) && File.Exists(candidateProbe))
             {
-                var nativeAssets = EngineAssetLocator.BuildAssetSlotPaths(dir);
-                logger?.Info("SIMRENDER", $"Resolved uncompressed native assets for SimRender: {nativeAssets.AssetsRootDir}");
-                return (nativeAssets, true);
+                logger?.Info("SIMRENDER", $"Resolved assets directory for SimRender: {candidateAssets.AssetsRootDir}");
+                return (candidateAssets, true);
             }
         }
 
@@ -289,7 +277,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (!_hasCompatibleAssets)
             {
-                var msg = $"本地渲染器缺少未压缩原生 3D 资产（当前目录 {_assets.AssetsRootDir ?? "<unresolved>"} 仅包含网页压缩 GLB）。";
+                var msg = $"本地渲染器缺少场地 3D 资产（当前目录 {_assets.AssetsRootDir ?? "<unresolved>"} 未找到 field.glb）。";
                 lock (_stateGate) _lastError = msg;
                 _logger.Error("SIMRENDER", msg);
                 _simRenderLogs.AppendFormatted("ERROR", "SimRender", msg);
