@@ -2,6 +2,7 @@ import type { NatType } from '@/contracts/NatTypes';
 
 export type IceSignal =
   | { t: 'ice'; gen: number; candidate: RTCIceCandidateInit }
+  | { t: 'ice-complete-ack'; gen: number }
   | { t: 'ice-complete'; gen: number; candidates: RTCIceCandidateInit[] };
 
 const MAX_CANDIDATES = 128;
@@ -25,6 +26,7 @@ export class PeerIceExchange {
   private readonly local = new Map<string, RTCIceCandidateInit>();
   private readonly remote = new Map<string, RTCIceCandidateInit>();
   private localComplete = false;
+  private completionAcked = false;
   private remoteComplete = false;
   private replayTimer: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
@@ -58,6 +60,7 @@ export class PeerIceExchange {
     this.local.clear();
     this.remote.clear();
     this.localComplete = false;
+    this.completionAcked = false;
     this.remoteComplete = false;
     this.attempt = 0;
   }
@@ -99,12 +102,16 @@ export class PeerIceExchange {
 
   private scheduleReplay(): void {
     if (this.replayTimer !== null || this.attempt >= REPLAY_DELAYS_MS.length) return;
-    if (this.pc.connectionState === 'closed') return;
+    if (this.pc.connectionState === 'closed' || this.completionAcked) return;
     this.replayTimer = setTimeout(() => {
       this.replayTimer = null;
       if (this.disposed) return;
-      if (this.pc.connectionState === 'connected' && this.pc.iceConnectionState !== 'checking') return;
-      this.replay();
+      if (this.pc.connectionState === 'connected' && this.pc.iceConnectionState !== 'checking') {
+        if (!this.localComplete) return;
+        this.sendCompletion();
+      } else {
+        this.replay();
+      }
       this.scheduleReplay();
     }, REPLAY_DELAYS_MS[this.attempt++]);
   }
@@ -115,7 +122,18 @@ export class PeerIceExchange {
   }
 
   async receive(signal: IceSignal): Promise<void> {
-    if (signal.gen !== this.generation || this.remoteComplete || this.disposed) return;
+    if (signal.gen !== this.generation || this.disposed) return;
+    if (signal.t === 'ice-complete-ack') {
+      if (this.localComplete) {
+        this.completionAcked = true;
+        this.stopReplay();
+      }
+      return;
+    }
+    if (this.remoteComplete) {
+      if (signal.t === 'ice-complete') this.send({ t: 'ice-complete-ack', gen: signal.gen });
+      return;
+    }
     const entries = signal.t === 'ice' ? [signal.candidate] : signal.candidates;
     if (entries.length > MAX_CANDIDATES) return;
     for (const candidate of entries) {
@@ -134,6 +152,7 @@ export class PeerIceExchange {
       try {
         await this.pc.addIceCandidate({ candidate: '' });
         this.remoteComplete = true;
+        if (!this.disposed) this.send({ t: 'ice-complete-ack', gen: signal.gen });
       } catch {
         this.rejected++;
       }
@@ -146,7 +165,7 @@ export class PeerIceExchange {
       offersSent: this.offersSent, answersSent: this.answersSent,
       offersReceived: this.offersReceived, answersReceived: this.answersReceived,
       localCandidates: counts(this.local.values()), remoteCandidates: counts(this.remote.values()),
-      localComplete: this.localComplete, remoteComplete: this.remoteComplete,
+      localComplete: this.localComplete, remoteComplete: this.remoteComplete, completionAcked: this.completionAcked,
       iceGatheringState: this.pc.iceGatheringState, iceConnectionState: this.pc.iceConnectionState,
       connectionState: this.pc.connectionState, signalingState: this.pc.signalingState,
       iceCandidateErrors: this.errors.map((entry) => ({ ...entry })), rejectedCandidates: this.rejected,

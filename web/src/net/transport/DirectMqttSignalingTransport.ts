@@ -661,7 +661,9 @@ export class DirectMqttSignalingTransport {
         return;
       case 'ice':
       case 'ice-complete':
-        if (parsed.t === 'ice-complete' ? !Array.isArray(parsed.candidates) : !parsed.candidate) return;
+      case 'ice-complete-ack':
+        if (parsed.t === 'ice-complete' && !Array.isArray(parsed.candidates)) return;
+        if (parsed.t === 'ice' && !parsed.candidate) return;
         if (Number.isSafeInteger(parsed.gen) && parsed.gen > 0) {
           this.discoveredPeers.add(from);
           const session = this.sessions.get(from) ?? (this.selfId < from ? this.ensurePeerSession(from) : null);
@@ -994,7 +996,6 @@ export class DirectMqttSignalingTransport {
   private markPeerJoined(session: PeerSession): void {
     if (session.joinedNotified || this.closed || this.sessions.get(session.peerId) !== session) return;
     session.joinedNotified = true;
-    session.ice.stopReplay();
     this.failedIcePeers.delete(session.peerId);
     session.iceRestartBackoff.reset();
     if (session.handshakeTimer !== null) {
