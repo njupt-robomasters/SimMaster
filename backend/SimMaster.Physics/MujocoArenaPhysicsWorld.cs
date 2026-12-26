@@ -315,12 +315,12 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             ArenaMapId.Arena7v7 => num switch
             {
                 // Official 2x2 starting formation inside Base/Start Zone:
-                // frontLeft=3 (10.34, -0.52), frontRight=7 (10.34, +0.52),
-                // rearLeft=4 (11.92, -1.31), rearRight=1 (11.92, +1.31), aerial=6 (12.68, -0.76).
-                3 => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw),
-                7 => (new Vector3(10.34f * sign, 0.52f * sign, 0f), yaw),
-                4 => (new Vector3(11.92f * sign, -1.31f * sign, 0f), yaw),
-                1 => (new Vector3(11.92f * sign, 1.31f * sign, 0f), yaw),
+                // frontLeft=7 (10.34, -0.52), frontRight=3 (10.34, +0.52),
+                // rearLeft=1 (11.92, -1.31), rearRight=4 (11.92, +1.31), aerial=6 (12.68, -0.76).
+                7 => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw),
+                3 => (new Vector3(10.34f * sign, 0.52f * sign, 0f), yaw),
+                1 => (new Vector3(11.92f * sign, -1.31f * sign, 0f), yaw),
+                4 => (new Vector3(11.92f * sign, 1.31f * sign, 0f), yaw),
                 6 => (new Vector3(12.68f * sign, -0.76f * sign, 0f), yaw),
                 _ => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw)
             },
@@ -336,10 +336,10 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             ArenaMapId.Arena1v1 => (new Vector3(1.55f * sign, -1.55f * sign, 0f), yaw),
             _ => num switch
             {
-                3 => (new Vector3(2.0f * sign, -0.9f * sign, 0f), yaw),
-                7 => (new Vector3(2.0f * sign, 0.9f * sign, 0f), yaw),
-                4 => (new Vector3(3.4f * sign, -0.9f * sign, 0f), yaw),
-                1 => (new Vector3(3.4f * sign, 0.9f * sign, 0f), yaw),
+                7 => (new Vector3(2.0f * sign, -0.9f * sign, 0f), yaw),
+                3 => (new Vector3(2.0f * sign, 0.9f * sign, 0f), yaw),
+                1 => (new Vector3(3.4f * sign, -0.9f * sign, 0f), yaw),
+                4 => (new Vector3(3.4f * sign, 0.9f * sign, 0f), yaw),
                 _ => (new Vector3(2.0f * sign, 0f, 0f), yaw)
             }
         };

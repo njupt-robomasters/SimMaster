@@ -109,6 +109,12 @@ function updateTerrain(
       (existing.first === ZoneKind.TunnelA && card.kind === ZoneKind.TunnelB) ||
       (existing.first === ZoneKind.TunnelB && card.kind === ZoneKind.TunnelA)
     ) {
+      // Official 2027 rulebooks:
+      // - RMUL 2027 3V3 §3.3.5.2 & Fig. 3-9: each half has ONLY 2 own-side tunnel RFID cards (no internal
+      //   card under the 350mm lintel); detecting both within 3s without other cards grants 1.5x cooling (60s)
+      //   with NO 25% defense leap variant, NO 50% double-crossing, and NO 300 XP.
+      // - RMUC 2027 7V7 §5.6.4.5 Table 5-27: each tunnel has 3 cards (end / middle / end); skipping the
+      //   middle card (jumping over) grants 25% defense (30s) while passing through middle grants 1.5x cooling (120s).
       source = existing.middle || !seven ? 'terrain.TunnelPassage' : 'terrain.TunnelCrossing';
     }
 

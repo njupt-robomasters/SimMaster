@@ -81,20 +81,20 @@ export const FORMATION_3V3_SLOT_META: Readonly<Record<Formation3v3SlotKey, Forma
   right: { key: 'right', labelZh: '右', positionZh: '右侧' },
 };
 
-/** Official 4-slot default starting formation for Red team (7V7 / LAB): 左前=3, 左后=4, 右前=7, 右后=1. */
+/** Official 4-slot default starting formation for Red team (7V7 / LAB): 左前=7(哨兵), 左后=1(重装), 右前=3(步兵), 右后=4(步兵). */
 export const DEFAULT_RED_FORMATION: Readonly<TeamStartingFormation> = {
-  frontLeft: 3,
-  rearLeft: 4,
-  frontRight: 7,
-  rearRight: 1,
+  frontLeft: 7,
+  rearLeft: 1,
+  frontRight: 3,
+  rearRight: 4,
 };
 
-/** Official 4-slot default starting formation for Blue team (7V7 / LAB): 左前=103, 左后=104, 右前=107, 右后=101. */
+/** Official 4-slot default starting formation for Blue team (7V7 / LAB): 左前=107(哨兵), 左后=101(重装), 右前=103(步兵), 右后=104(步兵). */
 export const DEFAULT_BLUE_FORMATION: Readonly<TeamStartingFormation> = {
-  frontLeft: 103,
-  rearLeft: 104,
-  frontRight: 107,
-  rearRight: 101,
+  frontLeft: 107,
+  rearLeft: 101,
+  frontRight: 103,
+  rearRight: 104,
 };
 
 /** Official 3-slot default starting formation for Red team (3V3): 左=7 号哨兵, 中=3 号步兵, 右=1 号重装. */
@@ -112,8 +112,8 @@ export const DEFAULT_BLUE_3V3_FORMATION: Readonly<Team3v3StartingFormation> = {
 };
 
 const TEAM_FORMATION_ROBOT_IDS: Readonly<Record<FormationTeam, readonly number[]>> = {
-  red: [3, 4, 7, 1],
-  blue: [103, 104, 107, 101],
+  red: [7, 1, 3, 4],
+  blue: [107, 101, 103, 104],
 };
 
 const TEAM_3V3_FORMATION_ROBOT_IDS: Readonly<Record<FormationTeam, readonly number[]>> = {

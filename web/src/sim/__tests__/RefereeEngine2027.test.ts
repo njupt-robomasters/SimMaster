@@ -12,6 +12,7 @@ import {
   MatchWinReasonCode,
   readRfidCards2027,
   RefereeBuffKind,
+  RefereeBuffSource,
   RefereeEngine2027,
   RMUC_AMMO_QUOTA,
   RuneStage,
@@ -392,5 +393,96 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     ref.resetMatch();
     expect(ref.getSnapshot().muzzleSpeedMps).toBe(0);
     expect(ref.getSnapshot().redOutpostRebuilds).toBe(0);
+  });
+
+  it('obeys RMUL 2027 3V3 §3.3.5.2 (2-card tunnel 1.5x cooling 60s, no 7V7 leap defense/XP) vs RMUC 2027 7V7 §5.6.4.5 (3-card tunnel leap vs crawl)', () => {
+    // 1. RMUL 2027 3V3 §3.3.5.2 & Fig. 3-9:
+    //    Only 2 own-side tunnel RFID cards exist (TunnelA in Supply Zone, TunnelB outside tunnel exit; NO middle card).
+    //    Traversing or leaping over the 270mm lintel (z=0.40) from TunnelA -> TunnelB within 3s yields ONLY
+    //    1.5x CoolingMultiplier for 60s, and NEVER 7V7's 25% Defense, 120s duration, 50% DoubleCrossing, or +300 XP.
+    const ref3 = startRunningMatch('rmul2027_3v3');
+    const step3 = (robotId: number, x: number, y: number, z: number, dt = 0.5) => {
+      ref3.updateField(new Map([[robotId, { x, y, z }]]));
+      if (dt > 0) ref3.advance(dt);
+    };
+
+    // Red 3 leaps over own tunnel lintel (z=0.40 at x=2.5) from TunnelA (4.0, -3.48) -> TunnelB (1.91, -3.48) in 1s
+    step3(3, 4.0, -3.48, 0.0, 0.5);
+    step3(3, 2.5, -3.48, 0.4, 0.5);
+    step3(3, 1.91, -3.48, 0.0, 0);
+
+    const r3 = ref3.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    const coolingBuffs3 = r3.buffs.filter(
+      (b) => b.sourceCode === RefereeBuffSource.TerrainLeap && b.kind === RefereeBuffKind.CoolingMultiplier,
+    );
+    const defenseLeapBuffs3 = r3.buffs.filter(
+      (b) => b.sourceCode === RefereeBuffSource.TerrainLeap && b.kind === RefereeBuffKind.Defense,
+    );
+    expect(coolingBuffs3).toHaveLength(1);
+    expect(coolingBuffs3[0].value).toBeCloseTo(1.5, 4);
+    expect(coolingBuffs3[0].remainingSeconds).toBeCloseTo(60, 1);
+    expect(defenseLeapBuffs3).toHaveLength(0);
+    expect(r3.experience).toBe(0);
+
+    // 3V3 opponent tunnel (-TunnelA -> -TunnelB) MUST NOT trigger any buff
+    step3(1, -4.0, 3.48, 0.0, 0.5);
+    step3(1, -1.91, 3.48, 0.0, 0);
+    const r1Opp = ref3.getSnapshot().robots.find((r) => r.robotId === 1)!;
+    expect(r1Opp.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
+
+    // 3V3 > 3s elapsed MUST NOT trigger
+    step3(7, 4.0, -3.48, 0.0, 3.5);
+    step3(7, 1.91, -3.48, 0.0, 0);
+    const r7Slow = ref3.getSnapshot().robots.find((r) => r.robotId === 7)!;
+    expect(r7Slow.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
+
+    // 3V3 touching another RFID card (Central Control Zone at 0,0) in between MUST cancel crossing
+    step3(107, -4.0, 3.48, 0.0, 0.4);
+    step3(107, 0.0, 0.0, 0.0, 0.4);
+    step3(107, -1.91, 3.48, 0.0, 0);
+    const r107Interrupted = ref3.getSnapshot().robots.find((r) => r.robotId === 107)!;
+    expect(r107Interrupted.buffs.filter((b) => b.sourceCode === RefereeBuffSource.TerrainLeap)).toHaveLength(0);
+
+    // 2. RMUC 2027 7V7 §5.6.4.5 Table 5-27:
+    //    Route 3 tunnel center=(4.68645, 5.24178), axis=(0, 1): TunnelA y=4.65178, TunnelMiddle y=5.24178, TunnelB y=5.83178.
+    //    Leaping OVER (z=0.50 skips TunnelMiddle) -> 25% Defense (30s) + 300 XP;
+    //    Crawling UNDER (z=0.0 hits TunnelMiddle) -> 1.5x CoolingMultiplier (120s) + 300 XP.
+    const ref7 = startRunningMatch('rmuc2027_7v7');
+    const step7 = (robotId: number, x: number, y: number, z: number, dt = 0.5) => {
+      ref7.updateField(new Map([[robotId, { x, y, z }]]));
+      if (dt > 0) ref7.advance(dt);
+    };
+
+    // Red 3 leaps OVER route 3 tunnel (z=0.50 > ceiling -> skips TunnelMiddle)
+    step7(3, 4.68645, 4.65, 0.0, 0.5);
+    step7(3, 4.68645, 5.24178, 0.5, 0.5);
+    step7(3, 4.68645, 5.83, 0.0, 0);
+    const r3Leap7 = ref7.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    expect(
+      r3Leap7.buffs.some(
+        (b) =>
+          b.sourceCode === RefereeBuffSource.TerrainLeap &&
+          b.kind === RefereeBuffKind.Defense &&
+          Math.abs(b.value - 0.25) < 1e-4 &&
+          b.remainingSeconds > 29,
+      ),
+    ).toBe(true);
+    expect(r3Leap7.experience).toBe(300);
+
+    // Red 4 crawls UNDER route 3 tunnel (z=0.0 hits TunnelMiddle)
+    step7(4, 4.68645, 4.65, 0.0, 0.5);
+    step7(4, 4.68645, 5.24178, 0.0, 0.5);
+    step7(4, 4.68645, 5.83, 0.0, 0);
+    const r4Crawl7 = ref7.getSnapshot().robots.find((r) => r.robotId === 4)!;
+    expect(
+      r4Crawl7.buffs.some(
+        (b) =>
+          b.sourceCode === RefereeBuffSource.TerrainLeap &&
+          b.kind === RefereeBuffKind.CoolingMultiplier &&
+          Math.abs(b.value - 1.5) < 1e-4 &&
+          b.remainingSeconds > 119,
+      ),
+    ).toBe(true);
+    expect(r4Crawl7.experience).toBe(300);
   });
 });

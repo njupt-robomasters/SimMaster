@@ -631,8 +631,8 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
       expect((popover.querySelector('[data-formation-select="blue-frontLeft"]') as HTMLSelectElement).disabled).toBe(true);
 
       ruleSpy.mockClear();
-      changeSelect(popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement, '7');
-      expect(session.getStartingFormations().red.frontLeft).toBe(7);
+      changeSelect(popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement, '3');
+      expect(session.getStartingFormations().red.frontLeft).toBe(3);
       expect(ruleSpy).toHaveBeenCalledTimes(1);
 
       // Multiplayer Blue regular member: can edit Blue only, Red strictly read-only

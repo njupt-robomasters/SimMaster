@@ -61,18 +61,18 @@ function makeMockPhysicsFetch(): typeof fetch {
 }
 
 describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB Geometry', () => {
-  it('defines official default 4-slot formation (左前=3, 左后=4, 右前=7, 右后=1 for Red & 103/104/107/101 for Blue)', () => {
+  it('defines official default 4-slot formation (左前=7, 左后=1, 右前=3, 右后=4 for Red & 107/101/103/104 for Blue)', () => {
     expect(DEFAULT_RED_FORMATION).toEqual({
-      frontLeft: 3,
-      rearLeft: 4,
-      frontRight: 7,
-      rearRight: 1,
+      frontLeft: 7,
+      rearLeft: 1,
+      frontRight: 3,
+      rearRight: 4,
     });
     expect(DEFAULT_BLUE_FORMATION).toEqual({
-      frontLeft: 103,
-      rearLeft: 104,
-      frontRight: 107,
-      rearRight: 101,
+      frontLeft: 107,
+      rearLeft: 101,
+      frontRight: 103,
+      rearRight: 104,
     });
     expect(createDefaultTeamFormation('red')).toEqual(DEFAULT_RED_FORMATION);
     expect(createDefaultTeamFormation('blue')).toEqual(DEFAULT_BLUE_FORMATION);
@@ -127,14 +127,14 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
     // Verify ALL 8 7V7 formation slots trigger official Base Zone defense buff inside RefereeEngine2027
     ref7v7.updateField(
       new Map([
-        [3, redPoses[0].position],
-        [7, redPoses[1].position],
-        [4, redPoses[2].position],
-        [1, redPoses[3].position],
-        [103, bluePoses[0].position],
-        [107, bluePoses[1].position],
-        [104, bluePoses[2].position],
-        [101, bluePoses[3].position],
+        [7, redPoses[0].position],
+        [3, redPoses[1].position],
+        [1, redPoses[2].position],
+        [4, redPoses[3].position],
+        [107, bluePoses[0].position],
+        [103, bluePoses[1].position],
+        [101, bluePoses[2].position],
+        [104, bluePoses[3].position],
       ]),
     );
     const snap7v7 = ref7v7.getSnapshot();
@@ -260,23 +260,23 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
 
   it('swaps existing slot occupant automatically on duplicate assignment for both 2x2 and 3V3 formations and never produces duplicate robot IDs', () => {
     const red0 = createDefaultTeamFormation('red');
-    // Assign Red 4 (currently rearLeft) to frontLeft -> Red 3 automatically swaps into rearLeft
+    // Assign Red 4 (currently rearRight) to frontLeft -> Red 7 automatically swaps into rearRight
     const red1 = assignFormationSlotWithSwap(red0, 'frontLeft', 4);
     expect(red1).toEqual({
       frontLeft: 4,
-      rearLeft: 3,
-      frontRight: 7,
-      rearRight: 1,
+      rearLeft: 1,
+      frontRight: 3,
+      rearRight: 7,
     });
     expect(new Set(Object.values(red1)).size).toBe(4);
 
-    // Assign Red 1 (currently rearRight) to frontLeft -> Red 4 moves to rearRight
+    // Assign Red 1 (currently rearLeft) to frontLeft -> Red 4 moves to rearLeft
     const red2 = assignFormationSlotWithSwap(red1, 'frontLeft', 1);
     expect(red2).toEqual({
       frontLeft: 1,
-      rearLeft: 3,
-      frontRight: 7,
-      rearRight: 4,
+      rearLeft: 4,
+      frontRight: 3,
+      rearRight: 7,
     });
     expect(new Set(Object.values(red2)).size).toBe(4);
 
@@ -284,10 +284,10 @@ describe('StartingFormation — Official 7V7 2x2, 3V3 1x3 Row, 1V1 Empty & LAB G
     const blue0 = createDefaultTeamFormation('blue');
     const blue1 = assignFormationSlotWithSwap(blue0, 'frontRight', 101);
     expect(blue1).toEqual({
-      frontLeft: 103,
-      rearLeft: 104,
+      frontLeft: 107,
+      rearLeft: 103,
       frontRight: 101,
-      rearRight: 107,
+      rearRight: 104,
     });
     expect(assignFormationSlotWithSwap(blue1, 'frontLeft', 3)).toEqual(blue1);
 
@@ -343,7 +343,7 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const renderedIds = session.getLatestRenderFrame().robots.map((r) => r.robotId);
     expect(renderedIds).toEqual([3]);
 
-    // Verify Red 3 landed at its exact default frontLeft formation slot (10.34, -0.52)
+    // Verify Red 3 landed at its exact default frontRight formation slot (10.34, +0.52)
     const expectedPose = resolveRobotFormationPose(
       'rmuc2027_7v7',
       3,
@@ -352,6 +352,8 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     const renderR3 = session.getLatestRenderFrame().robots[0];
     expect(renderR3.position.x).toBeCloseTo(expectedPose.position.x, 3);
     expect(renderR3.position.y).toBeCloseTo(expectedPose.position.y, 3);
+    expect(expectedPose.slot).toBe('frontRight');
+    expect(expectedPose.position).toEqual({ x: 10.34, y: 0.52, z: 0 });
 
     session.dispose();
   });
@@ -359,15 +361,16 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
   it('spawns player login and Host force_login_robot at exact configured Starting Formation slots', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
 
-    // Swap Red 4 into frontLeft (so Red 3 swaps to rearLeft) and Blue 101 into frontRight (107 -> rearRight)
+    // Swap Red 3 into rearLeft (1 -> frontRight) and Blue 101 into frontRight (103 -> rearLeft)
     const nextRed = session.setTeamFormation('red', {
       ...session.getTeamFormation('red'),
-      frontLeft: 4,
+      rearLeft: 3,
+      frontRight: 1,
     });
-    expect(nextRed).toEqual({ frontLeft: 4, rearLeft: 3, frontRight: 7, rearRight: 1 });
+    expect(nextRed).toEqual({ frontLeft: 7, rearLeft: 3, frontRight: 1, rearRight: 4 });
 
     const nextBlue = session.setFormationSlot('blue', 'frontRight', 101);
-    expect(nextBlue).toEqual({ frontLeft: 103, rearLeft: 104, frontRight: 101, rearRight: 107 });
+    expect(nextBlue).toEqual({ frontLeft: 107, rearLeft: 103, frontRight: 101, rearRight: 104 });
 
     // Player logs into Red 3 -> spawns at rearLeft slot!
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);

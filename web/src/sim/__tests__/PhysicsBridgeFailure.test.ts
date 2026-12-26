@@ -270,14 +270,14 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       workerFactory: () => sessionWorker as unknown as Worker,
       fetchImpl: makeSuccessFetch(),
     });
-    // Swap Red 3 into rearLeft slot (different from default frontLeft)
-    session.setFormationSlot('red', 'frontLeft', 4);
+    // Swap Red 3 into frontLeft slot (different from default frontRight)
+    session.setFormationSlot('red', 'frontLeft', 3);
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
     await session.getPhysicsBridge().waitForPendingLoad();
 
     const sessLoad = sessionWorker.posted[0] as WorkerLoadSceneRequest;
-    const expectedRearLeftX = session.getPhysicsBridge().getRobotState(3)!.position.x;
-    const expectedRearLeftY = session.getPhysicsBridge().getRobotState(3)!.position.y;
+    const expectedFrontLeftX = session.getPhysicsBridge().getRobotState(3)!.position.x;
+    const expectedFrontLeftY = session.getPhysicsBridge().getRobotState(3)!.position.y;
     sessionWorker.emitMessage({
       type: 'scene-loaded',
       requestId: sessLoad.requestId,
@@ -288,8 +288,8 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       (m): m is WorkerResetPoseRequest => (m as { type?: string }).type === 'set-pose',
     );
     expect(replayed).toBeDefined();
-    expect(replayed!.position.x).toBeCloseTo(expectedRearLeftX, 4);
-    expect(replayed!.position.y).toBeCloseTo(expectedRearLeftY, 4);
+    expect(replayed!.position.x).toBeCloseTo(expectedFrontLeftX, 4);
+    expect(replayed!.position.y).toBeCloseTo(expectedFrontLeftY, 4);
 
     bridge.dispose();
     session.dispose();

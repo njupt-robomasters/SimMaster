@@ -696,8 +696,8 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
 
     // 3. Admin dispatches startingFormations -> converges on BOTH Host & Admin sessions!
     const customFormations = {
-      red: { frontLeft: 7, frontRight: 3, rearLeft: 1, rearRight: 4 },
-      blue: { frontLeft: 107, frontRight: 103, rearLeft: 101, rearRight: 104 },
+      red: { frontLeft: 3, frontRight: 7, rearLeft: 4, rearRight: 1 },
+      blue: { frontLeft: 103, frontRight: 107, rearLeft: 104, rearRight: 101 },
     };
     expect(adminMgr.updateStartingFormations(customFormations)).toBe(true);
     await wait(60);
