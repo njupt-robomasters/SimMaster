@@ -1,4 +1,5 @@
-import type { HostMigrationSnapshot, PeerConnectionPath, RoomMemberView } from '@/contracts';
+import { canReceiveHostTransfer, type HostMigrationSnapshot, type PeerConnectionPath, type RoomMemberView } from '@/contracts';
+import { isTemporaryRoomHost } from './roomMemberHelpers';
 import {
   LinkStateRouter,
   computeNodeTag16,
@@ -296,7 +297,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       hasLocalEngine: snapNode?.deviceClass === 'desktop',
     };
     const isSelf = peerId === snapshot.selfId;
-    const isActingHost = Boolean(member.isActingHost || (actingHostPeerId === peerId && !member.isOwner));
+    const isActingHost = isTemporaryRoomHost(member, actingHostPeerId);
     const route = snapshot.routes.get(peerId);
     const badge = formatPeerBadgeFromRoute(member, isSelf, route);
     linkBadges[peerId] = badge;
@@ -315,8 +316,8 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       nodeId: peerId,
       displayName: member.displayName,
       seat: formatSeatBadge(member.robotId, member.role),
-      roleLabel: member.isOwner ? '房主' : isActingHost ? '代理房主' : member.isAdmin ? '管理员' : '成员',
-      isSelf, isOwner: member.isOwner, isActingHost, isAdmin: member.isAdmin, isOnline: member.isOnline,
+      roleLabel: isActingHost ? '代理房主' : member.isOwner ? '房主' : member.isAdmin ? '管理员' : '成员',
+      isSelf, isOwner: member.isOwner && !isActingHost, isActingHost, isAdmin: member.isAdmin, isOnline: member.isOnline,
       deviceClass: snapNode?.deviceClass ?? (member.hasLocalEngine ? 'desktop' : 'browser-pc'),
       directNeighborCount: neighborCountByNode.get(peerId)?.size ?? 0,
       relayLoadFlows: Math.max(snapNode?.activeRelayFlows ?? 0, relayLoadByNode.get(peerId) ?? 0),
@@ -707,6 +708,8 @@ export function buildHudMembersByRobotId(
   });
   const selfPeerId = selfMember?.peerId ?? activeMpSelfPeerId ?? 'local-self';
   const actingHostPeerId = resolveActingHostPeerId(members, hostMigration);
+  const localHost = Boolean(selfMember?.isOnline && selfMember.isVerifiedIdentity &&
+    (actingHostPeerId ? selfPeerId === actingHostPeerId : selfMember.isOwner));
   const effectiveTopologyOverride =
     topologyOverride && topologyOverride.selfId === selfPeerId && topologyOverride.nodes.length > 1
       ? topologyOverride
@@ -729,9 +732,7 @@ export function buildHudMembersByRobotId(
     const isSelf =
       m.peerId === selfPeerId ||
       Boolean(localPublicPlayerId && m.publicPlayerId === localPublicPlayerId);
-    const isActingHost = Boolean(
-      (m.isActingHost || actingHostPeerId === m.peerId) && !m.isOwner,
-    );
+    const isActingHost = isTemporaryRoomHost(m, actingHostPeerId);
     const linkBadge = topologyModel.linkBadges[m.peerId];
     const hasMeasuredRtt = Number.isFinite(m.rttMs) && m.rttMs >= 0;
     const resolvedRttMs = isSelf
@@ -752,7 +753,8 @@ export function buildHudMembersByRobotId(
       publicPlayerId: m.publicPlayerId,
       displayName: m.displayName,
       isOnline: m.isOnline,
-      isOwner: Boolean(m.isOwner),
+      isOwner: m.isOwner && !isActingHost,
+      canTransferHost: localHost && !isSelf && canReceiveHostTransfer(m, selfPeerId),
       isActingHost,
       isHost: Boolean(m.isOwner || m.isActingHost || actingHostPeerId === m.peerId),
       isAdmin: Boolean(m.isAdmin),

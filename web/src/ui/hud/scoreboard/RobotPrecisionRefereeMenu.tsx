@@ -11,7 +11,7 @@ import {
   CUSTOM_POWER_LIMIT_MAX_W,
   CUSTOM_POWER_LIMIT_MIN_W,
 } from '@/sim/referee/refereeCommands';
-import type { ArenaHudMemberInfo } from '../hudTypes';
+import type { ArenaHudMemberInfo, ArenaHudRootProps } from '../hudTypes';
 import type { RosterSlotMeta } from '../hudUtils';
 import type { AnchorPos } from './scoreboardHelpers';
 
@@ -30,7 +30,7 @@ export interface RobotPrecisionRefereeMenuProps {
   localRobotId?: number | null;
   onClose: () => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
-  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
+  onMemberAction?: ArenaHudRootProps['onMemberAction'];
 }
 
 /** Host/Admin precision referee context menu for any scoreboard robot card. */
@@ -57,7 +57,7 @@ export function RobotPrecisionRefereeMenu({
     (!member && robotId !== localRobotId && unit.chassisPowerWatts < 0.5);
 
   const statusText = member
-    ? `${member.displayName}${member.isHost ? ' ★房主' : member.isAdmin ? ' ◆管理' : ''}`
+    ? `${member.displayName}${member.isActingHost ? ' ★代理房主' : member.isHost ? ' ★房主' : member.isAdmin ? ' ◆管理' : ''}`
     : !unit
       ? '未上场'
       : isEjected
@@ -343,6 +343,19 @@ export function RobotPrecisionRefereeMenu({
           >
             踢出战车
           </button>
+          {member?.canTransferHost && member.isOnline && member.peerId && unit?.isOnline && !memberActionsLocked && onMemberAction && (
+            <button
+              type="button"
+              data-member-action="transfer-host"
+              onClick={() => {
+                onMemberAction('transfer-host', robotId, member.peerId);
+                onClose();
+              }}
+              className="col-span-2 rounded-[3px] border border-[#38BDF8]/65 bg-[#10263B] py-1 text-[10.4px] font-semibold text-[#7CE6FC] hover:brightness-110 cursor-pointer"
+            >
+              移交房主
+            </button>
+          )}
         </div>
       )}
     </div>

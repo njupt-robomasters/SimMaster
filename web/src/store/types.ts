@@ -255,6 +255,8 @@ export interface AppCommandBus {
   setReady?: (ready: boolean) => Promise<void> | void;
   selectSeat?: (robotId: number, role: 0 | 1) => Promise<void> | void;
   setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;
+  revokeAllAdmins?: () => boolean;
+  transferHost?: (peerId: string) => boolean;
   kickMember?: (peerId: string) => Promise<void> | void;
   startMatch?: () => Promise<void> | void;
   updateLobbyRules?: (rules: LobbyRules) => Promise<void> | void;

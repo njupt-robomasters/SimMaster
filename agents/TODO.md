@@ -64,11 +64,16 @@
   - **README 顶部重排（`README.md` / `README.en.md`）**：
     - 第一行居中放独立无框 `S` Logo（`<picture>` 适配 GitHub 亮底黑 `S` / 暗底白 `S`）；
     - 第二行**同一行单行横排**：左侧放斜体 `SimMaster` 艺术字标 SVG + 空格间距 + 右侧紧跟 **`机甲大师全流程仿真平台`**（垂直居中对齐、一行写完，不再分两行大标题）；完成后按 `workflow.md` 拼图目检确认亮/暗底视觉质感与对齐。
-- [⏳ 待完成] **MCU 仿真模式跳上高地后 50% 防御增益进度条不掉**（根因已 100% 锁定；官方防御增益图标已核对 1:1 准确）：
+- [🔄 进行中] **【工单 ARCH-DRIVE】机器人操控服务化、MCU 高地 50% 防御增益计时**（保留官方金色闪电盾牌）：
+  - 直控、MCU HIL 和联机远端分别接入可插拔的 DirectControlProvider、McuHilControlProvider、RemotePeerControlProvider。每辆车每步取一个权威源。HIL 覆盖 VT13、关节、功率能量、实测发弹和 `0x0301`，自身位姿及判区隔离 WASM 回写。实测切源、切席、退房、跳上高地和离开基地。
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
   - **明确改法**：`PhysicsBridge.ts` 新增 `setExternalLocalPose(pose | null)` 接管 `fallback` 位姿 → `WebLocalSession.ts` 透传并在切席/停赛清空 → `ArenaViewportController.ts` 在 `stepFrame()` 前设置并在 `applyAuthoritativeHilPoseToFrame` 移除重复的 `referee.updateField` → `matchEconomyAndBuffs.ts` 补齐 `RefereeBuff.ForDisplay` 同值排序与 `sustained: true` 透传。
-- [⏳ 待完成] **光追渲染器（`render.exe`）场地道具控制失效**：
+- [⏳ 待完成] **【工单 MCU-OPENOCD】调试桥主目录化与实测**：
+  - 根目录、桌面发布包同级 `OpenOCD Proxy/`，完整包含入口及 `scripts/interface/simmaster.cfg`、`scripts/target/stm32{f4,h7}x.cfg`。构建同步、忽略生成物、复用引擎运行时、适配空格路径、更新引擎查找与指南。
+  - 实启 F407 / H723 Renode HIL 的 SWD 开关，实测 GDB 3333、Tcl 6666、`program {...elf} verify reset exit`、断连回收与硬件探针转发。
+- [🔄 进行中] **光追渲染器（`render.exe`）场地道具控制失效**：
+  - 托管模式统一以 `props.setState` 为权威，消除 `props.advance(dt)` 与签名去重后的前哨站空转。同步双方前哨站启停/转速、科技核心位姿颜色、基地、闸门与能量机关。逐类实切拼图目检。
   - 复现：切换至光追渲染器后，UI 中场地道具控制（能量机关、基地护盾、科技核心、补给站等动画/状态切换）未同步到 `render.exe` 画面；
   - 排查链路：`RenderShmBackend.ts` → `RenderProcessManager.cs` (`props.setState` / `frame.props`) → `backend/render/ipc/hosted_session.cpp` / `payload.cpp` / `pipeline/transforms.cpp`。
 - [⏳ 待完成] **光追渲染器高负载下帧率抖动与冷启优化**：

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { MatchSnapshot } from '@/contracts';
-import type { ArenaHudMemberInfo } from '../hudTypes';
+import type { ArenaHudMemberInfo, ArenaHudRootProps } from '../hudTypes';
 import type { RosterSlotMeta } from '../hudUtils';
 import type { AnchorPos } from './scoreboardHelpers';
 import {
@@ -46,7 +46,7 @@ export interface ScoreboardPopoversProps {
   onRoundEditorChange: (updater: (prev: RoundEditorState | null) => RoundEditorState | null) => void;
   onCommitRoundEditor: () => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
-  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
+  onMemberAction?: ArenaHudRootProps['onMemberAction'];
 }
 
 /** Renders the active scoreboard popover (hover detail, Host/Admin precision referee menu, value editor, or round editor). */

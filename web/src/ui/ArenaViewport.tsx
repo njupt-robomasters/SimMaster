@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MatchStage, type ArenaId, type CameraMode, type HostMigrationSnapshot, type MatchSnapshot, type PlayerActionKind, type RoomMemberView } from '@/contracts';
+import { MatchStage, type ArenaId, type CameraMode, type MatchSnapshot, type PlayerActionKind } from '@/contracts';
+import type { HudMemberAction } from '@/ui/hud/hudTypes';
 import {
   ArenaViewportController, CAMERA_MODE_NAMES, deriveCanManageRoom,
   derivePenaltyScreenState, resolveIndustrialCameraConfigFromState, resolveRobotInputCapabilities,
@@ -27,7 +28,7 @@ import {
 } from '@/ui/hud/utils/officialBattleMessageFormatter';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
-import { HudRoomPanel, type HostMigrationStatus } from '@/ui/arena/HudRoomPanel';
+import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import type {
@@ -116,29 +117,6 @@ function formatActiveControlText(activeKeys: Record<string, boolean>): string {
     if (activeKeys[code] && !keys.includes(label)) keys.push(label);
   }
   return keys.join(' ');
-}
-
-function deriveHudHostMigration(
-  hostMigration: HostMigrationSnapshot | null,
-  roomMembers: readonly RoomMemberView[],
-): HostMigrationStatus | undefined {
-  if (!hostMigration) return undefined;
-  const owner = roomMembers.find((m) => m.isOriginalOwner || m.isOwner);
-  const acting = roomMembers.find((m) => m.peerId === hostMigration.actingHostPeerId);
-  return {
-    isMigrated: hostMigration.status === 'migrated' || hostMigration.status === 'degraded-partial-mesh',
-    originalHostName: owner?.displayName ?? null,
-    originalHostOnline: Boolean(
-      (hostMigration.originalHostPublicId && hostMigration.actingHostPublicId === hostMigration.originalHostPublicId) || owner?.isOnline,
-    ),
-    actingHostName: acting?.displayName ?? null,
-    reason:
-      hostMigration.status === 'degraded-partial-mesh'
-        ? `部分节点 P2P 不互通（${hostMigration.unreachablePeerIds.length} 个孤岛节点正在尝试重连）`
-        : hostMigration.status === 'migrated'
-          ? '原房主离线，当前由代理房主暂管；原房主重连后恢复权限'
-          : undefined,
-  };
 }
 
 /**
@@ -942,7 +920,6 @@ export function ArenaViewport() {
   );
 
   const penaltyState = useMemo(() => derivePenaltyScreenState(localMatchRobot as ExtendedPenaltyRobotSnapshot | undefined), [localMatchRobot]);
-  const hudHostMigration = useMemo(() => deriveHudHostMigration(hostMigration, roomMembers), [hostMigration, roomMembers]);
 
   const handleScoreEdit = useCallback(
     (target: ScoreboardEditTarget, value: number, extra?: number) => {
@@ -979,8 +956,15 @@ export function ArenaViewport() {
   );
 
   const handleMemberAction = useCallback(
-    (action: 'toggle-admin' | 'set-admin' | 'revoke-admin' | 'kick', robotId: number) => {
+    (action: HudMemberAction | 'set-admin' | 'revoke-admin', robotId: number, peerId?: string) => {
       const st = useAppStore.getState();
+      if (action === 'transfer-host') {
+        const current = st.roomMembers.find((m) => m.peerId === peerId);
+        if (current?.isOnline && current.role === 0 && current.robotId === robotId) {
+          st.commands.transferHost?.(current.peerId);
+        }
+        return;
+      }
       const member =
         st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId && m.isOnline) ??
         st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId);
@@ -1253,7 +1237,7 @@ export function ArenaViewport() {
               setSupplyModal('none');
             }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
-            topLeftSlot={<HudRoomPanel inline hostMigration={hudHostMigration} localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
+            topLeftSlot={<HudRoomPanel inline localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
             rightDockSlot={
               canManageRoom ? (
                 <HudConsole

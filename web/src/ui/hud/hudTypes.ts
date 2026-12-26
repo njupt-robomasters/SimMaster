@@ -190,6 +190,8 @@ export interface PenaltyScreenState {
   isTeammateOffender?: boolean;
 }
 
+export type HudMemberAction = 'toggle-admin' | 'transfer-host' | 'kick';
+
 export interface ArenaHudMemberInfo {
   robotId: number;
   peerId?: string;
@@ -199,6 +201,7 @@ export interface ArenaHudMemberInfo {
   isOwner?: boolean;
   isActingHost?: boolean;
   isHost?: boolean;
+  canTransferHost?: boolean;
   isAdmin?: boolean;
   isSelf?: boolean;
   connectionPath?: PeerConnectionPath;
@@ -299,7 +302,7 @@ export interface ArenaHudRootProps {
   onPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
   onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
-  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
+  onMemberAction?: (action: HudMemberAction, robotId: number, peerId?: string) => void;
   onSelectPracticeRune?: (isLarge: boolean) => void;
   onAttachRobot?: (robotId: number) => void;
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;

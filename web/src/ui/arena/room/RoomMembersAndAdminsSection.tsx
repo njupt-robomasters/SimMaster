@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
-import type { RoomMemberView } from '@/contracts';
+import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
 import { NatBadge } from '@/ui/common/NatBadge';
 import { useNatReport } from '@/ui/common/useNatProbe';
 import { SM_THEME } from '../arenaTheme';
@@ -10,6 +10,7 @@ import {
   formatMemberDisplayUid,
   isProtectedRoomAuthority,
   isRoomMemberSpectator,
+  isTemporaryRoomHost,
   partitionAndSortRoomMembers,
   selectRemovableRegularMemberPeerIds,
   selectRemovableRegularSpectatorPeerIds,
@@ -178,14 +179,14 @@ export function RoomMembersAndAdminsSection({
   const renderMemberRow = (m: RoomMemberView) => {
     const seat = formatSeatBadge(m.robotId, m.role);
     const isSelf = m.peerId === selfPeerId;
-    const isActing = (actingHostPeerId === m.peerId || m.isActingHost) && (!m.isOwner || isMigrated);
+    const isActing = isTemporaryRoomHost(m, actingHostPeerId) || (isMigrated && actingHostPeerId === m.peerId);
     const roleLabel = isActing ? '代理房主' : m.isOwner ? '房主' : m.isAdmin ? '管理员' : null;
     const isAuthorityTarget = isProtectedRoomAuthority(m, { actingHostPeerId });
     const badge = linkBadges[m.peerId];
     const isSelected = selectedPeerId === m.peerId;
     const isHovered = hoveredPeerId === m.peerId;
     const canToggleAdmin = isLocalHost && !isAuthorityTarget && !isSelf;
-    const canTransfer = isLocalHost && !isAuthorityTarget && !isSelf && m.isOnline;
+    const canTransfer = showAuthoritySection && isLocalHost && !isAuthorityTarget && canReceiveHostTransfer(m, selfPeerId);
     const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
     const showDisabledSelfOrHostAdminBtn = showAuthoritySection && isLocalHost && (isSelf || isAuthorityTarget);
     const showDisabledSelfOrHostKickBtn = showAuthoritySection && (isLocalHost || isLocalAdmin) && (isSelf || isAuthorityTarget);
@@ -231,7 +232,8 @@ export function RoomMembersAndAdminsSection({
             </span>
             {roleLabel && (
               <span
-                data-member-owner-badge={m.isOwner ? m.peerId : undefined}
+                data-member-owner-badge={m.isOwner && !isActing ? m.peerId : undefined}
+                data-member-acting-badge={isActing ? m.peerId : undefined}
                 className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/50 text-[9.5px] font-semibold shrink-0 whitespace-nowrap"
                 style={{ color: SM_THEME.roomAuthority }}
               >

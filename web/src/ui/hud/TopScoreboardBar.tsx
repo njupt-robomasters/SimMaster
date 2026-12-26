@@ -8,6 +8,7 @@ import type {
 import { MatchStage } from '@/contracts';
 import type {
   ArenaHudMemberInfo,
+  ArenaHudRootProps,
   ControlZoneDisplayItem,
   HudNoticeEntry,
   ScoreboardEditTarget,
@@ -69,7 +70,7 @@ export interface TopScoreboardBarProps {
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
   onRefereeCommand?: (action: string, targetRobotId?: number, value?: number) => void;
   onScoreEdit?: (target: ScoreboardEditTarget, value: number, extraValue?: number) => void;
-  onMemberAction?: (action: 'toggle-admin' | 'kick', robotId: number) => void;
+  onMemberAction?: ArenaHudRootProps['onMemberAction'];
   canManageRoom?: boolean;
   topLeftSlot?: React.ReactNode;
   showEnemyInfo?: boolean;

@@ -5,6 +5,7 @@ import {
   DEFAULT_RED_3V3_FORMATION,
   assign3v3FormationSlotWithSwap,
   assignFormationSlotWithSwap,
+  canReceiveHostTransfer,
   createDefaultTeamFormation,
   formations3v3Equal,
   getDefaultLobbyRulesForMode,
@@ -556,21 +557,11 @@ export function HudRoomPanel({
   };
 
   const handleTransferHost = (peerId: string) => {
-    if (!(isLocalHost || isLocalActingHost)) return;
+    if (!currentRoom || !(isLocalHost || isLocalActingHost)) return;
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    if (!target || !target.isOnline || target.peerId === selfPeerId) return;
-    if (roomMembers.length > 0) {
-      setRoomMembers(roomMembers.map((m) =>
-        m.peerId === peerId ? { ...m, isOwner: true, isOriginalOwner: true, isActingHost: true, isAdmin: true }
-          : (m.isOwner || m.peerId === selfPeerId) ? { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false, isAdmin: true }
-            : { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false }
-      ));
-    }
-    if (currentRoom) setCurrentRoom({ ...currentRoom, hostName: target.displayName });
-    simMasterRuntime?.multiplayer?.transferHost?.(peerId);
-    onTransferHost?.(peerId);
-    syncRulesToCommands({ ...lobbyRules });
-    pushToast('success', `已将房主权限移交至 ${target.displayName}`);
+    if (!target || !canReceiveHostTransfer(target, selfPeerId) || peerId === actingHostPeerId) return;
+    const accepted = commands.transferHost ? commands.transferHost(peerId) : activeMultiplayer.transferHost(peerId);
+    if (accepted) onTransferHost?.(peerId);
   };
 
   const handleKickMember = (peerId: string) => {
@@ -622,7 +613,9 @@ export function HudRoomPanel({
     if (roomMembers.length > 0) {
       setRoomMembers(roomMembers.map((m) => (targetSet.has(m.peerId) ? { ...m, isAdmin: false } : m)));
     }
-    if (commands.setMemberAdmin) {
+    if (commands.revokeAllAdmins) {
+      void commands.revokeAllAdmins();
+    } else if (commands.setMemberAdmin) {
       for (const peerId of targetIds) void commands.setMemberAdmin(peerId, false);
     } else {
       simMasterRuntime?.multiplayer?.revokeAllAdmins?.();
