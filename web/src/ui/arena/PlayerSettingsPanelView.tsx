@@ -842,7 +842,7 @@ export function PlayerSettingsPanelView({
                   <span className="text-[#8F99A6]">链路状态</span>
                   <span className="font-mono text-[#C8D0DA]">
                     {hasActiveCamera
-                      ? `${sensorsStatus.cameraWidth}×${sensorsStatus.cameraHeight} · ${sensorsStatus.cameraFps.toFixed(0)} FPS`
+                      ? `${sensorsStatus.cameraWidth}×${sensorsStatus.cameraHeight} · ${(sensorsStatus.cameraMeasuredFps ?? sensorsStatus.cameraFps).toFixed(0)} FPS`
                       : loggedIn
                         ? '本地渲染直通'
                         : '待机'}

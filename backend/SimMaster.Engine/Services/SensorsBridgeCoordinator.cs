@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
@@ -53,8 +54,17 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private readonly EngineCliOptions _options;
     private readonly AssetSlotPaths _assets;
     private readonly string _appRoot;
+    private readonly string _settingsFilePath;
     private readonly Action<string, string> _logInfo;
     private readonly Action<string, string> _logWarn;
+    private static readonly JsonSerializerOptions SettingsReadOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+    private static readonly JsonSerializerOptions SettingsWriteOptions = new()
+    {
+        WriteIndented = true
+    };
     private readonly ControlLeaseManager? _lease;
     private readonly Func<IClientMessenger?>? _getMessenger;
     private readonly SensorsBridgeTestHooks? _testHooks;
@@ -109,7 +119,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private bool _sensorsEnabled;
     private string _cameraMode = "uvc-mjpeg";
     private string _cameraSource = "threejs-stream";
-    private bool _cdcSerialEnabled = true;
+    private bool _cdcSerialEnabled;
     private bool _mid360UdpEnabled;
     private string _mid360TargetHost = "127.0.0.1";
     private int _mid360TargetPort = 56301;
@@ -160,16 +170,150 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     {
         _options = options;
         _assets = assets;
-        _appRoot = UserDataPaths.ResolvePublishRoot(AppContext.BaseDirectory);
+        var paths = UserDataPaths.Resolve(cliConfigDir: options.ConfigDir, cliLogDir: options.LogDir);
+        _appRoot = paths.AppRootDir;
+        _settingsFilePath = paths.SettingsFilePath;
         _logInfo = logInfo;
         _logWarn = logWarn;
         _lease = lease;
         _getMessenger = getMessenger;
         _testHooks = testHooks;
+        LoadSensorSettingsFromDisk();
         _sensorSettings.Normalize();
         _cameraStream = new CameraStream { Settings = _sensorSettings.ToCameraSettings() };
         _cameraStream.Changed += OnCameraStreamChanged;
         _cameraBridge = new IndustrialCameraBridge(_cameraStream);
+    }
+
+    private void LoadSensorSettingsFromDisk()
+    {
+        if (string.IsNullOrWhiteSpace(_settingsFilePath) || !File.Exists(_settingsFilePath))
+            return;
+
+        try
+        {
+            var json = File.ReadAllText(_settingsFilePath);
+            if (string.IsNullOrWhiteSpace(json)) return;
+            var root = JsonNode.Parse(json) as JsonObject;
+            var sensorsNode = root?["Sensors"] ?? root?["sensors"];
+            if (sensorsNode is null) return;
+
+            var loaded = sensorsNode.Deserialize<SensorSettings>(SettingsReadOptions);
+            if (loaded is null) return;
+            loaded.Normalize();
+
+            _sensorSettings.SerialEnabled = loaded.SerialEnabled;
+            _sensorSettings.CameraEnabled = loaded.CameraEnabled;
+            _sensorSettings.LidarEnabled = loaded.LidarEnabled;
+            _sensorSettings.WslDistro = loaded.WslDistro;
+            _sensorSettings.CameraProtocol = loaded.CameraProtocol;
+            _sensorSettings.CameraWidth = loaded.CameraWidth;
+            _sensorSettings.CameraHeight = loaded.CameraHeight;
+            _sensorSettings.CameraFps = loaded.CameraFps;
+            _sensorSettings.CameraExposureUs = loaded.CameraExposureUs;
+            _sensorSettings.CameraGainDb = loaded.CameraGainDb;
+            _sensorSettings.HikModel = loaded.HikModel;
+            _sensorSettings.HikSerial = loaded.HikSerial;
+            _sensorSettings.HikDeviceUserId = loaded.HikDeviceUserId;
+            _sensorSettings.UvcProduct = loaded.UvcProduct;
+            _sensorSettings.UvcVidPid = loaded.UvcVidPid;
+            _sensorSettings.UvcSerial = loaded.UvcSerial;
+            _sensorSettings.UvcSymlink = loaded.UvcSymlink;
+            _sensorSettings.SerialVidPid = loaded.SerialVidPid;
+            _sensorSettings.SerialProduct = loaded.SerialProduct;
+            _sensorSettings.SerialSerial = loaded.SerialSerial;
+            _sensorSettings.SerialSymlink = loaded.SerialSymlink;
+            _sensorSettings.LidarTarget = loaded.LidarTarget;
+            _sensorSettings.LidarPortOffset = loaded.LidarPortOffset;
+            _sensorSettings.LidarNoiseMm = loaded.LidarNoiseMm;
+
+            _cameraMode = string.Equals(_sensorSettings.CameraProtocol, "Usb3Vision", StringComparison.OrdinalIgnoreCase)
+                ? "hikvision-u3v"
+                : "uvc-mjpeg";
+            if (!string.IsNullOrWhiteSpace(_sensorSettings.WslDistro))
+                _selectedWslDistro = _sensorSettings.WslDistro;
+            if (!string.IsNullOrWhiteSpace(_sensorSettings.LidarTarget))
+            {
+                _mid360TargetHost = _sensorSettings.LidarTarget;
+                _mid360HasExplicitTarget = !string.Equals(_sensorSettings.LidarTarget, "127.0.0.1", StringComparison.Ordinal);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logWarn("SENSORS", $"Failed to load persisted sensor settings from '{_settingsFilePath}': {ex.Message}");
+        }
+    }
+
+    private SensorSettings CloneSensorSettingsLocked() => new()
+    {
+        SerialEnabled = _sensorSettings.SerialEnabled,
+        CameraEnabled = _sensorSettings.CameraEnabled,
+        LidarEnabled = _sensorSettings.LidarEnabled,
+        WslDistro = _sensorSettings.WslDistro,
+        CameraProtocol = _sensorSettings.CameraProtocol,
+        CameraWidth = _sensorSettings.CameraWidth,
+        CameraHeight = _sensorSettings.CameraHeight,
+        CameraFps = _sensorSettings.CameraFps,
+        CameraExposureUs = _sensorSettings.CameraExposureUs,
+        CameraGainDb = _sensorSettings.CameraGainDb,
+        HikModel = _sensorSettings.HikModel,
+        HikSerial = _sensorSettings.HikSerial,
+        HikDeviceUserId = _sensorSettings.HikDeviceUserId,
+        UvcProduct = _sensorSettings.UvcProduct,
+        UvcVidPid = _sensorSettings.UvcVidPid,
+        UvcSerial = _sensorSettings.UvcSerial,
+        UvcSymlink = _sensorSettings.UvcSymlink,
+        SerialVidPid = _sensorSettings.SerialVidPid,
+        SerialProduct = _sensorSettings.SerialProduct,
+        SerialSerial = _sensorSettings.SerialSerial,
+        SerialSymlink = _sensorSettings.SerialSymlink,
+        LidarTarget = _sensorSettings.LidarTarget,
+        LidarPortOffset = _sensorSettings.LidarPortOffset,
+        LidarNoiseMm = _sensorSettings.LidarNoiseMm,
+    };
+
+    private void SaveSensorSettingsToDisk(SensorSettings snapshot)
+    {
+        if (string.IsNullOrWhiteSpace(_settingsFilePath))
+            return;
+
+        try
+        {
+            var dir = Path.GetDirectoryName(_settingsFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+
+            JsonObject root;
+            if (File.Exists(_settingsFilePath))
+            {
+                var existing = File.ReadAllText(_settingsFilePath);
+                if (string.IsNullOrWhiteSpace(existing))
+                {
+                    root = new JsonObject();
+                }
+                else if (JsonNode.Parse(existing) is JsonObject parsed)
+                {
+                    root = parsed;
+                }
+                else
+                {
+                    return;
+                }
+            }
+            else
+            {
+                root = new JsonObject();
+            }
+
+            root["Sensors"] = JsonSerializer.SerializeToNode(snapshot, SettingsReadOptions);
+            var tmpPath = $"{_settingsFilePath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tmpPath, root.ToJsonString(SettingsWriteOptions));
+            File.Move(tmpPath, _settingsFilePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            _logWarn("SENSORS", $"Failed to persist sensor settings to '{_settingsFilePath}': {ex.Message}");
+        }
     }
 
     private void WithCameraStreamEventsSuppressed(Action action)
@@ -303,15 +447,16 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         lock (_stateGate)
         {
-            var effectiveFps = camStats.MeasuredFps > 0
+            var measuredFps = camStats.MeasuredFps > 0
                 ? camStats.MeasuredFps
-                : (_cameraStream.MeasuredFps > 0 ? _cameraStream.MeasuredFps : streamSettings.Fps);
+                : _cameraStream.MeasuredFps;
+            var targetFps = streamSettings.Fps;
             var effectiveWidth = streamSettings.Width > 0 ? streamSettings.Width : camStats.LastWidth;
             var effectiveHeight = streamSettings.Height > 0 ? streamSettings.Height : camStats.LastHeight;
             var cameraLiveSettings = new CameraLiveSettingsDto(
                 Width: streamSettings.Width,
                 Height: streamSettings.Height,
-                FrameRate: streamSettings.Fps,
+                FrameRate: targetFps,
                 ExposureUs: Math.Round(streamSettings.ExposureUs, 2),
                 GainDb: Math.Round(streamSettings.GainDb, 2),
                 AutoExposure: _cameraStream.AutoExposure,
@@ -357,7 +502,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 CameraMode: _cameraMode,
                 CameraWidth: effectiveWidth,
                 CameraHeight: effectiveHeight,
-                CameraFps: Math.Round(effectiveFps, 2),
+                CameraFps: targetFps,
                 CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
                 CdcSerialAttached: serialAttached,
@@ -387,7 +532,11 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 LidarPointHz: measuredLidarScanHz,
                 LidarImuHz: measuredLidarImuHz,
                 LidarNoiseMm: Math.Round(_sensorSettings.LidarNoiseMm, 2),
-                CameraLiveSettings: cameraLiveSettings);
+                CameraLiveSettings: cameraLiveSettings,
+                CameraMeasuredFps: Math.Round(measuredFps, 2),
+                SavedCdcSerialEnabled: _sensorSettings.SerialEnabled,
+                SavedCameraEnabled: _sensorSettings.CameraEnabled,
+                SavedMid360UdpEnabled: _sensorSettings.LidarEnabled);
         }
     }
 
@@ -672,12 +821,17 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             string selectedDistro;
             string previousDistro;
             IReadOnlyList<CdcChannel> cdcChannels;
+            SensorSettings settingsSnapshot;
 
             lock (_stateGate)
             {
                 previousDistro = _selectedWslDistro;
 
-                if (req.Enabled.HasValue) _sensorsEnabled = req.Enabled.Value;
+                if (req.Enabled.HasValue)
+                {
+                    _sensorsEnabled = req.Enabled.Value;
+                    _sensorSettings.CameraEnabled = req.Enabled.Value;
+                }
                 if (!string.IsNullOrWhiteSpace(req.CameraMode))
                 {
                     _cameraMode = string.Equals(req.CameraMode, "hikvision-u3v", StringComparison.OrdinalIgnoreCase)
@@ -699,7 +853,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     _sensorSettings.WslDistro = _selectedWslDistro;
                 }
                 if (req.Mid360UdpEnabled.HasValue)
+                {
                     _mid360UdpEnabled = req.Mid360UdpEnabled.Value;
+                    _sensorSettings.LidarEnabled = req.Mid360UdpEnabled.Value;
+                }
                 if (req.Mid360TargetHost is not null)
                 {
                     if (string.IsNullOrWhiteSpace(req.Mid360TargetHost))
@@ -718,7 +875,11 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     }
                 }
                 if (req.Mid360TargetPort is > 0 and <= 65535) _mid360TargetPort = req.Mid360TargetPort.Value;
-                if (req.CdcSerialEnabled.HasValue) _cdcSerialEnabled = req.CdcSerialEnabled.Value;
+                if (req.CdcSerialEnabled.HasValue)
+                {
+                    _cdcSerialEnabled = req.CdcSerialEnabled.Value;
+                    _sensorSettings.SerialEnabled = req.CdcSerialEnabled.Value;
+                }
                 if (req.CameraExposureMs is > 0 and <= 1000 && double.IsFinite(req.CameraExposureMs.Value))
                     _sensorSettings.CameraExposureUs = req.CameraExposureMs.Value * 1000.0;
                 if (req.CameraGainDb is >= 0 and <= 48 && double.IsFinite(req.CameraGainDb.Value))
@@ -789,7 +950,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 selectedDistro = _selectedWslDistro;
                 cdcChannels = _cdcChannels;
                 _sensorsLastError = null;
+                settingsSnapshot = CloneSensorSettingsLocked();
             }
+
+            SaveSensorSettingsToDisk(settingsSnapshot);
 
             WithCameraStreamEventsSuppressed(() =>
             {

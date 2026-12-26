@@ -45,6 +45,11 @@ public sealed partial class SensorSettings
     public const int MaxLidarPortOffset = 8000;
     public const float MaxLidarNoiseMm = 50f;
 
+    // Persisted peripheral enable switches (all OFF by default for new users; auto-mounted when available if enabled).
+    public bool SerialEnabled { get; set; } = false;
+    public bool CameraEnabled { get; set; } = false;
+    public bool LidarEnabled { get; set; } = false;
+
     public string WslDistro { get; set; } = string.Empty;
     public string CameraProtocol { get; set; } = "Uvc";
     public int CameraWidth { get; set; } = 1440;

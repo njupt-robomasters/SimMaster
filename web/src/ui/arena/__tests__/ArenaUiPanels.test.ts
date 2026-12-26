@@ -1368,13 +1368,16 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="up">运行中');
     expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="down">已停核');
 
-    // 3-card collapsible 算法外设 (工业相机, USB 串口, MID-360 雷达)
+    // 3-card collapsible 算法外设 strictly ordered: USB 串口 -> 工业相机 -> MID-360 雷达
     expect(mcuPopoverHtml).toContain('算法外设');
-    expect(mcuPopoverHtml).toContain('data-sensor-card="camera"');
-    expect(mcuPopoverHtml).toContain('工业相机');
-    expect(mcuPopoverHtml).toContain('data-sensor-card="serial"');
+    const serialCardIdx = mcuPopoverHtml.indexOf('data-sensor-card="serial"');
+    const cameraCardIdx = mcuPopoverHtml.indexOf('data-sensor-card="camera"');
+    const lidarCardIdx = mcuPopoverHtml.indexOf('data-sensor-card="lidar"');
+    expect(serialCardIdx).toBeGreaterThan(-1);
+    expect(cameraCardIdx).toBeGreaterThan(serialCardIdx);
+    expect(lidarCardIdx).toBeGreaterThan(cameraCardIdx);
     expect(mcuPopoverHtml).toContain('USB 串口');
-    expect(mcuPopoverHtml).toContain('data-sensor-card="lidar"');
+    expect(mcuPopoverHtml).toContain('工业相机');
     expect(mcuPopoverHtml).toContain('MID-360 雷达');
 
     // Native MCU parameter cards: 仿真参数设置, 底盘与能量 (no duplicate MIPS footer), 弹道散布 (no 弹丸初速)

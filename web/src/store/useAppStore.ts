@@ -90,6 +90,9 @@ import {
   type OverlayId,
   type PendingGpuRestartState,
   type RobotCatalogEntry,
+  type SensorPendingAction,
+  type SensorPendingTransitions,
+  type SensorPeripheralKey,
   type SettingsOverlayMode,
   type SettingsTabId,
   type SystemPreferencesTabId,
@@ -216,6 +219,7 @@ export interface AppStoreState {
   mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
+  sensorsPending: SensorPendingTransitions;
   renderStatus: RenderStatus;
   oscilloscopeSamples: OscilloscopeSample[];
 
@@ -321,6 +325,8 @@ export interface AppStoreState {
   updateMcuBoard: (boardId: string, patch: Partial<McuBoardTelemetry>) => void;
   setSensorsStatus: (status: SensorsBridgeStatus) => void;
   patchSensorsStatus: (patch: Partial<SensorsBridgeStatus>) => void;
+  setSensorPending: (key: SensorPeripheralKey, action: SensorPendingAction | null) => void;
+  clearSensorsPending: () => void;
   setRenderStatus: (status: RenderStatus) => void;
   pushOscilloscopeSample: (sample: OscilloscopeSample) => void;
   clearOscilloscopeSamples: () => void;
@@ -471,6 +477,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
     mcuBoards: [] as McuBoardTelemetry[],
     sensorsStatus: { ...DEFAULT_SENSORS_STATUS, availableWslDistros: [...DEFAULT_SENSORS_STATUS.availableWslDistros] },
+    sensorsPending: {} as SensorPendingTransitions,
     renderStatus: { ...INITIAL_RENDER_STATUS },
     oscilloscopeSamples: [] as OscilloscopeSample[],
     identity: null as PlayerIdentityRecord | null,
@@ -837,7 +844,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           : {}),
         mcuBoards: [],
         renderStatus: { ...INITIAL_RENDER_STATUS },
-        sensorsStatus: { ...s.sensorsStatus, enabled: false, usbipListening: false, cdcSerialAttached: false },
+        sensorsStatus: {
+          ...s.sensorsStatus,
+          enabled: false,
+          usbipListening: false,
+          cdcSerialEnabled: false,
+          cdcSerialAttached: false,
+          mid360UdpEnabled: false,
+        },
+        sensorsPending: {},
         desktopSystemUsername: null,
       };
     }),
@@ -1202,9 +1217,42 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setSensorsStatus: (sensorsStatus) => set({ sensorsStatus }),
   patchSensorsStatus: (patch) =>
-    set((s) => ({
-      sensorsStatus: { ...s.sensorsStatus, ...patch },
-    })),
+    set((s) => {
+      const next: SensorsBridgeStatus = { ...s.sensorsStatus, ...patch };
+      if (s.sensorsStatus.cameraLiveSettings && patch.cameraLiveSettings === undefined) {
+        const live = s.sensorsStatus.cameraLiveSettings;
+        const syncLive =
+          patch.cameraWidth !== undefined ||
+          patch.cameraHeight !== undefined ||
+          patch.cameraFps !== undefined ||
+          patch.cameraExposureMs !== undefined ||
+          patch.cameraGainDb !== undefined;
+        if (syncLive) {
+          next.cameraLiveSettings = {
+            ...live,
+            ...(patch.cameraWidth !== undefined ? { width: patch.cameraWidth } : {}),
+            ...(patch.cameraHeight !== undefined ? { height: patch.cameraHeight } : {}),
+            ...(patch.cameraFps !== undefined ? { frameRate: Math.round(patch.cameraFps) } : {}),
+            ...(patch.cameraExposureMs !== undefined ? { exposureUs: patch.cameraExposureMs * 1000 } : {}),
+            ...(patch.cameraGainDb !== undefined ? { gainDb: patch.cameraGainDb } : {}),
+          };
+        }
+      }
+      return { sensorsStatus: next };
+    }),
+  setSensorPending: (key, action) =>
+    set((s) => {
+      if (action === null) {
+        if (!(key in s.sensorsPending)) return {};
+        const next = { ...s.sensorsPending };
+        delete next[key];
+        return { sensorsPending: next };
+      }
+      if (s.sensorsPending[key] === action) return {};
+      return { sensorsPending: { ...s.sensorsPending, [key]: action } };
+    }),
+  clearSensorsPending: () =>
+    set((s) => (Object.keys(s.sensorsPending).length === 0 ? {} : { sensorsPending: {} })),
 
   setRenderStatus: (renderStatus) => set({ renderStatus }),
 
