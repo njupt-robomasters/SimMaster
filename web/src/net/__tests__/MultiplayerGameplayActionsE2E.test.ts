@@ -291,11 +291,15 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       await pumpBoth();
       expect(hostEpoch()).toBeGreaterThan(initial!);
       expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.Preparation);
-      host.session.applyRefereeCommand('pause-toggle');
-      await pumpBoth();
+      // Immediate command snapshots can carry a much smaller referee sequence than the
+      // regular network ticks. The first pause tick must be accepted before another pump.
+      for (let i = 0; i < 5; i++) await pumpBoth();
+      host.commands.applyRefereeCommand!('pause-toggle');
+      await flushMicrotasks();
       expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(true);
-      host.session.applyRefereeCommand('pause-toggle');
-      await pumpBoth();
+      expect(Math.abs(guest.mp.getRoomAudioAnchor()!.positionMs() - host.mp.getRoomAudioAnchor()!.positionMs())).toBeLessThan(1);
+      host.commands.applyRefereeCommand!('pause-toggle');
+      await flushMicrotasks();
       expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(false);
       expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.Preparation);
       await guest.mp.leaveRoom();
