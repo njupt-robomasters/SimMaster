@@ -239,7 +239,7 @@ async function runCheckForUpdates() {
 }
 
 function triggerStartupUpdateCheckOnce() {
-  if (startupUpdateCheckStarted || cli.headlessCheck) return;
+  if (startupUpdateCheckStarted || cli.headless) return;
   startupUpdateCheckStarted = true;
   void runCheckForUpdates().catch(() => {});
 }
@@ -491,6 +491,7 @@ function flushPendingDeepLinks() {
 }
 
 function focusMainWindow() {
+  if (cli.headless) return;
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
     return;
@@ -992,15 +993,18 @@ function createMainWindow() {
     title: 'SimMaster 2027',
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
-    show: !cli.headlessCheck,
+    show: !cli.headless,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
       backgroundThrottling: false,
+      offscreen: cli.headless && !cli.headlessCheck,
     },
   });
+
+  if (win.webContents.isOffscreen()) win.webContents.setFrameRate(getTargetRefreshRate());
 
   // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1377,14 +1381,14 @@ function registerIpcHandlers() {
 
 if (hasInstanceLock) {
   app.whenReady().then(() => {
-    if (!cli.headlessCheck) {
+    if (!cli.headless) {
       registerProtocolClient();
     }
     registerIpcHandlers();
     startEmbeddedEngineIfAvailable();
 
     const installDir = resolveInstallDir();
-    void cleanupUpdateBackup(installDir)
+    if (!cli.headless) void cleanupUpdateBackup(installDir)
       .then((res) => {
         if (updatedFromVersion || res.cleanedBackup || res.cleanedStaging) {
           appendLog(

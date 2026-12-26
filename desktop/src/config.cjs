@@ -29,6 +29,7 @@ function parseCliArgs(argv) {
     enginePath: null,
     enginePort: null,
     noEngine: false,
+    headless: false,
     headlessCheck: false,
     deepLinks: [],
   };
@@ -43,8 +44,9 @@ function parseCliArgs(argv) {
       result.noEngine = true;
       continue;
     }
-    if (arg === '--headless-check') {
-      result.headlessCheck = true;
+    if (arg === '--headless-check' || arg === '--headless=new') {
+      result.headless = true;
+      if (arg === '--headless-check') result.headlessCheck = true;
       continue;
     }
     if (arg === '--config-dir' && argv[i + 1]) {

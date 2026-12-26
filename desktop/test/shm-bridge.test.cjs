@@ -275,6 +275,15 @@ test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and s
   );
 });
 
+test('headless desktop sessions stay hidden and only smoke checks exit on load', () => {
+  const session = parseCliArgs(['--headless=new', '--mute-audio', '--engine-port=0']);
+  assert.equal(session.headless, true);
+  assert.equal(session.headlessCheck, false);
+  assert.equal(session.enginePort, 0);
+  assert.equal(parseCliArgs(['--headless-check']).headless, true);
+  assert.equal(parseCliArgs([]).headless, false);
+});
+
 test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
   const parsed = parseCliArgs([
     '--config-dir', 'tmp/cfg',
