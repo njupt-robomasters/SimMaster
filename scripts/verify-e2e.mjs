@@ -334,7 +334,13 @@ async function runBrowserE2E(baseUrl) {
     // 7. Diagnostic ZIP Export + Asset Cache Summary
     const diagZip = await cdp.eval('window.__SIMMASTER_DIAG__.exportLogsPreview()');
     const cacheSum = await cdp.eval('window.__SIMMASTER_DIAG__.getAssetCacheSummary()');
-    if (!diagZip || diagZip.sizeBytes < 100 || !diagZip.files.includes('frontend.log')) {
+    if (
+      !diagZip ||
+      diagZip.sizeBytes < 100 ||
+      !diagZip.files.includes('summary.md') ||
+      !diagZip.files.includes('events.jsonl') ||
+      !diagZip.files.includes('logs/frontend.log')
+    ) {
       throw new Error(`Invalid diagnostic ZIP output: ${JSON.stringify(diagZip)}`);
     }
     console.log(`[E2E] 7/7 Offline Diagnostic ZIP (${diagZip.sizeBytes} bytes, files=${diagZip.files.join(',')}) & Asset Cache (${cacheSum.totalCachedFiles} files cached) verified`);

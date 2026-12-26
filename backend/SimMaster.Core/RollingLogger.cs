@@ -7,20 +7,21 @@ public sealed record LogStorageStats(
     long TotalBytes,
     string LogDirectory,
     long MaxTotalBytes = RollingLogger.DefaultMaxTotalBytes,
-    int RetentionDays = 0);
+    int RetentionDays = RollingLogger.DefaultRetentionDays);
 
 /// <summary>
 /// Unified 4-level rolling file logger:
-/// - Format: [yyyy-MM-dd HH:mm:ss.fff][LEVEL][SimMaster] [Category] message
-/// - Single file roll: 10 MB (DefaultMaxFileBytes)
+/// - Format: yyyy-MM-dd HH:mm:ss.fff LEVEL [Category] message
+/// - Single file roll: 2 MB (DefaultMaxFileBytes), clamped to MaxTotalBytes when smaller
 /// - Unified directory cap: deletes oldest non-active *.log across ALL components (SimMaster and render)
-///   when total directory size exceeds MaxTotalBytes (default 100 MB; 0 = unlimited).
+///   when total directory size exceeds MaxTotalBytes (default 10 MB; 0 = unlimited) or age exceeds RetentionDays (default 7).
 /// - Error lines are also mirrored to stderr so WinExe/headless sessions never swallow crashes.
 /// </summary>
 public sealed class RollingLogger : IDisposable
 {
-    public const long DefaultMaxFileBytes = 10L * 1024L * 1024L;
-    public const long DefaultMaxTotalBytes = 100L * 1024L * 1024L;
+    public const long DefaultMaxFileBytes = 2L * 1024L * 1024L;
+    public const long DefaultMaxTotalBytes = 10L * 1024L * 1024L;
+    public const int DefaultRetentionDays = 7;
 
     private readonly object _gate = new();
     private readonly long _maxFileBytes;
@@ -75,7 +76,7 @@ public sealed class RollingLogger : IDisposable
         get => Interlocked.Read(ref _maxTotalBytes);
         set
         {
-            var clamped = value <= 0 ? 0L : Math.Max(_maxFileBytes, value);
+            var clamped = value <= 0 ? 0L : Math.Max(1024L, value);
             Interlocked.Exchange(ref _maxTotalBytes, clamped);
             PruneOldFiles();
         }
@@ -99,12 +100,12 @@ public sealed class RollingLogger : IDisposable
         long maxTotalBytes = DefaultMaxTotalBytes,
         string componentName = "SimMaster",
         string filePrefix = "SimMaster",
-        int retentionDays = 0)
+        int retentionDays = DefaultRetentionDays)
     {
         LogDirectory = logDirectory;
         _minLevel = initialLevel;
         _maxFileBytes = Math.Max(1024, maxFileBytes);
-        _maxTotalBytes = maxTotalBytes <= 0 ? 0L : Math.Max(_maxFileBytes, maxTotalBytes);
+        _maxTotalBytes = maxTotalBytes <= 0 ? 0L : Math.Max(1024L, maxTotalBytes);
         _retentionDays = retentionDays <= 0 ? 0 : Math.Clamp(retentionDays, 1, 3650);
         _componentName = string.IsNullOrWhiteSpace(componentName) ? "SimMaster" : componentName;
         _filePrefix = string.IsNullOrWhiteSpace(filePrefix) ? "SimMaster" : filePrefix;
@@ -196,15 +197,22 @@ public sealed class RollingLogger : IDisposable
         }
     }
 
+    private long EffectiveMaxFileBytesUnlocked()
+    {
+        var cap = Interlocked.Read(ref _maxTotalBytes);
+        return cap > 0 ? Math.Min(_maxFileBytes, cap) : _maxFileBytes;
+    }
+
     private void EnsureWriterUnlocked(int incomingBytes)
     {
-        if (_writer is not null && _currentFileBytes + incomingBytes > _maxFileBytes)
+        var effectiveMaxFileBytes = EffectiveMaxFileBytesUnlocked();
+        if (_writer is not null && _currentFileBytes + incomingBytes > effectiveMaxFileBytes)
             CloseWriterUnlocked();
 
         if (_writer is not null) return;
 
         Directory.CreateDirectory(LogDirectory);
-        PruneOldFilesUnlocked(reserveBytes: _maxFileBytes);
+        PruneOldFilesUnlocked(reserveBytes: effectiveMaxFileBytes);
 
         _stamp ??= DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
         while (true)
@@ -313,14 +321,23 @@ public sealed class RollingLogger : IDisposable
         }
     }
 
+    private static string FormatLevelPadded(LogLevel level) => level switch
+    {
+        LogLevel.Error => "ERROR",
+        LogLevel.Warn => "WARN ",
+        LogLevel.Info => "INFO ",
+        LogLevel.Debug => "DEBUG",
+        _ => "INFO "
+    };
+
     private string FormatLine(LogLevel level, string category, string message, Exception? ex)
     {
         var ts = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
-        var lvl = level.ToString().ToUpperInvariant();
-        var prefix = string.IsNullOrWhiteSpace(category) ? string.Empty : $"[{category}] ";
+        var lvl = FormatLevelPadded(level);
+        var cat = string.IsNullOrWhiteSpace(category) ? _componentName : category;
         return ex is null
-            ? $"[{ts}][{lvl}][{_componentName}] {prefix}{message}"
-            : $"[{ts}][{lvl}][{_componentName}] {prefix}{message} | {ex.GetType().Name}: {ex.Message}";
+            ? $"{ts} {lvl} [{cat}] {message}"
+            : $"{ts} {lvl} [{cat}] {message} | {ex.GetType().Name}: {ex.Message}";
     }
 
     public void Dispose()

@@ -3,6 +3,7 @@ import {
   DEFAULT_WEB_CAPABILITIES,
   type EngineCapabilities,
   type GpuPreference,
+  type LogLevel,
   type MatchSnapshot,
   type McuBoardTelemetry,
   type McuTriggerHitPayload,
@@ -19,7 +20,7 @@ import {
 import { VT13_KEY_BITMASK_MAP } from '@/input';
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
-import { offlineLogger } from '@/logging';
+import { logUserAction, offlineLogger } from '@/logging';
 import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
 import {
@@ -518,6 +519,49 @@ export class LocalEngineBridge {
       webrtcPath: 'idle',
       cachedBundlesCount: 0,
     });
+    const MATCH_STAGE_NAMES: Readonly<Record<number, string>> = {
+      0: 'NotStarted',
+      1: 'Preparation',
+      2: 'SelfCheck',
+      3: 'Countdown5s',
+      4: 'InProgress',
+      5: 'Settlement',
+      6: 'Paused',
+    };
+    offlineLogger.setRuntimeStateProvider(() => {
+      const s = useAppStore.getState();
+      const snap = s.matchSnapshot;
+      return {
+        screen: s.screen,
+        arenaId: s.arenaId,
+        venueId: s.venueId,
+        selectedProfileId: s.selectedProfileId,
+        selectedTeam: s.selectedTeam,
+        selectedRobotId: s.selectedRobotId,
+        controlSource: s.controlSource,
+        cameraMode: s.cameraMode,
+        activeRenderBackendId: s.activeRenderBackendId,
+        renderPreset: s.renderQuality.preset,
+        matchStage: snap ? (MATCH_STAGE_NAMES[snap.stage] ?? String(snap.stage)) : null,
+        matchTimeRemainingSec: snap ? snap.phaseRemainingSeconds : null,
+        room: s.currentRoom
+          ? {
+              roomCode: s.currentRoom.roomCode,
+              roomName: s.currentRoom.roomName,
+              format: s.currentRoom.format,
+              memberCount: s.roomMembers.length || s.currentRoom.memberCount,
+              maxMembers: s.currentRoom.maxMembers,
+              hasPassword: s.currentRoom.hasPassword,
+              source: s.currentRoom.source,
+            }
+          : null,
+        localEngineConnected: s.capabilities.localEngineConnected,
+        isElectronShell: s.capabilities.isElectronShell,
+        mcuPhase: s.mcuRuntime.phase,
+        sensorsEnabled: s.sensorsStatus.enabled,
+        physicsError: s.physicsError,
+      };
+    });
     offlineLogger.installGlobalErrorHooks();
     offlineLogger.info('BOOT', 'SimMaster runtime starting');
   }
@@ -667,6 +711,7 @@ export class LocalEngineBridge {
             mcuBoards: snap.mcuBoards,
           });
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
+          this.syncLogPolicyToEngine();
           if (!this.shell.isElectron() && !mergedCaps.isElectronShell) {
             this.evaluateWebDesktopVersion(snap.engineVersion ?? '0.13.0');
             if (useAppStore.getState().desktopHandoffState.status === 'requesting') {
@@ -996,6 +1041,11 @@ export class LocalEngineBridge {
       error: null,
     });
 
+    logUserAction('mcu.hil.start', {
+      arenaId: s.arenaId,
+      profileId: s.selectedProfileId,
+      robotId: s.selectedRobotId,
+    });
     offlineLogger.info(
       'MCU',
       `Starting MCU HIL: arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
@@ -1107,6 +1157,7 @@ export class LocalEngineBridge {
             : s.controlSource !== 'mcu'
               ? 'switched-to-direct'
               : 'robot-unassigned';
+        logUserAction('mcu.hil.stop', { reason });
         offlineLogger.info('MCU', `Stopping MCU HIL (${reason})`);
         void this.localEngine
           .mcuStopHil(reason)
@@ -2401,6 +2452,7 @@ export class LocalEngineBridge {
       if (latestStore.activeRenderBackendId !== resolved) {
         latestStore.setActiveRenderBackendId(resolved);
       }
+      logUserAction('render.backend', { from: prevBackendId, to: resolved });
       offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
       return;
     }
@@ -2421,6 +2473,7 @@ export class LocalEngineBridge {
         store.setActiveRenderBackendId(resolved);
       }
       void this.stopRenderResources(cancelEpoch);
+      logUserAction('render.backend', { from: prevBackendId, to: resolved, canceledNativeStart: true });
       offlineLogger.info('RENDER', `Canceled native render startup; switched -> ${resolved}`);
       return;
     } else if (prevBackendId === 'render-shm') {
@@ -2433,6 +2486,7 @@ export class LocalEngineBridge {
     if (latestStore.activeRenderBackendId !== resolved) {
       latestStore.setActiveRenderBackendId(resolved);
     }
+    logUserAction('render.backend', { from: prevBackendId, to: resolved });
     offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
   }
 
@@ -2485,6 +2539,13 @@ export class LocalEngineBridge {
   ): Promise<McuBoardTelemetry[] | null> {
     const trimmedPath = firmwarePath.trim();
     if (!trimmedPath || !this.localEngine.isConnected()) return null;
+    const fileName = trimmedPath.split(/[/\\]/).pop() || trimmedPath;
+    logUserAction('mcu.firmware.load', {
+      profileId,
+      boardId,
+      file: fileName,
+      ...(mips !== undefined ? { mips } : {}),
+    });
     const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.localEngine.mcuLoadFirmware({
@@ -2528,6 +2589,7 @@ export class LocalEngineBridge {
 
   async restoreDefaultMcuFirmware(boardId: string): Promise<McuBoardTelemetry[] | null> {
     if (!this.localEngine.isConnected()) return null;
+    logUserAction('mcu.firmware.restore', { boardId });
     const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.localEngine.mcuRestoreDefaultFirmware(boardId);
@@ -2579,6 +2641,14 @@ export class LocalEngineBridge {
   }
 
   async updateSensorsConfig(patch: Partial<SensorsBridgeStatus>): Promise<void> {
+    const detail: Record<string, unknown> = {};
+    if (patch.enabled !== undefined) detail.enabled = patch.enabled;
+    if (patch.mid360UdpEnabled !== undefined) detail.mid360UdpEnabled = patch.mid360UdpEnabled;
+    if (patch.cdcSerialEnabled !== undefined) detail.cdcSerialEnabled = patch.cdcSerialEnabled;
+    if (patch.cameraMode !== undefined) detail.cameraMode = patch.cameraMode;
+    if (Object.keys(detail).length > 0) {
+      logUserAction('sensors.configure', detail);
+    }
     if (this.localEngine.isConnected()) {
       await this.localEngine.sendRequest('sensors.configure', patch).catch(() => {});
     }
@@ -2648,6 +2718,19 @@ export class LocalEngineBridge {
     return this.localEngine.sendRefereeCommand(action, targetId, value, spawnPose);
   }
 
+  syncLogPolicyToEngine(override?: {
+    level?: LogLevel;
+    maxBytes?: number;
+    retentionDays?: number;
+  }): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    return this.localEngine.setLogsPolicy({
+      level: override?.level ?? offlineLogger.getLevel(),
+      maxTotalBytes: override?.maxBytes ?? offlineLogger.getMaxBytes(),
+      retentionDays: override?.retentionDays ?? offlineLogger.getRetentionDays(),
+    });
+  }
+
   async refreshLogStats(): Promise<void> {
     try {
       const stats = await offlineLogger.getStats();
@@ -2664,6 +2747,9 @@ export class LocalEngineBridge {
     const autoDownload = options?.autoDownload ?? true;
     const notifyToast = options?.notifyToast ?? true;
     try {
+      if (autoDownload) {
+        logUserAction('logs.export', { localEngine: this.localEngine.isConnected() });
+      }
       const engineLogs = this.localEngine.isConnected()
         ? await this.localEngine.requestLogsBundle().catch(() => undefined)
         : undefined;

@@ -16,7 +16,7 @@ import { audioManager } from '@/audio';
 import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
-import { offlineLogger } from '@/logging';
+import { logUserAction, offlineLogger } from '@/logging';
 import {
   FieldDevice,
   FieldOperation,
@@ -238,6 +238,10 @@ function buildSessionAndArenaCommands(
       const st = useAppStore.getState();
       const mpSnap = deps.multiplayer.getSnapshot();
       if (st.currentRoom || (mpSnap.roomId && mpSnap.status !== 'idle')) {
+        logUserAction('room.leave', {
+          roomCode: st.currentRoom?.roomCode ?? mpSnap.roomCode ?? undefined,
+          reason: 'leave-to-menu',
+        });
         try {
           await deps.multiplayer.leaveRoom();
         } catch {
@@ -338,6 +342,11 @@ function buildSessionAndArenaCommands(
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
       const robotId = resolveActiveLocalRobotId(deps);
       if (robotId <= 0) return;
+      logUserAction('player.action', {
+        action,
+        robotId,
+        ...(amount !== undefined ? { amount } : {}),
+      });
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
 
@@ -502,8 +511,13 @@ function buildSessionAndArenaCommands(
           return;
         }
       }
+      const prevMode = deps.session.getCameraStateMachine().currentMode as CameraMode;
       deps.session.setCameraMode(mode);
-      useAppStore.getState().setCameraMode(deps.session.getCameraStateMachine().currentMode as CameraMode);
+      const nextMode = deps.session.getCameraStateMachine().currentMode as CameraMode;
+      useAppStore.getState().setCameraMode(nextMode);
+      if (nextMode !== prevMode) {
+        logUserAction('camera.mode', { from: prevMode, to: nextMode });
+      }
     },
 
     applyRefereeCommand: (action, targetId, value) => {
@@ -517,6 +531,11 @@ function buildSessionAndArenaCommands(
       if (normalizedAction === 'pause-toggle') {
         normalizedAction = preSnapshot.stage === MatchStage.Paused ? 'resume' : 'pause';
       }
+      logUserAction('referee.command', {
+        action: normalizedAction,
+        ...(targetId !== undefined ? { targetId } : {}),
+        ...(value !== undefined ? { value } : {}),
+      });
       if (inMp && !mpSnap.isHost) {
         // Non-host Admin routes referee command over Ch3 to Acting Host without local bypass!
         deps.multiplayer.sendRefereeCommandIntent(normalizedAction, targetId, value);
@@ -572,6 +591,10 @@ function buildSessionAndArenaCommands(
     },
 
     applyPropOverride: (patch) => {
+      const keys = Object.keys(patch);
+      if (keys.length > 0) {
+        logUserAction('prop.override', { keys });
+      }
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
       const protoStates = renderPropPatchToProtoStates(patch);
@@ -615,6 +638,7 @@ function buildSessionAndArenaCommands(
           ? prop
           : 'outpost';
       deps.session.locatePropCamera(normalizedProp, team);
+      logUserAction('prop.locate', { prop: normalizedProp, team });
       const st = useAppStore.getState();
       st.setCameraMode(5);
       const arenaId = deps.session.getLatestMatchSnapshot().arenaId;
@@ -636,6 +660,7 @@ function buildSessionAndArenaCommands(
         target === 'outpost' || target === 'base-fixed' || target === 'base-random'
           ? target
           : 'outpost';
+      logUserAction('prop.dartTest', { team, target: normalizedTarget });
       const targetLabels: Readonly<Record<'outpost' | 'base-fixed' | 'base-random', string>> = {
         outpost: '前哨站',
         'base-fixed': '基地固定目标',
@@ -789,6 +814,11 @@ function buildSessionAndArenaCommands(
 
         s.setSelectedTeam(nextTeam);
         s.setSelectedRobotId(nextRobotId);
+        logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
+          robotId: nextRobotId,
+          team: nextTeam,
+          profileId,
+        });
         if (s.screen === 'arena') {
           if (
             deps.session.getArenaId?.() === s.arenaId &&
@@ -860,6 +890,12 @@ function buildSessionAndArenaCommands(
         s.setSelectedRobotId(nextRobotId);
         s.setSelectedProfileId(cfg.profileId);
         s.setControlSource(cfg.controlSource);
+        logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
+          robotId: nextRobotId,
+          team: nextTeam,
+          profileId: cfg.profileId,
+          controlSource: cfg.controlSource,
+        });
 
         if (
           s.screen === 'arena' &&
@@ -949,6 +985,12 @@ function buildMultiplayerCommands(
           }
         }
         if (snap.roomId) {
+          logUserAction('room.create', {
+            roomCode: snap.roomCode ?? '000000',
+            arenaId: snap.arenaId,
+            format: snap.format,
+            hasPassword: Boolean(params.password),
+          });
           st.setCurrentRoom({
             roomId: snap.roomId,
             roomCode: snap.roomCode ?? '000000',
@@ -994,6 +1036,12 @@ function buildMultiplayerCommands(
         st.setVenueId(snap.venueId);
         if (snap.rules) st.setLobbyRules(snap.rules);
         if (snap.roomId) {
+          logUserAction('room.join', {
+            roomCode: snap.roomCode ?? entry.roomCode,
+            arenaId: snap.arenaId,
+            source: entry.source,
+            hasPassword: Boolean(password ?? entry.hasPassword),
+          });
           st.setCurrentRoom({
             roomId: snap.roomId,
             roomCode: snap.roomCode ?? entry.roomCode,
@@ -1044,6 +1092,8 @@ function buildMultiplayerCommands(
     },
 
     leaveRoom: async () => {
+      const prevRoomCode = useAppStore.getState().currentRoom?.roomCode;
+      logUserAction('room.leave', { ...(prevRoomCode ? { roomCode: prevRoomCode } : {}) });
       await deps.multiplayer.leaveRoom();
       const st = useAppStore.getState();
       st.setCurrentRoom(null);
@@ -1195,6 +1245,7 @@ function buildIdentityAndSystemCommands(
     },
 
     clearAssetCache: async () => {
+      logUserAction('cache.clear', { scope: 'assets' });
       await deps.assets.clearCache();
       const summary = await deps.assets.getCacheSummary();
       const st = useAppStore.getState();
@@ -1204,7 +1255,12 @@ function buildIdentityAndSystemCommands(
 
     setLogLevel: (level) => {
       offlineLogger.setLevel(level);
+      deps.engineBridge.syncLogPolicyToEngine({ level });
       void deps.engineBridge.refreshLogStats();
+    },
+
+    syncLogPolicy: (policy) => {
+      deps.engineBridge.syncLogPolicyToEngine(policy);
     },
 
     exportDiagnosticLogsZip: async () => {
@@ -1233,6 +1289,12 @@ export async function joinRoomByCodeAndSync(
     st.setVenueId(snap.venueId);
     if (snap.rules) st.setLobbyRules(snap.rules);
     if (snap.roomId) {
+      logUserAction('room.join', {
+        roomCode: snap.roomCode ?? roomCode,
+        arenaId: snap.arenaId,
+        source: 'code',
+        hasPassword: Boolean(password ?? snap.hasPassword),
+      });
       st.setCurrentRoom({
         roomId: snap.roomId,
         roomCode: snap.roomCode ?? roomCode,

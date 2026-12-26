@@ -56,6 +56,18 @@ const char *logLevelName(LogLevel level) {
     return "INFO";
 }
 
+namespace {
+const char *logLevelPadded(LogLevel level) {
+    switch (level) {
+    case LogLevel::Debug: return "DEBUG";
+    case LogLevel::Info: return "INFO ";
+    case LogLevel::Warn: return "WARN ";
+    case LogLevel::Error: return "ERROR";
+    }
+    return "INFO ";
+}
+} // namespace
+
 RollingLogger &logger() {
     static RollingLogger instance;
     return instance;
@@ -68,7 +80,7 @@ void RollingLogger::configure(const std::filesystem::path &logDir, LogLevel leve
     logDir_ = logDir;
     maxFileBytes_ = std::max<uint64_t>(1024, maxFileBytes);
     // maxTotalBytes == 0 means unlimited (never delete historical log files by size).
-    maxTotalBytes_ = maxTotalBytes == 0 ? 0 : std::max<uint64_t>(maxFileBytes_, maxTotalBytes);
+    maxTotalBytes_ = maxTotalBytes == 0 ? 0 : std::max<uint64_t>(1024, maxTotalBytes);
     retentionDays_ = std::max(0, retentionDays);
     minLevel_.store(static_cast<int>(level), std::memory_order_relaxed);
     configured_ = !logDir_.empty();
@@ -108,7 +120,7 @@ void RollingLogger::setLevel(LogLevel level) {
 
 void RollingLogger::setMaxTotalBytes(uint64_t bytes) {
     std::lock_guard lock(mutex_);
-    maxTotalBytes_ = bytes == 0 ? 0 : std::max<uint64_t>(maxFileBytes_, bytes);
+    maxTotalBytes_ = bytes == 0 ? 0 : std::max<uint64_t>(1024, bytes);
     if (configured_ && (maxTotalBytes_ > 0 || retentionDays_ > 0)) pruneLocked();
 }
 
@@ -120,7 +132,7 @@ void RollingLogger::setRetentionDays(int days) {
 
 void RollingLogger::write(LogLevel level, const std::string &message) {
     if (static_cast<int>(level) < minLevel_.load(std::memory_order_relaxed)) return;
-    const std::string line = "[" + formatTimestamp(false) + "][" + logLevelName(level) + "][render] " + message + "\n";
+    const std::string line = formatTimestamp(false) + " " + logLevelPadded(level) + " [RENDER] " + message + "\n";
     if (level >= LogLevel::Error) {
         std::cerr << line;
         std::cerr.flush();
@@ -142,7 +154,7 @@ void RollingLogger::write(LogLevel level, const std::string &message) {
 void RollingLogger::writeCrashSync(const char *message) noexcept {
     if (!message) return;
     try {
-        const std::string line = "[" + formatTimestamp(false) + "][FATAL][render] version=" + kAppVersion + " " + message + "\n";
+        const std::string line = formatTimestamp(false) + " ERROR [FATAL] [RENDER] version=" + kAppVersion + " " + message + "\n";
         std::cerr << line;
         std::cerr.flush();
         if (mutex_.try_lock()) {
@@ -187,7 +199,9 @@ void RollingLogger::closeWriterLocked() {
 }
 
 void RollingLogger::ensureWriterLocked(size_t incomingBytes) {
-    if (stream_.is_open() && currentBytes_ + incomingBytes > maxFileBytes_) {
+    const uint64_t effectiveMaxFileBytes =
+        maxTotalBytes_ > 0 ? std::min(maxFileBytes_, maxTotalBytes_) : maxFileBytes_;
+    if (stream_.is_open() && currentBytes_ + incomingBytes > effectiveMaxFileBytes) {
         closeWriterLocked();
     }
     if (stream_.is_open()) return;
@@ -204,7 +218,7 @@ void RollingLogger::ensureWriterLocked(size_t incomingBytes) {
         if (!std::filesystem::exists(activeFile_, ec)) return;
     } while (true);
     stream_.open(activeFile_, std::ios::binary | std::ios::out);
-    const std::string prefix = "[" + formatTimestamp(false) + "][INFO][render] os=" RENDER_OS " ";
+    const std::string prefix = formatTimestamp(false) + " INFO  [RENDER] os=" RENDER_OS " ";
     graphicsOffset_ = static_cast<std::streamoff>(prefix.size());
     const std::string header = prefix + graphicsField(graphics_) + " version=" + kAppVersion + "\n";
     stream_ << header;

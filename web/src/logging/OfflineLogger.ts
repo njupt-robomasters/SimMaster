@@ -3,11 +3,13 @@ import {
   LOG_LEVEL_WEIGHT,
   type AssetCacheSummary,
   type DiagnosticEnvironmentInfo,
+  type DiagnosticRuntimeState,
   type EngineLogsBundleResp,
   type LogLevel,
   type LogRecord,
   type LogStorageStats,
 } from '@/contracts';
+import { APP_BUILD_VERSION, formatCompactBrowserVersion } from '@/version';
 import { estimateLogRecordBytes, LogStore } from './logDb';
 
 export interface OfflineLoggerOptions {
@@ -19,13 +21,15 @@ export interface OfflineLoggerOptions {
   maxBatchSize?: number;
   dbName?: string;
   forceMemory?: boolean;
-  /** Persist selected log level in localStorage when available. */
+  /** Persist selected log level & policy in localStorage when available. */
   persistLevel?: boolean;
   levelStorageKey?: string;
   /** Mirror Error/Warn lines to console (default: true). */
   mirrorConsole?: boolean;
   /** Optional provider for current asset cache summary in diagnostic export. */
   getAssetCacheSummary?: () => Promise<AssetCacheSummary>;
+  /** Optional provider for current sanitized runtime snapshot in diagnostic export. */
+  getRuntimeState?: () => DiagnosticRuntimeState | null | Promise<DiagnosticRuntimeState | null>;
   /** Initial environment metadata overrides. */
   environment?: Partial<Omit<DiagnosticEnvironmentInfo, 'sessionId'>>;
   /** Custom clock for deterministic tests. */
@@ -42,6 +46,7 @@ export interface LogWriteOptions {
 export interface ExportDiagnosticOptions {
   autoDownload?: boolean;
   assetCacheSummary?: AssetCacheSummary;
+  runtimeState?: DiagnosticRuntimeState | null;
 }
 
 export interface DiagnosticExportResult {
@@ -58,23 +63,46 @@ export const LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level';
 export const LEGACY_LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level.v1';
 export const LOG_RETENTION_DAYS_STORAGE_KEY = 'simmaster.log.retentionDays';
 export const LOG_MAX_BYTES_STORAGE_KEY = 'simmaster.log.maxBytes';
-export const LOG_RETENTION_DAY_OPTIONS = [1, 3, 7, 30] as const;
-export const LOG_MAX_BYTES_OPTIONS = [
-  5 * 1024 * 1024,
-  20 * 1024 * 1024,
-  50 * 1024 * 1024,
-  100 * 1024 * 1024,
-] as const;
 
-const DEFAULT_APP_VERSION = '0.13.0';
-const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 MB
-const DEFAULT_RETENTION_DAYS = 7;
+export const LOG_RETENTION_DAYS_MIN = 1;
+export const LOG_RETENTION_DAYS_MAX = 365;
+export const DEFAULT_LOG_RETENTION_DAYS = 7;
+
+export const LOG_MAX_MB_MIN = 1;
+export const LOG_MAX_MB_MAX = 1024;
+export const DEFAULT_LOG_MAX_MB = 10;
+export const DEFAULT_LOG_MAX_BYTES = DEFAULT_LOG_MAX_MB * 1024 * 1024;
+
 const DEFAULT_FLUSH_INTERVAL_MS = 250;
 const DEFAULT_MAX_BATCH_SIZE = 50;
 const DEFAULT_LEVEL_STORAGE_KEY = LOG_LEVEL_STORAGE_KEY;
 const PRUNE_BYTES_THRESHOLD = 256 * 1024;
 const MAX_SINGLE_CONTEXT_CHARS = 65_536;
 const MAX_SINGLE_MESSAGE_CHARS = 32_768;
+const SUMMARY_MAX_RECENT_ISSUES = 20;
+const SUMMARY_MAX_USER_ACTIONS = 30;
+const REDACTED_MARKER = '[REDACTED]';
+
+const SAFE_KEY_NAMES = new Set([
+  'haspassword',
+  'passwordrequired',
+  'hassecret',
+]);
+
+const SENSITIVE_KEY_RE =
+  /(password|passwd|pwd|secret|token|private[-_]?key|identity[-_]?code|pem|credential|authorization|api[-_]?key|cookie)/i;
+
+const PEM_BLOCK_RE = /-----BEGIN [A-Z0-9 ]+-----/i;
+
+export function clampLogRetentionDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_LOG_RETENTION_DAYS;
+  return Math.min(LOG_RETENTION_DAYS_MAX, Math.max(LOG_RETENTION_DAYS_MIN, Math.round(days)));
+}
+
+export function clampLogMaxMb(mb: number): number {
+  if (!Number.isFinite(mb)) return DEFAULT_LOG_MAX_MB;
+  return Math.min(LOG_MAX_MB_MAX, Math.max(LOG_MAX_MB_MIN, Math.round(mb)));
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -82,6 +110,87 @@ function pad2(n: number): string {
 
 function pad3(n: number): string {
   return String(n).padStart(3, '0');
+}
+
+function formatLevelPadded(level: unknown): string {
+  switch (level) {
+    case 'Error':
+      return 'ERROR';
+    case 'Warn':
+      return 'WARN ';
+    case 'Info':
+      return 'INFO ';
+    case 'Debug':
+      return 'DEBUG';
+    default:
+      return 'INFO ';
+  }
+}
+
+function formatCompactBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function escapeMdCell(value: unknown): string {
+  const text = String(value ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+  return text.trim() || '—';
+}
+
+function isSensitiveKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (SAFE_KEY_NAMES.has(lower)) return false;
+  return SENSITIVE_KEY_RE.test(key);
+}
+
+function redactStringValue(text: string): string {
+  if (PEM_BLOCK_RE.test(text)) return REDACTED_MARKER;
+  return text;
+}
+
+function redactInner(value: unknown, ancestors: Set<object>, depth: number): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') return redactStringValue(value);
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value !== 'object') return String(value);
+
+  if (depth > 8) return '[MaxDepth]';
+
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactStringValue(value.message),
+      ...(value.stack ? { stack: redactStringValue(value.stack) } : {}),
+    };
+  }
+
+  if (ancestors.has(value)) return '[Circular]';
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactInner(item, ancestors, depth + 1));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      if (isSensitiveKey(k)) {
+        out[k] = REDACTED_MARKER;
+      } else {
+        out[k] = redactInner(v, ancestors, depth + 1);
+      }
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+export function redactSensitiveData<T>(value: T): T {
+  return redactInner(value, new Set<object>(), 0) as T;
 }
 
 export function formatLogTimestamp(timestampMs: number): string {
@@ -104,18 +213,47 @@ export function formatFileTimestamp(timestampMs: number): string {
 
 export function formatLogLine(record: LogRecord): string {
   const ts = formatLogTimestamp(record?.timestampMs ?? 0);
-  const levelTag = typeof record?.level === 'string' ? record.level.toUpperCase() : 'INFO';
-  const fatalTag = record?.fatal ? '[FATAL]' : '';
-  const category = typeof record?.category === 'string' ? record.category : 'Unknown';
+  const levelTag = formatLevelPadded(record?.level);
+  const fatalTag = record?.fatal ? ' [FATAL]' : '';
+  const category =
+    typeof record?.category === 'string' && record.category.length > 0 ? record.category : 'Unknown';
   const message = typeof record?.message === 'string' ? record.message : '';
-  const ctxSuffix = record?.contextJson ? ` | ctx=${record.contextJson}` : '';
-  return `[${ts}][${levelTag}]${fatalTag}[SimMaster] [${category}] ${message}${ctxSuffix}`;
+  const ctxSuffix = record?.contextJson ? ` | ${record.contextJson}` : '';
+  return `${ts} ${levelTag}${fatalTag} [${category}] ${message}${ctxSuffix}`;
+}
+
+export function formatLogEventJsonLine(record: LogRecord): string {
+  const safeMs = Number.isFinite(record?.timestampMs) ? record.timestampMs : 0;
+  const lvl = typeof record?.level === 'string' ? record.level.toUpperCase() : 'INFO';
+  const cat =
+    typeof record?.category === 'string' && record.category.length > 0 ? record.category : 'Unknown';
+  const msg = typeof record?.message === 'string' ? redactStringValue(record.message) : '';
+
+  let ctx: unknown = undefined;
+  if (record?.contextJson) {
+    try {
+      ctx = redactSensitiveData(JSON.parse(record.contextJson));
+    } catch {
+      ctx = redactStringValue(record.contextJson);
+    }
+  }
+
+  const entry: Record<string, unknown> = {
+    ts: new Date(safeMs).toISOString(),
+    lvl,
+    ...(record?.fatal ? { fatal: true } : {}),
+    cat,
+    msg,
+    ...(ctx !== undefined ? { ctx } : {}),
+  };
+  return safeJsonStringify(entry);
 }
 
 export function formatEnvironmentBanner(env: DiagnosticEnvironmentInfo): string {
+  const versionLabel = env.appVersion.startsWith('v') ? env.appVersion : `v${env.appVersion}`;
   return [
     '========================================================================',
-    `SimMaster v${env.appVersion} Diagnostic Log`,
+    `SimMaster ${versionLabel} Diagnostic Log`,
     `session=${env.sessionId}`,
     `platform=${env.platform} secureContext=${env.isSecureContext}`,
     `userAgent=${env.userAgent}`,
@@ -162,22 +300,13 @@ function truncateText(text: string, maxChars: number): string {
 
 function serializeContext(context: unknown): string | undefined {
   if (context === undefined) return undefined;
-  if (typeof context === 'string') return truncateText(context, MAX_SINGLE_CONTEXT_CHARS);
-  if (context instanceof Error) {
-    return truncateText(
-      safeJsonStringify({
-        name: context.name,
-        message: context.message,
-        stack: context.stack,
-      }),
-      MAX_SINGLE_CONTEXT_CHARS,
-    );
-  }
+  const sanitized = redactSensitiveData(context);
+  if (typeof sanitized === 'string') return truncateText(sanitized, MAX_SINGLE_CONTEXT_CHARS);
   try {
-    const json = safeJsonStringify(context);
+    const json = safeJsonStringify(sanitized);
     return json !== undefined ? truncateText(json, MAX_SINGLE_CONTEXT_CHARS) : undefined;
   } catch {
-    return truncateText(String(context), MAX_SINGLE_CONTEXT_CHARS);
+    return truncateText(String(sanitized), MAX_SINGLE_CONTEXT_CHARS);
   }
 }
 
@@ -262,6 +391,154 @@ function triggerBrowserDownload(blob: Blob, fileName: string): boolean {
   return true;
 }
 
+function buildDiagnosticSummaryMarkdown(params: {
+  exportedAtIso: string;
+  env: DiagnosticEnvironmentInfo;
+  stats: LogStorageStats;
+  assetCache: AssetCacheSummary;
+  runtimeState: DiagnosticRuntimeState | null;
+  records: LogRecord[];
+  includedFiles: string[];
+  localEngineAttached: boolean;
+}): string {
+  const {
+    exportedAtIso,
+    env,
+    stats,
+    assetCache,
+    runtimeState,
+    records,
+    includedFiles,
+    localEngineAttached,
+  } = params;
+
+  const versionLabel = env.appVersion.startsWith('v') ? env.appVersion : `v${env.appVersion}`;
+  const browserSummary = formatCompactBrowserVersion(env.userAgent);
+  const maxMbDisplay =
+    stats.maxBytes > 0 ? `${(stats.maxBytes / (1024 * 1024)).toFixed(stats.maxBytes % (1024 * 1024) === 0 ? 0 : 1)} MB` : 'Unlimited';
+
+  const issues = records.filter((r) => r.fatal || r.level === 'Error' || r.level === 'Warn');
+  const fatalCount = records.filter((r) => Boolean(r.fatal)).length;
+  const errorCount = records.filter((r) => !r.fatal && r.level === 'Error').length;
+  const warnCount = records.filter((r) => r.level === 'Warn').length;
+
+  const categoryCounts = new Map<string, { fatal: number; error: number; warn: number }>();
+  for (const r of issues) {
+    const cat = r.category || 'Unknown';
+    const entry = categoryCounts.get(cat) ?? { fatal: 0, error: 0, warn: 0 };
+    if (r.fatal) entry.fatal += 1;
+    else if (r.level === 'Error') entry.error += 1;
+    else if (r.level === 'Warn') entry.warn += 1;
+    categoryCounts.set(cat, entry);
+  }
+  const sortedCategories = Array.from(categoryCounts.entries()).sort((a, b) => {
+    const scoreA = a[1].fatal * 1000 + a[1].error * 100 + a[1].warn;
+    const scoreB = b[1].fatal * 1000 + b[1].error * 100 + b[1].warn;
+    return scoreB - scoreA || a[0].localeCompare(b[0]);
+  });
+
+  const recentIssues = issues.slice(-SUMMARY_MAX_RECENT_ISSUES);
+  const userActions = records.filter((r) => r.category === 'USER').slice(-SUMMARY_MAX_USER_ACTIONS);
+
+  const lines: string[] = [
+    '# SimMaster Diagnostic Summary',
+    '',
+    `- **Exported At**: ${exportedAtIso}`,
+    `- **Session ID**: \`${env.sessionId}\``,
+    `- **Local Engine Logs**: ${localEngineAttached ? 'Attached' : 'Not attached'}`,
+    '',
+    '## Environment',
+    '',
+    '| Field | Value |',
+    '| --- | --- |',
+    `| App Version | ${escapeMdCell(versionLabel)} |`,
+    `| Platform | ${escapeMdCell(env.platform)} |`,
+    `| Browser / Runtime | ${escapeMdCell(`${browserSummary} (${env.userAgent})`)} |`,
+    `| GPU | ${escapeMdCell(env.gpuName)} |`,
+    `| Render Backend | ${escapeMdCell(env.renderBackend)} |`,
+    `| Session Mode | ${escapeMdCell(env.sessionMode)} |`,
+    `| WebRTC Path | ${escapeMdCell(env.webrtcPath)} |`,
+    `| Secure Context | ${env.isSecureContext ? 'true' : 'false'} |`,
+    `| Log Level | ${escapeMdCell(stats.currentLevel)} |`,
+    `| Log Policy | ${escapeMdCell(`${stats.retentionDays}d / ${maxMbDisplay} (${formatCompactBytes(stats.estimatedBytes)} used, ${stats.totalRecords} records)`)} |`,
+    `| Asset Cache | ${escapeMdCell(`${env.cachedBundlesCount} bundles · ${assetCache.totalCachedFiles} files · ${formatCompactBytes(assetCache.totalCachedBytes)}`)} |`,
+    '',
+    '## Runtime Snapshot',
+    '',
+  ];
+
+  if (runtimeState) {
+    const roomSummary = runtimeState.room
+      ? `code=${runtimeState.room.roomCode ?? '—'} (${runtimeState.room.memberCount ?? 0}/${runtimeState.room.maxMembers ?? 0} members${runtimeState.room.format ? `, ${runtimeState.room.format}` : ''}${runtimeState.room.hasPassword ? ', password-protected' : ''})`
+      : 'None (Solo)';
+    const robotSummary =
+      runtimeState.selectedTeam === 'spectator' || !runtimeState.selectedRobotId
+        ? `spectator (profile=${runtimeState.selectedProfileId ?? '—'}, control=${runtimeState.controlSource ?? '—'})`
+        : `${runtimeState.selectedTeam ?? '—'}#${runtimeState.selectedRobotId} (${runtimeState.selectedProfileId ?? '—'}, control=${runtimeState.controlSource ?? '—'})`;
+    const matchSummary =
+      runtimeState.matchStage !== undefined && runtimeState.matchStage !== null
+        ? `${runtimeState.matchStage}${typeof runtimeState.matchTimeRemainingSec === 'number' ? ` (${Math.max(0, Math.round(runtimeState.matchTimeRemainingSec))}s left)` : ''}`
+        : '—';
+
+    lines.push(
+      '| Field | Value |',
+      '| --- | --- |',
+      `| Screen | ${escapeMdCell(runtimeState.screen ?? '—')} |`,
+      `| Arena / Venue | ${escapeMdCell(`${runtimeState.arenaId ?? '—'} / ${runtimeState.venueId ?? '—'}`)} |`,
+      `| Robot / Control | ${escapeMdCell(robotSummary)} |`,
+      `| Camera Mode | ${escapeMdCell(runtimeState.cameraMode ?? '—')} |`,
+      `| Match Stage | ${escapeMdCell(matchSummary)} |`,
+      `| Room | ${escapeMdCell(roomSummary)} |`,
+      `| Render Preset | ${escapeMdCell(runtimeState.renderPreset ?? '—')} |`,
+      `| MCU / Sensors | ${escapeMdCell(`mcu=${runtimeState.mcuPhase ?? 'idle'}, sensors=${runtimeState.sensorsEnabled ? 'on' : 'off'}`)} |`,
+      `| Physics Error | ${escapeMdCell(runtimeState.physicsError || 'None')} |`,
+      '',
+    );
+  } else {
+    lines.push('_Runtime snapshot unavailable._', '');
+  }
+
+  lines.push(
+    '## Error & Warning Summary',
+    '',
+    `Total: **${fatalCount} Fatal**, **${errorCount} Error**, **${warnCount} Warn** (out of ${records.length} frontend log records)`,
+    '',
+  );
+
+  if (sortedCategories.length > 0) {
+    lines.push('| Category | Fatal | Error | Warn |', '| --- | ---: | ---: | ---: |');
+    for (const [cat, counts] of sortedCategories) {
+      lines.push(`| ${escapeMdCell(cat)} | ${counts.fatal} | ${counts.error} | ${counts.warn} |`);
+    }
+    lines.push(
+      '',
+      `### Recent Errors & Warnings (Last ${recentIssues.length})`,
+      '',
+      '```log',
+      ...recentIssues.map(formatLogLine),
+      '```',
+      '',
+    );
+  } else {
+    lines.push('_No errors or warnings recorded._', '');
+  }
+
+  lines.push(`## Recent User Actions (Last ${userActions.length})`, '');
+  if (userActions.length > 0) {
+    lines.push('```log', ...userActions.map(formatLogLine), '```', '');
+  } else {
+    lines.push('_No user actions recorded._', '');
+  }
+
+  lines.push('## Bundle Contents', '');
+  for (const file of includedFiles) {
+    lines.push(`- \`${file}\``);
+  }
+  lines.push('');
+
+  return lines.join('\n');
+}
+
 export class OfflineLogger {
   readonly sessionId: string;
 
@@ -272,6 +549,10 @@ export class OfflineLogger {
   private readonly levelStorageKey: string;
   private readonly mirrorConsole: boolean;
   private getAssetCacheSummary?: () => Promise<AssetCacheSummary>;
+  private getRuntimeState?: () =>
+    | DiagnosticRuntimeState
+    | null
+    | Promise<DiagnosticRuntimeState | null>;
   private readonly now: () => number;
 
   private minLevel: LogLevel;
@@ -299,6 +580,7 @@ export class OfflineLogger {
     this.levelStorageKey = options.levelStorageKey ?? DEFAULT_LEVEL_STORAGE_KEY;
     this.mirrorConsole = options.mirrorConsole ?? true;
     this.getAssetCacheSummary = options.getAssetCacheSummary;
+    this.getRuntimeState = options.getRuntimeState;
     this.now = options.now ?? (() => Date.now());
 
     const persisted = this.persistLevel ? readPersistedLevel(this.levelStorageKey) : null;
@@ -309,11 +591,12 @@ export class OfflineLogger {
       ? readPersistedPositiveInt(LOG_RETENTION_DAYS_STORAGE_KEY)
       : null;
     this.minLevel = options.initialLevel ?? persisted ?? 'Info';
-    this.maxBytes = options.maxBytes ?? persistedMaxBytes ?? DEFAULT_MAX_BYTES;
-    this.retentionDays = options.retentionDays ?? persistedRetentionDays ?? DEFAULT_RETENTION_DAYS;
+    this.maxBytes = options.maxBytes ?? persistedMaxBytes ?? DEFAULT_LOG_MAX_BYTES;
+    this.retentionDays =
+      options.retentionDays ?? persistedRetentionDays ?? DEFAULT_LOG_RETENTION_DAYS;
 
     this.env = {
-      appVersion: options.appVersion ?? DEFAULT_APP_VERSION,
+      appVersion: options.appVersion ?? APP_BUILD_VERSION,
       sessionId: this.sessionId,
       userAgent: options.environment?.userAgent ?? detectUserAgent(),
       platform: options.environment?.platform ?? detectPlatform(),
@@ -397,6 +680,12 @@ export class OfflineLogger {
     this.getAssetCacheSummary = provider;
   }
 
+  setRuntimeStateProvider(
+    provider: () => DiagnosticRuntimeState | null | Promise<DiagnosticRuntimeState | null>,
+  ): void {
+    this.getRuntimeState = provider;
+  }
+
   onRecord(listener: LogListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -424,6 +713,21 @@ export class OfflineLogger {
     this.log('Error', category, message, { fatal: true, context });
   }
 
+  /**
+   * Logs a key user-initiated milestone at `Info` level under category `USER`,
+   * redacting sensitive fields (password, privateKey, pem, token, secret, etc.).
+   */
+  userAction(action: string, detail?: Record<string, unknown>): void {
+    let cleaned: Record<string, unknown> | undefined;
+    if (detail && typeof detail === 'object') {
+      const redacted = redactSensitiveData(detail);
+      if (redacted && typeof redacted === 'object' && Object.keys(redacted).length > 0) {
+        cleaned = redacted;
+      }
+    }
+    this.log('Info', 'USER', action, cleaned ? { context: cleaned } : {});
+  }
+
   log(level: LogLevel, category: string, message: string, options: LogWriteOptions = {}): void {
     const isFatal = Boolean(options.fatal);
     const effectiveLevel: LogLevel = isFatal ? 'Error' : level;
@@ -437,7 +741,7 @@ export class OfflineLogger {
 
     const rawContext =
       options.contextJson !== undefined
-        ? truncateText(options.contextJson, MAX_SINGLE_CONTEXT_CHARS)
+        ? truncateText(redactStringValue(options.contextJson), MAX_SINGLE_CONTEXT_CHARS)
         : serializeContext(options.context);
 
     const record: LogRecord = {
@@ -445,7 +749,7 @@ export class OfflineLogger {
       level: effectiveLevel,
       ...(isFatal ? { fatal: true } : {}),
       category,
-      message: truncateText(String(message ?? ''), MAX_SINGLE_MESSAGE_CHARS),
+      message: truncateText(redactStringValue(String(message ?? '')), MAX_SINGLE_MESSAGE_CHARS),
       contextJson: rawContext,
       sessionId: this.sessionId,
     };
@@ -471,12 +775,15 @@ export class OfflineLogger {
   private ensureSessionBanner(): void {
     if (this.bannerWritten) return;
     this.bannerWritten = true;
+    const versionLabel = this.env.appVersion.startsWith('v')
+      ? this.env.appVersion
+      : `v${this.env.appVersion}`;
     const bannerRecord: LogRecord = {
       timestampMs: this.now(),
       level: 'Info',
       category: 'Session',
       message:
-        `Started v${this.env.appVersion} | platform=${this.env.platform} ` +
+        `Started ${versionLabel} | platform=${this.env.platform} ` +
         `secure=${this.env.isSecureContext} render=${this.env.renderBackend} ` +
         `gpu=${this.env.gpuName} mode=${this.env.sessionMode} webrtc=${this.env.webrtcPath}`,
       sessionId: this.sessionId,
@@ -590,7 +897,11 @@ export class OfflineLogger {
       const rej = event as PromiseRejectionEvent;
       const reason = rej.reason;
       const msg = reason instanceof Error ? reason.message : String(reason);
-      this.error('UnhandledRejection', msg, reason instanceof Error ? reason : { reason: String(reason) });
+      this.error(
+        'UnhandledRejection',
+        msg,
+        reason instanceof Error ? reason : { reason: String(reason) },
+      );
     };
 
     const onWebGlContextLost = (event: Event) => {
@@ -635,9 +946,11 @@ export class OfflineLogger {
   }
 
   /**
-   * Builds a timestamped `.zip` diagnostic bundle using `fflate.zipSync`.
-   * Pure Web includes `frontend.log`, `environment.json`, `asset-cache.json`.
-   * When `localEngineLogs` is supplied, also merges `engine.log`, `renode.log`, `render.log`.
+   * Builds a timestamped AI-friendly `.zip` diagnostic bundle using `fflate.zipSync`:
+   * - `summary.md` (environment, sanitized runtime state, error/warn summary, recent user actions)
+   * - `events.jsonl` (structured NDJSON frontend log stream)
+   * - `logs/frontend.log` (+ `logs/engine.log`, `logs/render.log`, `logs/renode.log` when attached)
+   * - `state/environment.json`, `state/runtime-state.json`, `state/asset-cache.json`
    */
   async exportDiagnosticBundle(
     localEngineLogs?: EngineLogsBundleResp | null,
@@ -645,6 +958,7 @@ export class OfflineLogger {
   ): Promise<DiagnosticExportResult> {
     await this.flush();
     const nowMs = this.now();
+    const exportedAtIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
     const [records, stats] = await Promise.all([
       this.store.getAllOrdered(),
       this.store.getStats(this.maxBytes, this.retentionDays, this.minLevel),
@@ -663,6 +977,20 @@ export class OfflineLogger {
       assetCache = { totalCachedBytes: 0, totalCachedFiles: 0, bundles: [] };
     }
 
+    let rawRuntimeState: DiagnosticRuntimeState | null = null;
+    if (options.runtimeState !== undefined) {
+      rawRuntimeState = options.runtimeState;
+    } else if (this.getRuntimeState) {
+      try {
+        rawRuntimeState = await this.getRuntimeState();
+      } catch {
+        rawRuntimeState = null;
+      }
+    }
+    const sanitizedRuntimeState: DiagnosticRuntimeState | null = rawRuntimeState
+      ? redactSensitiveData(rawRuntimeState)
+      : null;
+
     const envSnapshot: DiagnosticEnvironmentInfo = {
       ...this.env,
       cachedBundlesCount:
@@ -673,11 +1001,14 @@ export class OfflineLogger {
     const banner = formatEnvironmentBanner(envSnapshot);
     const lines = records.map(formatLogLine);
     const frontendLogText = [banner, ...lines].join('\n') + '\n';
+    const eventsJsonl =
+      records.length > 0 ? records.map(formatLogEventJsonLine).join('\n') + '\n' : '';
 
     const environmentJson = safeJsonStringify(
       {
         ...envSnapshot,
-        exportedAtIso: new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString(),
+        browser: formatCompactBrowserVersion(envSnapshot.userAgent),
+        exportedAtIso,
         logLevel: this.minLevel,
         storageStats: stats,
         localEngineAttached: Boolean(localEngineLogs),
@@ -686,30 +1017,65 @@ export class OfflineLogger {
       2,
     );
 
+    const runtimeStateJson = safeJsonStringify(
+      {
+        capturedAtIso: exportedAtIso,
+        state: sanitizedRuntimeState,
+      },
+      2,
+    );
+
     const assetCacheJson = safeJsonStringify(assetCache, 2);
 
-    const files: Record<string, Uint8Array> = {
-      'frontend.log': strToU8(frontendLogText),
-      'environment.json': strToU8(environmentJson),
-      'asset-cache.json': strToU8(assetCacheJson),
-    };
+    const fileEntries: Array<[string, string]> = [
+      ['events.jsonl', eventsJsonl],
+      ['logs/frontend.log', frontendLogText],
+    ];
 
     if (localEngineLogs) {
-      files['engine.log'] = strToU8(
-        typeof localEngineLogs.engineLogText === 'string' ? localEngineLogs.engineLogText : '',
-      );
-      files['renode.log'] = strToU8(
-        typeof localEngineLogs.renodeLogText === 'string' ? localEngineLogs.renodeLogText : '',
-      );
-      files['render.log'] = strToU8(
-        typeof localEngineLogs.renderLogText === 'string'
-          ? localEngineLogs.renderLogText
-          : '',
+      fileEntries.push(
+        [
+          'logs/engine.log',
+          typeof localEngineLogs.engineLogText === 'string' ? localEngineLogs.engineLogText : '',
+        ],
+        [
+          'logs/render.log',
+          typeof localEngineLogs.renderLogText === 'string' ? localEngineLogs.renderLogText : '',
+        ],
+        [
+          'logs/renode.log',
+          typeof localEngineLogs.renodeLogText === 'string' ? localEngineLogs.renodeLogText : '',
+        ],
       );
     }
 
+    fileEntries.push(
+      ['state/environment.json', environmentJson],
+      ['state/runtime-state.json', runtimeStateJson],
+      ['state/asset-cache.json', assetCacheJson],
+    );
+
+    const includedFiles = ['summary.md', ...fileEntries.map(([name]) => name)];
+    const summaryMd = buildDiagnosticSummaryMarkdown({
+      exportedAtIso,
+      env: envSnapshot,
+      stats,
+      assetCache,
+      runtimeState: sanitizedRuntimeState,
+      records,
+      includedFiles,
+      localEngineAttached: Boolean(localEngineLogs),
+    });
+
+    const files: Record<string, Uint8Array> = {
+      'summary.md': strToU8(summaryMd),
+    };
+    for (const [name, content] of fileEntries) {
+      files[name] = strToU8(content);
+    }
+
     const zipBytes = zipSync(files, { level: 6 });
-    const fileName = `simmaster-diag-${formatFileTimestamp(nowMs)}.zip`;
+    const fileName = `SimMaster-diag-${formatFileTimestamp(nowMs)}.zip`;
     const blob = new Blob([zipBytes], { type: 'application/zip' });
 
     if (options.autoDownload !== false) {
@@ -720,7 +1086,7 @@ export class OfflineLogger {
       fileName,
       zipBytes,
       blob,
-      includedFiles: Object.keys(files),
+      includedFiles,
       recordCount: records.length,
     };
   }
@@ -737,3 +1103,7 @@ export class OfflineLogger {
 }
 
 export const offlineLogger = new OfflineLogger();
+
+export function logUserAction(action: string, detail?: Record<string, unknown>): void {
+  offlineLogger.userAction(action, detail);
+}

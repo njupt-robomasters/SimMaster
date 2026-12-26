@@ -58,7 +58,7 @@ import {
   type ClearWebCachesResult,
 } from '@/identity';
 import { audioManager, readPersistedAudioSettings } from '@/audio';
-import { offlineLogger } from '@/logging';
+import { logUserAction, offlineLogger } from '@/logging';
 import { APP_BUILD_ID } from '@/version';
 import {
   detectInitialLanguagePreference,
@@ -510,7 +510,9 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...createInitialDataState(true),
 
-  setScreen: (screen) =>
+  setScreen: (screen) => {
+    const prevScreen = get().screen;
+    if (screen === prevScreen) return;
     set((s) => {
       if (screen === s.screen) return {};
       const leavingArena = s.screen === 'arena' && screen !== 'arena';
@@ -549,7 +551,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
       }
       return { screen, ...cleanedOverlays };
-    }),
+    });
+    logUserAction('screen.navigate', { from: prevScreen, to: screen });
+  },
 
   openOverlay: (overlay) =>
     set((s) => {
@@ -622,10 +626,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   enterMultiplayer: () => {
     const state = get();
+    const targetScreen = state.currentRoom ? 'arena' : 'lobby';
     set({
       pendingMultiplayerEntry: false,
-      screen: state.currentRoom ? 'arena' : 'lobby',
+      screen: targetScreen,
     });
+    if (targetScreen !== state.screen) {
+      logUserAction('screen.navigate', { from: state.screen, to: targetScreen });
+    }
   },
 
   requestMultiplayerEntry: () => {
@@ -828,9 +836,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }),
 
   setRenderQuality: (renderQuality) => {
+    const prevPreset = get().renderQuality.preset;
     set({ renderQuality });
     patchUserPreferences({ renderQuality });
     get().commands.applyRenderQuality?.(renderQuality);
+    if (renderQuality.preset !== prevPreset) {
+      logUserAction('render.preset', { from: prevPreset, to: renderQuality.preset });
+    }
   },
 
   patchRenderQuality: (patch) => {
@@ -851,6 +863,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ renderQuality: next });
     patchUserPreferences({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
+    if (patch.preset !== undefined && next.preset !== current.preset) {
+      logUserAction('render.preset', { from: current.preset, to: next.preset });
+    }
   },
 
   patchMainImaging: (patch) => {
@@ -1292,8 +1307,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setLogLevel: (logLevel) => {
+    const prev = get().logLevel;
     set({ logLevel });
     get().commands.setLogLevel?.(logLevel);
+    if (prev !== logLevel) {
+      logUserAction('logs.level', { from: prev, to: logLevel });
+    }
   },
 
   setLogStats: (logStats) => set({ logStats }),

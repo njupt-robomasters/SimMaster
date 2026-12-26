@@ -11,7 +11,7 @@ import { audioManager, readPersistedAudioSettings } from '@/audio';
 import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
-import { offlineLogger } from '@/logging';
+import { logUserAction, offlineLogger } from '@/logging';
 import {
   LocalEngineClient, MultiplayerSessionBridge, RelayPool, TurnCredentialResolver,
   UnifiedMultiplayerManager,
@@ -822,6 +822,17 @@ export class SimMasterRuntime {
         });
       }
 
+      if (!params.silentRestore) {
+        logUserAction('arena.enter', {
+          arenaId: params.arenaId,
+          venueId: params.venueId,
+          profileId: params.profileId,
+          robotId: effectiveRobotId,
+          team: params.team,
+          controlSource: params.controlSource,
+          cameraMode: nextCamMode,
+        });
+      }
       offlineLogger.info('ARENA', `Entered arena=${params.arenaId} venue=${params.venueId} robot=${params.profileId}#${effectiveRobotId} cam=${nextCamMode}`);
       void this.syncCacheSummary();
       void this.assets.prefetchStage3Audio();
