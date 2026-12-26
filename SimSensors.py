@@ -100,29 +100,6 @@ def is_dpkg_installed(package: str) -> bool:
     return res.returncode == 0 and 'install ok installed' in res.stdout
 
 
-def find_livox_viewer() -> Path | None:
-    for name in ('LivoxViewer2', 'livox_viewer_2', 'LivoxViewer2.sh'):
-        found = shutil.which(name)
-        if found:
-            return Path(found)
-    roots = [Path('/opt'), Path('/usr/local'), Path.home()]
-    patterns = (
-        '*Livox*Viewer*/LivoxViewer2.sh',
-        '*Livox*Viewer*/LivoxViewer2',
-        '*livox*viewer*/LivoxViewer2.sh',
-        '*livox*viewer*/livox_viewer_2',
-        '*Livox*/LivoxViewer2.sh',
-    )
-    for root in roots:
-        if not root.is_dir():
-            continue
-        for pat in patterns:
-            for candidate in sorted(root.glob(pat)):
-                if candidate.is_file():
-                    return candidate
-    return None
-
-
 # ── MVS LocalConfig.ini helper ───────────────────────────────────────────────
 
 def patch_mvs_guide_config(text: str) -> str:
@@ -229,7 +206,7 @@ def cmd_install_deps(args) -> int:
     else:
         print(style(f'用户 {user} 已在 dialout / video 组中。', '32'))
 
-    heading('海康 MVS / Aravis 与 Livox Viewer 2 检查')
+    heading('海康 MVS / Aravis 检查')
     mvs_sh = DEFAULT_MVS_ROOT / 'bin/MVS.sh'
     if mvs_sh.is_file():
         print(style(f'检测到海康 MVS：{mvs_sh}', '32'))
@@ -239,12 +216,6 @@ def cmd_install_deps(args) -> int:
 
     arv = shutil.which('arv-viewer-0.8') or shutil.which('arv-viewer')
     print(f'Aravis 查看器：{arv or "未安装（可选安装：sudo apt-get install -y aravis-tools）"}')
-
-    viewer = find_livox_viewer()
-    if viewer:
-        print(style(f'检测到 Livox Viewer 2：{viewer}', '32'))
-    else:
-        print('未检测到 Livox Viewer 2。可从 https://www.livoxtech.com/downloads 获取 Linux 版，解压后直接运行 ./LivoxViewer2.sh。')
     return 0
 
 
@@ -623,7 +594,7 @@ def cmd_serial(args) -> int:
     return 0
 
 
-# ── Subcommand 5: lidar (MID-360 protocol diagnostics & Livox Viewer 2) ──────
+# ── Subcommand 5: lidar (MID-360 protocol diagnostics) ───────────────────────
 
 def _crc16(data: bytes) -> int:
     crc = 0xFFFF
@@ -802,20 +773,6 @@ def discover_mid360(host: str | None, port: int, timeout: float = 2.5) -> list[d
 
 
 def cmd_lidar(args) -> int:
-    action = args.lidar_action or 'check'
-    if action == 'viewer':
-        heading('启动官方 Livox Viewer 2')
-        gw = wsl_gateway_ip()
-        if gw:
-            my_ip = local_ip_for(gw, LIVOX_DISCOVERY_PORT)
-            print_viewer2_subnet_hint(gw, my_ip)
-        viewer = find_livox_viewer()
-        if viewer:
-            return run_visible([str(viewer)], '启动 Livox Viewer 2')
-        print(style('未找到已安装的 Livox Viewer 2。', '33'))
-        print('请前往 https://www.livoxtech.com/downloads 获取 Linux 版 Livox Viewer 2，解压后运行 ./LivoxViewer2.sh。')
-        return 1
-
     heading('MID-360 广播发现与实时点云 / IMU 协议诊断')
     port = args.port
     duration = max(0.5, args.duration)
@@ -944,7 +901,7 @@ def cmd_lidar(args) -> int:
 def interactive_menu() -> int:
     while True:
         heading('SimSensors 外设联调菜单 (Linux / WSL2)')
-        print('  1. install-deps --dry-run   检查依赖、用户组与 MVS / Livox Viewer 2')
+        print('  1. install-deps --dry-run   检查依赖、用户组与 MVS / Aravis')
         print('  2. install-deps             安装常用调试工具并配置 MVS 引导页')
         print('  3. uvc check                检查标准 UVC 相机节点与分辨率/帧率')
         print('  4. uvc view                 实时预览标准 UVC 相机')
@@ -954,10 +911,9 @@ def interactive_menu() -> int:
         print('  8. serial check             检查 /dev/ttyACM* 与 dialout 权限')
         print('  9. serial hex               打开 16 进制串口收发终端')
         print(' 10. lidar check              MID-360 广播发现与实时点云/IMU 诊断')
-        print(' 11. lidar viewer             启动官方 Livox Viewer 2')
         print('  0. 退出')
         try:
-            choice = input('\n请选择编号 [0-11]: ').strip()
+            choice = input('\n请选择编号 [0-10]: ').strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -972,7 +928,6 @@ def interactive_menu() -> int:
             '8': ['serial', 'check'],
             '9': ['serial', 'hex'],
             '10': ['lidar', 'check'],
-            '11': ['lidar', 'viewer'],
         }
         if choice == '0':
             return 0
@@ -1019,8 +974,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ser.add_argument('--send', help='连接后立即发送一帧十六进制数据（如 "AA 55 01 02"）')
     p_ser.add_argument('--duration', type=float, help='非交互采样时长（秒），到达后自动退出')
 
-    p_lidar = sub.add_parser('lidar', help='MID-360 广播发现、流校验与 Livox Viewer 2 启动')
-    p_lidar.add_argument('lidar_action', nargs='?', choices=('check', 'viewer'), default='check')
+    p_lidar = sub.add_parser('lidar', help='MID-360 广播发现与实时点云 / IMU 流校验')
+    p_lidar.add_argument('lidar_action', nargs='?', choices=('check',), default='check')
     p_lidar.add_argument('--host', help='指定雷达 IP 或广播地址（默认自动探测广播+WSL网关+本机）')
     p_lidar.add_argument('--port', type=int, default=LIVOX_DISCOVERY_PORT, help='MID-360 发现端口（默认 56000）')
     p_lidar.add_argument('--duration', type=float, default=2.5, help='点云与 IMU 采样时长（秒，默认 2.5）')

@@ -113,9 +113,8 @@ python3 SimSensors.py hik aravis
 python3 SimSensors.py serial check
 python3 SimSensors.py serial hex -d /dev/ttyACM0 -b 115200 --send "AA 55 01 02"
 
-# MID-360 激光雷达：发现、点云/IMU 速率与 CRC32 校验 / 启动 Livox Viewer 2
+# MID-360 激光雷达：发现、点云/IMU 速率与 CRC32 校验
 python3 SimSensors.py lidar check --duration 3
-python3 SimSensors.py lidar viewer
 ```
 
 ## 可选本地原生 `SimRender` 渲染热切
