@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AssetLoadProgress } from '@/contracts';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
 import { I18nProvider } from '@/i18n';
-import { resolveSplashAssetLink, shouldDisplaySplash, SplashView } from '../SplashView';
+import { resolveSplashAssetPath, shouldDisplaySplash, SplashView } from '../SplashView';
 
 const UPDATE_DECISION: BootRestoreDecision = {
   mode: 'full-reload-updated',
@@ -18,7 +18,7 @@ const UPDATE_DECISION: BootRestoreDecision = {
 };
 
 const BLOCKING_PROGRESS: AssetLoadProgress = {
-  phaseLabel: '正在初始化仿真实训环境',
+  phaseLabel: '正在初始化仿真环境',
   bundleId: 'core',
   currentFile: '',
   downloadedBytes: 0,
@@ -39,7 +39,7 @@ function renderSplash(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'z
   );
 }
 
-describe('SplashView Desktop vs Web version refresh wording, update indicator & clickable asset link', () => {
+describe('SplashView Desktop vs Web version refresh wording, update indicator & plain asset path', () => {
   afterEach(() => {
     delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
   });
@@ -140,20 +140,18 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(silentElectronHtml).toContain('已升级至新版本，正在初始化本地环境');
   });
 
-  it('renders a clickable new-tab asset link for concrete asset paths and plain text for non-asset labels', () => {
-    const expectedHref = new URL('./assets/arenas/rmuc2027_7v7/field.glb', window.location.href).href;
-    expect(resolveSplashAssetLink('arenas/rmuc2027_7v7/field.glb')).toEqual({
-      fileName: 'field.glb',
-      displayPath: 'assets/arenas/rmuc2027_7v7/field.glb',
-      href: expectedHref,
-    });
-    expect(resolveSplashAssetLink('assets/arenas/rmuc2027_7v7.glb')).toEqual({
-      fileName: 'rmuc2027_7v7.glb',
-      displayPath: 'assets/arenas/rmuc2027_7v7.glb',
-      href: new URL('./assets/arenas/rmuc2027_7v7.glb', window.location.href).href,
-    });
-    expect(resolveSplashAssetLink('NVIDIA GeForce RTX 4090')).toBeNull();
-    expect(resolveSplashAssetLink('PropsRoot[1/3]')).toBeNull();
+  it('renders a single plain assets/... path without clickable link or duplicate filename', () => {
+    expect(resolveSplashAssetPath('arenas/rmuc2027_7v7/field.glb')).toBe(
+      'assets/arenas/rmuc2027_7v7/field.glb',
+    );
+    expect(resolveSplashAssetPath('assets/arenas/rmuc2027_7v7.glb')).toBe(
+      'assets/arenas/rmuc2027_7v7.glb',
+    );
+    expect(resolveSplashAssetPath('/assets/audio/sfx/hit_17mm.mp3')).toBe(
+      'assets/audio/sfx/hit_17mm.mp3',
+    );
+    expect(resolveSplashAssetPath('NVIDIA GeForce RTX 4090')).toBeNull();
+    expect(resolveSplashAssetPath('PropsRoot[1/3]')).toBeNull();
 
     const assetHtml = renderSplash(
       React.createElement(SplashView, {
@@ -166,14 +164,13 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
         },
       }),
     );
-    expect(assetHtml).toContain('data-splash-asset-name');
-    expect(assetHtml).toContain('field.glb');
-    expect(assetHtml).toContain('data-splash-asset-link');
-    expect(assetHtml).toContain(`href="${expectedHref}"`);
-    expect(assetHtml).toContain('target="_blank"');
-    expect(assetHtml).toContain('rel="noopener noreferrer"');
-    expect(assetHtml).toContain('pointer-events-auto');
+    expect(assetHtml).toContain('data-splash-asset-path');
     expect(assetHtml).toContain('assets/arenas/rmuc2027_7v7/field.glb');
+    expect(assetHtml).not.toContain('<a ');
+    expect(assetHtml).not.toContain('data-splash-asset-link');
+    expect(assetHtml).not.toContain('data-splash-asset-name');
+    // Filename appears ONLY inside the single full path (not repeated with a dot prefix)
+    expect(assetHtml.match(/field\.glb/g)?.length).toBe(2); // title attribute + text content once
 
     const nonAssetHtml = renderSplash(
       React.createElement(SplashView, {
@@ -183,7 +180,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
         },
       }),
     );
-    expect(nonAssetHtml).not.toContain('data-splash-asset-link');
+    expect(nonAssetHtml).not.toContain('data-splash-asset-path');
     expect(nonAssetHtml).toContain('PropsRoot[1/3]');
   });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ExternalLink, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
@@ -26,38 +26,17 @@ export interface SplashViewProps {
   className?: string;
 }
 
-export interface SplashAssetLinkInfo {
-  /** Concrete asset filename, e.g. `field.glb` */
-  fileName: string;
-  /** Clean display path shown on the link, e.g. `assets/arenas/rmuc2027_7v7/field.glb` */
-  displayPath: string;
-  /** Resolved URL opened when the user clicks the asset link */
-  href: string;
-}
-
 const ASSET_FILE_EXT_RE = /\.[a-z0-9]{1,8}(?:[?#].*)?$/i;
-
-function resolveAgainstPageLocation(relOrAbsUrl: string): string {
-  if (typeof window !== 'undefined' && window.location?.href) {
-    try {
-      return new URL(relOrAbsUrl, window.location.href).href;
-    } catch {
-      return relOrAbsUrl;
-    }
-  }
-  return relOrAbsUrl;
-}
 
 /**
  * Resolves a concrete loading asset path (e.g. `arenas/rmuc2027_7v7/field.glb`,
- * `assets/arenas/rmuc2027_7v7.glb`, `/assets/...`, or `https://...`) into a
- * clickable link target. Returns `null` for non-asset status labels (e.g. GPU names
- * or scene graph shader prewarm nodes).
+ * `assets/arenas/rmuc2027_7v7.glb`, `/assets/...`, or `https://...`) into a single
+ * clean `assets/...` display path. Returns `null` for non-asset status labels.
  */
-export function resolveSplashAssetLink(
+export function resolveSplashAssetPath(
   currentFile: string | null | undefined,
   assetBaseUrl = './assets',
-): SplashAssetLinkInfo | null {
+): string | null {
   const raw = typeof currentFile === 'string' ? currentFile.trim().replaceAll('\\', '/') : '';
   if (!raw || /\s|\[|\]/.test(raw)) {
     return null;
@@ -68,13 +47,7 @@ export function resolveSplashAssetLink(
       const parsed = new URL(raw);
       const cleanPathname = parsed.pathname.replace(/^\/+/, '');
       if (!ASSET_FILE_EXT_RE.test(cleanPathname)) return null;
-      const segments = cleanPathname.split('/').filter(Boolean);
-      const fileName = segments[segments.length - 1] ?? cleanPathname;
-      return {
-        fileName,
-        displayPath: cleanPathname || raw,
-        href: parsed.href,
-      };
+      return cleanPathname || raw;
     } catch {
       return null;
     }
@@ -85,33 +58,20 @@ export function resolveSplashAssetLink(
   }
 
   const normalizedBase = assetBaseUrl.replace(/\/+$/, '') || './assets';
-  let relativeUrl: string;
   let displayPath: string;
 
   if (raw.startsWith('/assets/')) {
-    relativeUrl = raw;
     displayPath = raw.replace(/^\/+/, '');
   } else if (raw.startsWith('./assets/')) {
-    relativeUrl = raw;
     displayPath = raw.slice(2);
   } else if (raw.startsWith('assets/')) {
-    relativeUrl = `./${raw}`;
     displayPath = raw;
   } else {
     const cleanRel = raw.replace(/^\.\/+/, '').replace(/^\/+/, '');
-    relativeUrl = `${normalizedBase}/${cleanRel}`;
     displayPath = `${normalizedBase.replace(/^\.?\/*/, '')}/${cleanRel}`;
   }
 
-  const withoutQuery = displayPath.split(/[?#]/)[0];
-  const segments = withoutQuery.split('/').filter(Boolean);
-  const fileName = segments[segments.length - 1] ?? withoutQuery;
-
-  return {
-    fileName,
-    displayPath: withoutQuery,
-    href: resolveAgainstPageLocation(relativeUrl),
-  };
+  return displayPath.split(/[?#]/)[0];
 }
 
 /**
@@ -156,7 +116,7 @@ function resolveSplashUpdateReason(
 /**
  * Clean, minimalist blocking Splash screen over the Layer 0 3D backdrop:
  * compact emblem + title, optional concise amber update notice, slim progress bar
- * with percentage, uncluttered inline cache telemetry, and a clickable asset source link.
+ * with percentage, uncluttered inline cache telemetry, and the current `assets/...` path.
  */
 export function SplashView({
   progress,
@@ -215,8 +175,8 @@ export function SplashView({
         ? 'Systems Ready'
         : '所有核心资源已就绪'
       : isEn
-        ? 'Initializing Simulation Platform'
-        : '正在初始化仿真实训环境');
+        ? 'Initializing Simulation Environment'
+        : '正在初始化仿真环境');
 
   const isAssembling3d =
     !hasError &&
@@ -237,7 +197,7 @@ export function SplashView({
     isElectron,
     isEn,
   );
-  const assetLink = resolveSplashAssetLink(currentFile, assetBaseUrl);
+  const assetPath = resolveSplashAssetPath(currentFile, assetBaseUrl);
   const fallbackAssetLabel =
     currentFile ||
     (hasError
@@ -424,29 +384,16 @@ export function SplashView({
               </div>
             )}
 
-            {/* Single-Line Asset Row with Clickable Asset Source Link */}
+            {/* Single-Line Asset Path Row */}
             <div className="flex items-center justify-between gap-2.5 pt-2.5 border-t border-[#1F3147] text-[11px] sm-mono">
-              {assetLink ? (
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <span
-                    className="shrink-0 font-semibold text-[#DCE8F5]"
-                    data-splash-asset-name
-                  >
-                    {assetLink.fileName}
-                  </span>
-                  <span className="text-[#48607D] shrink-0">·</span>
-                  <a
-                    href={assetLink.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={assetLink.href}
-                    data-splash-asset-link
-                    className="pointer-events-auto inline-flex items-center gap-1 min-w-0 text-[#7CE6FC] hover:text-[#BDF3FF] hover:underline transition-colors cursor-pointer"
-                  >
-                    <span className="truncate">{assetLink.displayPath}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
-                  </a>
-                </div>
+              {assetPath ? (
+                <span
+                  className="truncate flex-1 text-[#9CB3CC]"
+                  title={assetPath}
+                  data-splash-asset-path
+                >
+                  {assetPath}
+                </span>
               ) : (
                 <span className="truncate flex-1 text-[#89A0BC]" title={fallbackAssetLabel}>
                   {fallbackAssetLabel}

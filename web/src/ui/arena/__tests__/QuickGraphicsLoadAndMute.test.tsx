@@ -210,14 +210,12 @@ describe('Part 2 (App integration): SplashView update notice during silent full-
     expect(updateNotice).not.toBeNull();
     expect(updateNotice!.textContent).toContain('检测到资源更新');
 
-    const assetLink = container.querySelector<HTMLAnchorElement>('[data-splash-asset-link]');
-    expect(assetLink).not.toBeNull();
-    expect(assetLink!.getAttribute('target')).toBe('_blank');
-    expect(assetLink!.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(assetLink!.getAttribute('href')).toBe(
-      new URL('./assets/arenas/rmuc2027_7v7/field.glb', window.location.href).href,
-    );
-    expect(assetLink!.className).toContain('pointer-events-auto');
+    const assetPath = container.querySelector<HTMLElement>('[data-splash-asset-path]');
+    expect(assetPath).not.toBeNull();
+    expect(assetPath!.tagName).toBe('SPAN');
+    expect(assetPath!.textContent).toBe('assets/arenas/rmuc2027_7v7/field.glb');
+    expect(container.querySelector('[data-splash-asset-link]')).toBeNull();
+    expect(container.querySelector('[data-splash-asset-name]')).toBeNull();
     expect(container.querySelector('[data-version-updated-modal="true"]')).toBeNull();
   });
 });
