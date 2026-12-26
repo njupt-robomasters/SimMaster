@@ -204,19 +204,17 @@ export function deriveSupplyModalsState(params: {
   const canBuyLocally = Boolean(robot && canRobotUseLocalSupplyZone(snapshot, robot));
 
   const localSupplyError: string | null = !robot
-    ? '请先按 P 登录机器人'
+    ? '未登录机器人'
     : is1v1
-      ? '1V1 赛场未开放兑换'
+      ? '比赛未开始，无法兑换'
       : snapshot.stage === MatchStage.Paused || snapshot.stage === MatchStage.Settlement
-        ? '仅正式比赛阶段可兑换'
+        ? '比赛未开始，无法兑换'
         : !robot.isAlive
-          ? '机器人战亡，复活后可兑换'
+          ? '已阵亡，无法兑换'
           : !isPractice && !canBuyLocally
-            ? is7v7
-              ? '未在补给区 / 己方基地 / 己方前哨站'
-              : '未在补给区'
+            ? '未在补给区'
             : hasTeamAmmoQuotaCap && quota.remaining < requiredQuotaEquivalent
-              ? `超出本局全队购弹上限（剩余 ${isHero ? Math.floor(quota.remaining / HERO_42MM_QUOTA_WEIGHT) : quota.remaining} 发）`
+              ? '已达兑换上限，无法兑换'
               : !isPractice && teamGold < localSupplyCost
                 ? '金币不足，无法兑换'
                 : null;

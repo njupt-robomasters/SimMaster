@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-25T20:28:19.058Z",
+  "generatedAtIso": "2026-12-26T13:19:47.538751Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70405174,
+  "totalBytes": 71387371,
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1027956,
-      "fileCount": 26,
+      "totalBytes": 2010153,
+      "fileCount": 47,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -595,6 +595,195 @@
       "contentType": "audio/mpeg",
       "bundleId": "audio_bgm",
       "stage": 3,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/ace.mp3",
+      "sizeBytes": 45404,
+      "sha256": "a6f88aedb14b2e0706d3b23531c7045acde39472da8c3ea8226575a05b0bd3b2",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/ally_killed.mp3",
+      "sizeBytes": 68252,
+      "sha256": "bc8af722528575f56739f39259b184fb98edefbffdafc1c1dff8e8e33b0af88a",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/base_alarm.mp3",
+      "sizeBytes": 72455,
+      "sha256": "63629470f34ee72899cedf0e5c1e07f7da08e379f79d19eaed274002e6e3a15d",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/base_destroyed.mp3",
+      "sizeBytes": 31704,
+      "sha256": "eb732b3cfc5cd2becd7c98b8d4710091d7cd4dfff3a00e2a25d7f3ea3e0ea1c3",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/base_unfold.mp3",
+      "sizeBytes": 113780,
+      "sha256": "09c65555d7ea353b3c2bb3dd4b6f2f5c34826819ef3fcdbcd05ad70473c9eb38",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/dart_hit.mp3",
+      "sizeBytes": 29948,
+      "sha256": "7e3d8b216feb8f87411e529519abc460b73ae4d6dbcf9d93d1dfe893f50e5f7d",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/doublekill.mp3",
+      "sizeBytes": 53468,
+      "sha256": "780aca6da4cb6dfbbddd592baa65be29d08db26dc4c7006f98a92bce6efd3fba",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/enemy_killed.mp3",
+      "sizeBytes": 58172,
+      "sha256": "cc0ef7f78f647b4cbeee116d0723052f4c6e808093d4279adb9b2435ccb86632",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/fire_17mm.mp3",
+      "sizeBytes": 20204,
+      "sha256": "2e0f80d0ec8c268ee13dab531508c23629be84428afa3c8a919f9adeb933ef21",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/fire_42mm.mp3",
+      "sizeBytes": 9186,
+      "sha256": "9c5357f9204cd0ddfa1a0d72ec4050f16d0be71312ae40e0de157a0099900c6d",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/firstblood.mp3",
+      "sizeBytes": 53132,
+      "sha256": "8ebac5a978215375f7b72a2c915138d0ff301443e4c6f5df50e68cf0fe44ba78",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/hit_17mm.mp3",
+      "sizeBytes": 17180,
+      "sha256": "40924f556d7dbf58e207cb5d7972f7014e61eff98227632db01afe21e0a63bf7",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/hit_42mm.mp3",
+      "sizeBytes": 21548,
+      "sha256": "e49f0c9c98642b3537daea1c80c448eabd7332ae60852691065e729439228d46",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/level_up.mp3",
+      "sizeBytes": 11328,
+      "sha256": "af12fdd4ec48253286099394f3b0b1e3d35b66fe1f98823e2029a71dcf177ec4",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/missile.mp3",
+      "sizeBytes": 77996,
+      "sha256": "b9310eab929be54fafe8d56a523d279cb4c37c838b4265d87208c2b32b6968ef",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/pentakill.mp3",
+      "sizeBytes": 51116,
+      "sha256": "e1219b729987b9d5262287ca32f3389233816cb51983a07188b8b19198818acd",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/quadrakill.mp3",
+      "sizeBytes": 52796,
+      "sha256": "bc981048a9e215d18210745462828ea63bcf9682f54f40b918a483c879e8162f",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/robot_death.mp3",
+      "sizeBytes": 37004,
+      "sha256": "684571722d6157ca4bb050d58c3259c3c52db4611d0b06640f00fd8fb455ed8d",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/rune_activate.mp3",
+      "sizeBytes": 53612,
+      "sha256": "30c766b3d71bad10eecf78112b08cd37587be1305969cb7fa2d76118c5ff5b80",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/self_killed.mp3",
+      "sizeBytes": 49772,
+      "sha256": "4a33cb7ebee898b3190599aa371be4391872abdba931450bd04a044e59c65772",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "audio/sfx/triplekill.mp3",
+      "sizeBytes": 54140,
+      "sha256": "30ba6d6371012f40d2c0fe27d7e79ca7671afe514de494c6df5c15e2ba7c1719",
+      "contentType": "audio/mpeg",
+      "bundleId": "core",
+      "stage": 0,
       "compression": "none"
     },
     {

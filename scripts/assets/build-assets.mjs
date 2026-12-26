@@ -113,7 +113,11 @@ function toPosix(relPath) {
 
 function classifyFile(relPosix) {
   if (relPosix.startsWith('audio/')) {
-    if (relPosix.endsWith('countdown_5s.mp3') || relPosix.endsWith('match_end.mp3')) {
+    if (
+      relPosix.startsWith('audio/sfx/') ||
+      relPosix.endsWith('countdown_5s.mp3') ||
+      relPosix.endsWith('match_end.mp3')
+    ) {
       return { bundleId: 'core', stage: 0 };
     }
     return { bundleId: 'audio_bgm', stage: 3 };
