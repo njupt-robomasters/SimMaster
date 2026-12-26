@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest } from '@/contracts';
 import {
@@ -9,59 +10,62 @@ import {
 import { AssetManager } from '../AssetManager';
 import { formatBytes, formatSpeed } from '../format';
 
-function makeManifest(overrides?: {
-  coreFileHash?: string;
-  i18nHash?: string;
-}): AssetManifest {
-  const manifestData = {
+function hash(body: string): string {
+  return createHash('sha256').update(body).digest('hex');
+}
+
+function dataFor(hello = 'world') {
+  return {
     'i18n/zh-CN.json': {
       bundleId: 'core',
       stage: 0 as const,
       contentType: 'application/json',
-      body: JSON.stringify({ hello: 'world' }),
-      sha256: overrides?.i18nHash ?? 'hash-i18n-v1',
+      body: JSON.stringify({ hello }),
     },
     'arenas/manifest.json': {
       bundleId: 'core',
       stage: 0 as const,
       contentType: 'application/json',
       body: JSON.stringify({ arenas: ['rmul2027_3v3'] }),
-      sha256: overrides?.coreFileHash ?? 'hash-arena-manifest-v1',
     },
     'textures/floor.webp': {
       bundleId: 'shared_arena_textures',
       stage: 1 as const,
       contentType: 'image/webp',
       body: 'tex-bytes-0123456789',
-      sha256: 'hash-floor-v1',
     },
     'venues/studio.glb': {
       bundleId: 'venue_default_studio',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
       body: 'studio-glb-bytes',
-      sha256: 'hash-studio-v1',
     },
     'arenas/rmuc2027_7v7/field.glb': {
       bundleId: 'arena_rmuc2027_7v7',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
       body: 'rmuc-field-bytes-payload',
-      sha256: 'hash-rmuc-v1',
     },
     'audio/match_loop.mp3': {
       bundleId: 'audio_bgm',
       stage: 3 as const,
       contentType: 'audio/mpeg',
       body: 'mp3-match-loop-data',
-      sha256: 'hash-bgm-match-v1',
     },
   };
+}
 
-  const files = Object.entries(manifestData).map(([path, item]) => ({
+function responseFor(url: string): Response {
+  const files = dataFor();
+  const path = url.split('?')[0].slice('./assets/'.length) as keyof typeof files;
+  return makeStreamingResponse(files[path].body, files[path].contentType);
+}
+
+function makeManifest(hello?: string): AssetManifest {
+  const files = Object.entries(dataFor(hello)).map(([path, item]) => ({
     path,
     sizeBytes: new TextEncoder().encode(item.body).byteLength,
-    sha256: item.sha256,
+    sha256: hash(item.body),
     contentType: item.contentType,
     bundleId: item.bundleId,
     stage: item.stage,
@@ -205,7 +209,7 @@ describe('AssetManager', () => {
     expect(manifestCacheModes[1]).toBe('no-store');
 
     // 3) Mutate SHA-256 for ONLY `i18n/zh-CN.json` -> incremental re-fetch of ONLY that file.
-    activeManifest = makeManifest({ i18nHash: 'hash-i18n-v2' });
+    activeManifest = makeManifest('updated-v2');
     filePayloads.set('./assets/i18n/zh-CN.json', JSON.stringify({ hello: 'updated-v2' }));
     fetchedAssetUrls.length = 0;
 
@@ -214,7 +218,7 @@ describe('AssetManager', () => {
     expect(third.cachedFileCount).toBe(1);
     expect(third.downloadedFileCount).toBe(1);
     expect(third.updatedFileCount).toBe(1);
-    expect(fetchedAssetUrls).toEqual(['./assets/i18n/zh-CN.json?v=hash-i18']);
+    expect(fetchedAssetUrls).toEqual(['./assets/i18n/zh-CN.json?v=' + activeManifest.files[0].sha256.slice(0, 8)]);
     expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'updated-v2' });
 
     manager.dispose();
@@ -230,7 +234,7 @@ describe('AssetManager', () => {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       fetched.push(url);
-      return makeStreamingResponse(`payload:${url}`);
+      return responseFor(url);
     });
 
     const manager = new AssetManager({
@@ -285,7 +289,7 @@ describe('AssetManager', () => {
       if (url.includes('match_loop.mp3') && shouldFailAudio) {
         return new Response('server busy', { status: 503 });
       }
-      return makeStreamingResponse(`data:${url}`);
+      return responseFor(url);
     });
 
     const manager = new AssetManager({
@@ -333,7 +337,7 @@ describe('AssetManager', () => {
       if (url === './assets/manifest.json') {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
-      return makeStreamingResponse(`payload:${url}`);
+      return responseFor(url);
     });
 
     const manager = new AssetManager({
@@ -527,7 +531,7 @@ describe('AssetManager', () => {
       await storage.put(
         {
           path: 'arenas/rmuc2027_7v7/field.glb',
-          sha256: 'abcdef1234567890',
+          sha256: hash('mesh-data-123'),
           sizeBytes: blob.size,
           bundleId: 'arena_rmuc2027_7v7',
           contentType: 'model/gltf-binary',
@@ -538,7 +542,7 @@ describe('AssetManager', () => {
       const stored = await storage.getRecord('arenas/rmuc2027_7v7/field.glb');
       expect(stored).not.toBeNull();
       expect(stored!.path).toBe('arenas/rmuc2027_7v7/field.glb');
-      expect(stored!.sha256).toBe('abcdef1234567890');
+      expect(stored!.sha256).toBe(hash('mesh-data-123'));
       expect(stored!.sizeBytes).toBe(blob.size);
       expect(stored!.contentType).toBe('model/gltf-binary');
       expect(stored!.schemaVersion).toBe(ASSET_CACHE_SCHEMA_VERSION);
@@ -562,7 +566,7 @@ describe('AssetManager', () => {
   });
 
   it('supports evictCachedAsset, refetchAsset, and resolveUrl({ forceRefresh: true }) for corrupt-blob self-heal', async () => {
-    const manifest = makeManifest();
+    let manifest = makeManifest('corrupt-v1');
     let version = 1;
     const fetchedUrls: string[] = [];
 
@@ -572,6 +576,7 @@ describe('AssetManager', () => {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       fetchedUrls.push(url);
+      if (!url.includes('i18n')) return responseFor(url);
       return makeStreamingResponse(
         JSON.stringify({ hello: version === 1 ? 'corrupt-v1' : 'healed-v2' }),
         'application/json',
@@ -594,18 +599,19 @@ describe('AssetManager', () => {
 
     // Refetch fresh copy from network origin (?v=<sha8>)
     version = 2;
+    manifest = makeManifest('healed-v2');
+    await manager.loadManifest();
     fetchedUrls.length = 0;
     const refreshedUrl = await manager.resolveUrl('i18n/zh-CN.json', { forceRefresh: true });
     expect(refreshedUrl).toBeTruthy();
-    expect(fetchedUrls).toEqual(['./assets/i18n/zh-CN.json?v=hash-i18']);
+    expect(fetchedUrls).toEqual(['./assets/i18n/zh-CN.json?v=' + manifest.files[0].sha256.slice(0, 8)]);
     expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'healed-v2' });
 
     manager.dispose();
   });
 
   it('auto self-heals corrupt cached JSON in getJson/decodeWithSelfHeal without evicting healthy siblings', async () => {
-    const manifest = makeManifest();
-    let serveCorrupt = true;
+    const manifest = makeManifest('repaired-ok');
     const fetchedUrls: Array<{ url: string; cache?: RequestCache }> = [];
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -616,7 +622,7 @@ describe('AssetManager', () => {
       fetchedUrls.push({ url, cache: init?.cache });
       if (url.startsWith('./assets/i18n/zh-CN.json')) {
         return makeStreamingResponse(
-          serveCorrupt ? '{corrupt json!!!' : JSON.stringify({ hello: 'repaired-ok' }),
+          JSON.stringify({ hello: 'repaired-ok' }),
           'application/json',
         );
       }
@@ -629,14 +635,16 @@ describe('AssetManager', () => {
     });
 
     await manager.loadStage0Core();
-    serveCorrupt = false;
+    const memory = (manager as unknown as { storage: { memRecords: Map<string, CachedAssetRecord> } }).storage.memRecords;
+    const record = memory.get('i18n/zh-CN.json')!;
+    record.blob = new Blob(['!'.repeat(record.sizeBytes)], { type: record.contentType });
     fetchedUrls.length = 0;
 
-    // getJson detects corrupt cached JSON, evicts ONLY i18n/zh-CN.json, fetches ?v=hash-i18 with no-store, and repairs cache
+    // getJson detects corrupt cached JSON, evicts ONLY i18n/zh-CN.json, fetches the versioned URL with no-store, and repairs cache
     const healed = await manager.getJson<{ hello: string }>('i18n/zh-CN.json');
     expect(healed).toEqual({ hello: 'repaired-ok' });
     expect(fetchedUrls).toEqual([
-      { url: './assets/i18n/zh-CN.json?v=hash-i18', cache: 'no-store' },
+      { url: './assets/i18n/zh-CN.json?v=' + manifest.files[0].sha256.slice(0, 8), cache: 'no-store' },
     ]);
 
     // Subsequent reads hit repaired cache with 0 network fetches, and sibling stayed cached throughout
@@ -753,7 +761,7 @@ describe('AssetManager', () => {
         if (url === './assets/manifest.json') {
           return new Response(JSON.stringify(manifest), { status: 200 });
         }
-        return makeStreamingResponse(`payload:${url}`);
+        return responseFor(url);
       });
 
       const manager = new AssetManager({
@@ -944,7 +952,7 @@ describe('AssetManager', () => {
         });
         return new Response(stream, { status: 200 });
       }
-      return makeStreamingResponse(`full-payload:${url}`);
+      return responseFor(url);
     });
 
     const manager = new AssetManager({
@@ -1004,7 +1012,7 @@ describe('AssetManager', () => {
     expect(finalResult.cancelled).toBe(false);
     expect(finalResult.cachedFileCount).toBe(5);
     expect(finalResult.downloadedFileCount).toBe(1);
-    expect(fetchedUrls).toEqual(['./assets/audio/match_loop.mp3?v=hash-bgm']);
+    expect(fetchedUrls).toEqual(['./assets/audio/match_loop.mp3?v=' + manifest.files.at(-1)!.sha256.slice(0, 8)]);
     expect(inlineEvents[inlineEvents.length - 1]?.percent).toBe(100);
     expect(globalEvents).toHaveLength(0);
 

@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { assetManager } from '@/assets';
+import { AssetIntegrityError } from '@/assets/assetIntegrity';
 
 export type AssetUrlResolver = (relPath: string) => Promise<string>;
 
@@ -420,7 +421,8 @@ export class AssetModelLoader {
         const buf = await this.corruptAssetRecovery.getArrayBuffer(normalizedPath);
         if (buf) return buf;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof AssetIntegrityError) throw error;
       // Fall back to URL fetch path
     }
     return null;
@@ -436,7 +438,8 @@ export class AssetModelLoader {
         const blob = await this.corruptAssetRecovery.getBlob(normalizedPath);
         if (blob) return blob;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof AssetIntegrityError) throw error;
       // Fall back to URL fetch path
     }
     return null;
@@ -753,7 +756,8 @@ export class AssetModelLoader {
   ): Promise<void> {
     try {
       await this.corruptAssetRecovery?.storeRepairedAsset?.(normalizedPath, bytes, contentType);
-    } catch {
+    } catch (error) {
+      if (error instanceof AssetIntegrityError) throw error;
       // Self-heal cache writeback is best-effort and must never fail the caller.
     }
   }
@@ -775,7 +779,8 @@ export class AssetModelLoader {
         fallbackContentType,
       );
       await this.tryStoreRepairedBytes(normalizedPath, bytes, contentType);
-    } catch {
+    } catch (error) {
+      if (error instanceof AssetIntegrityError) throw error;
       // Self-heal cache writeback is best-effort and must never fail the caller.
     }
   }

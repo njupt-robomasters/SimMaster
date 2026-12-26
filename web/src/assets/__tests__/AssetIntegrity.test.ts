@@ -1,0 +1,165 @@
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AssetFileEntry, AssetManifest } from '@/contracts';
+import { resolveAssetObjectUrl } from '@/app/runtime/bundleCatalogResolver';
+import { AssetManager } from '../AssetManager';
+import { ASSET_CACHE_SCHEMA_VERSION, AssetStorage, type CachedAssetRecord } from '../assetDb';
+import { AssetIntegrityError, readAssetResponse } from '../assetIntegrity';
+
+const path = 'core/example.json';
+const payload = '{"n":1}';
+const wrong = '{"n":2}';
+
+function entry(name = path, body = payload): AssetFileEntry {
+  return { path: name, sizeBytes: Buffer.byteLength(body), sha256: createHash('sha256').update(body).digest('hex'),
+    bundleId: 'core', contentType: 'application/json', stage: 0 };
+}
+
+function record(name = path, body = payload, updatedAt = 100): CachedAssetRecord {
+  return { ...entry(name, body), schemaVersion: ASSET_CACHE_SCHEMA_VERSION, updatedAt,
+    blob: new Blob([body], { type: 'application/json' }) };
+}
+
+function manifest(): AssetManifest {
+  return {
+    schemaVersion: 1, appVersion: '0.13.0', generatedAtIso: new Date().toISOString(),
+    maxSingleFileBytes: 26_214_400, totalBytes: payload.length,
+    bundles: { core: { id: 'core', labelKey: 'core', stage: 0, kind: 'core', totalBytes: payload.length,
+      fileCount: 1, dependencies: [] } }, files: [entry()],
+  };
+}
+
+/** Small transaction model that commits all staged changes together and can reject a quota write. */
+function storeFixture(initial: CachedAssetRecord[] = []) {
+  const data = new Map(initial.map(r => [r.path, r]));
+  const state = { failures: 0, writes: 0, evicted: [] as string[] };
+  const db = {
+    objectStoreNames: { contains: (name: string) => name === 'assets' }, close() {},
+    transaction() {
+      const deletes: string[] = [];
+      const tx = { oncomplete: () => {}, onabort: () => {}, error: null as DOMException | null,
+        objectStore: () => ({
+          getAll: () => read([...data.values()]), get: (name: string) => read(data.get(name)),
+          delete(name: string) { deletes.push(name); },
+          put(r: CachedAssetRecord) {
+            state.writes++;
+            if (state.failures > 0) {
+              --state.failures;
+              tx.error = new DOMException('storage full', 'QuotaExceededError');
+            } else data.set(r.path, r);
+          },
+        }),
+      };
+      queueMicrotask(() => {
+        if (tx.error) return tx.onabort();
+        for (const name of deletes) { data.delete(name); state.evicted.push(name); }
+        tx.oncomplete();
+      });
+      return tx;
+    },
+  };
+  function read<T>(result: T) {
+    const request = { result, onsuccess: () => {} };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }
+  const idb = { open: () => read(db) } as unknown as IDBFactory;
+  return { data, idb, state };
+}
+
+function managerFor(serve: () => Response, indexedDB?: IDBFactory, files = manifest()) {
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/manifest.json')
+    ? Response.json(files) : serve());
+  return { manager: new AssetManager({ indexedDB, fetchImpl }), fetchImpl };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('manifest integrity across preload, lazy reads, cache repair and quota pressure', () => {
+  it.each([
+    ['short', payload.slice(1), 'application/json', /Size mismatch/],
+    ['long', payload + '!', 'application/json', /Size mismatch/],
+    ['MIME', payload, 'text/html; charset=utf-8', /MIME mismatch/],
+    ['digest', wrong, 'application/json', /SHA-256 mismatch/],
+  ] as const)('rejects %s data consistently, including plain HTTP LAN', async (_case, body, mime, reason) => {
+    vi.stubGlobal('crypto', {});
+    const { manager } = managerFor(() => new Response(body, { headers: { 'Content-Type': mime } }));
+    await expect(manager.loadStage0Core()).rejects.toThrow(reason);
+    await expect(manager.getText(path)).rejects.toThrow(reason);
+    await expect(manager.getJson(path)).rejects.toThrow(reason);
+    await expect(resolveAssetObjectUrl(path, new Map(), manager)).rejects.toThrow(reason);
+    await expect(manager.refetchAsset(path)).rejects.toThrow(reason);
+    await expect(manager.storeRepairedAsset(path, new TextEncoder().encode(body).buffer, mime)).rejects.toThrow(reason);
+    expect((await manager.getCacheSummary()).totalCachedFiles).toBe(0);
+    manager.dispose();
+  });
+
+  it('rejects an oversized manifest before any blob fetch and retains the last valid directory', async () => {
+    const files = manifest();
+    const { manager, fetchImpl } = managerFor(() => Response.json({ n: 1 }), undefined, files);
+    const original = await manager.loadManifest();
+    files.files[0].sizeBytes = 26_214_401;
+    files.maxSingleFileBytes = 99_000_000;
+    await expect(manager.loadManifest()).rejects.toThrow(AssetIntegrityError);
+    expect(manager.getManifest()).toBe(original);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    manager.dispose();
+  });
+
+  it('stops an overrun before reading the rest of the stream', async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(50)); }, cancel,
+    }));
+    await expect(readAssetResponse(entry(), response)).rejects.toThrow(/Size mismatch/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(['application/json; charset=utf-8', 'application/octet-stream', 'text/plain', 'TEXT/JSON'])
+    ('verifies decompressed bytes with a compatible static-host MIME (%s)', async (type) => {
+      const response = new Response(payload, { headers: { 'Content-Type': type, 'Content-Length': '250', 'Content-Encoding': 'br' } });
+      expect(new TextDecoder().decode(await readAssetResponse(entry(), response))).toBe(payload);
+    });
+
+  it('repairs a same-size corrupt persisted payload during preload and on later lazy reads', async () => {
+    const corrupt = { ...record(), blob: new Blob([wrong], { type: 'application/json' }) };
+    const { data, idb } = storeFixture([corrupt, record('healthy')]);
+    const { manager, fetchImpl } = managerFor(() => Response.json({ n: 1 }), idb);
+    const result = await manager.loadStage0Core();
+    expect(result.downloadedFileCount).toBe(1);
+    expect(await data.get(path)!.blob.text()).toBe(payload);
+    expect(data.has('healthy')).toBe(true);
+    data.set(path, corrupt);
+    expect(await manager.getJson(path)).toEqual({ n: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    manager.dispose();
+  });
+
+  it('evicts the least recently read unprotected record once and keeps the in-flight batch', async () => {
+    const { idb, state, data } = storeFixture([record('requested', payload, 1), record('hot', payload, 2), record('cold', payload, 3)]);
+    const storage = new AssetStorage({ indexedDB: idb });
+    await storage.getRecord('hot');
+    state.failures = 1;
+    await storage.put(entry(), record().blob, new Set(['requested']));
+    expect(state.writes).toBe(2);
+    expect(state.evicted).toEqual(['cold']);
+    expect(data.has(path)).toBe(true);
+    expect(await storage.hasBlob('cold')).toBe(false);
+    expect(await storage.hasBlob('hot')).toBe(true);
+    storage.dispose();
+  });
+
+  it('rolls back failed eviction and gives the memory version precedence over stale disk data', async () => {
+    const { idb, state, data } = storeFixture([record('sibling'), record(path, wrong)]);
+    const storage = new AssetStorage({ indexedDB: idb });
+    state.failures = 2;
+    await storage.put(entry(), record().blob);
+    expect(state.writes).toBe(2);
+    expect(state.evicted).toEqual([]);
+    expect(data.has('sibling')).toBe(true);
+    expect(await data.get(path)!.blob.text()).toBe(wrong);
+    expect(await (await storage.getBlob(path))?.text()).toBe(payload);
+    expect((await storage.getMeta(path))?.sha256).toBe(entry().sha256);
+    storage.dispose();
+  });
+});

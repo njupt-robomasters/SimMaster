@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash } from 'node:crypto';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -238,14 +239,14 @@ function makeMinimalManifest(): AssetManifest {
     appVersion: '0.13.1',
     generatedAtIso: '2026-12-26T15:50:00.000Z',
     maxSingleFileBytes: 26_214_400,
-    totalBytes: 16,
+    totalBytes: 2,
     bundles: {
       core: {
         id: 'core',
         labelKey: 'assetBundle.core',
         stage: 0,
         kind: 'core',
-        totalBytes: 16,
+        totalBytes: 2,
         fileCount: 1,
         dependencies: [],
       },
@@ -253,8 +254,8 @@ function makeMinimalManifest(): AssetManifest {
     files: [
       {
         path: 'i18n/zh-CN.json',
-        sizeBytes: 16,
-        sha256: 'sha-i18n',
+        sizeBytes: 2,
+        sha256: createHash('sha256').update('{}').digest('hex'),
         contentType: 'application/json',
         bundleId: 'core',
         stage: 0,
