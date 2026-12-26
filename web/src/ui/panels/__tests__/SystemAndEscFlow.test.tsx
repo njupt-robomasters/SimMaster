@@ -1816,3 +1816,205 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     }
   });
 });
+
+describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
+  it('Fix 1: DesktopClientHoverTip preserves className inside Electron & QuickGraphicsPopover keeps equal flex-1 tabs even before engine connects', () => {
+    useAppStore.getState().patchCapabilities({
+      isElectronShell: true,
+      localEngineConnected: false,
+      canUseNativeSimRender: false,
+      availableRenderBackends: ['three-webgpu', 'three-webgl2'],
+    });
+
+    // 1. Direct DesktopClientHoverTip inside Electron preserves className wrapper instead of dropping it
+    const tipContainer = mount(
+      <div className="flex w-full">
+        <DesktopClientHoverTip disabled className="flex-1 min-w-0 flex" featureLabel="本地渲染器">
+          <button type="button" className="w-full">本地渲染器</button>
+        </DesktopClientHoverTip>
+      </div>,
+    );
+    const flexChild = tipContainer.firstElementChild?.firstElementChild as HTMLElement | null;
+    expect(flexChild?.tagName).toBe('DIV');
+    expect(flexChild?.className).toContain('flex-1');
+    expect(flexChild?.className).toContain('min-w-0');
+
+    // 2. QuickGraphicsPopover renders all segmented bars with equal flex-1 children,
+    //    and both CapabilitySegmentedBars (渲染后端 + 光线追踪) wrap EVERY tab in `<div className="flex-1 min-w-0 flex">`
+    const gfxContainer = mount(
+      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
+    );
+    const tablists = Array.from(gfxContainer.querySelectorAll<HTMLElement>('[role="tablist"]'));
+    expect(tablists.length).toBeGreaterThanOrEqual(2);
+    let capabilityBarsChecked = 0;
+    for (const tablist of tablists) {
+      const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('button[role="tab"]'));
+      expect(tabs.length).toBeGreaterThanOrEqual(2);
+      const isCapabilityBar = tabs.some(
+        (t) => t.textContent?.includes('本地渲染器') || t.textContent?.includes('硬件光追'),
+      );
+      for (const tab of tabs) {
+        if (isCapabilityBar) {
+          const directSlot = tab.closest<HTMLElement>('.flex-1.min-w-0.flex');
+          expect(directSlot).not.toBeNull();
+          expect(directSlot?.parentElement).toBe(tablist);
+        } else {
+          // NativeSegmentedSelector puts flex-1 directly on the tab button itself
+          expect(tab.className).toContain('flex-1');
+          expect(tab.parentElement).toBe(tablist);
+        }
+      }
+      if (isCapabilityBar) capabilityBarsChecked += 1;
+    }
+    expect(capabilityBarsChecked).toBe(2);
+  });
+
+  it('Fix 2: LocalEngineBridge in Electron does not race onEngineEndpoint against an in-flight boot handshake', async () => {
+    let endpointCb: ((ep: { port?: number; ready?: boolean }) => void) | null = null;
+    const connectToPort = vi.fn(() => new Promise(() => {})); // stays in-flight
+    const fakeEngine = {
+      isConnected: () => false,
+      isConnecting: () => connectToPort.mock.calls.length > 0,
+      getSnapshot: () => ({ status: connectToPort.mock.calls.length > 0 ? 'handshaking' : 'disconnected' }),
+      connectToPort,
+      probeAndConnect: vi.fn().mockResolvedValue(null),
+      subscribe: () => () => {},
+      onStatePush: () => () => {},
+      onMcuHilStatus: () => () => {},
+    };
+    const fakeShell = {
+      isElectron: () => true,
+      hasWebGpu: () => true,
+      isSecureContext: () => true,
+      hasSimRenderShmBridge: () => true,
+      getPlatformLabel: () => 'electron-win32',
+      subscribeDeepLinks: () => null,
+      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      getBridge: () => ({
+        isElectron: true,
+        getEngineEndpoint: () => Promise.resolve({ port: 18740, ready: true }),
+        onEngineEndpoint: (cb: (ep: { port?: number; ready?: boolean }) => void) => {
+          endpointCb = cb;
+          return () => {};
+        },
+        notifyRendererReady: vi.fn(),
+      }),
+    };
+
+    const bridge = new LocalEngineBridge({
+      localEngine: fakeEngine as never,
+      shell: fakeShell as never,
+    });
+    bridge.bind();
+    bridge.probeSilently();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // IPC announces endpoint while probeElectronEngineWithBackoff is already handshaking on 18740
+    const emitEndpoint = endpointCb as ((ep: { port?: number; ready?: boolean }) => void) | null;
+    expect(emitEndpoint).not.toBeNull();
+    emitEndpoint!({ port: 18740, ready: true });
+    emitEndpoint!({ port: 18740, ready: true });
+
+    expect(connectToPort).toHaveBeenCalledTimes(1);
+    bridge.dispose();
+  });
+
+  it('Fix 4: GPU dropdown saves preference without abrupt auto-restart, skips restart for already-active GPU, and restarts only on explicit button click', async () => {
+    const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true, relaunching: false });
+    const setGpuPreferenceAndRestart = vi.fn().mockResolvedValue({ ok: true, relaunching: true });
+    const adapters = [
+      { id: 'win-gpu-0000', name: 'NVIDIA GeForce RTX 3060 Laptop GPU', vendor: 'NVIDIA', kind: 'discrete' as const, isActive: true },
+      { id: 'win-gpu-0001', name: 'Intel(R) UHD Graphics', vendor: 'Intel', kind: 'integrated' as const, isActive: false },
+    ];
+    const fakeEngine = {
+      isConnected: () => true,
+      getSnapshot: () => ({ status: 'connected' }),
+      subscribe: () => () => {},
+      onStatePush: () => () => {},
+      onMcuHilStatus: () => () => {},
+    };
+    const fakeShell = {
+      isElectron: () => true,
+      hasWebGpu: () => true,
+      isSecureContext: () => true,
+      hasSimRenderShmBridge: () => true,
+      getPlatformLabel: () => 'electron-win32',
+      subscribeDeepLinks: () => null,
+      queryGpuInfo: () =>
+        Promise.resolve({
+          adapters,
+          currentPreference: 'high-performance' as const,
+          selectedAdapterId: null,
+        }),
+      saveGpuPreference,
+      setGpuPreferenceAndRestart,
+      getBridge: () => ({ isElectron: true, notifyRendererReady: vi.fn() }),
+    };
+
+    const bridge = new LocalEngineBridge({
+      localEngine: fakeEngine as never,
+      shell: fakeShell as never,
+    });
+    bridge.bind();
+    useAppStore.getState().registerCommands({
+      applyRenderQuality: (q) => bridge.applyGpuPreference(q),
+      restartDesktopForGpuChange: () => bridge.restartDesktopForGpuChange(),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    useAppStore.getState().patchCapabilities({
+      isElectronShell: true,
+      localEngineConnected: true,
+      canUseNativeSimRender: true,
+    });
+    useAppStore.getState().setAvailableGpus(adapters);
+
+    const container = mount(
+      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
+    );
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')!;
+    expect(select).not.toBeNull();
+
+    // 1. Selecting the ALREADY-ACTIVE discrete GPU must NOT show restart prompt or relaunch!
+    act(() => {
+      useAppStore.getState().patchRenderQuality({
+        selectedAdapterId: 'win-gpu-0000',
+        gpuPreference: 'high-performance',
+      });
+    });
+    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
+    expect(saveGpuPreference).toHaveBeenCalledWith('high-performance', 'win-gpu-0000');
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message.includes('无需重启')),
+    ).toBe(true);
+
+    // 2. Selecting a DIFFERENT (inactive) GPU saves preference, shows inline notice + button, and does NOT auto-restart!
+    act(() => {
+      useAppStore.getState().patchRenderQuality({
+        selectedAdapterId: 'win-gpu-0001',
+        gpuPreference: 'low-power',
+      });
+    });
+    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
+    expect(saveGpuPreference).toHaveBeenCalledWith('low-power', 'win-gpu-0001');
+    const notice = container.querySelector('[data-gpu-restart-notice]');
+    expect(notice).not.toBeNull();
+    expect(notice!.textContent).toContain('Intel(R) UHD Graphics');
+    expect(notice!.textContent).toContain('需重启桌面端生效');
+
+    // 3. Clicking explicit「立即重启生效」invokes setGpuPreferenceAndRestart cleanly!
+    const restartBtn = container.querySelector<HTMLButtonElement>('[data-gpu-restart-btn]');
+    expect(restartBtn).not.toBeNull();
+    await act(async () => {
+      restartBtn!.click();
+      await Promise.resolve();
+    });
+    expect(setGpuPreferenceAndRestart).toHaveBeenCalledTimes(1);
+    expect(setGpuPreferenceAndRestart).toHaveBeenCalledWith('low-power', 'win-gpu-0001');
+
+    bridge.dispose();
+  });
+});

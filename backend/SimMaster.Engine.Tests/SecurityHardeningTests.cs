@@ -143,6 +143,72 @@ public sealed class SecurityHardeningTests : IDisposable
     }
 
     [Fact]
+    public async Task Sec3_LoopbackElectronClientIdReconnect_SupersedesStaleConnectionWithoutDeadlock_WhileBlockingBrowserSpoof()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            ConfigDir = Path.Combine(_tempRoot, "config"),
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        // 1. First loopback Electron connection connects and acquires controller lease
+        using var staleDesktopWs = new ClientWebSocket();
+        await staleDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(
+            staleDesktopWs,
+            "e1-hello",
+            "engine.hello",
+            new EngineHelloPayload(1, "0.13.0", "cli_desktop_race", "electron", "SimMaster Desktop"));
+        var w1 = (await ReceiveTypeAsync(staleDesktopWs, "engine.welcome", e => e.Id == "e1-hello"))
+            .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
+        Assert.True(w1.Lease.IsSelfActiveController);
+
+        // 2. While staleDesktopWs is still open, a second loopback Electron socket reconnects with the SAME clientId -> cleanly supersedes!
+        using var freshDesktopWs = new ClientWebSocket();
+        await freshDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(
+            freshDesktopWs,
+            "e2-hello",
+            "engine.hello",
+            new EngineHelloPayload(1, "0.13.0", "cli_desktop_race", "electron", "SimMaster Desktop"));
+        var w2 = (await ReceiveTypeAsync(freshDesktopWs, "engine.welcome", e => e.Id == "e2-hello"))
+            .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
+        Assert.True(w2.Lease.IsSelfActiveController);
+        Assert.Equal("cli_desktop_race", w2.Lease.ActiveControllerClientId);
+
+        // 3. Verify freshDesktopWs stays healthy even after staleDesktopWs finishes closing
+        await Task.Delay(80);
+        await SendEnvelopeAsync(freshDesktopWs, "e2-ping", "engine.ping", new { });
+        var pong = await ReceiveTypeAsync(freshDesktopWs, "engine.pong", e => e.Id == "e2-ping");
+        Assert.Equal("e2-ping", pong.Id);
+        Assert.True(server.Session.LeaseManager.IsActiveController("cli_desktop_race"));
+
+        // 4. A browser client claiming the same Electron clientId MUST STILL be rejected with CLIENT_ID_CONFLICT!
+        using (var browserSpoofWs = new ClientWebSocket())
+        {
+            await browserSpoofWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+            await SendEnvelopeAsync(
+                browserSpoofWs,
+                "b-hello",
+                "engine.hello",
+                new EngineHelloPayload(1, "0.13.0", "cli_desktop_race", "browser", "Browser Spoof"));
+            var errEnv = await ReceiveTypeAsync(browserSpoofWs, "engine.error", e => e.Id == "b-hello");
+            var err = errEnv.Payload.Deserialize<EngineErrorPayload>(EngineJson.Options)!;
+            Assert.Equal("CLIENT_ID_CONFLICT", err.Code);
+            await browserSpoofWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+        }
+
+        await freshDesktopWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Sec4_ReadOnlyFollowerAndUnauthenticatedSocket_RejectedOnBinarySmicSmldAndNetRelayFrame()
     {
         var repoRoot = TestPaths.FindRepoRoot();

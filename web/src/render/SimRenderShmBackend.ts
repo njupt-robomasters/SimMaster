@@ -86,6 +86,10 @@ export interface SimMasterDesktopBridge {
     currentPreference: import('@/contracts').GpuPreference;
     selectedAdapterId: string | null;
   }>;
+  saveGpuPreference?: (
+    preference: import('@/contracts').GpuPreference,
+    adapterId?: string | null
+  ) => Promise<{ ok: boolean; relaunching?: boolean }>;
   setGpuPreferenceAndRestart?: (
     preference: import('@/contracts').GpuPreference,
     adapterId?: string | null
@@ -189,6 +193,10 @@ export class SimRenderShmBackend implements IRenderBackend {
   private ctx2d: CanvasRenderingContext2D | null = null;
   private rgbaScratch: Uint8ClampedArray | null = null;
   private imageData2d: ImageData | null = null;
+  private lastPresentedBytes: Uint8Array | null = null;
+  private lastPresentedWidth = 0;
+  private lastPresentedHeight = 0;
+  private lastPresentedIsBgra = true;
 
   private unsubscribeBridge: (() => void) | null = null;
   private unsubscribeRayFallbackBridge: (() => void) | null = null;
@@ -213,6 +221,7 @@ export class SimRenderShmBackend implements IRenderBackend {
   private frameSyncInFlight = false;
   private queuedFrameState: RenderFrameState | null = null;
   private lastFrameEnvelopeMs = 0;
+  private lastDesktopFrameIpcMs = -Infinity;
   private lastSentEngineConfigSig = '';
   private disposed = false;
 
@@ -291,7 +300,7 @@ export class SimRenderShmBackend implements IRenderBackend {
               antialias: false,
               depth: false,
               stencil: false,
-              preserveDrawingBuffer: true,
+              preserveDrawingBuffer: false,
               powerPreference: 'high-performance',
             }) as WebGL2RenderingContext | null)
           : null;
@@ -347,47 +356,89 @@ export class SimRenderShmBackend implements IRenderBackend {
    * Called automatically by the Electron `onSimRenderFrame` subscription or directly in tests.
    */
   pushFrame(frame: SimRenderShmFrame): void {
-    if (this.disposed) return;
-
-    const rawBuf = frame.data ?? frame.pixels;
-    if (!rawBuf) return;
-    const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
-    const expectedLen = frame.width * frame.height * 4;
-    if (frame.width <= 0 || frame.height <= 0 || bytes.byteLength < expectedLen) {
-      return;
-    }
-
-    const now = performance.now();
-    if (this.lastFrameArrivalMs > 0) {
-      const dt = Math.max(0.1, now - this.lastFrameArrivalMs);
-      this.smoothedFrameMs =
-        this.receivedFrameCount <= 1 ? dt : this.smoothedFrameMs * 0.85 + dt * 0.15;
-      this.smoothedFps = 1000 / Math.max(1, this.smoothedFrameMs);
-    }
-    this.lastFrameArrivalMs = now;
-    this.receivedFrameCount++;
-
-    if (frame.backendName) this.backendBadge = frame.backendName;
-    if (frame.gpuName) this.gpuName = frame.gpuName;
-    if (typeof frame.frameTimeMs === 'number' && Number.isFinite(frame.frameTimeMs)) {
-      this.smoothedFrameMs = frame.frameTimeMs;
-    }
-    if (typeof frame.drawCalls === 'number') this.lastDrawCalls = frame.drawCalls;
-    if (typeof frame.triangles === 'number') this.lastTriangles = frame.triangles;
-
-    const fmt = frame.pixelFormat ?? frame.format ?? 'bgra';
-    const isBgra = fmt === 'bgra' || fmt === 'bgra8';
-
+    const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
     try {
+      if (this.disposed || !frame) return;
+
+      const rawBuf = frame.data ?? frame.pixels;
+      if (!rawBuf) return;
+      const bytes =
+        rawBuf instanceof Uint8Array
+          ? rawBuf
+          : ArrayBuffer.isView(rawBuf)
+            ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+            : new Uint8Array(rawBuf);
+      const expectedLen = frame.width * frame.height * 4;
+      if (frame.width <= 0 || frame.height <= 0 || bytes.byteLength < expectedLen) {
+        return;
+      }
+
+      const now = performance.now();
+      if (this.lastFrameArrivalMs > 0) {
+        const dt = Math.max(0.1, now - this.lastFrameArrivalMs);
+        this.smoothedFrameMs =
+          this.receivedFrameCount <= 1 ? dt : this.smoothedFrameMs * 0.85 + dt * 0.15;
+        this.smoothedFps = 1000 / Math.max(1, this.smoothedFrameMs);
+      }
+      this.lastFrameArrivalMs = now;
+      this.receivedFrameCount++;
+
+      if (frame.backendName) this.backendBadge = frame.backendName;
+      if (frame.gpuName) this.gpuName = frame.gpuName;
+      if (typeof frame.frameTimeMs === 'number' && Number.isFinite(frame.frameTimeMs)) {
+        this.smoothedFrameMs = frame.frameTimeMs;
+      }
+      if (typeof frame.drawCalls === 'number') this.lastDrawCalls = frame.drawCalls;
+      if (typeof frame.triangles === 'number') this.lastTriangles = frame.triangles;
+
+      const fmt = frame.pixelFormat ?? frame.format ?? 'bgra';
+      const isBgra = fmt === 'bgra' || fmt === 'bgra8';
+
+      this.lastPresentedBytes = bytes;
+      this.lastPresentedWidth = frame.width;
+      this.lastPresentedHeight = frame.height;
+      this.lastPresentedIsBgra = isBgra;
+
       if (this.gl && this.glProgram && this.glVao && this.glTexture) {
         this.presentWebGl2(bytes, frame.width, frame.height, isBgra);
       } else if (this.ctx2d) {
         this.presentCanvas2d(bytes, frame.width, frame.height, isBgra);
       }
     } finally {
-      const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
       bridge?.ackSimRenderFrame?.();
     }
+  }
+
+  /**
+   * Copies the latest SimRender frame directly into a transition overlay `<canvas>` so
+   * backend switches stay smooth even with `preserveDrawingBuffer: false`.
+   */
+  drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
+    if (this.gl && this.glProgram && this.glVao && this.glTexture && this.canvas) {
+      if (this.lastPresentedBytes && this.lastPresentedWidth > 0 && this.lastPresentedHeight > 0) {
+        try {
+          // Re-draw cached texture into WebGL2 backbuffer right before synchronous canvas readback.
+          this.presentWebGl2(
+            this.lastPresentedBytes,
+            this.lastPresentedWidth,
+            this.lastPresentedHeight,
+            this.lastPresentedIsBgra,
+          );
+          if (target.width !== this.canvas.width || target.height !== this.canvas.height) {
+            target.width = this.canvas.width;
+            target.height = this.canvas.height;
+          }
+          const ctx = target.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(this.canvas, 0, 0, target.width, target.height);
+            return true;
+          }
+        } catch {
+          return false;
+        }
+      }
+    }
+    return false;
   }
 
   private presentWebGl2(
@@ -504,7 +555,15 @@ export class SimRenderShmBackend implements IRenderBackend {
     if (frame.venueId) this.activeVenueId = frame.venueId;
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
-    bridge?.sendSimRenderFrameState?.(frame);
+    if (bridge?.sendSimRenderFrameState) {
+      // Avoid 60-120 Hz structured-clone IPC contention with 7.7 MB SHM video frames:
+      // send immediately on first frame and throttle diagnostic IPC sync to 4 Hz.
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - this.lastDesktopFrameIpcMs >= 250) {
+        this.lastDesktopFrameIpcMs = now;
+        bridge.sendSimRenderFrameState(frame);
+      }
+    }
 
     if (this.engineClient.isConnected()) {
       this.enqueueEngineFrameSync(frame);
@@ -706,6 +765,9 @@ export class SimRenderShmBackend implements IRenderBackend {
     this.ctx2d = null;
     this.rgbaScratch = null;
     this.imageData2d = null;
+    this.lastPresentedBytes = null;
+    this.lastPresentedWidth = 0;
+    this.lastPresentedHeight = 0;
     this.canvas = null;
   }
 }

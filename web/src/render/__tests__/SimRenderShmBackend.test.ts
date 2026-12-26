@@ -360,4 +360,59 @@ describe('SimRenderShmBackend', () => {
 
     backend.dispose();
   });
+
+  it('uses preserveDrawingBuffer:false, always acks even invalid frames, and throttles diagnostic desktop frame IPC', async () => {
+    const ackMock = vi.fn();
+    const sendFrameDesktop = vi.fn();
+    let capturedContextAttrs: Record<string, unknown> | null = null;
+    const canvas = {
+      width: 1280,
+      height: 720,
+      getBoundingClientRect: () => ({
+        width: 1280,
+        height: 720,
+        top: 0,
+        left: 0,
+        right: 1280,
+        bottom: 720,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+      getContext: vi.fn((type: string, attrs?: Record<string, unknown>) => {
+        if (type === 'webgl2') capturedContextAttrs = attrs ?? null;
+        return null;
+      }),
+    } as unknown as HTMLCanvasElement;
+
+    const { transport } = createMockTransport();
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1,
+      simmasterDesktop: {
+        isElectron: true,
+        configureSimRender: vi.fn(),
+        sendSimRenderFrameState: sendFrameDesktop,
+        ackSimRenderFrame: ackMock,
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const backend = new SimRenderShmBackend({ engineClient: transport });
+    await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+
+    // WebGL2 context requests preserveDrawingBuffer:false so ANGLE avoids extra 7.7MB backbuffer copies
+    expect(capturedContextAttrs).toMatchObject({ preserveDrawingBuffer: false });
+
+    // Even invalid/truncated frames MUST still invoke ackSimRenderFrame so main-process pump never stalls at 5 FPS
+    backend.pushFrame({ width: 100, height: 100, pixels: new Uint8Array(8), format: 'bgra8' });
+    expect(ackMock).toHaveBeenCalledTimes(1);
+
+    // Rapid 60Hz render() calls send diagnostic desktop IPC on first call then throttle (< 250ms skipped)
+    const sample = createSampleFrame('rmuc2027_7v7');
+    backend.render(sample);
+    backend.render(sample);
+    backend.render(sample);
+    expect(sendFrameDesktop).toHaveBeenCalledTimes(1);
+
+    backend.dispose();
+  });
 });

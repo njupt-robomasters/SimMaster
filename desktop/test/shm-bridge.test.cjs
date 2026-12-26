@@ -452,6 +452,9 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(mainSrc, /simmaster:shm-frame-replay/);
   assert.match(mainSrc, /reused:\s*true/);
   assert.match(mainSrc, /convertToRgba:\s*false/);
+  assert.match(mainSrc, /const SHM_MAX_IN_FLIGHT = 2;/);
+  assert.match(mainSrc, /payload\.relaunch !== false/);
+  assert.match(preloadSrc, /saveGpuPreference:/);
   assert.match(preloadSrc, /sendSimRenderFrameState:/);
   assert.match(preloadSrc, /configureSimRender:/);
   assert.match(preloadSrc, /ackSimRenderFrame:/);
@@ -483,8 +486,9 @@ test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend g
   assert.equal(readCalls, 0, 'tryReadLatestFrame must not run while canSend() is false');
   assert.equal(received.length, 0);
 
+  // Immediate event-driven pumpNow() dispatches right away once canSend() flips true
   allowSend = true;
-  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(reader.pumpNow(), true);
   reader.stopFrameLoop();
   reader.isOpen = false;
   assert.equal(readCalls, 1, 'exactly one frame should be read before backpressure closes the gate again');

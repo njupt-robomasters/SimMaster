@@ -177,6 +177,7 @@ function buildEngineAndHardwareCommands(
       deps.session.setRenderQuality(quality);
       deps.engineBridge.applyGpuPreference(quality);
     },
+    restartDesktopForGpuChange: () => deps.engineBridge.restartDesktopForGpuChange(),
     toggleLanWebServer: (enabled) => deps.engineBridge.toggleLanWebServer(enabled),
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),

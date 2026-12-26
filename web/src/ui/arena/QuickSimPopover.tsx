@@ -651,29 +651,31 @@ export function QuickSimPopover({
             >
               游戏直控
             </button>
-            <DesktopClientHoverTip
-              disabled={!mcuUnlocked}
-              placement="left"
-              description={DESKTOP_CLIENT_REQUIRED_TIP}
-              onWakeup={handleWakeup}
-              onDownload={handleDownload}
-              className="w-full"
-            >
-              <button
-                type="button"
-                aria-disabled={!mcuUnlocked ? true : undefined}
-                onClick={() => { if (mcuUnlocked) setControlSource('mcu'); }}
-                className={`w-full h-[28px] rounded-[3px] border text-[11.5px] font-semibold transition-colors ${
-                  !mcuUnlocked
-                    ? 'bg-[#181E29]/80 border-[#2B3544] text-[#687A90] opacity-60 cursor-not-allowed'
-                    : controlSource === 'mcu'
-                      ? 'bg-[#2ECC71]/24 border-[#36D97C] text-white shadow-[inset_0_1px_0_rgba(119,241,174,0.28),0_0_10px_rgba(46,204,113,0.22)] cursor-pointer'
-                      : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#36D97C]/70 hover:text-white cursor-pointer'
-                }`}
+            <div className="w-full min-w-0 flex">
+              <DesktopClientHoverTip
+                disabled={!mcuUnlocked}
+                placement="left"
+                description={DESKTOP_CLIENT_REQUIRED_TIP}
+                onWakeup={handleWakeup}
+                onDownload={handleDownload}
+                className="w-full"
               >
-                单片机仿真
-              </button>
-            </DesktopClientHoverTip>
+                <button
+                  type="button"
+                  aria-disabled={!mcuUnlocked ? true : undefined}
+                  onClick={() => { if (mcuUnlocked) setControlSource('mcu'); }}
+                  className={`w-full h-[28px] rounded-[3px] border text-[11.5px] font-semibold transition-colors ${
+                    !mcuUnlocked
+                      ? 'bg-[#181E29]/80 border-[#2B3544] text-[#687A90] opacity-60 cursor-not-allowed'
+                      : controlSource === 'mcu'
+                        ? 'bg-[#2ECC71]/24 border-[#36D97C] text-white shadow-[inset_0_1px_0_rgba(119,241,174,0.28),0_0_10px_rgba(46,204,113,0.22)] cursor-pointer'
+                        : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#36D97C]/70 hover:text-white cursor-pointer'
+                  }`}
+                >
+                  单片机仿真
+                </button>
+              </DesktopClientHoverTip>
+            </div>
           </div>
 
           {controlSource === 'direct' ? (

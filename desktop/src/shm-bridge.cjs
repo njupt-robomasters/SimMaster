@@ -280,6 +280,8 @@ class NativeSharedFramebufferReader {
     this._hdrBytes = new Uint8Array(SHM_HEADER_BYTES);
     this._hdrDv = new DataView(this._hdrBytes.buffer);
     this._slotBuf = null;
+    this._slotBufs = null;
+    this._slotBufIdx = 0;
     this._totalBytes = 0;
 
     this.name = '';
@@ -294,6 +296,8 @@ class NativeSharedFramebufferReader {
     this._convertToRgba = true;
     this._frameBuf = null;
     this._timer = null;
+    this._onFrame = null;
+    this._canSend = null;
     this._stats = {
       framesRead: 0,
       tearRetries: 0,
@@ -432,7 +436,11 @@ class NativeSharedFramebufferReader {
       this.stride = hdr.stride;
       this.slotBytes = hdr.slotBytes;
       this.lastFrameSeq = 0n;
-      this._slotBuf = new Uint8Array(hdr.stride * hdr.height);
+      const slotNeeded = hdr.stride * hdr.height;
+      // Pre-allocate 2-slot ping-pong staging buffers to eliminate per-frame multi-MB .slice() copies & GC churn.
+      this._slotBufs = [new Uint8Array(slotNeeded), new Uint8Array(slotNeeded)];
+      this._slotBufIdx = 0;
+      this._slotBuf = this._slotBufs[0];
       const tightBytes = hdr.width * hdr.height * 4;
       // Only allocate secondary conversion buffer when CPU swizzle or row-unpack is needed.
       this._frameBuf =
@@ -447,10 +455,11 @@ class NativeSharedFramebufferReader {
   }
 
   tryReadLatestFrame() {
-    if (!this.isOpen || !this._ptr || !this._slotBuf) return null;
+    if (!this.isOpen || !this._ptr || !this._slotBufs) return null;
 
     const neededBytes = this.stride * this.height;
     const rowBytes = this.width * 4;
+    const stagingBuf = this._slotBufs[this._slotBufIdx];
 
     for (let attempt = 0; attempt < 3; attempt++) {
       // Check sequence before reading pixels
@@ -468,8 +477,8 @@ class NativeSharedFramebufferReader {
       const tsOffset = slot === 0 ? HEADER_OFFSETS.timestamp0 : HEADER_OFFSETS.timestamp1;
       const timestampNs = this._hdrDv.getBigUint64(tsOffset, true);
 
-      // Copy pixels out of shared memory into V8-managed buffer
-      this._copyFromMapped(this._slotBuf, slotOffset, neededBytes);
+      // Copy pixels out of shared memory into pre-allocated V8-managed ping-pong buffer
+      this._copyFromMapped(stagingBuf, slotOffset, neededBytes);
 
       // Re-read header to confirm sequence did not advance mid-copy (torn-frame guard)
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
@@ -477,19 +486,21 @@ class NativeSharedFramebufferReader {
       if (seqAfter === seqBefore && Number(seqAfter & 1n) === slot) {
         let pixels;
         if (!this._convertToRgba && this.stride === rowBytes) {
-          // Fast zero-swizzle path: single typed-array slice directly from SHM staging buffer
-          pixels = this._slotBuf.slice(0, neededBytes);
+          // Zero-swizzle, zero-allocation path: hand off pre-allocated ping-pong buffer directly.
+          pixels = stagingBuf;
+          this._slotBufIdx ^= 1;
+          this._slotBuf = this._slotBufs[this._slotBufIdx];
         } else {
           if (!this._frameBuf) {
             this._frameBuf = new Uint8Array(rowBytes * this.height);
           }
           if (this._convertToRgba) {
             if (this.stride === rowBytes) {
-              convertBgraToRgba(this._slotBuf, 0, this._frameBuf, 0, this.width * this.height);
+              convertBgraToRgba(stagingBuf, 0, this._frameBuf, 0, this.width * this.height);
             } else {
               for (let y = 0; y < this.height; y++) {
                 convertBgraToRgba(
-                  this._slotBuf,
+                  stagingBuf,
                   y * this.stride,
                   this._frameBuf,
                   y * rowBytes,
@@ -500,7 +511,7 @@ class NativeSharedFramebufferReader {
           } else {
             for (let y = 0; y < this.height; y++) {
               this._frameBuf.set(
-                this._slotBuf.subarray(y * this.stride, y * this.stride + rowBytes),
+                stagingBuf.subarray(y * this.stride, y * this.stride + rowBytes),
                 y * rowBytes,
               );
             }
@@ -528,23 +539,29 @@ class NativeSharedFramebufferReader {
     return null;
   }
 
+  pumpNow() {
+    if (!this.isOpen || typeof this._onFrame !== 'function') return false;
+    if (this._canSend && !this._canSend()) return false;
+    const frame = this.tryReadLatestFrame();
+    if (!frame) return false;
+    this._onFrame(frame);
+    return true;
+  }
+
   startFrameLoop(onFrame, targetFps = 60, options = {}) {
     this.stopFrameLoop();
     const clampedFps = Math.max(15, Math.min(144, Math.round(targetFps || 60)));
-    const intervalMs = Math.max(4, Math.floor(1000 / clampedFps));
+    // Poll SHM 64-byte header at 2x target rate (min 4ms) so ready frames never miss a VSync notch.
+    const intervalMs = Math.max(4, Math.floor(1000 / Math.min(144, clampedFps * 2)));
     const canSend = typeof options?.canSend === 'function' ? options.canSend : null;
+    this._onFrame = onFrame;
+    this._canSend = canSend;
     this._timer = setInterval(() => {
       if (!this.isOpen) {
         this.stopFrameLoop();
         return;
       }
-      if (canSend && !canSend()) {
-        return;
-      }
-      const frame = this.tryReadLatestFrame();
-      if (frame) {
-        onFrame(frame);
-      }
+      this.pumpNow();
     }, intervalMs);
     if (typeof this._timer.unref === 'function') {
       this._timer.unref();
@@ -556,6 +573,8 @@ class NativeSharedFramebufferReader {
       clearInterval(this._timer);
       this._timer = null;
     }
+    this._onFrame = null;
+    this._canSend = null;
   }
 
   getStatus() {
@@ -577,6 +596,8 @@ class NativeSharedFramebufferReader {
   close() {
     this.stopFrameLoop();
     this._slotBuf = null;
+    this._slotBufs = null;
+    this._slotBufIdx = 0;
     this._frameBuf = null;
     this._baseAddr = 0n;
 

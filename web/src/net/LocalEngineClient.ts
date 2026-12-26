@@ -441,6 +441,10 @@ export class LocalEngineClient {
   private seqCounter = 0;
   private pending = new Map<string, PendingRequest>();
   private activeProbePromise: Promise<EngineWelcomePayload | null> | null = null;
+  private activeConnectPromise: Promise<EngineWelcomePayload> | null = null;
+  private activeConnectPort: number | null = null;
+  private lastWelcome: EngineWelcomePayload | null = null;
+  private connectEpoch = 0;
   private silentProbeAttempted = false;
 
   private snapshot: LocalEngineSnapshot;
@@ -514,6 +518,15 @@ export class LocalEngineClient {
     return this.snapshot.status === 'connected' && this.ws?.readyState === WS_OPEN;
   }
 
+  isConnecting(): boolean {
+    return (
+      this.activeConnectPromise !== null ||
+      this.activeProbePromise !== null ||
+      this.snapshot.status === 'probing' ||
+      this.snapshot.status === 'handshaking'
+    );
+  }
+
   setToken(token: string | undefined): void {
     this.token = token;
   }
@@ -570,6 +583,17 @@ export class LocalEngineClient {
     if (this.isConnected()) {
       return null;
     }
+    if (this.activeConnectPromise) {
+      try {
+        const welcome = await this.activeConnectPromise;
+        if (welcome) return welcome;
+      } catch {
+        // Fall through to port-range probe if targeted connect failed.
+      }
+      if (this.isConnected()) {
+        return null;
+      }
+    }
     if (this.activeProbePromise) {
       return this.activeProbePromise;
     }
@@ -596,15 +620,25 @@ export class LocalEngineClient {
     }
 
     const runProbe = async (): Promise<EngineWelcomePayload | null> => {
+      if (this.isConnected()) {
+        return this.lastWelcome;
+      }
       this.updateSnapshot({ status: 'probing', lastError: null });
 
       for (const port of portsToProbe) {
+        if (this.isConnected()) {
+          return this.lastWelcome;
+        }
         try {
           const welcome = await this.connectToPort(port, this.probeTimeoutMs);
           return welcome;
         } catch {
           // Continue probing next candidate port.
         }
+      }
+
+      if (this.isConnected()) {
+        return this.lastWelcome;
       }
 
       const rangeDesc =
@@ -631,95 +665,141 @@ export class LocalEngineClient {
     port = LOCAL_ENGINE_DEFAULT_PORT,
     timeoutMs = this.requestTimeoutMs
   ): Promise<EngineWelcomePayload> {
-    this.disconnect();
-
-    const WsCtor =
-      this.wsCtor ??
-      (typeof WebSocket !== 'undefined'
-        ? (WebSocket as unknown as EngineWebSocketConstructor)
-        : undefined);
-    if (!WsCtor) {
-      throw new Error('WebSocket API unavailable');
+    if (this.isConnected() && this.snapshot.connectedPort === port && this.lastWelcome) {
+      return this.lastWelcome;
     }
 
-    const url = `ws://${this.host}:${port}${this.wsPath}`;
-    this.updateSnapshot({ status: 'handshaking', lastError: null });
+    if (this.activeConnectPromise) {
+      if (this.activeConnectPort === port) {
+        return this.activeConnectPromise;
+      }
+      await this.activeConnectPromise.catch(() => {});
+      if (this.isConnected() && this.snapshot.connectedPort === port && this.lastWelcome) {
+        return this.lastWelcome;
+      }
+    }
 
-    const socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          reject(new Error(`Timeout connecting to ${url}`));
-        }
-      }, timeoutMs);
+    const runConnect = async (): Promise<EngineWelcomePayload> => {
+      if (this.ws || this.snapshot.status === 'connected') {
+        this.disconnect();
+      }
+      const myEpoch = ++this.connectEpoch;
 
-      let ws: EngineWebSocketLike;
-      try {
-        ws = new WsCtor(url);
-        ws.binaryType = 'arraybuffer';
-      } catch (err) {
-        clearTimeout(timer);
-        reject(err instanceof Error ? err : new Error(String(err)));
-        return;
+      const WsCtor =
+        this.wsCtor ??
+        (typeof WebSocket !== 'undefined'
+          ? (WebSocket as unknown as EngineWebSocketConstructor)
+          : undefined);
+      if (!WsCtor) {
+        throw new Error('WebSocket API unavailable');
       }
 
-      ws.onopen = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(ws);
-        }
-      };
-      ws.onerror = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          reject(new Error(`Failed to connect to ${url}`));
-        }
-      };
-      ws.onclose = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          reject(new Error(`Connection closed before open on ${url}`));
-        }
-      };
-    });
+      const url = `ws://${this.host}:${port}${this.wsPath}`;
+      this.updateSnapshot({ status: 'handshaking', lastError: null });
 
-    this.attachSocket(socket, port);
+      const socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+            reject(new Error(`Timeout connecting to ${url}`));
+          }
+        }, timeoutMs);
 
-    const helloPayload: EngineHelloPayload = {
-      protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
-      appVersion: APP_VERSION,
-      clientId: this.clientId,
-      clientKind: this.clientKind,
-      clientLabel: this.clientLabel,
-      ...(this.token ? { token: this.token } : {}),
+        let ws: EngineWebSocketLike;
+        try {
+          ws = new WsCtor(url);
+          ws.binaryType = 'arraybuffer';
+        } catch (err) {
+          clearTimeout(timer);
+          reject(err instanceof Error ? err : new Error(String(err)));
+          return;
+        }
+
+        ws.onopen = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(ws);
+          }
+        };
+        ws.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(`Failed to connect to ${url}`));
+          }
+        };
+        ws.onclose = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(`Connection closed before open on ${url}`));
+          }
+        };
+      });
+
+      if (myEpoch !== this.connectEpoch) {
+        try {
+          socket.close(1000, 'superseded_connect');
+        } catch {
+          // ignore
+        }
+        throw new Error(`Connection to ${url} aborted`);
+      }
+
+      this.attachSocket(socket, port);
+
+      const helloPayload: EngineHelloPayload = {
+        protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+        appVersion: APP_VERSION,
+        clientId: this.clientId,
+        clientKind: this.clientKind,
+        clientLabel: this.clientLabel,
+        ...(this.token ? { token: this.token } : {}),
+      };
+
+      try {
+        const welcome = await this.sendRequest<EngineHelloPayload, EngineWelcomePayload>(
+          'engine.hello',
+          helloPayload,
+          timeoutMs
+        );
+        if (myEpoch !== this.connectEpoch) {
+          throw new Error(`Handshake on ${url} aborted`);
+        }
+        this.lastWelcome = welcome;
+        if (this.snapshot.status !== 'connected') {
+          this.applyWelcome(welcome, port);
+        }
+        return welcome;
+      } catch (err) {
+        if (myEpoch === this.connectEpoch) {
+          this.disconnect();
+        }
+        throw err;
+      }
     };
 
-    try {
-      const welcome = await this.sendRequest<EngineHelloPayload, EngineWelcomePayload>(
-        'engine.hello',
-        helloPayload,
-        timeoutMs
-      );
-      if (this.snapshot.status !== 'connected') {
-        this.applyWelcome(welcome, port);
+    this.activeConnectPort = port;
+    const promise = runConnect().finally(() => {
+      if (this.activeConnectPromise === promise) {
+        this.activeConnectPromise = null;
+        this.activeConnectPort = null;
       }
-      return welcome;
-    } catch (err) {
-      this.disconnect();
-      throw err;
-    }
+    });
+    this.activeConnectPromise = promise;
+    return promise;
   }
 
   disconnect(): void {
+    this.connectEpoch += 1;
+    this.lastWelcome = null;
     const socket = this.ws;
     this.ws = null;
 
