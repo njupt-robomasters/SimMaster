@@ -264,6 +264,9 @@ Commands:
                                                release/unpacked/ and release/dist/
   build-assets [args...]                       Build shared compressed 3D assets and manifest
   test [engine args...]                        Run web, desktop, and backend unit tests
+  ci [--fast | --with-simrender | --only STEP,...]
+                                               Run local pre-push CI checks (tsc, vitest,
+                                               web build, desktop, scripts, .NET 8 tests)
   package [args...]                            Package release/dist/ (*.zip + SHA256SUMS.txt)
                                                and release/unpacked/
   clean [--all]                                Remove build/ (pass --all to also remove
@@ -415,6 +418,7 @@ dispatch_command() {
             pnpm --filter @simmaster/desktop build
             node scripts/build-engine.mjs --test --no-publish "$@"
             ;;
+        ci) require_tool node; cd "$REPO_ROOT"; exec node scripts/ci-check.mjs "$@" ;;
         package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
         clean)
             local clean_all=0 arg rel removed_any=0
@@ -482,8 +486,9 @@ interactive_menu() {
         printf '  8. test             运行 web / desktop / backend 单元测试\n'
         printf '  9. clean            清理 build/ 中间编译产物\n'
         printf ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符\n'
+        printf ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）\n'
         printf '  0. 退出\n'
-        printf '\n请选择编号 [0-10]: '
+        printf '\n请选择编号 [0-11]: '
 
         if ! IFS= read -r choice && [[ -z "$choice" ]]; then
             printf '\n'
@@ -505,6 +510,7 @@ interactive_menu() {
             8) mapped=(test) ;;
             9) mapped=(clean) ;;
             10) mapped=(install-deps) ;;
+            11) mapped=(ci --fast) ;;
             *)
                 printf '无效编号，请重试。\n'
                 continue

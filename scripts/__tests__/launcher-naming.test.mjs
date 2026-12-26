@@ -18,6 +18,12 @@ import {
   stageExtractedMujoco,
 } from '../build-engine.mjs';
 import {
+  ALL_STEPS as CI_CHECK_STEPS,
+  parseArgs as parseCiCheckArgs,
+  resolveDotnetExecutable as resolveCiDotnetExecutable,
+  selectSteps as selectCiSteps,
+} from '../ci-check.mjs';
+import {
   formatLocalBuildTimestamp,
   isReleaseTagString,
   parseArgs as parsePackagerArgs,
@@ -494,8 +500,9 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
     assert.match(outZero, /1\. web\s+启动最新解包网页版/);
     assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
     assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+    assert.match(outZero, /11\. ci --fast\s+本地预跑 CI 检查/);
     assert.match(outZero, /0\. 退出/);
-    assert.match(outZero, /请选择编号 \[0-10\]:/);
+    assert.match(outZero, /请选择编号 \[0-11\]:/);
     assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
 
     // 2. No args + empty EOF stdin exits 0 cleanly without hanging or launching anything
@@ -606,8 +613,9 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
         assert.match(outZero, /1\. web\s+启动最新解包网页版/);
         assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
         assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+        assert.match(outZero, /11\. ci --fast\s+本地预跑 CI 检查/);
         assert.match(outZero, /0\. 退出/);
-        assert.match(outZero, /请选择编号 \[0-10\]:/);
+        assert.match(outZero, /请选择编号 \[0-11\]:/);
         assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
 
         // 2. No args + empty EOF stdin exits 0 cleanly without launching anything
@@ -739,4 +747,57 @@ test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation 
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority order', () => {
+  assert.deepEqual(
+    CI_CHECK_STEPS.map((s) => s.id),
+    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'simrender-build'],
+  );
+
+  // Full default skips opt-in simrender-build
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs([])).map((s) => s.id),
+    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+  );
+
+  // --fast skips web-build
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['--fast'])).map((s) => s.id),
+    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+  );
+
+  // --with-simrender appends simrender-build
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['--fast', '--with-simrender'])).map((s) => s.id),
+    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'simrender-build'],
+  );
+
+  // --only respects requested order and rejects unknown step names
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['--only', 'scripts-test,desktop-build-test,engine-dotnet-test'])).map((s) => s.id),
+    ['scripts-test', 'desktop-build-test', 'engine-dotnet-test'],
+  );
+  assert.throws(() => parseCiCheckArgs(['--only', 'nonexistent-step']), /Unknown CI step/);
+  assert.throws(() => parseCiCheckArgs(['--bogus-flag']), /Unknown option/);
+
+  // .NET 8+ resolution order: DOTNET_EXE -> tools -> ../SimMaster/tools -> PATH (skips < 8)
+  const fakeRepo = path.join(os.tmpdir(), 'fake-ci-repo');
+  const fakeRef = path.join(os.tmpdir(), 'fake-ci-ref');
+  const repoDotnet = path.join(fakeRepo, 'tools', 'windows', 'dotnet', 'dotnet.exe');
+  const refDotnet = path.join(fakeRef, 'tools', 'windows', 'dotnet', 'dotnet.exe');
+  const existing = new Set([repoDotnet, refDotnet]);
+
+  const resolved = resolveCiDotnetExecutable({
+    repoRoot: fakeRepo,
+    refRoot: fakeRef,
+    env: {},
+    platform: 'win32',
+    existsSyncImpl: (p) => existing.has(p),
+    spawnSyncImpl: (exe) => (exe === repoDotnet
+      ? { status: 0, stdout: '6.0.400\n' }
+      : { status: 0, stdout: '8.0.428\n' }),
+  });
+  assert.equal(resolved.executable, refDotnet);
+  assert.equal(resolved.version, '8.0.428');
 });
