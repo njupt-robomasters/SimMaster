@@ -170,6 +170,7 @@ export function QuickSimPopover({
   const storeMcuBoards = useAppStore((s) => s.mcuBoards);
   const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
   const sensorsStatus = useAppStore((s) => s.sensorsStatus);
+  const sensorsPending = useAppStore((s) => s.sensorsPending);
   const keyBindings = useAppStore((s) => s.keyBindings);
   const lobbyRules = useAppStore((s) => s.lobbyRules);
   const openOverlays = useAppStore((s) => s.openOverlays);
@@ -501,8 +502,18 @@ export function QuickSimPopover({
 
   const updateSensors = (patch: Partial<typeof sensorsStatus>) => {
     if (!sensorsUnlocked) return;
-    patchSensorsStatus(patch);
-    void commands.updateSensorsConfig?.(patch);
+    const isTogglePatch =
+      patch.enabled !== undefined ||
+      patch.cdcSerialEnabled !== undefined ||
+      patch.mid360UdpEnabled !== undefined;
+    if (!isTogglePatch) {
+      patchSensorsStatus(patch);
+    }
+    if (!commands.updateSensorsConfig) {
+      if (isTogglePatch) patchSensorsStatus(patch);
+      return;
+    }
+    return commands.updateSensorsConfig(patch);
   };
 
   const resolveKeyCode = (action: QuickKeybindAction): string | undefined => {
@@ -787,6 +798,7 @@ export function QuickSimPopover({
 
             <AlgorithmPeripheralsSection
               sensorsStatus={sensorsStatus}
+              pendingTransitions={sensorsPending}
               unlocked={sensorsUnlocked}
               profileId={selectedProfileId}
               showWslRow={showWslRow}

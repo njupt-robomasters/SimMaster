@@ -171,6 +171,23 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.network.turnSecretLabel': '静态共享密钥',
   'web.network.turnTtlLabel': '有效期（秒）',
   'web.network.stunUrlsLabel': 'STUN 服务器（逗号分隔）',
+
+  // Algorithm Peripherals Transition Badges & Toasts
+  'web.sensors.mounting': '挂载中…',
+  'web.sensors.unmounting': '卸载中…',
+  'web.sensors.toast.serialMountedPath': 'USB 串口已挂载 ({0})',
+  'web.sensors.toast.serialMounted': 'USB 串口已挂载',
+  'web.sensors.toast.serialEnabledWaiting': 'USB 串口已开启，等待设备挂载',
+  'web.sensors.toast.serialUnmounted': 'USB 串口已关闭',
+  'web.sensors.toast.serialFailed': 'USB 串口挂载失败：{0}',
+  'web.sensors.toast.cameraMountedPath': '工业相机已挂载 ({0})',
+  'web.sensors.toast.cameraMounted': '工业相机已挂载',
+  'web.sensors.toast.cameraUnmounted': '工业相机已关闭',
+  'web.sensors.toast.cameraFailed': '工业相机挂载失败：{0}',
+  'web.sensors.toast.lidarEnabledIp': 'MID-360 雷达已开启 ({0})',
+  'web.sensors.toast.lidarEnabled': 'MID-360 雷达已开启',
+  'web.sensors.toast.lidarDisabled': 'MID-360 雷达已关闭',
+  'web.sensors.toast.lidarFailed': 'MID-360 雷达开启失败：{0}',
 };
 
 export const BUILTIN_FALLBACK_EN: Record<string, string> = {
@@ -343,6 +360,23 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.network.turnSecretLabel': 'Static Shared Secret',
   'web.network.turnTtlLabel': 'TTL (seconds)',
   'web.network.stunUrlsLabel': 'STUN Servers (comma-separated)',
+
+  // Algorithm Peripherals Transition Badges & Toasts
+  'web.sensors.mounting': 'Mounting…',
+  'web.sensors.unmounting': 'Unmounting…',
+  'web.sensors.toast.serialMountedPath': 'USB serial mounted ({0})',
+  'web.sensors.toast.serialMounted': 'USB serial mounted',
+  'web.sensors.toast.serialEnabledWaiting': 'USB serial enabled, waiting for device',
+  'web.sensors.toast.serialUnmounted': 'USB serial disabled',
+  'web.sensors.toast.serialFailed': 'USB serial mount failed: {0}',
+  'web.sensors.toast.cameraMountedPath': 'Industrial camera mounted ({0})',
+  'web.sensors.toast.cameraMounted': 'Industrial camera mounted',
+  'web.sensors.toast.cameraUnmounted': 'Industrial camera disabled',
+  'web.sensors.toast.cameraFailed': 'Industrial camera mount failed: {0}',
+  'web.sensors.toast.lidarEnabledIp': 'MID-360 LiDAR enabled ({0})',
+  'web.sensors.toast.lidarEnabled': 'MID-360 LiDAR enabled',
+  'web.sensors.toast.lidarDisabled': 'MID-360 LiDAR disabled',
+  'web.sensors.toast.lidarFailed': 'MID-360 LiDAR failed: {0}',
 };
 
 export const BUILTIN_FALLBACK_DICTIONARIES: Record<SupportedLanguage, Record<string, string>> = {

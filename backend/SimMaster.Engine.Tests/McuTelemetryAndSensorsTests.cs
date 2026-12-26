@@ -48,8 +48,10 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
 
-        // Default CDC serial enabled is true so MCU HIL auto-exposes /dev/ttyACM* without requiring a separate toggle.
-        Assert.True(welcome.Sensors.CdcSerialEnabled);
+        // All 3 algorithm peripherals default to OFF for new users (USB serial, industrial camera, MID-360 LiDAR).
+        Assert.False(welcome.Sensors.CdcSerialEnabled);
+        Assert.False(welcome.Sensors.Enabled);
+        Assert.False(welcome.Sensors.Mid360UdpEnabled);
         Assert.All(welcome.McuBoards, b => Assert.False(b.GdbEnabled));
 
         // mcu.setGdb live switch works cleanly and updates both mcu.telemetry and mcu.hilStatus.
@@ -450,6 +452,133 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         Assert.False(status3.Enabled);
         Assert.False(status3.UsbipListening);
         Assert.False(status3.CdcSerialAttached);
+    }
+
+    [Fact]
+    public async Task SensorsBridgeCoordinator_MeasuredCaptureFpsNeverOverwritesConfiguredTargetFps()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            ConfigDir = Path.Combine(_tempRoot, "sens-fps-cfg"),
+            LogDir = Path.Combine(_tempRoot, "sens-fps-logs"),
+            LoopbackOnly = true
+        };
+        var assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
+        var defaultProfile = EngineAssetLocator.ResolveDefaultProfileId(assets);
+
+        await using var coordinator = new SensorsBridgeCoordinator(options, assets, (_, _) => { }, (_, _) => { });
+
+        // Defaults: all 3 switches OFF, target FPS integer, measured FPS = 0.
+        var initial = coordinator.GetStatus();
+        Assert.False(initial.CdcSerialEnabled);
+        Assert.False(initial.Enabled);
+        Assert.False(initial.Mid360UdpEnabled);
+        Assert.Equal(0.0, initial.CameraMeasuredFps);
+        Assert.Equal(Math.Truncate(initial.CameraFps), initial.CameraFps);
+
+        await coordinator.HandleConfigureAsync(
+            "ctrl-1",
+            new SensorsConfigurePayload(
+                Enabled: true,
+                CameraMode: "uvc-mjpeg",
+                CameraWidth: 128,
+                CameraHeight: 96,
+                CameraFps: 30,
+                UsbipPort: 0),
+            defaultProfile,
+            reqId: "fps-1",
+            messenger: null);
+
+        // Ingest 3 frames spaced ~165ms apart (~6.06 FPS measured) so IndustrialCameraBridge reports fractional MeasuredFps.
+        var rgba = new byte[128 * 96 * 4];
+        for (uint seq = 1; seq <= 3; seq++)
+        {
+            var pkt = SmicFrameParser.Encode(SmicCodec.Rgba8, 128, 96, seq * 165_000_000UL, seq, rgba);
+            Assert.True(coordinator.CameraBridge.IngestFrame(pkt, out _, out var err), err);
+            if (seq < 3) await Task.Delay(165);
+        }
+
+        var live = coordinator.GetStatus();
+        Assert.Equal(30, live.CameraFps);
+        Assert.NotNull(live.CameraLiveSettings);
+        Assert.Equal(30, live.CameraLiveSettings!.FrameRate);
+        Assert.NotNull(live.CameraMeasuredFps);
+        Assert.True(live.CameraMeasuredFps > 0 && live.CameraMeasuredFps < 20,
+            $"Expected fractional measured FPS > 0 and < 20, got {live.CameraMeasuredFps}");
+    }
+
+    [Fact]
+    public async Task SensorsBridgeCoordinator_PersistsLastUserSettingsInSettingsJson_PreservingOtherKeys()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var cfgDir = Path.Combine(_tempRoot, "sens-persist-cfg");
+        Directory.CreateDirectory(cfgDir);
+        var settingsPath = Path.Combine(cfgDir, "settings.json");
+        await File.WriteAllTextAsync(settingsPath, "{\"Language\":\"ZhCn\",\"Audio\":{\"Muted\":true}}");
+
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            ConfigDir = cfgDir,
+            LogDir = Path.Combine(_tempRoot, "sens-persist-logs"),
+            LoopbackOnly = true
+        };
+        var assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
+        var defaultProfile = EngineAssetLocator.ResolveDefaultProfileId(assets);
+
+        await using (var coord1 = new SensorsBridgeCoordinator(options, assets, (_, _) => { }, (_, _) => { }))
+        {
+            var fresh = coord1.GetStatus();
+            Assert.False(fresh.CdcSerialEnabled);
+            Assert.False(fresh.Enabled);
+            Assert.False(fresh.Mid360UdpEnabled);
+            Assert.False(fresh.SavedCdcSerialEnabled ?? true);
+            Assert.False(fresh.SavedCameraEnabled ?? true);
+            Assert.False(fresh.SavedMid360UdpEnabled ?? true);
+
+            await coord1.HandleConfigureAsync(
+                "ctrl-1",
+                new SensorsConfigurePayload(
+                    Enabled: true,
+                    CameraMode: "hikvision-u3v",
+                    CameraWidth: 1280,
+                    CameraHeight: 720,
+                    CameraFps: 45,
+                    CdcSerialEnabled: true,
+                    Mid360UdpEnabled: false,
+                    SelectedWslDistro: "Ubuntu-24.04",
+                    UsbipPort: 0),
+                defaultProfile,
+                reqId: "persist-1",
+                messenger: null);
+        }
+
+        // Existing unrelated keys in settings.json MUST be preserved intact.
+        var savedJson = await File.ReadAllTextAsync(settingsPath);
+        using var doc = JsonDocument.Parse(savedJson);
+        Assert.Equal("ZhCn", doc.RootElement.GetProperty("Language").GetString());
+        Assert.True(doc.RootElement.GetProperty("Audio").GetProperty("Muted").GetBoolean());
+
+        // New coordinator instance reloads saved preferences while keeping fresh runtime bridges idle until available.
+        await using (var coord2 = new SensorsBridgeCoordinator(options, assets, (_, _) => { }, (_, _) => { }))
+        {
+            var reloaded = coord2.GetStatus();
+            Assert.False(reloaded.Enabled);
+            Assert.False(reloaded.CdcSerialEnabled);
+            Assert.False(reloaded.Mid360UdpEnabled);
+            Assert.True(reloaded.SavedCdcSerialEnabled);
+            Assert.True(reloaded.SavedCameraEnabled);
+            Assert.False(reloaded.SavedMid360UdpEnabled);
+            Assert.Equal("hikvision-u3v", reloaded.CameraMode);
+            Assert.Equal(1280, reloaded.CameraWidth);
+            Assert.Equal(720, reloaded.CameraHeight);
+            Assert.Equal(45, reloaded.CameraFps);
+            Assert.Equal("Ubuntu-24.04", reloaded.SelectedWslDistro);
+        }
     }
 
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)

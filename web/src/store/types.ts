@@ -118,6 +118,10 @@ export type SettingsOverlayMode = 'esc-confirm' | 'system-preferences';
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
+export type SensorPeripheralKey = 'serial' | 'camera' | 'mid360';
+export type SensorPendingAction = 'mounting' | 'unmounting';
+export type SensorPendingTransitions = Partial<Record<SensorPeripheralKey, SensorPendingAction>>;
+
 export interface ToastItem {
   id: string;
   kind: ToastKind;
@@ -266,7 +270,9 @@ export interface AppCommandBus {
   // MCU, Sensors & Robot Params
   toggleMcuGdb?: (boardId: string, enabled: boolean) => Promise<void> | void;
   restartMcuBoard?: (boardId: string) => Promise<void> | void;
-  updateSensorsConfig?: (patch: Partial<SensorsBridgeStatus>) => Promise<void> | void;
+  updateSensorsConfig?: (
+    patch: Partial<SensorsBridgeStatus>,
+  ) => Promise<SensorsBridgeStatus | null | void> | void;
   updateRobotParams?: (patch: RobotPhysicsParamsPatch) => Promise<void> | void;
   onVt13Input?: (state: Vt13ControlState) => void;
 

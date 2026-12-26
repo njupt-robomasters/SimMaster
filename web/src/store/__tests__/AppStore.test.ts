@@ -409,4 +409,27 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().desktopUpdateState).toBeNull();
     expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
   });
+
+  it('defaults all 3 algorithm peripheral switches (USB serial, camera, MID-360) to OFF and clears pending transitions on disconnect/reset', () => {
+    const initial = useAppStore.getState();
+    expect(initial.sensorsStatus.cdcSerialEnabled).toBe(false);
+    expect(initial.sensorsStatus.cdcSerialAttached).toBe(false);
+    expect(initial.sensorsStatus.enabled).toBe(false);
+    expect(initial.sensorsStatus.mid360UdpEnabled).toBe(false);
+    expect(initial.sensorsPending).toEqual({});
+
+    initial.setSensorPending('serial', 'mounting');
+    initial.setSensorPending('camera', 'unmounting');
+    expect(useAppStore.getState().sensorsPending).toEqual({
+      serial: 'mounting',
+      camera: 'unmounting',
+    });
+
+    useAppStore.getState().clearLocalEngineConnection();
+    const afterDisconnect = useAppStore.getState();
+    expect(afterDisconnect.sensorsPending).toEqual({});
+    expect(afterDisconnect.sensorsStatus.cdcSerialEnabled).toBe(false);
+    expect(afterDisconnect.sensorsStatus.enabled).toBe(false);
+    expect(afterDisconnect.sensorsStatus.mid360UdpEnabled).toBe(false);
+  });
 });

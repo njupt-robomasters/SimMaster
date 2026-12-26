@@ -30,7 +30,12 @@ import {
 } from '@/render/RenderShmBackend';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { useAppStore } from '@/store';
-import type { DesktopUpdateState, Vt13ControlState } from '@/store/types';
+import type {
+  DesktopUpdateState,
+  SensorPendingAction,
+  SensorPeripheralKey,
+  Vt13ControlState,
+} from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
 import {
   beginDesktopHandoff,
@@ -41,6 +46,15 @@ import {
   markDesktopHandoffNotInstalled,
   markDesktopHandoffParked,
 } from '../desktopHandoff';
+import {
+  patchUserPreferences,
+  readUserPreferences,
+  type PersistedAlgorithmPeripheralsPrefs,
+} from '../UserPreferencesStore';
+import {
+  buildSensorToggleToast,
+  createLanguageTranslator,
+} from '../sensorToggleFeedback';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
 
 const MCU_BOARD_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -511,7 +525,11 @@ export class LocalEngineBridge {
   private appliedElectronGpuPref: GpuPreference | null = null;
   private appliedElectronAdapterId: string | null = null;
   private wasEngineConnected = false;
+  private engineConnectionSeq = 0;
   private wslListFetchedForConnection = false;
+  private wslListResolvedForConnection = false;
+  private autoMountedVisionLidarKey: string | null = null;
+  private autoMountedSerialKey: string | null = null;
   private activeHilKey: string | null = null;
   private hilSyncSeq = 0;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
@@ -537,6 +555,11 @@ export class LocalEngineBridge {
   private manualUpdateCheckInFlight = false;
   private lastAppliedCameraLiveRevision = 0;
   private lastAppliedCameraLiveSignature = '';
+  private sensorConfigSeq: Record<SensorPeripheralKey, number> = {
+    serial: 0,
+    camera: 0,
+    mid360: 0,
+  };
   private bound = false;
   private disposed = false;
 
@@ -733,6 +756,10 @@ export class LocalEngineBridge {
         }
         if (!this.wasEngineConnected) {
           this.wasEngineConnected = true;
+          this.engineConnectionSeq += 1;
+          this.wslListResolvedForConnection = false;
+          this.autoMountedVisionLidarKey = null;
+          this.autoMountedSerialKey = null;
           const mergedCaps: EngineCapabilities = {
             ...snap.capabilities,
             isElectronShell: this.shell.isElectron() || snap.capabilities.isElectronShell,
@@ -776,6 +803,7 @@ export class LocalEngineBridge {
             void this.refreshWslDistros();
           }
           this.reconcileMcuHilLifecycle();
+          this.reconcileSavedPeripheralsAutoMount();
         } else if (
           snap.lease.leaseEpoch !== s.lease.leaseEpoch ||
           snap.lease.activeControllerClientId !== s.lease.activeControllerClientId ||
@@ -788,6 +816,9 @@ export class LocalEngineBridge {
         const wasPreviouslyConnected = this.wasEngineConnected;
         this.wasEngineConnected = false;
         this.wslListFetchedForConnection = false;
+        this.wslListResolvedForConnection = false;
+        this.autoMountedVisionLidarKey = null;
+        this.autoMountedSerialKey = null;
         this.activeHilKey = null;
         this.clearMcuConfigDebounceTimer();
         this.lastPropSyncMs = 0;
@@ -890,6 +921,14 @@ export class LocalEngineBridge {
 
       if (hilInputsChanged) {
         this.reconcileMcuHilLifecycle();
+      }
+
+      const sensorsAutoMountInputsChanged =
+        hilInputsChanged ||
+        state.capabilities.canBridgeWslSensors !== prevState.capabilities.canBridgeWslSensors ||
+        state.mcuRuntime.phase !== prevState.mcuRuntime.phase;
+      if (sensorsAutoMountInputsChanged) {
+        this.reconcileSavedPeripheralsAutoMount();
       }
 
       if (
@@ -1268,7 +1307,9 @@ export class LocalEngineBridge {
       if (this.disposed) return res;
       const distros = Array.isArray(res?.distros) ? res.distros : [];
       const st = useAppStore.getState();
+      const savedDistro = readUserPreferences().algorithmPeripherals?.selectedWslDistro?.trim() || '';
       const selected =
+        (savedDistro && distros.includes(savedDistro) ? savedDistro : '') ||
         (typeof res?.selectedDistro === 'string' && res.selectedDistro.trim().length > 0
           ? res.selectedDistro.trim()
           : '') ||
@@ -1282,6 +1323,11 @@ export class LocalEngineBridge {
       return res;
     } catch {
       return null;
+    } finally {
+      if (!this.disposed && this.localEngine.isConnected()) {
+        this.wslListResolvedForConnection = true;
+        this.reconcileSavedPeripheralsAutoMount();
+      }
     }
   }
 
@@ -2767,7 +2813,125 @@ export class LocalEngineBridge {
     });
   }
 
-  async updateSensorsConfig(patch: Partial<SensorsBridgeStatus>): Promise<void> {
+  private persistAlgorithmPeripheralsPatch(patch: Partial<SensorsBridgeStatus>): void {
+    const prefPatch: PersistedAlgorithmPeripheralsPrefs = {};
+    if (patch.cdcSerialEnabled !== undefined) prefPatch.cdcSerialEnabled = patch.cdcSerialEnabled;
+    if (patch.enabled !== undefined) prefPatch.cameraEnabled = patch.enabled;
+    if (patch.mid360UdpEnabled !== undefined) prefPatch.mid360UdpEnabled = patch.mid360UdpEnabled;
+    if (patch.cameraMode !== undefined) prefPatch.cameraMode = patch.cameraMode;
+    if (patch.cameraWidth !== undefined) prefPatch.cameraWidth = patch.cameraWidth;
+    if (patch.cameraHeight !== undefined) prefPatch.cameraHeight = patch.cameraHeight;
+    if (patch.cameraFps !== undefined) prefPatch.cameraFps = Math.round(patch.cameraFps);
+    if (patch.selectedWslDistro !== undefined && patch.selectedWslDistro.trim().length > 0) {
+      prefPatch.selectedWslDistro = patch.selectedWslDistro.trim();
+    }
+    if (Object.keys(prefPatch).length > 0) {
+      patchUserPreferences({ algorithmPeripherals: prefPatch });
+    }
+  }
+
+  /**
+   * Automatically attempts to mount peripherals whose last saved user preference is ON once their
+   * runtime dependencies are available (arena + MCU mode + engine + WSL distro; MCU running for serial).
+   * Fresh/default users have all 3 OFF and never trigger auto-mount.
+   */
+  private reconcileSavedPeripheralsAutoMount(): void {
+    if (this.disposed || !this.localEngine.isConnected()) return;
+    const s = useAppStore.getState();
+    const inMcuArena =
+      s.screen === 'arena' &&
+      s.controlSource === 'mcu' &&
+      s.selectedTeam !== 'spectator' &&
+      s.selectedRobotId > 0;
+
+    if (!inMcuArena) {
+      this.autoMountedVisionLidarKey = null;
+      this.autoMountedSerialKey = null;
+      return;
+    }
+
+    if (
+      !s.capabilities.localEngineConnected ||
+      !s.capabilities.canBridgeWslSensors ||
+      !s.lease.isSelfActiveController
+    ) {
+      return;
+    }
+
+    const osPlatform =
+      typeof this.localEngine.getSnapshot === 'function'
+        ? this.localEngine.getSnapshot()?.osPlatform
+        : null;
+    if (osPlatform === 'windows') {
+      if (!this.wslListResolvedForConnection) return;
+      if (s.sensorsStatus.availableWslDistros.length === 0) return;
+    }
+
+    const saved = readUserPreferences().algorithmPeripherals;
+    const wantSerial =
+      saved?.cdcSerialEnabled !== undefined
+        ? saved.cdcSerialEnabled
+        : Boolean(s.sensorsStatus.savedCdcSerialEnabled);
+    const wantCamera =
+      saved?.cameraEnabled !== undefined
+        ? saved.cameraEnabled
+        : Boolean(s.sensorsStatus.savedCameraEnabled);
+    const wantLidar =
+      saved?.mid360UdpEnabled !== undefined
+        ? saved.mid360UdpEnabled
+        : Boolean(s.sensorsStatus.savedMid360UdpEnabled);
+
+    if (!wantSerial && !wantCamera && !wantLidar) {
+      return;
+    }
+
+    const savedDistro = saved?.selectedWslDistro?.trim() || '';
+    const validSavedDistro =
+      savedDistro && s.sensorsStatus.availableWslDistros.includes(savedDistro)
+        ? savedDistro
+        : undefined;
+    const sessionKey = `${this.engineConnectionSeq}|${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}`;
+
+    if (this.autoMountedVisionLidarKey !== sessionKey) {
+      this.autoMountedVisionLidarKey = sessionKey;
+      const patch: Partial<SensorsBridgeStatus> = {};
+      if (wantCamera && !s.sensorsStatus.enabled && !s.sensorsPending.camera) {
+        patch.enabled = true;
+        if (saved?.cameraMode) patch.cameraMode = saved.cameraMode;
+        if (saved?.cameraWidth) patch.cameraWidth = saved.cameraWidth;
+        if (saved?.cameraHeight) patch.cameraHeight = saved.cameraHeight;
+        if (saved?.cameraFps) patch.cameraFps = saved.cameraFps;
+      }
+      if (wantLidar && !s.sensorsStatus.mid360UdpEnabled && !s.sensorsPending.mid360) {
+        patch.mid360UdpEnabled = true;
+      }
+      if (Object.keys(patch).length > 0) {
+        if (validSavedDistro) patch.selectedWslDistro = validSavedDistro;
+        void this.updateSensorsConfig(patch, { persist: false, emitToasts: true }).catch(() => {});
+      }
+    }
+
+    if (s.mcuRuntime.phase === 'running' && this.autoMountedSerialKey !== sessionKey) {
+      this.autoMountedSerialKey = sessionKey;
+      if (
+        wantSerial &&
+        !s.sensorsStatus.cdcSerialEnabled &&
+        !s.sensorsStatus.cdcSerialAttached &&
+        !s.sensorsPending.serial
+      ) {
+        const patch: Partial<SensorsBridgeStatus> = {
+          cdcSerialEnabled: true,
+          ...(validSavedDistro ? { selectedWslDistro: validSavedDistro } : {}),
+        };
+        void this.updateSensorsConfig(patch, { persist: false, emitToasts: true }).catch(() => {});
+      }
+    }
+  }
+
+  async updateSensorsConfig(
+    patch: Partial<SensorsBridgeStatus>,
+    options?: { persist?: boolean; emitToasts?: boolean },
+  ): Promise<SensorsBridgeStatus | null> {
     const detail: Record<string, unknown> = {};
     if (patch.enabled !== undefined) detail.enabled = patch.enabled;
     if (patch.mid360UdpEnabled !== undefined) detail.mid360UdpEnabled = patch.mid360UdpEnabled;
@@ -2776,13 +2940,63 @@ export class LocalEngineBridge {
     if (Object.keys(detail).length > 0) {
       logUserAction('sensors.configure', detail);
     }
-    if (this.localEngine.isConnected()) {
-      await this.localEngine.sendRequest('sensors.configure', patch).catch((err) => {
-        offlineLogger.warn(
-          'SENSORS',
-          `sensors.configure failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+
+    if (options?.persist !== false) {
+      this.persistAlgorithmPeripheralsPatch(patch);
+    }
+
+    const tracked: Array<{ key: SensorPeripheralKey; target: boolean; seq: number }> = [];
+    const trackToggle = (key: SensorPeripheralKey, target: boolean | undefined) => {
+      if (target === undefined) return;
+      const action: SensorPendingAction = target ? 'mounting' : 'unmounting';
+      const seq = ++this.sensorConfigSeq[key];
+      tracked.push({ key, target, seq });
+      useAppStore.getState().setSensorPending(key, action);
+    };
+    trackToggle('serial', patch.cdcSerialEnabled);
+    trackToggle('camera', patch.enabled);
+    trackToggle('mid360', patch.mid360UdpEnabled);
+
+    if (!this.localEngine.isConnected()) {
+      for (const item of tracked) {
+        if (this.sensorConfigSeq[item.key] === item.seq) {
+          useAppStore.getState().setSensorPending(item.key, null);
+        }
+      }
+      return null;
+    }
+
+    let settledStatus: SensorsBridgeStatus | null = null;
+    let failure: unknown = null;
+    try {
+      // WSL2 auto-mount / reverse USB-IP attach may take up to 25s on cold boot; use 30s timeout.
+      settledStatus = await this.localEngine.sendRequest<
+        Partial<SensorsBridgeStatus>,
+        SensorsBridgeStatus
+      >('sensors.configure', patch, 30_000);
+      return settledStatus;
+    } catch (err) {
+      failure = err;
+      offlineLogger.warn(
+        'SENSORS',
+        `sensors.configure failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw err;
+    } finally {
+      for (const item of tracked) {
+        if (this.sensorConfigSeq[item.key] === item.seq) {
+          useAppStore.getState().setSensorPending(item.key, null);
+        }
+      }
+      if (options?.emitToasts && tracked.length > 0) {
+        const st = useAppStore.getState();
+        const t = createLanguageTranslator(st.language);
+        const latestStatus = settledStatus ?? st.sensorsStatus;
+        for (const item of tracked) {
+          const toast = buildSensorToggleToast(item.key, item.target, latestStatus, failure, t);
+          st.pushToast(toast.kind, toast.message, toast.durationMs, toast.dedupeKey);
+        }
+      }
     }
   }
 
@@ -2922,6 +3136,9 @@ export class LocalEngineBridge {
     this.appliedElectronAdapterId = null;
     this.activeHilKey = null;
     this.wslListFetchedForConnection = false;
+    this.wslListResolvedForConnection = false;
+    this.autoMountedVisionLidarKey = null;
+    this.autoMountedSerialKey = null;
     this.parkedAudioByHandoff = false;
     this.openedShmKey = null;
     this.renderSwitchEpoch += 1;
@@ -2933,6 +3150,8 @@ export class LocalEngineBridge {
     this.manualUpdateCheckInFlight = false;
     this.lastAppliedCameraLiveRevision = 0;
     this.lastAppliedCameraLiveSignature = '';
+    this.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
+    useAppStore.getState().clearSensorsPending();
     useAppStore.getState().setRenderStarting(false);
     setDefaultRenderEngineTransport(null);
     this.clearRetryTimer();

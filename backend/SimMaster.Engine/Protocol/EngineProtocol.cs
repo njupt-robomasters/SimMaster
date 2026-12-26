@@ -142,7 +142,7 @@ public sealed record SensorsBridgeStatusDto(
     string SelectedWslDistro,
     IReadOnlyList<string> AvailableWslDistros,
     string? LastError,
-    bool CdcSerialEnabled = true,
+    bool CdcSerialEnabled = false,
     double? CameraExposureMs = null,
     double? CameraGainDb = null,
     IReadOnlyList<string>? CameraNodes = null,
@@ -161,7 +161,11 @@ public sealed record SensorsBridgeStatusDto(
     int? LidarPointHz = null,
     int? LidarImuHz = null,
     double? LidarNoiseMm = null,
-    CameraLiveSettingsDto? CameraLiveSettings = null);
+    CameraLiveSettingsDto? CameraLiveSettings = null,
+    double? CameraMeasuredFps = null,
+    bool? SavedCdcSerialEnabled = null,
+    bool? SavedCameraEnabled = null,
+    bool? SavedMid360UdpEnabled = null);
 
 public sealed record McuBoardTelemetryDto(
     string BoardId,

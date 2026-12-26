@@ -57,6 +57,17 @@ export interface PersistedOscilloscopePrefs {
   normalize?: boolean;
 }
 
+export interface PersistedAlgorithmPeripheralsPrefs {
+  cdcSerialEnabled?: boolean;
+  cameraEnabled?: boolean;
+  mid360UdpEnabled?: boolean;
+  cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v';
+  cameraWidth?: number;
+  cameraHeight?: number;
+  cameraFps?: number;
+  selectedWslDistro?: string;
+}
+
 export interface UserPreferencesV1 {
   version: 1;
   renderQuality?: Partial<RenderQualityConfig>;
@@ -67,6 +78,7 @@ export interface UserPreferencesV1 {
   mcuSupplyVoltageV?: number;
   mcuBatteryResistanceMOhm?: number;
   oscilloscope?: PersistedOscilloscopePrefs;
+  algorithmPeripherals?: PersistedAlgorithmPeripheralsPrefs;
 }
 
 export interface UserPreferencesPatch {
@@ -78,6 +90,7 @@ export interface UserPreferencesPatch {
   mcuSupplyVoltageV?: number;
   mcuBatteryResistanceMOhm?: number;
   oscilloscope?: PersistedOscilloscopePrefs;
+  algorithmPeripherals?: PersistedAlgorithmPeripheralsPrefs;
 }
 
 const VALID_QUALITY_PRESETS = new Set<QualityPreset>(['low', 'medium', 'high', 'ultra']);
@@ -401,6 +414,39 @@ function sanitizeOscilloscopePrefs(raw: unknown): PersistedOscilloscopePrefs | u
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function sanitizeAlgorithmPeripherals(
+  raw: unknown,
+): PersistedAlgorithmPeripheralsPrefs | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: PersistedAlgorithmPeripheralsPrefs = {};
+
+  const cdcSerialEnabled = asBoolean(raw.cdcSerialEnabled);
+  if (cdcSerialEnabled !== undefined) out.cdcSerialEnabled = cdcSerialEnabled;
+  const cameraEnabled = asBoolean(raw.cameraEnabled);
+  if (cameraEnabled !== undefined) out.cameraEnabled = cameraEnabled;
+  const mid360UdpEnabled = asBoolean(raw.mid360UdpEnabled);
+  if (mid360UdpEnabled !== undefined) out.mid360UdpEnabled = mid360UdpEnabled;
+
+  if (raw.cameraMode === 'uvc-mjpeg' || raw.cameraMode === 'hikvision-u3v') {
+    out.cameraMode = raw.cameraMode;
+  }
+  const cameraWidth = clampInt(raw.cameraWidth, 64, 1440);
+  if (cameraWidth !== undefined) out.cameraWidth = cameraWidth & ~1;
+  const cameraHeight = clampInt(raw.cameraHeight, 64, 1080);
+  if (cameraHeight !== undefined) out.cameraHeight = cameraHeight & ~1;
+  const cameraFps = clampInt(raw.cameraFps, 10, 240);
+  if (cameraFps !== undefined) out.cameraFps = cameraFps;
+
+  if (typeof raw.selectedWslDistro === 'string') {
+    const trimmed = raw.selectedWslDistro.trim();
+    if (trimmed.length > 0 && trimmed.length <= 128) {
+      out.selectedWslDistro = trimmed;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
@@ -435,6 +481,9 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
 
   const oscilloscope = sanitizeOscilloscopePrefs(raw.oscilloscope);
   if (oscilloscope) out.oscilloscope = oscilloscope;
+
+  const algorithmPeripherals = sanitizeAlgorithmPeripherals(raw.algorithmPeripherals);
+  if (algorithmPeripherals) out.algorithmPeripherals = algorithmPeripherals;
 
   return out;
 }
@@ -542,6 +591,14 @@ export function patchUserPreferences(
           },
         }
       : {}),
+    ...(current.algorithmPeripherals || patch.algorithmPeripherals
+      ? {
+          algorithmPeripherals: {
+            ...current.algorithmPeripherals,
+            ...patch.algorithmPeripherals,
+          },
+        }
+      : {}),
   };
 
   const sanitized = sanitizePreferencesRecord(mergedRaw);
@@ -601,5 +658,35 @@ export function resolveHydratedDirectParams(
   return {
     ...DEFAULT_ROBOT_PARAMETERS,
     ...saved,
+  };
+}
+
+export interface HydratedAlgorithmPeripheralsPrefs {
+  cdcSerialEnabled: boolean;
+  cameraEnabled: boolean;
+  mid360UdpEnabled: boolean;
+  cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v';
+  cameraWidth?: number;
+  cameraHeight?: number;
+  cameraFps?: number;
+  selectedWslDistro?: string;
+}
+
+/**
+ * Resolves persisted algorithm peripheral switches & settings.
+ * All 3 switches strictly default to OFF (`false`) when no prior user setting exists.
+ */
+export function resolveHydratedAlgorithmPeripherals(
+  saved?: PersistedAlgorithmPeripheralsPrefs,
+): HydratedAlgorithmPeripheralsPrefs {
+  return {
+    cdcSerialEnabled: saved?.cdcSerialEnabled ?? false,
+    cameraEnabled: saved?.cameraEnabled ?? false,
+    mid360UdpEnabled: saved?.mid360UdpEnabled ?? false,
+    ...(saved?.cameraMode !== undefined ? { cameraMode: saved.cameraMode } : {}),
+    ...(saved?.cameraWidth !== undefined ? { cameraWidth: saved.cameraWidth } : {}),
+    ...(saved?.cameraHeight !== undefined ? { cameraHeight: saved.cameraHeight } : {}),
+    ...(saved?.cameraFps !== undefined ? { cameraFps: saved.cameraFps } : {}),
+    ...(saved?.selectedWslDistro !== undefined ? { selectedWslDistro: saved.selectedWslDistro } : {}),
   };
 }

@@ -322,6 +322,10 @@ export interface SensorsBridgeStatus {
   lidarImuHz?: number;
   lidarNoiseMm?: number;
   cameraLiveSettings?: CameraLiveSettings | null;
+  cameraMeasuredFps?: number;
+  savedCdcSerialEnabled?: boolean;
+  savedCameraEnabled?: boolean;
+  savedMid360UdpEnabled?: boolean;
 }
 
 export interface SimPerformanceStats {
