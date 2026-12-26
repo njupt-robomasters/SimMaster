@@ -24,7 +24,6 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 
 const SLN_REL_PATH = path.join('backend', 'SimMaster.Engine.sln');
 const DESKTOP_TEST_FILES = [
@@ -202,7 +201,6 @@ export function parseDotnetMajorVersion(versionOutput) {
 
 export function resolveDotnetExecutable({
   repoRoot = REPO_ROOT,
-  refRoot = REF_SIMMASTER_ROOT,
   env = process.env,
   platform = process.platform,
   existsSyncImpl = fs.existsSync,
@@ -220,11 +218,6 @@ export function resolveDotnetExecutable({
   const repoCandidate = path.join(repoRoot, 'tools', platDir, 'dotnet', exeName);
   if (existsSyncImpl(repoCandidate)) {
     candidates.push({ executable: repoCandidate, source: `tools/${platDir}/dotnet` });
-  }
-
-  const refCandidate = path.join(refRoot, 'tools', platDir, 'dotnet', exeName);
-  if (refCandidate !== repoCandidate && existsSyncImpl(refCandidate)) {
-    candidates.push({ executable: refCandidate, source: `../SimMaster/tools/${platDir}/dotnet` });
   }
 
   candidates.push({ executable: exeName, source: 'PATH' });

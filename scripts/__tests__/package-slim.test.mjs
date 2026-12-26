@@ -427,7 +427,7 @@ test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md al
   }
 });
 
-test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mjs preserves ZIP format without legacy REF_SIMMASTER_ROOT license fallback', async () => {
+test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mjs preserves ZIP format with zero external sibling lookup', async () => {
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'LICENSE')), true);
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md')), true);
   const thirdParty = await fsp.readFile(path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md'), 'utf8');
@@ -444,6 +444,5 @@ test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mj
   assert.match(src, /zipfile\.ZipFile\(out,\s*"w",\s*compression=zipfile\.ZIP_DEFLATED,\s*compresslevel=6\)/);
   assert.doesNotMatch(src, /nativeRenderAssets/);
   assert.doesNotMatch(src, /Launch-SimMaster\.cmd['"],\s*'@echo off/);
-  assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'LICENSE'/);
-  assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'THIRD-PARTY-LICENSES\.md'/);
+  assert.doesNotMatch(src, /REF_SIMMASTER_ROOT/);
 });

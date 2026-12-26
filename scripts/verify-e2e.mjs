@@ -48,13 +48,8 @@ function resolveDotnetBin() {
         ? 'macos'
         : 'linux';
   const exeName = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-  const candidates = [
-    path.join(REPO_ROOT, 'tools', platformDir, 'dotnet', exeName),
-    path.resolve(REPO_ROOT, '..', 'SimMaster', 'tools', platformDir, 'dotnet', exeName),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
+  const repoDotnet = path.join(REPO_ROOT, 'tools', platformDir, 'dotnet', exeName);
+  if (fs.existsSync(repoDotnet)) return repoDotnet;
   return 'dotnet';
 }
 

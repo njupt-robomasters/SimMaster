@@ -27,7 +27,6 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const BACKEND_DIR = path.join(REPO_ROOT, 'backend');
 const BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const BACKEND_BUILD_ROOT = path.join(BUILD_ROOT, 'backend');
@@ -196,15 +195,9 @@ function resolveDotnetExecutable() {
   const exeName = isWin ? 'dotnet.exe' : 'dotnet';
   const platDir = isWin ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
 
-  const candidates = [
-    path.join(REPO_ROOT, 'tools', platDir, 'dotnet', exeName),
-    path.join(REF_SIMMASTER_ROOT, 'tools', platDir, 'dotnet', exeName),
-  ];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+  const repoDotnet = path.join(REPO_ROOT, 'tools', platDir, 'dotnet', exeName);
+  if (fs.existsSync(repoDotnet)) {
+    return repoDotnet;
   }
   return exeName;
 }
@@ -236,16 +229,8 @@ export function isPortableRenodeInstalled(dir, renodeBin) {
 }
 
 export function resolvePortableRenodeDir(platformDir, renodeBin) {
-  const candidates = [
-    path.join(REPO_ROOT, 'tools', platformDir, 'renode'),
-    path.join(REF_SIMMASTER_ROOT, 'tools', platformDir, 'renode'),
-  ];
-  for (const dir of candidates) {
-    if (isPortableRenodeInstalled(dir, renodeBin)) {
-      return dir;
-    }
-  }
-  return null;
+  const dir = path.join(REPO_ROOT, 'tools', platformDir, 'renode');
+  return isPortableRenodeInstalled(dir, renodeBin) ? dir : null;
 }
 
 export async function computeFileSha256(filePath) {
@@ -472,18 +457,10 @@ export function isPortableMujocoInstalled(dir, mujocoLib) {
 export function resolvePortableMujocoDir(
   platformDir,
   mujocoLib,
-  { repoRoot = REPO_ROOT, refRoot = REF_SIMMASTER_ROOT } = {},
+  { repoRoot = REPO_ROOT } = {},
 ) {
-  const candidates = [
-    path.join(repoRoot, 'tools', platformDir, 'mujoco'),
-    path.join(refRoot, 'tools', platformDir, 'mujoco'),
-  ];
-  for (const dir of candidates) {
-    if (isPortableMujocoInstalled(dir, mujocoLib)) {
-      return dir;
-    }
-  }
-  return null;
+  const dir = path.join(repoRoot, 'tools', platformDir, 'mujoco');
+  return isPortableMujocoInstalled(dir, mujocoLib) ? dir : null;
 }
 
 export function stageExtractedMujoco(extractDir, stageDir, platformDir, mujocoLib) {
@@ -839,16 +816,8 @@ function resolveRenderCacheRoot() {
   if (process.env.RENDER_CACHE_ROOT && fs.existsSync(process.env.RENDER_CACHE_ROOT)) {
     return process.env.RENDER_CACHE_ROOT;
   }
-  const candidates = [
-    path.join(REPO_ROOT, 'tools', 'cache'),
-    path.join(REF_SIMMASTER_ROOT, 'tools', 'cache'),
-  ];
-  for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, 'DiligentCore', 'CMakeLists.txt'))) {
-      return dir;
-    }
-  }
-  return null;
+  const dir = path.join(REPO_ROOT, 'tools', 'cache');
+  return fs.existsSync(path.join(dir, 'DiligentCore', 'CMakeLists.txt')) ? dir : null;
 }
 
 function buildRenderNative(opts) {

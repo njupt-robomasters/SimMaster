@@ -730,20 +730,15 @@ test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation 
     assert.equal(await fsp.readFile(path.join(linuxStage, 'VERSION'), 'utf8'), '3.17.0');
     assert.equal(await fsp.readFile(path.join(linuxStage, 'LICENSE'), 'utf8'), 'Apache-2.0 linux license');
 
-    // 3. Resolution order: repo tools/<platform>/mujoco takes precedence over ../SimMaster/tools/<platform>/mujoco
+    // 3. Resolution strictly reads self-contained repo tools/<platform>/mujoco (zero external sibling lookup)
     const fakeRepo = path.join(tmpRoot, 'repo');
-    const fakeRef = path.join(tmpRoot, 'ref');
-    const refDir = path.join(fakeRef, 'tools', 'windows', 'mujoco');
     const repoDir = path.join(fakeRepo, 'tools', 'windows', 'mujoco');
-    await fsp.mkdir(refDir, { recursive: true });
-    await fsp.writeFile(path.join(refDir, 'mujoco.dll'), Buffer.from('REF'));
-    await fsp.writeFile(path.join(refDir, 'VERSION'), '3.17.0', 'utf8');
-    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo, refRoot: fakeRef }), refDir);
+    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo }), null);
 
     await fsp.mkdir(repoDir, { recursive: true });
     await fsp.writeFile(path.join(repoDir, 'mujoco.dll'), Buffer.from('REPO'));
     await fsp.writeFile(path.join(repoDir, 'VERSION'), '3.17.0', 'utf8');
-    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo, refRoot: fakeRef }), repoDir);
+    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo }), repoDir);
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
@@ -781,16 +776,13 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
   assert.throws(() => parseCiCheckArgs(['--only', 'nonexistent-step']), /Unknown CI step/);
   assert.throws(() => parseCiCheckArgs(['--bogus-flag']), /Unknown option/);
 
-  // .NET 8+ resolution order: DOTNET_EXE -> tools -> ../SimMaster/tools -> PATH (skips < 8)
+  // .NET 8+ resolution order: DOTNET_EXE -> repo tools/<platform>/dotnet -> PATH (skips < 8)
   const fakeRepo = path.join(os.tmpdir(), 'fake-ci-repo');
-  const fakeRef = path.join(os.tmpdir(), 'fake-ci-ref');
   const repoDotnet = path.join(fakeRepo, 'tools', 'windows', 'dotnet', 'dotnet.exe');
-  const refDotnet = path.join(fakeRef, 'tools', 'windows', 'dotnet', 'dotnet.exe');
-  const existing = new Set([repoDotnet, refDotnet]);
+  const existing = new Set([repoDotnet]);
 
   const resolved = resolveCiDotnetExecutable({
     repoRoot: fakeRepo,
-    refRoot: fakeRef,
     env: {},
     platform: 'win32',
     existsSyncImpl: (p) => existing.has(p),
@@ -798,6 +790,20 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
       ? { status: 0, stdout: '6.0.400\n' }
       : { status: 0, stdout: '8.0.428\n' }),
   });
-  assert.equal(resolved.executable, refDotnet);
+  assert.equal(resolved.executable, 'dotnet.exe');
+  assert.equal(resolved.source, 'PATH');
   assert.equal(resolved.version, '8.0.428');
+
+  const resolvedLocal = resolveCiDotnetExecutable({
+    repoRoot: fakeRepo,
+    env: {},
+    platform: 'win32',
+    existsSyncImpl: (p) => existing.has(p),
+    spawnSyncImpl: (exe) => (exe === repoDotnet
+      ? { status: 0, stdout: '8.0.428\n' }
+      : { status: 0, stdout: '3.1.426\n' }),
+  });
+  assert.equal(resolvedLocal.executable, repoDotnet);
+  assert.equal(resolvedLocal.source, 'tools/windows/dotnet');
+  assert.equal(resolvedLocal.version, '8.0.428');
 });

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.13.0",
+  "appVersion": "0.1.0",
   "maxSingleFileBytes": 26214400,
-  "defaultSourceDir": "../SimMaster/assets",
+  "defaultSourceDir": "assets",
   "outputDir": "assets",
   "calibrationDir": "scripts/assets/calibration",
   "glbCompression": {

@@ -26,7 +26,6 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const RENDER_SRC_DIR = path.join(REPO_ROOT, 'backend', 'render');
 const RENDER_CMAKE_LISTS = path.join(RENDER_SRC_DIR, 'CMakeLists.txt');
 const DEFAULT_BUILD_ROOT = path.join(REPO_ROOT, 'build', 'render');
@@ -69,19 +68,11 @@ function normalizeConfiguration(value) {
   throw new Error(`Unsupported configuration "${value}". Expected Release or Debug.`);
 }
 
-export function resolveDefaultCacheRoot({ repoRoot = REPO_ROOT, refRoot = REF_SIMMASTER_ROOT, env = process.env } = {}) {
+export function resolveDefaultCacheRoot({ repoRoot = REPO_ROOT, env = process.env } = {}) {
   if (env.RENDER_CACHE_ROOT && env.RENDER_CACHE_ROOT.trim()) {
     return path.resolve(env.RENDER_CACHE_ROOT.trim());
   }
-  const repoCache = path.join(repoRoot, 'tools', 'cache');
-  if (fs.existsSync(path.join(repoCache, 'DiligentCore', 'CMakeLists.txt'))) {
-    return repoCache;
-  }
-  const siblingCache = path.join(refRoot, 'tools', 'cache');
-  if (fs.existsSync(path.join(siblingCache, 'DiligentCore', 'CMakeLists.txt'))) {
-    return siblingCache;
-  }
-  return repoCache;
+  return path.join(repoRoot, 'tools', 'cache');
 }
 
 export function parseArgs(argv) {
@@ -433,8 +424,6 @@ function prepareWindowsToolchain(baseEnv) {
   extraPaths.push(
     path.join(REPO_ROOT, 'tools', 'windows', 'cmake', 'bin'),
     path.join(REPO_ROOT, 'tools', 'windows', 'ninja'),
-    path.join(REF_SIMMASTER_ROOT, 'tools', 'windows', 'cmake', 'bin'),
-    path.join(REF_SIMMASTER_ROOT, 'tools', 'windows', 'ninja'),
   );
   if (!findExecutableInEnv(['dxcompiler.dll'], env, 'win32')) {
     extraPaths.push(...collectWindowsSdkX64Dirs());

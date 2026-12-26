@@ -33,7 +33,6 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
 const BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
@@ -628,7 +627,6 @@ function resolveSources(rid, spec) {
   ];
   const portableRenodeDir = firstExistingDir([
     path.join(REPO_ROOT, 'tools', spec.platformDir, 'renode'),
-    path.join(REF_SIMMASTER_ROOT, 'tools', spec.platformDir, 'renode'),
   ]);
   const stagedRenodeDir = stagedRenodeCandidates.find((dir) => isCompleteRenodeRuntimeDir(dir, spec)) || null;
 
@@ -638,7 +636,6 @@ function resolveSources(rid, spec) {
     desktopResourcesDir: firstExistingDir([path.join(DESKTOP_ROOT, 'resources')]),
     iconIco: firstExistingFile([
       path.join(DESKTOP_ROOT, 'resources', 'icon.ico'),
-      path.join(REF_SIMMASTER_ROOT, 'src', 'SimMaster.Shell', 'Assets', 'SimMaster.ico'),
     ]),
     iconPng: firstExistingFile([
       path.join(DESKTOP_ROOT, 'resources', 'icon.png'),

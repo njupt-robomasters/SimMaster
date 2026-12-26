@@ -44,12 +44,6 @@ endif()
 # Both entry points share these sources with standalone CMake builds.
 get_filename_component(SIMMASTER_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(_default_cache_root "${SIMMASTER_REPO_ROOT}/tools/cache")
-if(NOT EXISTS "${_default_cache_root}/DiligentCore/CMakeLists.txt")
-    get_filename_component(_sibling_cache_root "${SIMMASTER_REPO_ROOT}/../SimMaster/tools/cache" ABSOLUTE)
-    if(EXISTS "${_sibling_cache_root}/DiligentCore/CMakeLists.txt")
-        set(_default_cache_root "${_sibling_cache_root}")
-    endif()
-endif()
 set(RENDER_CACHE_ROOT "${_default_cache_root}" CACHE PATH "Portable source cache")
 
 if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_DILIGENTCORE)
