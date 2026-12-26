@@ -86,6 +86,24 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 2500,
     rollupOptions: {
+      treeshake: {
+        moduleSideEffects(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.endsWith('.css')) return true;
+          // Pure render / UI barrel modules have no intentional import-time side effects;
+          // allow Rollup to drop unused barrel re-exports (e.g. CoordinateTransform -> three)
+          // when entry modules only import RenderBackendRegistry from '@/render'.
+          if (
+            normalized.includes('/src/render/') ||
+            normalized.includes('/src/ui/arena/') ||
+            normalized.includes('/src/ui/mobile/') ||
+            normalized.includes('/src/ui/hud/')
+          ) {
+            return false;
+          }
+          return true;
+        },
+      },
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
@@ -110,7 +128,6 @@ export default defineConfig({
             return 'three';
           }
           if (
-            normalized.includes('/node_modules/trystero/') ||
             normalized.includes('/node_modules/protobufjs/') ||
             normalized.includes('/node_modules/@protobufjs/')
           ) {

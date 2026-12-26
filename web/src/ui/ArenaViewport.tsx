@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MatchStage, type ArenaId, type CameraMode, type HostMigrationSnapshot, type MatchSnapshot, type PlayerActionKind, type RoomMemberView } from '@/contracts';
 import {
   ArenaViewportController, CAMERA_MODE_NAMES, deriveCanManageRoom,
@@ -13,7 +13,7 @@ import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/Ca
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
-  ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp,
+  ArenaHudRoot, getRobotFullLabel, yawFromQuatZUp,
   type ArenaHudMemberInfo, type HitMarkerState, type HudNoticeEntry,
   type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState,
   type ScoreboardEditTarget, type SupplyModalMode,
@@ -23,13 +23,30 @@ import {
   formatOfficialRefereeEvent,
   shouldClearNoticesOnStageTransition,
 } from '@/ui/hud/utils/officialBattleMessageFormatter';
-import { useSelected3dMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
-import {
-  GlobalTopChromeView, HudConsole, HudRoomPanel, OfficialMouseInputStrip,
-  PlayerSettingsPanelView, type HostMigrationStatus, type OfficialHudUiPrefs,
-  type PlayerVehicleConfig,
-} from '@/ui/arena';
-import { MobileTouchControls } from '@/ui/mobile';
+import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
+import { HudConsole } from '@/ui/arena/HudConsole';
+import { HudRoomPanel, type HostMigrationStatus } from '@/ui/arena/HudRoomPanel';
+import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+import type {
+  OfficialHudUiPrefs,
+  PlayerVehicleConfig,
+} from '@/ui/arena/PlayerSettingsPanelView';
+
+const PlayerSettingsPanelView = lazy(() =>
+  import('@/ui/arena/PlayerSettingsPanelView').then((m) => ({
+    default: m.PlayerSettingsPanelView,
+  })),
+);
+const MobileTouchControls = lazy(() =>
+  import('@/ui/mobile/MobileTouchControls').then((m) => ({
+    default: m.MobileTouchControls,
+  })),
+);
+const Robot3dMarkerOverlay = lazy(() =>
+  import('@/ui/hud/Robot3dMarkerOverlay').then((m) => ({
+    default: m.Robot3dMarkerOverlay,
+  })),
+);
 
 export { deriveCanManageRoom, derivePenaltyScreenState, resolveRobotInputCapabilities };
 
@@ -164,7 +181,6 @@ export function ArenaViewport() {
   const controllerRef = useRef<ArenaViewportController | null>(null);
   const hasShownAnyFrameRef = useRef(false);
   const [freezeVisible, setFreezeVisible] = useState(false);
-  const selected3dMarkers = useSelected3dMarkers();
 
   const screen = useAppStore((s) => s.screen);
   const arenaId = useAppStore((s) => s.arenaId);
@@ -779,7 +795,7 @@ export function ArenaViewport() {
       ? simMasterRuntime.session.getObservedRobotId() || null
       : null;
 
-  const latestRenderFrame = isArenaScreen && openOverlays.oscilloscope && selected3dMarkers.size > 0
+  const latestRenderFrame = isArenaScreen && openOverlays.oscilloscope
     ? simMasterRuntime.session.getLatestRenderFrame()
     : null;
   const markerTargetRobot = useMemo(() => {
@@ -824,19 +840,20 @@ export function ArenaViewport() {
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {isArenaScreen && openOverlays.oscilloscope && latestRenderFrame && markerTargetRobot && selected3dMarkers.size > 0 && (
-        <Robot3dMarkerOverlay
-          cameraPos={latestRenderFrame.mainCamera.position}
-          cameraLookAt={latestRenderFrame.mainCamera.target}
-          cameraUp={markerCameraUp}
-          fovDeg={latestRenderFrame.mainCamera.fovDeg}
-          viewportWidth={typeof window !== 'undefined' ? window.innerWidth : 1280}
-          viewportHeight={typeof window !== 'undefined' ? window.innerHeight : 720}
-          robotWorldPos={markerTargetRobot.position}
-          robotYaw={yawFromQuatZUp(markerTargetRobot.orientation)}
-          profileId={markerTargetRobot.profileId || selectedProfileId}
-          selectedMarkerIds={selected3dMarkers}
-        />
+      {isArenaScreen && openOverlays.oscilloscope && latestRenderFrame && markerTargetRobot && (
+        <Suspense fallback={null}>
+          <Robot3dMarkerOverlay
+            cameraPos={latestRenderFrame.mainCamera.position}
+            cameraLookAt={latestRenderFrame.mainCamera.target}
+            cameraUp={markerCameraUp}
+            fovDeg={latestRenderFrame.mainCamera.fovDeg}
+            viewportWidth={typeof window !== 'undefined' ? window.innerWidth : 1280}
+            viewportHeight={typeof window !== 'undefined' ? window.innerHeight : 720}
+            robotWorldPos={markerTargetRobot.position}
+            robotYaw={yawFromQuatZUp(markerTargetRobot.orientation)}
+            profileId={markerTargetRobot.profileId || selectedProfileId}
+          />
+        </Suspense>
       )}
 
       {isArenaScreen && (
@@ -960,24 +977,32 @@ export function ArenaViewport() {
             />
           </div>
 
-          <PlayerSettingsPanelView
-            isOpen={openOverlays.playerSettings}
-            onClose={() => useAppStore.getState().closeOverlay('playerSettings')}
-            onApply={handleApplyPlayerConfig}
-            onSensitivityChange={(sens) => inputRef.current?.setOfficialMouseSensitivity(sens)}
-            onPerformanceChange={(robotId, chassis, weapon) => {
-              controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
-            }}
-            uiPrefs={hudUiPrefs}
-            onUiPrefsChange={(patch) => setHudUiPrefs((prev) => ({ ...prev, ...patch }))}
-            onClearCustomUi={() => setCustomUiCleared(true)}
-          />
+          {openOverlays.playerSettings && (
+            <Suspense fallback={null}>
+              <PlayerSettingsPanelView
+                isOpen={openOverlays.playerSettings}
+                onClose={() => useAppStore.getState().closeOverlay('playerSettings')}
+                onApply={handleApplyPlayerConfig}
+                onSensitivityChange={(sens) => inputRef.current?.setOfficialMouseSensitivity(sens)}
+                onPerformanceChange={(robotId, chassis, weapon) => {
+                  controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
+                }}
+                uiPrefs={hudUiPrefs}
+                onUiPrefsChange={(patch) => setHudUiPrefs((prev) => ({ ...prev, ...patch }))}
+                onClearCustomUi={() => setCustomUiCleared(true)}
+              />
+            </Suspense>
+          )}
 
-          <MobileTouchControls
-            inputAdapter={inputAdapter}
-            visible={showTouchControls && !openOverlays.touchEditor}
-            onOpenEditor={() => useAppStore.getState().openOverlay('touchEditor')}
-          />
+          {showTouchControls && !openOverlays.touchEditor && (
+            <Suspense fallback={null}>
+              <MobileTouchControls
+                inputAdapter={inputAdapter}
+                visible
+                onOpenEditor={() => useAppStore.getState().openOverlay('touchEditor')}
+              />
+            </Suspense>
+          )}
         </div>
       )}
     </div>
