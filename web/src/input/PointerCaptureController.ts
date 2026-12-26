@@ -204,7 +204,38 @@ export class PointerCaptureController {
   public getPointerButtonState(): ViewportPointerButtonState { return this.pointerButtons; }
   public getCapturePolicy(): ViewportMouseCapturePolicy { return this.capturePolicy; }
   public getMouseButtons(): MouseButtonState { return { ...this.mouseButtons }; }
-  public isPointerLocked(): boolean { return this.pointerLocked || this.capturePolicy.isMouseCaptured; }
+
+  private isNativePointerLockActive(): boolean {
+    const lockEl = this.hostDocument?.pointerLockElement ?? null;
+    if (!lockEl) return false;
+    if (this.pointerTarget) {
+      return lockEl === this.pointerTarget;
+    }
+    return true;
+  }
+
+  private isCaptureActiveForInput(canDrive: boolean): boolean {
+    if (this.canUsePointerLock(canDrive)) {
+      return this.pointerLocked && this.isNativePointerLockActive();
+    }
+    return this.pointerLocked || this.capturePolicy.isMouseCaptured;
+  }
+
+  public isPointerLocked(): boolean {
+    if (this.hostDocument && this.bridge) {
+      const canDrive = this.canDrive(this.bridge.getDriverContext());
+      if (this.canUsePointerLock(canDrive)) {
+        return this.pointerLocked && this.isNativePointerLockActive();
+      }
+    }
+    return this.pointerLocked || this.capturePolicy.isMouseCaptured;
+  }
+
+  public syncNativePointerLockIfLost(cb: PointerCaptureCallbacks): void {
+    if (this.pointerLocked && !this.isNativePointerLockActive()) {
+      this.syncPointerLockState(cb);
+    }
+  }
 
   public setOfficialMouseSensitivity(slider0To100: number, targetFps?: number, actualFps?: number): void {
     this.explicitMouseSensitivityOverride = null;
@@ -250,41 +281,62 @@ export class PointerCaptureController {
   public requestPointerLock(suspended: boolean, ctx: PointerDriverContext, cb: PointerCaptureCallbacks): boolean {
     const canDrive = this.canDrive(ctx);
     if (suspended || !canDrive) return false;
-    if (!this.tryEnterCapture(0, ctx)) return false;
+    if (
+      !ViewportMouseCapturePolicy.canEnterMouseCapture(
+        ctx.isLoggedInPlayer,
+        ctx.robotActiveOnline,
+        ctx.allowDirectDrive,
+        ctx.cameraMode,
+      )
+    ) {
+      return false;
+    }
     if (!this.canUsePointerLock(canDrive)) {
+      if (!this.tryEnterCapture(0, ctx)) return false;
       cb.onPointerLockChange?.(true);
       return true;
     }
     const target = this.pointerTarget ?? this.hostDocument?.documentElement;
     if (!target) return false;
-    try {
-      // Request raw unaccelerated mouse input on Windows/Chromium, falling back cleanly if unsupported.
-      const lockFn = target.requestPointerLock as (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
-      const result = lockFn.call(target, { unadjustedMovement: true });
-      if (result && typeof (result as Promise<void>).catch === 'function') {
-        (result as Promise<void>).catch((err: unknown) => {
-          const errName = (err as { name?: string } | null)?.name;
-          if (errName === 'NotSupportedError' || errName === 'TypeError') {
-            try {
-              const fallback = lockFn.call(target);
-              if (fallback && typeof (fallback as Promise<void>).catch === 'function') {
-                (fallback as Promise<void>).catch(() => this.onPointerLockError(cb));
+    const handleLockResult = (result: Promise<void> | void, allowFallback: boolean): void => {
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        void (result as Promise<void>).then(
+          () => {
+            if (this.isNativePointerLockActive()) {
+              this.syncPointerLockState(cb);
+            }
+          },
+          (err: unknown) => {
+            const errName = (err as { name?: string } | null)?.name;
+            if (allowFallback && (errName === 'NotSupportedError' || errName === 'TypeError')) {
+              try {
+                const fallback = (target.requestPointerLock as () => Promise<void> | void)();
+                handleLockResult(fallback, false);
+              } catch {
+                this.onPointerLockError(cb);
               }
-            } catch {
+            } else {
               this.onPointerLockError(cb);
             }
-          } else {
-            this.onPointerLockError(cb);
-          }
-        });
+          },
+        );
+      } else if (this.isNativePointerLockActive()) {
+        this.syncPointerLockState(cb);
       }
+    };
+    try {
+      // Request raw unaccelerated mouse input on Windows/Chromium, falling back cleanly if unsupported.
+      // Never mark capturePolicy captured optimistically before browser confirms pointerlockchange.
+      const lockFn = target.requestPointerLock as (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+      handleLockResult(lockFn.call(target, { unadjustedMovement: true }), true);
       return true;
     } catch {
       try {
-        const fallback = target.requestPointerLock() as unknown as Promise<void> | undefined;
-        fallback?.catch?.(() => this.onPointerLockError(cb));
+        const fallback = (target.requestPointerLock as () => Promise<void> | void)();
+        handleLockResult(fallback, false);
         return true;
       } catch {
+        this.onPointerLockError(cb);
         return false;
       }
     }
@@ -294,6 +346,7 @@ export class PointerCaptureController {
     const wasCaptured = this.isPointerLocked();
     this.capturePolicy.onEscapeOrPanelOpened();
     this.pointerLocked = false;
+    this.clearHeldMouseButtonsOnCaptureExit(cb);
     if (this.hostDocument?.pointerLockElement) {
       try { this.hostDocument.exitPointerLock?.(); } catch { /* ignore */ }
     }
@@ -335,16 +388,13 @@ export class PointerCaptureController {
     this.exitPointerLock(cb);
   }
 
-  private pointerLockCooldownUntilMs = 0;
   private lastNativePointerLockExitMs = 0;
   private pointerLockAcquiredAtMs = 0;
 
   public onPointerLockError(cb: PointerCaptureCallbacks): void {
     this.pointerLocked = false;
     this.capturePolicy.setCapturedFromBrowser(false);
-    // Browser rejected pointer lock (e.g. mandatory 1.25s post-ESC cooldown); avoid repeatedly
-    // swallowing LMB clicks as capture-entry clicks while lock is unavailable.
-    this.pointerLockCooldownUntilMs = performance.now() + 1500;
+    this.clearHeldMouseButtonsOnCaptureExit(cb);
     cb.onPointerLockChange?.(false);
   }
 
@@ -352,6 +402,7 @@ export class PointerCaptureController {
     const wasCaptured = this.isPointerLocked();
     this.capturePolicy.onWindowDeactivated();
     this.pointerLocked = false;
+    this.clearHeldMouseButtonsOnCaptureExit(cb);
     if (this.hostDocument?.pointerLockElement) {
       try { this.hostDocument.exitPointerLock?.(); } catch { /* ignore */ }
     }
@@ -361,7 +412,7 @@ export class PointerCaptureController {
   }
 
   public syncPointerLockState(cb: PointerCaptureCallbacks): void {
-    const locked = Boolean(this.hostDocument?.pointerLockElement);
+    const locked = this.isNativePointerLockActive();
     if (this.pointerLocked === locked) return;
     if (this.pointerLocked && !locked) {
       this.lastNativePointerLockExitMs = performance.now();
@@ -371,8 +422,26 @@ export class PointerCaptureController {
     }
     this.pointerLocked = locked;
     this.capturePolicy.setCapturedFromBrowser(locked);
-    if (locked) { this.dragPointerId = null; this.dragMode = 'none'; }
+    if (locked) {
+      this.dragPointerId = null;
+      this.dragMode = 'none';
+    } else {
+      this.clearHeldMouseButtonsOnCaptureExit(cb);
+    }
     cb.onPointerLockChange?.(locked);
+  }
+
+  private clearHeldMouseButtonsOnCaptureExit(cb?: PointerCaptureCallbacks): void {
+    const hadMouse = this.mouseButtons.left || this.mouseButtons.middle || this.mouseButtons.right;
+    this.mouseButtons.left = false;
+    this.mouseButtons.middle = false;
+    this.mouseButtons.right = false;
+    this.pointerButtons.onPointerCaptureLost();
+    this.dragPointerId = null;
+    this.dragMode = 'none';
+    if (hadMouse) {
+      cb?.onMouseButtonsChange?.({ ...this.mouseButtons });
+    }
   }
 
   public accumulateLookDelta(dxPx: number, dyPx: number, sensitivity: number): void {
@@ -409,9 +478,14 @@ export class PointerCaptureController {
   ): void {
     const ignoreRight = this.shouldIgnoreRightButton(ctx);
     if (button === 2 && ignoreRight) {
-      if (this.mouseButtons.right) {
+      if (this.mouseButtons.right || this.pointerButtons.isRawRightPressed) {
         this.mouseButtons.right = false;
-        this.pointerButtons.sync(this.mouseButtons.left, false, 'right-released', this.isPointerLocked());
+        this.pointerButtons.sync(
+          this.pointerButtons.isRawLeftPressed,
+          false,
+          'right-released',
+          this.isPointerLocked(),
+        );
         cb.onMouseButtonsChange?.({ ...this.mouseButtons });
       }
       return;
@@ -427,16 +501,26 @@ export class PointerCaptureController {
 
     let changed = false;
     if (button === 0) {
-      changed = this.mouseButtons.left !== pressed;
-      this.mouseButtons.left = pressed;
-      this.pointerButtons.sync(pressed, this.mouseButtons.right, pressed ? 'left-pressed' : 'left-released', this.isPointerLocked());
+      const syncRes = this.pointerButtons.sync(
+        pressed,
+        this.pointerButtons.isRawRightPressed,
+        pressed ? 'left-pressed' : 'left-released',
+        this.isPointerLocked(),
+      );
+      changed = this.mouseButtons.left !== syncRes.isLeftPressed;
+      this.mouseButtons.left = syncRes.isLeftPressed;
     } else if (button === 1) {
       changed = this.mouseButtons.middle !== pressed;
       this.mouseButtons.middle = pressed;
     } else if (button === 2) {
-      changed = this.mouseButtons.right !== pressed;
-      this.mouseButtons.right = pressed;
-      this.pointerButtons.sync(this.mouseButtons.left, pressed, pressed ? 'right-pressed' : 'right-released', this.isPointerLocked());
+      const syncRes = this.pointerButtons.sync(
+        this.pointerButtons.isRawLeftPressed,
+        pressed,
+        pressed ? 'right-pressed' : 'right-released',
+        this.isPointerLocked(),
+      );
+      changed = this.mouseButtons.right !== syncRes.isRightPressed;
+      this.mouseButtons.right = syncRes.isRightPressed;
     }
 
     if (pressed) cb.onActiveDevice?.('keyboard-mouse');
@@ -461,16 +545,27 @@ export class PointerCaptureController {
     cb: PointerCaptureCallbacks,
   ): void {
     if (suspended) return;
+    if (this.pointerLocked && !this.isNativePointerLockActive()) {
+      this.syncPointerLockState(cb);
+    }
+    const canDrive = this.canDrive(ctx);
+    const captureActive = this.isCaptureActiveForInput(canDrive);
     // Multi-button pointer mask sync at top BEFORE any movementX/movementY early returns so
     // RMB+LMB simultaneous press/release edges are NEVER dropped during pointer lock or drag!
-    const hasTrackedMouseInteraction =
-      this.isPointerLocked() ||
-      this.dragPointerId !== null ||
-      this.mouseButtons.left ||
-      this.mouseButtons.middle ||
-      this.mouseButtons.right;
-    if (hasTrackedMouseInteraction && typeof e.buttons === 'number') {
-      this.syncMouseButtonsFromBitmask(e.buttons, 'none', ctx, cb);
+    if (typeof e.buttons === 'number') {
+      if (canDrive && !captureActive) {
+        this.syncUnlockedDrivingMouseBitmask(e.buttons, cb);
+      } else {
+        const hasTrackedMouseInteraction =
+          captureActive ||
+          this.dragPointerId !== null ||
+          this.mouseButtons.left ||
+          this.mouseButtons.middle ||
+          this.mouseButtons.right;
+        if (hasTrackedMouseInteraction) {
+          this.syncMouseButtonsFromBitmask(e.buttons, 'none', ctx, cb);
+        }
+      }
     }
     if (!this.pointerLocked) return;
     const rawEvents: readonly MouseEvent[] =
@@ -503,6 +598,10 @@ export class PointerCaptureController {
   public handlePointerDown(e: PointerEvent, suspended: boolean, ctx: PointerDriverContext, cb: PointerCaptureCallbacks): void {
     if (suspended || isEditableElement(e.target)) return;
     if (e.pointerType === 'mouse') {
+      if (this.pointerLocked && !this.isNativePointerLockActive()) {
+        this.syncPointerLockState(cb);
+      }
+
       const ignoreRight = this.shouldIgnoreRightButton(ctx);
       if (ignoreRight && e.button === 2) {
         if (typeof e.buttons === 'number') {
@@ -512,20 +611,32 @@ export class PointerCaptureController {
       }
 
       const canDrive = this.canDrive(ctx);
-      const lockInCooldown = performance.now() < this.pointerLockCooldownUntilMs;
-      const enteredCaptureNow =
-        canDrive &&
-        !this.isPointerLocked() &&
-        !lockInCooldown &&
-        (e.button === 0 || e.button === 2) &&
-        this.tryEnterCapture(e.button, ctx);
-      if (enteredCaptureNow) {
-        if (e.button === 0) this.pointerButtons.markCaptureEnteredByLeftButton();
-        else this.pointerButtons.markCaptureEnteredByRightButton();
-        if (this.canUsePointerLock(canDrive) && (this.pointerTarget === null || e.target === this.pointerTarget)) {
-          this.requestPointerLock(suspended, ctx, cb);
-        } else {
-          cb.onPointerLockChange?.(true);
+      if (canDrive) {
+        const isCapturedBeforeClick = this.isCaptureActiveForInput(canDrive);
+        if (!isCapturedBeforeClick) {
+          // Strict "Lock First, Fire Only on Subsequent Clicks" gate:
+          // Never allow an unlocked desktop click in driving views (FPV Mode 1 / TPV Mode 2)
+          // to fire, buffer a fire trigger, activate auto-aim, or fall back to unlocked drag-look.
+          if (e.button === 0) {
+            this.pointerButtons.markCaptureEnteredByLeftButton();
+          } else if (e.button === 2) {
+            this.pointerButtons.markCaptureEnteredByRightButton();
+          }
+          if (
+            (e.button === 0 || e.button === 2) &&
+            (this.pointerTarget === null || !e.target || e.target === this.pointerTarget)
+          ) {
+            this.requestPointerLock(suspended, ctx, cb);
+          }
+          return;
+        }
+
+        // Fresh press AFTER pointer lock is already active: clear any stale suppression on that button
+        // (protects against rare OS/browser dropped pointerup during pointer-lock transition).
+        if (e.button === 0) {
+          this.pointerButtons.clearLeftSuppression();
+        } else if (e.button === 2) {
+          this.pointerButtons.clearRightSuppression();
         }
       }
 
@@ -539,9 +650,19 @@ export class PointerCaptureController {
         this.injectMouseButton(e.button, true, false, ctx, cb);
       }
 
-      if (!this.pointerLocked) {
+      if (!this.pointerLocked && !canDrive) {
         this.dragPointerId = e.pointerId;
         this.dragMode = ctx.cameraMode === 4 && e.button === 0 ? 'pan' : 'look';
+        this.lastDragX = e.clientX;
+        this.lastDragY = e.clientY;
+      } else if (
+        !this.pointerLocked &&
+        canDrive &&
+        !this.canUsePointerLock(canDrive) &&
+        this.capturePolicy.isMouseCaptured
+      ) {
+        this.dragPointerId = e.pointerId;
+        this.dragMode = 'look';
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
       }
@@ -561,15 +682,25 @@ export class PointerCaptureController {
     cb: PointerCaptureCallbacks,
   ): void {
     if (suspended) return;
+    if (this.pointerLocked && !this.isNativePointerLockActive()) {
+      this.syncPointerLockState(cb);
+    }
     const ctx: PointerDriverContext =
       typeof ctxOrCameraMode === 'number'
         ? { cameraMode: ctxOrCameraMode, isLoggedInPlayer: true, robotActiveOnline: true, allowDirectDrive: true }
         : ctxOrCameraMode;
+    const canDrive = this.canDrive(ctx);
+    const captureActive = this.isCaptureActiveForInput(canDrive);
     // Sync full button bitmask at top BEFORE pointerLocked / dragPointerId / dx=0,dy=0 early returns!
     if (e.pointerType === 'mouse' && typeof e.buttons === 'number') {
-      this.syncMouseButtonsFromBitmask(e.buttons, 'none', ctx, cb);
+      if (canDrive && !captureActive) {
+        this.syncUnlockedDrivingMouseBitmask(e.buttons, cb);
+      } else {
+        this.syncMouseButtonsFromBitmask(e.buttons, 'none', ctx, cb);
+      }
     }
     if (this.pointerLocked || this.dragPointerId !== e.pointerId) return;
+    if (e.pointerType === 'mouse' && canDrive && !captureActive) return;
     const dx = e.clientX - this.lastDragX;
     const dy = e.clientY - this.lastDragY;
     this.lastDragX = e.clientX;
@@ -585,6 +716,23 @@ export class PointerCaptureController {
 
   public handlePointerUp(e: PointerEvent, ctx: PointerDriverContext, cb: PointerCaptureCallbacks): void {
     if (e.pointerType === 'mouse') {
+      if (this.pointerLocked && !this.isNativePointerLockActive()) {
+        this.syncPointerLockState(cb);
+      }
+      const canDrive = this.canDrive(ctx);
+      const captureActive = this.isCaptureActiveForInput(canDrive);
+      if (canDrive && !captureActive) {
+        if (e.button === 0) this.pointerButtons.clearLeftSuppression();
+        else if (e.button === 2) this.pointerButtons.clearRightSuppression();
+        if (typeof e.buttons === 'number') {
+          this.syncUnlockedDrivingMouseBitmask(e.buttons, cb);
+        }
+        if (this.dragPointerId === e.pointerId) {
+          this.dragPointerId = null;
+          this.dragMode = 'none';
+        }
+        return;
+      }
       const update =
         e.button === 0 ? 'left-released' : e.button === 2 ? 'right-released' : 'none';
       if (typeof e.buttons === 'number') {
@@ -629,6 +777,32 @@ export class PointerCaptureController {
     return ctx.autoAimMode === 'off' && this.canDrive(ctx);
   }
 
+  private syncUnlockedDrivingMouseBitmask(buttonsMask: number, cb: PointerCaptureCallbacks): void {
+    if ((buttonsMask & 1) === 0) {
+      this.pointerButtons.clearLeftSuppression();
+    }
+    if ((buttonsMask & 2) === 0) {
+      this.pointerButtons.clearRightSuppression();
+    }
+    const hadMouse = this.mouseButtons.left || this.mouseButtons.middle || this.mouseButtons.right;
+    if (
+      hadMouse ||
+      this.pointerButtons.isRawLeftPressed ||
+      this.pointerButtons.isRawRightPressed ||
+      this.pointerButtons.hasPendingLeftClick
+    ) {
+      this.mouseButtons.left = false;
+      this.mouseButtons.middle = false;
+      this.mouseButtons.right = false;
+      const keepLeftSupp = this.pointerButtons.isLeftSuppressedUntilRelease;
+      const keepRightSupp = this.pointerButtons.isRightSuppressedUntilRelease;
+      this.pointerButtons.reset();
+      if (keepLeftSupp) this.pointerButtons.markCaptureEnteredByLeftButton();
+      if (keepRightSupp) this.pointerButtons.markCaptureEnteredByRightButton();
+      if (hadMouse) cb.onMouseButtonsChange?.({ ...this.mouseButtons });
+    }
+  }
+
   private syncMouseButtonsFromBitmask(
     buttonsMask: number,
     update: 'none' | 'left-pressed' | 'left-released' | 'right-pressed' | 'right-released',
@@ -655,16 +829,19 @@ export class PointerCaptureController {
           ? false
           : rawRight;
 
+    const syncRes = this.pointerButtons.sync(nextLeft, nextRight, effectiveUpdate, this.isPointerLocked());
+    const visibleLeft = syncRes.isLeftPressed;
+    const visibleRight = syncRes.isRightPressed;
+
     const changed =
-      nextLeft !== this.mouseButtons.left ||
-      nextRight !== this.mouseButtons.right ||
+      visibleLeft !== this.mouseButtons.left ||
+      visibleRight !== this.mouseButtons.right ||
       rawMiddle !== this.mouseButtons.middle;
 
-    this.mouseButtons.left = nextLeft;
-    this.mouseButtons.right = nextRight;
+    this.mouseButtons.left = visibleLeft;
+    this.mouseButtons.right = visibleRight;
     this.mouseButtons.middle = rawMiddle;
 
-    const syncRes = this.pointerButtons.sync(nextLeft, nextRight, effectiveUpdate, this.isPointerLocked());
     if (syncRes.leftPressedEdge || syncRes.rightPressedEdge || (changed && rawMiddle)) {
       cb.onActiveDevice?.('keyboard-mouse');
     }

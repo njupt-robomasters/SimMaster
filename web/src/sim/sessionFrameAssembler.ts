@@ -382,6 +382,26 @@ export function applyDrivingModeGate(
   };
 }
 
+/**
+ * Resolves the launcher caliber (`'42mm' | '17mm'`) from weapon capability slots
+ * (`Launcher42mm` / `42mm`) or 2027 Heavy robot seat rules (slot #1 = 42mm launcher).
+ */
+export function resolveWeaponAmmoType(
+  robotId: number,
+  manifest?: Pick<RobotManifest, 'capabilitySlots'> | null,
+): '17mm' | '42mm' {
+  const slots = manifest?.capabilitySlots;
+  if (Array.isArray(slots) && slots.some((s) => /launcher42mm|\b42mm\b/i.test(s))) {
+    return '42mm';
+  }
+  return robotId > 0 && robotId % 100 === 1 ? '42mm' : '17mm';
+}
+
+/** Heavy 42mm launchers fire semi-auto (1 shot per LMB press); 17mm launchers remain full-auto. */
+export function isSemiAutoLauncher(ammoType: '17mm' | '42mm'): boolean {
+  return ammoType === '42mm';
+}
+
 export function resolveMuzzleSpeedMps(isHeavy42mm: boolean, parameters: RobotParameters): number {
   if (isHeavy42mm) return Math.min(parameters.projectileMuzzleSpeedMps, WEB_AUTO_AIM_42MM_SPEED_MPS);
   return parameters.projectileMuzzleSpeedMps > 0 ? parameters.projectileMuzzleSpeedMps : WEB_AUTO_AIM_17MM_SPEED_MPS;
@@ -400,7 +420,7 @@ export function buildAutoAimUpdateParams(
   activeCameraPose?: RenderCameraPose | null,
   viewportAspect?: number,
 ): WebAutoAimUpdateParams {
-  const isHeavy = shooterId % 100 === 1;
+  const isHeavy = resolveWeaponAmmoType(shooterId, localManifest) === '42mm';
   const aimCam = activeCameraPose ?? mounts.industrialCamera ?? mounts.fpvCamera;
   const collider =
     colliderOverride ?? (arenaId ? getRegisteredArenaBallisticsCollider(arenaId) : null);

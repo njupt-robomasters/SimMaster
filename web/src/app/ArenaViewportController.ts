@@ -1331,8 +1331,9 @@ export class ArenaViewportController {
 
     const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
     const leftSuppressed = Boolean(adapter?.getPointerButtonState().isLeftSuppressedUntilRelease);
+    const rightSuppressed = Boolean(adapter?.getPointerButtonState().isRightSuppressedUntilRelease);
     const effectiveLeft = isDrivingCam && buttons.left && !leftSuppressed;
-    const effectiveRight = isDrivingCam && buttons.right;
+    const effectiveRight = isDrivingCam && buttons.right && !rightSuppressed;
     const effectiveMiddle = isDrivingCam && buttons.middle;
     const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
 

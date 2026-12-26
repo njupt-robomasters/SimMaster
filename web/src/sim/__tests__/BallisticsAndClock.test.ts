@@ -822,8 +822,11 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     session.setRobotParameters({ projectileMuzzleSpeedMps: 24.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
     expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
     const heavyStart = firedShots.length;
+    const releaseInput = { ...fireInput, firePrimary: false };
     for (let i = 0; i < 6; i++) {
       session.pushInput(fireInput);
+      session.stepFrame(0.05);
+      session.pushInput(releaseInput);
       session.stepFrame(0.05);
     }
     const heavyShots = firedShots.slice(heavyStart);

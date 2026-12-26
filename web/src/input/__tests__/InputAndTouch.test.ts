@@ -424,7 +424,7 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(diag.moveRight).toBe(1);
   });
 
-  it('syncs multi-button pointer mask at top of pointerdown/pointermove/mousemove/pointerup/pointercancel, allows RMB direct capture without swallowing first LMB, dual-dispatches KeyF VT13 bit 9, and clears all state on blur/visibilitychange', () => {
+  it('syncs multi-button pointer mask at top of pointerdown/pointermove/mousemove/pointerup/pointercancel, absorbs uncaptured RMB capture click before auto-aim, dual-dispatches KeyF VT13 bit 9, and clears all state on blur/visibilitychange', () => {
     const lockChanges: boolean[] = [];
     const vt13Masks: number[] = [];
     const actions: PlayerActionKind[] = [];
@@ -480,7 +480,7 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
       docStub as unknown as Document,
     );
 
-    // 1. Uncaptured RMB click enters capture directly into auto-aim WITHOUT swallowing first LMB shot!
+    // 1. Uncaptured RMB click acquires pointer lock ONLY and absorbs the capturing press (no premature auto-aim!)
     canvasStub.dispatch('pointerdown', {
       pointerType: 'mouse',
       button: 2,
@@ -491,9 +491,28 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
       target: canvasStub,
     });
     expect(adapter.isPointerLocked()).toBe(true);
+    expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: false });
+    expect(adapter.poll(1 / 60, 8).fireSecondary).toBe(false);
+
+    // Release capturing RMB, then press RMB while already locked -> auto-aim activates cleanly!
+    winStub.dispatch('pointerup', {
+      pointerType: 'mouse',
+      button: 2,
+      buttons: 0,
+      pointerId: 1,
+    });
+    canvasStub.dispatch('pointerdown', {
+      pointerType: 'mouse',
+      button: 2,
+      buttons: 2,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+      target: canvasStub,
+    });
     expect(adapter.getMouseButtons()).toEqual({ left: false, middle: false, right: true });
 
-    // 2. While RMB is held, LMB press arrives via pointermove with dx=0, dy=0 (UWP/Chromium multi-button model)
+    // 2. While locked RMB is held, LMB press arrives via pointermove with dx=0, dy=0 (UWP/Chromium multi-button model)
     canvasStub.dispatch('pointermove', {
       pointerType: 'mouse',
       buttons: 3,
@@ -503,7 +522,7 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     });
     const firstShot = adapter.poll(1 / 60, 16);
     expect(firstShot.fireSecondary).toBe(true);
-    expect(firstShot.firePrimary).toBe(true); // First LMB shot NEVER swallowed!
+    expect(firstShot.firePrimary).toBe(true); // First LMB shot while locked NEVER swallowed!
 
     // 3. Releasing LMB while holding RMB arrives via mousemove with movementX=0, movementY=0 during pointer lock
     winStub.dispatch('mousemove', { buttons: 2, movementX: 0, movementY: 0 });
