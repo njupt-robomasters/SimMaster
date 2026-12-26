@@ -1,5 +1,6 @@
 import protobuf from 'protobufjs';
 import type { DataChannelIndex } from '@/contracts';
+import { isNatType, type NatType } from '@/contracts/NatTypes';
 import protoDescriptor from '@/contracts/proto-descriptor.json';
 
 /**
@@ -179,6 +180,7 @@ export interface HelloReqMsg {
   platformKind?: string;
   platformId?: string;
   roomCode?: string;
+  natType?: NatType;
 }
 
 export interface HelloRespMsg {
@@ -203,6 +205,11 @@ export interface RoomMemberMsg {
   processId?: number;
   isOnline?: boolean;
   address?: string;
+  natType?: NatType;
+}
+
+export interface MemberNetworkUpdateMsg {
+  natType?: NatType;
 }
 
 export interface LobbyRulesStateMsg {
@@ -714,6 +721,7 @@ export interface NetEnvelopePayload {
   roomEvent?: RoomEventMsg;
   tickPart?: TickPartMsg;
   sightState?: SightStateMsg;
+  memberNetworkUpdate?: MemberNetworkUpdateMsg;
   clientFrame?: ClientFrameMsg;
   worldFrame?: WorldFrameMsg;
   hitReport?: HitReportMsg;
@@ -1274,6 +1282,7 @@ function normalizeDecodedRoomMeta(meta: RoomMetaMsg): void {
   }
   if (meta.members) {
     for (const m of meta.members) {
+      if (m.natType !== undefined && !isNatType(m.natType)) delete m.natType;
       if (m.role === undefined) m.role = 0;
       if (m.robotId === undefined) m.robotId = 0;
       if (m.isReady === undefined) m.isReady = false;
@@ -1299,6 +1308,8 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope, depth = 0): void {
       : new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
   };
 
+  if (env.helloReq?.natType !== undefined && !isNatType(env.helloReq.natType)) delete env.helloReq.natType;
+  if (env.memberNetworkUpdate && !isNatType(env.memberNetworkUpdate.natType)) delete env.memberNetworkUpdate;
   if (env.helloResp) {
     if (env.helloResp.accepted === undefined) env.helloResp.accepted = false;
     if (env.helloResp.rejectCode === undefined) env.helloResp.rejectCode = 0;

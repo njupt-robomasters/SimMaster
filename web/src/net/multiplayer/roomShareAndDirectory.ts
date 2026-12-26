@@ -11,6 +11,8 @@ import {
   type RoomMemberView,
   type VenueId,
 } from '@/contracts';
+import { isNatType, type NatSummary } from '@/contracts/NatTypes';
+import type { NatTypeDetector } from '../NatTypeDetector';
 import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentityService';
 import type { PropPoseStateMsg, RobotParametersStateMsg } from '../ProtoCodec';
@@ -115,6 +117,7 @@ export interface JoinRoomOptions {
 }
 
 export interface UnifiedMultiplayerOptions {
+  natDetector?: Pick<NatTypeDetector, 'detect' | 'subscribe' | 'getSnapshot'>;
   identityService?: IdentityService;
   relayPool?: RelayPool;
   turnResolver?: TurnCredentialResolver;
@@ -198,6 +201,21 @@ export function parseRoomShareCode(input: string): ParsedRoomShareCode | null {
   };
 }
 
+function readNatSummary(entry: RoomDirectoryEntry): NatSummary | undefined {
+  const incoming = entry.natSummary;
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return undefined;
+  if (!Number.isSafeInteger(entry.memberCount) || entry.memberCount <= 0) return undefined;
+  const summary: NatSummary = {};
+  let total = 0;
+  for (const [key, count] of Object.entries(incoming)) {
+    if (!isNatType(key) || !Number.isSafeInteger(count) || count <= 0) continue;
+    total += count;
+    if (total > entry.memberCount) return undefined;
+    summary[key] = count;
+  }
+  return total > 0 ? summary : undefined;
+}
+
 /** Merges discovered WebRTC public rooms into a deduplicated directory sorted by RTT & freshness. */
 export function mergeRoomDirectories(
   entries: readonly RoomDirectoryEntry[],
@@ -223,7 +241,7 @@ export function mergeRoomDirectories(
 
     const existing = byKey.get(mergeKey);
     if (!existing) {
-      byKey.set(mergeKey, { ...entry });
+      byKey.set(mergeKey, { ...entry, natSummary: readNatSummary(entry) });
       if (isMergeableCode(entry.roomCode)) keyByRoomCode.set(entry.roomCode, mergeKey);
       continue;
     }
@@ -239,6 +257,7 @@ export function mergeRoomDirectories(
       ...older,
       ...fresher,
       roomId: fresher.roomId,
+      natSummary: readNatSummary(fresher),
       source: 'webrtc-public',
       rttMs: validRtts.length > 0 ? Math.min(...validRtts) : undefined,
       lastSeenMs: Math.max(existing.lastSeenMs, entry.lastSeenMs),
@@ -360,7 +379,7 @@ export function cloneMultiplayerSnapshot(snap: MultiplayerSnapshot): Multiplayer
     rules: { ...snap.rules },
     seatEligibility: { ...snap.seatEligibility },
     members: snap.members.map((m) => ({ ...m })),
-    directory: snap.directory.map((d) => ({ ...d })),
+    directory: snap.directory.map((d) => ({ ...d, natSummary: d.natSummary && { ...d.natSummary } })),
     hostMigration: { ...snap.hostMigration, unreachablePeerIds: [...snap.hostMigration.unreachablePeerIds] },
     robotParameters: snap.robotParameters ? { ...snap.robotParameters } : null,
     startingFormations: {

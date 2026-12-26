@@ -40,6 +40,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
         venueId: 'default_studio',
         format: '3V3',
         memberCount: 3,
+        natSummary: { NAT3: 3 },
         maxMembers: 6,
         hasPassword: false,
         allowDirectControl: true,
@@ -72,6 +73,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
         venueId: 'default_studio',
         format: '7V7',
         memberCount: 10,
+        natSummary: { NAT4: 7, NAT2: 3, NAT3: -1, NAT1: 0.25 },
         maxMembers: 14,
         hasPassword: true,
         allowDirectControl: true,
@@ -106,6 +108,11 @@ describe('UnifiedMultiplayerManager helpers', () => {
     expect(shared?.memberCount).toBe(4);
     expect(shared?.allowDirectControl).toBe(false);
     expect(shared?.rttMs).toBe(2);
+    // A newer legacy beacon must not inherit stale counts from another transport.
+    expect(shared?.natSummary).toBeUndefined();
+    expect(merged.find((r) => r.roomId === 'room_webrtc_only')?.natSummary).toEqual({ NAT4: 7, NAT2: 3 });
+    const invalid = { ...entries[0], natSummary: { NAT2: 3, NAT3: 1 } };
+    expect(mergeRoomDirectories([invalid], { nowMs: now })[0].natSummary).toBeUndefined();
 
     // Stale room pruned
     expect(merged.some((r) => r.roomId === 'room_stale_expired')).toBe(false);

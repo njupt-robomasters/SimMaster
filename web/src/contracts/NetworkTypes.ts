@@ -1,4 +1,5 @@
 import type { ArenaId, VenueId } from './ISimulationSession';
+import type { NatSummary, NatType } from './NatTypes';
 
 export type PeerConnectionPath =
   | 'local-host'
@@ -21,6 +22,7 @@ export interface RoomDirectoryEntry {
   venueId: VenueId;
   format: string; // '7V7' | '3V3' | '1V1' | 'LAB'
   memberCount: number;
+  natSummary?: NatSummary;
   maxMembers: number;
   hasPassword: boolean;
   allowDirectControl: boolean;
@@ -41,6 +43,7 @@ export interface RoomMemberView {
   isAdmin: boolean;
   isOnline: boolean;
   isVerifiedIdentity: boolean;
+  natType?: NatType;
   connectionPath: PeerConnectionPath;
   rttMs: number;
   /** True if peer's client has local engine / MCU capability */

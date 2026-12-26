@@ -14,6 +14,7 @@ import {
   type RoomMemberView,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import type { NatReport, NatType } from '@/contracts/NatTypes';
 import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
   APP_VERSION,
@@ -269,6 +270,105 @@ function createMockMqttBrokerWebSocket(): MqttLobbyWebSocketConstructorLike {
 
 const blockedWebRtcLoader = async () => null;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function roomNatProbe(initialType: NatType) {
+  let report: NatReport = {
+    natType: initialType, measuredAtMs: 1, hasPublicIPv6: false, relayAvailable: null,
+    mappingConsistent: null, stunResults: [], iceCandidateErrors: [],
+  };
+  const listeners = new Set<(value: NatReport) => void>();
+  return {
+    getSnapshot: () => report,
+    detect: vi.fn(async () => report),
+    subscribe: (listener: (value: NatReport) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    update(natType: NatType) {
+      report = { ...report, natType, measuredAtMs: report.measuredAtMs + 1 };
+      for (const listener of listeners) listener(report);
+    },
+    listeners,
+  };
+}
+
+describe('Room NAT synchronization', () => {
+  it('publishes verified classifications to all members and both directories after re-test, promotion and departure', async () => {
+    const BroadcastChannelImpl = createMockBroadcastChannelHub();
+    const mqttWebSocketImpl = createMockMqttBrokerWebSocket();
+    const managers: UnifiedMultiplayerManager[] = [];
+    async function client(name: string, natType: NatType, broadcast = true) {
+      const identityService = new IdentityService({ storage: new MemoryStorage() });
+      await identityService.createIdentity(name);
+      const probe = roomNatProbe(natType);
+      const mp = new UnifiedMultiplayerManager({
+        identityService, localEngineClient: new LocalEngineClient(), natDetector: probe,
+        enableBroadcastChannel: broadcast, BroadcastChannelImpl, mqttWebSocketImpl,
+        webrtcStrategyLoader: async () => null, hostMigrationConfig: { enableTimers: false },
+      });
+      managers.push(mp);
+      return { mp, probe, identityService };
+    }
+
+    try {
+      const host = await client('Host', 'NAT1');
+      const guest = await client('Guest', 'NAT3');
+      const viewer = await client('Viewer', 'unknown');
+      const scanner = await client('Scanner', 'unknown', false);
+      await scanner.mp.startLobbyDiscovery();
+      await viewer.mp.startLobbyDiscovery();
+      await host.mp.hostRoom({
+        roomName: 'NAT', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
+        roomCode: '185923', broadcastInLobby: true, password: 'test',
+      });
+      const lobby = (mp: UnifiedMultiplayerManager) => mp.getSnapshot().directory.find((r) => r.roomCode === '185923');
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT1: 1 }));
+      await guest.mp.joinRoomByCode('185923', { password: 'test' });
+      await vi.waitFor(() => expect(lobby(viewer.mp)?.natSummary).toEqual({ NAT1: 1, NAT3: 1 }));
+
+      // Simulate a probe finishing just after HelloReq, with the identity proof still outstanding.
+      const sign = viewer.identityService.signChallenge.bind(viewer.identityService);
+      vi.spyOn(viewer.identityService, 'signChallenge').mockImplementationOnce(async (...args) => {
+        viewer.probe.update('NAT1-3');
+        expect(lobby(viewer.mp)?.memberCount).toBe(2);
+        return sign(...args);
+      });
+      await viewer.mp.joinRoomByCode('185923', { password: 'test' });
+      const connected = [host, guest, viewer];
+      const types = (mp: UnifiedMultiplayerManager) => Object.fromEntries(mp.getSnapshot().members.map((m) => [m.displayName, m.natType]));
+      await vi.waitFor(() => {
+        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'NAT1', Guest: 'NAT3', Viewer: 'NAT1-3' });
+      });
+      expect(viewer.mp.selectSeat(0, 1).ok).toBe(true);
+      host.mp.setMemberAdmin(guest.mp.getSelfPeerId(), true);
+      guest.probe.update('NAT4');
+      host.probe.update('NAT2');
+      const updated = { NAT2: 1, NAT4: 1, 'NAT1-3': 1 };
+      await vi.waitFor(() => {
+        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'NAT2', Guest: 'NAT4', Viewer: 'NAT1-3' });
+        expect(lobby(scanner.mp)?.natSummary).toEqual(updated);
+      });
+      const revision = host.mp.getSnapshot().metaRevision;
+      guest.probe.update('NAT4');
+      host.probe.update('NAT2');
+      await wait(20);
+      expect(host.mp.getSnapshot().metaRevision).toBe(revision);
+
+      await host.mp.leaveRoom();
+      expect(host.probe.listeners.size).toBe(0);
+      await vi.waitFor(() => {
+        expect(guest.mp.getSnapshot().isHost).toBe(true);
+        expect(lobby(scanner.mp)).toMatchObject({ hasPassword: true, memberCount: 2, natSummary: { NAT4: 1, 'NAT1-3': 1 } });
+      });
+      viewer.probe.update('NAT4');
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT4: 2 }));
+      await viewer.mp.leaveRoom();
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT4: 1 }));
+    } finally {
+      await Promise.all(managers.map((mp) => mp.dispose()));
+    }
+  });
+});
 
 describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room Discovery', () => {
   it('1. Concurrent 3V3 <-> 7V7 ping-pong immunity: strict fencing drops stale checkpoint/RoomMeta/MatchTick/WorldFrame/RestingShots/FireShot/HitReport, evicts invalid seats, routes Admin UpdateConfig, and heals via state_sync_request', async () => {
@@ -1107,7 +1207,7 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
       expect(popover.querySelector('[data-fairness-readonly-banner]')).not.toBeNull();
       const switches = Array.from(popover.querySelectorAll('[data-room-fairness-section] button[role="switch"]')) as HTMLButtonElement[];
       expect(switches.every((sw) => sw.disabled)).toBe(true);
-      await ghostMgr.dispose();
+      await act(async () => { await ghostMgr.dispose(); });
 
       // Part B: Live multiplayer non-host Admin clicking 3V3 dispatches UpdateConfig intent ONLY — ZERO local store mutation before Host confirms!
       act(() => {

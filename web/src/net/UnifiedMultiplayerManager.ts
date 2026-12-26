@@ -6,6 +6,8 @@ import {
   type MatchStartingFormations, type RoomDirectoryEntry,
   type RoomMemberView, type VenueId,
 } from '@/contracts';
+import type { NatType } from '@/contracts/NatTypes';
+import { natTypeDetector } from './NatTypeDetector';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   MembershipEndCode, RoomCommandKind, SeatRejectCode,
@@ -117,7 +119,9 @@ export class UnifiedMultiplayerManager {
   private bcLobbyDirectory: BroadcastChannelLobbyDirectory | null = null;
   private webrtcLobbyInitPromise: Promise<void> | null = null;
   private lobbyDiscoveryActive = false;
-  private hostedHasPassword = false;
+  private readonly natDetector: NonNullable<UnifiedMultiplayerOptions['natDetector']>;
+  private unsubscribeRoomNat?: () => void;
+  private lastNatReport?: { hostPeerId: string; natType: NatType };
   private joinConfirmedByHost = false;
   private joinStartedAtMs = 0;
   private joinWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -146,6 +150,7 @@ export class UnifiedMultiplayerManager {
 
   constructor(options: UnifiedMultiplayerOptions = {}) {
     this.identity = options.identityService ?? defaultIdentityService;
+    this.natDetector = options.natDetector ?? natTypeDetector;
     this.relays = options.relayPool ?? defaultRelayPool;
     this.turn = options.turnResolver ?? defaultTurnResolver;
     this.engine = options.localEngineClient ?? defaultLocalEngineClient;
@@ -186,6 +191,7 @@ export class UnifiedMultiplayerManager {
         onHostCheckpointApplied: (cp, appliedMatchTick) => {
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
             this.markGuestJoinedByHost();
+            this.syncLocalNatType();
           }
           safeNotifyListeners(this.checkpointListeners, (l) => l(cp, appliedMatchTick));
         },
@@ -439,7 +445,6 @@ export class UnifiedMultiplayerManager {
     const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
-    this.hostedHasPassword = Boolean(options.password);
     this.joinConfirmedByHost = true;
     const caps = this.engine.getCapabilities();
     const seatEligibility = evaluateSeatEligibility(rules, caps);
@@ -448,6 +453,7 @@ export class UnifiedMultiplayerManager {
       robotId: options.robotId,
       profileId: options.profileId,
     });
+    hostMember.natType = this.localNatType();
 
     const hostedRobotParameters = this.stateSync.initForHostedRoom(options.robotParameters, {
       arenaId: options.arenaId,
@@ -474,10 +480,7 @@ export class UnifiedMultiplayerManager {
     if (publicVisible) {
       await this.ensureBcLobbyDirectory();
       if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
-      const hostedEntry = buildHostedLobbyEntry({
-        roomId, roomCode, hostName: id.displayName, format, maxMembers,
-        allowDirectControl: rules.allowDirectControl, options,
-      });
+      const hostedEntry = this.buildCurrentHostedLobbyEntry();
       this.bcLobbyDirectory?.setHostedRoom(hostedEntry);
       // Ensure WebRTC + direct MQTT lobby directory is started and receives the hosted beacon.
       void this.ensureWebRtcLobbyDirectory()
@@ -1157,7 +1160,9 @@ export class UnifiedMultiplayerManager {
     this.stateSync.clear();
     this.kickedPublicIds.clear();
     this.ch3ChunkReassembler.clear();
-    this.hostedHasPassword = false;
+    this.unsubscribeRoomNat?.();
+    this.unsubscribeRoomNat = undefined;
+    this.lastNatReport = undefined;
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = 0;
     this.localPeerId = '';
@@ -1603,9 +1608,7 @@ export class UnifiedMultiplayerManager {
     if (targets.length === 0) return;
 
     this.lastHandshakeRetryMs = nowMs;
-    const helloBytes = encodeEnvelope(
-      buildHelloReqPayload(identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId),
-    );
+    const helloBytes = encodeEnvelope(this.buildLocalHello(identity, roomCode));
     for (const targetId of targets) {
       this.sendRawChannelBytes(3, helloBytes, targetId);
     }
@@ -1620,8 +1623,10 @@ export class UnifiedMultiplayerManager {
     prevActingHostPeerId: string | null,
   ): void {
     this.syncOverlayLocalRole();
+    this.lastNatReport = undefined;
     if (isLocalActingHost) {
       if (this.isInActiveRoom()) {
+        this.syncLocalNatType();
         this.syncHostedLobbyBeacon();
       }
       return;
@@ -1647,12 +1652,52 @@ export class UnifiedMultiplayerManager {
     const roomCode = this.snapshot.roomCode;
     const selfMember = this.findSelfMember();
     if (identity && roomCode && (!selfMember || !selfMember.isVerifiedIdentity || prevActingHostPeerId === this.getSelfPeerId())) {
-      const helloBytes = encodeEnvelope(
-        buildHelloReqPayload(identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId),
-      );
+      const helloBytes = encodeEnvelope(this.buildLocalHello(identity, roomCode));
       this.sendRawChannelBytes(3, helloBytes, nextHost);
     }
+    this.syncLocalNatType();
     this.requestStateSync();
+  }
+
+  private localNatType(): NatType {
+    return this.natDetector.getSnapshot()?.natType ?? 'unknown';
+  }
+
+  private buildLocalHello(identity: LocalIdentityRecord, roomCode: string): NetEnvelopePayload {
+    return buildHelloReqPayload(
+      identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(),
+    );
+  }
+
+  /** A probe can finish between HelloReq and verification, or during a handover. */
+  private syncLocalNatType(): void {
+    const selfId = this.getSelfPeerId();
+    const member = this.snapshot.members.find((m) => m.peerId === selfId);
+    if (!member?.isVerifiedIdentity || !member.isOnline) return;
+    const natType = this.natDetector.getSnapshot()?.natType;
+    if (!natType) return;
+    if (member.natType === natType) {
+      this.lastNatReport = undefined;
+      return;
+    }
+    if (this.snapshot.isHost) {
+      this.applyMemberNatType(selfId, natType);
+      return;
+    }
+    const hostPeerId = this.getActingHostTargetPeerId();
+    if (!hostPeerId || hostPeerId === selfId) return;
+    if (this.lastNatReport?.hostPeerId === hostPeerId && this.lastNatReport.natType === natType) return;
+    if (this.sendEnvelope({ memberNetworkUpdate: { natType } }, hostPeerId)) {
+      this.lastNatReport = { hostPeerId, natType };
+    }
+  }
+
+  private applyMemberNatType(peerId: string, natType: NatType): void {
+    const member = this.snapshot.members.find((m) => m.peerId === peerId);
+    if (!member?.isVerifiedIdentity || !member.isOnline || member.natType === natType) return;
+    this.updateSnapshot({ members: this.snapshot.members.map((m) => m === member ? { ...m, natType } : m) });
+    this.commitAndBroadcastHostState();
+    this.syncHostedLobbyBeacon();
   }
 
   private async connectRoomTransports(
@@ -1661,6 +1706,12 @@ export class UnifiedMultiplayerManager {
     opEpoch: number,
   ): Promise<string> {
     const { mqttRelayUrls, nostrRelayUrls } = resolveCombinedRelays(customRelays, this.relays);
+    this.unsubscribeRoomNat = this.natDetector.subscribe(({ natType }) => {
+      if (opEpoch !== this.roomOpEpoch) return;
+      this.webrtcTransport?.setLocalNatType(natType);
+      this.syncLocalNatType();
+    });
+    void this.natDetector.detect(iceServers);
 
     this.overlayRelay?.stop();
     const localOverlay = new OverlayRelayPlane({
@@ -1721,7 +1772,9 @@ export class UnifiedMultiplayerManager {
           }
         },
         onSelfIdReady: (selfId) => {
-          if (opEpoch === this.roomOpEpoch) this.applySelfPeerId(selfId);
+          if (opEpoch !== this.roomOpEpoch) return;
+          this.applySelfPeerId(selfId);
+          this.webrtcTransport?.setLocalNatType(this.localNatType());
         },
         onPeerJoin: (peerId) => {
           if (opEpoch === this.roomOpEpoch) this.handleTransportPeerJoin(peerId, roomCode, identity, false);
@@ -1797,12 +1850,15 @@ export class UnifiedMultiplayerManager {
     }
 
     if (!this.webrtcTransport && !bcStarted) {
+      this.unsubscribeRoomNat?.();
+      this.unsubscribeRoomNat = undefined;
       localOverlay.stop();
       if (this.overlayRelay === localOverlay) this.overlayRelay = null;
       throw webrtcErr instanceof Error ? webrtcErr : new Error('No room transport could be initialized');
     }
 
     this.scheduleTurnRefresh(this.snapshot.activeIceConfig?.expiresAtUnixSec ?? null, this.nowFn());
+    this.syncLocalNatType();
     return this.webrtcTransport?.selfId || this.bcTransport?.selfId || identity.publicPlayerId;
   }
 
@@ -1912,7 +1968,7 @@ export class UnifiedMultiplayerManager {
         this.updateSnapshot({ members: [...this.snapshot.members, pending] });
       }
     } else {
-      const helloBytes = encodeEnvelope(buildHelloReqPayload(identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId));
+      const helloBytes = encodeEnvelope(this.buildLocalHello(identity, roomCode));
       this.sendRawChannelBytes(3, helloBytes, peerId);
     }
     this.hostMigration.handlePeerJoin(peerId);
@@ -2183,7 +2239,7 @@ export class UnifiedMultiplayerManager {
           metaRevision: committed.fence.metaRevision,
           arenaEpoch: committed.fence.arenaEpoch,
         });
-        this.sendEnvelope({ roomMeta: committed.meta }, peerId);
+        this.sendEnvelope({ roomMeta: committed.meta });
         this.hostMigration.broadcastCheckpoint();
         this.syncHostedLobbyBeacon();
       },
@@ -2329,6 +2385,7 @@ export class UnifiedMultiplayerManager {
           this.markGuestJoinedByHost();
         },
         onRoomCommand: (senderPeerId, cmd) => this.handleInboundRoomCommand(senderPeerId, cmd),
+        onMemberNetworkUpdate: (senderPeerId, natType) => this.applyMemberNatType(senderPeerId, natType),
         onUpdateConfig: (senderPeerId, cfg) => this.handleInboundUpdateConfig(senderPeerId, cfg),
         onSeatRejected: (rej) => {
           const reason =
@@ -2382,26 +2439,11 @@ export class UnifiedMultiplayerManager {
   }
 
   private buildCurrentHostedLobbyEntry(): RoomDirectoryEntry | null {
-    if (!this.snapshot.isHost || !this.snapshot.roomId || !this.snapshot.roomCode) return null;
     const hostName =
       this.identity.getIdentity()?.displayName ??
       this.snapshot.members.find((m) => m.isOwner)?.displayName ??
       'Host';
-    return {
-      roomId: this.snapshot.roomId,
-      roomCode: this.snapshot.roomCode,
-      roomName: this.snapshot.roomName,
-      hostName,
-      arenaId: this.snapshot.arenaId,
-      venueId: this.snapshot.venueId,
-      format: this.snapshot.format,
-      memberCount: Math.max(1, this.snapshot.members.filter((m) => m.isOnline).length),
-      maxMembers: this.snapshot.maxMembers,
-      hasPassword: this.hostedHasPassword,
-      allowDirectControl: this.snapshot.rules.allowDirectControl,
-      source: 'webrtc-public',
-      lastSeenMs: Date.now(),
-    };
+    return buildHostedLobbyEntry(this.snapshot, hostName);
   }
 
   private syncHostedLobbyBeacon(): void {
