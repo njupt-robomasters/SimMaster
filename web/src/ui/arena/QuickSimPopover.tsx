@@ -57,7 +57,6 @@ let sessionDirectParams: RobotParameters = resolveHydratedDirectParams(
 
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
-const MCU_ELECTRICAL_DEBOUNCE_MS = 250;
 
 let sessionMcuSupplyVoltageV =
   readUserPreferences().mcuSupplyVoltageV ?? DEFAULT_MCU_SUPPLY_VOLTAGE_V;
@@ -209,7 +208,6 @@ export function QuickSimPopover({
     sessionMcuBatteryResistanceMilliOhm = initial;
     return initial;
   });
-  const batteryResTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [flashingBoardId, setFlashingBoardId] = useState<string | null>(null);
   const [firmwareDrafts, setFirmwareDrafts] = useState<Record<string, string>>({});
   const [busyBoardId, setBusyBoardId] = useState<string | null>(null);
@@ -223,7 +221,9 @@ export function QuickSimPopover({
   const hasLegsCap = Boolean(activeRobot?.hasLegs);
   const sensorsUnlocked = capabilities.canBridgeWslSensors;
   const mcuUnlocked = capabilities.canRunRenodeMcu;
-  const isVehicleSwitchLocked = matchSnapshot?.stage === MatchStage.InProgress;
+  const isVehicleSwitchLocked =
+    matchSnapshot?.stage === MatchStage.InProgress ||
+    matchSnapshot?.stage === MatchStage.Paused;
 
   const engineOsPlatform = simMasterRuntime?.localEngine?.getSnapshot?.()?.osPlatform;
   const showWslRow =
@@ -325,7 +325,7 @@ export function QuickSimPopover({
     const session = simMasterRuntime?.session;
     const referee = session?.getRefereeEngine?.();
     const stage = referee?.currentStage ?? matchSnapshot?.stage ?? MatchStage.NotStarted;
-    if (stage === MatchStage.InProgress) return;
+    if (stage === MatchStage.InProgress || stage === MatchStage.Paused) return;
 
     if (commands.switchPlayerRobot) {
       void commands.switchPlayerRobot({
@@ -381,6 +381,27 @@ export function QuickSimPopover({
       const next = { ...prev, ...patch };
       sessionDirectParams = next;
       patchUserPreferences({ directControlParams: next });
+      const mcuLivePatch: {
+        wheelFriction?: number;
+        chassisUnlimitedPower?: boolean;
+        superCapEnabled?: boolean;
+        muzzleSpeedRangeMps?: number;
+        ballisticDispersionDistM?: number;
+      } = {};
+      if (patch.wheelFriction !== undefined) mcuLivePatch.wheelFriction = patch.wheelFriction;
+      if (patch.chassisUnlimitedPower !== undefined) {
+        mcuLivePatch.chassisUnlimitedPower = patch.chassisUnlimitedPower;
+      }
+      if (patch.superCapEnabled !== undefined) mcuLivePatch.superCapEnabled = patch.superCapEnabled;
+      if (patch.projectileSpeedRangeMps !== undefined) {
+        mcuLivePatch.muzzleSpeedRangeMps = patch.projectileSpeedRangeMps;
+      }
+      if (patch.dispersionDistanceM !== undefined) {
+        mcuLivePatch.ballisticDispersionDistM = patch.dispersionDistanceM;
+      }
+      if (Object.keys(mcuLivePatch).length > 0) {
+        simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.(mcuLivePatch);
+      }
       if (onDirectParamsChange) {
         onDirectParamsChange(patch);
       } else {
@@ -420,66 +441,6 @@ export function QuickSimPopover({
     });
   };
 
-  useEffect(
-    () => () => {
-      if (batteryResTimerRef.current !== null) {
-        clearTimeout(batteryResTimerRef.current);
-        batteryResTimerRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const dispatchMcuBatteryResistance = (
-    nextResistanceMilliOhm: number,
-    voltageV: number,
-    wheelFriction: number,
-  ) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(nextResistanceMilliOhm)));
-    setMcuBatteryResistanceMilliOhm(clamped);
-    sessionMcuBatteryResistanceMilliOhm = clamped;
-    patchUserPreferences({ mcuBatteryResistanceMOhm: clamped });
-
-    const bridgeExt = simMasterRuntime?.engineBridge as
-      | {
-          isMcuHilActive?: () => boolean;
-          setMcuElectricalConfig?: (patch: {
-            supplyVoltageV?: number;
-            wheelFriction?: number;
-            batteryResistanceMilliOhm?: number;
-          }) => void;
-        }
-      | undefined;
-    bridgeExt?.setMcuElectricalConfig?.({ batteryResistanceMilliOhm: clamped });
-
-    if (batteryResTimerRef.current !== null) {
-      clearTimeout(batteryResTimerRef.current);
-      batteryResTimerRef.current = null;
-    }
-    const localEngine = simMasterRuntime?.localEngine;
-    if (!bridgeExt?.isMcuHilActive?.() || !localEngine?.isConnected?.()) return;
-    const st = useAppStore.getState();
-    if (!st.lease.isSelfActiveController) return;
-
-    batteryResTimerRef.current = setTimeout(() => {
-      batteryResTimerRef.current = null;
-      const cur = useAppStore.getState();
-      if (!bridgeExt?.isMcuHilActive?.() || !localEngine?.isConnected?.()) return;
-      if (!cur.lease.isSelfActiveController) return;
-      void localEngine
-        .mcuStartHil({
-          arenaId: cur.arenaId,
-          profileId: cur.selectedProfileId,
-          robotId: cur.selectedRobotId,
-          supplyVoltage: voltageV,
-          wheelFriction,
-          batteryResistanceMilliOhm: clamped,
-          publishHz: 60,
-        })
-        .catch(() => {});
-    }, MCU_ELECTRICAL_DEBOUNCE_MS);
-  };
-
   const updateMcuSupplyVoltage = (nextVoltageV: number) => {
     setMcuSupplyVoltageV(nextVoltageV);
     sessionMcuSupplyVoltageV = nextVoltageV;
@@ -489,31 +450,39 @@ export function QuickSimPopover({
 
   const updateMcuWheelFriction = (wheelFriction: number) => {
     patchParams({ wheelFriction });
-    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({ wheelFriction });
   };
 
   const updateMcuBatteryResistance = (nextResistanceMilliOhm: number) => {
-    dispatchMcuBatteryResistance(nextResistanceMilliOhm, mcuSupplyVoltageV, params.wheelFriction);
+    const clamped = Math.max(0, Math.min(100, Math.round(nextResistanceMilliOhm)));
+    setMcuBatteryResistanceMilliOhm(clamped);
+    sessionMcuBatteryResistanceMilliOhm = clamped;
+    patchUserPreferences({ mcuBatteryResistanceMOhm: clamped });
+    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
+      batteryResistanceMilliOhm: clamped,
+    });
   };
 
   const resetMcuEnergyParams = () => {
+    setMcuSupplyVoltageV(DEFAULT_MCU_SUPPLY_VOLTAGE_V);
+    sessionMcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+    setMcuBatteryResistanceMilliOhm(DEFAULT_MCU_BATTERY_RESISTANCE_MOHM);
+    sessionMcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
+    patchUserPreferences({
+      mcuSupplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
+      mcuBatteryResistanceMOhm: DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
+    });
+    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
+      supplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
+      batteryResistanceMilliOhm: DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
+      wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
+      superCapEnabled: DEFAULT_ROBOT_PARAMETERS.superCapEnabled,
+      chassisUnlimitedPower: DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower,
+    });
     patchParams({
       wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
       superCapEnabled: DEFAULT_ROBOT_PARAMETERS.superCapEnabled,
       chassisUnlimitedPower: DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower,
     });
-    setMcuSupplyVoltageV(DEFAULT_MCU_SUPPLY_VOLTAGE_V);
-    sessionMcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
-    patchUserPreferences({ mcuSupplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V });
-    simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
-      supplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
-      wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
-    });
-    dispatchMcuBatteryResistance(
-      DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
-      DEFAULT_MCU_SUPPLY_VOLTAGE_V,
-      DEFAULT_ROBOT_PARAMETERS.wheelFriction,
-    );
   };
 
   const resetMcuSpreadParams = () => {

@@ -70,6 +70,7 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'sim.remotePoses',
   'mcu.startHil',
   'mcu.stopHil',
+  'mcu.updateConfig',
   'mcu.loadFirmware',
   'mcu.resetBoard',
   'mcu.openOcdToggle',
@@ -268,6 +269,20 @@ export interface McuStartHilPayload {
   publishHz?: number | null;
   spawnPosition?: Vec3Tuple | null;
   spawnYawRad?: number | null;
+  chassisUnlimitedPower?: boolean | null;
+  superCapEnabled?: boolean | null;
+  muzzleSpeedRangeMps?: number | null;
+  ballisticDispersionDistM?: number | null;
+}
+
+export interface McuUpdateConfigPayload {
+  wheelFriction?: number | null;
+  supplyVoltage?: number | null;
+  batteryResistanceMilliOhm?: number | null;
+  chassisUnlimitedPower?: boolean | null;
+  superCapEnabled?: boolean | null;
+  muzzleSpeedRangeMps?: number | null;
+  ballisticDispersionDistM?: number | null;
 }
 
 export interface McuStopHilPayload {
@@ -532,6 +547,7 @@ export interface LocalEngineClientPayloadMap {
   'sim.remotePoses': SimRemotePosesPayload;
   'mcu.startHil': McuStartHilPayload;
   'mcu.stopHil': McuStopHilPayload;
+  'mcu.updateConfig': McuUpdateConfigPayload;
   'mcu.loadFirmware': McuLoadFirmwarePayload;
   'mcu.resetBoard': McuResetBoardPayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;

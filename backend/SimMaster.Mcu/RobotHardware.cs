@@ -46,6 +46,12 @@ public sealed class RobotHardware : IDisposable
     public float SpeedMps => launcher?.SpeedMps ?? 0;
     public float RateHz => launcher?.RateHz ?? 0;
 
+    public void ResetEnergy()
+    {
+        energy.Reset();
+        cap?.MaintainFullCharge();
+    }
+
     public RobotHardware(RenodeSession session, EcuPackage ecu, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, CancellationToken ownership = default)
     {

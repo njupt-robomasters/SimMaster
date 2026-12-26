@@ -171,12 +171,21 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(useAppStore.getState().renderQuality.preset).toBe('ultra');
   });
 
-  it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches batteryResistanceMilliOhm to mcuStartHil', () => {
-    vi.useFakeTimers();
+  it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches live mcu.updateConfig WITHOUT cold-rebooting mcuStartHil', () => {
     const startHilSpy = vi.fn().mockResolvedValue({ running: true });
+    const updateConfigSpy = vi.fn().mockReturnValue(true);
     vi.spyOn(simMasterRuntime.engineBridge, 'isMcuHilActive').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
+    vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
+    useAppStore.getState().setLease({
+      activeControllerClientId: 'self',
+      activeControllerKind: 'browser',
+      activeControllerLabel: 'Self',
+      isSelfActiveController: true,
+      connectedClientsCount: 1,
+      leaseEpoch: 1,
+    });
 
     const container = mount(
       <QuickSimPopover
@@ -197,14 +206,12 @@ describe('Native Parity UI & Controls Suite', () => {
     const resSlider = energyCard?.querySelector<HTMLInputElement>('input[type="range"][min="0"][max="100"]') ?? null;
     setRangeValue(resSlider, '65');
 
-    act(() => {
-      vi.advanceTimersByTime(300);
-    });
-    expect(startHilSpy).toHaveBeenCalledWith(
+    expect(updateConfigSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         batteryResistanceMilliOhm: 65,
       }),
     );
+    expect(startHilSpy).not.toHaveBeenCalled();
   });
 
   it('5. AlgorithmPeripheralsSection renders 定位 buttons (camera & lidar) and USB 串口 dialout hint + copy command + mount error', () => {

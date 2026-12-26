@@ -3,7 +3,12 @@ import { MatchStage } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { ArenaHudRootProps, PenaltyScreenState, SupplyModalMode } from './hudTypes';
-import { computeHudScale, getRobotFullLabel, getRobotShortCode } from './hudUtils';
+import {
+  computeHudScale,
+  computeImmediateRespawnCost,
+  getRobotFullLabel,
+  getRobotShortCode,
+} from './hudUtils';
 import { TopScoreboardBar } from './TopScoreboardBar';
 import { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 import { HeatReticleCanvas } from './HeatReticleCanvas';
@@ -260,10 +265,41 @@ export function ArenaHudRoot({
 
   const handleQuickKey = (code: string) => {
     if (code === 'KeyO' || code === 'KeyI') {
-      setSupplyModal(activeSupplyModal === 'ammo' ? 'none' : 'ammo');
+      const st = useAppStore.getState();
+      if (st.openOverlays.playerSettings) {
+        st.closeOverlay('playerSettings');
+        setSupplyModal('ammo');
+      } else {
+        setSupplyModal(activeSupplyModal === 'ammo' ? 'none' : 'ammo');
+      }
     } else if (code === 'KeyH') {
-      setSupplyModal(activeSupplyModal === 'hp' ? 'none' : 'hp');
+      const st = useAppStore.getState();
+      if (st.openOverlays.playerSettings) {
+        st.closeOverlay('playerSettings');
+        setSupplyModal('hp');
+      } else {
+        setSupplyModal(activeSupplyModal === 'hp' ? 'none' : 'hp');
+      }
     } else if (code === 'F1') {
+      const targetRobot = localRobot ?? possessedRobot;
+      const isPractice =
+        snapshot.stage === MatchStage.NotStarted ||
+        snapshot.stage === MatchStage.Preparation ||
+        snapshot.stage === MatchStage.SelfCheck ||
+        snapshot.stage === MatchStage.Countdown5s;
+      const teamGold = targetRobot?.team === 'blue' ? snapshot.blueGold : snapshot.redGold;
+      const canBuyRespawn = Boolean(
+        !resolvedIsSpectator &&
+          snapshot.arenaId === 'rmuc2027_7v7' &&
+          snapshot.stage !== MatchStage.Settlement &&
+          snapshot.stage !== MatchStage.Paused &&
+          targetRobot &&
+          !targetRobot.isAlive &&
+          targetRobot.isOnline &&
+          !targetRobot.isRedCardEjected &&
+          (isPractice || teamGold >= computeImmediateRespawnCost(snapshot.elapsedSeconds, targetRobot.level)),
+      );
+      if (!canBuyRespawn) return;
       setSupplyModal(activeSupplyModal === 'respawn' ? 'none' : 'respawn');
     } else if (code === 'KeyR') {
       onPlayerAction?.('upright-robot');
@@ -271,12 +307,29 @@ export function ArenaHudRoot({
     onQuickKeyAction?.(code);
   };
 
-  // Official Heavy (slot #1 重装) I-key opens 42mm supply modal cleanly alongside Infantry O-key
+  // Official Heavy (slot #1 重装) I-key opens 42mm supply modal cleanly alongside Infantry O-key,
+  // including direct P/H -> I mutual-exclusion modal switching.
   const isLocalHeavy = Boolean(
     !resolvedIsSpectator && (localRobot ?? possessedRobot) && (localRobot ?? possessedRobot)!.robotId % 100 === 1,
   );
+  const isLocalDeadOverlay = Boolean(
+    !resolvedIsSpectator &&
+      localRobot &&
+      !localRobot.isAlive &&
+      localRobot.isOnline &&
+      !localRobot.isRedCardEjected &&
+      snapshot.stage !== MatchStage.Settlement,
+  );
   useEffect(() => {
-    if (!isLocalHeavy || isYellowScreenBlocked || activeSupplyModal !== 'none') return;
+    if (
+      !isLocalHeavy ||
+      isYellowScreenBlocked ||
+      isLocalDeadOverlay ||
+      snapshot.stage === MatchStage.Settlement ||
+      activeSupplyModal === 'ammo'
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyI') return;
       const target = e.target as HTMLElement | null;
@@ -289,19 +342,26 @@ export function ArenaHudRoot({
           return;
         }
       }
+      const st = useAppStore.getState();
+      if (st.openOverlays.settings || st.openOverlays.identityModal || st.openOverlays.touchEditor) {
+        return;
+      }
       if (
         typeof document !== 'undefined' &&
-        document.querySelector('[data-player-settings-panel], [data-settlement-overlay], [data-identity-modal]')
+        document.querySelector('[data-settlement-overlay], [data-identity-modal]')
       ) {
         return;
       }
       e.preventDefault();
+      if (st.openOverlays.playerSettings) {
+        st.closeOverlay('playerSettings');
+      }
       setSupplyModal('ammo');
       onQuickKeyAction?.('KeyI');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isLocalHeavy, isYellowScreenBlocked, activeSupplyModal, onQuickKeyAction]);
+  }, [isLocalHeavy, isYellowScreenBlocked, isLocalDeadOverlay, snapshot.stage, activeSupplyModal, onQuickKeyAction]);
 
   return (
     <div

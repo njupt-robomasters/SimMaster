@@ -168,7 +168,9 @@ internal static class McuHilBridgeSupport
             double powerLimitW = FiniteNonNeg(r.ChassisPowerLimitWatts > 0 ? r.ChassisPowerLimitWatts : r.ChassisPowerWatts);
             double baseCooling = FiniteNonNeg(r.BaseCoolingRate ?? r.CoolingRate);
             bool isWeak = FiniteNonNeg(r.WeaknessRemainingSeconds) > 0;
-            bool isFireLocked = FiniteNonNeg(r.FireLockRemainingSeconds) > 0 || r.IsHeatLocked || isWeak;
+            bool isMatchFireLocked = r.IsMatchFireLocked ?? false;
+            double fireLockRemaining = FiniteNonNeg(r.FireLockRemainingSeconds);
+            bool isFireLocked = isMatchFireLocked || fireLockRemaining > 0 || r.IsHeatLocked || isWeak;
 
             units.Add(new RobotMatchUnitState(
                 Slot: rSlot,
@@ -179,6 +181,8 @@ internal static class McuHilBridgeSupport
                 IsOnline: r.IsOnline,
                 Level: Math.Max(1, r.Level),
                 HasEverJoined: r.HasParticipated ?? r.IsOnline,
+                YellowWindowSeconds: FiniteNonNeg(r.YellowWindowSeconds ?? 0),
+                ScreenBlockSeconds: FiniteNonNeg(r.ScreenBlockSeconds ?? 0),
                 ChassisCutSeconds: Math.Max(FiniteNonNeg(r.ChassisCutSeconds), FiniteNonNeg(r.OverpowerRemainingSeconds)))
             {
                 Heat = FiniteNonNeg(r.CurrentHeat),
@@ -187,6 +191,8 @@ internal static class McuHilBridgeSupport
                 AllowedAmmo = r.AmmoRemaining,
                 ReserveAmmo = Math.Max(0, r.AmmoReserve),
                 ChassisPowerWatts = (int)Math.Round(powerLimitW, MidpointRounding.AwayFromZero),
+                FireLockRemainingSeconds = fireLockRemaining,
+                IsMatchFireLocked = isMatchFireLocked,
                 IsFireLocked = isFireLocked,
                 IsHeatLocked = r.IsHeatLocked,
                 IsLoggedOut = !r.IsOnline,
@@ -362,7 +368,11 @@ internal static class McuHilBridgeSupport
         string debugBoard,
         double batteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm,
         ReadOnlySpan<RemoteRobotObstacle> remoteObstacles = default,
-        HilRobotPoseSnapshot? preCapturedPose = null)
+        HilRobotPoseSnapshot? preCapturedPose = null,
+        bool chassisUnlimitedPower = false,
+        bool superCapEnabled = true,
+        double muzzleSpeedRangeMps = 0.0,
+        int ballisticDispersionDistM = 0)
     {
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0
             ? (RobotSlotId)ctx.RobotId
@@ -406,21 +416,28 @@ internal static class McuHilBridgeSupport
         var effectivePhase = refereeState.Match.Phase == MatchPhase.Paused
             ? refereeState.Match.PausedFromPhase
             : refereeState.Match.Phase;
-        bool tripEnabled = refereeState.Match.Format != MatchFormat.FreeRoam
+        bool powerLimitEnabled = !chassisUnlimitedPower;
+        bool tripEnabled = powerLimitEnabled
+            && refereeState.Match.Format != MatchFormat.FreeRoam
             && effectivePhase is MatchPhase.Preparation or MatchPhase.Running;
 
         var powerProfile = new PowerControlProfile(
-            Enabled: true,
+            Enabled: powerLimitEnabled,
             MaxPowerW: refereeState.PowerLimitW > 0 ? refereeState.PowerLimitW : 60,
-            SuperCapEnabled: true,
+            SuperCapEnabled: superCapEnabled,
             WheelFriction: friction,
             TripEnabled: tripEnabled,
             DrivePowered: refereeState.Ports.Chassis);
 
+        float safeSpeedRange = double.IsFinite(muzzleSpeedRangeMps) && muzzleSpeedRangeMps > 0
+            ? AppSettings.NormalizeProjectileSpeedRangeMps((float)muzzleSpeedRangeMps)
+            : 0f;
+        int safeDispersionDist = Math.Clamp(ballisticDispersionDistM, 0, 20);
+
         return new McuInputs(
             Referee: refereeState,
             Power: powerProfile,
-            Dispersion: new BallisticDispersion(0f, 0),
+            Dispersion: new BallisticDispersion(safeSpeedRange, safeDispersionDist),
             Voltage: voltage,
             Friction: friction,
             WorldFrozen: refereeState.Match.Phase == MatchPhase.Paused,

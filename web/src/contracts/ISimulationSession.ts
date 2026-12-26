@@ -65,6 +65,7 @@ export interface MatchRobotSnapshot {
   hasCustomPerformanceOverride?: boolean;
   isDisabled: boolean;
   isHeatLocked: boolean;
+  isMatchFireLocked?: boolean;
   isRedCardEjected: boolean;
   /** Real-time 2027 24V chassis power rail state (`0x0201` bit 1). */
   chassisPowerOn?: boolean;
@@ -73,6 +74,7 @@ export interface MatchRobotSnapshot {
   /** Real-time 2027 24V shooter (17mm/42mm) power rail state (`0x0201` bit 2). */
   shooterPowerOn?: boolean;
   yellowCards: number;
+  yellowWindowSeconds?: number;
   screenBlockSeconds?: number;
   /** Yellow-card HP deduction percentage for active screen block (e.g. 15 or 30). */
   penaltyPercent?: number;

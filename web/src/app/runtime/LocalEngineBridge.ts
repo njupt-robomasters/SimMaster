@@ -22,6 +22,7 @@ import { offlineLogger } from '@/logging';
 import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
 import { setDefaultSimRenderEngineTransport } from '@/render/SimRenderShmBackend';
+import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState, Vt13ControlState } from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
@@ -210,9 +211,11 @@ export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): Ma
       weaknessRemainingSeconds: Math.max(0, safeFinite(r.weaknessRemainingSeconds)),
       fireLockRemainingSeconds: Math.max(0, safeFinite(r.fireLockRemainingSeconds)),
       yellowCards: Math.max(0, safeInt(r.yellowCards)),
+      ...(r.yellowWindowSeconds !== undefined ? { yellowWindowSeconds: Math.max(0, safeFinite(r.yellowWindowSeconds)) } : {}),
       ...(r.screenBlockSeconds !== undefined ? { screenBlockSeconds: Math.max(0, safeFinite(r.screenBlockSeconds)) } : {}),
       ...(r.penaltyPercent !== undefined ? { penaltyPercent: Math.max(0, safeInt(r.penaltyPercent)) } : {}),
       ...(r.penaltyOffenderId !== undefined ? { penaltyOffenderId: Math.max(0, safeInt(r.penaltyOffenderId)) } : {}),
+      ...(r.isMatchFireLocked !== undefined ? { isMatchFireLocked: Boolean(r.isMatchFireLocked) } : {}),
       damageDealt: Math.max(0, safeInt(r.damageDealt)),
       kills: Math.max(0, safeInt(r.kills)),
       rfidMask1: safeUint32(r.rfidMask1),
@@ -370,7 +373,7 @@ const PROP_SYNC_MIN_INTERVAL_MS = 50; // 20 Hz max
 const REFEREE_SYNC_MIN_INTERVAL_MS = 100; // 10 Hz max
 const HANDOFF_DETECT_TIMEOUT_MS = 6000;
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
-const MCU_ELECTRICAL_DEBOUNCE_MS = 250;
+const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 
 type IncomingHandoffIpcPayload =
   | string
@@ -457,7 +460,12 @@ export class LocalEngineBridge {
   private activeHilKey: string | null = null;
   private hilSyncSeq = 0;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+  private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
   private mcuWheelFriction: number | null = null;
+  private mcuChassisUnlimitedPower = DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower;
+  private mcuSuperCapEnabled = DEFAULT_ROBOT_PARAMETERS.superCapEnabled;
+  private mcuMuzzleSpeedRangeMps = DEFAULT_ROBOT_PARAMETERS.projectileSpeedRangeMps;
+  private mcuBallisticDispersionDistM = DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM;
   private mcuConfigDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPropSyncMs = 0;
   private lastRemotePosesSyncMs = 0;
@@ -783,12 +791,24 @@ export class LocalEngineBridge {
     return this.mcuSupplyVoltageV;
   }
 
+  getMcuBatteryResistanceMilliOhm(): number {
+    return this.mcuBatteryResistanceMilliOhm;
+  }
+
   setMcuSupplyVoltage(voltageV: number, options?: { debounceMs?: number }): void {
     this.setMcuElectricalConfig({ supplyVoltageV: voltageV }, options);
   }
 
   setMcuElectricalConfig(
-    patch: { supplyVoltageV?: number; wheelFriction?: number },
+    patch: {
+      supplyVoltageV?: number;
+      batteryResistanceMilliOhm?: number;
+      wheelFriction?: number;
+      chassisUnlimitedPower?: boolean;
+      superCapEnabled?: boolean;
+      muzzleSpeedRangeMps?: number;
+      ballisticDispersionDistM?: number;
+    },
     options?: { debounceMs?: number },
   ): void {
     let changed = false;
@@ -799,6 +819,16 @@ export class LocalEngineBridge {
         changed = true;
       }
     }
+    if (
+      patch.batteryResistanceMilliOhm !== undefined &&
+      Number.isFinite(patch.batteryResistanceMilliOhm)
+    ) {
+      const clamped = Math.max(0, Math.min(100, Math.round(patch.batteryResistanceMilliOhm)));
+      if (clamped !== this.mcuBatteryResistanceMilliOhm) {
+        this.mcuBatteryResistanceMilliOhm = clamped;
+        changed = true;
+      }
+    }
     if (patch.wheelFriction !== undefined && Number.isFinite(patch.wheelFriction)) {
       const clamped = Math.max(0.01, Math.min(3.0, Math.round(patch.wheelFriction * 100) / 100));
       if (clamped !== this.mcuWheelFriction) {
@@ -806,17 +836,58 @@ export class LocalEngineBridge {
         changed = true;
       }
     }
+    if (
+      patch.chassisUnlimitedPower !== undefined &&
+      patch.chassisUnlimitedPower !== this.mcuChassisUnlimitedPower
+    ) {
+      this.mcuChassisUnlimitedPower = Boolean(patch.chassisUnlimitedPower);
+      changed = true;
+    }
+    if (
+      patch.superCapEnabled !== undefined &&
+      patch.superCapEnabled !== this.mcuSuperCapEnabled
+    ) {
+      this.mcuSuperCapEnabled = Boolean(patch.superCapEnabled);
+      changed = true;
+    }
+    if (
+      patch.muzzleSpeedRangeMps !== undefined &&
+      Number.isFinite(patch.muzzleSpeedRangeMps)
+    ) {
+      const clamped = Math.max(0, Math.min(5, Math.round(patch.muzzleSpeedRangeMps * 10) / 10));
+      if (clamped !== this.mcuMuzzleSpeedRangeMps) {
+        this.mcuMuzzleSpeedRangeMps = clamped;
+        changed = true;
+      }
+    }
+    if (
+      patch.ballisticDispersionDistM !== undefined &&
+      Number.isFinite(patch.ballisticDispersionDistM)
+    ) {
+      const clamped = Math.max(0, Math.min(20, Math.round(patch.ballisticDispersionDistM)));
+      if (clamped !== this.mcuBallisticDispersionDistM) {
+        this.mcuBallisticDispersionDistM = clamped;
+        changed = true;
+      }
+    }
     if (!changed || this.disposed || !this.isMcuHilActive()) return;
     if (!useAppStore.getState().lease.isSelfActiveController) return;
 
-    const delayMs = options?.debounceMs ?? MCU_ELECTRICAL_DEBOUNCE_MS;
+    const delayMs = options?.debounceMs ?? 0;
     this.clearMcuConfigDebounceTimer();
     const applyNow = () => {
       this.mcuConfigDebounceTimer = null;
       if (this.disposed || !this.isMcuHilActive()) return;
-      const st = useAppStore.getState();
-      if (!st.lease.isSelfActiveController) return;
-      this.dispatchMcuStartHil(this.activeHilKey ?? `${st.arenaId}|${st.selectedProfileId}|${st.selectedRobotId}`);
+      if (!useAppStore.getState().lease.isSelfActiveController) return;
+      this.localEngine.sendMcuUpdateConfig({
+        supplyVoltage: this.mcuSupplyVoltageV,
+        batteryResistanceMilliOhm: this.mcuBatteryResistanceMilliOhm,
+        ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
+        chassisUnlimitedPower: this.mcuChassisUnlimitedPower,
+        superCapEnabled: this.mcuSuperCapEnabled,
+        muzzleSpeedRangeMps: this.mcuMuzzleSpeedRangeMps,
+        ballisticDispersionDistM: this.mcuBallisticDispersionDistM,
+      });
     };
     if (delayMs <= 0) {
       applyNow();
@@ -915,7 +986,12 @@ export class LocalEngineBridge {
         profileId: s.selectedProfileId,
         robotId: s.selectedRobotId,
         supplyVoltage: this.mcuSupplyVoltageV,
+        batteryResistanceMilliOhm: this.mcuBatteryResistanceMilliOhm,
         ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
+        chassisUnlimitedPower: this.mcuChassisUnlimitedPower,
+        superCapEnabled: this.mcuSuperCapEnabled,
+        muzzleSpeedRangeMps: this.mcuMuzzleSpeedRangeMps,
+        ballisticDispersionDistM: this.mcuBallisticDispersionDistM,
         ...(spawnPose ? { spawnPosition: spawnPose.position, spawnYawRad: spawnPose.yawRad } : {}),
         publishHz: 60,
       })
