@@ -6,6 +6,8 @@ import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCata
 export interface OscilloscopeCanvasProps {
   visibleSamples: readonly OscilloscopeSample[];
   activeChannels: readonly ResolvedScopeChannel[];
+  /** Total added channels (including hidden ones), used to tailor the empty-state guidance. */
+  totalChannelCount?: number;
   timebaseSec: number;
   autoScale: boolean;
   normalize: boolean;
@@ -24,7 +26,7 @@ function drawScopeCanvas(
   cursorRatio: number | null,
 ): void {
   const rect = canvas.getBoundingClientRect();
-  const width = Math.max(220, Math.floor(rect.width));
+  const width = Math.max(160, Math.floor(rect.width));
   const height = Math.max(160, Math.floor(rect.height));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
@@ -61,15 +63,8 @@ function drawScopeCanvas(
     ctx.stroke();
   }
 
+  // Do not draw bogus axes, ticks, or demo waves when there are no active channels or samples
   if (visibleSamples.length < 2 || activeChannels.length === 0) {
-    ctx.fillStyle = '#9BC2DA';
-    ctx.font = '12px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    const msg =
-      activeChannels.length === 0
-        ? '请在左侧勾选开启至少一条波形通道'
-        : '暂无波形采样 · 进入赛场后自动采集实时遥测';
-    ctx.fillText(msg, padLeft + plotW / 2, padTop + plotH / 2);
     return;
   }
 
@@ -150,9 +145,10 @@ function drawScopeCanvas(
       chSpan = Number.isFinite(mx) && mx > mn ? mx - mn : 1;
     }
 
+    const isDiscreteStep = ch.signal.categoryId === 'referee';
     ctx.strokeStyle = ch.color;
     ctx.lineWidth = 1.9;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = isDiscreteStep ? 'miter' : 'round';
     ctx.lineCap = 'round';
     ctx.beginPath();
     let started = false;
@@ -169,6 +165,10 @@ function drawScopeCanvas(
         ctx.moveTo(x, y);
         started = true;
       } else {
+        if (isDiscreteStep && y !== lastY) {
+          // Zero-order hold (step-after staircase) for discrete referee downlink packets
+          ctx.lineTo(x, lastY);
+        }
         ctx.lineTo(x, y);
       }
       lastX = x;
@@ -201,6 +201,7 @@ function drawScopeCanvas(
 export function OscilloscopeCanvas({
   visibleSamples,
   activeChannels,
+  totalChannelCount,
   timebaseSec,
   autoScale,
   normalize,
@@ -209,6 +210,16 @@ export function OscilloscopeCanvas({
   onCursorRatioChange,
 }: OscilloscopeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const totalChannels = totalChannelCount ?? activeChannels.length;
+  const hasPlottableWaveform = activeChannels.length > 0 && visibleSamples.length >= 2;
+  const emptyPrompt =
+    totalChannels === 0
+      ? '暂未添加信号，请从左侧选择报文并点击「+ 添加」'
+      : activeChannels.length === 0
+        ? '请在右侧勾选开启至少一条波形通道'
+        : visibleSamples.length < 2
+          ? '暂无波形采样 · 进入赛场后自动采集实时遥测'
+          : null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -232,21 +243,34 @@ export function OscilloscopeCanvas({
 
   return (
     <div
-      className="flex-1 min-w-0 flex flex-col rounded-[6px] border border-[#233C55] overflow-hidden bg-[#06101B]"
+      className="flex-1 min-w-0 md:min-w-[240px] flex flex-col rounded-[6px] border border-[#233C55] overflow-hidden bg-[#06101B]"
       data-scope-plot-panel
       data-active-channels={activeChannels.map((c) => c.signal.fieldName).join(',')}
     >
-      <canvas
-        ref={canvasRef}
-        data-scope-canvas
-        className="flex-1 w-full h-full cursor-crosshair"
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left - 48) / Math.max(1, rect.width - 62);
-          onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
-        }}
-        onMouseLeave={() => onCursorRatioChange(null)}
-      />
+      <div className="relative flex-1 min-h-0">
+        <canvas
+          ref={canvasRef}
+          data-scope-canvas
+          className={`block w-full h-full ${hasPlottableWaveform ? 'cursor-crosshair' : 'cursor-default'}`}
+          onMouseMove={(e) => {
+            if (!hasPlottableWaveform) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = (e.clientX - rect.left - 48) / Math.max(1, rect.width - 62);
+            onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
+          }}
+          onMouseLeave={() => onCursorRatioChange(null)}
+        />
+        {emptyPrompt && (
+          <div
+            className="pointer-events-none absolute inset-0 flex items-center justify-center px-5 text-center select-none"
+            data-scope-empty-prompt
+          >
+            <div className="px-3.5 py-2 rounded-[6px] bg-[#081523]/88 border border-[#233C55]/85 text-[12px] text-[#9BC2DA] leading-relaxed shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
+              {emptyPrompt}
+            </div>
+          </div>
+        )}
+      </div>
       {cursorSample && activeChannels.length > 0 && (
         <div
           className="px-2.5 py-1.5 bg-[#091625] border-t border-[#1D354D] flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.2px] text-[#C5D8EC]"

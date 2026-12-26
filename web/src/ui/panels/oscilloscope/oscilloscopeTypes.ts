@@ -2,6 +2,19 @@ export type ScopeTabId = 'waveform' | 'indicators';
 
 export type ScopeCategoryId = 'referee' | 'motor' | 'battery' | 'capacitor';
 
+export type ScopeWireType =
+  | 'uint8'
+  | 'uint16'
+  | 'uint32'
+  | 'uint64'
+  | 'int16'
+  | 'float32'
+  | 'bitfield'
+  | 'bool'
+  | 'float64';
+
+export type ScopeQuantizeRounding = 'round' | 'ceil' | 'trunc';
+
 export interface ScopeCategoryDef {
   id: ScopeCategoryId;
   label: string;
@@ -21,6 +34,13 @@ export interface ScopePacketDef {
   displayLabel: string;
   /** Cadence badge matching Native diagnostics (e.g. `周期 · 10 Hz`, `触发报文`) */
   cadenceLabel: string;
+  /**
+   * Discrete downlink frequency in Hz matching native `RefereeLink.cs` Schedule:
+   * - Positive integer (`1`, `3`, `10`): periodic zero-order hold at `hz`.
+   * - `0`: event-triggered packet (holds last transmitted value until event occurs).
+   * - `undefined`: real-time continuous telemetry (motor / battery / capacitor).
+   */
+  hz?: number;
   /** Event-triggered packet indicator */
   triggered?: boolean;
 }
@@ -36,6 +56,14 @@ export interface RefereeSignalDef {
   zhLabel: string;
   /** Short source tag (e.g. `0x0201`, `MOTOR`, `BAT`, `CAP`) */
   packetCode: string;
+  /** Exact binary C wire type (`uint8`/`uint16`/`uint32`/`uint64`/`int16`/`float32`/`bitfield`/`bool`) or `float64` for continuous telemetry */
+  wireType: ScopeWireType;
+  /** Optional rounding rule matching native `RefereeLink.Downlink.cs` (defaults to away-from-zero `'round'`) */
+  quantizeRounding?: ScopeQuantizeRounding;
+  /** Optional bitmask applied after integer quantization (e.g. 4-bit `0x0F`) */
+  bitMask?: number;
+  /** Optional bitfield upper clamp (e.g. 11-bit `2047`) */
+  maxValue?: number;
   unit: string;
   precision: number;
   /** Optional aliases accepted when reading legacy OscilloscopeSample.values keys */
