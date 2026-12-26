@@ -193,13 +193,13 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     const popover = container.querySelector('[data-quick-audio-popover]');
     expect(popover).not.toBeNull();
     expect(popover!.textContent).toContain('全局静音');
-    expect(popover!.textContent).toContain('音效音量');
+    expect(popover!.textContent).toContain('音量');
     expect(popover!.textContent).toContain('背景音乐');
     expect(popover!.textContent).not.toContain('SFX 75%');
     expect(popover!.querySelectorAll('[data-tactical-number-slider]').length).toBe(2);
 
     // Adjust SFX & BGM sliders (0..100%)
-    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音效音量"]');
+    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音量"]');
     const bgmSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="背景音乐"]');
     expect(sfxSlider).not.toBeNull();
     expect(bgmSlider).not.toBeNull();

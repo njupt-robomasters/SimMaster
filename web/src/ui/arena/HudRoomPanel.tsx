@@ -7,6 +7,7 @@ import {
   assignFormationSlotWithSwap,
   createDefaultTeamFormation,
   formations3v3Equal,
+  getDefaultLobbyRulesForMode,
   resolveTeam3v3Formation,
   type ArenaId,
   type Formation3v3SlotKey,
@@ -33,6 +34,7 @@ import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFo
 import {
   RoomMembersAndAdminsSection,
   formatMemberDisplayUid,
+  isProtectedRoomAuthority,
   isRoomMemberSpectator,
   partitionAndSortRoomMembers,
   selectRemovableRegularMemberPeerIds,
@@ -62,6 +64,7 @@ export {
   deriveHostMigrationStatus,
   formatMemberDisplayUid,
   formatMeshStatusOneLine,
+  getDefaultLobbyRulesForMode,
   isRoomMemberSpectator,
   partitionAndSortRoomMembers,
   resolveFormationPermissions,
@@ -71,27 +74,6 @@ export {
   sortRoomMembers,
 };
 export type { HostMigrationStatus, RoomPanelTabId };
-
-export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
-  const solo = !isMultiplayer;
-  const minimapVisibility = solo
-    ? 2
-    : arenaId === 'rmuc2027_7v7' || arenaId === 'lab_flat'
-      ? 1
-      : 0;
-  return {
-    allowDirectControl: true,
-    allowExtraCameras: solo,
-    allowManualSentryControl: solo,
-    allowRobotUpright: solo,
-    allowDebugMode: false,
-    minimapVisibility,
-    allowOverheadHealthBars: solo,
-    showEnemyInfo: solo,
-    allowReturnToSpawn: solo,
-    followHostRobotParams: !solo,
-  };
-}
 
 export interface HudRoomPanelProps {
   hostMigration?: HostMigrationStatus;
@@ -429,7 +411,13 @@ export function HudRoomPanel({
   const handleToggleAdmin = (peerId: string, nextAdmin: boolean) => {
     if (!(isLocalHost || isLocalActingHost)) return;
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    if (!target || target.isOwner || target.peerId === selfPeerId) return;
+    const targetIsProtected = Boolean(target && isProtectedRoomAuthority(target, { actingHostPeerId }));
+    const targetIsSelf = Boolean(
+      target &&
+        (target.peerId === selfPeerId ||
+          (identity?.publicPlayerId && target.publicPlayerId === identity.publicPlayerId)),
+    );
+    if (!target || targetIsProtected || targetIsSelf) return;
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === peerId ? { ...m, isAdmin: nextAdmin } : m)));
     if (commands.setMemberAdmin) {
       void commands.setMemberAdmin(peerId, nextAdmin);
@@ -466,8 +454,13 @@ export function HudRoomPanel({
 
   const handleKickMember = (peerId: string) => {
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    const targetIsHostOrActing = Boolean(target && (target.isOwner || target.isOriginalOwner || target.isActingHost || target.peerId === actingHostPeerId));
-    if (!target || targetIsHostOrActing || target.peerId === selfPeerId) return;
+    const targetIsHostOrActing = Boolean(target && isProtectedRoomAuthority(target, { actingHostPeerId }));
+    const targetIsSelf = Boolean(
+      target &&
+        (target.peerId === selfPeerId ||
+          (identity?.publicPlayerId && target.publicPlayerId === identity.publicPlayerId)),
+    );
+    if (!target || targetIsHostOrActing || targetIsSelf) return;
     if (!(isLocalHost || isLocalActingHost) && (!isLocalAdmin || target.isAdmin)) return;
     if (commands.kickMember) {
       void commands.kickMember(peerId);
@@ -529,13 +522,15 @@ export function HudRoomPanel({
   const otherOnlineCount = effectiveMembers.filter((m) => m.isOnline && m.peerId !== selfPeerId).length;
   const startHostedRoom = useCallback(async (idRecord: PlayerIdentityRecord) => {
     const st = useAppStore.getState();
+    const nextRules = getDefaultLobbyRulesForMode(st.arenaId, true);
+    st.setLobbyRules(nextRules);
     setEnablingMultiplayer(true);
     try {
       await st.commands.createRoom?.({
         roomName: `${idRecord.displayName}的房间`,
         arenaId: st.arenaId,
         venueId: st.venueId,
-        rules: st.lobbyRules,
+        rules: nextRules,
         preserveArenaSession: true,
       });
     } finally {
@@ -550,8 +545,12 @@ export function HudRoomPanel({
       if (isLocalHost) await mp?.closeRoom?.();
       else await mp?.leaveRoom?.();
     } catch { /* fallback to solo cleanly */ }
+    const st = useAppStore.getState();
+    const soloRules = getDefaultLobbyRulesForMode(st.arenaId, false);
     setCurrentRoom(null);
     setRoomMembers([]);
+    st.setLobbyRules(soloRules);
+    syncRulesToCommands(soloRules);
     pushToast('info', '已关闭联机，切回单机模式');
   };
 
@@ -589,8 +588,7 @@ export function HudRoomPanel({
       style={{ top: anchorPos.top, left: anchorPos.left, width: 460, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}>
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={migration.isMigrated ? SM_THEME.amber : SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
         <RoomPopoverHeader
-          activeTab={activeTab} onTabChange={setActiveTab} roomCode={currentRoom ? roomCode : undefined} copiedKey={copiedKey}
-          onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'code', '房间号'); }}
+          activeTab={activeTab} onTabChange={setActiveTab}
           onClose={() => setExpanded(false)}
         />
         <RoomMigrationBanner migration={migration} />

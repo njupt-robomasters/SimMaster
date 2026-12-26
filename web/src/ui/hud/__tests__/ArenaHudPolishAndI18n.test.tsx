@@ -233,7 +233,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     const audioEn = renderEn(React.createElement(QuickAudioPopover, { onClose: () => {} }));
     expect(audioEn).toContain('Audio Control');
     expect(audioEn).toContain('Mute All');
-    expect(audioEn).toContain('SFX Volume');
+    expect(audioEn).toContain('Volume');
     expect(audioEn).toContain('BGM Volume');
     expect(audioEn).toContain('Test');
     expect(audioEn).not.toContain('音频控制');
@@ -251,7 +251,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     expect(fairnessEn).toContain('Read-only: only the host and admins can modify room fairness settings');
     expect(fairnessEn).toContain('Arena Map');
     expect(fairnessEn).toContain('Flat');
-    expect(fairnessEn).toContain('Match &amp; Control Rules');
+    expect(fairnessEn).toContain('Control Rules');
     expect(fairnessEn).toContain('Allow Direct Control');
     expect(fairnessEn).toContain('Visibility &amp; Info');
     expect(fairnessEn).toContain('Minimap Visibility');

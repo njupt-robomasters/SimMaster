@@ -19,8 +19,8 @@ const CONTROL_RULE_ROWS: ReadonlyArray<{
   i18nKey: string;
 }> = [
   { key: 'allowDirectControl', i18nKey: 'web.room.ruleAllowDirect' },
-  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
   { key: 'allowManualSentryControl', i18nKey: 'web.room.ruleManualSentry' },
+  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
   { key: 'allowRobotUpright', i18nKey: 'web.room.ruleRobotUpright' },
   { key: 'allowReturnToSpawn', i18nKey: 'web.room.ruleReturnSpawn' },
 ];

@@ -100,7 +100,7 @@ describe('Native Parity UI & Controls Suite', () => {
     ) ?? null;
     click(openMatchTab);
     const launchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('开房并进入'),
+      b.textContent?.includes('创建房间并加入'),
     ) ?? null;
     click(launchBtn);
     expect(createRoomSpy).toHaveBeenCalledWith(

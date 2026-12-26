@@ -750,6 +750,8 @@ describe('SEC-5: Malformed Checkpoint Resilience (Zero TypeError / Prototype Pol
       lastTransitionAtMs: 0,
     });
 
+    baseSnap.rules = { ...baseSnap.rules, followHostRobotParams: true };
+
     // Missing propState, robotStates, members + polluted lobbyRules & robotParameters
     const malformed = JSON.parse(
       '{"authorityEpoch":2,"seq":5,"lobbyRules":{"allowDirectControl":"evil","minimapVisibility":99,"__proto__":{"polluted":true}},"robotParameters":{"directControlMoveSpeedMps":4.5,"badNaN":"nope","__proto__":{"polluted":true}}}',
@@ -769,7 +771,7 @@ describe('SEC-5: Malformed Checkpoint Resilience (Zero TypeError / Prototype Pol
     expect(applied).toBeDefined();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(applied!.rules?.allowDirectControl).toBe(true); // fallback preserved
-    expect(applied!.rules?.minimapVisibility).toBe(0); // out-of-range clamped to fallback
+    expect(applied!.rules?.minimapVisibility).toBe(DEFAULT_LOBBY_RULES.minimapVisibility); // out-of-range clamped to fallback
     expect(applied!.robotParameters?.directControlMoveSpeedMps).toBe(4.5);
     expect(Array.isArray(applied!.members)).toBe(true);
 

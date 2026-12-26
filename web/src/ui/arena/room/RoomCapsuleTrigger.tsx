@@ -29,6 +29,13 @@ export function RoomCapsuleTrigger({
   onToggle,
   onCopyCode,
 }: RoomCapsuleTriggerProps) {
+  const roleBadgeColorClass =
+    isMigrated && roleBadgeText === '代理房主'
+      ? 'text-[#F4A261]'
+      : roleBadgeText === '房主' || roleBadgeText === '管理员'
+        ? 'text-[#7CE6FC]'
+        : 'text-[#9EB5CE]';
+
   return (
     <div
       role="button"
@@ -48,7 +55,7 @@ export function RoomCapsuleTrigger({
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: isMigrated ? SM_THEME.amber : hasRoom ? SM_THEME.greenBright : SM_THEME.blue }} />
           <span className="text-[11.5px] leading-none font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
-          {!expanded && roomCode && (
+          {roomCode && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onCopyCode(); }}
@@ -63,7 +70,12 @@ export function RoomCapsuleTrigger({
         </div>
         <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
           <span>参战 {playerCount} / 观战 {specCount}</span>
-          {hasRoom && (<><span className="text-[#58708C]">·</span><span className="font-medium text-[#E8C37D]">{roleBadgeText}</span></>)}
+          {hasRoom && (
+            <>
+              <span className="text-[#58708C]">·</span>
+              <span data-capsule-role-badge className={`font-medium ${roleBadgeColorClass}`}>{roleBadgeText}</span>
+            </>
+          )}
         </div>
       </div>
       <span className="text-[12px] font-bold text-[#95B2CE] shrink-0">{expanded ? '▴' : '▾'}</span>

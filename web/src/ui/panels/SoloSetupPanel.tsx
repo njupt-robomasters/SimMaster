@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import type { ArenaId, LobbyRules } from '@/contracts';
+import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
@@ -79,8 +79,8 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
 
 const CONTROL_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
   { key: 'allowDirectControl', zh: '允许游戏直控', en: 'Allow Direct Control' },
-  { key: 'followHostRobotParams', zh: '机器人参数跟随房主/管理员', en: 'Follow Host / Admin Robot Parameters' },
   { key: 'allowManualSentryControl', zh: '哨兵手动控制', en: 'Manual Sentry Control' },
+  { key: 'followHostRobotParams', zh: '机器人参数跟随房主和管理员', en: 'Follow Host & Admin Robot Parameters' },
   { key: 'allowRobotUpright', zh: '允许一键扶正', en: 'Allow One-Key Upright' },
   { key: 'allowReturnToSpawn', zh: '允许一键回出生点', en: 'Allow Return to Spawn' },
 ];
@@ -111,6 +111,7 @@ export function SoloSetupPanel() {
 
   const setScreen = useAppStore((s) => s.setScreen);
   const setArenaId = useAppStore((s) => s.setArenaId);
+  const setLobbyRules = useAppStore((s) => s.setLobbyRules);
   const patchLobbyRules = useAppStore((s) => s.patchLobbyRules);
   const requestIdentityThen = useAppStore((s) => s.requestIdentityThen);
 
@@ -121,6 +122,10 @@ export function SoloSetupPanel() {
 
   const activeMeta = ARENA_CARD_LIST.find((m) => m.id === arenaId) ?? ARENA_CARD_LIST[0];
   const activeCatalogEntry = arenaCatalog.find((a) => a.id === arenaId) ?? arenaCatalog[0];
+
+  useEffect(() => {
+    setLobbyRules(getDefaultLobbyRulesForMode(useAppStore.getState().arenaId, false));
+  }, [setLobbyRules]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -135,7 +140,13 @@ export function SoloSetupPanel() {
 
   const handleSelectArena = (nextArenaId: ArenaId) => {
     setArenaId(nextArenaId);
+    setLobbyRules(getDefaultLobbyRulesForMode(nextArenaId, networkMode === 'multiplayer'));
     void commands.previewArena?.(nextArenaId, venueId);
+  };
+
+  const handleNetworkModeChange = (nextMode: MatchNetworkMode) => {
+    setNetworkMode(nextMode);
+    setLobbyRules(getDefaultLobbyRulesForMode(arenaId, nextMode === 'multiplayer'));
   };
 
   const executeCreateMultiplayerRoom = async () => {
@@ -302,7 +313,7 @@ export function SoloSetupPanel() {
                       { value: 'solo', label: isEn ? 'Offline Solo' : '关闭联机' },
                       { value: 'multiplayer', label: isEn ? 'Open Match' : '开放联机' },
                     ]}
-                    onChange={setNetworkMode}
+                    onChange={handleNetworkModeChange}
                   />
                 </div>
               </div>
@@ -351,7 +362,7 @@ export function SoloSetupPanel() {
                 className="rounded-[4px] bg-[#0B121F]/70 border border-[#24364E] px-4 py-3"
               >
                 <div className="text-[12px] font-semibold text-[#EEF4FC] pb-1">
-                  {isEn ? 'Match & Control Rules' : '对战与控制规则'}
+                  {isEn ? 'Control Rules' : '控制规则'}
                 </div>
                 {CONTROL_RULES.map((rule, idx) => (
                   <TacticalToggleRow
@@ -426,8 +437,8 @@ export function SoloSetupPanel() {
                 ? 'Start Match'
                 : '开始进入'
               : isEn
-                ? 'Open & Enter'
-                : '开房并进入'}
+                ? 'Create & Join Room'
+                : '创建房间并加入'}
           </TacticalButton>
         </div>
       </div>
