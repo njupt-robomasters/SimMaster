@@ -74,6 +74,17 @@ describe('RoomAudioClock', () => {
     expect(guest.current?.positionMs()).toBeCloseTo(12783);
   });
 
+  it('freezes at the host cursor even when a pause arrives late', () => {
+    let now = 50;
+    const clock = new RoomAudioClock(() => now);
+    const meta = { bgmEpochUnixMs: epoch };
+    clock.receive(match, meta, '1/A');
+    now += 1200;
+    clock.receive({ ...match, stage: MatchStage.Paused, pausedFromPhase: MatchStage.InProgress,
+      serverUnixMs: epoch + 1000, elapsed: 0.96 }, meta, '1/A');
+    expect(clock.current?.positionMs()).toBe(1000);
+  });
+
   it('aligns a late countdown, including a restart in the same stage, and clears room state', () => {
     let now = 100;
     const clock = new RoomAudioClock(() => now);

@@ -134,11 +134,9 @@ export class RoomAudioClock {
     const changed = this.wasHost || this.authority !== authority || this.round !== round || this.epoch !== epoch ||
       stage !== this.segment?.stage || paused !== this.segment?.paused;
     if (changed) {
-      let position = Math.max(0, (paused ? sent : hostNow ?? sent) - epoch);
-      if (paused && this.segment?.stage === stage && round === this.round && !this.segment.paused) {
-        position = this.segment.positionMs();
-      }
-      if (paused && stage === MatchStage.InProgress && tick.elapsed !== undefined) position = tick.elapsed * 1000;
+      // While paused the point is fully defined by the host stamp and the virtual epoch.
+      // Local arrival time would add one-way latency to every freeze.
+      const position = Math.max(0, (paused ? sent : hostNow ?? sent) - epoch);
       this.anchor(tick, position, epoch);
     } else if (!paused && hostNow !== null) {
       this.startMs = now - (hostNow - epoch);

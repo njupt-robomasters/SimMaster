@@ -43,7 +43,7 @@ export class RoomAudioPlayback {
     this.cueStarted = false;
     if (!next) return;
     if (next.paused) {
-      this.audio.pauseBgm();
+      this.audio.pauseBgm(next.positionMs());
       return;
     }
     if (next.stage === MatchStage.Countdown5s || next.stage === MatchStage.Settlement) {
@@ -60,8 +60,7 @@ export class RoomAudioPlayback {
 
   private startTrack(track: BgmTrackId): void {
     this.track = track;
-    if (this.audio.getState().activeBgm === track) this.audio.resumeBgm();
-    else void this.audio.playBgm(track, { fadeMs: 0 });
+    this.audio.selectRoomBgm(track);
   }
 
   private stopTimer(): void {

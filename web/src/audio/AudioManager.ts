@@ -390,6 +390,14 @@ export class AudioManager {
     if (this.bgmElement) alignBgmElement(this.bgmElement, positionMs);
   }
 
+  selectRoomBgm(track: BgmTrackId): void {
+    if (this.bgmPausedForMatchPause && this.activeBgm === track) {
+      this.resumeBgm();
+    } else if (!this.isBgmLoadInFlight(track)) {
+      void this.playBgm(track, { fadeMs: 0 });
+    }
+  }
+
   onStateChange(listener: AudioStateListener): () => void {
     this.listeners.add(listener);
     listener(this.getState());
@@ -425,7 +433,7 @@ export class AudioManager {
 
   private cancelForMute(): void {
     // Remember the newest request here. An older URL promise can still resolve after a stage change.
-    if (this.bgmLoadingTrack) {
+    if (this.bgmLoadingTrack && this.bgmLoadingToken === this.bgmRequestToken) {
       this.activeBgm = this.bgmLoadingTrack;
       this.teardownBgmElement();
     }
@@ -789,6 +797,8 @@ export class AudioManager {
 
   private stopBgmInternal(fadeMs = 250): void {
     this.bgmRequestToken += 1;
+    this.bgmLoadingToken = 0;
+    this.bgmLoadingTrack = null;
     const el = this.bgmElement;
     this.activeBgm = null;
     this.emitState();
@@ -802,7 +812,7 @@ export class AudioManager {
   }
 
   /** Pauses active BGM in place (for MatchStage.Paused) without switching tracks. */
-  pauseBgm(): void {
+  pauseBgm(positionMs?: number): void {
     this.pendingCueSequenceToken += 1;
     this.stopActiveCueOnly();
     this.bgmRequestToken += 1;
@@ -816,6 +826,10 @@ export class AudioManager {
       } catch {
         // Ignore.
       }
+    }
+    const duration = this.bgmElement?.duration;
+    if (this.bgmElement && duration && Number.isFinite(duration) && positionMs !== undefined) {
+      this.bgmElement.currentTime = (positionMs / 1000) % duration;
     }
   }
 
