@@ -405,6 +405,16 @@ export class PhysicsBridge {
     const recordedPose: RobotSpawnPose = {
       position: s ? { ...s.position } : { ...spawn.position },
       yawRad: spawn.yawRad,
+      ...(spawn.gimbalWorldYawRad !== undefined
+        ? { gimbalWorldYawRad: spawn.gimbalWorldYawRad }
+        : s
+          ? { gimbalWorldYawRad: s.gimbalWorldYawRad }
+          : {}),
+      ...(spawn.gimbalPitchRad !== undefined
+        ? { gimbalPitchRad: spawn.gimbalPitchRad }
+        : s
+          ? { gimbalPitchRad: s.gimbalPitchRad }
+          : {}),
     };
     if (robotId === this.localRobotId && this.wasmReady && this.worker) {
       this.pendingSpawnPoses.delete(robotId);
@@ -446,8 +456,8 @@ export class PhysicsBridge {
       type: 'set-pose',
       position: { ...pose.position },
       yawRad: pose.yawRad,
-      gimbalWorldYawRad: pose.yawRad,
-      gimbalPitchRad: 0,
+      gimbalWorldYawRad: pose.gimbalWorldYawRad ?? pose.yawRad,
+      gimbalPitchRad: pose.gimbalPitchRad ?? 0,
     };
     this.pendingWorkerDtSec = 0;
     this.pendingWorkerJumpEdge = false;

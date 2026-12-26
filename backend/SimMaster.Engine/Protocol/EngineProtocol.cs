@@ -432,7 +432,10 @@ public sealed record MatchRobotSnapshotDto(
     IReadOnlyList<MatchBuffDto> Buffs,
     double? BaseCoolingRate = null,
     bool? HasParticipated = null,
-    double? OutOfCombatSeconds = null);
+    double? OutOfCombatSeconds = null,
+    double? YellowWindowSeconds = null,
+    double? ScreenBlockSeconds = null,
+    bool? IsMatchFireLocked = null);
 
 public sealed record MatchTerritorySnapshotDto(
     string Team,
@@ -558,7 +561,20 @@ public sealed record McuStartHilPayload(
     int? GdbPort = null,
     int? TclPort = null,
     Vec3Dto? SpawnPosition = null,
-    double? SpawnYawRad = null);
+    double? SpawnYawRad = null,
+    bool? ChassisUnlimitedPower = null,
+    bool? SuperCapEnabled = null,
+    double? MuzzleSpeedRangeMps = null,
+    int? BallisticDispersionDistM = null);
+
+public sealed record McuUpdateConfigPayload(
+    double? WheelFriction = null,
+    double? SupplyVoltage = null,
+    double? BatteryResistanceMilliOhm = null,
+    bool? ChassisUnlimitedPower = null,
+    bool? SuperCapEnabled = null,
+    double? MuzzleSpeedRangeMps = null,
+    int? BallisticDispersionDistM = null);
 
 public sealed record McuStopHilPayload(
     string? Reason = null);

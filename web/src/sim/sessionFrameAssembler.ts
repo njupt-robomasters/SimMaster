@@ -68,19 +68,53 @@ export function createInitialPropAnimState(): ArenaPropAnimState {
   return { redOutpostAngleRad: 0, blueOutpostAngleRad: 0, redBaseOpening: 0, blueBaseOpening: 0 };
 }
 
-/** Maps a robot's 2027 referee status to the 10-state LED visual indicator. */
+/** Maps a robot's 2027 referee status to the 10-state LED visual indicator (matches ArenaRobotLifecycleManager.cs). */
 export function resolveRobotLedState(r?: MatchRobotSnapshot): RobotLedState {
   if (!r) return LED_STATE.Normal;
-  if (r.isRedCardEjected) return LED_STATE.Off;
-  if (!r.isOnline) return LED_STATE.CriticalOffline;
+  if (r.isRedCardEjected) return LED_STATE.Penalty;
   if (!r.isAlive) return r.respawnTotalSeconds > 0 ? LED_STATE.Respawning : LED_STATE.Off;
-  if (r.yellowCards > 0 || r.chassisCutSeconds > 0) return LED_STATE.Penalty;
-  if (r.invulnerableSeconds > 0) return LED_STATE.Invulnerable;
-  if (r.buffs.some((b) => b.kind === RefereeBuffKind.Healing)) return LED_STATE.Healing;
-  if (r.isHeatLocked || r.weaknessRemainingSeconds > 0 || r.hp < r.maxHp * 0.25) {
+  if (!r.isOnline) return LED_STATE.CriticalOffline;
+  if (
+    (r.yellowWindowSeconds ?? 0) > 0 ||
+    (r.screenBlockSeconds ?? 0) > 0 ||
+    r.chassisCutSeconds > 0 ||
+    Boolean(r.isMatchFireLocked) ||
+    r.fireLockRemainingSeconds > 0
+  ) {
+    return LED_STATE.Penalty;
+  }
+  if (r.isHeatLocked || r.weaknessRemainingSeconds > 0) {
     return LED_STATE.Warning;
   }
-  return r.buffs.length > 0 ? LED_STATE.Buff : LED_STATE.Normal;
+
+  let boosted = false;
+  let defense = 0;
+  let vulnerability = 0;
+  for (const buff of r.buffs) {
+    if (!buff.isSustainedActive && buff.remainingSeconds <= 0) continue;
+    switch (buff.kind) {
+      case RefereeBuffKind.Healing:
+        if (buff.value > 0) return LED_STATE.Healing;
+        break;
+      case RefereeBuffKind.CoolingBonus:
+        if (buff.value > 0) boosted = true;
+        break;
+      case RefereeBuffKind.CoolingMultiplier:
+      case RefereeBuffKind.Attack:
+        if (buff.value > 1) boosted = true;
+        break;
+      case RefereeBuffKind.Defense:
+        if (buff.value > defense) defense = buff.value;
+        break;
+      case RefereeBuffKind.Vulnerability:
+        if (buff.value > vulnerability) vulnerability = buff.value;
+        break;
+      default:
+        break;
+    }
+  }
+  if (r.invulnerableSeconds > 0) return LED_STATE.Invulnerable;
+  return boosted || defense > vulnerability ? LED_STATE.Buff : LED_STATE.Normal;
 }
 
 /** Advances 7V7 rotating outpost angles and base armor petals at authoritative 1.0x world dt. */

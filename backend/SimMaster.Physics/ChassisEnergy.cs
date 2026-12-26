@@ -14,6 +14,14 @@ public sealed class ChassisEnergy
     private double excessJ, uncoveredJ;
     public EnergySnapshot State { get; private set; } = new(0, BufferCapacity, IdealCapacity, IdealCapacity, 1, 0, false, false);
 
+    public void Reset()
+    {
+        buffer = BufferCapacity;
+        cut = interval = excessJ = uncoveredJ = 0;
+        double capJ = State.CapacityJ > 0 ? State.CapacityJ : IdealCapacity;
+        State = new(0, BufferCapacity, capJ, capJ, 1, 0, State.CapacitorEnabled, State.LimitEnabled, State.LimitW);
+    }
+
     public void Settle(double batteryW, PowerControlProfile policy, double energyJ, double capacityJ, double thrust, double dt)
     {
         double limit = Math.Max(1, policy.MaxPowerW);

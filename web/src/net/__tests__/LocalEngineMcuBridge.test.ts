@@ -484,16 +484,35 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
       publishHz: 60,
     });
 
-    // Updating supplyVoltage & wheelFriction while HIL is active forwards updated mcu.startHil
-    bridge.setMcuElectricalConfig({ supplyVoltageV: 21.6, wheelFriction: 1.45 }, { debounceMs: 0 });
+    // Updating electrical, power, and ballistic params while HIL is active pushes live `mcu.updateConfig`
+    // in place with ZERO Renode/MuJoCo cold reboot (`mcu.startHil` count remains 1)!
+    bridge.setMcuElectricalConfig(
+      {
+        supplyVoltageV: 21.6,
+        batteryResistanceMilliOhm: 65,
+        wheelFriction: 1.45,
+        chassisUnlimitedPower: true,
+        superCapEnabled: false,
+        muzzleSpeedRangeMps: 1.2,
+        ballisticDispersionDistM: 8,
+      },
+      { debounceMs: 0 },
+    );
     await new Promise((r) => setTimeout(r, 20));
 
     const startsAfterTune = sentEnvelopes.filter((e) => e.type === 'mcu.startHil');
-    expect(startsAfterTune).toHaveLength(2);
-    expect(startsAfterTune[1].payload).toMatchObject({
+    expect(startsAfterTune).toHaveLength(1);
+    const liveConfigUpdates = sentEnvelopes.filter((e) => e.type === 'mcu.updateConfig');
+    expect(liveConfigUpdates).toHaveLength(1);
+    expect(liveConfigUpdates[0].id).toBeUndefined();
+    expect(liveConfigUpdates[0].payload).toMatchObject({
       supplyVoltage: 21.6,
+      batteryResistanceMilliOhm: 65,
       wheelFriction: 1.45,
-      publishHz: 60,
+      chassisUnlimitedPower: true,
+      superCapEnabled: false,
+      muzzleSpeedRangeMps: 1.2,
+      ballisticDispersionDistM: 8,
     });
 
     // Verify HiDPI physical pixel calculation in switchRenderBackend('simrender-shm')

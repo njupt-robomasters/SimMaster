@@ -412,7 +412,21 @@ export class InputAdapter {
       if (!repeat) this.handleEscapeKey();
       return;
     }
-    if (!this.suspended) this.processKeyDown(code, nowMs, repeat);
+    if (isMatchingKeyCode(code, this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)) {
+      if (!repeat) { this.exitPointerLock(); this.callbacks.onOpenPlayerSettings?.(); }
+      return;
+    }
+    if (this.suspended) {
+      if (this.isLoggedInPlayer && !repeat) {
+        if (this.callbacks.onOpenSupply && isMatchingKeyCode(code, this.keyBindings.quickBuyAmmo)) {
+          this.callbacks.onOpenSupply();
+        } else if (this.callbacks.onOpenRemoteExchange && isMatchingKeyCode(code, this.keyBindings.quickBuyHp)) {
+          this.callbacks.onOpenRemoteExchange();
+        }
+      }
+      return;
+    }
+    this.processKeyDown(code, nowMs, repeat);
   }
   public injectKeyUp(code: string): void { this.processKeyUp(code); }
   public injectWheel(deltaNotches: number): void { this.pointer.injectWheel(deltaNotches, this.suspended, this.pointerCallbacks()); }
@@ -574,11 +588,27 @@ export class InputAdapter {
       if (!e.repeat) { e.preventDefault(); this.handleEscapeKey(); }
       return;
     }
-    if (isMatchingKeyCode(e.code, this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)) {
+    if (
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      isMatchingKeyCode(e.code, this.keyBindings.playerSettings ?? NATIVE_KEY_BINDINGS.playerSettings)
+    ) {
       if (!e.repeat) { e.preventDefault(); this.exitPointerLock(); this.callbacks.onOpenPlayerSettings?.(); }
       return;
     }
-    if (this.suspended) return;
+    if (this.suspended) {
+      if (this.isLoggedInPlayer && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (this.callbacks.onOpenSupply && isMatchingKeyCode(e.code, this.keyBindings.quickBuyAmmo)) {
+          e.preventDefault();
+          this.callbacks.onOpenSupply();
+        } else if (this.callbacks.onOpenRemoteExchange && isMatchingKeyCode(e.code, this.keyBindings.quickBuyHp)) {
+          e.preventDefault();
+          this.callbacks.onOpenRemoteExchange();
+        }
+      }
+      return;
+    }
     if (PREVENT_DEFAULT_CODES.has(e.code) || isBoundKeyCode(e.code, this.keyBindings)) e.preventDefault();
     this.processKeyDown(e.code, performance.now(), e.repeat);
   }

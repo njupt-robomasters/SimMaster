@@ -65,6 +65,10 @@ internal sealed class McuHilSessionCoordinator(
     private double _hilWheelFriction = AppSettings.DefaultWheelFriction;
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
     private double _hilBatteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm;
+    private bool _hilChassisUnlimitedPower;
+    private bool _hilSuperCapEnabled = true;
+    private double _hilMuzzleSpeedRangeMps;
+    private int _hilBallisticDispersionDistM;
     private string _phase = "idle";
     private double _cachedSystemCpuPct;
     private long _lastCpuSampleTicks;
@@ -216,11 +220,13 @@ internal sealed class McuHilSessionCoordinator(
         if (isRobotReset && targetId is > 0 && targetId.Value != (int)activeSlot) return;
 
         MujocoArenaPhysicsWorld? world;
+        McuSimulation? sim;
         Vector3? customPos;
         float? customYaw;
         lock (_stateGate)
         {
             world = _hilWorld;
+            sim = _mcuSimulation;
             if (TryExtractSpawnPose(spawnPosition, spawnYawRad, out var nextPos, out var nextYaw))
             {
                 _customSpawnPos = nextPos;
@@ -229,6 +235,8 @@ internal sealed class McuHilSessionCoordinator(
             customPos = _customSpawnPos;
             customYaw = _customSpawnYaw;
         }
+        if (sim is not null && !sim.IsCompleted)
+            sim.ResetEnergy();
         if (world is null) return;
 
         try
@@ -342,6 +350,34 @@ internal sealed class McuHilSessionCoordinator(
         if (sim is not null && !sim.IsCompleted) sim.Update(BuildInputs());
     }
 
+    public McuHilStatusDto GetStatusSnapshot() => BuildStatus();
+
+    public void HandleUpdateConfig(McuUpdateConfigPayload? req)
+    {
+        if (req is null || _disposed) return;
+        McuSimulation? sim;
+        lock (_stateGate)
+        {
+            if (req.WheelFriction is > 0 && double.IsFinite(req.WheelFriction.Value))
+                _hilWheelFriction = AppSettings.NormalizeWheelFriction(req.WheelFriction.Value);
+            if (req.SupplyVoltage is > 0 && double.IsFinite(req.SupplyVoltage.Value))
+                _hilSupplyVoltage = Math.Clamp(req.SupplyVoltage.Value, 18.0, 26.0);
+            if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
+                _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
+            if (req.ChassisUnlimitedPower.HasValue)
+                _hilChassisUnlimitedPower = req.ChassisUnlimitedPower.Value;
+            if (req.SuperCapEnabled.HasValue)
+                _hilSuperCapEnabled = req.SuperCapEnabled.Value;
+            if (req.MuzzleSpeedRangeMps.HasValue && double.IsFinite(req.MuzzleSpeedRangeMps.Value))
+                _hilMuzzleSpeedRangeMps = AppSettings.NormalizeProjectileSpeedRangeMps((float)req.MuzzleSpeedRangeMps.Value);
+            if (req.BallisticDispersionDistM.HasValue)
+                _hilBallisticDispersionDistM = Math.Clamp(req.BallisticDispersionDistM.Value, 0, 20);
+            sim = _mcuSimulation;
+        }
+        if (sim is not null && !sim.IsCompleted)
+            sim.Update(BuildInputs());
+    }
+
     public async Task HandleStartHilAsync(string clientId, McuStartHilPayload? req, string? reqId, CancellationToken ct)
     {
         req ??= new McuStartHilPayload();
@@ -396,6 +432,12 @@ internal sealed class McuHilSessionCoordinator(
                 if (req.SupplyVoltage is > 0) _hilSupplyVoltage = req.SupplyVoltage.Value;
                 if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
                     _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
+                if (req.ChassisUnlimitedPower.HasValue) _hilChassisUnlimitedPower = req.ChassisUnlimitedPower.Value;
+                if (req.SuperCapEnabled.HasValue) _hilSuperCapEnabled = req.SuperCapEnabled.Value;
+                if (req.MuzzleSpeedRangeMps.HasValue && double.IsFinite(req.MuzzleSpeedRangeMps.Value))
+                    _hilMuzzleSpeedRangeMps = AppSettings.NormalizeProjectileSpeedRangeMps((float)req.MuzzleSpeedRangeMps.Value);
+                if (req.BallisticDispersionDistM.HasValue)
+                    _hilBallisticDispersionDistM = Math.Clamp(req.BallisticDispersionDistM.Value, 0, 20);
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
                 if (TryExtractSpawnPose(req.SpawnPosition, req.SpawnYawRad, out var customPos, out var customYaw))
                 {
@@ -1472,19 +1514,28 @@ internal sealed class McuHilSessionCoordinator(
     private McuInputs BuildInputs(MujocoArenaPhysicsWorld? worldOverride = null, HilRobotPoseSnapshot? preCapturedPose = null)
     {
         var ctx = getContext();
-        double voltage, friction, resistanceMilliOhm; string debugBoard; MujocoArenaPhysicsWorld? world;
+        double voltage, friction, resistanceMilliOhm, muzzleSpeedRangeMps;
+        bool chassisUnlimitedPower, superCapEnabled;
+        int ballisticDispersionDistM;
+        string debugBoard;
+        MujocoArenaPhysicsWorld? world;
         RemoteRobotObstacle[] remoteObstacles;
         lock (_stateGate)
         {
             voltage = _hilSupplyVoltage;
             friction = _hilWheelFriction;
             resistanceMilliOhm = _hilBatteryResistanceMilliOhm;
+            chassisUnlimitedPower = _hilChassisUnlimitedPower;
+            superCapEnabled = _hilSuperCapEnabled;
+            muzzleSpeedRangeMps = _hilMuzzleSpeedRangeMps;
+            ballisticDispersionDistM = _hilBallisticDispersionDistM;
             debugBoard = _debugBoard;
             world = worldOverride ?? _hilWorld;
             remoteObstacles = _lastRemoteObstacles;
         }
         return McuHilBridgeSupport.BuildMcuInputs(
-            ctx, world, voltage, friction, debugBoard, resistanceMilliOhm, remoteObstacles, preCapturedPose);
+            ctx, world, voltage, friction, debugBoard, resistanceMilliOhm, remoteObstacles, preCapturedPose,
+            chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM);
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)

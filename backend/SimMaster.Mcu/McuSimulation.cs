@@ -197,6 +197,7 @@ public sealed class McuSimulation : IDisposable
     public void TriggerHit(int armor = 0, int x = 0, int y = 0, int reason = 0) =>
         commands.Enqueue((hardware, _) => hardware.Referee.TriggerHit(armor, reason, hardware.TimeUs, x, y));
     public void ClearGraphics() => commands.Enqueue((hardware, _) => hardware.Referee.ClearGraphics());
+    public void ResetEnergy() => commands.Enqueue((hardware, _) => hardware.ResetEnergy());
     public bool TryReadShot(out (Vector3 Origin, Vector3 Velocity) shot) => shots.TryDequeue(out shot);
 
     public void SetRemote(Vt13State next)

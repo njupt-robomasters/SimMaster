@@ -31,6 +31,8 @@ import { ChassisEnergy2027, type PowerControlPolicy } from '../referee/ChassisEn
 export interface RobotSpawnPose {
   position: Vec3Tuple;
   yawRad: number;
+  gimbalWorldYawRad?: number;
+  gimbalPitchRad?: number;
 }
 
 export interface RemoteRobotMotionTarget {
@@ -199,6 +201,21 @@ export class KinematicFallbackWorld {
       ? (manifest.kinematics.lowLengthM ?? Math.max(0.08, manifest.standingPose.baseHeightM - wheelR))
       : manifest.standingPose.baseHeightM;
     const restBaseHeight = hasLegs ? defaultLegHeight + wheelR : manifest.standingPose.baseHeightM;
+    const minBaseZ = floorZ + restBaseHeight;
+    const spawnZ =
+      Number.isFinite(spawn.position.z) && spawn.position.z > 0
+        ? Math.max(spawn.position.z, minBaseZ)
+        : minBaseZ;
+    const minPitch = (manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
+    const maxPitch = (manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
+    const initGimbalWorldYaw =
+      spawn.gimbalWorldYawRad !== undefined && Number.isFinite(spawn.gimbalWorldYawRad)
+        ? spawn.gimbalWorldYawRad
+        : spawn.yawRad;
+    const initGimbalPitch =
+      spawn.gimbalPitchRad !== undefined && Number.isFinite(spawn.gimbalPitchRad)
+        ? clamp(spawn.gimbalPitchRad, minPitch, maxPitch)
+        : 0;
 
     const initJoints = buildStandingJoints(manifest);
     const wheelAngles: Record<string, number> = {};
@@ -211,15 +228,15 @@ export class KinematicFallbackWorld {
       robotId,
       team,
       manifest,
-      position: vec3(spawn.position.x, spawn.position.y, floorZ + restBaseHeight),
+      position: vec3(spawn.position.x, spawn.position.y, spawnZ),
       yawRad: spawn.yawRad,
       pitchRad: 0,
       rollRad: 0,
       orientation: quatFromAxisAngle(vec3(0, 0, 1), spawn.yawRad),
       linearVelocity: vec3(0, 0, 0),
       angularVelocity: vec3(0, 0, 0),
-      gimbalWorldYawRad: spawn.yawRad,
-      gimbalPitchRad: 0,
+      gimbalWorldYawRad: initGimbalWorldYaw,
+      gimbalPitchRad: initGimbalPitch,
       joints: initJoints,
       wheelAngles,
       isGrounded: true,
@@ -241,6 +258,7 @@ export class KinematicFallbackWorld {
       },
     };
 
+    this.updateGimbalJoints(body, 0, false);
     this.applySuspensionAndFoldJoints(body);
     this.bodies.set(robotId, body);
   }

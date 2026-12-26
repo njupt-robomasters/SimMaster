@@ -15,7 +15,7 @@ import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/Ca
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
-  ArenaHudRoot, getRobotFullLabel, yawFromQuatZUp,
+  ArenaHudRoot, computeImmediateRespawnCost, getRobotFullLabel, yawFromQuatZUp,
   type ArenaHudMemberInfo, type HitMarkerState, type HudNoticeEntry,
   type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState,
   type ScoreboardEditTarget, type SupplyModalMode,
@@ -51,6 +51,37 @@ const Robot3dMarkerOverlay = lazy(() =>
 );
 
 export { deriveCanManageRoom, derivePenaltyScreenState, resolveRobotInputCapabilities };
+
+/**
+ * Matches legacy `MatchModels.cs:175-182` (`CanBuyRespawn`):
+ * F1 buy-respawn is strictly eligible only in RMUC 7V7 while the local robot is dead, online,
+ * not red-card ejected, not Paused/Settlement, and (practice or team gold >= immediate respawn cost).
+ */
+export function canOpenRespawnModal(
+  snapshot: MatchSnapshot | null | undefined,
+  robotId: number,
+): boolean {
+  if (!snapshot || robotId <= 0) return false;
+  if (
+    snapshot.arenaId !== 'rmuc2027_7v7' ||
+    snapshot.stage === MatchStage.Settlement ||
+    snapshot.stage === MatchStage.Paused
+  ) {
+    return false;
+  }
+  const robot = snapshot.robots.find((r) => r.robotId === robotId);
+  if (!robot || robot.isAlive || !robot.isOnline || robot.isRedCardEjected) {
+    return false;
+  }
+  const isPractice =
+    snapshot.stage === MatchStage.NotStarted ||
+    snapshot.stage === MatchStage.Preparation ||
+    snapshot.stage === MatchStage.SelfCheck ||
+    snapshot.stage === MatchStage.Countdown5s;
+  const teamGold = robot.team === 'red' ? snapshot.redGold : snapshot.blueGold;
+  const cost = computeImmediateRespawnCost(snapshot.elapsedSeconds, robot.level);
+  return isPractice || teamGold >= cost;
+}
 
 const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['KeyW', 'W'], ['KeyS', 'S'], ['KeyA', 'A'], ['KeyD', 'D'],
@@ -272,10 +303,120 @@ export function ArenaViewport() {
           if (st.openOverlays.playerSettings) { st.closeOverlay('playerSettings'); return; }
           setSupplyModal((cur) => { if (cur !== 'none') return 'none'; st.toggleOverlay('settings'); return 'none'; });
         },
-        onOpenPlayerSettings: () => useAppStore.getState().toggleOverlay('playerSettings'),
-        onOpenSupply: () => setSupplyModal((m) => (m === 'ammo' ? 'none' : 'ammo')),
-        onOpenRemoteExchange: () => setSupplyModal((m) => (m === 'hp' ? 'none' : 'hp')),
-        onOpenBuyRespawn: () => setSupplyModal((m) => (m === 'respawn' ? 'none' : 'respawn')),
+        onOpenPlayerSettings: () => {
+          const st = useAppStore.getState();
+          if (st.openOverlays.playerSettings) {
+            st.closeOverlay('playerSettings');
+            return;
+          }
+          if (
+            st.screen !== 'arena' ||
+            st.openOverlays.settings ||
+            st.openOverlays.identityModal ||
+            st.openOverlays.touchEditor
+          ) {
+            return;
+          }
+          setSupplyModal('none');
+          setBigMapOpen(false);
+          st.openOverlay('playerSettings');
+        },
+        onOpenSupply: () => {
+          const st = useAppStore.getState();
+          if (
+            st.screen !== 'arena' ||
+            st.selectedTeam === 'spectator' ||
+            st.selectedRobotId <= 0 ||
+            st.openOverlays.settings ||
+            st.openOverlays.identityModal ||
+            st.openOverlays.touchEditor
+          ) {
+            return;
+          }
+          const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+          const local = snap.robots.find((r) => r.robotId === st.selectedRobotId);
+          const deadOverlay = Boolean(
+            local &&
+              !local.isAlive &&
+              local.isOnline &&
+              !local.isRedCardEjected &&
+              snap.stage !== MatchStage.Settlement,
+          );
+          const penalty = derivePenaltyScreenState(local as ExtendedPenaltyRobotSnapshot | undefined);
+          if (
+            snap.stage === MatchStage.Settlement ||
+            deadOverlay ||
+            (penalty?.kind === 'yellow' && penalty.remainingSeconds > 0)
+          ) {
+            return;
+          }
+          setBigMapOpen(false);
+          if (st.openOverlays.playerSettings) {
+            st.closeOverlay('playerSettings');
+            setSupplyModal('ammo');
+            return;
+          }
+          setSupplyModal((m) => (m === 'ammo' ? 'none' : 'ammo'));
+        },
+        onOpenRemoteExchange: () => {
+          const st = useAppStore.getState();
+          if (
+            st.screen !== 'arena' ||
+            st.selectedTeam === 'spectator' ||
+            st.selectedRobotId <= 0 ||
+            st.openOverlays.settings ||
+            st.openOverlays.identityModal ||
+            st.openOverlays.touchEditor
+          ) {
+            return;
+          }
+          const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+          const local = snap.robots.find((r) => r.robotId === st.selectedRobotId);
+          const deadOverlay = Boolean(
+            local &&
+              !local.isAlive &&
+              local.isOnline &&
+              !local.isRedCardEjected &&
+              snap.stage !== MatchStage.Settlement,
+          );
+          const penalty = derivePenaltyScreenState(local as ExtendedPenaltyRobotSnapshot | undefined);
+          if (
+            snap.stage === MatchStage.Settlement ||
+            deadOverlay ||
+            (penalty?.kind === 'yellow' && penalty.remainingSeconds > 0)
+          ) {
+            return;
+          }
+          setBigMapOpen(false);
+          if (st.openOverlays.playerSettings) {
+            st.closeOverlay('playerSettings');
+            setSupplyModal('hp');
+            return;
+          }
+          setSupplyModal((m) => (m === 'hp' ? 'none' : 'hp'));
+        },
+        onOpenBuyRespawn: () => {
+          const st = useAppStore.getState();
+          if (
+            st.screen !== 'arena' ||
+            st.selectedTeam === 'spectator' ||
+            st.selectedRobotId <= 0 ||
+            st.openOverlays.settings ||
+            st.openOverlays.identityModal ||
+            st.openOverlays.touchEditor
+          ) {
+            return;
+          }
+          const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+          if (!canOpenRespawnModal(snap, st.selectedRobotId)) {
+            return;
+          }
+          if (st.openOverlays.playerSettings) {
+            st.closeOverlay('playerSettings');
+          }
+          setBigMapOpen(false);
+          setSupplyModal((m) => (m === 'respawn' ? 'none' : 'respawn'));
+        },
         onOpenOscilloscope: () => useAppStore.getState().toggleOverlay('oscilloscope'),
         onOpenVt13: () => {
           const st = useAppStore.getState();
@@ -883,7 +1024,11 @@ export function ArenaViewport() {
             canManageRoom={canManageRoom}
             isLocalController={lease.isSelfActiveController || !capabilities.localEngineConnected}
             onPlayerAction={handlePlayerAction}
-            onOpenPlayerSettings={() => useAppStore.getState().openOverlay('playerSettings')}
+            onOpenPlayerSettings={() => {
+              setSupplyModal('none');
+              setBigMapOpen(false);
+              useAppStore.getState().openOverlay('playerSettings');
+            }}
             onRefereeAction={
               canManageRoom
                 ? (a, t, v) => {
@@ -984,7 +1129,16 @@ export function ArenaViewport() {
 
           <GlobalTopChromeView
             showRobotPill={!isSpectator}
-            onOpenPlayerSettings={() => useAppStore.getState().toggleOverlay('playerSettings')}
+            onOpenPlayerSettings={() => {
+              const st = useAppStore.getState();
+              if (st.openOverlays.playerSettings) {
+                st.closeOverlay('playerSettings');
+              } else {
+                setSupplyModal('none');
+                setBigMapOpen(false);
+                st.openOverlay('playerSettings');
+              }
+            }}
             onRobotAction={handlePlayerAction}
             onDirectParamsChange={(patch) => {
               const cmds = useAppStore.getState().commands;

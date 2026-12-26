@@ -293,6 +293,27 @@ function buildSessionAndArenaCommands(
       const { simPatch, protoPatch } = convertRobotParamsPatch(patch);
       const hasSim = Object.keys(simPatch).length > 0;
       const hasProto = Object.keys(protoPatch).length > 0;
+      const mcuPatch: {
+        wheelFriction?: number;
+        chassisUnlimitedPower?: boolean;
+        superCapEnabled?: boolean;
+        muzzleSpeedRangeMps?: number;
+        ballisticDispersionDistM?: number;
+      } = {};
+      if (simPatch.wheelFriction !== undefined) mcuPatch.wheelFriction = simPatch.wheelFriction;
+      if (simPatch.chassisUnlimitedPower !== undefined) {
+        mcuPatch.chassisUnlimitedPower = simPatch.chassisUnlimitedPower;
+      }
+      if (simPatch.superCapEnabled !== undefined) mcuPatch.superCapEnabled = simPatch.superCapEnabled;
+      if (simPatch.projectileSpeedRangeMps !== undefined) {
+        mcuPatch.muzzleSpeedRangeMps = simPatch.projectileSpeedRangeMps;
+      }
+      if (simPatch.dispersionDistanceM !== undefined) {
+        mcuPatch.ballisticDispersionDistM = simPatch.dispersionDistanceM;
+      }
+      if (Object.keys(mcuPatch).length > 0) {
+        deps.engineBridge?.setMcuElectricalConfig?.(mcuPatch);
+      }
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
       if (inMp) {

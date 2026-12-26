@@ -29,6 +29,7 @@ public sealed class EngineEnvelopeRouter
         "sim.remotePoses",
         "mcu.startHil",
         "mcu.stopHil",
+        "mcu.updateConfig",
         "mcu.loadFirmware",
         "mcu.resetBoard",
         "mcu.openOcdToggle",
@@ -205,6 +206,13 @@ public sealed class EngineEnvelopeRouter
                 case "mcu.stopHil":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleStopHilAsync(connectionClientId, DeserializeOrDefault<McuStopHilPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
+                    break;
+
+                case "mcu.updateConfig":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    _mcu.HandleUpdateConfig(DeserializeOrDefault<McuUpdateConfigPayload>(envelope.Payload));
+                    if (!string.IsNullOrEmpty(reqId))
+                        await _host.SendReplyAsync(connectionClientId, "mcu.hilStatus", _mcu.GetStatusSnapshot(), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.loadFirmware":

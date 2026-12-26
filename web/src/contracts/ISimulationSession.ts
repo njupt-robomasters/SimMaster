@@ -65,8 +65,10 @@ export interface MatchRobotSnapshot {
   hasCustomPerformanceOverride?: boolean;
   isDisabled: boolean;
   isHeatLocked: boolean;
+  isMatchFireLocked?: boolean;
   isRedCardEjected: boolean;
   yellowCards: number;
+  yellowWindowSeconds?: number;
   screenBlockSeconds?: number;
   /** Last sampled projectile muzzle speed (m/s) fired by this robot; 0 / omitted when unfired or after reset. */
   lastShotSpeedMps?: number;

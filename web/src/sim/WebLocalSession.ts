@@ -1560,8 +1560,14 @@ export class WebLocalSession implements ISimulationSession {
 
     const targetSpawn: RobotSpawnPose = existingLocalState
       ? {
-          position: { x: existingLocalState.position.x, y: existingLocalState.position.y, z: 0 },
+          position: {
+            x: existingLocalState.position.x,
+            y: existingLocalState.position.y,
+            z: existingLocalState.position.z,
+          },
           yawRad: yawFromQuat(existingLocalState.orientation),
+          gimbalWorldYawRad: existingLocalState.gimbalWorldYawRad,
+          gimbalPitchRad: existingLocalState.gimbalPitchRad,
         }
       : resolveNonOverlappingSpawnPose(
           this.arenaId,

@@ -34,6 +34,7 @@ import {
   type McuOpenOcdTogglePayload,
   type McuResetBoardPayload,
   type McuStartHilPayload,
+  type McuUpdateConfigPayload,
   type McuTelemetryEventPayload,
   type McuTriggerHitPayload,
   type McuVt13Payload,
@@ -968,6 +969,11 @@ export class LocalEngineClient {
       'mcu.stopHil',
       reason ? { reason } : {}
     );
+  }
+
+  /** Fire-and-forget live MCU HIL electrical/power/ballistic parameter update (zero Renode reboot). */
+  sendMcuUpdateConfig(payload: McuUpdateConfigPayload): boolean {
+    return this.sendEnvelope({ type: 'mcu.updateConfig', payload });
   }
 
   async mcuLoadFirmware(payload: McuLoadFirmwarePayload): Promise<McuTelemetryEventPayload> {

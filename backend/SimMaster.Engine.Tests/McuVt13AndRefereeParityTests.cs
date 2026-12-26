@@ -536,6 +536,107 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
     }
 
     [Fact]
+    public void McuHilBridgeSupport_ForwardsLivePowerDispersionFlags_IsMatchFireLocked_AndChassisEnergyReset()
+    {
+        var baseDto = McuHilBridgeSupport.CreateDefaultMatchSnapshot(
+            ArenaMapId.Arena7v7, "wheel_leg", 3, sequence: 1, resetSequence: 1) with { Stage = 4 };
+        var lockedRobot = baseDto.Robots[0] with
+        {
+            AmmoRemaining = 50,
+            IsMatchFireLocked = true,
+            YellowWindowSeconds = 18.0,
+            ScreenBlockSeconds = 4.5,
+            FireLockRemainingSeconds = 12.0
+        };
+        var ctx = new SessionContextSnapshot(
+            ArenaMapId.Arena7v7, "wheel_leg", 3,
+            baseDto with { Robots = [lockedRobot] });
+
+        var inputs = McuHilBridgeSupport.BuildMcuInputs(
+            ctx,
+            world: null,
+            voltage: 23.2,
+            friction: 1.4,
+            debugBoard: "",
+            batteryResistanceMilliOhm: 65.0,
+            chassisUnlimitedPower: true,
+            superCapEnabled: false,
+            muzzleSpeedRangeMps: 1.8,
+            ballisticDispersionDistM: 12);
+
+        // Live MCU electrical/power/dispersion parameters are wired directly (never hardcoded)
+        Assert.False(inputs.Power.Enabled);
+        Assert.False(inputs.Power.TripEnabled);
+        Assert.False(inputs.Power.SuperCapEnabled);
+        Assert.Equal(1.4, inputs.Power.WheelFriction, 4);
+        Assert.Equal(23.2, inputs.Voltage, 4);
+        Assert.Equal(65.0, inputs.ResistanceMilliOhm, 4);
+        Assert.NotEqual(new BallisticDispersion(0f, 0), inputs.Dispersion);
+
+        // Missing RefereeState flags mapped cleanly (IsMatchFireLocked cuts shooter port)
+        Assert.NotNull(inputs.Referee.Unit);
+        Assert.True(inputs.Referee.Unit!.IsMatchFireLocked);
+        Assert.True(inputs.Referee.Unit.IsFireLocked);
+        Assert.Equal(18.0, inputs.Referee.Unit.YellowWindowSeconds, 3);
+        Assert.Equal(4.5, inputs.Referee.Unit.ScreenBlockSeconds, 3);
+        Assert.Equal(12.0, inputs.Referee.Unit.FireLockRemainingSeconds, 3);
+        Assert.False(inputs.Referee.Ports.Shooter);
+
+        // ChassisEnergy.Reset() restores 60 J buffer and clears 5 s overpower cut
+        var energy = new ChassisEnergy();
+        var tripPolicy = new PowerControlProfile(
+            Enabled: true, MaxPowerW: 60, SuperCapEnabled: false, WheelFriction: 1.0, TripEnabled: true, DrivePowered: true);
+        for (int i = 0; i < 300; i++)
+            energy.Settle(batteryW: 500, tripPolicy, energyJ: 0, capacityJ: 2000, thrust: 1, dt: 0.001);
+        Assert.True(energy.State.BufferJ < 5.0);
+        Assert.True(energy.State.CutSeconds > 0);
+
+        energy.Reset();
+        Assert.Equal(ChassisEnergy.BufferCapacity, energy.State.BufferJ, 4);
+        Assert.Equal(0.0, energy.State.CutSeconds, 4);
+    }
+
+    [Fact]
+    public async Task McuUpdateConfig_AppliesLiveInPlace_WithoutErrorOrRestart()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            ConfigDir = Path.Combine(_tempRoot, "config"),
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+
+        await SendEnvelopeAsync(ws, "hello-cfg", "engine.hello",
+            new EngineHelloPayload(1, "0.13.0", "cfg-cli", "browser", "Config Live Test"));
+        _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "hello-cfg");
+
+        await SendEnvelopeAsync(ws, "cfg-1", "mcu.updateConfig", new McuUpdateConfigPayload(
+            WheelFriction: 1.35,
+            SupplyVoltage: 22.8,
+            BatteryResistanceMilliOhm: 55.0,
+            ChassisUnlimitedPower: true,
+            SuperCapEnabled: false,
+            MuzzleSpeedRangeMps: 1.2,
+            BallisticDispersionDistM: 10));
+
+        var reply = await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "cfg-1");
+        var status = reply.Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        Assert.Null(status.Error);
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+    }
+
+    [Fact]
     public void RefereeLink_0x0301_CustomUiGraphics_AllEightPrimitives_LayerOrder_AndClear()
     {
         var link = new RefereeLink("uart", "up", "usart6");
