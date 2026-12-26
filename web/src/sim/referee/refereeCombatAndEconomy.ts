@@ -913,12 +913,13 @@ export function beginRespawnState(state: RefereeRuntimeState, robotId: number): 
     state.rules.isFreeRoam ||
     state.stage === MATCH_STAGE.Paused ||
     state.stage === MATCH_STAGE.Settlement ||
-    robot.respawnRemaining > 0
+    robot.respawnRemaining > 0.05
   ) {
     return false;
   }
   const revivedFraction = state.rules.arenaId === 'rmul2027_3v3' ? 0.2 : 0.1;
   robot.hp = Math.max(1, Math.round(robot.maxHp * revivedFraction));
+  robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
   robot.invulnerableRemaining = 30.0;
   robot.invulnerableTotal = 30.0;

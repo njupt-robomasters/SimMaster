@@ -42,7 +42,7 @@ const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
 
 const FLOATING_DISMISSIBLE_SELECTOR =
-  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
+  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal="supply-ammo"], [data-hud-modal="remote-exchange"], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
 
 const SYSTEM_PAGE_POPOVER_SELECTOR =
   '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover], [data-system-preferences-page] [data-quick-audio-popover]';

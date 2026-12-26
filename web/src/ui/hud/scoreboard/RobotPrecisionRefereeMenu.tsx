@@ -55,7 +55,9 @@ export function RobotPrecisionRefereeMenu({
       : isEjected
         ? '已红牌罚下'
         : !unit.isOnline
-          ? '离线'
+          ? unit.hasParticipated === false
+            ? '未参战'
+            : '离线'
           : !unit.isAlive
             ? '阵亡'
             : unit.chassisPowerWatts >= 0.5 || robotId === localRobotId

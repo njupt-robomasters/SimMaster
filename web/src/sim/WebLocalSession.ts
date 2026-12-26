@@ -1309,6 +1309,7 @@ export class WebLocalSession implements ISimulationSession {
 
   sendPlayerAction(action: PlayerActionKind, amount?: number): void {
     if (this.isSpectator || this.localRobotId <= 0) return;
+    let respawned = false;
     switch (action) {
       case 'buy-ammo':
         this.referee.buyAmmo(this.localRobotId, { amount });
@@ -1317,12 +1318,18 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.buyRemoteHealth(this.localRobotId);
         break;
       case 'confirm-respawn':
-        if (!this.referee.beginRespawn(this.localRobotId)) {
-          this.referee.respawnOutsideMatch(this.localRobotId);
+        if (this.referee.isPractice) {
+          respawned =
+            this.referee.respawnOutsideMatch(this.localRobotId) ||
+            this.referee.beginRespawn(this.localRobotId);
+        } else {
+          respawned =
+            this.referee.beginRespawn(this.localRobotId) ||
+            this.referee.respawnOutsideMatch(this.localRobotId);
         }
         break;
       case 'buy-respawn':
-        this.referee.buyRespawn(this.localRobotId);
+        respawned = this.referee.buyRespawn(this.localRobotId).accepted;
         break;
       case 'remote-ammo':
         this.referee.buyAmmo(this.localRobotId, { remote: true, amount });
@@ -1345,7 +1352,22 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.toggleWeaponPriority(this.localRobotId);
         break;
     }
+    if (respawned) {
+      this.syncOnlinePositions();
+      const revived = this.referee.getSnapshot().robots.find((r) => r.robotId === this.localRobotId);
+      if (revived) {
+        this.physics.setChassisPowerLimit(
+          revived.robotId,
+          revived.chassisPowerLimitWatts,
+          revived.chassisCutSeconds,
+          revived.isAlive && !revived.isRedCardEjected && revived.chassisCutSeconds <= 0,
+        );
+      }
+    }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
+    if (respawned) {
+      this.latestRenderFrame = this.buildRenderFrame(Date.now());
+    }
   }
 
   sendRefereeCommand(action: string, targetId?: number, value?: number): void {
@@ -1627,6 +1649,8 @@ export class WebLocalSession implements ISimulationSession {
         fireLockRemainingSeconds: tr.fireLockRemainingSeconds ?? r.fireLockRemainingSeconds,
         isAlive,
         isOnline,
+        hasParticipated:
+          tr.hasEverJoined !== undefined ? Boolean(tr.hasEverJoined) || isOnline : r.hasParticipated,
         isDisabled: tr.disabled !== undefined ? Boolean(tr.disabled) : !isAlive || !isOnline,
         isHeatLocked: tr.isHeatLocked !== undefined ? Boolean(tr.isHeatLocked) : r.isHeatLocked,
         isRedCardEjected,

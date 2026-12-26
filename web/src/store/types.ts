@@ -13,6 +13,7 @@ import type {
   McuBoardTelemetry,
   NativeKeyBindingsConfig,
   OscilloscopeSample,
+  PlayerActionKind,
   PlayerIdentityRecord,
   RelayEndpointConfig,
   RenderBackendId,
@@ -258,6 +259,7 @@ export interface AppCommandBus {
 
   // In-Arena Official Referee, Props, Camera & Vehicle Controls
   selectCameraMode?: (mode: CameraMode) => void;
+  sendPlayerAction?: (action: PlayerActionKind, amount?: number) => void;
   applyRefereeCommand?: (action: string, targetId?: number, value?: number) => void;
   applyPropOverride?: (patch: Partial<RenderPropState>) => void;
   locatePropCamera?: (prop: string, team: 'red' | 'blue') => void;

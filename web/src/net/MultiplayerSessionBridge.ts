@@ -696,6 +696,7 @@ export class MultiplayerSessionBridge {
 
     // 2. Clean up removed / logged-out remote robots that have neither an active track nor a seated member.
     const nowMs = this.nowFn();
+    let remoteRemoved = false;
     for (const rid of Array.from(this.onlineRemoteRobotProfiles.keys())) {
       if (rid === localRobotId) {
         this.onlineRemoteRobotProfiles.delete(rid);
@@ -706,6 +707,13 @@ export class MultiplayerSessionBridge {
       if (!hasTrack && !isSeatedInMeta) {
         this.onlineRemoteRobotProfiles.delete(rid);
         this.session.setRemotePlayerOnline(rid, false);
+        remoteRemoved = true;
+      }
+    }
+    if (remoteRemoved) {
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      if (this.activeIsHost) {
+        this.pumpAuthoritativeMatchTick(nowMs);
       }
     }
   }
@@ -961,13 +969,15 @@ export class MultiplayerSessionBridge {
     const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
     if (!sender) return;
 
+    const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
     const robotId = typeof req.robotId === 'number' && req.robotId > 0 ? req.robotId : sender.robotId;
     if (!isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
-    if (sender.robotId > 0 && sender.robotId !== robotId && !(sender.isAdmin || sender.isOwner || sender.isActingHost)) {
+    if (!isPrivileged && (sender.role !== 0 || sender.robotId <= 0 || sender.robotId !== robotId)) {
       return;
     }
 
     const ref = this.session.getRefereeEngine();
+    let respawned = false;
     switch (req.action) {
       case PlayerActionType.BUY_AMMO:
         ref.buyAmmo(robotId, { amount: req.amount });
@@ -976,10 +986,14 @@ export class MultiplayerSessionBridge {
         ref.buyRemoteHealth(robotId);
         break;
       case PlayerActionType.CONFIRM_RESPAWN:
-        if (!ref.beginRespawn(robotId)) ref.respawnOutsideMatch(robotId);
+        if (ref.isPractice) {
+          respawned = ref.respawnOutsideMatch(robotId) || ref.beginRespawn(robotId);
+        } else {
+          respawned = ref.beginRespawn(robotId) || ref.respawnOutsideMatch(robotId);
+        }
         break;
       case PlayerActionType.BUY_RESPAWN:
-        ref.buyRespawn(robotId);
+        respawned = ref.buyRespawn(robotId).accepted;
         break;
       case PlayerActionType.SELECT_PERFORMANCE:
         ref.setPerformance(
@@ -1002,6 +1016,18 @@ export class MultiplayerSessionBridge {
         break;
       default:
         return;
+    }
+
+    if (respawned) {
+      const revived = ref.getSnapshot().robots.find((r) => r.robotId === robotId);
+      if (revived) {
+        this.session.getPhysicsBridge().setChassisPowerLimit(
+          revived.robotId,
+          revived.chassisPowerLimitWatts,
+          revived.chassisCutSeconds,
+          revived.isAlive && !revived.isRedCardEjected && revived.chassisCutSeconds <= 0,
+        );
+      }
     }
 
     this.session.applyAuthoritativeMatchTick(null);

@@ -156,7 +156,9 @@ function RobotHoverPopup({
             : unit
               ? unit.isOnline
                 ? '在线战车'
-                : '离线'
+                : unit.hasParticipated === false
+                  ? '未参战'
+                  : '离线'
               : '未参战'}
           {unit && unit.yellowCards > 0 ? ` · 黄牌 ${unit.yellowCards}/3` : ''}
           {unit?.isRedCardEjected ? ' · 罚下' : ''}

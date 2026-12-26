@@ -208,7 +208,7 @@ export function SupplyExchangeModals({
   return (
     <>
       {/* O/I-Key: Official 17mm / 42mm Supply Ammo Modal */}
-      {activeModal === 'ammo' && (
+      {activeModal === 'ammo' && !derived.isDeadOverlay && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]"
           onClick={(e) => {
@@ -361,7 +361,7 @@ export function SupplyExchangeModals({
       )}
 
       {/* H-Key: Official 3-Card Remote Exchange Modal (CTRL+1 HP, CTRL+2 17mm, CTRL+3 42mm) */}
-      {activeModal === 'hp' && (
+      {activeModal === 'hp' && !derived.isDeadOverlay && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]"
           onClick={(e) => {
