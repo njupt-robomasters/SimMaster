@@ -36,7 +36,11 @@ function readFallbackPackageVersion(): string {
 
 function resolveGitBuildVersion(): string {
   const repoRoot = path.resolve(__dirname, '..');
-  const exactTag = runGit(repoRoot, ['describe', '--tags', '--exact-match'])?.trim() || null;
+  const ciTag =
+    process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME?.trim()
+      ? process.env.GITHUB_REF_NAME.trim()
+      : null;
+  const exactTag = ciTag || runGit(repoRoot, ['describe', '--tags', '--exact-match'])?.trim() || null;
   const shortCommit = exactTag ? null : runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])?.trim() || null;
   const hasGitCommit = Boolean(exactTag || shortCommit);
   const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain', '--', ':(exclude)agents/']) : null;

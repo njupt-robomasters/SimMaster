@@ -25,6 +25,7 @@ env:
   DOTNET_NOLOGO: '1'
   NODE_VERSION: '22'
   PNPM_VERSION: '9'
+  RENODE_VERSION: '1.17.1'
 
 jobs:
   web-and-desktop-ci:
@@ -64,12 +65,21 @@ jobs:
       - name: Check desktop modules and run SHM unit tests
         run: pnpm --filter @simmaster/desktop build
 
-      - name: Upload web dist artifact for release packaging
+      - name: Verify web build outputs
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          test -s build/web/index.html
+          test -s build/web/_headers
+          test -s build/web-build-version.txt
+
+      - name: Upload web build artifact for release packaging
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
-          name: web-dist
-          path: web/dist
+          name: web-build
+          path: |
+            build/web
+            build/web-build-version.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -81,8 +91,12 @@ jobs:
         include:
           - rid: win-x64
             os: windows-latest
+            platform: windows
+            renode_bin: renode.exe
           - rid: linux-x64
             os: ubuntu-latest
+            platform: linux
+            renode_bin: renode
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -98,16 +112,35 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Build, test, and publish SimMaster.Engine (Release)
+      - name: Cache portable Renode ${{ env.RENODE_VERSION }} (${{ matrix.platform }})
+        uses: actions/cache@v4
+        with:
+          path: tools/${{ matrix.platform }}/renode
+          key: renode-${{ matrix.platform }}-${{ env.RENODE_VERSION }}
+
+      - name: Build, test, and publish SimMaster.Engine (Release, without C++ SimRender)
         shell: bash
-        run: node scripts/build-engine.mjs --rid ${{ matrix.rid }} --configuration Release --test --publish backend/.artifacts/publish/${{ matrix.rid }}
+        run: node scripts/build-engine.mjs --rid ${{ matrix.rid }} --configuration Release --test --publish build/backend/${{ matrix.rid }}/publish
+
+      - name: Verify staged portable Renode runtime
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          renode_dir="build/backend/${{ matrix.rid }}/publish/runtime/renode"
+          for req in "${{ matrix.renode_bin }}" "SimMaster.RenodePlugins.dll" "f407.repl" "h723.repl" "scripts/monitor.py"; do
+            if [ ! -s "${renode_dir}/${req}" ]; then
+              echo "::error::Missing or empty staged Renode runtime file: ${renode_dir}/${req}"
+              exit 1
+            fi
+          done
 
       - name: Upload published engine artifact for release packaging
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: engine-${{ matrix.rid }}
-          path: backend/.artifacts/publish/${{ matrix.rid }}
+          path: build/backend/${{ matrix.rid }}/publish
           if-no-files-found: error
           retention-days: 1
 
@@ -128,20 +161,20 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Download web dist artifact
+      - name: Download web build artifact
         uses: actions/download-artifact@v4
         with:
-          name: web-dist
-          path: web/dist
+          name: web-build
+          path: build
 
-      - name: Package static web archive
+      - name: Package static web ZIP (with _headers & <= 25 MiB/file gate)
         run: node scripts/package-desktop.mjs --web-only --output release
 
       - name: Upload web release archive
         uses: actions/upload-artifact@v4
         with:
           name: release-web
-          path: release/SimMaster-*-web.zip
+          path: release/dist/SimMaster-*-web.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -157,10 +190,14 @@ jobs:
         include:
           - rid: win-x64
             os: windows-latest
-            archive_glob: 'release/SimMaster-*-win-x64.zip'
+            platform: windows
+            renode_bin: renode.exe
+            check_posix_exec: '0'
           - rid: linux-x64
             os: ubuntu-latest
-            archive_glob: 'release/SimMaster-*-linux-x64.tar.gz'
+            platform: linux
+            renode_bin: renode
+            check_posix_exec: '1'
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -182,27 +219,79 @@ jobs:
       - name: Install desktop dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download web dist artifact
+      - name: Restore portable Renode cache (${{ matrix.platform }})
+        uses: actions/cache@v4
+        with:
+          path: tools/${{ matrix.platform }}/renode
+          key: renode-${{ matrix.platform }}-${{ env.RENODE_VERSION }}
+
+      - name: Download web build artifact
         uses: actions/download-artifact@v4
         with:
-          name: web-dist
-          path: web/dist
+          name: web-build
+          path: build
 
       - name: Download published engine artifact
         uses: actions/download-artifact@v4
         with:
           name: engine-${{ matrix.rid }}
-          path: backend/.artifacts/publish/${{ matrix.rid }}
+          path: build/backend/${{ matrix.rid }}/publish
 
-      - name: Assemble and archive desktop package
+      - name: Assemble and archive desktop ZIP
         shell: bash
         run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --no-electron-builder --output release
+
+      - name: Verify desktop ZIP contents and Renode runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          py_bin=""
+          for cand in python3 python; do
+            if "$cand" -c "import sys, zipfile" >/dev/null 2>&1; then
+              py_bin="$cand"
+              break
+            fi
+          done
+          if [ -z "$py_bin" ]; then
+            echo "::error::Python 3 with zipfile is required"
+            exit 1
+          fi
+          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.check_posix_exec }}" <<'PY'
+          import glob, sys, zipfile
+          rid, renode_bin, check_posix = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+          zips = sorted(glob.glob(f"release/dist/SimMaster-*-{rid}.zip"))
+          if len(zips) != 1:
+              raise SystemExit(f"Expected 1 desktop archive for {rid}, found: {zips}")
+          zip_path = zips[0]
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              entries = {zi.filename: zi for zi in zf.infolist()}
+          required = [
+              f"resources/runtime/renode/{renode_bin}",
+              "resources/runtime/renode/SimMaster.RenodePlugins.dll",
+              "resources/runtime/renode/f407.repl",
+              "resources/runtime/renode/h723.repl",
+              "resources/runtime/renode/scripts/monitor.py",
+              "resources/runtime/sensors/usbip_attach.py",
+          ]
+          missing = [p for p in required if p not in entries or entries[p].file_size == 0]
+          if missing:
+              raise SystemExit(f"{zip_path} missing required runtime entries: {missing}")
+          if check_posix:
+              for exec_path in ("SimMaster", "resources/runtime/engine/SimMaster.Engine", f"resources/runtime/renode/{renode_bin}"):
+                  zi = entries.get(exec_path)
+                  if not zi:
+                      raise SystemExit(f"{zip_path} missing Linux executable: {exec_path}")
+                  mode = (zi.external_attr >> 16) & 0o777
+                  if (mode & 0o111) == 0:
+                      raise SystemExit(f"{zip_path} entry {exec_path} missing POSIX +x bits (mode={oct(mode)})")
+          print(f"Verified {zip_path} ({len(entries)} entries)")
+          PY
 
       - name: Upload desktop release archive
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.rid }}
-          path: ${{ matrix.archive_glob }}
+          path: release/dist/SimMaster-*-${{ matrix.rid }}.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -220,22 +309,101 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: release-*
-          path: release
+          path: release/dist
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate unified SHA256SUMS.txt
         run: |
-          cd release
-          LC_ALL=C sha256sum SimMaster-* | sort -k2 > SHA256SUMS.txt
+          set -euo pipefail
+          cd release/dist
+          count=$(ls -1 SimMaster-*.zip | wc -l)
+          if [ "$count" -ne 3 ]; then
+            echo "::error::Expected exactly 3 SimMaster-*.zip archives, found $count"
+            ls -la
+            exit 1
+          fi
+          LC_ALL=C sha256sum SimMaster-*.zip | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release/SimMaster-*-web.zip
-            release/SimMaster-*-win-x64.zip
-            release/SimMaster-*-linux-x64.tar.gz
-            release/SHA256SUMS.txt
+            release/dist/SimMaster-*-web.zip
+            release/dist/SimMaster-*-win-x64.zip
+            release/dist/SimMaster-*-linux-x64.zip
+            release/dist/SHA256SUMS.txt
+
+  deploy-cloudflare-pages:
+    name: Deploy to Cloudflare Pages
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - publish-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (for root functions/)
+        uses: actions/checkout@v4
+
+      - name: Verify Cloudflare Pages credentials
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=()
+          [ -n "$CF_API_TOKEN" ] || missing+=("CLOUDFLARE_API_TOKEN")
+          [ -n "$CF_ACCOUNT_ID" ] || missing+=("CLOUDFLARE_ACCOUNT_ID")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secret(s): ${missing[*]}. Configure them under Settings -> Secrets and variables -> Actions -> Secrets."
+            exit 1
+          fi
+
+      - name: Download packaged web release archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-web
+          path: release/dist
+
+      - name: Unzip and verify exact web release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip_path="release/dist/SimMaster-${GITHUB_REF_NAME}-web.zip"
+          if [ ! -f "$zip_path" ]; then
+            echo "::error::Expected web release archive at ${zip_path}"
+            ls -la release/dist || true
+            exit 1
+          fi
+          rm -rf build/pages-deploy
+          mkdir -p build/pages-deploy
+          python3 - "$zip_path" "build/pages-deploy" <<'PY'
+          import os, sys, zipfile
+          zip_path, out_dir = sys.argv[1], sys.argv[2]
+          max_bytes = 25 * 1024 * 1024
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              zf.extractall(out_dir)
+          for req in ("index.html", "_headers"):
+              p = os.path.join(out_dir, req)
+              if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                  raise SystemExit(f"Missing or empty required publish-root file: {p}")
+          oversized = []
+          for root, _, files in os.walk(out_dir):
+              for name in files:
+                  full = os.path.join(root, name)
+                  sz = os.path.getsize(full)
+                  if sz > max_bytes:
+                      oversized.append((os.path.relpath(full, out_dir), sz))
+          if oversized:
+              details = ", ".join(f"{r} ({s} bytes)" for r, s in oversized)
+              raise SystemExit(f"Cloudflare Pages 25 MiB single-file limit exceeded: {details}")
+          print(f"Verified {zip_path} -> {out_dir} (index.html + _headers present, all files <= 25 MiB)")
+          PY
+
+      - name: Deploy web bundle and Pages Functions to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy build/pages-deploy --project-name=${{ vars.CF_PAGES_PROJECT || 'simmaster' }} --branch=${{ contains(github.ref_name, '-') && 'preview' || 'main' }} --commit-dirty=true
