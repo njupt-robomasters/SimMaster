@@ -323,13 +323,15 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         window.cancelInput();
         window.setUiEnabled(false);
         monitor.reset();
-        g.context->SetRenderTargets(0, nullptr, nullptr, kSessionTransition);
-        g.context->WaitForIdle();
+        if (g.context) {
+            g.context->SetRenderTargets(0, nullptr, nullptr, kSessionTransition);
+            g.context->WaitForIdle();
+        }
         panel.reset();
         scene.reset();
         targets.releaseAll(g);
         g.chain.Release();
-        g.device->IdleGPU();
+        if (g.device) g.device->IdleGPU();
         g.context.Release();
         g.device.Release();
         activeAdapter = adapters.at(idx);
@@ -342,7 +344,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         state.apply(hwRtSupported);
         scene = std::make_unique<Scene>(g.device, g.context, kSessionColorFormat, arenaFile,
                                         state.limits.effective(state.quality), robotRoot,
-                                        Scene::ProgressFn{}, adapterVramBytes(activeAdapter));
+                                        Scene::ProgressFn{}, adapterVramBytes(activeAdapter), cli.cacheDir);
         scene->setFullResRt(cli.rtFullRes);
         scene->onRayFailure([&](const std::string &) { hwRtSupported = false; state.apply(false); });
         scene->rays(state.rt);

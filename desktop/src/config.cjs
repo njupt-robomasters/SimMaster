@@ -34,7 +34,7 @@ function parseCliArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = String(argv[i] || '');
-    if (arg.startsWith('simmaster://')) {
+    if (arg.toLowerCase().startsWith('simmaster://')) {
       result.deepLinks.push(arg);
       continue;
     }

@@ -9,7 +9,7 @@ class IndustrialCamera {
   public:
     json::Value configure(platform::GraphicsContext &g, const json::Value &params);
     void pose(const json::Value &params);
-    void releaseDevice();
+    void releaseDevice(platform::GraphicsContext *g = nullptr);
     void tick(platform::GraphicsContext &g, Scene &scene, const PanelState &state, const PropState &props);
     bool enabled() const { return fps > 0; }
     int cadence(int viewportFps) const;

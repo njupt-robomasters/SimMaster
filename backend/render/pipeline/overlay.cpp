@@ -199,11 +199,15 @@ void Overlay::draw(IDeviceContext *ctx, ITextureView *target) {
         }
         void *dst = nullptr;
         ctx->MapBuffer(buffer, MAP_WRITE, MAP_FLAG_DISCARD, dst);
+        if (!dst) return false;
         std::memcpy(dst, src.data(), bytes);
         ctx->UnmapBuffer(buffer, MAP_WRITE);
+        return true;
     };
-    upload(vertexBuffer, vertices, BIND_VERTEX_BUFFER);
-    upload(indexBuffer, indices, BIND_INDEX_BUFFER);
+    if (!upload(vertexBuffer, vertices, BIND_VERTEX_BUFFER) ||
+        !upload(indexBuffer, indices, BIND_INDEX_BUFFER)) {
+        return;
+    }
 
     const auto &td = target->GetTexture()->GetDesc();
     Viewport vp{0, 0, static_cast<float>(td.Width), static_cast<float>(td.Height), 0, 1};

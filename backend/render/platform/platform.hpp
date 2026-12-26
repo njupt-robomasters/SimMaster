@@ -132,6 +132,7 @@ class SharedFramebuffer {
 
     bool create(const std::string &name, uint32_t width, uint32_t height);
     void destroy();
+    void swap(SharedFramebuffer &other) noexcept;
     bool isValid() const { return header_ != nullptr; }
 
     const std::string &name() const { return name_; }
@@ -227,6 +228,7 @@ class FramePacer {
 };
 
 // OS utility helpers.
+void cleanupSharedFramebuffersOnExit() noexcept;
 void installCrashHandler();
 std::filesystem::path executablePath();
 uint32_t processId();

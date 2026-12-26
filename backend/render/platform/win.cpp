@@ -698,6 +698,8 @@ std::string describeDeviceRemovedReason(Diligent::IRenderDevice *device) {
     return result;
 }
 
+void cleanupSharedFramebuffersOnExit() noexcept {}
+
 void installCrashHandler() {
     SetUnhandledExceptionFilter(&renderUnhandledExceptionFilter);
 }

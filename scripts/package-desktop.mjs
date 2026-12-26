@@ -7,13 +7,12 @@
  *   - `release/unpacked/SimMaster-<ver>-<rid>/`           (standalone desktop app matching `.zip` 1:1; `-2`/`-3` if locked; history kept)
  *
  * All intermediate staging files live under `build/desktop/`.
- * Uses `electron-builder` when installed locally, and falls back to the deterministic
- * cross-platform staging assembler otherwise.
+ * Uses the deterministic cross-platform staging assembler.
  *
  * Usage:
  *   node scripts/package-desktop.mjs [--rid win-x64|linux-x64|osx-arm64] [--output <dir>]
  *                                    [--version <ver>] [--skip-zip] [--web-only] [--skip-web]
- *                                    [--dry-run] [--no-electron-builder]
+ *                                    [--dry-run]
  */
 
 import crypto from 'node:crypto';
@@ -54,9 +53,6 @@ const RID_SPECS = {
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
     isPosixTarget: false,
-    ebPlatformFlag: '--win',
-    ebArchFlag: '--x64',
-    ebUnpackedDir: 'win-unpacked',
   },
   'win-arm64': {
     platformDir: 'windows',
@@ -69,9 +65,6 @@ const RID_SPECS = {
     mujocoLib: 'mujoco.dll',
     archiveExt: 'zip',
     isPosixTarget: false,
-    ebPlatformFlag: '--win',
-    ebArchFlag: '--arm64',
-    ebUnpackedDir: 'win-arm64-unpacked',
   },
   'linux-x64': {
     platformDir: 'linux',
@@ -84,9 +77,6 @@ const RID_SPECS = {
     mujocoLib: 'libmujoco.so',
     archiveExt: 'zip',
     isPosixTarget: true,
-    ebPlatformFlag: '--linux',
-    ebArchFlag: '--x64',
-    ebUnpackedDir: 'linux-unpacked',
   },
   'linux-arm64': {
     platformDir: 'linux',
@@ -99,9 +89,6 @@ const RID_SPECS = {
     mujocoLib: 'libmujoco.so',
     archiveExt: 'zip',
     isPosixTarget: true,
-    ebPlatformFlag: '--linux',
-    ebArchFlag: '--arm64',
-    ebUnpackedDir: 'linux-arm64-unpacked',
   },
   'osx-arm64': {
     platformDir: 'macos',
@@ -114,9 +101,6 @@ const RID_SPECS = {
     mujocoLib: 'libmujoco.dylib',
     archiveExt: 'zip',
     isPosixTarget: true,
-    ebPlatformFlag: '--mac',
-    ebArchFlag: '--arm64',
-    ebUnpackedDir: 'mac-arm64',
   },
   'osx-x64': {
     platformDir: 'macos',
@@ -129,9 +113,6 @@ const RID_SPECS = {
     mujocoLib: 'libmujoco.dylib',
     archiveExt: 'zip',
     isPosixTarget: true,
-    ebPlatformFlag: '--mac',
-    ebArchFlag: '--x64',
-    ebUnpackedDir: 'mac',
   },
 };
 
@@ -273,33 +254,6 @@ export function makeEngineStageFilter(engineRoot, spec = null) {
     const rel = path.relative(engineRoot, fullPath);
     return !isExcludedEngineRelPath(rel, spec);
   };
-}
-
-export function getEngineElectronBuilderFilter(spec = null) {
-  const excludes = [
-    '!runtime',
-    '!runtime/**',
-    '!runtime/renode',
-    '!runtime/renode/**',
-    '!runtime/render',
-    '!runtime/render/**',
-    '!runtime/scripts',
-    '!runtime/scripts/**',
-    '!runtime/sensors',
-    '!runtime/sensors/**',
-    '!mujoco.dll',
-    '!libmujoco.so',
-    '!libmujoco.so.*',
-    '!libmujoco.dylib',
-    '!libmujoco.*.dylib',
-  ];
-  if (spec?.mujocoLib) {
-    const exact = `!${spec.mujocoLib}`;
-    const versioned = `!${spec.mujocoLib}.*`;
-    if (!excludes.includes(exact)) excludes.push(exact);
-    if (!excludes.includes(versioned)) excludes.push(versioned);
-  }
-  return ['**/*', ...excludes];
 }
 
 function resolvePythonCommand() {
@@ -460,12 +414,12 @@ export function resolveReleaseVersion(appVersion, options = {}) {
   return resolveReleaseVersionInfo(appVersion, options).releaseVersion;
 }
 
-function resolveElectronBuilderBin() {
-  const binName = process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder';
-  return firstExistingFile([
-    path.join(DESKTOP_ROOT, 'node_modules', '.bin', binName),
-    path.join(REPO_ROOT, 'node_modules', '.bin', binName),
-  ]);
+export function resolveEffectiveAppVersion(appVersion, versionInfo) {
+  if (versionInfo?.isTagBuild && typeof versionInfo.releaseVersion === 'string') {
+    const stripped = versionInfo.releaseVersion.trim().replace(/^v/i, '');
+    if (stripped) return stripped;
+  }
+  return appVersion;
 }
 
 function isSelfContainedEngineDir(engineDir, spec) {
@@ -1847,146 +1801,6 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   await publishUnpackedArtifact(stageDir, unpackedRoot, unpackedBaseName, 'unpacked desktop');
 }
 
-async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer) {
-  const { rid, spec } = opts;
-  const ebWorkDir = path.join(DESKTOP_BUILD_ROOT, `eb-${rid}-${Date.now()}`);
-  const ebOutDir = path.join(ebWorkDir, 'out');
-  const stageDir = path.join(DESKTOP_BUILD_ROOT, `stage-${rid}-${Date.now()}`);
-  const resolvedConfigPath = path.join(ebWorkDir, 'electron-builder.resolved.json');
-  await fs.mkdir(ebOutDir, { recursive: true });
-
-  const extraResources = [
-    { from: sources.webSource, to: 'app/web', filter: ['**/*'] },
-  ];
-  if (sources.sharedAssets) {
-    extraResources.push({ from: sources.sharedAssets, to: 'app/web/assets', filter: ['**/*'] });
-  }
-  if (sources.engineSource) {
-    extraResources.push({
-      from: sources.engineSource,
-      to: 'runtime/engine',
-      filter: getEngineElectronBuilderFilter(spec),
-    });
-  }
-  if (sources.renderDir) {
-    extraResources.push({
-      from: sources.renderDir,
-      to: 'runtime/render',
-      filter: [
-        '**/*',
-        '!cmake',
-        '!cmake/**',
-        '!out',
-        '!out/**',
-        '!assets',
-        '!assets/**',
-        '!CMakeCache.txt',
-        '!CMakeFiles/**',
-        '!_deps/**',
-        '!**/*.pdb',
-      ],
-    });
-  }
-  if (sources.renodeDir) {
-    extraResources.push({ from: sources.renodeDir, to: 'runtime/renode', filter: ['**/*'] });
-  }
-  if (sources.usbipAttachScript) {
-    extraResources.push({
-      from: path.dirname(sources.usbipAttachScript),
-      to: 'runtime/scripts',
-      filter: ['usbip_attach.py'],
-    });
-  }
-  if (sources.mujocoDir) {
-    extraResources.push({
-      from: sources.mujocoDir,
-      to: 'runtime/mujoco',
-      filter: [spec.mujocoLib, `${spec.mujocoLib}.*`, 'LICENSE', 'VERSION'],
-    });
-  }
-
-  const resolvedConfig = {
-    extends: path.join(DESKTOP_ROOT, 'electron-builder.yml'),
-    directories: { app: '.', buildResources: 'resources', output: ebOutDir },
-    electronLanguages: ['en-US', 'zh-CN', 'zh-TW'],
-    extraResources,
-    win: {
-      icon: 'resources/icon.ico',
-      extraResources: [],
-      files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: [{ target: 'dir', arch: ['x64'] }],
-    },
-    linux: {
-      icon: 'resources/icon.png',
-      extraResources: [],
-      files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: [{ target: 'dir', arch: ['x64'] }],
-    },
-    mac: {
-      icon: 'resources/icon.png',
-      extraResources: [],
-      files: [`node_modules/koffi/build/koffi/${spec.koffiAbi}/**/*`],
-      target: [{ target: 'dir', arch: ['arm64'] }],
-    },
-  };
-
-  try {
-    await fs.writeFile(resolvedConfigPath, JSON.stringify(resolvedConfig, null, 2), 'utf8');
-    const ebArgs = ['--config', resolvedConfigPath, spec.ebPlatformFlag, spec.ebArchFlag, '--dir'];
-    console.log(`[package-desktop] Running electron-builder: ${ebBin} ${ebArgs.join(' ')}`);
-    const res = spawnSync(ebBin, ebArgs, {
-      cwd: DESKTOP_ROOT,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    });
-    if (res.status !== 0) {
-      throw new Error(`electron-builder exited with code ${res.status}`);
-    }
-
-    const unpackedSrc = path.join(ebOutDir, spec.ebUnpackedDir);
-    if (!exists(unpackedSrc)) {
-      throw new Error(`electron-builder did not produce expected directory ${unpackedSrc}`);
-    }
-
-    await fs.rename(unpackedSrc, stageDir);
-    await copyMujocoFiles(
-      sources.mujocoDir,
-      path.join(stageDir, 'resources', 'runtime', 'mujoco'),
-      spec,
-    );
-    await writeComplianceNotices(stageDir, sources);
-    await fs.writeFile(
-      path.join(stageDir, 'resources', 'package-manifest.json'),
-      JSON.stringify(
-        {
-          version: appVersion,
-          releaseVersion: releaseVer,
-          rid,
-          packagedAtIso: new Date().toISOString(),
-          webSource: path.relative(REPO_ROOT, sources.webSource).replace(/\\/g, '/'),
-          engineBundled: Boolean(sources.engineSource),
-          renderBundled: Boolean(sources.renderDir),
-          renderSharedAssets: Boolean(sources.renderDir),
-          renodeBundled: Boolean(sources.renodeDir),
-          mujocoBundled: Boolean(sources.mujocoDir),
-          deduplicatedRuntime: true,
-          keptLocales: Array.from(ALLOWED_ELECTRON_LOCALES).sort((a, b) => a.localeCompare(b)),
-          repoScriptsExcluded: true,
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    );
-    await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
-  } finally {
-    await fs.rm(ebWorkDir, { recursive: true, force: true }).catch(() => {});
-    if (exists(stageDir)) {
-      await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
-    }
-  }
-}
-
 async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) {
   const { rid, spec } = opts;
   const stageDir = path.join(DESKTOP_BUILD_ROOT, `stage-${rid}-${Date.now()}`);
@@ -2180,7 +1994,6 @@ async function main() {
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
         '  --web-only             Package only release/unpacked/SimMaster-<ver>-web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
         '  --skip-web             Skip updating release/unpacked/SimMaster-<ver>-web/ and release/dist/SimMaster-<ver>-web.zip',
-        '  --no-electron-builder  Force deterministic staging assembler even if electron-builder is installed',
         '  --dry-run              Inspect resolved sources, output layout, and size estimates without writing',
         '  --help, -h             Show this help message',
       ].join('\n'),
@@ -2194,6 +2007,7 @@ async function main() {
     versionOverride: opts.versionOverride,
   });
   const releaseVer = versionInfo.releaseVersion;
+  const effectiveAppVersion = resolveEffectiveAppVersion(appVersion, versionInfo);
   if (versionInfo.isDirty) {
     console.warn(`[package-desktop] WARNING: packaging a dirty working tree (${releaseVer}); commit changes first for clean release hashes.`);
   }
@@ -2239,7 +2053,6 @@ async function main() {
   if (!opts.webOnly && !opts.dryRun) {
     sources = await ensureSelfContainedEngineAndRuntimes(opts, sources);
   }
-  const ebBin = opts.noElectronBuilder ? null : resolveElectronBuilderBin();
   const distDir = path.join(opts.releaseDir, 'dist');
   const unpackedDir = path.join(opts.releaseDir, 'unpacked');
 
@@ -2252,9 +2065,9 @@ async function main() {
   const engineSelfContained = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const renodeComplete = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
 
-  console.log(`[package-desktop] Version:   ${appVersion} (release: ${releaseVer})`);
+  console.log(`[package-desktop] Version:   ${effectiveAppVersion} (release: ${releaseVer})`);
   console.log(`[package-desktop] RID:       ${opts.rid}`);
-  console.log(`[package-desktop] Packager:  ${ebBin ? `electron-builder (${ebBin})` : 'deterministic staging assembler'}`);
+  console.log('[package-desktop] Packager:  deterministic staging assembler');
   console.log(`[package-desktop] Staging:   ${DESKTOP_BUILD_ROOT}`);
   console.log(`[package-desktop] Release:   ${opts.releaseDir}`);
   console.log(`[package-desktop] Icons:     ico=${sources.iconIco || '(missing)'}, png=${sources.iconPng || '(missing)'}`);
@@ -2362,11 +2175,7 @@ async function main() {
   }
 
   if (!opts.webOnly) {
-    if (ebBin) {
-      await tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer);
-    } else {
-      await runDeterministicAssembler(opts, sources, appVersion, releaseVer);
-    }
+    await runDeterministicAssembler(opts, sources, effectiveAppVersion, releaseVer);
   }
 
   if ((!opts.skipZip && !opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild)) {
@@ -2376,7 +2185,13 @@ async function main() {
   console.log(`[package-desktop] Updated ${path.join(distDir, 'SHA256SUMS.txt')} (${checksumLines.length} archive(s)).`);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+function isSamePath(a, b) {
+  const pa = path.resolve(a);
+  const pb = path.resolve(b);
+  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
+}
+
+const isMain = Boolean(process.argv[1]) && isSamePath(process.argv[1], __filename);
 if (isMain) {
   main().catch((err) => {
     console.error('[package-desktop] Failed:', err.message || err);

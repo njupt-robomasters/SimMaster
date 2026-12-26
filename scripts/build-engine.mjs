@@ -812,16 +812,8 @@ function verifySelfContainedPublish(publishDir, platInfo, rid) {
   }
 }
 
-function resolveRenderCacheRoot() {
-  if (process.env.RENDER_CACHE_ROOT && fs.existsSync(process.env.RENDER_CACHE_ROOT)) {
-    return process.env.RENDER_CACHE_ROOT;
-  }
-  const dir = path.join(REPO_ROOT, 'tools', 'cache');
-  return fs.existsSync(path.join(dir, 'DiligentCore', 'CMakeLists.txt')) ? dir : null;
-}
-
 function buildRenderNative(opts) {
-  const { rid, platInfo, configuration } = opts;
+  const { rid, configuration } = opts;
   if (!fs.existsSync(path.join(RENDER_SRC_DIR, 'CMakeLists.txt'))) {
     throw new Error(`Render CMakeLists.txt not found under ${RENDER_SRC_DIR}`);
   }
@@ -831,92 +823,21 @@ function buildRenderNative(opts) {
     return null;
   }
 
-  const buildDir = path.join(RENDER_BUILD_ROOT, rid, 'cmake');
-  const outDir = path.join(RENDER_BUILD_ROOT, rid);
-  fs.mkdirSync(buildDir, { recursive: true });
-  fs.mkdirSync(outDir, { recursive: true });
-
   const cmakeType = configuration.toLowerCase() === 'debug' ? 'Debug' : 'Release';
-  const cacheRoot = resolveRenderCacheRoot();
-  const cmakeArgs = [
-    '-S', RENDER_SRC_DIR,
-    '-B', buildDir,
-    '-G', 'Ninja',
-    `-DCMAKE_BUILD_TYPE=${cmakeType}`,
-    ...(process.platform === 'win32' ? ['-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl'] : []),
-    ...(cacheRoot ? [`-DRENDER_CACHE_ROOT=${cacheRoot.replace(/\\/g, '/')}`] : []),
-  ];
-
-  if (process.platform === 'win32') {
-    const vsRoots = [
-      process.env.VSINSTALLDIR,
-      'D:\\Microsoft Visual Studio\\2022\\BuildTools',
-      'C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools',
-      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community',
-      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Professional',
-      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise',
-    ].filter(Boolean);
-    const vsRoot = vsRoots.find((r) => fs.existsSync(path.join(r, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')));
-    const vcvars = process.env.VCVARS64_BAT && fs.existsSync(process.env.VCVARS64_BAT)
-      ? process.env.VCVARS64_BAT
-      : vsRoot
-        ? path.join(vsRoot, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
-        : null;
-    const extraPaths = [];
-    if (vsRoot) {
-      const cmakeBin = path.join(vsRoot, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'CMake', 'bin');
-      const ninjaBin = path.join(vsRoot, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'Ninja');
-      if (fs.existsSync(cmakeBin)) extraPaths.push(cmakeBin);
-      if (fs.existsSync(ninjaBin)) extraPaths.push(ninjaBin);
-    }
-    for (const sdkRoot of ['D:\\Windows Kits\\10\\bin', 'C:\\Program Files (x86)\\Windows Kits\\10\\bin']) {
-      if (!fs.existsSync(sdkRoot)) continue;
-      const vers = fs.readdirSync(sdkRoot).filter((v) => v.startsWith('10.')).sort().reverse();
-      for (const v of vers) {
-        const x64Dir = path.join(sdkRoot, v, 'x64');
-        if (fs.existsSync(path.join(x64Dir, 'dxcompiler.dll'))) {
-          extraPaths.push(x64Dir);
-          break;
-        }
-      }
-    }
-    const pathPrefix = extraPaths.length > 0 ? `set "PATH=${extraPaths.join(';')};!PATH!" && ` : '';
-    const cmdLine = vcvars
-      ? `call "${vcvars}" && ${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target render`
-      : `${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target render`;
-    console.log(`[build-engine] Building render (${cmakeType}) -> ${outDir}`);
-    const res = spawnSync('cmd.exe', ['/v:on', '/d', '/s', '/c', cmdLine], { cwd: REPO_ROOT, stdio: 'inherit' });
-    if (res.status !== 0) {
-      throw new Error(`Render CMake/Ninja build failed (exit=${res.status}).`);
-    }
-  } else {
-    console.log(`[build-engine] Building render (${cmakeType}) -> ${outDir}`);
-    const cfgRes = spawnSync('cmake', cmakeArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
-    if (cfgRes.status !== 0) {
-      throw new Error(`Render CMake configure failed (exit=${cfgRes.status}).`);
-    }
-    const bldRes = spawnSync('cmake', ['--build', buildDir, '--target', 'render'], { cwd: REPO_ROOT, stdio: 'inherit' });
-    if (bldRes.status !== 0) {
-      throw new Error(`Render Ninja build failed (exit=${bldRes.status}).`);
-    }
+  const buildRenderScript = path.join(__dirname, 'build-render.mjs');
+  const outDir = path.join(RENDER_BUILD_ROOT, rid);
+  console.log(`[build-engine] Delegating native render build (${rid} / ${cmakeType}) to scripts/build-render.mjs`);
+  const res = spawnSync(
+    process.execPath,
+    [buildRenderScript, '--rid', rid, '--configuration', cmakeType, '--out', outDir],
+    { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
+  );
+  if (res.error) {
+    throw new Error(`Failed to launch scripts/build-render.mjs: ${res.error.message}`);
   }
-
-  const builtExe = path.join(buildDir, platInfo.renderBin);
-  if (!fs.existsSync(builtExe)) {
-    throw new Error(`Render build succeeded but binary not found at ${builtExe}`);
+  if (res.status !== 0) {
+    throw new Error(`scripts/build-render.mjs failed (exit=${res.status}).`);
   }
-  syncFile(builtExe, path.join(outDir, platInfo.renderBin));
-  if (process.platform === 'win32') {
-    for (const dll of ['dxcompiler.dll', 'dxil.dll']) {
-      const dllPath = path.join(buildDir, dll);
-      if (fs.existsSync(dllPath)) {
-        syncFile(dllPath, path.join(outDir, dll));
-      }
-    }
-  } else {
-    fs.chmodSync(path.join(outDir, platInfo.renderBin), 0o755);
-  }
-  console.log(`[build-engine] Staged native render -> ${outDir}`);
   return outDir;
 }
 

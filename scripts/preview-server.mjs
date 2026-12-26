@@ -248,8 +248,7 @@ export function createPreviewServer({
   webDir,
   fallbackAssetsDir = path.join(REPO_ROOT, 'assets'),
 } = {}) {
-  async function resolveFile(urlPath) {
-    const cleanPath = decodeURIComponent(urlPath.split('?')[0]);
+  async function resolveFile(cleanPath) {
     const safePath = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
     const rel = safePath.replace(/^[/\\]+/, '');
 
@@ -304,7 +303,16 @@ export function createPreviewServer({
       return;
     }
 
-    const filePath = await resolveFile(req.url || '/');
+    let cleanPath;
+    try {
+      cleanPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+
+    const filePath = await resolveFile(cleanPath);
     if (!filePath) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
@@ -454,7 +462,13 @@ function runCli() {
   listenWithFallback(basePort);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+function isSamePath(a, b) {
+  const pa = path.resolve(a);
+  const pb = path.resolve(b);
+  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
+}
+
+const isMain = Boolean(process.argv[1]) && isSamePath(process.argv[1], __filename);
 if (isMain) {
   runCli();
 }

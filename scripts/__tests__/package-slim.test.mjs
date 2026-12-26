@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 
 import {
   copyDesktopIcons,
-  getEngineElectronBuilderFilter,
   isExcludedEngineRelPath,
   isExcludedRenderRelPath,
   makeEngineStageFilter,
@@ -100,17 +99,6 @@ test('engine staging filter excludes nested runtime/ tree (renode/render/scripts
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'renode', 'renode.exe')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'scripts', 'usbip_attach.py')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'sensors', 'usbip_attach.py')), false);
-
-  const ebFilter = getEngineElectronBuilderFilter(winSpec);
-  assert.ok(ebFilter.includes('!runtime'));
-  assert.ok(ebFilter.includes('!runtime/**'));
-  assert.ok(ebFilter.includes('!runtime/renode/**'));
-  assert.ok(ebFilter.includes('!runtime/render/**'));
-  assert.ok(ebFilter.includes('!runtime/scripts/**'));
-  assert.ok(ebFilter.includes('!runtime/sensors/**'));
-  assert.ok(ebFilter.includes('!mujoco.dll'));
-  assert.ok(ebFilter.includes('!libmujoco.so'));
-  assert.ok(ebFilter.includes('!libmujoco.so.*'));
 });
 
 test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_attach.py exists ONLY at resources/runtime/scripts/usbip_attach.py (win-x64 & linux-x64)', async () => {
@@ -445,4 +433,6 @@ test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mj
   assert.doesNotMatch(src, /nativeRenderAssets/);
   assert.doesNotMatch(src, /Launch-SimMaster\.cmd['"],\s*'@echo off/);
   assert.doesNotMatch(src, /REF_SIMMASTER_ROOT/);
+  assert.doesNotMatch(src, /tryRunElectronBuilder/);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'desktop', 'electron-builder.yml')), false);
 });

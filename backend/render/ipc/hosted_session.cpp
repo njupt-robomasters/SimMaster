@@ -144,6 +144,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         }
         res["adapters"] = std::move(devArr);
         res["adapterDetails"] = std::move(detailArr);
+        state.device = activeIdx;
         res["activeAdapterIndex"] = activeIdx;
         res["msaaSampleMask"] = static_cast<int>(state.limits.hdr & 15u);
         res["msaaBasicMask"] = static_cast<int>(state.limits.basic & 15u);
@@ -251,7 +252,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
             return;
         monitor.reset();
         targets.releaseAll(g);
-        industrial.releaseDevice();
+        industrial.releaseDevice(&g);
         scene.reset();
         if (g.device) g.device->IdleGPU();
         g.context.Release();
@@ -265,7 +266,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         state.apply(hwRtSupported);
         scene = std::make_unique<Scene>(
             g.device, g.context, kSessionColorFormat, arenaFile, state.limits.effective(state.quality),
-            robotRoot, Scene::ProgressFn{}, adapterVramBytes(activeAdapter));
+            robotRoot, Scene::ProgressFn{}, adapterVramBytes(activeAdapter), cli.cacheDir);
         scene->onRayFailure(disableRays);
         scene->setFullResRt(cli.rtFullRes);
         if (hasLastRobots) scene->setRobots(lastRobots);
@@ -667,7 +668,10 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
 
     if (stdinWatcher.eofReached()) logMsg(LogLevel::Info, "Parent stdin EOF detected; exiting cleanly");
     monitor.reset();
-    if (!deviceRemoved) targets.releaseAll(g);
+    if (!deviceRemoved) {
+        industrial.releaseDevice(&g);
+        targets.releaseAll(g);
+    }
     shm.destroy();
     rpc.disconnect();
     return deviceRemoved ? 2 : 0;

@@ -105,7 +105,7 @@ const SHM_MAX_IN_FLIGHT = 2;
 const shmFrameSentTimes = [];
 let lastShmFrame = null;
 let lastRenderConfig = null;
-let lastRenderFrameState = null;
+let hasRenderFrameState = false;
 let shmTargetFps = 60;
 let protocolStatus = {
   scheme: PROTOCOL_SCHEME,
@@ -652,6 +652,7 @@ function startEmbeddedEngineIfAvailable() {
       cwd: spec.cwd,
       env: { ...process.env, ...gpuEnv },
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform === 'linux',
       windowsHide: true,
     });
     engineProcess = child;
@@ -694,6 +695,9 @@ function startEmbeddedEngineIfAvailable() {
       if (engineProcess === child) {
         engineProcess = null;
         engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
+        }
       }
     });
     child.on('error', (err) => {
@@ -701,6 +705,9 @@ function startEmbeddedEngineIfAvailable() {
       if (engineProcess === child) {
         engineProcess = null;
         engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
+        }
       }
     });
   } catch (err) {
@@ -724,10 +731,22 @@ function killEngineProcessSync(proc, { force = false } = {}) {
         timeout: 3000,
       });
     } else {
-      try {
-        process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
-      } catch {
-        // Already exited
+      if (process.platform === 'linux' && force) {
+        try {
+          process.kill(-pid, 'SIGKILL');
+        } catch {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // Already exited
+          }
+        }
+      } else {
+        try {
+          process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
+        } catch {
+          // Already exited
+        }
       }
     }
   } catch (err) {
@@ -916,6 +935,7 @@ function createMainWindow() {
 
   win.on('closed', () => {
     resetShmIpcState();
+    hasRenderFrameState = false;
     shmReader.close();
     saveDesktopConfig(configDir, desktopConfig);
     mainWindow = null;
@@ -1041,8 +1061,9 @@ function registerIpcHandlers() {
       setTimeout(() => {
         void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
           gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
-          app.relaunch({ args: buildRelaunchArgs(process.argv.slice(1)) });
-          app.exit(0);
+          app.relaunch({ args: stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1))) });
+          isQuitting = true;
+          app.quit();
         });
       }, 80);
     }
@@ -1116,7 +1137,7 @@ function registerIpcHandlers() {
 
   ipcMain.on('simmaster:render-frame-state', (_event, frame) => {
     if (!frame || typeof frame !== 'object') return;
-    lastRenderFrameState = frame;
+    hasRenderFrameState = true;
   });
 
   ipcMain.handle('simmaster:render-configure', async (_event, cfg = {}) => {
@@ -1147,7 +1168,7 @@ function registerIpcHandlers() {
       engineRunning: engineEndpoint.running,
       shmOpen: shmReader.isOpen,
       targetFps: desiredFps,
-      hasFrameState: lastRenderFrameState !== null,
+      hasFrameState: hasRenderFrameState,
       config: lastRenderConfig,
     };
   });

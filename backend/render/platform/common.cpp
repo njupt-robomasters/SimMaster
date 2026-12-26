@@ -59,6 +59,19 @@ void SharedFramebuffer::destroy() {
     totalBytes_ = 0;
 }
 
+void SharedFramebuffer::swap(SharedFramebuffer &other) noexcept {
+    using std::swap;
+    swap(name_, other.name_);
+    swap(width_, other.width_);
+    swap(height_, other.height_);
+    swap(stride_, other.stride_);
+    swap(slotBytes_, other.slotBytes_);
+    swap(totalBytes_, other.totalBytes_);
+    swap(header_, other.header_);
+    swap(slotsBase_, other.slotsBase_);
+    swap(osHandle_, other.osHandle_);
+}
+
 void SharedFramebuffer::publishFrame(const uint8_t *srcData, uint32_t srcRowStride, bool srcIsRgba, uint64_t timestampNs) {
     if (!header_ || !slotsBase_ || !srcData || srcRowStride < stride_) return;
     const uint32_t cur = header_->activeSlot.load(std::memory_order_relaxed) & 1u;
@@ -100,7 +113,10 @@ void StdinEofWatcher::start() {
         logMsg(LogLevel::Info, "Received parent stdin EOF; shutting down Render");
         eofFlag->store(true, std::memory_order_release);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
-        if (aliveFlag->load(std::memory_order_acquire)) std::_Exit(0);
+        if (aliveFlag->load(std::memory_order_acquire)) {
+            cleanupSharedFramebuffersOnExit();
+            std::_Exit(0);
+        }
     }).detach();
 }
 

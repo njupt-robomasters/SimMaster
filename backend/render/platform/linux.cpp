@@ -396,17 +396,17 @@ const char *graphicsBackendLabel() { return "Vulkan"; }
 
 FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t timeoutMs) {
     if (!fence) return FenceWaitResult::Completed;
+    constexpr auto kPollStep = std::chrono::microseconds(500);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (true) {
         const uint64_t completed = fence->GetCompletedValue();
         if (completed == UINT64_MAX) return FenceWaitResult::DeviceRemoved;
         if (completed >= value) return FenceWaitResult::Completed;
-        if (std::chrono::steady_clock::now() >= deadline) return FenceWaitResult::Timeout;
-        fence->Wait(value);
-        const uint64_t after = fence->GetCompletedValue();
-        if (after == UINT64_MAX) return FenceWaitResult::DeviceRemoved;
-        if (after >= value) return FenceWaitResult::Completed;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) return FenceWaitResult::Timeout;
+        const auto remaining = deadline - now;
+        if (remaining < kPollStep) std::this_thread::sleep_for(remaining);
+        else std::this_thread::sleep_for(kPollStep);
     }
 }
 

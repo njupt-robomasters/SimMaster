@@ -14,12 +14,7 @@
   "scripts": {
     "dev": "electron .",
     "build": "node scripts/build-desktop.cjs",
-    "test": "node test/shm-bridge.test.cjs",
-    "pack": "electron-builder --config electron-builder.yml --dir",
-    "dist": "electron-builder --config electron-builder.yml",
-    "dist:win": "electron-builder --config electron-builder.yml --win dir zip",
-    "dist:linux": "electron-builder --config electron-builder.yml --linux tar.gz AppImage",
-    "dist:mac": "electron-builder --config electron-builder.yml --mac dmg"
+    "test": "node --test test/shm-bridge.test.cjs test/updater.test.cjs test/logger.test.cjs"
   },
   "dependencies": {
     "koffi": "^2.10.0"
