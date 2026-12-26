@@ -36,6 +36,7 @@ const MIME_MAP = {
   '.mp3': 'audio/mpeg',
   '.hdr': 'image/vnd.radiance',
   '.elf': 'application/octet-stream',
+  '.txt': 'text/plain',
 };
 
 class WebpWorkerClient {

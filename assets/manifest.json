@@ -3,15 +3,15 @@
   "appVersion": "0.13.0",
   "generatedAtIso": "2026-12-26T13:19:47.538751Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 71413629,
+  "totalBytes": 71414460,
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 2036411,
-      "fileCount": 48,
+      "totalBytes": 2037242,
+      "fileCount": 49,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -791,6 +791,15 @@
       "sizeBytes": 73133,
       "sha256": "d308b6615724343e7abb1c760b65b29aac5f2d8dc283b789ad7c708d0363e2b9",
       "contentType": "application/json",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "i18n/splashes.zh-CN.txt",
+      "sizeBytes": 831,
+      "sha256": "4fe3c0dee8b3b7a5b7b99ddab04b1dd710a420569a4f44aaa4210e8c0f72beaf",
+      "contentType": "text/plain",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"

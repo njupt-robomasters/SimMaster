@@ -182,8 +182,12 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
     }
   });
 
-  it('revalidates /assets/i18n/*.json on every load without immutable caching or duplicate CORS headers', () => {
-    for (const pathname of ['/assets/i18n/zh-CN.json', '/assets/i18n/en-US.json']) {
+  it('revalidates /assets/i18n/*.json and /assets/i18n/*.txt on every load without immutable caching or duplicate CORS headers', () => {
+    for (const pathname of [
+      '/assets/i18n/zh-CN.json',
+      '/assets/i18n/en-US.json',
+      '/assets/i18n/splashes.zh-CN.txt',
+    ]) {
       const resolved = resolveEffectiveHeaders(rules, pathname);
       const cacheControls = resolved.get('cache-control') ?? [];
       expect(cacheControls.length).toBe(1);
