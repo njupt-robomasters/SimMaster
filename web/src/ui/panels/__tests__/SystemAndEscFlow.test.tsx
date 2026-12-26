@@ -774,7 +774,7 @@ describe('MainMenuPanel bottom-left diagnostics & concise system subtitle', () =
       expect(formatCompactBrowserVersion('Mozilla/5.0 Electron/35.1.0 Chrome/134.0')).toMatch(/^Electron 35/);
 
       // Settings nav item uses concise updated subtitle
-      expect(container.textContent).toContain('语言 · 身份 · 资产 · 日志');
+      expect(container.textContent).toContain('语言 · 身份 · 缓存 · 日志');
       expect(container.textContent).not.toContain('画质 · 操控 · 音频');
     } finally {
       Object.defineProperty(navigator, 'userAgent', {

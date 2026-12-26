@@ -477,15 +477,20 @@ export function generateMid360ScanBatch(params: {
   );
   const angularVelocityLocal = rotateVecByQuat(params.angularVelocity, qInv);
 
+  // Emit 20 timestamped 5ms-spaced IMU samples per 100ms scan (authentic Livox MID-360 200 Hz IMU rate).
+  const baseTsNs = Number(timestampNs);
+  const imuBatch = Array.from({ length: 20 }, (_, idx) => ({
+    timestampNs: baseTsNs + idx * 5_000_000,
+    angularVelocity: angularVelocityLocal,
+    specificForce: specificForceLocal,
+  }));
+
   return {
     sensorIndex: 0,
     timestampNs,
     seq,
     points,
-    imu: {
-      angularVelocity: angularVelocityLocal,
-      specificForce: specificForceLocal,
-    },
+    imu: imuBatch,
   };
 }
 

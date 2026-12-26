@@ -103,6 +103,7 @@ export class UnifiedMultiplayerManager {
   private webrtcLobbyInitPromise: Promise<void> | null = null;
   private lobbyDiscoveryActive = false;
   private wasEngineConnectedForLobby = false;
+  private currentOriginLanRoomUnavailable: string | null = null;
   private lanClient: LanWsClient | null = null;
   private lanHostRelayClient: LanWsClient | null = null;
   private hostedHasPassword = false;
@@ -2275,8 +2276,16 @@ export class UnifiedMultiplayerManager {
     const port = rawPort ? Number(rawPort) : 0;
     if (!Number.isInteger(port) || port <= 0) return;
     const hostname = window.location.hostname;
+    const originKey = `${hostname}:${port}`;
+    if (this.currentOriginLanRoomUnavailable === originKey) return;
     const res = await probeLanServer(hostname, port, { wsPath: '/lan-room', timeoutMs: 1200 });
-    if (res.reachable && res.roomEntry && res.roomEntry.roomCode && res.roomEntry.roomCode !== '000000') {
+    if (!res.reachable) {
+      // Static web servers (e.g. local preview or CDN dev ports) return HTTP 200 instead of WS upgrade;
+      // cache negative result so background lobby auto-polling does not spam console handshake errors.
+      this.currentOriginLanRoomUnavailable = originKey;
+      return;
+    }
+    if (res.roomEntry && res.roomEntry.roomCode && res.roomEntry.roomCode !== '000000') {
       const entry = res.roomEntry;
       this.lanWsRooms = [...this.lanWsRooms.filter((r) => r.roomId !== entry.roomId), entry];
       this.rebuildDirectory();

@@ -89,6 +89,7 @@ export interface Mid360FramePoint {
 }
 
 export interface Mid360ImuSample {
+  timestampNs?: number;
   angularVelocity: Vec3Tuple;
   specificForce: Vec3Tuple;
 }
@@ -99,7 +100,7 @@ export interface Mid360FrameBatch {
   seq?: number;
   smldBase64?: string;
   points?: readonly Mid360FramePoint[];
-  imu?: Mid360ImuSample;
+  imu?: Mid360ImuSample | readonly Mid360ImuSample[];
 }
 
 /**

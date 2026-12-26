@@ -254,7 +254,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
             <MainMenuNavItem
               title={t('mainMenu.Settings')}
-              subtitle={isEn ? 'Language · Identity · Assets · Logs' : '语言 · 身份 · 资产 · 日志'}
+              subtitle={isEn ? 'Language · Identity · Cache · Logs' : '语言 · 身份 · 缓存 · 日志'}
               onPreload={() => {
                 void preloadSettingsOverlay();
               }}
