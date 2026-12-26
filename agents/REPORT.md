@@ -2,6 +2,17 @@
 
 > 各领域按主题整理的完整历史归档见：[render](render/archive/2026-12-migration-and-rt-polish.md) · [physics](physics/archive/2026-12-sim-referee-and-audio-parity.md) · [hud](hud/archive/2026-12-hud-parity-and-ui-polish.md) · [net](net/archive/2026-12-multiplayer-webrtc-and-identity.md) · [engine](engine/archive/2026-12-engine-mcu-and-sensors.md) · [desktop](desktop/archive/2026-12-desktop-packaging-and-ci.md)。
 
+## 2026-12-27 全栈深修、三渲染器工业相机、光追进度条、RTX 3060 `pvision` CUDA 与 `v0.1.0-alpha.4/5/6` 发布 (`WT-70..WT-92` + `PV-W1..W5`)
+
+- **SimMaster 核心合入（全部零警告构建并通过单测）**：
+  - **独立审查与全端 50+ P0/P1 修复（`WT-70..WT-81B`）**：统一非比赛 `00:00` 前缀与 2027 播报、迁移 `refs/` 与 `cad/`（STEP 不入库）、消除 `Mid360Bridge` Windows 防火墙 `0.0.0.0:56000` 绑定与速率窗可见性竞态、修复 `usbip_attach.py`/`U3vDevice`/`SerialDevice`/`RenodeSession`/`IndustrialCameraBridge` 后端缺陷、修复自动更新死循环与 Linux Vulkan/SHM 边界、修复前端 15 项 P0/P1、物理/裁判/音频 18 项缺陷、海康 GenICam 曝光/增益实时回传，以及全部 **10 项真实广域网跨网联机 P0 + 3 项安全 P0**。
+  - **品牌焕新与文档升级（`WT-73 / WT-74 / WT-82 / WT-83 / WT-89 / 00658b8 / e4caffa`）**：全新六边形 `S` Logo（6 帧 PE 图标）、统一标题 `SimMaster 机甲大师软件全流程仿真`（青蓝渐变层次）、重写图文并茂的中英 README（经典 `flat` Shields.io 徽章 + 7 张实景截图，清除 RMLAB 残留）、21 条中文随机彩蛋口号（`assets/i18n/splashes.zh-CN.txt`，启动预加载零双闪、英文隐藏）、清理 5 个历史废弃 npm 依赖。
+  - **三渲染器工业相机与光追体验（`WT-84 / WT-86 / WT-87 / WT-88 / WT-91 / 75dafa8`）**：修复 WebGPU `1440×1080` 256B 对齐纯黑帧 Bug；打通 **光追渲染器 (`render.exe`) 原生零拷贝 SHM 工业相机**（CPU `< 1.5 ms/帧`）；**`WT-91` 根治 13 FPS 瓶颈**：WebGPU/WebGL2 新增 GPU 端 4× 打包 `BayerRG8`（`6.22 MB → 1.55 MB`）+ `SmicCodec.BayerRg8` 零转换直通 + 2-slot 双缓冲 WebGPU staging 读回 + `UsbIpServer` 4 MiB 缓冲合并发送 + `EngineServer` 1 MiB WS 缓冲；接入 `render.exe` 真实编译计数（`1/9..9/9`）与 **30 秒平滑进度条**；实现桌面版 **「清空缓存」真实删除浏览器、MuJoCo 与 `render.exe` 着色器缓存**（保留 Ed25519 私钥与 `settings.json`）；放宽 `render.configure` 超时至 30s 修复二次启动偶发误中断。
+  - **交互与启动体验打磨（`WT-85 / WT-92 / f8762f7 / dfe7947 / 4428bef`）**：外设重排为 `USB 串口 → 工业相机 → MID-360 雷达`、默认关闭记忆自动挂载、琥珀色挂载态、整数目标帧率、海康 U3V 置顶且默认、去海康预览框上方文字；局域网 `http://` 放开原生 Pointer Lock 并给 `cursor-none` 加原生锁门禁；房主独自在房间退出改提示关闭房间；重开网页无下载走底部小进度条（显示完整 `assets/...` 路径），首次/更新首帧即显全屏启动页；图传卡片「链路状态」按 `.NET` 原版替换为灰色不可选「信道配置」；`.github/workflows/` 拆分为 `ci.yml` 与 `release.yml`。
+- **`pvision` 外部自瞄仓库 (`E:\rm\code\potential\pvision`, `PV-W1..W5`)**：
+  - 接入深大官方 `Infantry-v8n` `.onnx` + ONNX Runtime 1.32 CUDA EP + CUDA Graph + Tensor Core FP16（完整保留 OpenVINO 回落），满分辨率 `1440×1080` 推理从 `30.9 ms` 降至 **`2.35 ~ 2.71 ms`（~320–365 FPS，提速 >12×）**，Renode 稳跑 `1.00×`；同步完成 C++ IO 最新帧队列/去休眠、EKF `R_dig[3]` 与 NIS 阈值、Shooter 越界/俯仰校验、黄金分割 PnP、Web `ImageBitmap` 防显存泄漏与 `LiveLink` 并发锁，全套编译零错误、`ctest` **8/8 PASS**。
+- **线上与本地交付**：`v0.1.0-alpha.4`、`v0.1.0-alpha.5` 已云端全绿发布至 GitHub Pre-release 与 `https://preview.simmaster.pages.dev/`；收尾推送 `v0.1.0-alpha.6` 并同步产出本地最终 `win-x64` 免安装 `SimMaster.exe` 与 `.zip`。
+
 ## 2026-12-27 跨网联机、光追零拷贝、架构收口与 `0.1.0-alpha` CI 闭环 (`WT-49..WT-65` → `158d447`)
 
 - **核心合并里程碑（全部已合入主线，0 残余 worktree）**：
