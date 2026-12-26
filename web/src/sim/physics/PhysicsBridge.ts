@@ -249,10 +249,12 @@ export class PhysicsBridge {
     cutSeconds = 0,
     drivePowered?: boolean,
   ): void {
-    this.fallback.setChassisPowerLimit(robotId, limitW, cutSeconds);
+    const safeLimitW = Number.isFinite(limitW) ? Math.max(1, limitW) : 80;
+    const safeCutSec = Number.isFinite(cutSeconds) ? Math.max(0, cutSeconds) : 0;
+    this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec);
     if (robotId === this.localRobotId || this.localRobotId === 0) {
-      this.localPowerLimitW = Math.max(1, limitW);
-      this.localExternalCutSeconds = Math.max(0, cutSeconds);
+      this.localPowerLimitW = safeLimitW;
+      this.localExternalCutSeconds = safeCutSec;
       if (drivePowered !== undefined) {
         this.localDrivePowered = drivePowered;
       }
@@ -260,34 +262,58 @@ export class PhysicsBridge {
   }
 
   getLocalEnergyTelemetry(robotId: number): LocalChassisEnergySnapshot | null {
+    const finiteOr = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
     if (this.wasmReady && this.latestWorkerState && robotId === this.localRobotId) {
       const ws = this.latestWorkerState;
       const limitEnabled = !this.parameters.chassisUnlimitedPower && this.lastPowerLimitEnabled;
+      const capacityJ = Math.max(0, finiteOr(ws.superCapCapacityJ, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J));
+      const capacitorJ = Math.max(0, Math.min(capacityJ, finiteOr(ws.superCapEnergyJ, capacityJ)));
+      const capacitorRatio =
+        capacityJ > 0
+          ? Math.max(0, Math.min(1, finiteOr(ws.superCapEnergyRatio, capacitorJ / capacityJ)))
+          : 1;
+      const limitW =
+        Number.isFinite(ws.powerLimitW) && ws.powerLimitW > 0
+          ? ws.powerLimitW
+          : this.localPowerLimitW;
       return {
-        powerW: ws.chassisPowerWatts,
-        bufferJ: ws.bufferEnergyJ,
-        capacitorJ: ws.superCapEnergyJ,
-        capacityJ: ws.superCapCapacityJ,
-        capacitorRatio: ws.superCapEnergyRatio,
-        cutSeconds: Math.max(this.localExternalCutSeconds, ws.chassisCutSeconds),
+        powerW: Math.max(0, finiteOr(ws.chassisPowerWatts, 0)),
+        bufferJ: Math.max(
+          0,
+          Math.min(
+            ChassisEnergy2027.BUFFER_CAPACITY_J,
+            finiteOr(ws.bufferEnergyJ, ChassisEnergy2027.BUFFER_CAPACITY_J),
+          ),
+        ),
+        capacitorJ,
+        capacityJ,
+        capacitorRatio,
+        cutSeconds: Math.max(this.localExternalCutSeconds, Math.max(0, finiteOr(ws.chassisCutSeconds, 0))),
         capacitorEnabled: this.parameters.superCapEnabled,
         limitEnabled,
-        limitW: ws.powerLimitW > 0 ? ws.powerLimitW : this.localPowerLimitW,
+        limitW: Math.max(1, finiteOr(limitW, 80)),
       };
     }
     const state = this.fallback.getRobotState(robotId);
     if (!state) return null;
     const capacityJ = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
+    const capacitorRatio = Math.max(0, Math.min(1, finiteOr(state.superCapEnergyRatio, 1)));
     return {
-      powerW: state.chassisPowerWatts,
-      bufferJ: state.bufferEnergyJ,
-      capacitorJ: state.superCapEnergyRatio * capacityJ,
+      powerW: Math.max(0, finiteOr(state.chassisPowerWatts, 0)),
+      bufferJ: Math.max(
+        0,
+        Math.min(
+          ChassisEnergy2027.BUFFER_CAPACITY_J,
+          finiteOr(state.bufferEnergyJ, ChassisEnergy2027.BUFFER_CAPACITY_J),
+        ),
+      ),
+      capacitorJ: capacitorRatio * capacityJ,
       capacityJ,
-      capacitorRatio: state.superCapEnergyRatio,
-      cutSeconds: Math.max(this.localExternalCutSeconds, state.chassisCutSeconds),
+      capacitorRatio,
+      cutSeconds: Math.max(this.localExternalCutSeconds, Math.max(0, finiteOr(state.chassisCutSeconds, 0))),
       capacitorEnabled: this.parameters.superCapEnabled,
       limitEnabled: this.lastPowerLimitEnabled && !this.parameters.chassisUnlimitedPower,
-      limitW: this.localPowerLimitW,
+      limitW: Math.max(1, finiteOr(this.localPowerLimitW, 80)),
     };
   }
 
@@ -682,12 +708,22 @@ export class PhysicsBridge {
       return state;
     }
     const ws = this.latestWorkerState;
+    const finiteOr = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
     return {
       ...state,
-      chassisPowerWatts: ws.chassisPowerWatts,
-      superCapEnergyRatio: ws.superCapEnergyRatio,
-      bufferEnergyJ: ws.bufferEnergyJ,
-      chassisCutSeconds: Math.max(this.localExternalCutSeconds, ws.chassisCutSeconds),
+      chassisPowerWatts: Math.max(0, finiteOr(ws.chassisPowerWatts, 0)),
+      superCapEnergyRatio: Math.max(0, Math.min(1, finiteOr(ws.superCapEnergyRatio, 1))),
+      bufferEnergyJ: Math.max(
+        0,
+        Math.min(
+          ChassisEnergy2027.BUFFER_CAPACITY_J,
+          finiteOr(ws.bufferEnergyJ, ChassisEnergy2027.BUFFER_CAPACITY_J),
+        ),
+      ),
+      chassisCutSeconds: Math.max(
+        this.localExternalCutSeconds,
+        Math.max(0, finiteOr(ws.chassisCutSeconds, 0)),
+      ),
     };
   }
 

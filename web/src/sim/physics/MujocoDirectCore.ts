@@ -325,7 +325,8 @@ export class MujocoDirectEngine {
   step(req: WorkerStepRequest): WorkerStateResponse | null {
     if (!this.mujoco || !this.model || !this.data || !this.activeManifest) return null;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const clampedDt = clamp(req.dtSec, 0, 0.1);
+    const rawDt = Number.isFinite(req.dtSec) ? req.dtSec : 0;
+    const clampedDt = clamp(rawDt, 0, 0.1);
     if (clampedDt <= 0) return this.buildStateResponse(0);
 
     if (req.props) {
@@ -334,8 +335,10 @@ export class MujocoDirectEngine {
 
     const substeps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
     const stepDt = clampedDt / substeps;
-    if (this.model.opt) {
-      this.model.opt.timestep = stepDt;
+    const opt = this.model.opt;
+    if (opt) {
+      opt.timestep = stepDt;
+      opt.delete?.();
     }
 
     const jumpEdge = Boolean(req.jumpJustPressed) || (req.jump && !this.controller.prevJumpHeld);
@@ -515,6 +518,7 @@ export class MujocoDirectEngine {
     const mj = this.mujoco!;
     const model = this.model!;
     const data = this.data!;
+    const prevSimTimeSec = Number.isFinite(data.time) ? data.time : 0;
 
     captureSafeSnapshot(data.qpos, this.bindings, this.guard);
     analyzeContactsAndClampDepenetration(model, data, this.bindings, this.guard, dt);
@@ -546,6 +550,11 @@ export class MujocoDirectEngine {
       this.guard,
       this.playableBounds,
       this.activeManifest,
+      {
+        prevSimTimeSec,
+        controller: this.controller,
+        energy: this.energy,
+      },
     );
   }
 
@@ -556,6 +565,7 @@ export class MujocoDirectEngine {
     const data = this.data!;
     const { qpos, qvel } = data;
     const b = this.bindings;
+    this.energy.sanitize();
     const energySnap = this.energy.snapshot;
 
     const joints: Record<string, number> = {};

@@ -22,6 +22,14 @@ export interface ChassisEnergySnapshot {
   limitW: number;
 }
 
+function safeFinite(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function safeClamp(value: number, min: number, max: number, fallback = min): number {
+  return Number.isFinite(value) ? clamp(value, min, max) : clamp(fallback, min, max);
+}
+
 /**
  * 1:1 TypeScript port of SimMaster `ChassisEnergy.cs`:
  * - 60 J official chassis referee energy buffer
@@ -83,6 +91,43 @@ export class ChassisEnergy2027 {
     };
   }
 
+  /** Self-heals internal energy integrators if any non-finite value ever occurred. */
+  sanitize(): void {
+    this.buffer = safeClamp(
+      this.buffer,
+      0,
+      ChassisEnergy2027.BUFFER_CAPACITY_J,
+      ChassisEnergy2027.BUFFER_CAPACITY_J,
+    );
+    this.capacitor = safeClamp(
+      this.capacitor,
+      0,
+      ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
+      ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
+    );
+    this.scale = safeClamp(this.scale, 0, 1, 1);
+    this.cut = Math.max(0, safeFinite(this.cut, 0));
+    this.interval = safeClamp(this.interval, 0, 0.2, 0);
+    this.excessJ = safeFinite(this.excessJ, 0);
+    this.uncoveredJ = Math.max(0, safeFinite(this.uncoveredJ, 0));
+    const capacityJ = Math.max(
+      0,
+      safeFinite(this.state.capacityJ, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J),
+    );
+    const capacitorJ = safeClamp(this.state.capacitorJ, 0, capacityJ, this.capacitor);
+    this.state = {
+      ...this.state,
+      powerW: Math.max(0, safeFinite(this.state.powerW, 0)),
+      bufferJ: safeClamp(this.state.bufferJ, 0, ChassisEnergy2027.BUFFER_CAPACITY_J, this.buffer),
+      capacitorJ,
+      capacityJ,
+      capacitorRatio: capacityJ > 0 ? safeClamp(capacitorJ / capacityJ, 0, 1, 1) : 1,
+      thrustScale: safeClamp(this.state.thrustScale, 0, 1, this.cut > 0 ? 0 : this.scale),
+      cutSeconds: Math.max(0, safeFinite(this.state.cutSeconds, this.cut)),
+      limitW: Math.max(1, safeFinite(this.state.limitW, 60)),
+    };
+  }
+
   /** Direct-drive step returning effective thrust scale (0..1) */
   stepDirect(
     requestedW: number,
@@ -91,15 +136,24 @@ export class ChassisEnergy2027 {
     quadraticW = 0,
     idleW = 0,
   ): number {
+    this.sanitize();
     if (dt <= 0 || !Number.isFinite(dt)) return this.cut > 0 ? 0 : this.scale;
-    if (!policy.drivePowered) {
-      this.settle(0, policy, this.capacitor, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J, 0, dt);
+    const safeRequestedW = Math.max(0, safeFinite(requestedW, 0));
+    const safeQuadraticW = Math.max(0, safeFinite(quadraticW, 0));
+    const safeIdleW = Math.max(0, safeFinite(idleW, 0));
+    const safePolicy: PowerControlPolicy = {
+      ...policy,
+      maxPowerW: Math.max(1, safeFinite(policy.maxPowerW, 80)),
+    };
+
+    if (!safePolicy.drivePowered) {
+      this.settle(0, safePolicy, this.capacitor, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J, 0, dt);
       return 0;
     }
-    if (!policy.enabled) {
+    if (!safePolicy.enabled) {
       this.settle(
-        requestedW + quadraticW + idleW,
-        policy,
+        safeRequestedW + safeQuadraticW + safeIdleW,
+        safePolicy,
         ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
         ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
         1,
@@ -109,38 +163,56 @@ export class ChassisEnergy2027 {
     }
 
     const maxEffort = (availableW: number): number => {
-      const budgetW = Math.max(0, availableW - idleW);
-      if (requestedW + quadraticW <= budgetW) return 1;
+      const safeAvail = Math.max(0, safeFinite(availableW, 0));
+      const budgetW = Math.max(0, safeAvail - safeIdleW);
+      if (safeRequestedW + safeQuadraticW <= budgetW) return 1;
       if (budgetW <= 0) return 0;
-      const denom = requestedW + Math.sqrt(requestedW * requestedW + 4 * quadraticW * budgetW);
-      return denom > 1e-9 ? (2 * budgetW) / denom : 0;
+      const disc = Math.max(0, safeRequestedW * safeRequestedW + 4 * safeQuadraticW * budgetW);
+      const denom = safeRequestedW + Math.sqrt(disc);
+      return Number.isFinite(denom) && denom > 1e-9 ? safeClamp((2 * budgetW) / denom, 0, 1, 0) : 0;
     };
 
-    const limit = Math.max(1, policy.maxPowerW);
+    const limit = safePolicy.maxPowerW;
     const C = ChassisEnergy2027.CAPACITANCE_F;
     const voltage = Math.sqrt((2 * Math.max(0, this.capacitor)) / C);
-    const voltageStep = policy.superCapEnabled
+    const voltageStep = safePolicy.superCapEnabled
       ? (ChassisEnergy2027.CURRENT_LIMIT_A * dt) / C
       : 0;
     const minVoltage = Math.max(0, voltage - voltageStep);
     const maxVoltage = Math.min(ChassisEnergy2027.FULL_VOLTAGE_V, voltage + voltageStep);
-    const supplyW = (0.5 * C * (voltage - minVoltage) * (voltage + minVoltage)) / dt;
+    const supplyW = Math.max(0, safeFinite((0.5 * C * (voltage - minVoltage) * (voltage + minVoltage)) / dt, 0));
 
     const target = maxEffort(limit + supplyW + this.buffer / 0.12);
-    this.scale += (target - this.scale) * (1 - Math.exp(-dt / 0.035));
+    this.scale = safeClamp(
+      this.scale + (target - this.scale) * (1 - Math.exp(-dt / 0.035)),
+      0,
+      1,
+      this.scale,
+    );
 
     const available = limit + supplyW + this.buffer / dt;
-    const thrust = this.cut > 0 ? 0 : Math.min(this.scale, maxEffort(available));
-    let load = this.cut > 0 ? 0 : Math.min(available, idleW + thrust * (requestedW + thrust * quadraticW));
+    const thrust = this.cut > 0 ? 0 : safeClamp(Math.min(this.scale, maxEffort(available)), 0, 1, 0);
+    const rawLoad =
+      this.cut > 0
+        ? 0
+        : thrust <= 0
+          ? safeIdleW
+          : safeIdleW + thrust * (safeRequestedW + thrust * safeQuadraticW);
+    let load = this.cut > 0 ? 0 : Math.min(available, Math.max(0, safeFinite(rawLoad, safeIdleW)));
 
-    if (policy.superCapEnabled) {
-      const chargeJ = 0.5 * C * (maxVoltage - voltage) * (maxVoltage + voltage);
-      const deltaJ = clamp((limit - load) * dt, -supplyW * dt, chargeJ);
-      this.capacitor = clamp(this.capacitor + deltaJ, 0, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J);
-      load += deltaJ / dt;
+    if (safePolicy.superCapEnabled) {
+      const chargeJ = Math.max(0, safeFinite(0.5 * C * (maxVoltage - voltage) * (maxVoltage + voltage), 0));
+      const deltaJ = safeClamp((limit - load) * dt, -supplyW * dt, chargeJ, 0);
+      this.capacitor = safeClamp(
+        this.capacitor + deltaJ,
+        0,
+        ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
+        this.capacitor,
+      );
+      load = Math.max(0, safeFinite(load + deltaJ / dt, load));
     }
 
-    this.settle(load, policy, this.capacitor, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J, thrust, dt);
+    this.settle(load, safePolicy, this.capacitor, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J, thrust, dt);
     return thrust;
   }
 
@@ -156,7 +228,14 @@ export class ChassisEnergy2027 {
     thrust: number,
     dt: number,
   ): ChassisEnergySnapshot {
-    const limit = Math.max(1, policy.maxPowerW);
+    this.sanitize();
+    const limit = Math.max(1, safeFinite(policy.maxPowerW, 80));
+    const safeBatteryW = Math.max(0, safeFinite(batteryW, 0));
+    const safeCapacityJ = Math.max(0, safeFinite(capacityJ, ChassisEnergy2027.IDEAL_CAP_CAPACITY_J));
+    const safeEnergyJ = safeClamp(energyJ, 0, safeCapacityJ, this.capacitor);
+    const safeThrust = safeClamp(thrust, 0, 1, 0);
+    const safeDt = dt > 0 && Number.isFinite(dt) ? dt : 0;
+
     if (!policy.enabled) {
       this.buffer = ChassisEnergy2027.BUFFER_CAPACITY_J;
       this.capacitor = ChassisEnergy2027.IDEAL_CAP_CAPACITY_J;
@@ -166,12 +245,12 @@ export class ChassisEnergy2027 {
       this.excessJ = 0;
       this.uncoveredJ = 0;
       this.state = {
-        powerW: batteryW,
+        powerW: safeBatteryW,
         bufferJ: this.buffer,
         capacitorJ: this.capacitor,
         capacityJ: ChassisEnergy2027.IDEAL_CAP_CAPACITY_J,
         capacitorRatio: 1,
-        thrustScale: thrust,
+        thrustScale: safeThrust,
         cutSeconds: 0,
         trippedNow: false,
         capacitorEnabled: policy.superCapEnabled,
@@ -181,19 +260,19 @@ export class ChassisEnergy2027 {
       return this.state;
     }
 
-    this.cut = policy.tripEnabled ? Math.max(0, this.cut - dt) : 0;
-    const delta = (batteryW - limit) * dt;
+    this.cut = policy.tripEnabled ? Math.max(0, this.cut - safeDt) : 0;
+    const delta = (safeBatteryW - limit) * safeDt;
     this.excessJ += delta;
     this.uncoveredJ += Math.max(0, delta - this.buffer);
-    this.interval += dt;
-    this.buffer = clamp(this.buffer - delta, 0, ChassisEnergy2027.BUFFER_CAPACITY_J);
+    this.interval += safeDt;
+    this.buffer = safeClamp(this.buffer - delta, 0, ChassisEnergy2027.BUFFER_CAPACITY_J, this.buffer);
 
     let trippedNow = false;
     if (this.interval >= 0.1 - 1e-9) {
       if (
         policy.tripEnabled &&
         this.buffer < 1e-6 &&
-        batteryW > limit + 0.01 &&
+        safeBatteryW > limit + 0.01 &&
         this.excessJ > 1e-5 &&
         this.uncoveredJ > 1e-5 &&
         this.cut <= 0
@@ -207,12 +286,12 @@ export class ChassisEnergy2027 {
     }
 
     this.state = {
-      powerW: batteryW,
+      powerW: safeBatteryW,
       bufferJ: this.buffer,
-      capacitorJ: energyJ,
-      capacityJ,
-      capacitorRatio: capacityJ > 0 ? clamp(energyJ / capacityJ, 0, 1) : 1,
-      thrustScale: this.cut > 0 ? 0 : thrust,
+      capacitorJ: safeEnergyJ,
+      capacityJ: safeCapacityJ,
+      capacitorRatio: safeCapacityJ > 0 ? safeClamp(safeEnergyJ / safeCapacityJ, 0, 1, 1) : 1,
+      thrustScale: this.cut > 0 ? 0 : safeThrust,
       cutSeconds: this.cut,
       trippedNow,
       capacitorEnabled: policy.superCapEnabled,
@@ -224,7 +303,8 @@ export class ChassisEnergy2027 {
 
   /** Force an immediate 5-second power cut (e.g. from external overpower measurement) */
   forceOverpowerCut(seconds = 5.0): void {
-    this.cut = Math.max(this.cut, seconds);
+    const safeSec = Math.max(0, safeFinite(seconds, 5.0));
+    this.cut = Math.max(this.cut, safeSec);
     this.buffer = 0;
     this.state = {
       ...this.state,
