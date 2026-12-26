@@ -154,6 +154,15 @@ export class RefereeEngine2027 {
   getFortressSpent(): [number, number] {
     return [this.state.fortressSpent[0], this.state.fortressSpent[1]];
   }
+  isFortressActive(robotId: number): boolean {
+    const r = this.state.robots.get(robotId);
+    if (!r) return false;
+    return (
+      this.state.fortressOwner[teamIndex(r.team)] === r.id &&
+      isRobotAlive(r) &&
+      r.weaknessRemaining <= 0
+    );
+  }
   getMatchTotalSeconds(): number {
     return this.state.rules.matchSeconds;
   }

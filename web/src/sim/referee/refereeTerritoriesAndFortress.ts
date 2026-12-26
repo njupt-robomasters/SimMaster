@@ -319,7 +319,14 @@ export function updateFortressesState(
       continue;
     }
 
-    if ((state.openBaseMask & (1 << i)) !== 0) continue;
+    if ((state.openBaseMask & (1 << i)) !== 0) {
+      for (const enemy of state.robots.values()) {
+        if (enemy.team !== side) {
+          enemy.buffs = enemy.buffs.filter((b) => !isEnemyFortressBuff(b));
+        }
+      }
+      continue;
+    }
     for (const r of state.robots.values()) {
       if (r.team !== side && onFortress(r, side)) {
         callbacks.addBuff(r.id, {

@@ -791,7 +791,8 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(refLab, 3).weaknessRemainingSeconds).toBe(0);
     expect(getRobot(refLab, 3).hp).toBe(getRobot(refLab, 3).maxHp);
 
-    // 5. Enemy Fortress captureSeconds clears immediately on death
+    // 5. Enemy Fortress captureSeconds is retained (paused) for 3s on death (RMUC 2027 §5.6.4.9 / Native parity)
+    //    and never relayed to teammates; clears after the 3s hold expires.
     const refCap = new RefereeEngine2027('rmuc2027_7v7');
     refCap.skipToStage(MATCH_STAGE.InProgress);
     refCap.advance(180);
@@ -802,9 +803,22 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
       refCap.advance(0.1);
     }
     expect(getRobot(refCap, 3).captureSeconds).toBeGreaterThan(3.5);
+    const savedCapture = getRobot(refCap, 3).captureSeconds ?? 0;
     refCap.applyRobotDamage(103, 3, 500);
+    // Retains progress immediately on death & across 2.0s hold without relaying to teammate Red 4
+    expect(getRobot(refCap, 3).captureSeconds).toBeCloseTo(savedCapture, 6);
+    expect(getRobot(refCap, 3).captureHoldSeconds).toBeCloseTo(3.0, 6);
+    refCap.updateField(new Map([[4, { x: -7.3, y: 0, z: 0 }]]));
+    refCap.advance(2.0);
+    expect(getRobot(refCap, 3).captureSeconds).toBeCloseTo(savedCapture, 6);
+    expect(getRobot(refCap, 3).captureHoldSeconds).toBeCloseTo(1.0, 6);
+    expect(getRobot(refCap, 4).captureSeconds).toBeCloseTo(2.0, 2);
+    expect(refCap.openBaseBitmask).toBe(0);
+    // After 3s total hold expires, dead Red 3 clears to 0 while Red 4 continues independently
+    refCap.advance(1.1);
     expect(getRobot(refCap, 3).captureSeconds).toBe(0);
     expect(getRobot(refCap, 3).captureHoldSeconds).toBe(0);
+    expect(getRobot(refCap, 4).captureSeconds).toBeCloseTo(3.1, 2);
 
     // 6. TopScoreboardBar inline editor commands & Blue robot ID team resolution
     const refEdit = new RefereeEngine2027('rmuc2027_7v7');

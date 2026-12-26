@@ -1063,6 +1063,15 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
     env.floorAmmoHeatmap.cells = toPlainU8(env.floorAmmoHeatmap.cells);
   }
   if (env.matchTick?.robots) {
+    // Proto3 omits empty repeated fields and zero scalars on the wire (`defaults: false`).
+    // A wire-decoded MatchTick carrying `robots` is an authoritative snapshot whose empty
+    // `robotBuffs` and zero fortress/RFID fields must explicitly clear stale Guest state.
+    if (env.matchTick.robotBuffs === undefined) {
+      env.matchTick.robotBuffs = [];
+    }
+    if (env.matchTick.openBaseMask === undefined) {
+      env.matchTick.openBaseMask = 0;
+    }
     for (const robot of env.matchTick.robots) {
       if (robot.rfidMask_1 !== undefined && robot.rfidMask1 === undefined) {
         robot.rfidMask1 = robot.rfidMask_1;
@@ -1070,6 +1079,10 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
       if (robot.rfidMask_2 !== undefined && robot.rfidMask2 === undefined) {
         robot.rfidMask2 = robot.rfidMask_2;
       }
+      if (robot.rfidMask1 === undefined) robot.rfidMask1 = 0;
+      if (robot.rfidMask2 === undefined) robot.rfidMask2 = 0;
+      if (robot.captureSeconds === undefined) robot.captureSeconds = 0;
+      if (robot.captureHoldSeconds === undefined) robot.captureHoldSeconds = 0;
     }
   }
   if (env.reliableBatch?.envelopes) {
