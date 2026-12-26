@@ -39,21 +39,17 @@ export function RoomSourceBadge({
   isEn: boolean;
 }) {
   if (source === 'webrtc-public') {
-    return (
-      <span className="px-1.5 py-0.5 text-[10px] sm-mono bg-[#00B4D8]/16 text-[#6CE4FC] border border-[#00B4D8]/45">
-        {isEn ? 'Public Match' : '公网联机'}
-      </span>
-    );
+    return null;
   }
   if (source === 'lan-ws') {
     return (
-      <span className="px-1.5 py-0.5 text-[10px] sm-mono bg-[#38BDF8]/16 text-[#BAE6FD] border border-[#38BDF8]/45">
+      <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#38BDF8]/16 text-[#BAE6FD] border border-[#38BDF8]/45">
         {isEn ? 'LAN Direct' : '局域网直连'}
       </span>
     );
   }
   return (
-    <span className="px-1.5 py-0.5 text-[10px] sm-mono bg-[#2ECC71]/16 text-[#7CF0A8] border border-[#2ECC71]/45">
+    <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#2ECC71]/16 text-[#7CF0A8] border border-[#2ECC71]/45">
       {isEn ? 'LAN Match' : '局域网联机'}
     </span>
   );

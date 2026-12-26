@@ -78,7 +78,8 @@ export function IdentityModal({
   identityOverride,
   onIdentityReady,
 }: IdentityModalProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const isEn = language === 'en-US';
   const storeOpen = useAppStore((s) => s.openOverlays.identityModal);
   const isOpen = controlledOpen ?? storeOpen;
   const storeIdentity = useAppStore((s) => s.identity);
@@ -103,13 +104,16 @@ export function IdentityModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasUserEditedNameRef = useRef(false);
+  const hasUserEditedImportNameRef = useRef(false);
   const prevOpenRef = useRef(isOpen);
   const [tab, setTab] = useState<IdentityTab>(() => defaultTab ?? (identity ? 'profile' : 'create'));
   const [displayName, setDisplayName] = useState(
     () => identity?.displayName ?? platformSystemUsername ?? '',
   );
   const [importText, setImportText] = useState('');
-  const [importName, setImportName] = useState('');
+  const [importName, setImportName] = useState(
+    () => identity?.displayName ?? platformSystemUsername ?? '',
+  );
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [revealPem, setRevealPem] = useState(false);
@@ -124,22 +128,31 @@ export function IdentityModal({
 
     if (!isOpen) {
       hasUserEditedNameRef.current = false;
+      hasUserEditedImportNameRef.current = false;
       return;
     }
 
     if (!wasOpen) {
       hasUserEditedNameRef.current = false;
-      setDisplayName(identity?.displayName ?? platformSystemUsername ?? '');
+      hasUserEditedImportNameRef.current = false;
+      const initialName = identity?.displayName ?? platformSystemUsername ?? '';
+      setDisplayName(initialName);
+      setImportName(initialName);
       setTab(defaultTab ?? (identity ? 'profile' : 'create'));
       setError(null);
       setConfirmDelete(false);
       return;
     }
 
-    if (!identity && !hasUserEditedNameRef.current && platformSystemUsername && !displayName) {
-      setDisplayName(platformSystemUsername);
+    if (!identity && platformSystemUsername) {
+      if (!hasUserEditedNameRef.current && !displayName) {
+        setDisplayName(platformSystemUsername);
+      }
+      if (!hasUserEditedImportNameRef.current && !importName) {
+        setImportName(platformSystemUsername);
+      }
     }
-  }, [isOpen, identity, platformSystemUsername, displayName, defaultTab]);
+  }, [isOpen, identity, platformSystemUsername, displayName, importName, defaultTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -162,10 +175,12 @@ export function IdentityModal({
 
   const completeIdentityReady = async (
     record: PlayerIdentityRecord,
-    toastMessage: string,
+    toastMessage?: string,
   ): Promise<boolean> => {
     setIdentity(record);
-    pushToast('success', toastMessage);
+    if (toastMessage) {
+      pushToast('success', toastMessage);
+    }
 
     const pendingAction = consumePendingIdentityAction();
     if (!onIdentityReady && !pendingAction) {
@@ -219,10 +234,7 @@ export function IdentityModal({
       const record = commands.createIdentity
         ? await commands.createIdentity(cleanName)
         : await identityService.createIdentity(cleanName);
-      const resumed = await completeIdentityReady(
-        record,
-        t('web.identity.createdToast', record.displayName),
-      );
+      const resumed = await completeIdentityReady(record);
       if (!resumed) {
         setRevealPem(true);
         setTab('profile');
@@ -253,7 +265,16 @@ export function IdentityModal({
   const handleImport = async () => {
     const clean = importText.replace(/^\uFEFF/, '').trim();
     if (!isPkcs8Pem(clean) && !clean.startsWith(IDENTITY_CODE_PREFIX)) {
-      setError('格式无效：支持 .pem 密钥文件或身份码导入');
+      setError(
+        isEn
+          ? 'Invalid format: provide a .pem private key file or identity code'
+          : '格式无效：支持 .pem 密钥文件或身份码导入',
+      );
+      return;
+    }
+    const cleanImportName = importName.trim().slice(0, 32);
+    if (!cleanImportName) {
+      setError(t('web.identity.nicknameRequired'));
       return;
     }
     setBusy(true);
@@ -261,8 +282,8 @@ export function IdentityModal({
     setConfirmDelete(false);
     try {
       const record = commands.importIdentity
-        ? await commands.importIdentity(clean, importName.trim() || undefined)
-        : await identityService.importIdentityPem(clean, importName.trim() || undefined);
+        ? await commands.importIdentity(clean, cleanImportName)
+        : await identityService.importIdentityPem(clean, cleanImportName);
       setImportText('');
       setLoadedFileName(null);
       const resumed = await completeIdentityReady(
@@ -288,7 +309,9 @@ export function IdentityModal({
       setConfirmDelete(false);
       setRevealPem(false);
       hasUserEditedNameRef.current = false;
+      hasUserEditedImportNameRef.current = false;
       setDisplayName(platformSystemUsername ?? '');
+      setImportName(platformSystemUsername ?? '');
       setTab('create');
       pushToast('info', '已从本机删除身份私钥');
     } catch (err) {
@@ -350,7 +373,13 @@ export function IdentityModal({
           />
 
           {error && (
-            <div className="px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]">{error}</div>
+            <div
+              role="alert"
+              data-identity-error
+              className="px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]"
+            >
+              {error}
+            </div>
           )}
 
           {activeTab === 'create' && (
@@ -429,12 +458,34 @@ export function IdentityModal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">{t('web.identity.displayName')}（可选）</label>
+                <label
+                  htmlFor="identity-import-name-input"
+                  className="text-xs font-semibold text-[#C2D4E8]"
+                >
+                  {t('web.identity.displayName')}
+                  <span className="ml-1 text-[#FF6B74]" aria-hidden="true">*</span>
+                  <span className="ml-1 text-[10.5px] font-normal text-[#8FA8C4]">
+                    {isEn ? '(Required)' : '（必填）'}
+                  </span>
+                </label>
                 <input
+                  id="identity-import-name-input"
                   type="text"
+                  required
+                  maxLength={32}
                   data-identity-import-name-input
                   value={importName}
-                  onChange={(e) => setImportName(e.target.value)}
+                  onChange={(e) => {
+                    hasUserEditedImportNameRef.current = true;
+                    setImportName(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !busy) {
+                      e.preventDefault();
+                      void handleImport();
+                    }
+                  }}
                   placeholder={t('web.identity.displayNamePlaceholder')}
                   className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-sm text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />

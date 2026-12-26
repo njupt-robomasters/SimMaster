@@ -314,40 +314,47 @@ export function LobbyRoomBrowserView({
     const rowKey = `${room.source}:${room.roomId}`;
     const isJoiningThisRow = joiningKey === rowKey;
     const isLan = room.source !== 'webrtc-public';
-    const rttColor =
-      typeof room.rttMs !== 'number'
-        ? '#7A94B2'
-        : room.rttMs < 60
-          ? '#2ECC71'
-          : room.rttMs < 150
-            ? '#F4A261'
-            : '#E63946';
 
     return (
       <ChamferPanel
-        key={`${room.source}:${room.roomId}`}
+        key={rowKey}
         accent={isLan ? 'emerald' : 'cyan'}
         accentEdge="left"
         accentColor={isLan ? '#2ECC71' : '#00B4D8'}
         borderColor={isLan ? '#365A52' : '#304662'}
         surfaceColor="rgba(17, 27, 42, 0.80)"
         cutSize={8}
-        bodyClassName="px-4 py-2.5 flex items-center justify-between gap-3"
+        data-lobby-room-row={room.roomId}
+        bodyClassName="px-4 py-3 flex items-center justify-between gap-4"
       >
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[14px] font-bold text-[#F1F6FC] truncate">{room.roomName}</span>
-            <RoomSourceBadge source={room.source} isEn={isEn} />
-            <span className="px-1.5 py-0.5 text-[10px] sm-mono bg-[#0F1622] border border-[#334964] text-[#D2E2F2]">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-[14px] font-bold text-[#F1F6FC] truncate leading-tight">
+              {room.roomName}
+            </span>
+            {room.hasPassword && (
+              <Lock
+                className="w-3.5 h-3.5 text-[#F4A261] shrink-0"
+                aria-label={isEn ? 'Password required' : '需要密码'}
+              />
+            )}
+            <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#0F1622] border border-[#334964] text-[#D2E2F2] shrink-0">
               {formatArenaBadge(room.format, isEn)}
             </span>
-            {room.hasPassword && <Lock className="w-3.5 h-3.5 text-[#F4A261] shrink-0" />}
+            {isLan && <RoomSourceBadge source={room.source} isEn={isEn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] sm-mono leading-none text-[#9BB0C9]">
-            <span className="font-semibold text-[#7CE6FC]">#{room.roomCode}</span>
-            <span className="truncate max-w-[130px]">{room.hostName}</span>
-            <span>{t('web.lobby.membersRatio', room.memberCount, room.maxMembers)}</span>
-            <span className={room.allowDirectControl ? 'text-[#2ECC71]' : 'text-[#F4A261]'}>
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] sm-mono leading-none text-[#9BB0C9]">
+            <span className="font-semibold text-[#7CE6FC] tracking-wider">#{room.roomCode}</span>
+            <span aria-hidden="true" className="text-[#3A516E] select-none">
+              ·
+            </span>
+            <span
+              className={
+                room.allowDirectControl
+                  ? 'px-1.5 py-0.5 rounded-[2px] text-[10.5px] leading-none bg-[#2ECC71]/10 border border-[#2ECC71]/35 text-[#6EE7A8]'
+                  : 'px-1.5 py-0.5 rounded-[2px] text-[10.5px] leading-none bg-[#F4A261]/12 border border-[#F4A261]/40 text-[#F8C485]'
+              }
+            >
               {room.allowDirectControl
                 ? t('web.lobby.directAllowed')
                 : t('web.lobby.directLocked')}
@@ -355,14 +362,11 @@ export function LobbyRoomBrowserView({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="text-[11.5px] sm-mono font-semibold" style={{ color: rttColor }}>
-            {typeof room.rttMs === 'number' ? `${room.rttMs} ms` : '--'}
-          </span>
+        <div className="flex items-center shrink-0">
           <TacticalButton
             variant="primary"
             size="sm"
-            className="min-w-[74px]"
+            className="min-w-[76px]"
             loading={isJoiningThisRow}
             disabled={joiningKey !== null}
             data-lobby-join-room={room.roomId}
@@ -562,7 +566,7 @@ export function LobbyRoomBrowserView({
                   )}
                 </div>
               ) : (
-                <div className="space-y-2">{rooms.map(renderRoomRow)}</div>
+                <div className="space-y-2.5">{rooms.map(renderRoomRow)}</div>
               )}
             </div>
           </ChamferPanel>

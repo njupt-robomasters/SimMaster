@@ -14,7 +14,7 @@ import {
   joinRoomByCodeAndSync,
   registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
-import { I18nProvider } from '@/i18n';
+import { I18nProvider, BUILTIN_FALLBACK_EN, BUILTIN_FALLBACK_ZH } from '@/i18n';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineClient';
 import { useAppStore } from '@/store';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
@@ -240,16 +240,23 @@ describe('Deferred Multiplayer Identity Flow', () => {
     expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
     expect(container.querySelector('[data-identity-modal]')).not.toBeNull();
 
-    // Pure web: nickname starts empty
+    // Pure web: nickname starts empty and uses neutral placeholder (no team name)
     const nameInput = container.querySelector<HTMLInputElement>('[data-identity-display-name-input]');
     expect(nameInput?.value).toBe('');
+    expect(nameInput?.placeholder).toBe('请输入昵称');
+    expect(nameInput?.placeholder).not.toContain('华南虎');
 
-    setInputValue(nameInput, 'Tiger-Infantry03');
+    useAppStore.getState().clearToasts();
+    setInputValue(nameInput, 'PilotAlpha03');
     await clickAsync(container.querySelector('[data-identity-create-btn]'));
 
-    expect(createIdentitySpy).toHaveBeenCalledWith('Tiger-Infantry03');
-    expect(useAppStore.getState().identity?.displayName).toBe('Tiger-Infantry03');
+    expect(createIdentitySpy).toHaveBeenCalledWith('PilotAlpha03');
+    expect(useAppStore.getState().identity?.displayName).toBe('PilotAlpha03');
     expect(useAppStore.getState().openOverlays.identityModal).toBe(false);
+    // Creating an identity MUST NOT pop "身份已创建" toast inside the room/match
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message.includes('身份已创建')),
+    ).toBe(false);
     expect(joinRoomSpy).toHaveBeenCalledTimes(1);
     expect(joinRoomSpy).toHaveBeenCalledWith(OPEN_ROOM);
 
@@ -716,5 +723,151 @@ describe('Desktop OS Username Prefill & IdentityModal onIdentityReady', () => {
       client.disconnect();
       bridge.dispose();
     }
+  });
+});
+
+describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
+  it('omits 公网联机, membersRatio, hostName, and all latency (-- / ms) from Join Match room rows while keeping format, room code, fairness summary, and LAN badge', async () => {
+    const publicRoom: RoomDirectoryEntry = {
+      roomId: 'room-pub-clean',
+      roomCode: '482916',
+      roomName: '7V7 公开对抗房',
+      hostName: 'HiddenHostCaptain',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      format: '7V7',
+      memberCount: 3,
+      maxMembers: 14,
+      hasPassword: false,
+      allowDirectControl: true,
+      source: 'webrtc-public',
+      rttMs: 28,
+      lastSeenMs: 1_700_000_000_000,
+    };
+    const lanNoDirectRoom: RoomDirectoryEntry = {
+      roomId: 'room-lan-clean',
+      roomCode: '778899',
+      roomName: '实验平地局域网房',
+      hostName: 'LanHostHidden',
+      arenaId: 'lab_flat',
+      venueId: 'default_studio',
+      format: 'LAB',
+      memberCount: 1,
+      maxMembers: 14,
+      hasPassword: true,
+      allowDirectControl: false,
+      source: 'mdns-offline',
+      lanAddress: '192.168.1.42',
+      lanPort: 18740,
+      rttMs: 2,
+      lastSeenMs: 1_700_000_000_000,
+    };
+    const publicNoRttRoom: RoomDirectoryEntry = {
+      ...publicRoom,
+      roomId: 'room-pub-nortt',
+      roomCode: '112233',
+      roomName: '无延迟字段公开房',
+      rttMs: undefined,
+    };
+
+    useAppStore.getState().setRooms([publicRoom, lanNoDirectRoom, publicNoRttRoom]);
+    useAppStore.getState().enterMultiplayer();
+    const container = await mount(<UnifiedMultiplayerLobby />);
+
+    const pubRow = container.querySelector('[data-lobby-room-row="room-pub-clean"]');
+    expect(pubRow).not.toBeNull();
+    expect(pubRow!.textContent).toContain('7V7 公开对抗房');
+    expect(pubRow!.textContent).toContain('7V7');
+    expect(pubRow!.textContent).toContain('#482916');
+    expect(pubRow!.textContent).toContain('允许直控');
+    expect(pubRow!.textContent).not.toContain('公网联机');
+    expect(pubRow!.textContent).not.toContain('Public Match');
+    expect(pubRow!.textContent).not.toContain('HiddenHostCaptain');
+    expect(pubRow!.textContent).not.toContain('3/14');
+    expect(pubRow!.textContent).not.toContain('28 ms');
+    expect(pubRow!.textContent).not.toContain('--');
+
+    const lanRow = container.querySelector('[data-lobby-room-row="room-lan-clean"]');
+    expect(lanRow).not.toBeNull();
+    expect(lanRow!.textContent).toContain('实验平地局域网房');
+    expect(lanRow!.textContent).toContain('局域网联机');
+    expect(lanRow!.textContent).toContain('平地');
+    expect(lanRow!.textContent).toContain('#778899');
+    expect(lanRow!.textContent).toContain('禁止直控');
+    expect(lanRow!.textContent).not.toContain('LanHostHidden');
+    expect(lanRow!.textContent).not.toContain('1/14');
+    expect(lanRow!.textContent).not.toContain('2 ms');
+    expect(lanRow!.textContent).not.toContain('--');
+
+    const noRttRow = container.querySelector('[data-lobby-room-row="room-pub-nortt"]');
+    expect(noRttRow).not.toBeNull();
+    expect(noRttRow!.textContent).not.toContain('--');
+    expect(noRttRow!.textContent).not.toContain('ms');
+  });
+
+  it('uses neutral placeholder without 华南虎, requires non-empty nickname on PEM import, and suppresses 身份已创建 toast on create', async () => {
+    expect(BUILTIN_FALLBACK_ZH['web.identity.displayNamePlaceholder']).toBe('请输入昵称');
+    expect(BUILTIN_FALLBACK_EN['web.identity.displayNamePlaceholder']).toBe('Enter nickname');
+    expect(Object.values(BUILTIN_FALLBACK_ZH).join('\n')).not.toContain('华南虎');
+    expect(Object.values(BUILTIN_FALLBACK_EN).join('\n')).not.toContain('Tiger-Infantry');
+
+    const createIdentitySpy = vi.fn(async (name: string) => {
+      const rec = makeIdentity(name);
+      useAppStore.getState().setIdentity(rec);
+      return rec;
+    });
+    const importIdentitySpy = vi.fn(async (_pem: string, nameOverride?: string) => {
+      const rec = makeIdentity(nameOverride || 'Fallback');
+      useAppStore.getState().setIdentity(rec);
+      return rec;
+    });
+    useAppStore.getState().registerCommands({
+      createIdentity: createIdentitySpy,
+      importIdentity: importIdentitySpy,
+    });
+
+    // 1. Standalone create suppresses "身份已创建" toast
+    useAppStore.getState().clearToasts();
+    const container = await mount(<IdentityModal isOpen defaultTab="create" />);
+    const createInput = container.querySelector<HTMLInputElement>('[data-identity-display-name-input]');
+    expect(createInput?.placeholder).toBe('请输入昵称');
+    setInputValue(createInput, 'CleanPilot');
+    await clickAsync(container.querySelector('[data-identity-create-btn]'));
+    expect(createIdentitySpy).toHaveBeenCalledWith('CleanPilot');
+    expect(
+      useAppStore.getState().toastNotifications.some((t) => t.message.includes('身份已创建')),
+    ).toBe(false);
+
+    // Unmount and reset identity to test Import tab with required nickname validation
+    act(() => root!.unmount());
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+    useAppStore.getState().setIdentity(null);
+    useAppStore.getState().clearToasts();
+
+    // 2. Import Private Key tab labels nickname as required (never 可选) and blocks empty/whitespace submit
+    const importContainer = await mount(<IdentityModal isOpen defaultTab="import" />);
+    const importModalText = importContainer.textContent ?? '';
+    expect(importModalText).toContain('必填');
+    expect(importModalText).not.toContain('可选');
+
+    const importTextEl = importContainer.querySelector<HTMLTextAreaElement>('[data-identity-import-text]');
+    const importNameEl = importContainer.querySelector<HTMLInputElement>('[data-identity-import-name-input]');
+    expect(importNameEl?.placeholder).toBe('请输入昵称');
+    expect(importNameEl?.required).toBe(true);
+
+    setInputValue(importTextEl, SAMPLE_PEM);
+    setInputValue(importNameEl, '   ');
+    await clickAsync(importContainer.querySelector('[data-identity-import-btn]'));
+
+    expect(importIdentitySpy).not.toHaveBeenCalled();
+    expect(importContainer.querySelector('[data-identity-error]')?.textContent).toBe('请输入昵称');
+
+    // Entering a valid nickname clears the block and completes import cleanly
+    setInputValue(importNameEl, 'RequiredNickPilot');
+    await clickAsync(importContainer.querySelector('[data-identity-import-btn]'));
+    expect(importIdentitySpy).toHaveBeenCalledTimes(1);
+    expect(importIdentitySpy).toHaveBeenCalledWith(SAMPLE_PEM, 'RequiredNickPilot');
   });
 });
