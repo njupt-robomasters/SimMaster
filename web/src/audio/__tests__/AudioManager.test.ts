@@ -608,9 +608,11 @@ describe('AudioManager & Official SFX Assets', () => {
       expect(manager.getState().activeBgm).toBeNull();
       expect(createdAudioElements[0].paused).toBe(true);
 
+      const flushMicrotasks = async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      };
       const countdownCuePromise = manager.playCue('countdown_5s');
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
       expect(startedCueSources).toHaveLength(1);
       expect(manager.isCuePlaying('countdown_5s')).toBe(true);
       expect(manager.getState().activeBgm).toBeNull();
@@ -642,8 +644,7 @@ describe('AudioManager & Official SFX Assets', () => {
       expect(manager.getState().activeBgm).toBeNull();
       expect(createdAudioElements[1].paused).toBe(true);
 
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
       expect(startedCueSources).toHaveLength(2);
       // BGM MUST still be completely silent while match_end SFX is playing!
       expect(manager.getState().activeBgm).toBeNull();
@@ -658,8 +659,7 @@ describe('AudioManager & Official SFX Assets', () => {
 
       // 6. Early cancellation: resetting/switching stage before match_end completes stops SFX & cancels pending BGM
       const interruptedSettlement = manager.playCueThenBgm('match_end', 'robot_heart', { fadeMs: 0 });
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
       expect(startedCueSources).toHaveLength(3);
       expect(manager.getState().activeBgm).toBeNull();
 
