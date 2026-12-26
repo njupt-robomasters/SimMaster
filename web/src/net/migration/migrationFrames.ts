@@ -23,11 +23,22 @@ import type { RemoteRobotSyncSnapshotEntry } from '../RemoteRobotSyncAdapter';
 
 /** 4-byte ASCII prefix (`SMM1`) for WebRTC host migration & full-mesh gossip frames. */
 const MIGRATION_FRAME_MAGIC = new Uint8Array([0x53, 0x4d, 0x4d, 0x31]);
+/** 4-byte ASCII prefix (`SMK1`) for Ch3 chunked control/checkpoint frames (<= 12 KB per SCTP message). */
+const CH3_CHUNK_MAGIC = new Uint8Array([0x53, 0x4d, 0x4b, 0x31]);
+
+export const CH3_CHUNK_HEADER_BYTES = 16;
+/** Maximum total wire size of a single `SMK1` Ch3 chunk (safely below Firefox/Safari 16 KB SCTP limit). */
+export const CH3_CHUNK_MAX_WIRE_BYTES = 12 * 1024;
+export const CH3_CHUNK_MAX_PAYLOAD_BYTES = CH3_CHUNK_MAX_WIRE_BYTES - CH3_CHUNK_HEADER_BYTES;
+export const CH3_MAX_CHUNK_COUNT = 256;
+const CH3_MAX_INFLIGHT_PER_PEER = 8;
+const CH3_MAX_TRACKED_PEERS = 128;
+const CH3_REASSEMBLY_TTL_MS = 15_000;
 
 export const DEFAULT_GOSSIP_INTERVAL_MS = 1500;
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 1000;
 export const DEFAULT_HOST_TIMEOUT_MS = 8000;
-export const DEFAULT_CHECKPOINT_INTERVAL_MS = 2000;
+export const DEFAULT_CHECKPOINT_INTERVAL_MS = 5000;
 export const DEFAULT_OWNER_CHALLENGE_TTL_MS = 15_000;
 export const DEFAULT_ELECTION_CLAIM_GRACE_MS = 2500;
 
@@ -375,6 +386,194 @@ export function tryDecodeMigrationFrame(bytes: Uint8Array): MigrationControlMess
     return null;
   } catch {
     return null;
+  }
+}
+
+export interface DecodedCh3ChunkFrame {
+  transferId: number;
+  chunkIndex: number;
+  chunkCount: number;
+  totalLength: number;
+  payload: Uint8Array;
+}
+
+export function isChunkedControlFrame(bytes: Uint8Array): boolean {
+  if (bytes.byteLength <= CH3_CHUNK_HEADER_BYTES) return false;
+  for (let i = 0; i < CH3_CHUNK_MAGIC.length; i++) {
+    if (bytes[i] !== CH3_CHUNK_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Splits a Ch3 control/checkpoint payload exceeding `CH3_CHUNK_MAX_WIRE_BYTES` (12 KB) into
+ * ordered `SMK1`-prefixed chunks so every emitted SCTP message stays strictly `<= 12 KB`.
+ */
+export function encodeCh3Chunks(
+  payload: Uint8Array,
+  transferId: number,
+  maxPayloadBytes = CH3_CHUNK_MAX_PAYLOAD_BYTES,
+): Uint8Array[] {
+  const safeMaxPayload = Math.max(
+    64,
+    Math.min(CH3_CHUNK_MAX_PAYLOAD_BYTES, Math.floor(maxPayloadBytes)),
+  );
+  const totalLength = payload.byteLength;
+  if (totalLength === 0 || totalLength > MAX_MIGRATION_FRAME_BYTES) {
+    throw new Error(`Invalid Ch3 chunk payload size: ${totalLength}`);
+  }
+  const chunkCount = Math.ceil(totalLength / safeMaxPayload);
+  if (chunkCount < 1 || chunkCount > CH3_MAX_CHUNK_COUNT) {
+    throw new Error(`Ch3 chunk count exceeds limit (${chunkCount} > ${CH3_MAX_CHUNK_COUNT})`);
+  }
+
+  const tid = transferId >>> 0;
+  const out: Uint8Array[] = [];
+  for (let i = 0; i < chunkCount; i++) {
+    const start = i * safeMaxPayload;
+    const end = Math.min(totalLength, start + safeMaxPayload);
+    const slice = payload.subarray(start, end);
+    const frame = new Uint8Array(CH3_CHUNK_HEADER_BYTES + slice.byteLength);
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    frame.set(CH3_CHUNK_MAGIC, 0);
+    view.setUint32(4, tid, false);
+    view.setUint16(8, i, false);
+    view.setUint16(10, chunkCount, false);
+    view.setUint32(12, totalLength >>> 0, false);
+    frame.set(slice, CH3_CHUNK_HEADER_BYTES);
+    out.push(frame);
+  }
+  return out;
+}
+
+export function tryDecodeCh3Chunk(bytes: Uint8Array): DecodedCh3ChunkFrame | null {
+  if (!isChunkedControlFrame(bytes) || bytes.byteLength > CH3_CHUNK_MAX_WIRE_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const transferId = view.getUint32(4, false);
+  const chunkIndex = view.getUint16(8, false);
+  const chunkCount = view.getUint16(10, false);
+  const totalLength = view.getUint32(12, false);
+  const payload = bytes.subarray(CH3_CHUNK_HEADER_BYTES);
+
+  if (
+    chunkCount < 1 ||
+    chunkCount > CH3_MAX_CHUNK_COUNT ||
+    chunkIndex >= chunkCount ||
+    totalLength === 0 ||
+    totalLength > MAX_MIGRATION_FRAME_BYTES ||
+    payload.byteLength === 0 ||
+    payload.byteLength > CH3_CHUNK_MAX_PAYLOAD_BYTES
+  ) {
+    return null;
+  }
+
+  return { transferId, chunkIndex, chunkCount, totalLength, payload };
+}
+
+interface PendingCh3Transfer {
+  chunkCount: number;
+  totalLength: number;
+  receivedCount: number;
+  receivedBytes: number;
+  chunks: Array<Uint8Array | undefined>;
+  updatedAtMs: number;
+}
+
+/**
+ * Bounded per-peer reassembler for `SMK1` chunked Ch3 control/checkpoint frames.
+ */
+export class Ch3ChunkReassembler {
+  private readonly byPeer = new Map<string, Map<number, PendingCh3Transfer>>();
+
+  clear(): void {
+    this.byPeer.clear();
+  }
+
+  deletePeer(peerId: string): void {
+    this.byPeer.delete(peerId);
+  }
+
+  ingest(peerId: string, bytes: Uint8Array, nowMs = Date.now()): Uint8Array | null {
+    if (!peerId) return null;
+    const chunk = tryDecodeCh3Chunk(bytes);
+    if (!chunk) return null;
+
+    let peerMap = this.byPeer.get(peerId);
+    if (!peerMap) {
+      if (this.byPeer.size >= CH3_MAX_TRACKED_PEERS) {
+        const oldestPeer = this.byPeer.keys().next().value;
+        if (oldestPeer !== undefined) this.byPeer.delete(oldestPeer);
+      }
+      peerMap = new Map<number, PendingCh3Transfer>();
+      this.byPeer.set(peerId, peerMap);
+    }
+
+    // Sweep stale incomplete transfers for this peer.
+    for (const [tid, pending] of peerMap.entries()) {
+      if (nowMs - pending.updatedAtMs > CH3_REASSEMBLY_TTL_MS) {
+        peerMap.delete(tid);
+      }
+    }
+
+    let transfer = peerMap.get(chunk.transferId);
+    if (!transfer) {
+      if (peerMap.size >= CH3_MAX_INFLIGHT_PER_PEER) {
+        const oldestTid = peerMap.keys().next().value;
+        if (oldestTid !== undefined) peerMap.delete(oldestTid);
+      }
+      transfer = {
+        chunkCount: chunk.chunkCount,
+        totalLength: chunk.totalLength,
+        receivedCount: 0,
+        receivedBytes: 0,
+        chunks: new Array<Uint8Array | undefined>(chunk.chunkCount),
+        updatedAtMs: nowMs,
+      };
+      peerMap.set(chunk.transferId, transfer);
+    } else if (
+      transfer.chunkCount !== chunk.chunkCount ||
+      transfer.totalLength !== chunk.totalLength
+    ) {
+      peerMap.delete(chunk.transferId);
+      return null;
+    }
+
+    transfer.updatedAtMs = nowMs;
+    if (transfer.chunks[chunk.chunkIndex] === undefined) {
+      const copy = chunk.payload.slice();
+      transfer.chunks[chunk.chunkIndex] = copy;
+      transfer.receivedCount += 1;
+      transfer.receivedBytes += copy.byteLength;
+      if (transfer.receivedBytes > transfer.totalLength) {
+        peerMap.delete(chunk.transferId);
+        return null;
+      }
+    }
+
+    if (transfer.receivedCount < transfer.chunkCount) {
+      return null;
+    }
+
+    peerMap.delete(chunk.transferId);
+    if (peerMap.size === 0) {
+      this.byPeer.delete(peerId);
+    }
+
+    if (transfer.receivedBytes !== transfer.totalLength) {
+      return null;
+    }
+
+    const out = new Uint8Array(transfer.totalLength);
+    let offset = 0;
+    for (let i = 0; i < transfer.chunkCount; i++) {
+      const part = transfer.chunks[i];
+      if (!part || offset + part.byteLength > out.byteLength) {
+        return null;
+      }
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
+    return offset === transfer.totalLength ? out : null;
   }
 }
 

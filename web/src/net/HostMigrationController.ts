@@ -20,12 +20,15 @@ import {
 import { OwnerReturnVerifier, applyInboundHostClaim, isValidCheckpointShape } from './migration/ownerReturnVerifier';
 
 export {
+  CH3_CHUNK_HEADER_BYTES, CH3_CHUNK_MAX_PAYLOAD_BYTES, CH3_CHUNK_MAX_WIRE_BYTES,
+  CH3_MAX_CHUNK_COUNT, Ch3ChunkReassembler,
   DEFAULT_CHECKPOINT_INTERVAL_MS, DEFAULT_ELECTION_CLAIM_GRACE_MS,
   DEFAULT_GOSSIP_INTERVAL_MS, DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HOST_TIMEOUT_MS, DEFAULT_OWNER_CHALLENGE_TTL_MS,
-  encodeMigrationFrame, isMigrationFrame, tryDecodeMigrationFrame,
+  encodeCh3Chunks, encodeMigrationFrame, isChunkedControlFrame, isMigrationFrame,
+  tryDecodeCh3Chunk, tryDecodeMigrationFrame,
   type AuthoritativeRoomCheckpoint, type ControlRemainderSnapshot,
-  type FormationUpdateMessage,
+  type DecodedCh3ChunkFrame, type FormationUpdateMessage,
   type HostCheckpointMessage, type HostClaimMessage, type HostHandoverSnapshotMessage,
   type HostHeartbeatMessage, type HostMigrationControllerCallbacks,
   type HostMigrationControllerOptions, type MeshReachabilityMessage,

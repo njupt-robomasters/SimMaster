@@ -19,8 +19,12 @@ import {
   type LocalRobotPoseInput, type NormalizedRemoteRobotPose, type RemoteSyncSource,
 } from './RemoteRobotSyncAdapter';
 import {
+  CH3_CHUNK_MAX_WIRE_BYTES,
+  Ch3ChunkReassembler,
   HostMigrationController,
   DEFAULT_HOST_TIMEOUT_MS,
+  encodeCh3Chunks,
+  isChunkedControlFrame,
   type AuthoritativeRoomCheckpoint,
 } from './HostMigrationController';
 import { TurnCredentialResolver, turnCredentialResolver as defaultTurnResolver } from './TurnCredentialResolver';
@@ -116,6 +120,10 @@ export class UnifiedMultiplayerManager {
   private localPeerId = '';
   private activePeerIds = new Set<string>();
   private readonly lastPeerActivityMs = new Map<string, number>();
+  private readonly kickedPublicIds = new Set<string>();
+  private readonly ch3ChunkReassembler = new Ch3ChunkReassembler();
+  private nextCh3TransferId = 1;
+  private readonly pendingDisconnectTimers = new Set<ReturnType<typeof setTimeout>>();
   private antiEntropyTimer: ReturnType<typeof setInterval> | null = null;
   private lastStateSyncReqMs = 0;
   private lastHandshakeRetryMs = 0;
@@ -956,10 +964,16 @@ export class UnifiedMultiplayerManager {
       return false;
     }
     const code = target.role !== 0 ? MembershipEndCode.KICKED_SPECTATOR : MembershipEndCode.KICKED;
+    if (target.publicPlayerId) {
+      this.kickedPublicIds.add(target.publicPlayerId);
+    }
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);
     this.hostMigration.forgetVerifiedMember(peerId);
+    this.activePeerIds.delete(peerId);
     this.lastPeerActivityMs.delete(peerId);
+    this.ch3ChunkReassembler.deletePeer(peerId);
+    this.overlayRelay?.onDirectPeerLeave(peerId);
     if (target.robotId > 0) {
       this.remoteSync.removeRobot(target.robotId);
     }
@@ -969,6 +983,20 @@ export class UnifiedMultiplayerManager {
     if (this.isInActiveRoom()) {
       this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
+    }
+    const webrtc = this.webrtcTransport as { disconnectPeer?: (id: string) => void } | null;
+    if (webrtc?.disconnectPeer) {
+      if (this.enableTimers) {
+        const timer = setTimeout(() => {
+          this.pendingDisconnectTimers.delete(timer);
+          webrtc.disconnectPeer?.(peerId);
+        }, 50);
+        this.pendingDisconnectTimers.add(timer);
+      } else {
+        queueMicrotask(() => {
+          webrtc.disconnectPeer?.(peerId);
+        });
+      }
     }
     return true;
   }
@@ -1102,12 +1130,16 @@ export class UnifiedMultiplayerManager {
     const wasHost = this.snapshot.isHost;
     this.stopAntiEntropyLoop();
     this.clearJoinWatchdog();
+    for (const timer of this.pendingDisconnectTimers) clearTimeout(timer);
+    this.pendingDisconnectTimers.clear();
     this.overlayRelay?.stop();
     this.overlayRelay = null;
     this.peerAuth.clear();
     this.hostMigration.stop();
     this.remoteSync.clear();
     this.stateSync.clear();
+    this.kickedPublicIds.clear();
+    this.ch3ChunkReassembler.clear();
     this.hostedHasPassword = false;
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = 0;
@@ -1338,11 +1370,9 @@ export class UnifiedMultiplayerManager {
       if (!this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
       const now = this.nowFn();
       if (this.snapshot.isHost) {
+        // Steady-state Ch3 sync relies on 1s lightweight host_heartbeat drift detection +
+        // 5s periodic HostMigrationController checkpoints (eliminates redundant 1s full floods).
         this.sweepStalePeers(now);
-        if (this.hostMigration.isMutationFrozen()) return;
-        const meta = this.stateSync.buildCurrentRoomMeta(this.snapshot);
-        this.sendEnvelope({ roomMeta: meta });
-        this.hostMigration.broadcastCheckpoint();
       } else {
         this.retryIncompleteHandshakeIfNeeded(now);
         this.checkJoinWatchdog(now);
@@ -1462,8 +1492,10 @@ export class UnifiedMultiplayerManager {
   private evictStalePeerInternal(peerId: string, broadcastImmediately: boolean): void {
     this.activePeerIds.delete(peerId);
     this.lastPeerActivityMs.delete(peerId);
+    this.ch3ChunkReassembler.deletePeer(peerId);
     this.peerAuth.handlePeerLeave(peerId);
     this.overlayRelay?.onDirectPeerLeave(peerId);
+    (this.webrtcTransport as { disconnectPeer?: (id: string) => void } | null)?.disconnectPeer?.(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
     if (departed && departed.robotId > 0) {
       this.remoteSync.removeRobot(departed.robotId);
@@ -1532,7 +1564,16 @@ export class UnifiedMultiplayerManager {
     prevActingHostPeerId: string | null,
   ): void {
     this.syncOverlayLocalRole();
-    if (isLocalActingHost || !this.isInActiveRoom()) return;
+    if (isLocalActingHost) {
+      if (this.isInActiveRoom()) {
+        this.syncHostedLobbyBeacon();
+      }
+      return;
+    }
+
+    this.lobbyDirectory?.setHostedRoom(null);
+    this.bcLobbyDirectory?.setHostedRoom(null);
+    if (!this.isInActiveRoom()) return;
 
     const nextHost = migSnap.actingHostPeerId;
     if (!nextHost) return;
@@ -1736,6 +1777,18 @@ export class UnifiedMultiplayerManager {
   }
 
   private sendRawChannelBytes(channel: DataChannelIndex, bytes: Uint8Array, targetPeerId?: string): void {
+    // Fragment oversized Ch3 control/checkpoint payloads (> 12 KB) into ordered `SMK1` chunks
+    // so 7V7 checkpoints never exceed Firefox/Safari 16 KB SCTP `maxMessageSize`.
+    if (channel === 3 && bytes.byteLength > CH3_CHUNK_MAX_WIRE_BYTES && !isChunkedControlFrame(bytes)) {
+      const transferId = this.nextCh3TransferId++;
+      if (this.nextCh3TransferId > 0xffff_fffe) this.nextCh3TransferId = 1;
+      const chunks = encodeCh3Chunks(bytes, transferId);
+      for (const chunk of chunks) {
+        this.sendRawChannelBytes(3, chunk, targetPeerId);
+      }
+      return;
+    }
+
     if (targetPeerId) {
       if (this.isDirectConnectedPeer(targetPeerId)) {
         this.sendDirectChannelBytes(channel, bytes, targetPeerId);
@@ -1825,6 +1878,7 @@ export class UnifiedMultiplayerManager {
     if (!this.activePeerIds.delete(peerId)) return;
 
     this.lastPeerActivityMs.delete(peerId);
+    this.ch3ChunkReassembler.deletePeer(peerId);
     this.peerAuth.handlePeerLeave(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
     if (departed && departed.robotId > 0) {
@@ -2031,12 +2085,30 @@ export class UnifiedMultiplayerManager {
       maxMembers: this.snapshot.maxMembers,
       members: this.snapshot.members,
       actingHostPeerId: mig.actingHostPeerId, originalHostPublicId: mig.originalHostPublicId,
+      isKickedPublicId: (publicId) => Boolean(publicId && this.kickedPublicIds.has(publicId)),
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
       sendCh3Bytes: (bytes, peerId) => this.sendRawChannelBytes(3, bytes, peerId),
       updateMembersAndError: (patch) => this.updateSnapshot(patch),
       onHostPeerAccepted: (peerId) => {
         this.recordPeerActivity(peerId);
+        this.activePeerIds.add(peerId);
+        if (this.isDirectConnectedPeer(peerId) && !this.overlayRelay?.hasDirectPeer(peerId)) {
+          const diag = this.webrtcTransport?.getPeerDiagnosis(peerId);
+          this.overlayRelay?.onDirectPeerJoin(
+            peerId,
+            diag && diag.rttMs >= 0 ? diag.rttMs : 15,
+            diag
+              ? diag.path === 'lan-direct'
+                ? 'lan'
+                : diag.path === 'ipv6-direct'
+                  ? 'ipv6'
+                  : diag.path === 'turn-relay'
+                    ? 'turn'
+                    : 'ipv4-direct'
+              : 'ipv4-direct',
+          );
+        }
         // Ordered Ch3 heartbeat + checkpoint guarantees client binds actingHostPeerId before first checkpoint/roomMeta.
         this.hostMigration.broadcastHostHeartbeat(peerId, 3);
         this.hostMigration.broadcastCheckpoint(peerId);
@@ -2068,8 +2140,22 @@ export class UnifiedMultiplayerManager {
     fromOverlay = false,
   ): Promise<void> {
     this.recordPeerActivity(peerId);
-    if (!fromOverlay && this.overlayRelay?.handleInboundBytes(peerId, channel, bytes)) {
-      return Promise.resolve();
+    if (!fromOverlay) {
+      this.overlayRelay?.recordDirectActivity(peerId);
+      if (this.overlayRelay?.handleInboundBytes(peerId, channel, bytes)) {
+        return Promise.resolve();
+      }
+    }
+    let effectiveBytes = bytes;
+    if (channel === 3 && isChunkedControlFrame(bytes)) {
+      if (this.peerAuth.isRejectedPeer(peerId)) {
+        return Promise.resolve();
+      }
+      const reassembled = this.ch3ChunkReassembler.ingest(peerId, bytes, this.nowFn());
+      if (!reassembled) {
+        return Promise.resolve();
+      }
+      effectiveBytes = reassembled;
     }
     return this.peerAuth.dispatchInboundBytes(
       {
@@ -2217,7 +2303,7 @@ export class UnifiedMultiplayerManager {
         onMatchTick: (tick, p) => safeNotifyListeners(this.matchTickListeners, (l) => l(tick, p)),
         onEnvelope: (p, ch, env) => safeNotifyListeners(this.envelopeListeners, (l) => l(p, ch, env)),
       },
-      peerId, channel, bytes,
+      peerId, channel, effectiveBytes,
     );
   }
 

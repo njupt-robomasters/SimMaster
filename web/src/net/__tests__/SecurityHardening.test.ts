@@ -835,12 +835,13 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
       }),
     ).toBe(false);
 
-    // 3. Expired challenge timestamp (> maxAgeMs) -> REJECTED!
+    // 3. Expired challenge timestamp (> maxAgeMs) when verified on the issuing challenger's local clock -> REJECTED!
     expect(
       await verifyClaimOwnerProof(ownerIdSvc, ownerId.publicPlayerId, 'peer-owner-2', 3, validProof, {
         currentRoomId: 'room_alpha',
         nowMs: nowMs + 20_000,
         maxAgeMs: 15_000,
+        enforceLocalExpiry: true,
         usedProofNonces: usedNonces,
       }),
     ).toBe(false);

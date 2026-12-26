@@ -496,6 +496,8 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     });
     await clientMgr.joinRoomByCode('747474');
     await new Promise((r) => setTimeout(r, 80));
+    expect(clientMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
 
     expect(hostBridge.isBound()).toBe(true);
     expect(clientBridge.isBound()).toBe(true);
@@ -581,6 +583,21 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     // 3. HitReport idempotent deduplication by (attackerId, shotId)
     hostSession.setRemotePlayerOnline(103, true, 'wheel_leg');
     const hpBefore = hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!.hp;
+    const hostPeerId = clientMgr.getHostMigrationSnapshot().actingHostPeerId!;
+    // Register shot 9001 via legitimate FireShot (aimed upward so only HitReport applies damage)
+    clientMgr.sendEnvelope(
+      {
+        fireShot: {
+          shotId: 9001,
+          shooterId: 103,
+          muzzlePos: { x: 0, y: 0, z: 2.0 },
+          muzzleVel: { x: 0, y: 0, z: 20 },
+          ammoType: AmmoType.AMMO_17MM,
+        },
+      },
+      hostPeerId,
+    );
+    await new Promise((r) => setTimeout(r, 30));
     const hitPayload = {
       hitReport: {
         shotId: 9001,
@@ -594,8 +611,8 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
         ammoType: AmmoType.AMMO_17MM,
       },
     };
-    clientMgr.sendEnvelope(hitPayload);
-    clientMgr.sendEnvelope(hitPayload); // Duplicate replay with identical (attackerId, shotId)!
+    clientMgr.sendEnvelope(hitPayload, hostPeerId);
+    clientMgr.sendEnvelope(hitPayload, hostPeerId); // Duplicate replay with identical (attackerId, shotId)!
     await new Promise((r) => setTimeout(r, 50));
 
     const hpAfter = hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!.hp;

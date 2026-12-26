@@ -111,9 +111,9 @@ export function compareAuthorityPreference(a: AuthorityTieBreakCandidate, b: Aut
 }
 
 /**
- * Returns true if `peerId` (or `publicPlayerId`) is a verified member in the current checkpoint OR
- * was previously cryptographically verified in this room prior to a transient network partition.
- * Unverified attackers (never authenticated in the room) strictly return false.
+ * Returns true ONLY if `peerId` itself is a verified member in the current checkpoint OR
+ * was previously cryptographically verified in this room (with matching `publicPlayerId` if supplied).
+ * Never trusts an unverified unknown `peerId` merely claiming a public `publicPlayerId` string.
  */
 export function isKnownVerifiedRoomPeer(
   state: MigrationRuntimeState,
@@ -126,17 +126,13 @@ export function isKnownVerifiedRoomPeer(
     if (knownPub && (!publicPlayerId || knownPub === publicPlayerId)) {
       return true;
     }
-    if (publicPlayerId) {
-      for (const pub of state.knownVerifiedPeers.values()) {
-        if (pub === publicPlayerId) return true;
-      }
-    }
   }
   return Boolean(
     state.latestCheckpoint?.members?.some(
       (m) =>
         m.isVerifiedIdentity &&
-        (m.peerId === peerId || (Boolean(publicPlayerId) && m.publicPlayerId === publicPlayerId)),
+        m.peerId === peerId &&
+        (!publicPlayerId || !m.publicPlayerId || m.publicPlayerId === publicPlayerId),
     ),
   );
 }

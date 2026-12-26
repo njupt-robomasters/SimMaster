@@ -19,9 +19,9 @@ export interface PartitionStateQuality {
 /**
  * Deterministic total order comparing the state richness/validity of two healed split-brain
  * partitions (negative => `a` is preferred as the canonical room state):
- * 1. Healthy (`normal`/`migrated`) strictly beats `degraded-partial-mesh` (prevents an offline
- *    isolated 1-node guest from ever rolling back a live healthy room on reconnect!)
- * 2. More verified online members beats fewer (majority partition wins)
+ * 1. More verified online members strictly beats fewer (multi-player majority > lonely 1-node
+ *    isolated partition, so a disconnected 1-node host can never wipe out a live multi-player match!)
+ * 2. Healthy (`normal`/`migrated`) beats `degraded-partial-mesh` when member counts are equal
  * 3. Higher `(arenaEpoch, metaRevision, matchTickSequence)` beats lower
  * 4. Original owner partition wins exact ties, then lexicographic `tieBreakId`.
  */
@@ -29,12 +29,12 @@ export function comparePartitionStateQuality(
   a: PartitionStateQuality,
   b: PartitionStateQuality,
 ): number {
-  const aDeg = a.status === 'degraded-partial-mesh';
-  const bDeg = b.status === 'degraded-partial-mesh';
-  if (aDeg !== bDeg) return aDeg ? 1 : -1;
   if (a.verifiedOnlineMembers !== b.verifiedOnlineMembers) {
     return b.verifiedOnlineMembers - a.verifiedOnlineMembers;
   }
+  const aDeg = a.status === 'degraded-partial-mesh';
+  const bDeg = b.status === 'degraded-partial-mesh';
+  if (aDeg !== bDeg) return aDeg ? 1 : -1;
   if (a.arenaEpoch !== b.arenaEpoch) return b.arenaEpoch - a.arenaEpoch;
   if (a.metaRevision !== b.metaRevision) return b.metaRevision - a.metaRevision;
   if (a.matchTickSequence !== b.matchTickSequence) return b.matchTickSequence - a.matchTickSequence;
