@@ -245,11 +245,9 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(container.querySelector('[data-sensor-card="camera"]')?.textContent).not.toContain('定位');
     expect(container.querySelector('[data-sensor-card="lidar"]')?.textContent).not.toContain('定位');
 
-    // USB serial dialout hint + copy command + mount error hint
-    const dialoutRow = container.querySelector('[data-serial-dialout-row]');
-    expect(dialoutRow?.textContent).toContain('sudo usermod -aG dialout $USER');
-    click(container.querySelector('[data-copy-dialout-btn]'));
-    expect(writeTextSpy).toHaveBeenCalledWith('sudo usermod -aG dialout $USER');
+    // USB serial omits redundant dialout hint while keeping mount error + copy command
+    expect(container.querySelector('[data-serial-dialout-row]')).toBeNull();
+    expect(container.querySelector('[data-copy-dialout-btn]')).toBeNull();
 
     const serialErrorRow = container.querySelector('[data-serial-error-row]');
     expect(serialErrorRow?.textContent).toContain('WSL2 usbip attach failed');

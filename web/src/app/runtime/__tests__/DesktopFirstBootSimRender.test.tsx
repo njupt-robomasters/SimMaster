@@ -508,7 +508,7 @@ describe('Desktop first-boot SimRender cold-boot fixes', () => {
     expect(openSimRenderShm).toHaveBeenCalledTimes(1);
     expect(ackSimRenderFrame).toHaveBeenCalledTimes(1);
     expect(st.activeRenderBackendId).toBe('simrender-shm');
-    expect(st.toastNotifications.some((t) => t.message.includes('本地渲染器需使用桌面端'))).toBe(false);
+    expect(st.toastNotifications.some((t) => t.message.includes('光追渲染器需使用桌面端'))).toBe(false);
 
     bridge.dispose();
     client.disconnect();
@@ -547,7 +547,7 @@ describe('Desktop first-boot SimRender cold-boot fixes', () => {
       '桌面端引擎连接中',
     );
     const simRenderBtn = Array.from(hostEl.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '本地渲染器',
+      (b) => b.textContent?.trim() === '光追渲染器',
     ) as HTMLButtonElement | undefined;
     expect(simRenderBtn).toBeDefined();
     expect(simRenderBtn!.disabled).toBe(false);
