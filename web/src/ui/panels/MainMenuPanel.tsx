@@ -16,6 +16,12 @@ import {
   APP_BUILD_VERSION,
   formatCompactBrowserVersion,
 } from '@/version';
+import {
+  preloadIdentityModal,
+  preloadSettingsOverlay,
+  preloadSoloSetupPanel,
+  preloadUnifiedMultiplayerLobby,
+} from './menuSubpagePreload';
 
 export interface MainMenuPanelProps {
   /** Direct callback that opens SettingsOverlay with Stage 2 already expanded */
@@ -27,6 +33,7 @@ interface MainMenuNavItemProps {
   subtitle: string;
   badge?: React.ReactNode;
   dangerHover?: boolean;
+  onPreload?: () => void;
   onClick: () => void;
 }
 
@@ -35,11 +42,14 @@ function MainMenuNavItem({
   subtitle,
   badge,
   dangerHover = false,
+  onPreload,
   onClick,
 }: MainMenuNavItemProps) {
   return (
     <button
       type="button"
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       onClick={onClick}
       className={`group relative w-full flex items-center justify-between text-left py-2.5 pr-4 cursor-pointer select-none focus:outline-none transition-all duration-200 ${
         dangerHover
@@ -210,6 +220,9 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             <MainMenuNavItem
               title={isEn ? 'Start Match' : '开始比赛'}
               subtitle={isEn ? 'Pick arena · Solo or host room' : '选择赛场 · 单机或开房'}
+              onPreload={() => {
+                void preloadSoloSetupPanel();
+              }}
               onClick={() => setScreen('solo-setup')}
             />
 
@@ -223,6 +236,10 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                   </span>
                 ) : undefined
               }
+              onPreload={() => {
+                void preloadUnifiedMultiplayerLobby();
+                void preloadIdentityModal();
+              }}
               onClick={requestMultiplayerEntry}
             />
 
@@ -238,6 +255,9 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             <MainMenuNavItem
               title={t('mainMenu.Settings')}
               subtitle={isEn ? 'Language · Identity · Assets · Logs' : '语言 · 身份 · 资产 · 日志'}
+              onPreload={() => {
+                void preloadSettingsOverlay();
+              }}
               onClick={() => {
                 if (onOpenSettings) {
                   onOpenSettings();

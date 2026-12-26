@@ -10,12 +10,30 @@ import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
 import { VersionUpdatedModal } from '@/ui/common/VersionUpdatedModal';
 import { APP_BUILD_VERSION } from '@/version';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
+import {
+  loadIdentityModal,
+  loadSettingsOverlay,
+  loadSoloSetupPanel,
+  loadUnifiedMultiplayerLobby,
+  preloadIdentityModal,
+  preloadMenuSubpages,
+  preloadSettingsOverlay,
+  preloadSoloSetupPanel,
+  preloadUnifiedMultiplayerLobby,
+  scheduleMenuSubpagePreload,
+} from '@/ui/panels/menuSubpagePreload';
 import { SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 
-const SettingsOverlay = lazy(() =>
-  import('@/ui/panels/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })),
-);
+export {
+  preloadIdentityModal,
+  preloadMenuSubpages,
+  preloadSettingsOverlay,
+  preloadSoloSetupPanel,
+  preloadUnifiedMultiplayerLobby,
+};
+
+const SettingsOverlay = lazy(loadSettingsOverlay);
 const OscilloscopeOverlay = lazy(() =>
   import('@/ui/panels/OscilloscopeOverlay').then((m) => ({ default: m.OscilloscopeOverlay })),
 );
@@ -25,18 +43,12 @@ const Vt13Overlay = lazy(() =>
 const TouchLayoutEditor = lazy(() =>
   import('@/ui/mobile/TouchLayoutEditor').then((m) => ({ default: m.TouchLayoutEditor })),
 );
-const UnifiedMultiplayerLobby = lazy(() =>
-  import('@/ui/panels/UnifiedMultiplayerLobby').then((m) => ({ default: m.UnifiedMultiplayerLobby })),
-);
-const SoloSetupPanel = lazy(() =>
-  import('@/ui/panels/SoloSetupPanel').then((m) => ({ default: m.SoloSetupPanel })),
-);
+const UnifiedMultiplayerLobby = lazy(loadUnifiedMultiplayerLobby);
+const SoloSetupPanel = lazy(loadSoloSetupPanel);
 const DesktopHandoffOverlay = lazy(() =>
   import('@/ui/common/DesktopHandoffOverlay').then((m) => ({ default: m.DesktopHandoffOverlay })),
 );
-const IdentityModal = lazy(() =>
-  import('@/ui/panels/IdentityModal').then((m) => ({ default: m.IdentityModal })),
-);
+const IdentityModal = lazy(loadIdentityModal);
 
 const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
@@ -151,6 +163,12 @@ function SimMasterShell() {
     void simMasterRuntime.bootstrap();
     return unsub;
   }, []);
+
+  // Warm main-menu sub-page chunks after initial paint so clicking 「开始比赛」/「加入比赛」/「系统设置」 is instant
+  useEffect(() => {
+    if (screen !== 'menu') return;
+    return scheduleMenuSubpagePreload();
+  }, [screen]);
 
   // Unified screen-aware ESC router strictly following visual z-index priority:
   // 1. Keybind capture (`[data-keybind-capturing="true"]`) always cancels capture first

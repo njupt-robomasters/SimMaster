@@ -28,7 +28,8 @@ describe('AssetLoadingOverlay', () => {
     };
 
     const html = renderToStaticMarkup(<AssetLoadingOverlay progress={progress} />);
-    expect(html).toContain('SIMMASTER 2027');
+    expect(html).toContain('SimMaster 2027');
+    expect(html).not.toContain('SIMMASTER');
     expect(html).toContain('加载核心资源');
     expect(html).toContain('512.0 KB / 1.00 MB');
     expect(html).toContain('50%');

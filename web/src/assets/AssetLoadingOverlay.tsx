@@ -89,7 +89,7 @@ export function AssetLoadingOverlay({
           </div>
 
           <div className="text-center space-y-1.5 mb-6">
-            <h1 className="text-xl font-bold tracking-[0.22em] text-slate-50">SIMMASTER 2027</h1>
+            <h1 className="text-xl font-bold tracking-[0.22em] text-slate-50">SimMaster 2027</h1>
             <p className="text-xs uppercase tracking-[0.18em] text-sky-400/90 font-mono">
               {progress.phaseLabel}
             </p>

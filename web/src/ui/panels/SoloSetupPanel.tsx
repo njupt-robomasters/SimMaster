@@ -14,7 +14,7 @@ import {
   TacticalToggleRow,
   type ChamferAccent,
 } from '@/ui/common';
-import { getMinimapImageUrl } from '@/ui/hud';
+import { getMinimapImageUrl } from '@/ui/hud/utils/minimapMath';
 
 type MatchNetworkMode = 'solo' | 'multiplayer';
 
@@ -198,7 +198,7 @@ export function SoloSetupPanel() {
 
       <div className="flex-1 min-h-0 flex flex-col px-6 sm:px-9 pt-4 pb-2 max-w-[1200px] w-full mx-auto">
         <PageBreadcrumbBar
-          breadcrumbTrail={isEn ? 'SIMMASTER  /  START MATCH' : 'SimMaster  /  开始比赛'}
+          breadcrumbTrail={isEn ? 'SimMaster  /  Start Match' : 'SimMaster  /  开始比赛'}
           pageTitle={isEn ? 'Start Match' : '开始比赛'}
           backLabel={isEn ? 'Back' : '返回'}
           showBackButton
@@ -279,6 +279,7 @@ export function SoloSetupPanel() {
                   src={getMinimapImageUrl(arenaId)}
                   alt={isEn ? activeMeta.enTitle : activeMeta.zhTitle}
                   className="block w-full h-full object-cover select-none"
+                  decoding="async"
                   draggable={false}
                 />
               </div>

@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { ChamferPanel } from './ChamferPanel';
 import { TacticalButton } from './TacticalButton';
 
-const DEFAULT_BREADCRUMB_EYEBROW = 'SIMMASTER';
+const DEFAULT_BREADCRUMB_EYEBROW = 'SimMaster';
 
 function normalizeTitleToken(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -12,7 +12,7 @@ function normalizeTitleToken(value: string): string {
 
 /**
  * Normalizes the eyebrow trail above `<h1>pageTitle</h1>` so it NEVER repeats `pageTitle`
- * (e.g. `'SimMaster / 开始比赛'` -> `'SIMMASTER'`, `'主菜单 / 加入比赛'` -> `'主菜单'`).
+ * (e.g. `'SimMaster / 开始比赛'` -> `'SimMaster'`, `'主菜单 / 加入比赛'` -> `'主菜单'`).
  */
 export function resolvePageBreadcrumbEyebrow(
   breadcrumbTrail: string | undefined,
@@ -59,7 +59,7 @@ export interface PageBreadcrumbBarProps {
 
 /**
  * Shared Main-Menu Sub-Page Header (`开始比赛` / `加入比赛` / `系统设置`):
- * Top-left chamfered `← 返回` button + non-duplicated uppercase cyan eyebrow + bold 24px `<h1>` title.
+ * Top-left chamfered `← 返回` button + non-duplicated mixed-case cyan eyebrow + bold 24px `<h1>` title.
  */
 export function PageBreadcrumbBar({
   breadcrumbTrail,
@@ -101,7 +101,7 @@ export function PageBreadcrumbBar({
               type="button"
               onClick={onBack}
               data-page-breadcrumb-eyebrow
-              className="text-[11px] font-bold uppercase tracking-[0.16em] leading-none text-[#00B4D8] hover:text-[#6EE7FF] transition-colors truncate cursor-pointer focus:outline-none text-left"
+              className="text-[11px] font-bold tracking-[0.16em] leading-none text-[#00B4D8] hover:text-[#6EE7FF] transition-colors truncate cursor-pointer focus:outline-none text-left"
               title={resolvedBackLabel}
             >
               {resolvedEyebrow}
@@ -109,7 +109,7 @@ export function PageBreadcrumbBar({
           ) : (
             <div
               data-page-breadcrumb-eyebrow
-              className="text-[11px] font-bold uppercase tracking-[0.16em] leading-none text-[#00B4D8] truncate"
+              className="text-[11px] font-bold tracking-[0.16em] leading-none text-[#00B4D8] truncate"
             >
               {resolvedEyebrow}
             </div>
