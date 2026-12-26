@@ -1,11 +1,17 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  onRequest,
+  onRequestOptions,
+  onRequestPost,
+} from '../../../../functions/api/turn-credentials';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
-const HEADERS_PATH = path.join(REPO_ROOT, 'functions', '_headers');
+const HEADERS_PATH = path.join(REPO_ROOT, 'web', '_headers');
+const LEGACY_FUNCTIONS_HEADERS_PATH = path.join(REPO_ROOT, 'functions', '_headers');
 const WEB_SRC_ROOT = path.resolve(__dirname, '../..');
 
 interface HeaderAction {
@@ -100,16 +106,23 @@ function collectSourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', () => {
+describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
   const rawHeaders = readFileSync(HEADERS_PATH, 'utf8');
   const rules = parseCloudflareHeaders(rawHeaders);
 
-  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, /assets/manifest.json, and /assets/arenas/manifest.json', () => {
+  it('keeps _headers at web/_headers (copied to publish root) and removes functions/_headers', () => {
+    expect(existsSync(HEADERS_PATH)).toBe(true);
+    expect(existsSync(LEGACY_FUNCTIONS_HEADERS_PATH)).toBe(false);
+  });
+
+  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, manifests, and /assets/images/brand/*', () => {
     const mustRevalidatePaths = [
       '/',
       '/index.html',
       '/assets/manifest.json',
       '/assets/arenas/manifest.json',
+      '/assets/images/brand/emblem.png',
+      '/assets/images/brand/wordmark.png',
     ];
 
     for (const pathname of mustRevalidatePaths) {
@@ -120,11 +133,18 @@ describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', ()
       expect(cc, `${pathname} must contain no-cache`).toContain('no-cache');
       expect(cc, `${pathname} must contain must-revalidate`).toContain('must-revalidate');
       expect(cc, `${pathname} must NEVER be immutable`).not.toContain('immutable');
+      if (pathname.startsWith('/assets/')) {
+        expect(resolved.get('access-control-allow-origin')).toEqual(['*']);
+      }
     }
   });
 
-  it('marks Vite content-hashed /assets/*.js and /assets/*.css as immutable with clean header detachment', () => {
-    const hashedBundlePaths = ['/assets/index-8a9b1c2d.js', '/assets/index-8a9b1c2d.css'];
+  it('marks Vite content-hashed /assets/*.js, /assets/*.css, and /assets/*.wasm as immutable with clean header detachment', () => {
+    const hashedBundlePaths = [
+      '/assets/index-8a9b1c2d.js',
+      '/assets/index-8a9b1c2d.css',
+      '/assets/mujoco_wasm-8a9b1c2d.wasm',
+    ];
 
     for (const pathname of hashedBundlePaths) {
       const resolved = resolveEffectiveHeaders(rules, pathname);
@@ -133,6 +153,7 @@ describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', ()
       const cc = cacheControls[0].toLowerCase();
       expect(cc, `${pathname} must be immutable`).toContain('immutable');
       expect(extractMaxAgeSeconds(cc)).toBe(31_536_000);
+      expect(resolved.get('access-control-allow-origin')).toEqual(['*']);
     }
   });
 
@@ -157,10 +178,11 @@ describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', ()
       expect(maxAge, `${pathname} must define bounded max-age`).not.toBeNull();
       expect(maxAge!, `${pathname} must NEVER use 1-year max-age`).toBeLessThan(86_400);
       expect(cc).toContain('must-revalidate');
+      expect(resolved.get('access-control-allow-origin')).toEqual(['*']);
     }
   });
 
-  it('revalidates /assets/i18n/*.json on every load without immutable caching', () => {
+  it('revalidates /assets/i18n/*.json on every load without immutable caching or duplicate CORS headers', () => {
     for (const pathname of ['/assets/i18n/zh-CN.json', '/assets/i18n/en-US.json']) {
       const resolved = resolveEffectiveHeaders(rules, pathname);
       const cacheControls = resolved.get('cache-control') ?? [];
@@ -169,6 +191,7 @@ describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', ()
       expect(cc).toContain('must-revalidate');
       expect(cc).not.toContain('immutable');
       expect(extractMaxAgeSeconds(cc)).toBe(0);
+      expect(resolved.get('access-control-allow-origin')).toEqual(['*']);
     }
   });
 
@@ -187,5 +210,91 @@ describe('Cloudflare Pages functions/_headers CDN anti-stale cache contract', ()
         `Forbidden CacheStorage or storage.persist reference in ${path.relative(REPO_ROOT, file)}`,
       ).toBe(false);
     }
+  });
+});
+
+describe('Cloudflare Pages Function functions/api/turn-credentials.ts Cache-Control contract', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sets Cache-Control: no-store on every dynamic response path (200, 204, 403, 405, 502, 503)', async () => {
+    const makePostReq = (body: unknown) =>
+      new Request('https://simmaster.example/api/turn-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    // 204 CORS preflight
+    const resOptions = await onRequestOptions();
+    expect(resOptions.status).toBe(204);
+    expect(resOptions.headers.get('Cache-Control')).toBe('no-store');
+
+    // 405 unsupported method
+    const resMethod = await onRequest();
+    expect(resMethod.status).toBe(405);
+    expect(resMethod.headers.get('Cache-Control')).toBe('no-store');
+    expect(resMethod.headers.get('Allow')).toBe('POST, OPTIONS');
+
+    // 503 missing configuration
+    const resUnconfigured = await onRequestPost({ request: makePostReq({}), env: {} });
+    expect(resUnconfigured.status).toBe(503);
+    expect(resUnconfigured.headers.get('Cache-Control')).toBe('no-store');
+
+    // 403 missing Turnstile token
+    const resTurnstileReq = await onRequestPost({
+      request: makePostReq({ playerId: 'p1' }),
+      env: {
+        TURN_SHARED_SECRET: 'test-secret',
+        TURN_URLS: 'turn:turn.example.com:3478',
+        TURNSTILE_SECRET_KEY: 'ts-secret',
+      },
+    });
+    expect(resTurnstileReq.status).toBe(403);
+    expect(resTurnstileReq.headers.get('Cache-Control')).toBe('no-store');
+
+    // 403 failed Turnstile verification
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false }), { status: 200 }),
+    );
+    const resTurnstileFail = await onRequestPost({
+      request: makePostReq({ playerId: 'p1', turnstileToken: 'bad-token' }),
+      env: {
+        TURN_SHARED_SECRET: 'test-secret',
+        TURN_URLS: 'turn:turn.example.com:3478',
+        TURNSTILE_SECRET_KEY: 'ts-secret',
+      },
+    });
+    expect(resTurnstileFail.status).toBe(403);
+    expect(resTurnstileFail.headers.get('Cache-Control')).toBe('no-store');
+
+    // 502 Turnstile upstream error
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('network error'));
+    const resTurnstileErr = await onRequestPost({
+      request: makePostReq({ playerId: 'p1', turnstileToken: 'tok' }),
+      env: {
+        TURN_SHARED_SECRET: 'test-secret',
+        TURN_URLS: 'turn:turn.example.com:3478',
+        TURNSTILE_SECRET_KEY: 'ts-secret',
+      },
+    });
+    expect(resTurnstileErr.status).toBe(502);
+    expect(resTurnstileErr.headers.get('Cache-Control')).toBe('no-store');
+
+    // 200 success
+    const resOk = await onRequestPost({
+      request: makePostReq({ playerId: 'pilot_01' }),
+      env: {
+        TURN_SHARED_SECRET: 'test-secret',
+        TURN_URLS: 'turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp',
+      },
+    });
+    expect(resOk.status).toBe(200);
+    expect(resOk.headers.get('Cache-Control')).toBe('no-store');
+    const okBody = (await resOk.json()) as { iceServers: Array<{ urls: string[]; username: string; credential: string }> };
+    expect(okBody.iceServers[0].urls).toHaveLength(2);
+    expect(okBody.iceServers[0].username).toContain(':pilot_01');
+    expect(okBody.iceServers[0].credential.length).toBeGreaterThan(0);
   });
 });

@@ -100,8 +100,8 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 
 ### Cloudflare Pages（纯网页托管）
 
-1. 执行 `pnpm install && pnpm run proto:gen && pnpm run web:build` 构建 `web/dist/`，将 `assets/` 复制至 `web/dist/assets/`（全部单文件严格 `< 25 MiB`），或直接解压 `SimMaster-<ver>-web.zip` 作为站点根目录。
-2. 配合仓库内置 [`functions/_headers`](functions/_headers) 确保 `index.html` 与 `assets/asset-manifest.json` 实时校验更新，其余哈希分块与版本资产享受长效缓存。
+1. 执行 `pnpm install && pnpm run proto:gen && pnpm run web:build` 构建 `build/web/`（构建会自动将 [`web/_headers`](web/_headers) 输出到站点根目录），将 `assets/` 复制至 `build/web/assets/`（全部单文件严格 `< 25 MiB`），或直接解压 `SimMaster-<ver>-web.zip` 作为站点根目录。
+2. 站点根目录 `_headers`（源码位于 [`web/_headers`](web/_headers)）确保 `/`、`index.html`、`assets/manifest.json`、`assets/arenas/manifest.json` 与 `assets/images/brand/*` 实时校验更新，其余哈希分块享受长效缓存。
 3. 如需托管临时 TURN 中继凭证签发，启用 [`functions/api/turn-credentials.ts`](functions/api/turn-credentials.ts) 并在 Cloudflare Pages 配置环境变量（详见联机部署指南）。
 
 ### GitHub Releases（桌面离线包）

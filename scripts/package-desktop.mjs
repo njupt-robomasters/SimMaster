@@ -525,6 +525,10 @@ function resolveSources(rid, spec) {
     webSource: firstExistingDir([
       path.join(BUILD_ROOT, 'web'),
     ]),
+    webHeadersFile: firstExistingFile([
+      path.join(BUILD_ROOT, 'web', '_headers'),
+      path.join(REPO_ROOT, 'web', '_headers'),
+    ]),
     sharedAssets: exists(path.join(REPO_ROOT, 'assets')) ? path.join(REPO_ROOT, 'assets') : null,
     engineSource: firstExistingDir([
       path.join(BUILD_ROOT, 'backend', rid, 'publish'),
@@ -1348,8 +1352,21 @@ async function packageWebRelease(sources, opts, releaseVer) {
   try {
     await fs.mkdir(stageDir, { recursive: true });
     await copyDir(sources.webSource, stageDir);
+    const stagedHeaders = path.join(stageDir, '_headers');
+    if (!exists(stagedHeaders) && sources.webHeadersFile && exists(sources.webHeadersFile)) {
+      await fs.copyFile(sources.webHeadersFile, stagedHeaders);
+    }
     if (sources.sharedAssets) {
       await copyDir(sources.sharedAssets, path.join(stageDir, 'assets'));
+    }
+    const stagedIndex = path.join(stageDir, 'index.html');
+    if (!exists(stagedIndex)) {
+      throw new Error(`Web release verification failed: missing ${stagedIndex}`);
+    }
+    if (!exists(stagedHeaders) || (await fs.stat(stagedHeaders)).size === 0) {
+      throw new Error(
+        `Web release verification failed: missing non-empty _headers beside index.html in ${stageDir}`,
+      );
     }
     await verifyNoRepoScriptsBundled(stageDir, { checkResourcesApp: false });
 
@@ -1358,7 +1375,7 @@ async function packageWebRelease(sources, opts, releaseVer) {
       await createZipArchive(stageDir, destZip, { posixExec: false });
       await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
       const stat = await fs.stat(destZip);
-      console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04)`);
+      console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04 + _headers)`);
     }
 
     await publishUnpackedArtifact(stageDir, unpackedRoot, webBaseName, 'unpacked web');
@@ -1831,6 +1848,7 @@ async function main() {
   console.log(`[package-desktop] Release:   ${opts.releaseDir}`);
   console.log(`[package-desktop] Icons:     ico=${sources.iconIco || '(missing)'}, png=${sources.iconPng || '(missing)'}`);
   console.log(`[package-desktop] Web src:   ${sources.webSource || `(not built; expected ${path.join(BUILD_ROOT, 'web')})`}`);
+  console.log(`[package-desktop] CF hdrs:   ${sources.webHeadersFile || `(missing; expected ${path.join(REPO_ROOT, 'web', '_headers')})`}`);
   console.log(
     `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : `(not built -> will build self-contained into ${path.join(BUILD_ROOT, 'backend', opts.rid, 'publish')})`}`,
   );
@@ -1849,8 +1867,9 @@ async function main() {
     console.log('[package-desktop] Planned outputs (symmetric 2-dir layout: release/dist/ + release/unpacked/):');
     if (!opts.skipWeb) {
       console.log(`  - ${path.join(webUnpackedDir, 'index.html')} (lock-safe suffix -2/-3 if in use)`);
+      console.log(`  - ${path.join(webUnpackedDir, '_headers')} (Cloudflare Pages publish-root headers beside index.html)`);
       if (!opts.skipZip || opts.webOnly) {
-        console.log(`  - ${path.join(distDir, webZipName)}`);
+        console.log(`  - ${path.join(distDir, webZipName)} (root contains _headers beside index.html)`);
       }
     }
     if (!opts.webOnly) {

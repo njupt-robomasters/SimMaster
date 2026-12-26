@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { spawnSync } from 'node:child_process';
@@ -65,6 +65,25 @@ const APP_BUILD_VERSION = resolveGitBuildVersion();
 const APP_BUILD_DATE = resolveBuildDate();
 const APP_BUILD_ID = resolveBuildId(APP_BUILD_VERSION);
 
+function copyCloudflareHeadersPlugin(): Plugin {
+  let resolvedOutDir = path.resolve(__dirname, '../build/web');
+  return {
+    name: 'simmaster-copy-cf-headers',
+    apply: 'build',
+    configResolved(config) {
+      resolvedOutDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const src = path.resolve(__dirname, '_headers');
+      if (!fs.existsSync(src)) {
+        throw new Error(`Missing Cloudflare Pages headers file: ${src}`);
+      }
+      fs.mkdirSync(resolvedOutDir, { recursive: true });
+      fs.copyFileSync(src, path.join(resolvedOutDir, '_headers'));
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
   define: {
@@ -72,7 +91,7 @@ export default defineConfig({
     __SIMMASTER_BUILD_DATE__: JSON.stringify(APP_BUILD_DATE),
     __SIMMASTER_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
   },
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), copyCloudflareHeadersPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
