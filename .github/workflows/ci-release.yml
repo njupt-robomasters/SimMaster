@@ -127,7 +127,7 @@ jobs:
           path: tools/${{ matrix.platform }}/mujoco
           key: mujoco-${{ matrix.platform }}-${{ env.MUJOCO_VERSION }}
 
-      - name: Build, test, and publish SimMaster.Engine (Release, without C++ SimRender)
+      - name: Build, test, and publish SimMaster.Engine (Release)
         shell: bash
         run: node scripts/build-engine.mjs --rid ${{ matrix.rid }} --configuration Release --test --publish build/backend/${{ matrix.rid }}/publish
 
@@ -157,6 +157,138 @@ jobs:
         with:
           name: engine-${{ matrix.rid }}
           path: build/backend/${{ matrix.rid }}/publish
+          if-no-files-found: error
+          retention-days: 1
+
+  simrender-ci:
+    name: SimRender C++17 (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            platform: windows
+            backend: D3D12
+            simrender_bin: SimRender.exe
+          - rid: linux-x64
+            os: ubuntu-latest
+            platform: linux
+            backend: Vulkan
+            simrender_bin: SimRender
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Linux Vulkan, XCB, Clang, Ninja, and ccache toolchain
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            lld \
+            ninja-build \
+            ccache \
+            pkg-config \
+            libvulkan-dev \
+            libxcb1-dev \
+            libx11-dev \
+            libx11-xcb-dev
+
+      - name: Setup MSVC x64 developer environment
+        if: matrix.platform == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is available on Windows
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ninja >/dev/null 2>&1; then
+            choco install ninja -y --no-progress
+          fi
+          cmake --version
+          ninja --version
+
+      - name: Cache SimRender third-party sources (${{ matrix.rid }})
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/cache
+            build/render/${{ matrix.rid }}/cmake/_deps/*-src
+            build/render/${{ matrix.rid }}/cmake/_deps/simrender-cmake-sha256.txt
+            build/render/${{ matrix.rid }}/cmake/simrender-headers
+          key: simrender-deps-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/SimRender/CMakeLists.txt') }}
+
+      - name: Cache Linux ccache (${{ matrix.rid }})
+        if: matrix.platform == 'linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: simrender-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/SimRender/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            simrender-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/SimRender/CMakeLists.txt') }}-
+            simrender-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-
+
+      - name: Configure Linux ccache
+        if: matrix.platform == 'linux'
+        run: |
+          mkdir -p "$HOME/.cache/ccache"
+          ccache --set-config=cache_dir="$HOME/.cache/ccache"
+          ccache --set-config=max_size=2G
+          ccache --zero-stats
+
+      - name: Build and stage SimRender (${{ matrix.rid }} / ${{ matrix.backend }} / Release)
+        shell: bash
+        run: node scripts/build-simrender.mjs --rid ${{ matrix.rid }} --configuration Release
+
+      - name: Verify staged SimRender deliverables (${{ matrix.rid }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          out_dir="build/render/${{ matrix.rid }}"
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            for req in "SimRender.exe" "dxcompiler.dll" "dxil.dll"; do
+              if [ ! -s "${out_dir}/${req}" ]; then
+                echo "::error::Missing or empty staged SimRender Windows deliverable: ${out_dir}/${req}"
+                exit 1
+              fi
+            done
+            ls -lh "${out_dir}/SimRender.exe" "${out_dir}/dxcompiler.dll" "${out_dir}/dxil.dll"
+          else
+            bin="${out_dir}/SimRender"
+            if [ ! -s "${bin}" ]; then
+              echo "::error::Missing or empty staged SimRender Linux binary: ${bin}"
+              exit 1
+            fi
+            if [ ! -x "${bin}" ]; then
+              echo "::error::Staged SimRender Linux binary is missing +x permission: ${bin}"
+              exit 1
+            fi
+            file "${bin}" || true
+            ls -lh "${bin}"
+            ccache --show-stats || true
+          fi
+
+      - name: Upload SimRender artifact for release packaging
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: simrender-${{ matrix.rid }}
+          path: |
+            build/render/${{ matrix.rid }}/${{ matrix.simrender_bin }}
+            build/render/${{ matrix.rid }}/dxcompiler.dll
+            build/render/${{ matrix.rid }}/dxil.dll
           if-no-files-found: error
           retention-days: 1
 
@@ -200,6 +332,7 @@ jobs:
     needs:
       - web-and-desktop-ci
       - engine-ci
+      - simrender-ci
     strategy:
       fail-fast: false
       matrix:
@@ -209,12 +342,14 @@ jobs:
             platform: windows
             renode_bin: renode.exe
             mujoco_lib: mujoco.dll
+            simrender_bin: SimRender.exe
             check_posix_exec: '0'
           - rid: linux-x64
             os: ubuntu-latest
             platform: linux
             renode_bin: renode
             mujoco_lib: libmujoco.so
+            simrender_bin: SimRender
             check_posix_exec: '1'
     runs-on: ${{ matrix.os }}
     steps:
@@ -261,11 +396,22 @@ jobs:
           name: engine-${{ matrix.rid }}
           path: build/backend/${{ matrix.rid }}/publish
 
+      - name: Download SimRender artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: simrender-${{ matrix.rid }}
+          path: build/render/${{ matrix.rid }}
+
+      - name: Ensure Linux SimRender executable bit
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: chmod +x "build/render/${{ matrix.rid }}/SimRender"
+
       - name: Assemble and archive desktop ZIP
         shell: bash
         run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --no-electron-builder --output release
 
-      - name: Verify desktop ZIP contents, Renode, and MuJoCo runtime
+      - name: Verify desktop ZIP contents, SimRender, Renode, and MuJoCo runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -280,9 +426,11 @@ jobs:
             echo "::error::Python 3 with zipfile is required"
             exit 1
           fi
-          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.check_posix_exec }}" <<'PY'
+          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.simrender_bin }}" "${{ matrix.check_posix_exec }}" <<'PY'
           import glob, sys, zipfile
-          rid, renode_bin, mujoco_lib, check_posix = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+          rid, renode_bin, mujoco_lib, simrender_bin, check_posix = (
+              sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1"
+          )
           zips = sorted(glob.glob(f"release/dist/SimMaster-*-{rid}.zip"))
           if len(zips) != 1:
               raise SystemExit(f"Expected 1 desktop archive for {rid}, found: {zips}")
@@ -298,20 +446,47 @@ jobs:
               "resources/runtime/sensors/usbip_attach.py",
               f"resources/runtime/mujoco/{mujoco_lib}",
               "resources/runtime/mujoco/VERSION",
-              f"resources/runtime/engine/{mujoco_lib}",
+              f"resources/runtime/render/{simrender_bin}",
           ]
+          if rid == "win-x64":
+              required.extend([
+                  "resources/runtime/render/dxcompiler.dll",
+                  "resources/runtime/render/dxil.dll",
+              ])
           missing = [p for p in required if p not in entries or entries[p].file_size == 0]
           if missing:
               raise SystemExit(f"{zip_path} missing required runtime entries: {missing}")
+          dup_render_assets = [
+              name for name in entries
+              if name == "resources/runtime/render/assets" or name.startswith("resources/runtime/render/assets/")
+          ]
+          if dup_render_assets:
+              raise SystemExit(
+                  f"{zip_path} contains duplicated assets under resources/runtime/render/assets/: "
+                  f"{dup_render_assets[:5]} (total {len(dup_render_assets)})"
+              )
+          leaked_cmake = [
+              name for name in entries
+              if name.startswith("resources/runtime/render/cmake/") or name == "resources/runtime/render/CMakeCache.txt"
+          ]
+          if leaked_cmake:
+              raise SystemExit(
+                  f"{zip_path} leaked CMake build files under resources/runtime/render/: {leaked_cmake[:5]}"
+              )
           if check_posix:
-              for exec_path in ("SimMaster", "resources/runtime/engine/SimMaster.Engine", f"resources/runtime/renode/{renode_bin}"):
+              for exec_path in (
+                  "SimMaster",
+                  "resources/runtime/engine/SimMaster.Engine",
+                  f"resources/runtime/renode/{renode_bin}",
+                  f"resources/runtime/render/{simrender_bin}",
+              ):
                   zi = entries.get(exec_path)
                   if not zi:
                       raise SystemExit(f"{zip_path} missing Linux executable: {exec_path}")
                   mode = (zi.external_attr >> 16) & 0o777
                   if (mode & 0o111) == 0:
                       raise SystemExit(f"{zip_path} entry {exec_path} missing POSIX +x bits (mode={oct(mode)})")
-          print(f"Verified {zip_path} ({len(entries)} entries)")
+          print(f"Verified {zip_path} ({len(entries)} entries, SimRender + Renode + MuJoCo OK)")
           PY
 
       - name: Upload desktop release archive

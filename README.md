@@ -89,7 +89,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 ## 仓库目录与产物路径
 
 - **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `SimRender`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
-- **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/desktop/`
+- **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/render/<rid>/`、`build/desktop/`
 - **便携工具缓存**：`tools/<platform>/renode/`（构建引擎时自动获取并校验 SHA-256）
 - **统一发布目录**：`release/`
   - `release/dist/SimMaster-<ver>-web.zip`（纯静态网页与共享压缩资产包）
@@ -123,7 +123,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 - **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`（或 `Launch-SimMaster.cmd`）。
 - **Linux**：解压 `SimMaster-<ver>-linux-x64.zip`，执行 `./SimMaster`。
 
-离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine` 及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真与局域网联机。
+离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `SimRender`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真、原生渲染热切与局域网联机。
 
 ## 专题文档
 
