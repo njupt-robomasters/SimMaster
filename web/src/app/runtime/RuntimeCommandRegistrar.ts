@@ -195,23 +195,15 @@ function buildSessionAndArenaCommands(
   deps: RuntimeCommandRegistrarDeps,
 ): Partial<AppCommandBus> {
   let seatSwitchChain: Promise<void> = Promise.resolve();
-  let playerActionReqId = 0;
   const runSerializedSeatSwitch = (task: () => Promise<void>): Promise<void> => {
     const next = seatSwitchChain.then(task, task);
     seatSwitchChain = next.catch(() => {});
     return next;
   };
-  const publishHostMatchTick = () => {
+  const publishHostMatchTickIfHost = () => {
     const mpSnap = deps.multiplayer.getSnapshot();
     if (!mpSnap.roomId || mpSnap.status === 'idle' || !mpSnap.isHost) return;
-    const latest = deps.session.getLatestMatchSnapshot();
-    const fence = deps.multiplayer.getAuthorityFence();
-    const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
-      metaRevision: fence.metaRevision,
-      arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
-      referee: deps.session.getRefereeEngine(),
-    });
-    deps.multiplayer.publishAuthoritativeMatchTick(tick);
+    publishHostMatchTickNow(deps);
   };
 
   return {
@@ -827,7 +819,7 @@ function buildSessionAndArenaCommands(
             await deps.session.setLocalPlayerSeat(nextRobotId, profileId, nextCamMode);
             s.setCameraMode(nextCamMode);
             s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
-            publishHostMatchTick();
+            publishHostMatchTickIfHost();
           } else {
             await deps.startSoloSession({
               arenaId: s.arenaId,
@@ -905,7 +897,7 @@ function buildSessionAndArenaCommands(
           await deps.session.setLocalPlayerSeat(nextRobotId, cfg.profileId, nextCamMode);
           s.setCameraMode(nextCamMode);
           s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
-          publishHostMatchTick();
+          publishHostMatchTickIfHost();
           return;
         }
 
@@ -1513,7 +1505,8 @@ export function formatMultiplayerErrorToast(rawError: string): {
   }
   if (rawError.startsWith('SEAT_REJECTED_OCCUPIED:')) {
     const rawSeat = rawError.slice('SEAT_REJECTED_OCCUPIED:'.length).trim();
-    const parsedId = Number(rawSeat);
+    const normalizedSeat = rawSeat.replace(/^#/, '');
+    const parsedId = Number(normalizedSeat);
     const seatDisplay =
       Number.isInteger(parsedId) && parsedId > 0
         ? formatRefereeRobotLabel(parsedId, false)

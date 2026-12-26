@@ -371,6 +371,7 @@ export class WebRtcRoomTransport {
       );
       this.directMqttTransport = direct;
       await direct.connect();
+      if (this.closed) return;
       if (!this.localSelfId) {
         this.localSelfId = direct.selfId;
         this.callbacks.onSelfIdReady?.(this.localSelfId);
@@ -395,6 +396,7 @@ export class WebRtcRoomTransport {
 
     const loader = this.options.strategyLoader ?? loadSignalingStrategy;
     const loaded = await Promise.all(strategyKinds.map((kind) => loader(kind)));
+    if (this.closed) return;
 
     const rtcConfig: RTCConfiguration = {
       iceServers: this.options.iceServers,
@@ -913,6 +915,7 @@ export class WebRtcLobbyDirectory {
       const strategyKinds = this.options.strategies ?? ['mqtt', 'nostr'];
       const loader = this.options.strategyLoader ?? loadSignalingStrategy;
       const loaded = await Promise.all(strategyKinds.map((k) => loader(k)));
+      if (!this.started) return;
       const rtcPolyfill = getQuietRtcPeerConnectionCtor();
 
       for (const strat of loaded) {

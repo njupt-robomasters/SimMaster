@@ -266,15 +266,31 @@ export function Vt13Overlay({
       panelDragRef.current = null;
       releaseAllMomentaryInputs();
     };
+    const onResize = () => {
+      setCustomPos((prev) => {
+        if (!prev) return prev;
+        const rect = dockRef.current?.getBoundingClientRect();
+        const width = rect?.width || 392;
+        const height = rect?.height || 290;
+        const maxX = Math.max(8, window.innerWidth - width - 8);
+        const maxY = Math.max(8, window.innerHeight - height - 44);
+        const nextX = clamp(prev.x, 8, maxX);
+        const nextY = clamp(prev.y, 8, maxY);
+        if (nextX === prev.x && nextY === prev.y) return prev;
+        return { x: nextX, y: nextY };
+      });
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('blur', onUp);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('blur', onUp);
+      window.removeEventListener('resize', onResize);
     };
   }, [releaseAllMomentaryInputs]);
 

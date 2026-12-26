@@ -523,6 +523,16 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(hilPoses[0].simTimeSec).toBe(12.5);
     expect(client.getLatestMcuHilPose()?.position.x).toBeCloseTo(1.2, 5);
 
+    // 5b. Explicit `clearLatestMcuHilPose()` clears cached pose immediately
+    client.clearLatestMcuHilPose();
+    expect(client.getLatestMcuHilPose()).toBeNull();
+
+    // 5c. Re-seed pose, then push `mcu.hilStatus` with `running: false` -> auto-clears cached pose
+    activeSocket!.emitServer('mcu.hilPose', posePayload);
+    expect(client.getLatestMcuHilPose()?.position.x).toBeCloseTo(1.2, 5);
+    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, running: false });
+    expect(client.getLatestMcuHilPose()).toBeNull();
+
     client.disconnect();
     expect(client.getLatestMcuHilPose()).toBeNull();
     expect(client.getSnapshot().mcuHilStatus).toBeNull();

@@ -8,6 +8,9 @@ import {
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import {
+  AmmoType,
+  buildMatchTickFromSnapshot,
+  HitTargetType,
   PlayerActionType,
   UnifiedMultiplayerManager,
   MultiplayerSessionBridge,
@@ -770,6 +773,75 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       stepDriveForward(host, 25, nowRef, guest);
       const end = host.session.getPhysicsBridge().getRobotState(3)!.position;
       expect(Math.hypot(end.x - start.x, end.y - start.y)).toBeGreaterThan(0.3);
+    } finally {
+      await host.dispose();
+      await guest.dispose();
+    }
+  });
+
+  it('Accepts inbound Base HitReport (slot === 10) on Host and preserves real ref.isFortressActive in MatchTick', async () => {
+    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+    try {
+      // Destroy Red Outpost so Red Base (victimId = 10, slot === 10) is vulnerable
+      host.session.applyRefereeCommand('set-red-outpost-hp', undefined, 0);
+      await pumpBoth();
+      expect(host.session.getLatestMatchSnapshot().redBaseInvulnerable).toBe(false);
+
+      const redBaseBefore = host.session.getLatestMatchSnapshot().redBaseHp;
+      expect(redBaseBefore).toBeGreaterThan(0);
+
+      // Guest Blue 3 reports a valid Base armor hit (`victimId: 10` -> `slot === 10`)
+      guest.mp.sendEnvelope({
+        hitReport: {
+          attackerId: 103,
+          victimId: 10,
+          armorId: 0,
+          targetType: HitTargetType.HIT_TARGET_ARMOR,
+          shotId: 7701,
+          impactSpeed: 24,
+          hitPosXMm: 0,
+          hitPosYMm: 0,
+          ammoType: AmmoType.AMMO_17MM,
+        },
+      });
+      await flushMicrotasks();
+      await pumpBoth();
+
+      const redBaseAfterHost = host.session.getLatestMatchSnapshot().redBaseHp;
+      const redBaseAfterGuest = guest.session.getLatestMatchSnapshot().redBaseHp;
+      expect(redBaseAfterHost).toBeLessThan(redBaseBefore);
+      expect(redBaseAfterGuest).toBe(redBaseAfterHost);
+
+      // Verify `buildMatchTickFromSnapshot` does NOT overwrite `ref.isFortressActive(robotId)` with `ammoReserve > 0`
+      const snap = host.session.getLatestMatchSnapshot();
+      const ref = host.session.getRefereeEngine();
+      const patchedSnap = {
+        ...snap,
+        robots: snap.robots.map((r) =>
+          r.robotId === 3 ? { ...r, ammoReserve: 120 } : r,
+        ),
+      };
+      expect(ref.isFortressActive(3)).toBe(false);
+      const tickWhenInactive = buildMatchTickFromSnapshot(patchedSnap, 42, Date.now(), {
+        referee: ref,
+      });
+      const r3Inactive = tickWhenInactive.robots?.find((r) => r.robotId === 3);
+      expect(r3Inactive?.isFortressActive).toBe(false);
+
+      const mockActiveRef = Object.assign(Object.create(Object.getPrototypeOf(ref)), ref, {
+        isFortressActive: (id: number) => id === 3,
+      });
+      const zeroReserveSnap = {
+        ...snap,
+        robots: snap.robots.map((r) =>
+          r.robotId === 3 ? { ...r, ammoReserve: 0 } : r,
+        ),
+      };
+      const tickWhenActive = buildMatchTickFromSnapshot(zeroReserveSnap, 43, Date.now(), {
+        referee: mockActiveRef,
+      });
+      const r3Active = tickWhenActive.robots?.find((r) => r.robotId === 3);
+      expect(r3Active?.isFortressActive).toBe(true);
     } finally {
       await host.dispose();
       await guest.dispose();

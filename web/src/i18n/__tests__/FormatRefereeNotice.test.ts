@@ -242,6 +242,10 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
     expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:3').message).toBe(
       '红 3 步兵 席位已被其他选手占用',
     );
+    expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:#103').kind).toBe('warning');
+    expect(formatMultiplayerErrorToast('SEAT_REJECTED_OCCUPIED:#103').message).toBe(
+      '蓝 3 步兵 席位已被其他选手占用',
+    );
     expect(formatMultiplayerErrorToast('DUPLICATE_IDENTITY').kind).toBe('warning');
     expect(formatMultiplayerErrorToast('ROOM_CODE_MISMATCH').kind).toBe('warning');
 

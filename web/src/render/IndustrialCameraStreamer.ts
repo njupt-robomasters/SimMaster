@@ -481,6 +481,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private h264FrameCount = 0;
 
   private seq = 0;
+  private captureEpoch = 0;
   private lastCaptureTimeMs = 0;
   private encodingInFlight = false;
   private readonly bandwidthWindow: BandwidthSample[] = [];
@@ -503,6 +504,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
     this.camera.aspect = clampedW / clampedH;
     this.camera.updateProjectionMatrix();
+    this.webGpuOffscreenFailed = false;
 
     if (sizeChanged) {
       this.disposeCaptureBuffers();
@@ -731,17 +733,21 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
 
       if (!this.webGpuOffscreenFailed) {
+        const epoch = this.captureEpoch;
         this.encodingInFlight = true;
         void r
           .readRenderTargetPixelsAsync(readTarget, 0, 0, w, h)
           .then((view) => {
             if (
               this.disposed ||
+              epoch !== this.captureEpoch ||
               !this.flippedBuf ||
               this.config.width !== w ||
               this.config.height !== h
             ) {
-              this.encodingInFlight = false;
+              if (epoch === this.captureEpoch) {
+                this.encodingInFlight = false;
+              }
               return;
             }
             let handedOffAsync = false;
@@ -761,11 +767,14 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
               toneMapLinearHdrToSrgbRgba(hdrView, this.flippedBuf, w, h, false, grading);
               handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
             }
-            if (!handedOffAsync) {
+            if (!handedOffAsync && epoch === this.captureEpoch) {
               this.encodingInFlight = false;
             }
           })
           .catch(() => {
+            if (this.disposed || epoch !== this.captureEpoch) {
+              return;
+            }
             this.webGpuOffscreenFailed = true;
             this.encodingInFlight = false;
           });
@@ -1021,6 +1030,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
             quadMesh.render(renderer as unknown as InstanceType<typeof webgpuMod.WebGPURenderer>);
           },
           dispose: () => {
+            (quadMesh as unknown as { dispose?: () => void }).dispose?.();
             material.dispose();
           },
         };
@@ -1120,6 +1130,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.encodingInFlight = false;
       return;
     }
+    const epoch = this.captureEpoch;
     this.encodingInFlight = true;
 
     const quality = this.config.jpegQuality;
@@ -1137,7 +1148,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     void toBlobPromise
       .then((blob) => (blob ? blob.arrayBuffer() : null))
       .then((buf) => {
-        if (!buf || this.disposed) return;
+        if (!buf || this.disposed || epoch !== this.captureEpoch) return;
         this.emitPacket({
           seq: ++this.seq,
           timestampNs,
@@ -1151,7 +1162,9 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
         // Ignore transient encode cancellation on resize/dispose
       })
       .finally(() => {
-        this.encodingInFlight = false;
+        if (epoch === this.captureEpoch) {
+          this.encodingInFlight = false;
+        }
       });
   }
 
@@ -1273,6 +1286,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   }
 
   private disposeCaptureBuffers(): void {
+    this.captureEpoch++;
+    this.encodingInFlight = false;
     this.webGpuPostPassSeq++;
     this.webGpuPostPassLoading = false;
     this.webGpuPostPass?.dispose();

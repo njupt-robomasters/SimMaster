@@ -91,6 +91,23 @@ export function PowerRuneHudCluster({
   );
 
   useEffect(() => {
+    if (!isVisible || !available) {
+      stopHold();
+    }
+  }, [isVisible, available]);
+
+  useEffect(() => {
+    return () => {
+      holdStartRef.current = null;
+      firedRef.current = false;
+      if (pointerRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isVisible || !available || externalHoldProgress !== undefined) return;
 
     const tick = () => {
@@ -222,6 +239,7 @@ export function PowerRuneHudCluster({
           onPointerDown={startPointerHold}
           onPointerUp={stopHold}
           onPointerLeave={stopHold}
+          onPointerCancel={stopHold}
           className="relative flex h-[40px] w-[40px] shrink-0 items-center justify-center overflow-hidden rounded-[4px] transition active:scale-95"
           style={{
             background: available
