@@ -135,15 +135,25 @@ export interface LobbyRules {
   followHostRobotParams: boolean;
 }
 
-export const DEFAULT_LOBBY_RULES: LobbyRules = {
-  allowDirectControl: true,
-  allowExtraCameras: true,
-  allowManualSentryControl: true,
-  allowRobotUpright: true,
-  allowDebugMode: false,
-  minimapVisibility: 0,
-  allowOverheadHealthBars: true,
-  showEnemyInfo: false,
-  allowReturnToSpawn: true,
-  followHostRobotParams: true,
-};
+export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
+  const solo = !isMultiplayer;
+  const minimapVisibility = solo
+    ? 2
+    : arenaId === 'rmuc2027_7v7'
+      ? 1
+      : 0;
+  return {
+    allowDirectControl: true,
+    allowExtraCameras: solo,
+    allowManualSentryControl: solo,
+    allowRobotUpright: solo,
+    allowDebugMode: false,
+    minimapVisibility,
+    allowOverheadHealthBars: solo,
+    showEnemyInfo: solo,
+    allowReturnToSpawn: solo,
+    followHostRobotParams: false,
+  };
+}
+
+export const DEFAULT_LOBBY_RULES: LobbyRules = getDefaultLobbyRulesForMode('rmuc2027_7v7', false);

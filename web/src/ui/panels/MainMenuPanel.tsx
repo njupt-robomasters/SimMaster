@@ -219,7 +219,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
           <nav aria-label="Main Menu" className="my-auto py-4 flex flex-col gap-2">
             <MainMenuNavItem
               title={isEn ? 'Start Match' : '开始比赛'}
-              subtitle={isEn ? 'Pick arena · Solo or host room' : '选择赛场 · 单机或开房'}
+              subtitle={isEn ? 'Pick arena · Solo or create room' : '选择赛场 · 单机或创建房间'}
               onPreload={() => {
                 void preloadSoloSetupPanel();
               }}

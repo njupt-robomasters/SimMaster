@@ -1,5 +1,6 @@
 import {
   DEFAULT_LOBBY_RULES,
+  getDefaultLobbyRulesForMode,
   type ArenaId, type DataChannelIndex, type EngineCapabilities, type HostMigrationEvent,
   type HostMigrationSnapshot, type LanHostRoomPayload, type LobbyRules,
   type MatchStartingFormations, type RoomDirectoryEntry,
@@ -378,7 +379,7 @@ export class UnifiedMultiplayerManager {
 
     const roomCode = options.roomCode ?? generateRoomCode();
     const roomId = `room_${roomCode}_${Date.now().toString(36)}`;
-    const rules: LobbyRules = { ...DEFAULT_LOBBY_RULES, ...options.rules };
+    const rules: LobbyRules = { ...getDefaultLobbyRulesForMode(options.arenaId, true), ...options.rules };
     const format = options.format ?? arenaIdToFormat(options.arenaId);
     const maxMembers = options.maxMembers ?? arenaIdToMaxMembers(options.arenaId);
     const allowJoin = options.allowJoin !== false;
@@ -869,15 +870,26 @@ export class UnifiedMultiplayerManager {
 
   kickMember(peerId: string): boolean {
     if (!peerId || !this.snapshot.roomId) return false;
+    const selfId = this.getSelfPeerId();
+    const selfPub = this.identity.getIdentity()?.publicPlayerId;
+    if (peerId === selfId) return false;
     if (this.snapshot.isHost) {
       return this.kickPeer(peerId);
     }
-    const selfId = this.getSelfPeerId();
     const selfMember = this.snapshot.members.find(
-      (m) => m.peerId === selfId || (this.identity.getIdentity() && m.publicPlayerId === this.identity.getIdentity()?.publicPlayerId),
+      (m) => m.peerId === selfId || (selfPub && m.publicPlayerId === selfPub),
     );
     const target = this.snapshot.members.find((m) => m.peerId === peerId);
-    if (!selfMember?.isAdmin || !target || target.isOwner || target.isAdmin || target.peerId === selfId) {
+    if (
+      !selfMember?.isAdmin ||
+      !target ||
+      target.isOwner ||
+      target.isOriginalOwner ||
+      target.isActingHost ||
+      target.isAdmin ||
+      target.peerId === selfId ||
+      (selfPub && target.publicPlayerId === selfPub)
+    ) {
       return false;
     }
     return this.sendRoomCommandToHost({ kind: RoomCommandKind.KICK_MEMBER, targetPeerId: peerId });
@@ -885,8 +897,19 @@ export class UnifiedMultiplayerManager {
 
   kickPeer(peerId: string): boolean {
     if (!this.snapshot.isHost || !peerId) return false;
+    const selfId = this.getSelfPeerId();
+    const selfPub = this.identity.getIdentity()?.publicPlayerId;
     const target = this.snapshot.members.find((m) => m.peerId === peerId);
-    if (!target || target.isOwner) return false;
+    if (
+      !target ||
+      target.isOwner ||
+      target.isOriginalOwner ||
+      target.isActingHost ||
+      target.peerId === selfId ||
+      (selfPub && target.publicPlayerId === selfPub)
+    ) {
+      return false;
+    }
     const code = target.role !== 0 ? MembershipEndCode.KICKED_SPECTATOR : MembershipEndCode.KICKED;
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);

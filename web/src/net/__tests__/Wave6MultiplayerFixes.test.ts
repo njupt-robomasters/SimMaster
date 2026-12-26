@@ -811,6 +811,7 @@ describe('P1-1: Ch1 vs Ch3 Join Race Resilience', () => {
       roomCode: '919191',
       password: 'pw',
       broadcastInLobby: false,
+      rules: { followHostRobotParams: true },
       robotParameters: { directControlMoveSpeedMps: 4.7 },
     });
     await guestMgr.joinRoomByCode('919191', { password: 'pw' });

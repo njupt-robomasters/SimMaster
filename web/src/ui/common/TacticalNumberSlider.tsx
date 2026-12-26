@@ -14,6 +14,8 @@ export interface TacticalNumberSliderProps {
   labelClassName?: string;
   /** Optional fixed width class for the numeric input + unit box (defaults to uniform `w-[96px]`). */
   valueBoxClassName?: string;
+  /** Optional custom formatter shown in the input box when not actively editing (e.g. `10m - 小装甲板`). */
+  formatDisplayValue?: (value: number) => string;
   id?: string;
 }
 
@@ -33,11 +35,12 @@ function inferPrecision(step: number): number {
  */
 export function TacticalNumberSlider({
   label, value, min, max, step = 0.1, unit, precision, disabled = false,
-  onChange, className = '', labelClassName = '', valueBoxClassName = 'w-[96px]', id,
+  onChange, className = '', labelClassName = '', valueBoxClassName = 'w-[96px]', formatDisplayValue, id,
 }: TacticalNumberSliderProps) {
   const digits = precision ?? inferPrecision(step);
   const safeVal = clampVal(Number.isFinite(value) ? value : min, min, max);
   const formatted = safeVal.toFixed(digits);
+  const displayValue = formatDisplayValue ? formatDisplayValue(safeVal) : formatted;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(formatted);
   const skipBlurCommitRef = useRef(false);
@@ -92,7 +95,7 @@ export function TacticalNumberSlider({
         <input
           type="text"
           inputMode="decimal"
-          value={editing ? draft : formatted}
+          value={editing ? draft : displayValue}
           disabled={disabled}
           aria-label={`${label} 数值`}
           onFocus={(e) => { skipBlurCommitRef.current = false; setEditing(true); setDraft(formatted); e.currentTarget.select(); }}
@@ -109,7 +112,7 @@ export function TacticalNumberSlider({
           onKeyUp={(e) => e.stopPropagation()}
           className="flex-1 min-w-0 bg-transparent text-right font-mono text-[11px] text-[#E6F8FF] sm-tabular focus:outline-none"
         />
-        {unit && <span className="shrink-0 w-[30px] text-left font-mono text-[10px] text-[#5CE1FF] whitespace-nowrap select-none">{unit}</span>}
+        {unit && !formatDisplayValue && <span className="shrink-0 w-[30px] text-left font-mono text-[10px] text-[#5CE1FF] whitespace-nowrap select-none">{unit}</span>}
       </div>
     </div>
   );

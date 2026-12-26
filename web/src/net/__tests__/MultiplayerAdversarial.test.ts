@@ -1633,6 +1633,7 @@ describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fu
       venueId: 'default_studio',
       roomCode: '654987',
       broadcastInLobby: false,
+      rules: { followHostRobotParams: true },
     });
     await clientMgr.joinRoomByCode('654987');
     await new Promise((r) => setTimeout(r, 70));

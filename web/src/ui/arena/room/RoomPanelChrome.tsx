@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Check, Copy, Network, X } from 'lucide-react';
+import { AlertTriangle, Network, X } from 'lucide-react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import type { RoomTopologyModel } from './meshTopologyAdapter';
 
@@ -125,17 +125,14 @@ export function EnclosedSegmentedControl<T extends string | number>({
 export interface RoomPopoverHeaderProps {
   activeTab: RoomPanelTabId;
   onTabChange: (tab: RoomPanelTabId) => void;
-  roomCode?: string;
-  copiedKey: string | null;
-  onCopyCode: () => void;
   onClose: () => void;
 }
 
 export function RoomPopoverHeader({
-  activeTab, onTabChange, roomCode, copiedKey, onCopyCode, onClose,
+  activeTab, onTabChange, onClose,
 }: RoomPopoverHeaderProps) {
   return (
-    <div className="mb-2.5 shrink-0 space-y-2" data-room-header-row>
+    <div className="mb-2.5 shrink-0" data-room-header-row>
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
           {ROOM_PANEL_TABS.map(([tabId, label]) => (
@@ -156,33 +153,6 @@ export function RoomPopoverHeader({
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
-
-      {roomCode && (
-        <div
-          data-room-code-bar
-          className="px-2.5 py-1.5 rounded-md bg-[#0A1A2B]/95 border border-[#00B4D8]/65 flex items-center justify-between gap-2"
-        >
-          <div className="flex items-baseline gap-2 min-w-0 leading-none">
-            <span className="text-[10.8px] leading-none font-semibold text-[#8FB5D4] shrink-0">房间号</span>
-            <span
-              data-room-code-value
-              className="font-mono text-[12px] leading-none font-bold tracking-[0.14em] text-[#7CE6FC]"
-            >
-              {roomCode}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onCopyCode}
-            data-room-header-code-btn
-            title="复制 6 位房间号"
-            className="inline-flex items-center gap-1 h-[22px] px-2 rounded-[4px] bg-[#0E263D] border border-[#00B4D8]/80 text-[10.2px] leading-none font-semibold text-[#7CE6FC] hover:border-[#38C8E8] hover:text-white whitespace-nowrap cursor-pointer transition-colors shrink-0"
-          >
-            {copiedKey === 'code' ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
-            <span>{copiedKey === 'code' ? '已复制' : '复制'}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }

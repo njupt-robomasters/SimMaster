@@ -918,7 +918,7 @@ function buildMultiplayerCommands(
       } catch (err) {
         useAppStore
           .getState()
-          .pushToast('error', `开房失败：${formatRoomActionErrorZh(err)}`);
+          .pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
       }
     },
 

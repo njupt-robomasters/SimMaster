@@ -163,7 +163,8 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(fairnessBoxes).toHaveLength(1);
     const box = fairnessBoxes[0];
     expect(box.contains(heading)).toBe(false);
-    expect(box.textContent).toContain('对战与控制规则');
+    expect(box.textContent).toContain('控制规则');
+    expect(box.textContent).not.toContain('对战与控制规则');
     expect(box.textContent).toContain('视野增强');
     expect(box.textContent).toContain('小地图');
     expect(box.textContent).toContain('头顶血条');

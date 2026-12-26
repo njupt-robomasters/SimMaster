@@ -38,7 +38,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const getViewportBounds = () =>
   typeof window === 'undefined' ? { vw: 1280, vh: 720 } : { vw: Math.max(640, window.innerWidth), vh: Math.max(480, window.innerHeight) };
 const getNodeRingColor = (n: RoomTopologyNodeView) =>
-  n.isSelf ? '#00D4FF' : n.isOwner || n.isActingHost ? '#F4C461' : n.isAdmin ? '#A78BFA' : '#64748B';
+  n.isSelf ? '#00D4FF' : n.isOwner ? '#38BDF8' : n.isActingHost ? '#F4A261' : n.isAdmin ? '#A78BFA' : '#64748B';
 const getDeviceShortTag = (cls: RoomTopologyNodeView['deviceClass']) =>
   cls === 'desktop' ? 'PC引擎' : cls === 'mobile' ? '移动' : '网页';
 
@@ -276,7 +276,7 @@ export function MeshTopologyWindow({
                     <circle r="21" fill={isFocused ? '#12304A' : '#0D1B2D'} stroke={ringColor} strokeWidth={node.isSelf || node.isOwner || node.isActingHost ? 2.6 : 1.9} />
                     <text y="-1" textAnchor="middle" fill="#F1F6FC" fontSize="11" fontWeight="700">{node.seat.short}</text>
                     <text y="11" textAnchor="middle" fill={ringColor} fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
-                    {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill="#F4C461" fontSize="11">★</text>}
+                    {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={node.isOwner ? '#7CE6FC' : '#F4A261'} fontSize="11">★</text>}
                     <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
                       {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
                     </text>

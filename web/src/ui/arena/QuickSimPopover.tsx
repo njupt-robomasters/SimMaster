@@ -955,7 +955,7 @@ export function QuickSimPopover({
                   onChange={(directControlFireRateHz) => patchParams({ directControlFireRateHz })}
                 />
                 <TacticalNumberSlider
-                  label="弹速波动"
+                  label="弹速极差"
                   labelClassName="!w-[76px]"
                   min={0}
                   max={5}
@@ -968,12 +968,13 @@ export function QuickSimPopover({
                 <TacticalNumberSlider
                   label="弹道散布"
                   labelClassName="!w-[76px]"
+                  valueBoxClassName="w-[116px]"
                   min={0}
                   max={20}
                   step={1}
                   precision={0}
-                  unit="m"
                   value={params.dispersionDistanceM}
+                  formatDisplayValue={(v) => (v <= 0 ? '无散布' : `${Math.round(v)}m - 小装甲板`)}
                   onChange={(dispersionDistanceM) => patchParams({ dispersionDistanceM })}
                 />
                 <TacticalToggleSwitch
@@ -1128,12 +1129,13 @@ export function QuickSimPopover({
                 <TacticalNumberSlider
                   label="弹道散布"
                   labelClassName="!w-[76px]"
+                  valueBoxClassName="w-[116px]"
                   min={0}
                   max={20}
                   step={1}
                   precision={0}
-                  unit="m"
                   value={params.dispersionDistanceM}
+                  formatDisplayValue={(v) => (v <= 0 ? '无散布' : `${Math.round(v)}m - 小装甲板`)}
                   onChange={(dispersionDistanceM) => patchParams({ dispersionDistanceM })}
                 />
               </div>

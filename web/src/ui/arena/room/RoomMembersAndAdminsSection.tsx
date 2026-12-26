@@ -140,6 +140,8 @@ export function RoomMembersAndAdminsSection({
     const canToggleAdmin = isLocalHost && !isAuthorityTarget && !isSelf;
     const canTransfer = isLocalHost && !isAuthorityTarget && !isSelf && m.isOnline;
     const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
+    const showDisabledSelfOrHostAdminBtn = showAuthoritySection && isLocalHost && (isSelf || isAuthorityTarget);
+    const showDisabledSelfOrHostKickBtn = showAuthoritySection && (isLocalHost || isLocalAdmin) && (isSelf || isAuthorityTarget);
     const formattedUid = formatMemberDisplayUid(m);
     const showUidBar = uidRevealedPeerId === m.peerId || isHovered;
     const isUidCopied = copiedKey === `uid:${m.peerId}`;
@@ -184,7 +186,12 @@ export function RoomMembersAndAdminsSection({
               {m.displayName}
             </span>
             {m.isOwner ? (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#3B2E1A] border border-[#8F6A2E] text-[9.5px] font-semibold text-[#F4C461] shrink-0 whitespace-nowrap"><Crown className="w-2.5 h-2.5" />房主</span>
+              <span
+                data-member-owner-badge={m.peerId}
+                className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/70 text-[9.5px] font-semibold text-[#7CE6FC] shrink-0 whitespace-nowrap"
+              >
+                <Crown className="w-2.5 h-2.5" />房主
+              </span>
             ) : isActing ? (
               <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#3B2613] border border-[#F4A261] text-[9.5px] font-semibold text-[#FFE0B5] shrink-0 whitespace-nowrap">代理房主</span>
             ) : m.isAdmin ? (
@@ -201,7 +208,7 @@ export function RoomMembersAndAdminsSection({
             )}
           </div>
 
-          {((!isSelf && badge) || canToggleAdmin || canTransfer || canKick) && (
+          {((!isSelf && badge) || canToggleAdmin || canTransfer || canKick || showDisabledSelfOrHostAdminBtn || showDisabledSelfOrHostKickBtn) && (
             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
               {!isSelf && badge && (
                 <span
@@ -212,24 +219,62 @@ export function RoomMembersAndAdminsSection({
                   {badge.label}
                 </span>
               )}
-              {canToggleAdmin && (
-                <button type="button" onClick={() => onToggleAdmin(m.peerId, !m.isAdmin)} title={m.isAdmin ? '撤销管理员' : '设为管理员'}
-                  className="px-1.5 py-0.5 rounded-[4px] bg-[#1A2B40] border border-[#355275] text-[9.8px] font-semibold text-[#A8D0F5] hover:border-[#38BDF8] hover:text-white cursor-pointer whitespace-nowrap">
+              {canToggleAdmin ? (
+                <button
+                  type="button"
+                  data-member-admin-btn={m.peerId}
+                  onClick={() => onToggleAdmin(m.peerId, !m.isAdmin)}
+                  title={m.isAdmin ? '撤销管理员' : '设为管理员'}
+                  className="px-1.5 py-0.5 rounded-[4px] bg-[#1A2B40] border border-[#355275] text-[9.8px] font-semibold text-[#A8D0F5] hover:border-[#38BDF8] hover:text-white cursor-pointer whitespace-nowrap"
+                >
                   {m.isAdmin ? '撤销管理员' : '设为管理员'}
                 </button>
-              )}
+              ) : showDisabledSelfOrHostAdminBtn ? (
+                <button
+                  type="button"
+                  disabled
+                  data-member-admin-btn={m.peerId}
+                  title={isSelf ? '不可修改自己的管理员状态' : '不可修改房主的管理员状态'}
+                  aria-label={isSelf ? '不可修改自己的管理员状态' : '不可修改房主的管理员状态'}
+                  className="px-1.5 py-0.5 rounded-[4px] bg-[#141D2A] border border-[#29384D] text-[9.8px] font-semibold text-[#6B7E96] opacity-50 cursor-not-allowed whitespace-nowrap"
+                >
+                  设为管理员
+                </button>
+              ) : null}
               {canTransfer && (
-                <button type="button" onClick={() => onTransferHost(m.peerId)} title="移交房主" aria-label={`移交房主给 ${m.displayName}`}
-                  className="p-1 rounded-[4px] bg-[#2D2212] border border-[#9E712C] text-[#F4C461] hover:brightness-125 cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => onTransferHost(m.peerId)}
+                  title="移交房主"
+                  aria-label={`移交房主给 ${m.displayName}`}
+                  className="p-1 rounded-[4px] bg-[#10263B] border border-[#38BDF8]/65 text-[#7CE6FC] hover:brightness-125 cursor-pointer"
+                >
                   <ArrowRightLeft className="w-3 h-3" />
                 </button>
               )}
-              {canKick && (
-                <button type="button" onClick={() => onKickMember(m.peerId)} title="移出房间" aria-label={`将 ${m.displayName} 移出房间`}
-                  className="p-1 rounded-[4px] bg-[#2D171D] border border-[#A83842] text-[#FF9BA4] hover:brightness-125 cursor-pointer">
+              {canKick ? (
+                <button
+                  type="button"
+                  data-member-kick-btn={m.peerId}
+                  onClick={() => onKickMember(m.peerId)}
+                  title="移出房间"
+                  aria-label={`将 ${m.displayName} 移出房间`}
+                  className="p-1 rounded-[4px] bg-[#2D171D] border border-[#A83842] text-[#FF9BA4] hover:brightness-125 cursor-pointer"
+                >
                   <UserMinus className="w-3 h-3" />
                 </button>
-              )}
+              ) : showDisabledSelfOrHostKickBtn ? (
+                <button
+                  type="button"
+                  disabled
+                  data-member-kick-btn={m.peerId}
+                  title={isSelf ? '不可将自己移出房间' : '不可将房主移出房间'}
+                  aria-label={isSelf ? '不可将自己移出房间' : '不可将房主移出房间'}
+                  className="p-1 rounded-[4px] bg-[#141D2A] border border-[#29384D] text-[#6B7E96] opacity-50 cursor-not-allowed"
+                >
+                  <UserMinus className="w-3 h-3" />
+                </button>
+              ) : null}
             </div>
           )}
         </div>

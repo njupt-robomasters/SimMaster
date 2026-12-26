@@ -84,8 +84,8 @@ type AudioStateListener = (state: AudioState) => void;
 
 export const AUDIO_STORAGE_KEY = 'simmaster.audio.v1';
 const DEFAULT_STORAGE_KEY = AUDIO_STORAGE_KEY;
-const DEFAULT_BGM_VOLUME = 0.45;
-const DEFAULT_SFX_VOLUME = 0.7;
+const DEFAULT_BGM_VOLUME = 0.35;
+const DEFAULT_SFX_VOLUME = 0.75;
 
 function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return 0;

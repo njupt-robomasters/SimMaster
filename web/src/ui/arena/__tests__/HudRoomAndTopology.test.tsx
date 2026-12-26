@@ -146,7 +146,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     const text = popover.textContent ?? '';
 
     for (const label of [
-      '允许游戏直控', '跟随房主战车参数', '允许手动控制哨兵', '允许一键扶正',
+      '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
       '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
       '全图可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
@@ -212,22 +212,22 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     const popover = document.body.querySelector('[data-room-popover]')!;
     const countCodeOccurrences = (text: string, code: string) => text.split(code).length - 1;
 
-    // 1. Room code appears STRICTLY ONCE inside popover (cyan style), zero 分享码 & zero 已通过身份验证
-    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(1);
-    const codeValue = popover.querySelector('[data-room-code-value]')!;
-    expect(codeValue.textContent?.trim()).toBe('654321');
-    expect(codeValue.className).toContain('#7CE6FC');
-    const codeCopyBtn = popover.querySelector('[data-room-header-code-btn]')!;
-    expect(codeCopyBtn.className).toContain('#00B4D8');
+    // 1. Room code is permanently pinned & copyable on the top-left capsule even while expanded,
+    // with ZERO duplicate code bar inside the popover (zero 分享码 & zero 已通过身份验证).
+    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(0);
+    expect(popover.querySelector('[data-room-code-bar]')).toBeNull();
+    const capsuleCodeBtn = document.body.querySelector('[data-capsule-room-code]')!;
+    expect(capsuleCodeBtn).not.toBeNull();
+    expect(capsuleCodeBtn.textContent?.trim()).toBe('#654321');
+    expect(capsuleCodeBtn.className).toContain('#7CE6FC');
     expect(popover.textContent).not.toContain('分享码');
     expect(popover.textContent).not.toContain('已通过身份验证');
     expect(popover.querySelector('[title="已通过身份验证"]')).toBeNull();
-    // Capsule hides duplicate room code while popover is expanded
-    expect(document.body.querySelector('[data-capsule-room-code]')).toBeNull();
 
-    // Switching to 房间设置 also keeps room code STRICTLY ONCE (not repeated in 联机中 badge or bottom row)
+    // Switching to 房间设置 keeps room code strictly on the top-left capsule (zero popover duplication)
     clickEl(popover.querySelector('[data-room-tab="settings"]'));
-    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(1);
+    expect(countCodeOccurrences(popover.textContent ?? '', '654321')).toBe(0);
+    expect(document.body.querySelector('[data-capsule-room-code]')?.textContent?.trim()).toBe('#654321');
     expect(popover.textContent).not.toContain('分享码');
     clickEl(popover.querySelector('[data-room-tab="members"]'));
 
@@ -952,14 +952,14 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
     expect(useAppStore.getState().currentRoom?.format).toBe('1V1');
     expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_1v1', true));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
-    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(true);
+    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
     expect(startSoloSpy).toHaveBeenCalledWith(expect.objectContaining({ arenaId: 'rmul2027_1v1' }));
 
     const btnFlat = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '平地',
     )!;
     clickEl(btnFlat);
-    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
     expect(useAppStore.getState().currentRoom?.format).toBe('LAB');
     expect(startSoloSpy).toHaveBeenCalledWith(expect.objectContaining({ arenaId: 'lab_flat' }));
   });
