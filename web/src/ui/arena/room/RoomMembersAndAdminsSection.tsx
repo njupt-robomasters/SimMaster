@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import type { RoomMemberView } from '@/contracts';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
@@ -62,30 +63,70 @@ export function RoomMembersAndAdminsSection({
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [uidRevealedPeerId, setUidRevealedPeerId] = useState<string | null>(null);
+  const [uidPopoverState, setUidPopoverState] = useState<{
+    peerId: string;
+    left: number;
+    top: number;
+  } | null>(null);
   const hideUidTimerRef = useRef<number | null>(null);
+  const nameElRefs = useRef<Map<string, HTMLElement>>(new Map());
 
-  const cancelHideUidTimer = () => {
+  const cancelHideUidTimer = useCallback(() => {
     if (hideUidTimerRef.current !== null) {
       window.clearTimeout(hideUidTimerRef.current);
       hideUidTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const revealMemberUid = (peerId: string) => {
+  const computeUidPopoverPos = useCallback((peerId: string, anchorEl?: HTMLElement | null) => {
+    const el = anchorEl ?? nameElRefs.current.get(peerId);
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const left = Math.max(8, Math.min(Math.round(rect.left), Math.max(8, vw - 220)));
+    const top = Math.round(rect.top);
+    return { peerId, left, top };
+  }, []);
+
+  const revealMemberUid = useCallback((peerId: string, anchorEl?: HTMLElement | null) => {
     cancelHideUidTimer();
-    setUidRevealedPeerId(peerId);
-  };
+    const pos = computeUidPopoverPos(peerId, anchorEl);
+    setUidPopoverState(pos ?? { peerId, left: 16, top: 64 });
+  }, [cancelHideUidTimer, computeUidPopoverPos]);
 
-  const scheduleHideMemberUid = (peerId: string) => {
+  const scheduleHideMemberUid = useCallback((peerId: string) => {
     cancelHideUidTimer();
     hideUidTimerRef.current = window.setTimeout(() => {
-      setUidRevealedPeerId((cur) => (cur === peerId ? null : cur));
+      setUidPopoverState((cur) => (cur?.peerId === peerId ? null : cur));
       hideUidTimerRef.current = null;
     }, 140);
-  };
+  }, [cancelHideUidTimer]);
 
-  useEffect(() => () => cancelHideUidTimer(), []);
+  useEffect(() => () => cancelHideUidTimer(), [cancelHideUidTimer]);
+
+  const activeUidPeerId = uidPopoverState?.peerId ?? null;
+  const activeUidMember = useMemo(
+    () => (activeUidPeerId ? members.find((m) => m.peerId === activeUidPeerId) ?? null : null),
+    [members, activeUidPeerId],
+  );
+
+  useEffect(() => {
+    if (!activeUidPeerId) return;
+    if (!activeUidMember) {
+      setUidPopoverState(null);
+      return;
+    }
+    const syncPos = () => {
+      const next = computeUidPopoverPos(activeUidPeerId);
+      if (next) setUidPopoverState(next);
+    };
+    window.addEventListener('resize', syncPos);
+    window.addEventListener('scroll', syncPos, true);
+    return () => {
+      window.removeEventListener('resize', syncPos);
+      window.removeEventListener('scroll', syncPos, true);
+    };
+  }, [activeUidPeerId, activeUidMember, computeUidPopoverPos]);
 
   const { players, spectators } = useMemo(
     () => partitionAndSortRoomMembers(members, { actingHostPeerId }),
@@ -142,28 +183,13 @@ export function RoomMembersAndAdminsSection({
     const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
     const showDisabledSelfOrHostAdminBtn = showAuthoritySection && isLocalHost && (isSelf || isAuthorityTarget);
     const showDisabledSelfOrHostKickBtn = showAuthoritySection && (isLocalHost || isLocalAdmin) && (isSelf || isAuthorityTarget);
-    const formattedUid = formatMemberDisplayUid(m);
-    const showUidBar = uidRevealedPeerId === m.peerId || isHovered;
-    const isUidCopied = copiedKey === `uid:${m.peerId}`;
 
     return (
       <div
         key={m.peerId}
         className="relative"
-        onMouseEnter={() => {
-          revealMemberUid(m.peerId);
-          onHoverPeer(m.peerId);
-        }}
-        onMouseLeave={() => {
-          scheduleHideMemberUid(m.peerId);
-          onHoverPeer(null);
-        }}
-        onFocus={() => revealMemberUid(m.peerId)}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            scheduleHideMemberUid(m.peerId);
-          }
-        }}
+        onMouseEnter={() => onHoverPeer(m.peerId)}
+        onMouseLeave={() => onHoverPeer(null)}
       >
         <div
           tabIndex={0}
@@ -171,7 +197,7 @@ export function RoomMembersAndAdminsSection({
           data-member-selected={isSelected ? 'true' : 'false'}
           data-member-hovered={isHovered ? 'true' : 'false'}
           onClick={() => onSelectPeer(isSelected ? null : m.peerId)}
-          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 ${showUidBar ? 'rounded-t-[5px]' : 'rounded-[5px]'} border cursor-pointer transition-colors flex-nowrap focus:outline-none focus:border-[#38BDF8] ${
+          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[5px] border cursor-pointer transition-colors flex-nowrap focus:outline-none focus:border-[#38BDF8] ${
             isSelected ? 'bg-[#14324C] border-[#38BDF8] shadow-[0_0_0_1px_rgba(56,189,248,0.28)]'
               : isHovered ? 'bg-[#16273D] border-[#4A80B0]'
                 : isSelf ? 'bg-[#112236]/95 border-[#2C4E73]' : 'bg-[#111C2D]/90 border-[#253A54]'
@@ -182,7 +208,19 @@ export function RoomMembersAndAdminsSection({
             <span className="px-1.5 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
               {seat.full}
             </span>
-            <span className="text-[11.5px] font-semibold text-[#F1F6FC] truncate min-w-0" data-member-name={m.peerId}>
+            <span
+              ref={(el) => {
+                if (el) nameElRefs.current.set(m.peerId, el);
+                else nameElRefs.current.delete(m.peerId);
+              }}
+              tabIndex={0}
+              data-member-name={m.peerId}
+              onMouseEnter={(e) => revealMemberUid(m.peerId, e.currentTarget)}
+              onMouseLeave={() => scheduleHideMemberUid(m.peerId)}
+              onFocus={(e) => revealMemberUid(m.peerId, e.currentTarget)}
+              onBlur={() => scheduleHideMemberUid(m.peerId)}
+              className="text-[11.5px] font-semibold text-[#F1F6FC] hover:text-[#7CE6FC] transition-colors truncate min-w-0 focus:outline-none"
+            >
               {m.displayName}
             </span>
             {m.isOwner ? (
@@ -278,28 +316,47 @@ export function RoomMembersAndAdminsSection({
             </div>
           )}
         </div>
+      </div>
+    );
+  };
 
-        {showUidBar && (
-          <div
-            data-member-uid-popover={m.peerId}
-            onClick={(e) => e.stopPropagation()}
-            className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-b-[5px] bg-[#091524] border-x border-b border-[#00B4D8]/60 text-[10px]"
-          >
-            <div className="flex items-baseline gap-1.5 min-w-0 leading-none">
-              <span className="font-mono text-[10.5px] leading-none font-semibold uppercase tracking-wider text-[#8FB5D4] shrink-0">UID</span>
+  const floatingUidPopover =
+    uidPopoverState && activeUidMember ? (() => {
+      const formattedUid = formatMemberDisplayUid(activeUidMember);
+      const isUidCopied = copiedKey === `uid:${activeUidMember.peerId}`;
+      const pill = (
+        <div
+          data-member-uid-popover={activeUidMember.peerId}
+          data-uid-popover-floating="true"
+          style={{
+            position: 'fixed',
+            left: uidPopoverState.left,
+            top: uidPopoverState.top,
+            transform: 'translateY(-100%)',
+          }}
+          className="z-[47] pb-1.5 pointer-events-auto select-none"
+          onMouseEnter={() => cancelHideUidTimer()}
+          onMouseLeave={() => scheduleHideMemberUid(activeUidMember.peerId)}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] bg-[#091524]/98 border border-[#00B4D8]/75 shadow-[0_6px_18px_rgba(2,8,18,0.72)] text-[10px] whitespace-nowrap">
+            <div className="flex items-baseline gap-1.5 leading-none">
+              <span className="font-mono text-[10.5px] leading-none font-semibold uppercase tracking-wider text-[#8FB5D4] shrink-0">
+                UID
+              </span>
               <span
-                data-member-uid-value={m.peerId}
-                className="font-mono text-[10.5px] leading-none font-semibold text-[#7CE6FC] truncate select-all"
+                data-member-uid-value={activeUidMember.peerId}
+                className="font-mono text-[10.5px] leading-none font-semibold text-[#7CE6FC] select-all"
               >
                 {formattedUid}
               </span>
             </div>
             <button
               type="button"
-              data-copy-member-uid={m.peerId}
+              data-copy-member-uid={activeUidMember.peerId}
               onClick={(e) => {
                 e.stopPropagation();
-                onCopyMemberUid?.(m.peerId, formattedUid);
+                onCopyMemberUid?.(activeUidMember.peerId, formattedUid);
               }}
               className="inline-flex items-center gap-1 h-[20px] px-1.5 rounded-[3px] border border-[#00B4D8]/70 bg-[#0E253B] text-[9.8px] leading-none font-semibold text-[#7CE6FC] hover:border-[#38C8E8] hover:text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
@@ -307,10 +364,10 @@ export function RoomMembersAndAdminsSection({
               <span>{isUidCopied ? '已复制' : '复制 UID'}</span>
             </button>
           </div>
-        )}
-      </div>
-    );
-  };
+        </div>
+      );
+      return typeof document !== 'undefined' && document.body ? createPortal(pill, document.body) : pill;
+    })() : null;
 
   return (
     <div className="flex flex-col gap-2 text-xs" data-room-members-section>
@@ -431,6 +488,7 @@ export function RoomMembersAndAdminsSection({
           </button>
         </div>
       )}
+      {floatingUidPopover}
     </div>
   );
 }

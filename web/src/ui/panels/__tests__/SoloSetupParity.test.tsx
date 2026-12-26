@@ -2,7 +2,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { getDefaultLobbyRulesForMode } from '@/contracts';
 import { I18nProvider } from '@/i18n';
+import { LocalEngineClient, UnifiedMultiplayerManager } from '@/net';
 import { useAppStore } from '@/store';
 import {
   NativeSegmentedSelector,
@@ -169,6 +172,62 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(box.textContent).toContain('小地图');
     expect(box.textContent).toContain('头顶血条');
     expect(box.textContent).toContain('查看对方信息');
+  });
+
+  it('resets ALL modified fairness rules to exact target defaults on arena or mode switches and resists idle multiplayer directory ticks', async () => {
+    const idleMp = new UnifiedMultiplayerManager({
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: async () => null,
+      enableBroadcastChannel: false,
+      hostMigrationConfig: { enableTimers: false },
+    });
+    bindMultiplayerStoreSync(idleMp);
+
+    try {
+      const container = mount(<SoloSetupPanel />);
+      const fairnessBox = container.querySelector('[data-fairness-container]')!;
+
+      // Customize fairness toggles + minimap away from Solo 7V7 defaults
+      for (const sw of Array.from(fairnessBox.querySelectorAll('button[role="switch"]'))) {
+        click(sw);
+      }
+      const mapOff = Array.from(fairnessBox.querySelectorAll('button[role="tab"]')).find(
+        (b) => b.textContent?.trim() === '关闭',
+      )!;
+      click(mapOff);
+      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
+      expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(true);
+
+      // Switching arena in Solo mode resets EVERY rule to Solo 3V3 defaults (minimap = 2)
+      const clickArena = (label: string) => {
+        const btn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(label)) ?? null;
+        click(btn);
+      };
+      clickArena('RMUL 2027 3V3 赛场');
+      expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
+
+      // Customize again, then toggle 开放联机 -> resets EVERY rule to Online 3V3 defaults (minimap = 0)
+      for (const sw of Array.from(fairnessBox.querySelectorAll('button[role="switch"]'))) {
+        click(sw);
+      }
+      const openMatchTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+        (b) => b.textContent?.trim() === '开放联机',
+      )!;
+      click(openMatchTab);
+      expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
+      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
+
+      // Simulate an idle multiplayer directory refresh -> MUST NOT overwrite SoloSetupPanel's online rules back to Solo defaults!
+      await idleMp.refreshDiscovery();
+      expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', true));
+
+      // Switching 3V3 -> 7V7 in 开放联机 resets to Online 7V7 defaults (minimap = 1)
+      clickArena('RMUC 2027 7V7 赛场');
+      expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
+      expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+    } finally {
+      await idleMp.dispose();
+    }
   });
 });
 

@@ -163,6 +163,15 @@ export class HostMigrationController {
     return snapshotFromState(this.state);
   }
 
+  /**
+   * Returns the top deterministic acting-host candidate peerId for the current mesh state,
+   * or `null` when migration is inactive or no eligible candidate exists.
+   */
+  selectNextActingHostCandidate(): string | null {
+    if (!this.state.active) return null;
+    return this.evaluateElection(this.nowFn()).winner?.peerId ?? null;
+  }
+
   recordWorldSequence(seq: number): void {
     if (seq > this.state.lastWorldSeq) this.state.lastWorldSeq = seq;
   }
@@ -473,7 +482,6 @@ export class HostMigrationController {
     const now = this.nowFn();
     s.status = 'electing';
     s.lastTransitionAtMs = now;
-    this.emitEvent('election-started', `Host election started: ${reason}`);
     // Broadcast our fresh post-disconnect adjacency immediately so surviving peers
     // never stall in a symmetric deadlock over stale pre-partition gossip!
     this.broadcastReachabilityGossip();
@@ -490,8 +498,11 @@ export class HostMigrationController {
     }
 
     if (result.winner.peerId === s.selfPeerId) {
+      // Local peer is already the top deterministic candidate — assume authority directly
+      // without emitting an intermediate `election-started` notice.
       assumeActingHostAuthority(s, result, reason, this.authorityOps());
     } else {
+      this.emitEvent('election-started', `Host election started: ${reason}`);
       s.pendingElectionExpectedWinner = result.winner.peerId;
       s.pendingElectionDeadlineMs = now + this.electionClaimGraceMs;
       this.callbacks.onAuthorityChanged?.(this.getSnapshot(), false);

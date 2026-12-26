@@ -1,8 +1,10 @@
 import {
   MatchStage,
+  getDefaultLobbyRulesForMode,
   type ArenaId,
   type CameraMode,
   type HostMigrationEvent,
+  type LobbyRules,
   type MatchStartingFormations,
   type PlayerActionKind,
   type RenderPropState,
@@ -881,14 +883,19 @@ function buildMultiplayerCommands(
     },
 
     createRoom: async (params) => {
+      const pre = useAppStore.getState();
       try {
-        const pre = useAppStore.getState();
         const arenas = pre.arenaCatalog;
+        const effectiveRules: LobbyRules = {
+          ...getDefaultLobbyRulesForMode(params.arenaId, true),
+          ...params.rules,
+        };
         const preserveSeat = Boolean(
           params.preserveArenaSession &&
             pre.screen === 'arena' &&
             pre.selectedTeam !== 'spectator' &&
-            pre.selectedRobotId > 0,
+            pre.selectedRobotId > 0 &&
+            isRobotSeatAvailableInArena(params.arenaId, pre.selectedRobotId, effectiveRules),
         );
         const initialRole: 0 | 1 = preserveSeat ? 0 : 1;
         const initialRobotId = preserveSeat ? pre.selectedRobotId : 0;
@@ -904,7 +911,7 @@ function buildMultiplayerCommands(
           venueId: params.venueId,
           format: getFormatForArena(params.arenaId, arenas),
           password: params.password,
-          rules: params.rules,
+          rules: effectiveRules,
           ...(initialFormations ? { startingFormations: initialFormations } : {}),
           role: initialRole,
           robotId: initialRobotId,
@@ -914,6 +921,19 @@ function buildMultiplayerCommands(
         st.setArenaId(params.arenaId);
         st.setVenueId(params.venueId);
         st.setLobbyRules(snap.rules);
+        if (
+          params.preserveArenaSession &&
+          !preserveSeat &&
+          (st.selectedTeam !== 'spectator' || st.selectedRobotId > 0)
+        ) {
+          st.setSelectedTeam('spectator');
+          st.setSelectedRobotId(0);
+          st.setCameraMode(3);
+          if (typeof deps.session.setLocalPlayerSeat === 'function') {
+            await deps.session.setLocalPlayerSeat(0, st.selectedProfileId, 3);
+            st.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+          }
+        }
         if (snap.roomId) {
           st.setCurrentRoom({
             roomId: snap.roomId,
@@ -944,9 +964,11 @@ function buildMultiplayerCommands(
         }
         st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
       } catch (err) {
-        useAppStore
-          .getState()
-          .pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
+        const cur = useAppStore.getState();
+        if (!cur.currentRoom) {
+          cur.setLobbyRules(getDefaultLobbyRulesForMode(pre.arenaId, false));
+        }
+        cur.pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
       }
     },
 
@@ -1267,13 +1289,22 @@ function formatRoomActionErrorZh(err: unknown): string {
   return '网络连接异常，请稍后重试';
 }
 
+export interface HostMigrationToastContext {
+  selfPeerId?: string | null;
+  selfPublicId?: string | null;
+  nextCandidatePeerId?: string | null;
+}
+
 /**
  * Formats host migration / owner-return lifecycle events into clean Chinese user-facing toasts.
  * Never exposes raw English `evt.message` or raw peer IDs.
+ * Suppresses the intermediate `election-started` toast when the local peer is already
+ * the top deterministic acting-host candidate.
  */
 export function formatHostMigrationToastZh(
   evt: HostMigrationEvent,
   members: readonly RoomMemberView[] = [],
+  context?: HostMigrationToastContext,
 ): { kind: 'info' | 'success' | 'warning'; message: string } | null {
   const resolveMemberName = (peerId: string | null, publicId: string | null): string | null => {
     const found = members.find(
@@ -1285,10 +1316,38 @@ export function formatHostMigrationToastZh(
     return name && name.length > 0 ? name : null;
   };
 
+  const isSelfPeer = (peerId: string | null | undefined, publicId?: string | null): boolean =>
+    Boolean(
+      (context?.selfPeerId && peerId && peerId === context.selfPeerId) ||
+        (context?.selfPublicId && publicId && publicId === context.selfPublicId),
+    );
+
   switch (evt.kind) {
-    case 'election-started':
+    case 'election-started': {
+      if (context?.nextCandidatePeerId) {
+        if (context.selfPeerId && context.nextCandidatePeerId === context.selfPeerId) {
+          return null;
+        }
+      } else if (context?.selfPeerId || context?.selfPublicId) {
+        const remainingCandidates = members.filter(
+          (m) =>
+            m.isOnline &&
+            m.peerId !== evt.actingHostPeerId &&
+            (!evt.actingHostPublicId || m.publicPlayerId !== evt.actingHostPublicId),
+        );
+        if (
+          remainingCandidates.length === 1 &&
+          isSelfPeer(remainingCandidates[0].peerId, remainingCandidates[0].publicPlayerId)
+        ) {
+          return null;
+        }
+      }
       return { kind: 'warning', message: '原房主离线，正在切换代理房主…' };
+    }
     case 'host-migrated': {
+      if (isSelfPeer(evt.actingHostPeerId, evt.actingHostPublicId)) {
+        return { kind: 'info', message: '原房主离线，你已接任代理房主' };
+      }
       const actingName = resolveMemberName(evt.actingHostPeerId, evt.actingHostPublicId);
       return {
         kind: 'info',
@@ -1467,18 +1526,26 @@ export function bindMultiplayerStoreSync(
   let lastSyncedRoomArenaKey: string | null = null;
 
   const initialSnap = multiplayer.getSnapshot?.();
+  let wasInActiveRoom = Boolean(initialSnap?.roomId && initialSnap.status !== 'idle');
   if (Array.isArray(initialSnap?.directory) && initialSnap.directory.length > 0) {
     useAppStore.getState().setRooms(initialSnap.directory);
   }
 
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
+    const inActiveRoom = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
     s.setRooms(mpSnap.directory);
     s.setRoomMembers(mpSnap.members);
-    s.setLobbyRules(mpSnap.rules);
+    if (inActiveRoom && mpSnap.roomId) {
+      s.setLobbyRules(mpSnap.rules);
+    } else if (wasInActiveRoom) {
+      // Transitioned from an active multiplayer room back to solo/idle -> restore target arena solo defaults.
+      s.setLobbyRules(getDefaultLobbyRulesForMode(s.arenaId, false));
+    }
+    wasInActiveRoom = inActiveRoom;
     s.setHostMigration(mpSnap.hostMigration ?? null);
 
-    if (mpSnap.roomId && mpSnap.status !== 'idle') {
+    if (inActiveRoom && mpSnap.roomId) {
       const activeSession = session ?? activeRegisteredSession;
       const nextArenaKey = `${mpSnap.roomId}:${mpSnap.arenaId}:${mpSnap.venueId}`;
       if (lastSyncedRoomArenaKey !== nextArenaKey) {
@@ -1645,7 +1712,18 @@ export function bindMultiplayerStoreSync(
   multiplayer.onHostMigrationEvent((evt) => {
     const s = useAppStore.getState();
     const members = multiplayer.getSnapshot?.()?.members ?? s.roomMembers;
-    const toast = formatHostMigrationToastZh(evt, members);
+    const selfPeerId = multiplayer.getSelfPeerId?.() ?? null;
+    const selfPublicId =
+      multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId ?? null;
+    const nextCandidatePeerId =
+      evt.kind === 'election-started'
+        ? (multiplayer.getHostMigrationController?.()?.selectNextActingHostCandidate?.() ?? null)
+        : null;
+    const toast = formatHostMigrationToastZh(evt, members, {
+      selfPeerId,
+      selfPublicId,
+      nextCandidatePeerId,
+    });
     if (toast) {
       const durationMs = toast.kind === 'warning' ? 6000 : 4500;
       s.pushToast(toast.kind, toast.message, durationMs);

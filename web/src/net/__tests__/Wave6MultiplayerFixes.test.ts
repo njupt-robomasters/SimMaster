@@ -1417,6 +1417,56 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     );
     expect(zhElection?.message).toBe('原房主离线，正在切换代理房主…');
 
+    // Companion WT-45: when local peer IS already the top deterministic candidate (or sole remaining online member),
+    // suppress the redundant intermediate `原房主离线，正在切换代理房主…` toast completely!
+    const zhElectionSuppressedByNextCandidate = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'election-started', actingHostPeerId: 'peer-old-host', actingHostPublicId: '1000-2000-3001', message: 'Host election started' },
+      sampleMembers,
+      { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002', nextCandidatePeerId: 'peer-hex-abcdef1234' },
+    );
+    expect(zhElectionSuppressedByNextCandidate).toBeNull();
+
+    const zhElectionSuppressedSoleSurvivor = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'election-started', actingHostPeerId: 'peer-old-host', actingHostPublicId: '1000-2000-3001', message: 'Host election started' },
+      sampleMembers,
+      { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002' },
+    );
+    expect(zhElectionSuppressedSoleSurvivor).toBeNull();
+
+    // When a REMOTE peer is the top candidate, KEEP the intermediate `原房主离线，正在切换代理房主…` toast!
+    const zhElectionRemoteCandidate = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'election-started', actingHostPeerId: 'peer-old-host', actingHostPublicId: '1000-2000-3001', message: 'Host election started' },
+      [
+        ...sampleMembers,
+        {
+          peerId: 'peer-remote-other',
+          publicPlayerId: '1000-2000-3003',
+          displayName: '步兵小红',
+          role: 0,
+          robotId: 4,
+          profileId: 'wheel_leg',
+          isReady: true,
+          isOwner: false,
+          isAdmin: false,
+          isOnline: true,
+          isVerifiedIdentity: true,
+          connectionPath: 'lan-direct',
+          rttMs: 8,
+          hasLocalEngine: false,
+        },
+      ],
+      { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002', nextCandidatePeerId: 'peer-remote-other' },
+    );
+    expect(zhElectionRemoteCandidate?.message).toBe('原房主离线，正在切换代理房主…');
+
+    // When local peer assumes acting host, show one clear self-takeover toast
+    const zhMigratedSelf = formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'host-migrated', message: 'Full-mesh host migration: self assumed authority' },
+      sampleMembers,
+      { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002' },
+    );
+    expect(zhMigratedSelf?.message).toBe('原房主离线，你已接任代理房主');
+
     const zhMigratedNamed = formatHostMigrationToastZh(
       { ...baseEvt, kind: 'host-migrated', message: 'Acting host switched to peer-hex-abcdef1234' },
       sampleMembers,
@@ -1472,6 +1522,125 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     expect(toastsAfter.length).toBe(toastCountBefore + 1);
     expect(toastsAfter[toastsAfter.length - 1].message).toBe('原房主已重连并恢复房主权限');
     expect(toastsAfter[toastsAfter.length - 1].message).not.toMatch(/[A-Za-z]{4,}/);
+
+    // Live HostMigrationController verification:
+    // 1) Sole remaining peer (self is top candidate) -> triggerElection emits ONLY `host-migrated` (ZERO `election-started`!)
+    const migIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    await migIdSvc.createIdentity('云台手小明');
+    const selfWinsEvents: HostMigrationEvent[] = [];
+    const { HostMigrationController } = await import('@/net/HostMigrationController');
+    const soleCtrl = new HostMigrationController({
+      identityService: migIdSvc,
+      enableTimers: false,
+      callbacks: {
+        sendControlFrame: () => {},
+        getLocalIdentity: () => migIdSvc.getIdentity(),
+        getDirectReachablePeers: () => ({}),
+        getLocalHasEngine: () => false,
+        captureCheckpointState: () => ({
+          matchTick: null,
+          controlRemainder: { red: 0, blue: 0 },
+          roomMeta: null,
+          lobbyRules: {
+            allowDirectControl: true, allowExtraCameras: false, allowManualSentryControl: false,
+            allowRobotUpright: false, allowDebugMode: false, minimapVisibility: 1,
+            allowOverheadHealthBars: false, showEnemyInfo: false, allowReturnToSpawn: false,
+            followHostRobotParams: false,
+          },
+          robotParameters: null,
+          propState: [],
+          robotStates: [],
+          members: sampleMembers,
+        }),
+        applyCheckpointState: () => {},
+        onMigrationEvent: (ev) => selfWinsEvents.push(ev),
+      },
+    });
+    soleCtrl.startAsMember({
+      roomId: 'room-sole',
+      roomCode: '123456',
+      selfPeerId: 'peer-hex-abcdef1234',
+      selfPublicId: '1000-2000-3002',
+      originalHostPublicId: '1000-2000-3001',
+      actingHostPeerId: 'peer-old-host',
+      actingHostPublicId: '1000-2000-3001',
+      authorityEpoch: 1,
+    });
+    soleCtrl.handlePeerLeave('peer-old-host');
+    expect(selfWinsEvents.map((e) => e.kind)).toEqual(['host-migrated']);
+    soleCtrl.stop();
+
+    // 2) Remote peer is higher-priority candidate (e.g. lex-smaller publicPlayerId with identical full-mesh RTT) -> emits `election-started`
+    const remoteWinsEvents: HostMigrationEvent[] = [];
+    const multiCtrl = new HostMigrationController({
+      identityService: migIdSvc,
+      enableTimers: false,
+      callbacks: {
+        sendControlFrame: () => {},
+        getLocalIdentity: () => migIdSvc.getIdentity(),
+        getDirectReachablePeers: () => ({ 'peer-better': 10 }),
+        getLocalHasEngine: () => false,
+        captureCheckpointState: () => ({
+          matchTick: null,
+          controlRemainder: { red: 0, blue: 0 },
+          roomMeta: null,
+          lobbyRules: {
+            allowDirectControl: true, allowExtraCameras: false, allowManualSentryControl: false,
+            allowRobotUpright: false, allowDebugMode: false, minimapVisibility: 1,
+            allowOverheadHealthBars: false, showEnemyInfo: false, allowReturnToSpawn: false,
+            followHostRobotParams: false,
+          },
+          robotParameters: null,
+          propState: [],
+          robotStates: [],
+          members: [
+            ...sampleMembers,
+            {
+              peerId: 'peer-better',
+              publicPlayerId: '0000-0000-0001',
+              displayName: 'Alpha',
+              role: 0,
+              robotId: 3,
+              profileId: 'wheel_leg',
+              isReady: true,
+              isOwner: false,
+              isAdmin: false,
+              isOnline: true,
+              isVerifiedIdentity: true,
+              connectionPath: 'lan-direct',
+              rttMs: 10,
+              hasLocalEngine: true,
+            },
+          ],
+        }),
+        applyCheckpointState: () => {},
+        onMigrationEvent: (ev) => remoteWinsEvents.push(ev),
+      },
+    });
+    multiCtrl.startAsMember({
+      roomId: 'room-multi',
+      roomCode: '654321',
+      selfPeerId: 'peer-hex-abcdef1234',
+      selfPublicId: '1000-2000-3002',
+      originalHostPublicId: '1000-2000-3001',
+      actingHostPeerId: 'peer-old-host',
+      actingHostPublicId: '1000-2000-3001',
+      authorityEpoch: 1,
+    });
+    await multiCtrl.handleControlMessage('peer-better', {
+      type: 'mesh_reachability',
+      peerId: 'peer-better',
+      publicPlayerId: '0000-0000-0001',
+      hasLocalEngine: true,
+      role: 0,
+      reachablePeers: { 'peer-hex-abcdef1234': 10 },
+      lastWorldSeq: 0,
+      authorityEpoch: 1,
+      sentAtMs: Date.now(),
+    });
+    multiCtrl.handlePeerLeave('peer-old-host');
+    expect(remoteWinsEvents.map((e) => e.kind)).toEqual(['election-started']);
+    multiCtrl.stop();
 
     session.dispose();
     await mp.dispose();

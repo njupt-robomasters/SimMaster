@@ -1,6 +1,7 @@
 import {
   DEFAULT_LOBBY_RULES,
   createDefaultMatchFormations,
+  getDefaultLobbyRulesForMode,
   type ArenaId,
   type EngineCapabilities,
   type HostMigrationEvent,
@@ -169,8 +170,21 @@ export function sanitizeRobotParameters(
   return out as RobotParametersStateMsg;
 }
 
+const PROTO3_ZERO_LOBBY_RULES: LobbyRules = {
+  allowDirectControl: false,
+  allowExtraCameras: false,
+  allowManualSentryControl: false,
+  allowRobotUpright: false,
+  allowDebugMode: false,
+  minimapVisibility: 0,
+  allowOverheadHealthBars: false,
+  showEnemyInfo: false,
+  allowReturnToSpawn: false,
+  followHostRobotParams: false,
+};
+
 export function extractLobbyRulesFromMeta(rules: NonNullable<RoomMetaMsg['rules']>): LobbyRules {
-  return sanitizeLobbyRules(rules, DEFAULT_LOBBY_RULES);
+  return sanitizeLobbyRules(rules, PROTO3_ZERO_LOBBY_RULES);
 }
 
 export function applyDirectControlRuleToMembers(
@@ -294,8 +308,9 @@ export function buildIdleSnapshotPatch(
   hostMigration: HostMigrationSnapshot,
   capabilities?: EngineCapabilities,
   restoredRobotParameters: RobotParametersStateMsg | null = null,
+  arenaId: ArenaId = 'rmuc2027_7v7',
 ): Partial<MultiplayerSnapshot> {
-  const defaultRules: LobbyRules = { ...DEFAULT_LOBBY_RULES };
+  const defaultRules: LobbyRules = getDefaultLobbyRulesForMode(arenaId, false);
   return {
     status: 'idle', isHost: false, transportKind: 'none', roomId: null, roomCode: null,
     roomName: '', shareCode: null, maxMembers: 6, hasPassword: false, allowJoin: true, publicVisible: false,

@@ -384,6 +384,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     await hostMgr.hostRoom({
       roomName: 'Governance Room', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
       roomCode: '515151', broadcastInLobby: false,
+      rules: { followHostRobotParams: true },
       robotParameters: { directControlMoveSpeedMps: 4.8 },
     });
     await guestMgr.joinRoomByCode('515151');
@@ -395,11 +396,15 @@ describe('UnifiedMultiplayerManager helpers', () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(guestMgr.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBe(3.1);
 
-    // Mid-room arena update propagates to guest
+    // Mid-room arena update propagates to guest AND resets fairness rules to 7V7 online defaults (minimap = 1)
+    hostMgr.applyLobbyRules({ minimapVisibility: 2, allowRobotUpright: true });
+    await new Promise((r) => setTimeout(r, 40));
     hostMgr.updateArena('rmuc2027_7v7');
     await new Promise((r) => setTimeout(r, 40));
     expect(guestMgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
     expect(guestMgr.getSnapshot().format).toBe('7V7');
+    expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(1);
+    expect(guestMgr.getSnapshot().rules.allowRobotUpright).toBe(false);
 
     // Duplicate login with GuestOne's identity is rejected and client receives the handshake error immediately
     const dupMgr = new UnifiedMultiplayerManager({
