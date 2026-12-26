@@ -917,9 +917,13 @@ export class MultiplayerStateSync {
       }
     }
 
-    for (const prev of currentSnapshot.members) {
-      if (prev.robotId > 0 && !activeSeatedIds.has(prev.robotId)) {
-        remoteSync.removeRobot(prev.robotId);
+    if (hasExplicitMembers) {
+      remoteSync.pruneRobotsNotIn(activeSeatedIds);
+    } else {
+      for (const prev of currentSnapshot.members) {
+        if (prev.robotId > 0 && !activeSeatedIds.has(prev.robotId)) {
+          remoteSync.removeRobot(prev.robotId);
+        }
       }
     }
 

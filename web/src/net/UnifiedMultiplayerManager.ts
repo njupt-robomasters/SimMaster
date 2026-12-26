@@ -777,20 +777,25 @@ export class UnifiedMultiplayerManager {
       this.remoteSync.removeRobot(prevRobotId);
     }
 
-    this.updateSnapshot({
-      members: this.snapshot.members.map((m) =>
-        this.isSelfMember(m)
-          ? {
-              ...m,
-              role: targetRole,
-              robotId: targetRobotId,
-              ...(cleanProfileId ? { profileId: cleanProfileId } : {}),
-            }
-          : m,
-      ),
+    const updatedMembers = this.snapshot.members.map((m) => {
+      if (this.isSelfMember(m)) {
+        return {
+          ...m,
+          role: targetRole,
+          robotId: targetRobotId,
+          ...(cleanProfileId ? { profileId: cleanProfileId } : {}),
+        };
+      }
+      // If an offline member still held this seat, clear its stale robotId assignment so no duplicate seat ownership exists.
+      if (targetRole === 0 && targetRobotId > 0 && !m.isOnline && m.robotId === targetRobotId) {
+        return { ...m, role: 1 as const, robotId: 0 };
+      }
+      return m;
     });
+    this.updateSnapshot({ members: updatedMembers });
 
     if (this.snapshot.isHost) {
+      this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(updatedMembers));
       this.broadcastHostRoomMetaAndCheckpoint();
       return { ok: true };
     }
@@ -960,7 +965,9 @@ export class UnifiedMultiplayerManager {
     if (target.robotId > 0) {
       this.remoteSync.removeRobot(target.robotId);
     }
-    this.updateSnapshot({ members: this.snapshot.members.filter((m) => m.peerId !== peerId) });
+    const remainingMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
+    this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(remainingMembers));
+    this.updateSnapshot({ members: remainingMembers });
     if (this.isInActiveRoom()) {
       this.commitAndBroadcastHostState();
       this.syncHostedLobbyBeacon();
@@ -999,6 +1006,17 @@ export class UnifiedMultiplayerManager {
   }
 
   sendLocalRobotPose(input: LocalRobotPoseInput): boolean {
+    if (this.isInActiveRoom()) {
+      const self = this.findSelfMember();
+      if (self && (!self.isOnline || self.role !== 0 || self.robotId !== input.robotId)) {
+        // Local session seat is transitioning asynchronously (selectSeat already updated room.members):
+        // never re-inject the vacated robotId into remoteSync or emit a stale ClientFrame for it.
+        if (this.snapshot.isHost && this.hasActiveRoomTransport()) {
+          return this.broadcastWorldFrame(input.includeJoints ?? true);
+        }
+        return false;
+      }
+    }
     const clientFrame = this.remoteSync.encodeLocalClientFrame(input);
     const source: RemoteSyncSource = this.snapshot.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
     this.remoteSync.ingestClientFrame(clientFrame, Date.now(), source, this.getSelfPeerId());
@@ -1012,6 +1030,9 @@ export class UnifiedMultiplayerManager {
 
   broadcastWorldFrame(includeJoints = true): boolean {
     if (!this.snapshot.isHost || !this.hasActiveRoomTransport()) return false;
+    if (this.snapshot.members.length > 0) {
+      this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds());
+    }
     return this.sendEnvelope({
       worldFrame: this.remoteSync.buildWorldFrameFromTracks({
         includeJoints,
@@ -1157,6 +1178,16 @@ export class UnifiedMultiplayerManager {
     const selfId = this.getSelfPeerId();
     const selfPublicId = this.identity.getIdentity()?.publicPlayerId;
     return m.peerId === selfId || Boolean(selfPublicId && m.publicPlayerId === selfPublicId);
+  }
+
+  private collectOnlineSeatedRobotIds(members: readonly RoomMemberView[] = this.snapshot.members): Set<number> {
+    const ids = new Set<number>();
+    for (const m of members) {
+      if (m.isOnline && m.role === 0 && m.robotId > 0) {
+        ids.add(m.robotId);
+      }
+    }
+    return ids;
   }
 
   private hasActiveRoomTransport(): boolean {
@@ -1400,6 +1431,9 @@ export class UnifiedMultiplayerManager {
       this.remoteSync.removeRobot(departed.robotId);
     }
     const nextMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
+    if (this.snapshot.isHost) {
+      this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(nextMembers));
+    }
     if (nextMembers.length !== this.snapshot.members.length) {
       this.updateSnapshot({ members: nextMembers });
     }
@@ -1707,6 +1741,9 @@ export class UnifiedMultiplayerManager {
       this.remoteSync.removeRobot(departed.robotId);
     }
     const nextMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
+    if (this.snapshot.isHost) {
+      this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(nextMembers));
+    }
     if (nextMembers.length !== this.snapshot.members.length) this.updateSnapshot({ members: nextMembers });
     this.hostMigration.handlePeerLeave(peerId);
     if (this.snapshot.isHost && this.isInActiveRoom()) {
@@ -1757,11 +1794,17 @@ export class UnifiedMultiplayerManager {
         if (sender.robotId > 0 && sender.robotId !== targetRobotId) {
           this.remoteSync.removeRobot(sender.robotId);
         }
-        this.updateSnapshot({
-          members: this.snapshot.members.map((m) =>
-            m.peerId === senderPeerId ? { ...m, role: targetRole, robotId: targetRobotId } : m,
-          ),
+        const updatedMembers = this.snapshot.members.map((m) => {
+          if (m.peerId === senderPeerId) {
+            return { ...m, role: targetRole, robotId: targetRobotId };
+          }
+          if (targetRole === 0 && targetRobotId > 0 && !m.isOnline && m.robotId === targetRobotId) {
+            return { ...m, role: 1 as const, robotId: 0 };
+          }
+          return m;
         });
+        this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(updatedMembers));
+        this.updateSnapshot({ members: updatedMembers });
         this.broadcastHostRoomMetaAndCheckpoint();
         break;
       }
@@ -2102,18 +2145,9 @@ export class UnifiedMultiplayerManager {
         applyRoomMeta: (patch) => {
           if (patch.arenaChanged) {
             this.remoteSync.clear();
-          } else if (patch.members) {
-            const activeSeatedIds = new Set<number>();
-            for (const m of patch.members) {
-              if (m.isOnline && m.role === 0 && m.robotId > 0) {
-                activeSeatedIds.add(m.robotId);
-              }
-            }
-            for (const prev of this.snapshot.members) {
-              if (prev.robotId > 0 && !activeSeatedIds.has(prev.robotId)) {
-                this.remoteSync.removeRobot(prev.robotId);
-              }
-            }
+          } else if (patch.members && patch.members.length > 0) {
+            const activeSeatedIds = this.collectOnlineSeatedRobotIds(patch.members);
+            this.remoteSync.pruneRobotsNotIn(activeSeatedIds);
           }
           const nextRules = patch.rules ?? this.snapshot.rules;
           const targetArenaId = patch.arenaId ?? this.snapshot.arenaId;

@@ -1,4 +1,4 @@
-import { MatchStage, resolveRobotPowerRails, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
+import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
@@ -347,6 +347,8 @@ export class MultiplayerSessionBridge {
 
   private readonly onlineRemoteRobotProfiles = new Map<number, string>();
   private readonly lastMemberProfileByRobotId = new Map<number, string>();
+  private readonly knownMatchParticipantSeats = new Set<number>();
+  private lastObservedStage: MatchStage = MatchStage.NotStarted;
   private readonly localShotIds = new Set<number>();
   private readonly remoteProjectileShotId = new Map<number, number>();
   private readonly seenFireShotKeys = new Set<string>();
@@ -405,6 +407,7 @@ export class MultiplayerSessionBridge {
 
     if (force || nowMs - this.lastPoseSendMs >= this.poseIntervalMs) {
       this.lastPoseSendMs = nowMs;
+      this.reconcileRemoteMembers(snap);
       this.pumpPoseFrame(snap);
     }
 
@@ -457,6 +460,7 @@ export class MultiplayerSessionBridge {
     }
 
     this.session.setRemoteMotionProvider(() => this.sampleRemoteMotionTargets());
+    this.session.setAuthoritativeOnlineSeatsProvider(() => this.resolveAuthoritativeOnlineSeatsForReset());
     this.session.setArmorHitFilter((hit) => {
       const canonicalShotId = this.remoteProjectileShotId.get(hit.shotId) ?? hit.shotId;
       return !this.seenHitKeys.has(`${hit.shooterId}:${canonicalShotId}`);
@@ -492,6 +496,7 @@ export class MultiplayerSessionBridge {
     this.roomUnsubs = [];
 
     this.session.setRemoteMotionProvider(null);
+    this.session.setAuthoritativeOnlineSeatsProvider(null);
     this.session.setArmorHitFilter(null);
     this.session.applyAuthoritativeMatchTick(null);
 
@@ -585,9 +590,11 @@ export class MultiplayerSessionBridge {
   private handleSessionArenaStarted(arenaId: string): void {
     if (!this.activeRoomId) return;
     this.onlineRemoteRobotProfiles.clear();
+    this.knownMatchParticipantSeats.clear();
+    this.lastObservedStage = this.session.getRefereeEngine().currentStage;
     const snap = this.mp.getSnapshot();
     if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== arenaId) return;
-    this.reconcileRemoteMembers(snap);
+    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true });
     const nowMs = this.nowFn();
     if (snap.isHost) {
       this.syncRemoteTracksToSessionPoses(nowMs);
@@ -598,7 +605,11 @@ export class MultiplayerSessionBridge {
   private handleHostMatchReset(resetSeq: number): void {
     if (!this.activeRoomId || !this.activeIsHost) return;
     const nowMs = this.nowFn();
+    const snap = this.mp.getSnapshot();
     this.clearCombatDedupCaches();
+    this.knownMatchParticipantSeats.clear();
+    this.lastObservedStage = MatchStage.NotStarted;
+    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true, suppressHostTick: true });
     this.syncRemoteTracksToSessionPoses(nowMs);
     const effectiveEpoch =
       this.mp.getArenaEpoch() < resetSeq
@@ -606,17 +617,22 @@ export class MultiplayerSessionBridge {
         : this.mp.getArenaEpoch();
     this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, effectiveEpoch);
     this.lastSyncedArenaEpoch = Math.max(this.lastSyncedArenaEpoch, effectiveEpoch);
-    this.pumpPoseFrame(this.mp.getSnapshot());
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.pumpPoseFrame(snap);
     this.pumpAuthoritativeMatchTick(nowMs);
   }
 
   private applyGuestMatchReset(nextResetSeq: number): void {
+    const snap = this.mp.getSnapshot();
     this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, nextResetSeq);
     this.lastSyncedArenaEpoch = Math.max(this.lastSyncedArenaEpoch, nextResetSeq);
     this.clearCombatDedupCaches();
+    this.knownMatchParticipantSeats.clear();
+    this.lastObservedStage = MatchStage.NotStarted;
     this.mp.remoteSync.clear();
+    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true, suppressHostTick: true });
     this.session.applyRemoteMatchReset(nextResetSeq);
-    this.pumpPoseFrame(this.mp.getSnapshot());
+    this.pumpPoseFrame(snap);
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
   }
 
@@ -729,6 +745,8 @@ export class MultiplayerSessionBridge {
   private clearTrackingSets(): void {
     this.onlineRemoteRobotProfiles.clear();
     this.lastMemberProfileByRobotId.clear();
+    this.knownMatchParticipantSeats.clear();
+    this.lastObservedStage = MatchStage.NotStarted;
     this.clearCombatDedupCaches();
     this.hasReceivedAuthoritativeMeta = false;
     this.lastHandledResetEpoch = 0;
@@ -737,6 +755,58 @@ export class MultiplayerSessionBridge {
     this.lastAppliedRobotParamsJson = '';
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
+  }
+
+  private hasAuthoritativeMemberRoster(snap: MultiplayerSnapshot): boolean {
+    if (snap.isHost) return true;
+    if (snap.metaRevision > 0) return true;
+    return snap.members.some((m) => m.isVerifiedIdentity || (m.role === 0 && m.robotId > 0));
+  }
+
+  private findSelfMemberInSnap(snap: MultiplayerSnapshot) {
+    const selfPeerId = this.mp.getSelfPeerId();
+    const selfPublicId = this.mp.getActiveIdentity()?.publicPlayerId;
+    return snap.members.find(
+      (m) => m.peerId === selfPeerId || Boolean(selfPublicId && m.publicPlayerId === selfPublicId),
+    );
+  }
+
+  private collectRosterSeatSets(snap: MultiplayerSnapshot, arenaId: ArenaId): {
+    onlineSeatIds: Set<number>;
+    offlineSeatIds: Set<number>;
+    profileByRobotId: Map<number, string | undefined>;
+  } {
+    const onlineSeatIds = new Set<number>();
+    const offlineSeatIds = new Set<number>();
+    const profileByRobotId = new Map<number, string | undefined>();
+    for (const m of snap.members) {
+      if (m.role !== 0 || m.robotId <= 0) continue;
+      if (!isRobotSeatAvailableInArena(arenaId, m.robotId, snap.rules)) continue;
+      const pid =
+        typeof m.profileId === 'string' && m.profileId.trim().length > 0
+          ? m.profileId.trim()
+          : undefined;
+      if (m.isOnline) {
+        onlineSeatIds.add(m.robotId);
+        profileByRobotId.set(m.robotId, pid);
+      }
+    }
+    for (const m of snap.members) {
+      if (m.role !== 0 || m.robotId <= 0) continue;
+      if (!isValidRobotSeatForArena(arenaId, m.robotId)) continue;
+      if (!m.isOnline && !onlineSeatIds.has(m.robotId)) {
+        offlineSeatIds.add(m.robotId);
+      }
+    }
+    return { onlineSeatIds, offlineSeatIds, profileByRobotId };
+  }
+
+  private resolveAuthoritativeOnlineSeatsForReset(): ReadonlySet<number> | null {
+    if (!this.activeRoomId) return null;
+    const snap = this.mp.getSnapshot();
+    if (!snap.roomId || snap.status === 'idle') return null;
+    if (!this.hasAuthoritativeMemberRoster(snap)) return null;
+    return this.collectRosterSeatSets(snap, this.session.getArenaId()).onlineSeatIds;
   }
 
   private resolveDesiredRemoteProfileId(
@@ -792,98 +862,132 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private reconcileRemoteMembers(snap: MultiplayerSnapshot): void {
+  private reconcileRemoteMembers(
+    snap: MultiplayerSnapshot,
+    options?: { forceResetToOnlineOnly?: boolean; suppressHostTick?: boolean },
+  ): void {
     if (!this.activeRoomId) return;
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== snap.arenaId) return;
+    if (!this.hasAuthoritativeMemberRoster(snap)) return;
+
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
-    const seatedMembersByRobotId = new Map<number, string | undefined>();
-    for (const m of snap.members) {
-      if (m.isOnline && m.role === 0 && m.robotId > 0) {
-        const pid =
-          typeof m.profileId === 'string' && m.profileId.trim().length > 0
-            ? m.profileId.trim()
-            : undefined;
-        seatedMembersByRobotId.set(m.robotId, pid);
+    const ref = this.session.getRefereeEngine();
+    const stage = ref.currentStage;
+    const isMatchActive =
+      stage === MatchStage.InProgress ||
+      stage === MatchStage.Settlement ||
+      (stage === MatchStage.Paused && ref.pausedFromStage === MatchStage.InProgress);
+    const transitionedToNotStarted =
+      this.lastObservedStage !== MatchStage.NotStarted && stage === MatchStage.NotStarted;
+    this.lastObservedStage = stage;
+
+    if (!isMatchActive || options?.forceResetToOnlineOnly || transitionedToNotStarted) {
+      this.knownMatchParticipantSeats.clear();
+    }
+
+    const { onlineSeatIds, offlineSeatIds, profileByRobotId } = this.collectRosterSeatSets(
+      snap,
+      localArenaId,
+    );
+
+    if (isMatchActive && !options?.forceResetToOnlineOnly) {
+      for (const rid of onlineSeatIds) {
+        this.knownMatchParticipantSeats.add(rid);
       }
     }
 
-    // 1. Propagate seated combat members & explicit RoomMeta vehicle hot-swaps immediately
-    //    (so seated players are online in RefereeEngine2027 even before their first Ch0 ClientFrame!).
-    const localArenaId = this.session.getArenaId();
-    if (localArenaId !== snap.arenaId) return;
-    for (const [robotId, memberProfileId] of seatedMembersByRobotId.entries()) {
-      if (robotId === localRobotId || !isRobotSeatAvailableInArena(localArenaId, robotId, snap.rules)) continue;
-      const prevMemberProfile = this.lastMemberProfileByRobotId.get(robotId);
-      if (memberProfileId) {
-        this.lastMemberProfileByRobotId.set(robotId, memberProfileId);
-      }
-      if (
-        this.activeIsHost ||
-        (memberProfileId &&
-          prevMemberProfile !== undefined &&
-          memberProfileId !== prevMemberProfile &&
-          this.onlineRemoteRobotProfiles.has(robotId))
-      ) {
-        this.ensureRemoteRobotSynced(robotId, memberProfileId);
+    // 1. Prune ALL orphan/offline tracks from remoteSync strictly against authoritative onlineSeatIds.
+    const prunedTracks = this.mp.remoteSync.pruneRobotsNotIn(onlineSeatIds);
+
+    // 2. Reconcile RefereeEngine2027, PhysicsBridge, pilotedRobotIds, and cached MatchTick overlay
+    //    strictly against authoritative online/offline member seats (zero ghost robots possible!).
+    const reconcileRes = this.session.reconcileMultiplayerRobots({
+      onlineSeatIds,
+      offlineSeatIds,
+      knownMatchParticipantSeatIds: this.knownMatchParticipantSeats,
+      profileByRobotId,
+      preserveForcedLogin:
+        this.activeIsHost && !options?.forceResetToOnlineOnly && !transitionedToNotStarted,
+      forceResetToOnlineOnly: Boolean(options?.forceResetToOnlineOnly || transitionedToNotStarted),
+    });
+
+    // 3. Synchronize bridge profile tracking maps strictly to online remote seats.
+    for (const rid of Array.from(this.onlineRemoteRobotProfiles.keys())) {
+      if (rid === localRobotId || !onlineSeatIds.has(rid)) {
+        this.onlineRemoteRobotProfiles.delete(rid);
       }
     }
+    for (const rid of onlineSeatIds) {
+      if (rid === localRobotId) continue;
+      const memberProfileId = profileByRobotId.get(rid);
+      if (memberProfileId) {
+        this.lastMemberProfileByRobotId.set(rid, memberProfileId);
+      }
+      const actualProfile =
+        this.session.getPhysicsBridge().getRobotState(rid)?.profileId ||
+        memberProfileId ||
+        'wheel_leg';
+      this.onlineRemoteRobotProfiles.set(rid, actualProfile);
+    }
     for (const rid of Array.from(this.lastMemberProfileByRobotId.keys())) {
-      if (!seatedMembersByRobotId.has(rid)) {
+      if (!onlineSeatIds.has(rid)) {
         this.lastMemberProfileByRobotId.delete(rid);
       }
     }
 
-    // 2. Clean up removed / logged-out remote robots that have neither an active track nor a seated member.
-    const nowMs = this.nowFn();
-    let remoteRemoved = false;
-    for (const rid of Array.from(this.onlineRemoteRobotProfiles.keys())) {
-      if (rid === localRobotId) {
-        this.onlineRemoteRobotProfiles.delete(rid);
-        continue;
-      }
-      const hasTrack = this.mp.remoteSync.getLatestRobotPose(rid, nowMs) !== null;
-      const isSeatedInMeta = seatedMembersByRobotId.has(rid);
-      if (!hasTrack && !isSeatedInMeta) {
-        this.onlineRemoteRobotProfiles.delete(rid);
-        this.session.setRemotePlayerOnline(rid, false);
-        remoteRemoved = true;
-      }
-    }
-    if (remoteRemoved) {
+    if (reconcileRes.changed || prunedTracks.length > 0) {
       this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-      if (this.activeIsHost) {
-        this.pumpAuthoritativeMatchTick(nowMs);
+      if (this.activeIsHost && reconcileRes.changed && !options?.suppressHostTick) {
+        this.pumpAuthoritativeMatchTick(this.nowFn());
       }
     }
   }
 
   private sampleRemoteMotionTargets(): readonly RemoteRobotMotionTarget[] {
     const nowMs = this.nowFn();
+    const snap = this.mp.getSnapshot();
+    // Always reconcile & prune orphan remoteSync tracks BEFORE sampling motion targets!
+    this.reconcileRemoteMembers(snap);
+
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
     const targets = this.mp.remoteSync.toRemoteRobotMotionTargets(
       nowMs,
       localRobotId > 0 ? localRobotId : undefined,
     );
-    const snap = this.mp.getSnapshot();
+    const hasRoster = this.hasAuthoritativeMemberRoster(snap);
+    const onlineSeatIds = hasRoster
+      ? this.collectRosterSeatSets(snap, this.session.getArenaId()).onlineSeatIds
+      : null;
+
+    const validTargets: RemoteRobotMotionTarget[] = [];
     for (const t of targets) {
-      if (t.robotId > 0 && t.robotId !== localRobotId) {
-        const latest = this.mp.remoteSync.getLatestRobotPose(t.robotId, nowMs);
-        const desiredProfileId = this.resolveDesiredRemoteProfileId(
-          t.robotId,
-          t.profileId ?? latest?.profileId,
-          snap,
-        );
-        this.ensureRemoteRobotSynced(t.robotId, desiredProfileId);
+      if (t.robotId <= 0 || t.robotId === localRobotId) continue;
+      if (onlineSeatIds && !onlineSeatIds.has(t.robotId)) {
+        this.mp.remoteSync.removeRobot(t.robotId);
+        continue;
       }
+      const latest = this.mp.remoteSync.getLatestRobotPose(t.robotId, nowMs);
+      const desiredProfileId = this.resolveDesiredRemoteProfileId(
+        t.robotId,
+        t.profileId ?? latest?.profileId,
+        snap,
+      );
+      this.ensureRemoteRobotSynced(t.robotId, desiredProfileId);
+      validTargets.push(t);
     }
-    this.reconcileRemoteMembers(snap);
-    return targets;
+    return validTargets;
   }
 
   private pumpPoseFrame(snap: MultiplayerSnapshot): void {
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
     const localState = localRobotId > 0 ? this.session.getPhysicsBridge().getRobotState(localRobotId) : null;
+    const selfMember = this.findSelfMemberInSnap(snap);
+    const ownsLocalRobot =
+      localRobotId > 0 &&
+      (!selfMember || (selfMember.isOnline && selfMember.role === 0 && selfMember.robotId === localRobotId));
 
-    if (localState && localRobotId > 0) {
+    if (localState && ownsLocalRobot) {
       this.mp.sendLocalRobotPose({
         robotId: localRobotId,
         clientTick: ++this.clientTickSeq,
@@ -898,7 +1002,7 @@ export class MultiplayerSessionBridge {
         includeJoints: true,
       });
     } else if (snap.isHost) {
-      // Host in spectator mode still broadcasts WorldFrame containing all remote player tracks!
+      // Host in spectator mode (or mid-seat-transition) still broadcasts WorldFrame for all online players!
       this.mp.broadcastWorldFrame(true);
     }
   }
@@ -1031,9 +1135,15 @@ export class MultiplayerSessionBridge {
     if ((frame.mapId ?? 0) !== arenaIdToWireMapId(localArenaId)) return;
 
     const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
+    const hasRoster = this.hasAuthoritativeMemberRoster(snap);
+    const onlineSeatIds = hasRoster ? this.collectRosterSeatSets(snap, localArenaId).onlineSeatIds : null;
     for (const r of robots) {
       if (r.robotId <= 0 || r.robotId === localRobotId) continue;
       if (!isValidRobotSeatForArena(localArenaId, r.robotId)) continue;
+      if (onlineSeatIds && !onlineSeatIds.has(r.robotId)) {
+        this.mp.remoteSync.removeRobot(r.robotId);
+        continue;
+      }
       const desiredProfileId = this.resolveDesiredRemoteProfileId(r.robotId, r.profileId, snap);
       this.ensureRemoteRobotSynced(r.robotId, desiredProfileId);
     }
@@ -1078,6 +1188,8 @@ export class MultiplayerSessionBridge {
     if (tickResetSeq > this.lastHandledResetEpoch) {
       this.lastHandledResetEpoch = tickResetSeq;
     }
+    // Reconcile immediately after MatchTick so any orphan robot or non-match offline seat self-heals on Guest too!
+    this.reconcileRemoteMembers(this.mp.getSnapshot(), { suppressHostTick: true });
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
   }
 

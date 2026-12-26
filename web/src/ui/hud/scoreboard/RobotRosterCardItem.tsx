@@ -113,11 +113,16 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
   const showSpectatorSelection = isSelected && !isLocalPlayer;
 
   const explicitParticipated = unit?.hasParticipated;
+  const effectiveUnitOnline = Boolean(unit && unit.isOnline && (!member || member.isOnline));
+  const memberCountsAsJoined = Boolean(
+    member &&
+      (member.isOnline || (matchStage !== MatchStage.NotStarted && explicitParticipated !== false)),
+  );
   const hasEverJoined = Boolean(
     isLocalPlayer ||
-      member ||
+      memberCountsAsJoined ||
       (unit &&
-        (unit.isOnline ||
+        (effectiveUnitOnline ||
           (explicitParticipated !== false &&
             (explicitParticipated === true ||
               unit.damageDealt > 0 ||
@@ -136,7 +141,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
       !isLocalPlayer &&
       !hasRosterMembership &&
       matchStage === MatchStage.NotStarted &&
-      unit.isOnline &&
+      effectiveUnitOnline &&
       unit.isAlive &&
       unit.hp >= unit.maxHp &&
       unit.damageDealt === 0 &&
@@ -149,7 +154,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
   );
 
   const hasJoined = hasEverJoined && !isStandbyPlaceholder;
-  const isOccupied = Boolean(hasJoined && (isLocalPlayer || (unit ? unit.isOnline : member?.isOnline)));
+  const isOccupied = Boolean(hasJoined && (isLocalPlayer || (unit ? effectiveUnitOnline : member?.isOnline)));
   const isAlive = Boolean(hasJoined && unit && unit.isAlive && !unit.isRedCardEjected && unit.hp > 0);
   const notJoined = !isOccupied && !hasJoined;
   const offlineMidMatch = !isOccupied && hasJoined && isAlive;

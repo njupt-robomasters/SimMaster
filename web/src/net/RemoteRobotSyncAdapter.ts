@@ -149,6 +149,23 @@ export class RemoteRobotSyncAdapter {
     this.tracks.delete(robotId);
   }
 
+  /** Removes all tracked robots whose `robotId` is NOT in `allowedRobotIds`. Returns removed IDs. */
+  pruneRobotsNotIn(allowedRobotIds: ReadonlySet<number>): number[] {
+    const removed: number[] = [];
+    for (const robotId of Array.from(this.tracks.keys())) {
+      if (!allowedRobotIds.has(robotId)) {
+        this.tracks.delete(robotId);
+        removed.push(robotId);
+      }
+    }
+    return removed;
+  }
+
+  /** Returns all robot IDs currently tracked by this adapter. */
+  getTrackedRobotIds(): number[] {
+    return Array.from(this.tracks.keys());
+  }
+
   /**
    * Snaps an existing remote robot track directly to an authoritative spawn/reset pose
    * with zero linear/angular velocity while preserving `lastClientTick` so stale out-of-order
