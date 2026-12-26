@@ -2,6 +2,7 @@ import type {
   ArenaId,
   DirectControlInput,
   ExtendedDirectControlInput,
+  McuHilPosePayload,
   RenderPropState,
   SimPerformanceStats,
   Vec3Tuple,
@@ -91,6 +92,10 @@ export interface PhysicsStepOutput {
   physicsError: PhysicsErrorInfo | null;
 }
 
+export type ExternalLocalPose = Pick<McuHilPosePayload,
+  'robotId' | 'profileId' | 'arenaId' | 'position' | 'orientation' | 'joints' |
+  'linearVelocity' | 'angularVelocity' | 'gimbalYawRad' | 'gimbalPitchRad' | 'isGrounded'>;
+
 export interface LocalChassisEnergySnapshot {
   powerW: number;
   bufferJ: number;
@@ -110,7 +115,7 @@ export interface LocalChassisEnergySnapshot {
  *   every failure surfaces explicitly via `onPhysicsError` and `getPhysicsError()`.
  * - Headless logic unit tests (`enableWasmWorker: false` or explicit `allowKinematicFallback: true`)
  *   continue to step smoothly using `KinematicFallbackWorld`.
- * - Once `wasmReady === true`, WASM is 100% AUTHORITATIVE for the local robot (zero dual-stepping).
+ * - One local pose source per frame. HIL owns the chassis while connected, WASM owns direct drive.
  */
 export class PhysicsBridge {
   private readonly fallback = new KinematicFallbackWorld();
@@ -130,6 +135,7 @@ export class PhysicsBridge {
   private pendingWorkerJumpEdge = false;
   private lastWorkerStepMs = 0;
   private latestWorkerState: WorkerStateResponse | null = null;
+  private externalLocalPose: ExternalLocalPose | null = null;
   private pendingWorkerOverpowerTripped = false;
   private pendingWorkerPushedObstacles: WorkerObstaclePush[] = [];
   private lastAuthoritativeRemoteIds = new Set<number>();
@@ -169,6 +175,7 @@ export class PhysicsBridge {
   }
 
   get engineBackend(): SimPerformanceStats['engineBackend'] {
+    if (this.externalLocalPose) return 'local-dotnet-mujoco';
     if (this.wasmReady) return 'mujoco-wasm';
     if (this.allowKinematicFallback) return 'fallback-kinematic';
     return 'mujoco-wasm';
@@ -246,6 +253,27 @@ export class PhysicsBridge {
 
   getLatestPitchPivotWorld(): Vec3Tuple | undefined {
     return this.latestWorkerState?.pitchPivotWorld;
+  }
+
+  setExternalLocalPose(pose: ExternalLocalPose | null): void {
+    const previous = this.externalLocalPose;
+    this.externalLocalPose = pose;
+    if (Boolean(previous) === Boolean(pose)) return;
+    this.latestWorkerState = null;
+    this.pendingWorkerDtSec = 0;
+    this.pendingWorkerJumpEdge = false;
+    this.pendingWorkerOverpowerTripped = false;
+    this.pendingWorkerPushedObstacles = [];
+    this.discardInFlightState = this.workerBusy;
+    if (previous && this.enableWasmWorker && previous.robotId === this.localRobotId) {
+      // Hand direct control back at the final HIL pose, even while the scene is compiling.
+      const resume = {
+        position: previous.position, yawRad: yawFromQuat(previous.orientation),
+        gimbalWorldYawRad: previous.gimbalYawRad, gimbalPitchRad: previous.gimbalPitchRad,
+      };
+      if (this.wasmReady) this.postWorkerSpawnPose(resume);
+      else this.pendingSpawnPoses.set(previous.robotId, resume);
+    }
   }
 
   setPropsState(props: RenderPropState): void {
@@ -461,6 +489,7 @@ export class PhysicsBridge {
       this.pendingSpawnPoses.delete(this.localRobotId);
     }
     this.localRobotId = robotId;
+    this.externalLocalPose = null;
     this.localManifest = manifest;
     this.localPowerLimitW = manifest.directDrive.powerLimit?.maxPowerW ?? 80;
     this.localExternalCutSeconds = 0;
@@ -513,6 +542,7 @@ export class PhysicsBridge {
     }
     this.arenaCollider = null;
     this.activeArenaId = arenaId;
+    this.externalLocalPose = null;
     this.loadedArenaId = arenaId;
     this.loadedProfileId = localManifest.profileId;
     this.loadedCustomRobotXml = customPhysicsAssets?.robotXml ?? null;
@@ -607,8 +637,15 @@ export class PhysicsBridge {
     }
     this.lastAuthoritativeRemoteIds = authoritativeRemoteIds;
 
-    if (this.wasmReady && this.worker) {
-      // WASM IS AUTHORITATIVE FOR THE LOCAL ROBOT — NEVER dual-step fallback chassis!
+    const external = this.externalLocalPose;
+    if (external && external.robotId === localRobotId) {
+      this.fallback.setGimbalAngles(localRobotId, external.gimbalYawRad, external.gimbalPitchRad);
+      this.fallback.setRobotPoseDirect(
+        localRobotId, external.position, external.orientation, external.joints,
+        external.linearVelocity, external.angularVelocity, { isGrounded: external.isGrounded },
+      );
+      this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
+    } else if (this.wasmReady && this.worker) {
       // 1. Apply latest authoritative WASM pose/velocities/joints cleanly
       if (this.latestWorkerState) {
         const ws = this.latestWorkerState;
@@ -745,7 +782,7 @@ export class PhysicsBridge {
     }
 
     const localMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-    const measuredStepMs = this.wasmReady ? Math.max(localMs, this.lastWorkerStepMs) : localMs;
+    const measuredStepMs = this.wasmReady && !external ? Math.max(localMs, this.lastWorkerStepMs) : localMs;
     return {
       localOverpowerTripped,
       measuredStepMs,
@@ -805,6 +842,7 @@ export class PhysicsBridge {
     }
     this.arenaCollider = null;
     this.activeArenaId = undefined;
+    this.externalLocalPose = null;
     this.loadedArenaId = null;
     this.loadedProfileId = null;
     this.loadedCustomRobotXml = null;
@@ -896,7 +934,7 @@ export class PhysicsBridge {
           if (msg.dynamicPropTransforms && this.arenaCollider) {
             this.arenaCollider.updateDynamicPropTransforms(msg.dynamicPropTransforms);
           }
-          if (this.discardInFlightState) {
+          if (this.discardInFlightState || this.externalLocalPose) {
             this.discardInFlightState = false;
           } else {
             this.latestWorkerState = msg;

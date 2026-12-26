@@ -35,7 +35,7 @@ import { LocalClockIsolator } from './physics/LocalClockIsolator';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { RemoteRobotMotionTarget, RobotSpawnPose } from './physics/KinematicFallbackWorld';
-import { PhysicsBridge, type PhysicsErrorInfo } from './physics/PhysicsBridge';
+import { PhysicsBridge, type ExternalLocalPose, type PhysicsErrorInfo } from './physics/PhysicsBridge';
 import {
   CameraStateMachine,
   computePropLocateCameraPose,
@@ -542,6 +542,12 @@ export class WebLocalSession implements ISimulationSession {
   clearMcuCustomUiGraphics(): void {
     this.referee.clearCustomUiGraphics();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
+  }
+
+  setExternalLocalPose(pose: ExternalLocalPose | null): void {
+    const matches = pose && !this.isSpectator && pose.robotId === this.localRobotId &&
+      pose.profileId === this.localProfileId && pose.arenaId === this.arenaId;
+    this.physics.setExternalLocalPose(matches ? pose : null);
   }
 
   /** Overrides local chassis energy telemetry with authoritative MCU HIL EnergySnapshot (null clears). */
@@ -1766,6 +1772,7 @@ export class WebLocalSession implements ISimulationSession {
     this.semiAutoAutoAimArmed = false;
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
+    this.setExternalLocalPose(null);
     this.externalChassisEnergy = null;
     this.referee.clearCustomUiGraphics();
 

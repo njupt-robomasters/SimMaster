@@ -1068,6 +1068,7 @@ export class ArenaViewportController {
     this.latestMcuHilPose = null;
     this.ignoreSeededLocalEnginePose = true;
     this.lastMcuCutActive = false;
+    this.runtime.session?.setExternalLocalPose?.(null);
     this.runtime.session?.setExternalChassisEnergy?.(null);
     this.runtime.session?.clearMcuCustomUiGraphics?.();
   }
@@ -1298,15 +1299,12 @@ export class ArenaViewportController {
     }
 
     const activeHilPose = this.getActiveMcuHilPose(st);
-    if (activeHilPose) {
-      this.applyHilPoseToFallbackWorld(activeHilPose);
-    }
+    this.runtime.session.setExternalLocalPose(activeHilPose);
 
     this.runtime.session.stepFrame(dtSec, this.runtime.isTestSlowdownEnabled() ? { measuredStepMs: 55 } : undefined);
 
     let frame = this.runtime.session.getLatestRenderFrame();
     if (activeHilPose) {
-      this.applyHilPoseToFallbackWorld(activeHilPose);
       frame = this.applyAuthoritativeHilPoseToFrame(frame, activeHilPose, input?.cameraMode ?? frame.cameraMode);
     }
 
@@ -1389,16 +1387,11 @@ export class ArenaViewportController {
 
   private handleMcuHilPose(pose: McuHilPosePayload): void {
     if (!pose.running) {
-      this.latestMcuHilPose = null;
-      this.lastMcuCutActive = false;
-      this.runtime.session.setExternalChassisEnergy?.(null);
-      this.runtime.session.clearMcuCustomUiGraphics?.();
+      this.clearLatestMcuHilPose();
       return;
     }
     this.ignoreSeededLocalEnginePose = false;
     this.latestMcuHilPose = pose;
-
-    this.applyHilPoseToFallbackWorld(pose);
 
     let refereeStateMutated = false;
 
@@ -1479,22 +1472,6 @@ export class ArenaViewportController {
     return pose;
   }
 
-  private applyHilPoseToFallbackWorld(pose: McuHilPosePayload): void {
-    const fallback = this.runtime.session.getPhysicsBridge().getFallbackWorld();
-    if (!fallback.hasRobot(pose.robotId)) return;
-    // Apply gimbal angles first, then overwrite with authoritative HIL joints so MCU joint states are preserved 1:1.
-    fallback.setGimbalAngles(pose.robotId, pose.gimbalYawRad, pose.gimbalPitchRad);
-    fallback.setRobotPoseDirect(
-      pose.robotId,
-      pose.position,
-      pose.orientation,
-      pose.joints,
-      pose.linearVelocity,
-      pose.angularVelocity,
-      { isGrounded: pose.isGrounded },
-    );
-  }
-
   private applyAuthoritativeHilPoseToFrame(
     frame: RenderFrameState,
     pose: McuHilPosePayload,
@@ -1512,12 +1489,6 @@ export class ArenaViewportController {
           }
         : r,
     );
-
-    const posMap = new Map<number, Vec3Tuple>();
-    for (const r of robots) {
-      posMap.set(r.robotId, r.position);
-    }
-    this.runtime.session.getRefereeEngine().updateField(posMap);
 
     let mainCamera = frame.mainCamera;
     let industrialCamera = frame.industrialCamera;

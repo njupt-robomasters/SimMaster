@@ -437,6 +437,21 @@ describe('5-Group Large Power Rune table, Supply Stepper & Remote Exchange math'
 });
 
 describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpers', () => {
+  it('prioritizes strength, active occupancy and then remaining time for equal-strength effects', () => {
+    const robot = makeRobot({ coolingRate: 20, buffs: [
+      { kind: 0, value: 0.5, remainingSeconds: 1.8, totalSeconds: 2 },
+      { kind: 0, value: 0.5, remainingSeconds: 21, totalSeconds: 30 },
+      { kind: 0, value: 0.25, remainingSeconds: 2, totalSeconds: 2, isSustainedActive: true },
+      { kind: 1, value: 10, remainingSeconds: 1, totalSeconds: 2, isSustainedActive: true },
+      { kind: 2, value: 1.5, remainingSeconds: 50, totalSeconds: 60 },
+      { kind: 3, value: 10, remainingSeconds: 1, totalSeconds: 2, isSustainedActive: true },
+    ] });
+    const items = formatOfficialBuffItems(robot);
+    expect(items.find((b) => b.icon === 'defense')).toMatchObject({ valueText: '50%', remainingSeconds: 21 });
+    expect(items.find((b) => b.icon === 'healing')).toMatchObject({ sustained: true, remainingSeconds: 2 });
+    expect(items.find((b) => b.icon === 'cooling')).toMatchObject({ sustained: true, valueText: '+10/s' });
+  });
+
   it('nets Defense vs Vulnerability and formats official circular buff strip items (with leading minus on Vulnerability)', () => {
     const robot = makeRobot({
       invulnerableSeconds: 4.2,
