@@ -3,15 +3,15 @@
   "appVersion": "0.13.0",
   "generatedAtIso": "2026-12-26T13:19:47.538751Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 71387371,
+  "totalBytes": 71413629,
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 2010153,
-      "fileCount": 47,
+      "totalBytes": 2036411,
+      "fileCount": 48,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -800,6 +800,15 @@
       "sizeBytes": 77953,
       "sha256": "af5225d32e658344a8eea44a41154eaf4a1ab4035372a281a06a482814ebb1be",
       "contentType": "application/json",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/app-icon.png",
+      "sizeBytes": 26258,
+      "sha256": "0510f8b9b28b5d540aa7251fb0eb3417ed12f6b0ec24fa491bdd64ef5699a36b",
+      "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"
