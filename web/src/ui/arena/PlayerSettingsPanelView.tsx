@@ -179,7 +179,7 @@ function InfoDot({ tip }: { tip: string }) {
 }
 
 const COMBO_CLS =
-  'h-[30px] w-full rounded-[3px] border border-[#3B424E] bg-[#242830] px-2 text-[12px] outline-none focus:border-[#42C4DC] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed';
+  'h-[30px] w-full rounded-[3px] border border-[#3B424E] bg-[#242830] px-2 text-[12px] outline-none focus:border-[#42C4DC] cursor-pointer disabled:border-[#313742] disabled:bg-[#1E2229] disabled:opacity-50 disabled:cursor-not-allowed';
 
 function ComboRow({
   label,
@@ -209,7 +209,11 @@ function ComboRow({
       {...(dataAttr ? { [dataAttr]: true } : undefined)}
     >
       <div className="flex items-center gap-[5px] min-w-0">
-        <span className="text-[12.8px] text-[#B4C6DA] truncate">{label}</span>
+        <span
+          className={`text-[12.8px] truncate ${disabled ? 'text-[#7E8896]' : 'text-[#B4C6DA]'}`}
+        >
+          {label}
+        </span>
         {tip && <InfoDot tip={tip} />}
       </div>
       <select
@@ -838,16 +842,23 @@ export function PlayerSettingsPanelView({
                     applyImagingPreset(v as IspProfile, renderQuality, patchRenderQuality)
                   }
                 />
-                <div className="flex items-center justify-between gap-2 pt-1 text-[12px]">
-                  <span className="text-[#8F99A6]">链路状态</span>
-                  <span className="font-mono text-[#C8D0DA]">
-                    {hasActiveCamera
-                      ? `${sensorsStatus.cameraWidth}×${sensorsStatus.cameraHeight} · ${(sensorsStatus.cameraMeasuredFps ?? sensorsStatus.cameraFps).toFixed(0)} FPS`
-                      : loggedIn
-                        ? '本地渲染直通'
-                        : '待机'}
-                  </span>
-                </div>
+                <ComboRow
+                  label="信道配置"
+                  tip="仿真图传虚拟信道标识（默认自动分配）"
+                  value={loggedIn ? 'auto' : 'none'}
+                  valueColor="#C8D0DA"
+                  disabled
+                  dataAttr="data-video-channel-row"
+                  options={[
+                    ['none', '-'],
+                    ['auto', '自动'],
+                    ['ch1', '信道 1'],
+                    ['ch2', '信道 2'],
+                    ['ch3', '信道 3'],
+                    ['ch4', '信道 4'],
+                  ]}
+                  onChange={() => {}}
+                />
               </div>
             </div>
 

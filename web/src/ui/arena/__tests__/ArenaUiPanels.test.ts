@@ -552,6 +552,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(pPanelHtml).toContain('data-login-logout-btn');
     expect(pPanelHtml).toContain('性能设置');
     expect(pPanelHtml).toContain('图传成像');
+    expect(pPanelHtml).toContain('信道配置');
+    expect(pPanelHtml).toContain('data-video-channel-row');
+    expect(pPanelHtml).toContain('disabled=""');
+    expect(pPanelHtml).not.toContain('链路状态');
     expect(pPanelHtml).toContain('硬件设置/图形设置');
     expect(pPanelHtml).toContain('UI 设置/操作设置');
     expect(pPanelHtml).toContain('键鼠控制指令来源');

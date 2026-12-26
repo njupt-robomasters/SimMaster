@@ -149,12 +149,17 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(useAppStore.getState().renderQuality.cncFinish).toBe('raw');
   });
 
-  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/videoChannel and wires real 4-card 1380px controls', () => {
+  it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {
     const container = mount(<PlayerSettingsPanelView isOpen onClose={() => {}} />);
     expect(container.innerHTML).toContain('w-[1380px]');
     expect(container.textContent).not.toContain('垂直同步');
     expect(container.textContent).not.toContain('图传解码方式');
-    expect(container.textContent).not.toContain('信道配置');
+    expect(container.textContent).not.toContain('链路状态');
+
+    const channelSelect = container.querySelector<HTMLSelectElement>('select[aria-label="信道配置"]');
+    expect(channelSelect).not.toBeNull();
+    expect(channelSelect!.disabled).toBe(true);
+    expect(channelSelect!.selectedOptions[0]?.textContent).toBe('自动');
 
     const imagingSelect = container.querySelector<HTMLSelectElement>('select[aria-label="图传成像"]');
     const qualitySelect = container.querySelector<HTMLSelectElement>('select[aria-label="画质预设"]');
