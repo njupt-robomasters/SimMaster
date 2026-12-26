@@ -404,11 +404,15 @@ export function buildCheckpointSnapshot(
         ? syncedMatchTick.resetSequence
         : fallback?.arenaEpoch;
   const resolvedVenueId = live.venueId ?? fallback?.venueId;
-  const resolvedFormations = live.startingFormations
-    ? { red: { ...live.startingFormations.red }, blue: { ...live.startingFormations.blue } }
-    : fallback?.startingFormations
-      ? { red: { ...fallback.startingFormations.red }, blue: { ...fallback.startingFormations.blue } }
-      : undefined;
+  const sourceFormations = live.startingFormations ?? fallback?.startingFormations;
+  const resolvedFormations: MatchStartingFormations | undefined = sourceFormations
+    ? {
+        red: { ...sourceFormations.red },
+        blue: { ...sourceFormations.blue },
+        ...(sourceFormations.red3v3 ? { red3v3: { ...sourceFormations.red3v3 } } : {}),
+        ...(sourceFormations.blue3v3 ? { blue3v3: { ...sourceFormations.blue3v3 } } : {}),
+      }
+    : undefined;
 
   return {
     roomId: state.roomId,

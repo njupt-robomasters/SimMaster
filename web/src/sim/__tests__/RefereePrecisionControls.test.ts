@@ -210,9 +210,10 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(render103!.isAlive).toBe(true);
 
     // Local Red 3 can damage & test combat against the force-logged-in Blue 103 immediately
+    // (Blue 103 spawns inside official Blue Base Zone, where RMUC 2027 grants 50% defense -> 40 * 0.5 = 20)
     const dealt = ref.applyRobotDamage(3, 103, 40);
-    expect(dealt).toBe(40);
-    expect(getSnapRobot(ref, 103).hp).toBe(snap103.maxHp - 40);
+    expect(dealt).toBe(20);
+    expect(getSnapRobot(ref, 103).hp).toBe(snap103.maxHp - 20);
 
     session.dispose();
   });

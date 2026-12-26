@@ -642,7 +642,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             slot = (RobotSlotId)_activeRobotId;
         }
 
-        _mcu.ApplyPlayerAction(req.Action, arenaMap, slot);
+        _mcu.ApplyPlayerAction(req.Action, arenaMap, slot, req.SpawnPosition, req.SpawnYawRad);
         if (_messenger is not null)
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: BuildMatchSnapshot()), ct: ct).ConfigureAwait(false);
     }
@@ -650,10 +650,13 @@ public sealed class EngineSessionHost : IAsyncDisposable
     internal async Task HandleRefereeCommandAsync(SimRefereeCommandPayload? req, CancellationToken ct)
     {
         if (req is null || string.IsNullOrWhiteSpace(req.Action)) return;
+        ArenaMapId arenaMap;
+        RobotSlotId slot;
         lock (_stateGate)
         {
             _matchSequence++;
-            if (string.Equals(req.Action.Trim(), "reset", StringComparison.OrdinalIgnoreCase))
+            var normalized = req.Action.Trim().ToLowerInvariant();
+            if (normalized is "reset" or "reset_match" or "reset-match")
             {
                 _resetSequence++;
                 _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
@@ -662,8 +665,11 @@ public sealed class EngineSessionHost : IAsyncDisposable
             {
                 _matchSnapshot = _matchSnapshot with { Sequence = _matchSequence };
             }
+            arenaMap = _arenaMapId;
+            slot = (RobotSlotId)_activeRobotId;
         }
 
+        _mcu.ApplyRefereeResetPose(req.Action, req.TargetId, arenaMap, slot, req.SpawnPosition, req.SpawnYawRad);
         _mcu.PushInputsSnapshot();
         if (_messenger is not null)
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: BuildMatchSnapshot()), ct: ct).ConfigureAwait(false);

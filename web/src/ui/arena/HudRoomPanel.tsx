@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  DEFAULT_BLUE_3V3_FORMATION,
+  DEFAULT_RED_3V3_FORMATION,
+  assign3v3FormationSlotWithSwap,
   assignFormationSlotWithSwap,
-  createDefaultMatchFormations,
   createDefaultTeamFormation,
+  formations3v3Equal,
+  resolveTeam3v3Formation,
   type ArenaId,
+  type Formation3v3SlotKey,
   type FormationSlotKey,
   type FormationTeam,
   type LobbyRules,
@@ -363,24 +368,60 @@ export function HudRoomPanel({
     syncFormationsToRoom(activeSession.getStartingFormations());
   };
 
+  const handleAssign3v3FormationSlot = (team: FormationTeam, slot: Formation3v3SlotKey, robotId: number) => {
+    if (team === 'red' && !formationPerms.canEditRed) return;
+    if (team === 'blue' && !formationPerms.canEditBlue) return;
+    if (isLiveMultiplayerRoom()) {
+      const current3v3 = resolveTeam3v3Formation(formations, team);
+      const nextTeam3v3 = assign3v3FormationSlotWithSwap(current3v3, slot, robotId);
+      const default3v3 = team === 'red' ? DEFAULT_RED_3V3_FORMATION : DEFAULT_BLUE_3V3_FORMATION;
+      const key = team === 'red' ? 'red3v3' : 'blue3v3';
+      const nextAll: MatchStartingFormations = { ...formations };
+      if (formations3v3Equal(nextTeam3v3, default3v3)) {
+        delete nextAll[key];
+      } else {
+        nextAll[key] = nextTeam3v3;
+      }
+      activeMultiplayer?.updateStartingFormations?.(nextAll, team);
+      return;
+    }
+    activeSession.set3v3FormationSlot(team, slot, robotId);
+    syncFormationsToRoom(activeSession.getStartingFormations());
+  };
+
   const handleResetFormations = (team?: FormationTeam) => {
     if (!formationPerms.canResetAny) return;
     if (team === 'red' && !formationPerms.canEditRed) return;
     if (team === 'blue' && !formationPerms.canEditBlue) return;
     const targetTeam = team ?? (formationPerms.canEditRed && formationPerms.canEditBlue ? undefined : formationPerms.canEditRed ? 'red' : 'blue');
     if (isLiveMultiplayerRoom()) {
-      const nextAll: MatchStartingFormations = targetTeam
-        ? { ...formations, [targetTeam]: createDefaultTeamFormation(targetTeam) }
-        : createDefaultMatchFormations();
+      let nextAll: MatchStartingFormations;
+      if (arenaId === 'rmul2027_3v3') {
+        nextAll = { ...formations };
+        if (!targetTeam || targetTeam === 'red') delete nextAll.red3v3;
+        if (!targetTeam || targetTeam === 'blue') delete nextAll.blue3v3;
+      } else {
+        nextAll = targetTeam
+          ? { ...formations, [targetTeam]: createDefaultTeamFormation(targetTeam) }
+          : {
+              ...formations,
+              red: createDefaultTeamFormation('red'),
+              blue: createDefaultTeamFormation('blue'),
+            };
+      }
       activeMultiplayer?.updateStartingFormations?.(nextAll, targetTeam);
-      if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
-      if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
+      if (arenaId !== 'rmul2027_3v3') {
+        if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
+        if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
+      }
       pushToast('info', '已恢复默认出生排布', 2400, 'room:formation');
       return;
     }
-    const nextAll = activeSession.resetTeamFormation(targetTeam);
-    if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
-    if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
+    const nextAll = activeSession.resetTeamFormation(targetTeam, arenaId);
+    if (arenaId !== 'rmul2027_3v3') {
+      if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
+      if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
+    }
     syncFormationsToRoom(nextAll);
     pushToast('info', '已恢复默认出生排布', 2400, 'room:formation');
   };
@@ -584,8 +625,9 @@ export function HudRoomPanel({
             </div>
           ) : (
             <RoomFormationSection
-              formations={formations} canManageRoom={canManageRoom} viewerTeam={viewerTeam}
-              onAssignSlot={handleAssignFormationSlot} onResetDefault={handleResetFormations}
+              arenaId={arenaId} formations={formations} canManageRoom={canManageRoom} viewerTeam={viewerTeam}
+              onAssignSlot={handleAssignFormationSlot} onAssign3v3Slot={handleAssign3v3FormationSlot}
+              onResetDefault={handleResetFormations}
             />
           )}
         </div>

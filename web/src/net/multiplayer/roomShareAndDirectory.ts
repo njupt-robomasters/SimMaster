@@ -89,6 +89,7 @@ export interface HostRoomOptions {
   allowJoin?: boolean;
   rules?: Partial<LobbyRules>;
   robotParameters?: RobotParametersStateMsg;
+  startingFormations?: MatchStartingFormations;
   broadcastInLobby?: boolean;
   roomCode?: string;
   customRelays?: CustomRelayHints;
@@ -438,6 +439,8 @@ export function cloneMultiplayerSnapshot(snap: MultiplayerSnapshot): Multiplayer
     startingFormations: {
       red: { ...snap.startingFormations.red },
       blue: { ...snap.startingFormations.blue },
+      ...(snap.startingFormations.red3v3 ? { red3v3: { ...snap.startingFormations.red3v3 } } : {}),
+      ...(snap.startingFormations.blue3v3 ? { blue3v3: { ...snap.startingFormations.blue3v3 } } : {}),
     },
     propStates: snap.propStates.map((p) => ({ ...p })),
   };

@@ -208,12 +208,16 @@ export interface SimPlayerActionPayload {
   action: string;
   amount?: number | null;
   robotId?: number | null;
+  spawnPosition?: Vec3Tuple | null;
+  spawnYawRad?: number | null;
 }
 
 export interface SimRefereeCommandPayload {
   action: string;
   targetId?: number | null;
   value?: number | null;
+  spawnPosition?: Vec3Tuple | null;
+  spawnYawRad?: number | null;
 }
 
 export interface SimPropSyncPayload {
@@ -255,6 +259,8 @@ export interface McuStartHilPayload {
   supplyVoltage?: number | null;
   batteryResistanceMilliOhm?: number | null;
   publishHz?: number | null;
+  spawnPosition?: Vec3Tuple | null;
+  spawnYawRad?: number | null;
 }
 
 export interface McuStopHilPayload {

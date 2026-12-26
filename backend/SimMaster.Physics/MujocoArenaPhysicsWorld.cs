@@ -313,14 +313,34 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
         {
             ArenaMapId.Arena7v7 => num switch
             {
-                1 => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw),
+                // Official 2x2 starting formation inside Base/Start Zone:
+                // frontLeft=3 (10.34, -0.52), frontRight=7 (10.34, +0.52),
+                // rearLeft=4 (11.92, -1.31), rearRight=1 (11.92, +1.31), aerial=6 (12.68, -0.76).
+                3 => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw),
+                7 => (new Vector3(10.34f * sign, 0.52f * sign, 0f), yaw),
                 4 => (new Vector3(11.92f * sign, -1.31f * sign, 0f), yaw),
-                7 => (new Vector3(9.45f * sign, -2.20f * sign, 0f), yaw),
-                _ => (new Vector3(5.95f * sign, -2.20f * sign, 0f), yaw)
+                1 => (new Vector3(11.92f * sign, 1.31f * sign, 0f), yaw),
+                6 => (new Vector3(12.68f * sign, -0.76f * sign, 0f), yaw),
+                _ => (new Vector3(10.34f * sign, -0.52f * sign, 0f), yaw)
             },
-            ArenaMapId.Arena3v3 => (new Vector3(4.35f * sign, -2.20f * sign, 0f), yaw),
+            ArenaMapId.Arena3v3 => num switch
+            {
+                // Official 3V3 1x3 horizontal row along start-zone long edge (Y = -1.50 Red / +1.50 Blue),
+                // facing arena short edge (+Y Red / -Y Blue): left=7, center=3, right=1.
+                7 => (new Vector3(3.97f * sign, -1.50f * sign, 0f), isRed ? MathF.PI * 0.5f : -MathF.PI * 0.5f),
+                3 => (new Vector3(4.75f * sign, -1.50f * sign, 0f), isRed ? MathF.PI * 0.5f : -MathF.PI * 0.5f),
+                1 => (new Vector3(5.53f * sign, -1.50f * sign, 0f), isRed ? MathF.PI * 0.5f : -MathF.PI * 0.5f),
+                _ => (new Vector3(4.75f * sign, -1.50f * sign, 0f), isRed ? MathF.PI * 0.5f : -MathF.PI * 0.5f)
+            },
             ArenaMapId.Arena1v1 => (new Vector3(1.55f * sign, -1.55f * sign, 0f), yaw),
-            _ => (new Vector3(2.0f * sign, 0f, 0f), yaw)
+            _ => num switch
+            {
+                3 => (new Vector3(2.0f * sign, -0.9f * sign, 0f), yaw),
+                7 => (new Vector3(2.0f * sign, 0.9f * sign, 0f), yaw),
+                4 => (new Vector3(3.4f * sign, -0.9f * sign, 0f), yaw),
+                1 => (new Vector3(3.4f * sign, 0.9f * sign, 0f), yaw),
+                _ => (new Vector3(2.0f * sign, 0f, 0f), yaw)
+            }
         };
     }
 

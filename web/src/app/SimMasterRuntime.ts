@@ -206,6 +206,7 @@ export class SimMasterRuntime {
     });
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
+      resolveSpawnPose: (robotId) => this.session.resolveSpawnPose(robotId),
       onDeepLinkJoinCode: (code) => {
         void joinRoomByCodeAndSync(
           this.multiplayer,

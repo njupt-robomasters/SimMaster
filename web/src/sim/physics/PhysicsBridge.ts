@@ -334,27 +334,23 @@ export class PhysicsBridge {
     }
   }
 
-  returnToSpawn(robotId: number): void {
-    this.fallback.returnToSpawn(robotId);
+  setAssignedSpawnPose(robotId: number, pose: RobotSpawnPose): void {
+    this.fallback.setAssignedSpawnPose(robotId, pose);
+  }
+
+  returnToSpawn(robotId: number, customSpawn?: RobotSpawnPose): void {
+    this.fallback.returnToSpawn(robotId, customSpawn);
     const s = this.fallback.getRobotState(robotId);
     if (!s) return;
+    const targetPose: RobotSpawnPose = {
+      position: { ...s.position },
+      yawRad: yawFromQuat(s.orientation),
+    };
     if (this.wasmReady && this.worker && robotId === this.localRobotId) {
       this.pendingSpawnPoses.delete(robotId);
-      const msg: WorkerResetPoseRequest = {
-        type: 'set-pose',
-        position: s.position,
-        yawRad: yawFromQuat(s.orientation),
-        gimbalWorldYawRad: s.gimbalWorldYawRad,
-        gimbalPitchRad: 0,
-      };
-      this.discardInFlightState = this.workerBusy;
-      this.worker.postMessage(msg);
-      this.latestWorkerState = null;
+      this.postWorkerSpawnPose(targetPose);
     } else if (!this.wasmReady) {
-      this.pendingSpawnPoses.set(robotId, {
-        position: { ...s.position },
-        yawRad: yawFromQuat(s.orientation),
-      });
+      this.pendingSpawnPoses.set(robotId, targetPose);
     }
   }
 
@@ -378,6 +374,7 @@ export class PhysicsBridge {
     };
 
     if (this.fallback.hasRobot(robotId)) {
+      this.fallback.setAssignedSpawnPose(robotId, recordedPose);
       this.fallback.setRobotPoseDirect(
         robotId,
         recordedPose.position,
@@ -452,6 +449,9 @@ export class PhysicsBridge {
       gimbalWorldYawRad: pose.yawRad,
       gimbalPitchRad: 0,
     };
+    this.pendingWorkerDtSec = 0;
+    this.pendingWorkerJumpEdge = false;
+    this.pendingWorkerOverpowerTripped = false;
     this.discardInFlightState = this.workerBusy;
     this.worker.postMessage(msg);
     this.latestWorkerState = null;
