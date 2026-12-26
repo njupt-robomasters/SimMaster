@@ -21,7 +21,9 @@ import {
 import type {
   MujocoWorkerOutbound,
   WorkerLoadSceneRequest,
+  WorkerObstaclePush,
   WorkerResetPoseRequest,
+  WorkerRobotObstacle,
   WorkerStateResponse,
   WorkerStepRequest,
 } from './mujoco.worker';
@@ -129,6 +131,8 @@ export class PhysicsBridge {
   private lastWorkerStepMs = 0;
   private latestWorkerState: WorkerStateResponse | null = null;
   private pendingWorkerOverpowerTripped = false;
+  private pendingWorkerPushedObstacles: WorkerObstaclePush[] = [];
+  private lastAuthoritativeRemoteIds = new Set<number>();
   private latestProps: RenderPropState | undefined;
   private parameters: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
   private localRobotId = 0;
@@ -213,6 +217,16 @@ export class PhysicsBridge {
 
   getFallbackWorld(): KinematicFallbackWorld {
     return this.fallback;
+  }
+
+  /** Synchronizes alive/on-field collidable robot IDs across both fallback and MuJoCo WASM worlds. */
+  setCollidableRobotIds(ids: ReadonlySet<number> | null): void {
+    this.fallback.setCollidableRobotIds(ids);
+  }
+
+  /** Returns the manifest-derived cylinder obstacle descriptor for a robot (or null if absent/dead). */
+  buildRobotObstacle(robotId: number, pushable = false): WorkerRobotObstacle | null {
+    return this.fallback.getRobotObstacleDescriptor(robotId, pushable);
   }
 
   getArenaCollider(): ArenaBallisticsCollider | null {
@@ -327,7 +341,12 @@ export class PhysicsBridge {
         yawRad: yawFromQuat(s.orientation),
         gimbalWorldYawRad: s.gimbalWorldYawRad,
         gimbalPitchRad: s.gimbalPitchRad,
+        remoteObstacles: this.fallback.getAllActiveObstacles(
+          robotId,
+          this.lastAuthoritativeRemoteIds,
+        ),
       };
+      this.pendingWorkerPushedObstacles = [];
       this.discardInFlightState = this.workerBusy;
       this.worker.postMessage(msg);
       this.latestWorkerState = null;
@@ -435,6 +454,7 @@ export class PhysicsBridge {
     this.pendingWorkerDtSec = 0;
     this.pendingWorkerJumpEdge = false;
     this.pendingWorkerOverpowerTripped = false;
+    this.pendingWorkerPushedObstacles = [];
     this.latestWorkerState = null;
 
     this.spawnRobot(robotId, manifest, spawn);
@@ -448,10 +468,15 @@ export class PhysicsBridge {
       yawRad: pose.yawRad,
       gimbalWorldYawRad: pose.yawRad,
       gimbalPitchRad: 0,
+      remoteObstacles: this.fallback.getAllActiveObstacles(
+        this.localRobotId,
+        this.lastAuthoritativeRemoteIds,
+      ),
     };
     this.pendingWorkerDtSec = 0;
     this.pendingWorkerJumpEdge = false;
     this.pendingWorkerOverpowerTripped = false;
+    this.pendingWorkerPushedObstacles = [];
     this.discardInFlightState = this.workerBusy;
     this.worker.postMessage(msg);
     this.latestWorkerState = null;
@@ -490,6 +515,8 @@ export class PhysicsBridge {
     this.pendingWorkerJumpEdge = false;
     this.latestWorkerState = null;
     this.pendingWorkerOverpowerTripped = false;
+    this.pendingWorkerPushedObstacles = [];
+    this.lastAuthoritativeRemoteIds.clear();
     this.lastError = null;
     this.pendingUpgradePromise = null;
     // Claim monotonic load epoch synchronously BEFORE any async fetch so superseded loads can never
@@ -557,6 +584,11 @@ export class PhysicsBridge {
     const effectivePowerLimitEnabled =
       powerLimitEnabled && !this.parameters.chassisUnlimitedPower;
     this.lastPowerLimitEnabled = effectivePowerLimitEnabled;
+    const authoritativeRemoteIds = new Set<number>();
+    if (remoteMotion) {
+      for (const r of remoteMotion) authoritativeRemoteIds.add(r.robotId);
+    }
+    this.lastAuthoritativeRemoteIds = authoritativeRemoteIds;
 
     if (this.wasmReady && this.worker) {
       // WASM IS AUTHORITATIVE FOR THE LOCAL ROBOT — NEVER dual-step fallback chassis!
@@ -586,7 +618,14 @@ export class PhysicsBridge {
         }
       }
 
-      // 2. Update local gimbal aim & stance ONLY (localDtSec=0 skips fake fallback energy!)
+      // 2. Apply any contact pushes from WASM onto locally simulated standing robots before stepping them
+      if (this.pendingWorkerPushedObstacles.length > 0) {
+        const pushes = this.pendingWorkerPushedObstacles;
+        this.pendingWorkerPushedObstacles = [];
+        this.fallback.applyObstaclePushes(pushes, worldDtSec, authoritativeRemoteIds);
+      }
+
+      // 3. Update local gimbal aim & stance ONLY (localDtSec=0 skips fake fallback energy!)
       this.fallback.applyLocalGimbalOnly(
         localRobotId,
         0,
@@ -597,10 +636,11 @@ export class PhysicsBridge {
       localOverpowerTripped = this.pendingWorkerOverpowerTripped;
       this.pendingWorkerOverpowerTripped = false;
 
-      // 3. Step ONLY remote/AI robots in KinematicFallbackWorld at 1.0x world clock
+      // 4. Step ONLY remote/idle robots in KinematicFallbackWorld at 1.0x world clock
       this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
 
-      // 4. Dispatch next authoritative MuJoCo WASM step with real ChassisEnergy2027 power policy.
+      // 5. Dispatch next authoritative MuJoCo WASM step with real ChassisEnergy2027 power policy
+      //    and live collidable obstacle descriptors for all other alive/on-field robots.
       // Accumulate dt and edge-triggered Space jump whenever the worker is busy so high-Hz
       // displays never drop jumps or lose physics time.
       const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
@@ -621,6 +661,10 @@ export class PhysicsBridge {
           const workerCutSeconds = this.latestWorkerState?.chassisCutSeconds ?? 0;
           const drivePowered = this.localDrivePowered && this.localExternalCutSeconds <= 0;
           const driveCutActive = !drivePowered || workerCutSeconds > 0;
+          const remoteObstacles = this.fallback.getAllActiveObstacles(
+            localRobotId,
+            authoritativeRemoteIds,
+          );
           this.workerBusy = true;
           const stepMsg: WorkerStepRequest = {
             type: 'step',
@@ -648,6 +692,7 @@ export class PhysicsBridge {
             powerTripEnabled: tripEnabled && effectivePowerLimitEnabled,
             drivePowered,
             props: this.latestProps,
+            remoteObstacles,
           };
           try {
             this.worker.postMessage(stepMsg);
@@ -751,6 +796,8 @@ export class PhysicsBridge {
     this.pendingWorkerJumpEdge = false;
     this.latestWorkerState = null;
     this.pendingWorkerOverpowerTripped = false;
+    this.pendingWorkerPushedObstacles = [];
+    this.lastAuthoritativeRemoteIds.clear();
     this.pendingUpgradePromise = null;
     this.pendingSpawnPoses.clear();
     this.localManifest = null;
@@ -835,6 +882,9 @@ export class PhysicsBridge {
             this.latestWorkerState = msg;
             if (msg.overpowerTripped) {
               this.pendingWorkerOverpowerTripped = true;
+            }
+            if (msg.pushedObstacles && msg.pushedObstacles.length > 0) {
+              this.pendingWorkerPushedObstacles = msg.pushedObstacles;
             }
           }
         }
@@ -1054,6 +1104,10 @@ export class PhysicsBridge {
         },
         spawnYawRad,
         collisionMeshes,
+        remoteObstacles: this.fallback.getAllActiveObstacles(
+          activeRobotId,
+          this.lastAuthoritativeRemoteIds,
+        ),
       };
       // Dispatch `load-scene` BEFORE any uncached XML collider parse so WASM compilation
       // starts immediately on the worker thread in parallel.

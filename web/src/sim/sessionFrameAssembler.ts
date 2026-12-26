@@ -498,9 +498,11 @@ export function resolveNonOverlappingSpawnPose(
 ): RobotSpawnPose {
   if (!avoidOverlap) return baseSpawn;
   const bounds = getArenaPlayableBounds(arenaId);
-  const others = physicsRobots.filter(
-    (r) => r.robotId !== robotId && Boolean(referee.getRobotInternal(r.robotId)?.isOnline),
-  );
+  const others = physicsRobots.filter((r) => {
+    if (r.robotId === robotId) return false;
+    const ref = referee.getRobotInternal(r.robotId);
+    return Boolean(ref && ref.isOnline && ref.hp > 0 && !ref.ejected);
+  });
   const isClear = (x: number, y: number) => others.every((o) => Math.hypot(o.position.x - x, o.position.y - y) >= 0.75);
   if (isClear(baseSpawn.position.x, baseSpawn.position.y)) return baseSpawn;
   const sign = robotId < 100 ? 1 : -1;

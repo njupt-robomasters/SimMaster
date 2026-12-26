@@ -8,6 +8,31 @@ import type {
 import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
 import type { SerializedArenaColliderSnapshot } from './ArenaBallisticsCollider';
 
+export interface WorkerRobotObstacle {
+  robotId: number;
+  /** Cylinder center position in MuJoCo right-handed Z-up meters. */
+  position: Vec3Tuple;
+  /** Chassis orientation quaternion (x, y, z, w). */
+  orientation: QuatTuple;
+  /** Cylinder collision radius in meters (derived from RobotManifest). */
+  radiusM: number;
+  /** Cylinder half-height in meters (derived from RobotManifest & live fold state). */
+  halfHeightM: number;
+  /** True for locally simulated idle/standing robots that can be pushed; false for authoritative remote network peers. */
+  pushable?: boolean;
+}
+
+export interface WorkerObstaclePush {
+  robotId: number;
+  /** Outward unit contact normal in XY pointing from local robot toward the obstacle. */
+  normalX: number;
+  normalY: number;
+  /** Imparted horizontal push speed along normal (m/s). */
+  pushSpeedMps: number;
+  /** Maximum observed contact overlap depth (m). */
+  penetrationM: number;
+}
+
 export interface WorkerLoadSceneRequest {
   type: 'load-scene';
   requestId: number;
@@ -19,6 +44,7 @@ export interface WorkerLoadSceneRequest {
   spawnPosition: Vec3Tuple;
   spawnYawRad: number;
   collisionMeshes: Array<{ relativePath: string; bytes: ArrayBuffer }>;
+  remoteObstacles?: readonly WorkerRobotObstacle[];
 }
 
 export interface WorkerStepRequest {
@@ -47,6 +73,7 @@ export interface WorkerStepRequest {
   powerTripEnabled?: boolean;
   drivePowered?: boolean;
   props?: RenderPropState;
+  remoteObstacles?: readonly WorkerRobotObstacle[];
 }
 
 export interface WorkerResetPoseRequest {
@@ -55,6 +82,7 @@ export interface WorkerResetPoseRequest {
   yawRad: number;
   gimbalWorldYawRad?: number;
   gimbalPitchRad?: number;
+  remoteObstacles?: readonly WorkerRobotObstacle[];
 }
 
 export interface WorkerDisposeRequest {
@@ -89,6 +117,8 @@ export interface WorkerStateResponse {
   pitchPivotWorld?: Vec3Tuple;
   /** Packed `[geomId, px, py, pz, r0..r8]` (13 floats/geom) when dynamic prop poses change. */
   dynamicPropTransforms?: Float32Array;
+  /** Reaction pushes imparted to locally simulated pushable robots during this step. */
+  pushedObstacles?: WorkerObstaclePush[];
   chassisPowerWatts: number;
   bufferEnergyJ: number;
   superCapEnergyJ: number;
@@ -109,10 +139,12 @@ export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateRespon
 // MuJoCo 3.x mjtObj enum values (matches mujoco_wasm.d.ts)
 export const MJ_OBJ_BODY = 1;
 export const MJ_OBJ_JOINT = 3;
+export const MJ_OBJ_GEOM = 5;
 export const MJ_OBJ_TENDON = 18;
 export const MJ_OBJ_ACTUATOR = 19;
 
 // Native SimMaster physics constants
+export const MAX_REMOTE_ROBOT_PROXIES = 13;
 export const MUJOCO_SUBSTEP_SEC = 0.0025; // 400 Hz
 export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
 export const MAX_LINEAR_SPEED_MPS = 12.0;
@@ -197,6 +229,26 @@ export interface RobotJointSlice {
   dofLen: number;
 }
 
+export interface RemoteProxyBinding {
+  index: number;
+  bodyId: number;
+  mocapId: number;
+  geomId: number;
+  activeRobotId: number;
+  pushable: boolean;
+  radiusM: number;
+  halfHeightM: number;
+}
+
+export interface RemoteObstacleContactInfo {
+  robotId: number;
+  /** Unit normal in XY pointing from local robot toward obstacle. */
+  nx: number;
+  ny: number;
+  maxPen: number;
+  pushable: boolean;
+}
+
 export interface RobotModelBindings {
   baseBodyId: number;
   pitchBodyId: number;
@@ -206,6 +258,9 @@ export interface RobotModelBindings {
   yawInertiaKgM2: number;
   ownedBodyIds: Set<number>;
   propBodyIds: Set<number>;
+  remoteProxies: RemoteProxyBinding[];
+  remoteProxyBodyIds: Set<number>;
+  remoteProxyByBodyId: Map<number, RemoteProxyBinding>;
   robotJointSlices: RobotJointSlice[];
   robotQposIndices: number[];
   robotDofIndices: number[];
@@ -231,6 +286,7 @@ export interface ContactGuardState {
   wallGraceSeconds: number;
   wallNormals: Array<{ x: number; y: number }>;
   separation: { x: number; y: number };
+  remoteObstacleContacts: Map<number, RemoteObstacleContactInfo>;
   safeQposSnapshot: number[];
   hasSafeSnapshot: boolean;
   circuitBreakerTrips: number;
@@ -259,6 +315,9 @@ export function createEmptyModelBindings(): RobotModelBindings {
     yawInertiaKgM2: 0.65,
     ownedBodyIds: new Set<number>(),
     propBodyIds: new Set<number>(),
+    remoteProxies: [],
+    remoteProxyBodyIds: new Set<number>(),
+    remoteProxyByBodyId: new Map<number, RemoteProxyBinding>(),
     robotJointSlices: [],
     robotQposIndices: [],
     robotDofIndices: [],
@@ -286,6 +345,7 @@ export function createInitialContactGuardState(): ContactGuardState {
     wallGraceSeconds: 0,
     wallNormals: [],
     separation: { x: 0, y: 0 },
+    remoteObstacleContacts: new Map<number, RemoteObstacleContactInfo>(),
     safeQposSnapshot: [],
     hasSafeSnapshot: false,
     circuitBreakerTrips: 0,

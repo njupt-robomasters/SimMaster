@@ -24,7 +24,7 @@ public sealed record MujocoLoadedModel(
 public static unsafe class MujocoModelBuilder
 {
     public const int MaxRemoteProxies = 13;
-    public const string BuilderSchemaVersion = "SimMaster-MuJoCo-SingleHil-v1";
+    public const string BuilderSchemaVersion = "SimMaster-MuJoCo-SingleHil-v2";
 
     public static MujocoLoadedModel LoadSingleHil(
         ArenaMapId mapId,
@@ -295,6 +295,7 @@ public static unsafe class MujocoModelBuilder
         }
 
         // Zero-DOF mocap obstacle proxies for 10-30 Hz remote robot pose injection (anti-invisible-wall collision).
+        // Compile with non-zero broadphase masks so MuJoCo registers them in the collision table; runtime parks unused slots to 0/0.
         for (int i = 0; i < MaxRemoteProxies; i++)
         {
             var parkZ = (60.0 + i * 2.0).ToString("F1", CultureInfo.InvariantCulture);
@@ -306,10 +307,10 @@ public static unsafe class MujocoModelBuilder
                     new XAttribute("name", $"remote_{i}_geom"),
                     new XAttribute("type", "cylinder"),
                     new XAttribute("size", "0.28 0.25"),
-                    new XAttribute("contype", "0"),
-                    new XAttribute("conaffinity", "0"),
+                    new XAttribute("contype", "4"),
+                    new XAttribute("conaffinity", "2"),
                     new XAttribute("group", "2"),
-                    new XAttribute("friction", "0.3 0.005 0.001"),
+                    new XAttribute("friction", "0.15 0.005 0.001"),
                     new XAttribute("solref", "0.006 1"),
                     new XAttribute("solimp", "0.95 0.99 0.001"))));
         }
