@@ -10,6 +10,7 @@ import {
   cancelOrResumeWebHandoff,
   compareProtocolOrAppVersion,
   createInitialDesktopHandoffState,
+  DEFAULT_DESKTOP_RELEASES_URL,
   DESKTOP_LAUNCH_URI,
   formatDesktopOutdatedNoticeZh,
   formatVersionMismatchMessageZh,
@@ -83,9 +84,12 @@ afterEach(() => {
 });
 
 describe('desktopHandoff zero-parameter launch URI & SemVer comparison', () => {
-  it('uses plain zero-parameter simmaster://launch URI', () => {
+  it('uses plain zero-parameter simmaster://launch URI and universal GitHub Releases page URL', () => {
     expect(DESKTOP_LAUNCH_URI).toBe('simmaster://launch');
     expect(DESKTOP_LAUNCH_URI.includes('?')).toBe(false);
+    expect(DEFAULT_DESKTOP_RELEASES_URL).toBe(
+      'https://github.com/njupt-robomasters/SimMaster/releases',
+    );
   });
 
   it('compares versions cleanly across v-prefix, build metadata, and prereleases', () => {

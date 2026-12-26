@@ -1,5 +1,5 @@
 export const DEFAULT_DESKTOP_RELEASES_URL =
-  'https://github.com/njupt-robomasters/SimMaster/releases/latest';
+  'https://github.com/njupt-robomasters/SimMaster/releases';
 export const DESKTOP_LAUNCH_URI = 'simmaster://launch';
 
 export type VersionComparisonResult = 'match' | 'local-outdated' | 'remote-outdated';

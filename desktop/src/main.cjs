@@ -31,7 +31,7 @@ const {
   cleanupUpdateBackup,
 } = require('./updater.cjs');
 
-const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest`;
+const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
 
 const PROTOCOL_SCHEME = 'simmaster';
 const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;

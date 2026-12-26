@@ -4,7 +4,7 @@
 
 ## 孵化方向索引
 
-1. **远期总路线图**：多体育馆包、QEMU 备选核、macOS、飞镖/无人机、机器人包 JS 沙箱、发布签名等总览（[roadmap.md](notes/roadmap.md)）。
+1. **远期总路线图**：多体育馆包、QEMU 备选核、macOS、飞镖/无人机、机器人包 JS 沙箱等总览（[roadmap.md](notes/roadmap.md)）。
 2. **合成视觉数据集自动采集管线**：基于 `render` RPC 离线采集工业相机无损帧 + 装甲板 4 角点 / 6-DOF / 深度 / 分割自动真值标注 + YOLO/COCO 导出（[synthetic-cv-dataset-pipeline.md](notes/synthetic-cv-dataset-pipeline.md)）。
 3. **移动端产品化（PWA & Capacitor APP）**：WebGPU 移动端现状、PWA 首推方案、Capacitor 打包与低内存画质档（[mobile-pwa-and-app-packaging.md](notes/mobile-pwa-and-app-packaging.md)）。
 4. **去中心化多跳覆盖网**：类 EasyTier 内外双环（可信骨干 vs 只读观众分发层）与拓扑诊断（[overlay-mesh-routing-rfc.md](notes/overlay-mesh-routing-rfc.md)）。

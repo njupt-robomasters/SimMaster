@@ -39,7 +39,6 @@
 - **多体育馆场馆生态包**：丰富深圳春茧 / 长沙贺龙 / 济南奥体 / 沈阳刘长春等可热加载场馆包（`.glb` + `.hdr` + 灯光配置 JSON），主程序零体积膨胀。
 - **macOS 原生适配与硬件光追验证**：补齐 macOS Electron `.dmg` 签名打包、本地 `.NET Engine`（`osx-arm64`）与（如保留 `render` 时的）Metal 后端验证。
 - **合成视觉数据集（Synthetic CV Dataset）自动采集管线**：基于 `render` RPC 采集无损 1080p 工业相机成像 + 亚毫米精确深度/语义掩码/装甲板 2D-3D 真值，一键导出自瞄神经网络训练集（详见 [synthetic-cv-dataset-pipeline.md](./synthetic-cv-dataset-pipeline.md)）。
-- **正式发布产物签名**：为 GitHub Releases 归档与 `SHA256SUMS.txt` 补齐 Cosign / GPG `.sig` 签名校验链。
 - **飞镖与无人机新赛季仿真接入** + **战队自定义 URDF 审核导入**：待地面战车全闭环成熟后立项。
 - **机器人资产包轻量 JS 脚本沙箱扩展**：允许战队在机器人资产包内通过少量受限 JS 纯函数扩展自定义电机协议、超电通信、裁判转发或直控逻辑（前端天然可用受限 Worker 沙箱，后端可选纯 C# MIT 协议 `Jint` 引擎），无需重编主程序源码。
 - **品牌氛围细节**：创建房间页右下角动态 Slogan 标语位等仪式感打磨。

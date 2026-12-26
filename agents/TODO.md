@@ -14,7 +14,7 @@
 
 ## 二、待用户拍板（❓ 待确认）
 
-- [❓ 待确认] **左下角「系统」日志盒非比赛阶段时间前缀与 2027 播报话术**：是否统一在非比赛阶段显示 `00:00` 前缀，并按官方风格扩展 2027 新规则播报话术（确认后即落地）。
+- 暂无待用户拍板事项。
 
 ---
 
@@ -27,9 +27,9 @@
   - 按 [E2E-VERIFICATION-MATRIX.md](review/E2E-VERIFICATION-MATRIX.md) 跑通关键改动面：禁用 `BroadcastChannel` 跨进程真公网 Direct-MQTT Trickle-ICE 双端联机、免安装桌面端首次冷启与 `render.exe` 60 FPS 光追热切/选卡/取消、完整 Renode 1.17.1 + VT13 + `0x0301` 自定义 UI、WSL2 USB/IP（UVC/U3V/CDC）+ MID-360 UDP 保活与零残留卸载、中文空格路径冷启、全程零 Windows 防火墙弹窗。
 - [⏳ 待完成] **Linux (`linux-x64`) 实机端到端验收**：
   - 在原生 Linux 实测 `SimMaster-*-linux-x64.zip` 解压权限位（`0o100755`）、桌面端冷启、Vulkan `render` 光追渲染出图、Renode 1.17.1 稳态倍率与原生 Linux USB/IP + `SimSensors.py` 挂载卸载链路。
-- [⏳ 待完成] **网页端线上交付与下载外链收口**：
+- [⏳ 待完成] **网页端线上交付与更新链路复验**：
   - 确认 Cloudflare Pages 生产环境（`simmaster.org`）与 `functions/api/turn-credentials.ts` 临时 TURN 凭证接口可用，验证根目录 `_headers` 缓存策略生效；
-  - 将网页端「下载桌面端」入口指向正式 GitHub Releases 下载页（替代占位提示），并校验桌面端 Magpie 自动更新针对真实 Release `SHA256SUMS.txt` 的端到端升级。
+  - 网页端「下载桌面端」已统一接入 `https://github.com/njupt-robomasters/SimMaster/releases`（兼顾预发布与正式版），发版前校验桌面端 Magpie 自动更新针对真实 Release `SHA256SUMS.txt` 的端到端升级。
 - [⏳ 待完成] **发版前独立审查官全量复查与正式打 Tag 授权**：
   - 派独立审查子智能体结合 [LIVE-BUG-DOSSIER.md](review/LIVE-BUG-DOSSIER.md) 与实机截图逐条复查无回归后，由用户明确指令触发正式 `v0.1.0` Tag 发布。
 
@@ -47,7 +47,7 @@
 | **移动端 PWA & Capacitor APP** | 标准 `/manifest.webmanifest` PWA、移动端低内存画质档与 Capacitor 打包 | [mobile-pwa-and-app-packaging.md](future/notes/mobile-pwa-and-app-packaging.md) |
 | **MCU `__WFI()` 提速与 QEMU 备选** | `rmpp` 休眠提速 + 真板 Timer 时基防踩坑；未来高并发 QEMU 备选核 | [rmpp-wfi-speedup.md](future/notes/rmpp-wfi-speedup.md) |
 | **赛事转播与仪式体验** | 赛后自动高光、AI 导播/数字人解说与实时颁奖典礼（独立扩展端） | [broadcast-ceremony.md](future/notes/broadcast-ceremony.md) |
-| **开放生态与发布签名** | 多体育馆包、macOS 适配、飞镖/无人机、车包 JS 沙箱、GitHub Releases Cosign/GPG `.sig` 签名 | [roadmap.md](future/notes/roadmap.md) |
+| **开放生态扩展** | 多体育馆包、macOS 适配、飞镖/无人机、车包 JS 沙箱 | [roadmap.md](future/notes/roadmap.md) |
 
 ---
 

@@ -381,7 +381,7 @@ describe('useAppStore capability gating & state transitions', () => {
       status: 'update-available',
       currentVersion: '0.13.0',
       latestVersion: '0.14.0',
-      releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/latest',
+      releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases',
       stage: 'idle',
     });
     expect(useAppStore.getState().desktopUpdateState?.latestVersion).toBe('0.14.0');
