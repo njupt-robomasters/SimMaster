@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import type { RoomMemberView } from '@/contracts';
+import { NatBadge } from '@/ui/common/NatBadge';
+import { useNatReport } from '@/ui/common/useNatProbe';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
 import {
   formatMemberDisplayUid,
@@ -63,6 +65,7 @@ export function RoomMembersAndAdminsSection({
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const localNat = useNatReport()?.natType;
   const [uidPopoverState, setUidPopoverState] = useState<{
     peerId: string;
     left: number;
@@ -203,7 +206,7 @@ export function RoomMembersAndAdminsSection({
                 : isSelf ? 'bg-[#112236]/95 border-[#2C4E73]' : 'bg-[#111C2D]/90 border-[#253A54]'
           }`}
         >
-          <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-nowrap">
+          <div className="flex items-center gap-1 min-w-0 flex-1 flex-nowrap">
             <span className="w-[3px] h-[20px] rounded-[1px] shrink-0" style={{ backgroundColor: seat.color }} />
             <span className="px-1.5 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
               {seat.full}
@@ -235,6 +238,9 @@ export function RoomMembersAndAdminsSection({
             ) : m.isAdmin ? (
               <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#271F45] border border-[#8B5CF6]/70 text-[9.5px] font-semibold text-[#C4B5FD] shrink-0 whitespace-nowrap">管理员</span>
             ) : null}
+            {showAuthoritySection && (
+              <NatBadge peerId={m.peerId} type={isSelf ? localNat ?? m.natType : m.natType} />
+            )}
             {isSelf && (
               <span
                 className="inline-flex items-center rounded-[4px] px-1.5 py-[0.5px] text-[9.6px] font-semibold border border-[#2ECC71]/60 bg-[#2ECC71]/16 text-[#6EE7A8] shrink-0 whitespace-nowrap"
@@ -250,11 +256,11 @@ export function RoomMembersAndAdminsSection({
             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
               {!isSelf && badge && (
                 <span
-                  className="inline-flex items-center rounded-[4px] px-1.5 py-[0.5px] text-[9.6px] font-semibold font-mono whitespace-nowrap"
+                  className="inline-flex items-center rounded-[4px] px-1 py-[0.5px] text-[9.6px] font-semibold font-mono whitespace-nowrap"
                   style={{ color: badge.color, backgroundColor: badge.bg, border: `1px solid ${badge.border}` }}
                   data-member-link-badge={m.peerId}
                 >
-                  {badge.label}
+                  <span className="max-w-[90px] truncate" title={badge.label}>{badge.label}</span>
                 </span>
               )}
               {canToggleAdmin ? (

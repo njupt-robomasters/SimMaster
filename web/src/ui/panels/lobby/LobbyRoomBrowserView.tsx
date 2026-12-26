@@ -15,6 +15,7 @@ import { identityService } from '@/identity';
 import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
+import { LobbyNatStatus, RoomNatSummary } from './LobbyNatStatus';
 import {
   ChamferPanel,
   ControlHintStrip,
@@ -357,6 +358,7 @@ export function LobbyRoomBrowserView({
                 : t('web.lobby.directLocked')}
             </span>
           </div>
+          <RoomNatSummary summary={room.natSummary} />
         </div>
 
         <div className="flex items-center shrink-0">
@@ -518,16 +520,19 @@ export function LobbyRoomBrowserView({
                   {rooms.length}
                 </span>
               </div>
-              <TacticalButton
-                variant="ghost"
-                size="xs"
-                loading={refreshing}
-                leftIcon={<RefreshCw className="w-3 h-3" />}
-                data-lobby-refresh-btn
-                onClick={() => void handleRefresh()}
-              >
-                {isEn ? 'Refresh' : '刷新列表'}
-              </TacticalButton>
+              <div className="inline-flex items-center gap-2 shrink-0">
+                <LobbyNatStatus />
+                <TacticalButton
+                  variant="ghost"
+                  size="xs"
+                  loading={refreshing}
+                  leftIcon={<RefreshCw className="w-3 h-3" />}
+                  data-lobby-refresh-btn
+                  onClick={() => void handleRefresh()}
+                >
+                  {isEn ? 'Refresh' : '刷新列表'}
+                </TacticalButton>
+              </div>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto sm-scroll pr-0.5" data-lobby-room-list>

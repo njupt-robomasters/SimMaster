@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NatReport } from '@/contracts/NatTypes';
+import type { RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import { I18nProvider } from '@/i18n';
+import { natTypeDetector } from '@/net/NatTypeDetector';
+import { DEFAULT_TURN_CONFIG } from '@/net/TurnCredentialResolver';
+import { useAppStore } from '@/store';
+import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
+import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
+import { SystemNetworkAndToolsTab } from '../SystemNetworkAndToolsTab';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const urls = ['stun:one.example:3478', 'stun:two.example:3478'];
+const sample: NatReport = {
+  natType: 'NAT1-3',
+  mappingConsistent: true,
+  hasPublicIPv6: true,
+  relayAvailable: null,
+  stunResults: urls.map((url) => ({
+    url, reachable: true, address: '203.0.113.5', port: 45200, elapsedMs: 28, error: null,
+  })),
+  iceCandidateErrors: [],
+  measuredAtMs: 1980000000000,
+};
+
+const room: RoomDirectoryEntry = {
+  roomId: 'room_nat', roomCode: '555123', roomName: 'Net', hostName: 'Host',
+  arenaId: 'rmuc2027_7v7', venueId: 'default_studio', format: '7V7',
+  memberCount: 4, maxMembers: 14, hasPassword: false, allowDirectControl: true,
+  source: 'webrtc-public', lastSeenMs: 1980000000000,
+};
+
+let container: HTMLDivElement;
+let root: Root;
+let snapshot: NatReport | null;
+const listeners = new Set<(report: NatReport) => void>();
+
+function publish(report: NatReport) {
+  snapshot = report;
+  listeners.forEach((listener) => listener(report));
+  return report;
+}
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  useAppStore.getState().resetStore();
+  useAppStore.getState().setTurnConfig({ ...DEFAULT_TURN_CONFIG, stunUrls: urls });
+  snapshot = null;
+  vi.spyOn(natTypeDetector, 'getSnapshot').mockImplementation(() => snapshot);
+  vi.spyOn(natTypeDetector, 'subscribe').mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  vi.spyOn(natTypeDetector, 'detect').mockImplementation(async () => publish(sample));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  useAppStore.getState().resetStore();
+  expect(listeners.size).toBe(0);
+});
+
+async function mount(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'zh-CN') {
+  await act(async () => {
+    root.render(<I18nProvider language={language} loadDictionary={async () => ({})}>{node}</I18nProvider>);
+  });
+}
+
+async function click(selector: string) {
+  await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+}
+
+describe('shared NAT diagnostics', () => {
+  it('keeps STUN first across all three modes and probes the edited list without dropping typed commas', async () => {
+    await mount(<SystemNetworkAndToolsTab />);
+    const section = container.querySelector('[data-system-turn-section]')!;
+    const stun = section.querySelector<HTMLInputElement>('[data-ice-urls="stun"]')!;
+    const tabs = section.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(tabs).toHaveLength(3);
+    expect(section.querySelector('[data-turn-collapse-btn]')).toBeNull();
+    for (const index of [1, 2, 0]) {
+      act(() => tabs[index].click());
+      expect(section.querySelector('input')).toBe(stun);
+      expect(section.querySelectorAll('input')).toHaveLength([1, 2, 4][index]);
+      expect(stun.value).toBe(urls.join(', '));
+    }
+    const input = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(stun, value);
+      stun.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    input(urls[0] + ',');
+    expect(stun.value).toBe(urls[0] + ',');
+    input(stun.value + urls[1]);
+    expect(natTypeDetector.detect).not.toHaveBeenCalled();
+    await click('[data-nat-test-btn]');
+    expect(natTypeDetector.detect).toHaveBeenCalledWith(urls.map((url) => ({ urls: url })), true);
+    const details = container.querySelector('[data-nat-results]')!;
+    expect(details.textContent).toContain('NAT1-3');
+    expect(details.textContent).toContain('浏览器无法细分');
+    expect(details.textContent).toContain('公网 IPv6已检测到');
+    expect(details.querySelectorAll('[data-nat-stun]')).toHaveLength(2);
+    expect(details.textContent).toContain('203.0.113.5:45200');
+    expect(details.textContent).toContain('28 ms');
+    act(() => tabs[2].click());
+    expect(container.querySelector('[data-nat-results]')).toBeNull();
+    await click('[data-nat-test-btn]');
+    expect(container.querySelector('[data-nat-turn-status]')?.textContent).toContain('检查地址和密钥');
+  });
+
+  it('reports redacted socket evidence, concurrent ICE errors and unconfigured CF credentials separately', async () => {
+    useAppStore.getState().patchTurnConfig({ mode: 'cf-functions' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'TURN_NOT_CONFIGURED' }), { status: 503 })));
+    vi.mocked(natTypeDetector.detect).mockImplementation(async () => publish({
+      ...sample, natType: 'unknown', mappingConsistent: null,
+      iceCandidateErrors: [{ url: urls[1], errorCode: 701, errorText: 'Host lookup failed' }],
+    }));
+    await mount(<SystemNetworkAndToolsTab />, 'en-US');
+    await click('[data-nat-test-btn]');
+    const result = container.querySelector('[data-nat-results]')!;
+    expect(result.textContent).toContain('NAT unknown');
+    expect(result.textContent).toContain('STUN responded');
+    expect(result.textContent).toContain('Too few samples');
+    expect(result.textContent).toContain('Not configured');
+    expect(result.querySelector('details')?.textContent).toContain('701 Host lookup failed');
+    expect(result.textContent).not.toContain('TURN_NOT_CONFIGURED');
+    expect(result.textContent).not.toContain('NAT4');
+  });
+
+  it('shows a TURN allocation and a failed STUN server independently', async () => {
+    useAppStore.getState().patchTurnConfig({ mode: 'host-local-secret', turnUrls: ['turn:relay.example:3478'], sharedSecret: 'test' });
+    vi.mocked(natTypeDetector.detect).mockImplementation(async () => publish({
+      ...sample, natType: 'NAT4', mappingConsistent: false, relayAvailable: true,
+      stunResults: [...sample.stunResults, {
+        url: 'stun:slow.example', reachable: false, elapsedMs: 4500, error: 'timeout', address: null, port: null,
+      }],
+    }));
+    await mount(<SystemNetworkAndToolsTab />);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-nat-test-btn]')!.click();
+      await vi.waitFor(() => expect(natTypeDetector.detect).toHaveBeenCalledTimes(1));
+    });
+    expect(vi.mocked(natTypeDetector.detect).mock.calls[0][0][2].urls).toEqual(['turn:relay.example:3478']);
+    const result = container.querySelector('[data-nat-results]')!;
+    expect(result.textContent).toContain('跨网联机建议使用 TURN 中继');
+    expect(result.textContent).toContain('TURN 中继可用');
+    expect(result.textContent).toContain('4500 ms超时');
+  });
+
+  it('probes once on entering the lobby, refreshes on request, and renders only the reported counts per room', async () => {
+    useAppStore.getState().setRooms([
+      { ...room, natSummary: { NAT1: 1, NAT2: 0, NAT3: 2, NAT4: 1 } },
+      { ...room, roomId: 'legacy' },
+    ]);
+    await mount(<UnifiedMultiplayerLobby />);
+    const rows = container.querySelectorAll('[data-lobby-nat-summary]');
+    expect(rows[0].textContent).toBe('NAT1 1人 · NAT3 2人 · NAT4 1人');
+    expect(rows[1].textContent).toBe('NAT 待测');
+    expect(natTypeDetector.detect).toHaveBeenCalledTimes(1);
+    expect(natTypeDetector.detect).toHaveBeenCalledWith(expect.any(Array), false);
+    vi.mocked(natTypeDetector.detect).mockImplementationOnce(async () => publish({ ...sample, natType: 'NAT1' }));
+    await click('[data-lobby-nat-retest]');
+    expect(natTypeDetector.detect).toHaveBeenLastCalledWith(expect.any(Array), true);
+    expect(container.querySelector('[data-lobby-nat-retest]')?.textContent).toContain('NAT1');
+    expect(container.textContent).not.toContain('203.0.113.5');
+  });
+
+  it('shows member, local and spectator badges to non-admins, updates from the probe and portals the tooltip', async () => {
+    const member: RoomMemberView = {
+      peerId: 'local', publicPlayerId: '1000-0000-0001', displayName: 'Local',
+      role: 0, robotId: 3, profileId: 'wheel_leg', isReady: true,
+      isOwner: false, isAdmin: false, isOnline: true, isVerifiedIdentity: true,
+      connectionPath: 'lan-direct', rttMs: 8, hasLocalEngine: false,
+    };
+    const users: RoomMemberView[] = [
+      member,
+      { ...member, peerId: 'host', publicPlayerId: '1000-0000-0002', robotId: 4, isOwner: true, natType: 'NAT1' },
+      { ...member, peerId: 'spectator', publicPlayerId: '1000-0000-0003', role: 1, robotId: 0, natType: 'NAT4' },
+    ];
+    useAppStore.getState().setCurrentRoom(room);
+    useAppStore.getState().setRoomMembers(users);
+    await mount(<HudRoomPanel defaultExpanded />);
+    expect(document.querySelectorAll('[data-member-nat]')).toHaveLength(3);
+    expect(document.querySelector('[data-member-nat="host"]')?.textContent).toBe('NAT1');
+    act(() => { publish(sample); });
+    expect(document.querySelector('[data-member-nat="local"]')?.textContent).toBe('NAT1-3');
+    const badge = document.querySelector('[data-member-nat="spectator"]')!;
+    expect(badge.textContent).toBe('NAT4');
+    act(() => { badge.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+    const tip = document.querySelector('[role="tooltip"]')!;
+    expect(tip.parentElement).toBe(document.body);
+    expect(tip.textContent).toContain('对称型网络');
+    expect(tip.textContent).toContain('TURN');
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(natTypeDetector.detect).not.toHaveBeenCalled();
+  });
+});
