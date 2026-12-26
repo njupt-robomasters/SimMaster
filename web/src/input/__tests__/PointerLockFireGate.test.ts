@@ -506,6 +506,37 @@ describe('PointerLockFireGate — Strict "Lock First, Fire Only on Subsequent Cl
     adapter.detach();
   });
 
+  it('still allows native requestPointerLock on non-secure LAN HTTP when browser supports the API', () => {
+    const { winStub, docStub, canvasStub, requestPointerLock } = createDomStubs({
+      hasPointerLockApi: true,
+      isSecureContext: false,
+      requestPointerLockImpl: () => {
+        docStub.pointerLockElement = canvasStub;
+        docStub.dispatch('pointerlockchange', {});
+      },
+    });
+    const adapter = new InputAdapter({ initialCameraMode: 1 });
+    adapter.attach(
+      canvasStub as unknown as HTMLElement,
+      winStub as unknown as Window,
+      docStub as unknown as Document,
+    );
+
+    expect(adapter.canUsePointerLock()).toBe(true);
+    canvasStub.dispatch('pointerdown', {
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+      target: canvasStub,
+    });
+    expect(requestPointerLock).toHaveBeenCalledTimes(1);
+    expect(adapter.isPointerLocked()).toBe(true);
+    adapter.detach();
+  });
+
   it('never fires when sync void requestPointerLock silently fails to acquire document.pointerLockElement', () => {
     let shouldGrant = false;
     const { winStub, docStub, canvasStub, requestPointerLock } = createDomStubs({

@@ -337,7 +337,7 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
     expect(useAppStore.getState().screen).toBe('arena');
 
-    // 8. Multiplayer Host (isHost=true) shows host handover warning & confirms leave
+    // 7.5. Multiplayer Host alone in room (0 other members) shows room-close message instead of host handover
     act(() => {
       useAppStore.getState().setIdentity({
         version: 1,
@@ -349,6 +349,18 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
         algorithm: 'Ed25519',
         createdAtIso: '2026-01-01T00:00:00.000Z',
       });
+      useAppStore.getState().setCurrentRoom({ ...SAMPLE_ROOM, memberCount: 1 });
+      useAppStore.getState().setRoomMembers([SAMPLE_MEMBERS[0]]);
+    });
+    pressEscape();
+    const soloHostModal = container.querySelector('[data-arena-esc-modal]');
+    expect(soloHostModal).not.toBeNull();
+    expect(soloHostModal!.textContent).toContain('当前房间仅您一人，退出后将关闭房间');
+    expect(soloHostModal!.textContent).not.toContain('移交其他成员');
+    pressEscape();
+
+    // 8. Multiplayer Host (isHost=true) with other members shows host handover warning & confirms leave
+    act(() => {
       useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
       useAppStore.getState().setRoomMembers(SAMPLE_MEMBERS);
     });

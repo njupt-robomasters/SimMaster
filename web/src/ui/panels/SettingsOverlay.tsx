@@ -99,12 +99,18 @@ export function SettingsOverlay({
   if (!isOpen) return null;
 
   if (resolvedMode === 'esc-confirm') {
+    const localPlayerId = identity?.publicPlayerId;
     const resolvedIsHost =
       hostOverride ??
-      deriveIsMultiplayerHost({ currentRoom, roomMembers, hostMigration, localPublicPlayerId: identity?.publicPlayerId });
+      deriveIsMultiplayerHost({ currentRoom, roomMembers, hostMigration, localPublicPlayerId: localPlayerId });
+    const hasOtherMembers =
+      roomMembers.length > 0
+        ? roomMembers.some((member) => !localPlayerId || member.publicPlayerId !== localPlayerId)
+        : (currentRoom?.memberCount ?? 1) > 1;
     return (
       <ArenaEscConfirmModal
         isHost={resolvedIsHost}
+        hasOtherMembers={hostOverride !== undefined ? true : hasOtherMembers}
         onCancel={handleClose}
         onConfirm={() => {
           handleClose();

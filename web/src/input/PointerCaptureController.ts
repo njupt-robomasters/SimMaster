@@ -274,8 +274,7 @@ export class PointerCaptureController {
   public canUsePointerLock(canDrive: boolean): boolean {
     if (!canDrive) return false;
     const target = this.pointerTarget ?? this.hostDocument?.documentElement;
-    if (!target || typeof target.requestPointerLock !== 'function') return false;
-    return !(this.hostWindow && this.hostWindow.isSecureContext === false);
+    return Boolean(target && typeof target.requestPointerLock === 'function');
   }
 
   public requestPointerLock(suspended: boolean, ctx: PointerDriverContext, cb: PointerCaptureCallbacks): boolean {

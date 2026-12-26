@@ -5,6 +5,8 @@ import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena/arena
 export interface ArenaEscConfirmModalProps {
   /** True when the local player is currently the authoritative multiplayer host */
   isHost: boolean;
+  /** True when there is at least one other member in the room to receive host ownership */
+  hasOtherMembers?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -15,9 +17,11 @@ export interface ArenaEscConfirmModalProps {
  */
 export function ArenaEscConfirmModal({
   isHost,
+  hasOtherMembers = true,
   onConfirm,
   onCancel,
 }: ArenaEscConfirmModalProps) {
+  const showHostHandoverWarning = isHost && hasOtherMembers;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05080E]/74 backdrop-blur-sm select-none"
@@ -33,7 +37,7 @@ export function ArenaEscConfirmModal({
       <ArenaChamferFrame
         cutSize={12}
         accentEdge="top"
-        accentColor={isHost ? SM_THEME.amber : SM_THEME.blue}
+        accentColor={showHostHandoverWarning ? SM_THEME.amber : SM_THEME.blue}
         showBrackets
         surfaceColor="rgba(11, 18, 31, 0.96)"
         borderColor="#3D597A"
@@ -42,7 +46,7 @@ export function ArenaEscConfirmModal({
         {/* Header */}
         <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#243852]">
           <div className="flex items-center gap-2">
-            {isHost ? (
+            {showHostHandoverWarning ? (
               <AlertTriangle className="w-4 h-4 text-[#F4A261] shrink-0" />
             ) : (
               <LogOut className="w-4 h-4 text-[#00B4D8] shrink-0" />
@@ -57,13 +61,15 @@ export function ArenaEscConfirmModal({
         {/* Concise Confirmation Body */}
         <p
           className={`text-[13px] leading-relaxed ${
-            isHost ? 'text-[#FFE0B5]' : 'text-[#C5D8EC]'
+            showHostHandoverWarning ? 'text-[#FFE0B5]' : 'text-[#C5D8EC]'
           }`}
           data-arena-esc-message
         >
-          {isHost
+          {showHostHandoverWarning
             ? '确认返回主菜单？退出后房主权限将移交其他成员。'
-            : '确认离开当前赛场并返回主菜单？'}
+            : isHost
+              ? '确认返回主菜单？当前房间仅您一人，退出后将关闭房间。'
+              : '确认离开当前赛场并返回主菜单？'}
         </p>
 
         {/* Actions */}
@@ -77,7 +83,7 @@ export function ArenaEscConfirmModal({
             取消
           </TacticalActionBtn>
           <TacticalActionBtn
-            variant={isHost ? 'amber' : 'primary'}
+            variant={showHostHandoverWarning ? 'amber' : 'primary'}
             className="min-w-[104px] py-2"
             onClick={onConfirm}
             data-arena-esc-confirm

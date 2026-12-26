@@ -1075,6 +1075,11 @@ export function ArenaViewport() {
     return isReversedOnboardView ? { x: -up.x, y: -up.y, z: -up.z } : up;
   }, [activeMarkerCamera?.up, isReversedOnboardView]);
 
+  const nativePointerLocked =
+    pointerCaptured &&
+    typeof document !== 'undefined' &&
+    document.pointerLockElement !== null;
+
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
       <canvas
@@ -1088,9 +1093,11 @@ export function ArenaViewport() {
         } ${
           !isArenaScreen || !keepCanvasOpaque
             ? 'pointer-events-none'
-            : pointerCaptured
+            : nativePointerLocked
               ? 'cursor-none'
-              : 'cursor-default'
+              : pointerCaptured
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'cursor-default'
         }`}
       />
       <canvas
