@@ -12,6 +12,7 @@ import {
   type RoomMemberView,
   type VenueId,
 } from '@/contracts';
+import { isNatType, type NatSummary } from '@/contracts/NatTypes';
 import {
   FieldOperation,
   type MatchTickMsg,
@@ -203,27 +204,29 @@ export function applyDirectControlRuleToMembers(
   );
 }
 
-export function buildHostedLobbyEntry(params: {
-  roomId: string;
-  roomCode: string;
-  hostName: string;
-  format: string;
-  maxMembers: number;
-  allowDirectControl: boolean;
-  options: HostRoomOptions;
-}): RoomDirectoryEntry {
+export function buildHostedLobbyEntry(snapshot: MultiplayerSnapshot, hostName: string): RoomDirectoryEntry | null {
+  if (!snapshot.isHost || !snapshot.roomId || !snapshot.roomCode) return null;
+  const natSummary: NatSummary = {};
+  let memberCount = 0;
+  for (const member of snapshot.members) {
+    if (!member.isOnline || !member.isVerifiedIdentity) continue;
+    const natType = isNatType(member.natType) ? member.natType : 'unknown';
+    natSummary[natType] = (natSummary[natType] ?? 0) + 1;
+    memberCount++;
+  }
   return {
-    roomId: params.roomId,
-    roomCode: params.roomCode,
-    roomName: params.options.roomName,
-    hostName: params.hostName,
-    arenaId: params.options.arenaId,
-    venueId: params.options.venueId,
-    format: params.format,
-    memberCount: 1,
-    maxMembers: params.maxMembers,
-    hasPassword: Boolean(params.options.password),
-    allowDirectControl: params.allowDirectControl,
+    roomId: snapshot.roomId,
+    roomCode: snapshot.roomCode,
+    roomName: snapshot.roomName,
+    hostName,
+    arenaId: snapshot.arenaId,
+    venueId: snapshot.venueId,
+    format: snapshot.format,
+    memberCount,
+    natSummary,
+    maxMembers: snapshot.maxMembers,
+    hasPassword: snapshot.hasPassword,
+    allowDirectControl: snapshot.rules.allowDirectControl,
     source: 'webrtc-public',
     lastSeenMs: Date.now(),
   };
@@ -740,6 +743,7 @@ export class MultiplayerStateSync {
               isAdmin: Boolean(m.isAdmin || m.isOwner),
               isOnline: m.isOnline !== false,
               isVerifiedIdentity: Boolean(m.accountId),
+              natType: m.accountId ? m.natType : undefined,
               connectionPath: 'lan-direct',
               rttMs: -1,
               hasLocalEngine: m.platformKind === 'desktop',
@@ -913,7 +917,7 @@ export class MultiplayerStateSync {
             (m): m is RoomMemberView =>
               Boolean(m) && typeof m === 'object' && !Array.isArray(m) && typeof m.peerId === 'string' && m.peerId.length > 0,
           )
-          .map((m) => ({ ...m }))
+          .map((m) => ({ ...m, natType: m.isVerifiedIdentity && isNatType(m.natType) ? m.natType : undefined }))
       : currentSnapshot.members.map((m) => ({ ...m }));
 
     const activeSeatedIds = new Set<number>();
@@ -1009,7 +1013,8 @@ export class MultiplayerStateSync {
       ...(this.latestRobotParameters ? { robotParameters: { ...this.latestRobotParameters } } : {}),
       members: snapshot.members.map((m) => ({
         peerId: m.peerId,
-        accountId: m.publicPlayerId,
+        accountId: m.isVerifiedIdentity ? m.publicPlayerId : undefined,
+        natType: m.isVerifiedIdentity ? m.natType : undefined,
         displayName: m.displayName,
         role: m.role,
         robotId: m.robotId,
