@@ -105,7 +105,6 @@ export function buildMatchTickFromSnapshot(
       ),
       disabled: r.isDisabled,
       isLoggedOut: !r.isOnline,
-      isFortressActive: r.ammoReserve > 0,
       combat: r.outOfCombatSeconds,
       respawn: r.respawnRemainingSeconds,
       invulnerable: r.invulnerableSeconds,
@@ -1528,7 +1527,7 @@ export class MultiplayerSessionBridge {
     if (targetType === HitTargetType.HIT_TARGET_RUNE && localArenaId !== 'rmuc2027_7v7') return;
     if (targetType === HitTargetType.HIT_TARGET_ARMOR && victimId > 0) {
       const slot = victimId % 100;
-      const isStructure = slot === 11 || slot === 12;
+      const isStructure = slot === 10 || slot === 11 || slot === 12;
       if (isStructure && localArenaId !== 'rmuc2027_7v7') return;
       if (!isStructure && !isValidRobotSeatForArena(localArenaId, victimId)) return;
     }

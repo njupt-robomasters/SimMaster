@@ -1749,6 +1749,7 @@ export class WebLocalSession implements ISimulationSession {
     profileId?: string,
     cameraMode?: CameraMode,
   ): Promise<void> {
+    const token = ++this.transitionToken;
     const nextIsSpectator = !Number.isInteger(robotId) || robotId <= 0;
     const nextRobotId = nextIsSpectator ? 0 : robotId;
     const nextProfileId =
@@ -1793,6 +1794,7 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     const nextManifest = await this.registry.resolve(nextProfileId);
+    if (this.disposed || token !== this.transitionToken) return;
     const currentPrevRobotId = this.localRobotId;
     const currentPrevIsSpectator = this.isSpectator;
     const existingAllStates = this.physics.getAllRobotStates();
@@ -1876,6 +1878,7 @@ export class WebLocalSession implements ISimulationSession {
           ? { robotXml: customPkg.robotXml, collisionMeshes: customPkg.collisionMeshes }
           : undefined,
       );
+      if (this.disposed || token !== this.transitionToken) return;
       this.physics.spawnRobot(nextRobotId, nextManifest, targetSpawn);
       const fb = this.physics.getFallbackWorld();
       for (const other of otherOnlineRobots) {

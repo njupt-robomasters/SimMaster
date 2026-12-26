@@ -9,6 +9,7 @@ import {
   type RenderStats,
   type RenderStatus,
 } from '@/contracts';
+import { offlineLogger } from '@/logging';
 import { localEngineClient } from '@/net';
 
 export interface RenderRayFallbackEvent {
@@ -848,8 +849,14 @@ export class RenderShmBackend implements IRenderBackend {
       this.lastSentEngineConfigSig = sig;
       void this.engineClient
         .sendRequest('render.configure', enginePayload, 15000)
-        .catch(() => {
-          // Non-fatal if render is not yet started or session is switching.
+        .catch((err) => {
+          if (this.lastSentEngineConfigSig === sig) {
+            this.lastSentEngineConfigSig = '';
+          }
+          offlineLogger.warn(
+            'RENDER',
+            `render.configure failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
     }
   }
@@ -872,6 +879,7 @@ export class RenderShmBackend implements IRenderBackend {
       if (this.glTexture) this.gl.deleteTexture(this.glTexture);
       if (this.glVao) this.gl.deleteVertexArray(this.glVao);
       if (this.glProgram) this.gl.deleteProgram(this.glProgram);
+      this.gl.getExtension?.('WEBGL_lose_context')?.loseContext();
     }
 
     this.gl = null;

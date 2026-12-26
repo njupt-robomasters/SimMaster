@@ -507,6 +507,10 @@ export class LocalEngineClient {
     return this.latestMcuHilPose;
   }
 
+  public clearLatestMcuHilPose(): void {
+    this.latestMcuHilPose = null;
+  }
+
   getCapabilities(): EngineCapabilities {
     return { ...this.snapshot.capabilities };
   }
@@ -1296,6 +1300,9 @@ export class LocalEngineClient {
 
   private applyMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
     if (!status || typeof status !== 'object') return;
+    if (!status.running) {
+      this.latestMcuHilPose = null;
+    }
     const boards = Array.isArray(status.boards) ? status.boards : undefined;
     this.updateSnapshot({
       mcuHilStatus: status,

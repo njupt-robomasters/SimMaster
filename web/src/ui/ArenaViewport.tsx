@@ -310,8 +310,12 @@ export function ArenaViewport() {
 
   const inputAdapter = useMemo(() => {
     const init = useAppStore.getState();
+    const savedSensitivity = readUserPreferences().playerPrefs?.sensitivity;
     const adapter = new InputAdapter({
       keyBindings,
+      ...(typeof savedSensitivity === 'number'
+        ? { officialSensitivitySlider: savedSensitivity }
+        : {}),
       initialCameraMode: init.cameraMode,
       isLoggedInPlayer: !isSpectator,
       robotActiveOnline: !isSpectator,
@@ -843,7 +847,10 @@ export function ArenaViewport() {
       setSupplyModal((cur) => (cur === 'respawn' ? 'none' : cur));
     }
   }, [isSpectator, snapshot.stage, snapshot.resetSequence, isDeadRespawnOverlayOpen]);
-  useEffect(() => controllerRef.current?.bindArmorHitFeedback(selectedRobotId), [selectedRobotId]);
+  useEffect(
+    () => controllerRef.current?.bindArmorHitFeedback(selectedRobotId),
+    [selectedRobotId, activeRenderBackendId],
+  );
   const prevArenaIdRef = useRef(arenaId);
   useEffect(() => {
     const arenaChanged = prevArenaIdRef.current !== arenaId;
@@ -1026,6 +1033,24 @@ export function ArenaViewport() {
   const spectatorAttachedRobotId =
     hasValidSpectatorTarget ? effectiveSpectatorObsId : null;
 
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setViewportSize((prev) =>
+        prev.width === window.innerWidth && prev.height === window.innerHeight
+          ? prev
+          : { width: window.innerWidth, height: window.innerHeight },
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const latestRenderFrame = isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators
     ? simMasterRuntime.session.getLatestRenderFrame()
     : null;
@@ -1034,14 +1059,18 @@ export function ArenaViewport() {
     return latestRenderFrame.robots.find((r) => r.robotId === selectedRobotId) ?? null;
   }, [latestRenderFrame, isSpectator, selectedRobotId]);
 
+  const activeMarkerCamera =
+    renderQuality.previewAimbotCamera && latestRenderFrame?.industrialCamera
+      ? latestRenderFrame.industrialCamera
+      : latestRenderFrame?.mainCamera ?? null;
   const isReversedOnboardView =
     hudUiPrefs.videoOrientation === 'reversed' &&
     (cameraMode === 1 || renderQuality.previewAimbotCamera);
   const markerCameraUp = useMemo(() => {
-    const up = latestRenderFrame?.mainCamera.up;
+    const up = activeMarkerCamera?.up;
     if (!up) return { x: 0, y: 0, z: 1 };
     return isReversedOnboardView ? { x: -up.x, y: -up.y, z: -up.z } : up;
-  }, [latestRenderFrame?.mainCamera.up, isReversedOnboardView]);
+  }, [activeMarkerCamera?.up, isReversedOnboardView]);
 
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
@@ -1068,15 +1097,15 @@ export function ArenaViewport() {
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && latestRenderFrame && markerTargetRobot && (
+      {isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && activeMarkerCamera && markerTargetRobot && (
         <Suspense fallback={null}>
           <Robot3dMarkerOverlay
-            cameraPos={latestRenderFrame.mainCamera.position}
-            cameraLookAt={latestRenderFrame.mainCamera.target}
+            cameraPos={activeMarkerCamera.position}
+            cameraLookAt={activeMarkerCamera.target}
             cameraUp={markerCameraUp}
-            fovDeg={latestRenderFrame.mainCamera.fovDeg}
-            viewportWidth={typeof window !== 'undefined' ? window.innerWidth : 1280}
-            viewportHeight={typeof window !== 'undefined' ? window.innerHeight : 720}
+            fovDeg={activeMarkerCamera.fovDeg}
+            viewportWidth={viewportSize.width}
+            viewportHeight={viewportSize.height}
             robotWorldPos={markerTargetRobot.position}
             robotYaw={yawFromQuatZUp(markerTargetRobot.orientation)}
             profileId={markerTargetRobot.profileId || selectedProfileId}

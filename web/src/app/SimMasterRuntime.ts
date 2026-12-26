@@ -69,7 +69,6 @@ export interface SimMasterRuntimeOptions {
   platformShell?: PlatformShellAdapter;
   enableWasmWorker?: boolean;
   visualReadyTimeoutMs?: number;
-  assemblyOverlayDelayMs?: number;
   registerGlobalDiag?: boolean;
   /** Optional frontend bundle build fingerprint override (defaults to `APP_BUILD_ID`). */
   buildVersion?: string;

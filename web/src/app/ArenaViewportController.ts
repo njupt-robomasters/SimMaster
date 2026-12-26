@@ -244,12 +244,6 @@ export function applyVideoOrientationToFrame(
   };
 }
 
-/** Real frame-rate pacer honoring configured `maxFps` caps (`30 / 60 / 120 / 0=unlimited`). */
-export function shouldRenderFrameForFpsCap(nowMs: number, lastRenderMs: number, maxFps: number): boolean {
-  const minRenderIntervalMs = maxFps > 0 ? 1000 / maxFps : 0;
-  return minRenderIntervalMs <= 0 || lastRenderMs === 0 || nowMs - lastRenderMs >= minRenderIntervalMs - 1.2;
-}
-
 /**
  * VSync-aware phase-accumulator FPS pacer.
  * - `maxFps <= 0` (unlimited): renders every rAF tick.
@@ -590,6 +584,7 @@ export class ArenaViewportController {
   private renderLoopFn: ((nowMs: number) => void) | null = null;
   private unsubShotFiredSfx: (() => void) | null = null;
   private unsubMatchSnapshotSfx: (() => void) | null = null;
+  private boundArmorHitHandler: NonNullable<SimMasterRuntime['session']['onArmorHit']> | null = null;
   private lastSfxSnapshotRef: MatchSnapshot | null = null;
   private readonly gameplaySfx = new GameplaySfxController();
   private onVisibilityChange: (() => void) | null = null;
@@ -707,6 +702,13 @@ export class ArenaViewportController {
     this.renderLoopFn = null;
     this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
     this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
+    if (
+      this.boundArmorHitHandler &&
+      this.runtime.session?.onArmorHit === this.boundArmorHitHandler
+    ) {
+      this.runtime.session.onArmorHit = undefined;
+    }
+    this.boundArmorHitHandler = null;
     this.lastSfxSnapshotRef = null;
     this.gameplaySfx.dispose();
     if (this.robotPrewarmTimer !== null) {
@@ -781,7 +783,14 @@ export class ArenaViewportController {
   }
 
   ensureRobotModelIfInArena(isArenaScreen: boolean, profileId: string): void {
-    if (this.backend && this.backendReady && isArenaScreen) void this.backend.ensureRobotModel(profileId);
+    if (this.backend && this.backendReady && isArenaScreen) {
+      void this.backend.ensureRobotModel(profileId).catch((err) => {
+        offlineLogger.warn(
+          'RENDER',
+          `ensureRobotModel(${profileId}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
   }
 
   applyRenderQuality(quality: RenderQualityConfig): void {
@@ -825,7 +834,7 @@ export class ArenaViewportController {
   }
 
   bindArmorHitFeedback(selectedRobotId: number): () => void {
-    this.runtime.session.onArmorHit = (hit) => {
+    const handler: NonNullable<SimMasterRuntime['session']['onArmorHit']> = (hit) => {
       const isIncomingRobotArmorHit =
         hit.targetId === selectedRobotId &&
         (hit.surfaceKind === undefined || hit.surfaceKind === 'robot-armor');
@@ -892,7 +901,16 @@ export class ArenaViewportController {
         });
       }
     };
-    return () => { this.runtime.session.onArmorHit = undefined; };
+    this.boundArmorHitHandler = handler;
+    this.runtime.session.onArmorHit = handler;
+    return () => {
+      if (this.runtime.session.onArmorHit === handler) {
+        this.runtime.session.onArmorHit = undefined;
+      }
+      if (this.boundArmorHitHandler === handler) {
+        this.boundArmorHitHandler = null;
+      }
+    };
   }
 
   private bindGameplaySfx(): void {
@@ -1043,7 +1061,12 @@ export class ArenaViewportController {
       this.runtime.updateTransientTaskProgress?.(45, '正在加载战车模型与物理…', modelFile);
       const modelPromise =
         this.backend && this.backendReady
-          ? Promise.resolve(this.backend.ensureRobotModel(cfg.profileId)).catch(() => {})
+          ? Promise.resolve(this.backend.ensureRobotModel(cfg.profileId)).catch((err) => {
+              offlineLogger.warn(
+                'RENDER',
+                `ensureRobotModel(${cfg.profileId}) failed during vehicle switch: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            })
           : Promise.resolve();
 
       if (needsFullPhysicsReload && st.commands.switchPlayerRobot) {
@@ -1222,7 +1245,11 @@ export class ArenaViewportController {
           ...(this.loadedArenaKey
             ? { arenaId: this.renderedArena.arenaId, venueId: this.renderedArena.venueId }
             : {}),
-          quality: st.renderQuality,
+          quality: {
+            ...st.renderQuality,
+            showOverheadHealthBars:
+              st.renderQuality.showOverheadHealthBars && st.lobbyRules.allowOverheadHealthBars,
+          },
         },
         this.videoOrientation,
       );
@@ -1906,8 +1933,11 @@ export class ArenaViewportController {
       if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
       try {
         await backend.ensureRobotModel(profileIds[i]);
-      } catch {
-        // Non-fatal background prewarm; robot model loads on demand during login if needed.
+      } catch (err) {
+        offlineLogger.warn(
+          'RENDER',
+          `Background prewarm ensureRobotModel(${profileIds[i]}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
       if (i + 1 < profileIds.length) {
         await waitOneAnimationFrame();
@@ -1973,10 +2003,6 @@ export class ArenaViewportController {
         // Re-apply active industrial camera config right after backend init succeeds so
         // WebGPU <-> WebGL2 switches never drop an active camera stream.
         this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-
-        this.lastWorkingBackendId = backend.id;
-        lastConfirmedWorkingBackendId = backend.id;
-        failedBackendsSinceSuccess.clear();
 
         const rect = canvas.getBoundingClientRect();
         const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -2056,6 +2082,11 @@ export class ArenaViewportController {
         });
         if (stale()) return;
       }
+
+      // Promote confirmed working backend ONLY after init, loadArena, and prewarmSceneAsync succeed.
+      this.lastWorkingBackendId = backend.id;
+      lastConfirmedWorkingBackendId = backend.id;
+      failedBackendsSinceSuccess.clear();
 
       // If F5 refreshed directly into `'arena'`, wait for `WebLocalSession.startArena()`
       // (which runs in parallel with 3D GLB decode & shader prewarm) so Frame 1 renders

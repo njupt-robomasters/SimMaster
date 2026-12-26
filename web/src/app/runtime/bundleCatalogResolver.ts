@@ -229,57 +229,6 @@ export async function resolveAssetObjectUrl(
   return `./assets/${clean}`;
 }
 
-export function startDelayedAssemblyTicker(params: {
-  arenaId: ArenaId;
-  arenaBundle: string;
-  loadResult: BundleLoadResult | null;
-  delayMs: number;
-  isCurrent: () => boolean;
-  emitProgress: (progress: AssetLoadProgress | null) => void;
-}): () => void {
-  const { arenaId, arenaBundle, loadResult, delayMs, isCurrent, emitProgress } = params;
-  const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
-  const totalFiles = loadResult?.totalFileCount ?? readyFiles;
-  const displayBytes =
-    loadResult && loadResult.downloadedFileCount > 0 ? loadResult.downloadedBytes : 0;
-
-  let pct = 96;
-  let ticker: ReturnType<typeof setInterval> | null = null;
-  const emit = (value: number) => {
-    if (!isCurrent()) return;
-    emitProgress(
-      makeProgressPayload({
-        phaseLabel: '正在装配 3D 赛场...',
-        bundleId: arenaBundle,
-        currentFile: `arenas/${arenaId}/field.glb`,
-        downloadedBytes: displayBytes,
-        totalBytes: displayBytes,
-        percent: value,
-        cachedFileCount: readyFiles,
-        totalFileCount: totalFiles,
-        updatedFileCount: loadResult?.updatedFileCount ?? 0,
-        isBlocking: false,
-      }),
-    );
-  };
-
-  const delayTimer = setTimeout(() => {
-    if (!isCurrent()) return;
-    emit(pct);
-    ticker = setInterval(() => {
-      if (isCurrent() && pct < 99) {
-        pct += 1;
-        emit(pct);
-      }
-    }, 300);
-  }, delayMs);
-
-  return () => {
-    clearTimeout(delayTimer);
-    if (ticker) clearInterval(ticker);
-  };
-}
-
 /**
  * Smooth non-blocking progress driver (`isBlocking: false`) for zero-splash cache-hit refreshes.
  */

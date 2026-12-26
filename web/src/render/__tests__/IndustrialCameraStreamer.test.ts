@@ -717,4 +717,106 @@ describe('IndustrialCameraStreamer offscreen exposure, ACES/sRGB post-pass & zer
       rig.dispose();
     }
   });
+
+  it('P0-5 WebGPU resize/stale-epoch readback rejection does not permanently disable capture and configure() resets failure state', async () => {
+    const streamer = new IndustrialCameraStreamer();
+    const packets: IndustrialFramePacket[] = [];
+    streamer.subscribe((pkt) => packets.push(pkt));
+
+    streamer.configure({
+      enabled: true,
+      width: 160,
+      height: 120,
+      targetFps: 30,
+      codec: 'rgba',
+      jpegQuality: 0.85,
+      exposureEv: -3.0,
+    });
+
+    let rejectFirstReadback!: (err: Error) => void;
+    let callCount = 0;
+
+    const webGpuHandle: WebGpuOffscreenCaptureHandle = {
+      canvas: {} as HTMLCanvasElement,
+      isPreviewingAimbot: false,
+      renderer: {
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.0,
+        getRenderTarget: vi.fn(() => null),
+        setRenderTarget: vi.fn(),
+        render: vi.fn(),
+        readRenderTargetPixelsAsync: vi.fn((_rt, _x, _y, w, h) => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise<ArrayBufferView>((_resolve, reject) => {
+              rejectFirstReadback = reject;
+            });
+          }
+          const buf = new Uint16Array(w * h * 4);
+          buf.fill(THREE.DataUtils.toHalfFloat(0.5));
+          return Promise.resolve(buf);
+        }),
+      },
+    };
+
+    const scene = new THREE.Scene();
+    try {
+      // 1. Start capture #1 at 160x120 (readback stays pending)
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, null, 1000, webGpuHandle, 3);
+      expect(callCount).toBe(1);
+
+      // 2. Resize to 320x240 while capture #1 is still in flight -> bumps captureEpoch & disposes old targets
+      streamer.configure({
+        enabled: true,
+        width: 320,
+        height: 240,
+        targetFps: 30,
+        codec: 'rgba',
+        jpegQuality: 0.85,
+        exposureEv: -3.0,
+      });
+
+      // 3. Stale capture #1 rejects because its old target was disposed -> MUST NOT trip webGpuOffscreenFailed!
+      rejectFirstReadback(new Error('Disposed render target readback cancelled'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 4. Next capture at 320x240 MUST still use WebGPU offscreen readback and emit a 320x240 packet
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, null, 1100, webGpuHandle, 3);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(callCount).toBe(2);
+      expect(packets).toHaveLength(1);
+      expect(packets[0].width).toBe(320);
+      expect(packets[0].height).toBe(240);
+
+      // 5. Real in-epoch failure disables offscreen temporarily, and re-running configure() recovers it
+      const failingReadback = vi.mocked(webGpuHandle.renderer.readRenderTargetPixelsAsync!);
+      failingReadback.mockRejectedValueOnce(new Error('Transient GPU device glitch'));
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, null, 1200, webGpuHandle, 3);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(callCount).toBe(2); // mockRejectedValueOnce bypassed custom impl
+
+      // Re-configuring resets webGpuOffscreenFailed = false so offscreen capture resumes
+      streamer.configure({
+        enabled: true,
+        width: 320,
+        height: 240,
+        targetFps: 30,
+        codec: 'rgba',
+        jpegQuality: 0.85,
+        exposureEv: -3.0,
+      });
+      streamer.captureIfDue(scene, SAMPLE_POSE, HIKVISION_LOW_EXP, null, 1300, webGpuHandle, 3);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(packets).toHaveLength(2);
+      expect(packets[1].width).toBe(320);
+      expect(packets[1].height).toBe(240);
+    } finally {
+      streamer.dispose();
+    }
+  });
 });

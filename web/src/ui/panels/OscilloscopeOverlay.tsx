@@ -319,6 +319,17 @@ export function OscilloscopeOverlay({
     updateSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
   };
 
+  const handleClearSamples = () => {
+    fallbackClockRef.current = 0;
+    lastExternalSampleAtRef.current = 0;
+    lastSelfSampleRef.current = null;
+    packetLatchRef.current.reset();
+    enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
+    setFrozenSamples([]);
+    setCursorRatio(null);
+    clearSamples();
+  };
+
   const handleClearChannels = () => {
     updateSelectedChannels(() => []);
   };
@@ -430,10 +441,14 @@ export function OscilloscopeOverlay({
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
     window.addEventListener('resize', onViewportResize);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       window.removeEventListener('resize', onViewportResize);
     };
   }, []);
@@ -652,7 +667,7 @@ export function OscilloscopeOverlay({
               </button>
               <button
                 type="button"
-                onClick={clearSamples}
+                onClick={handleClearSamples}
                 data-scope-clear-samples
                 className="h-[26px] px-2.5 rounded-[5px] bg-[#163046] border border-[#294966] text-[#C5E9FF] hover:brightness-115 cursor-pointer inline-flex items-center gap-1 transition-all"
               >

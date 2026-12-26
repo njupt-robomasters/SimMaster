@@ -486,6 +486,7 @@ export class LocalEngineBridge {
   private renderAbortController: AbortController | null = null;
   private renderSwitchInFlight = false;
   private intentionalRenderStop = false;
+  private pendingRenderStopPromise: Promise<void> | null = null;
   private manualUpdateCheckInFlight = false;
   private bound = false;
   private disposed = false;
@@ -1140,7 +1141,7 @@ export class LocalEngineBridge {
     if (this.activeHilKey !== null) {
       this.clearMcuConfigDebounceTimer();
       this.activeHilKey = null;
-      ++this.hilSyncSeq;
+      const stopSeq = ++this.hilSyncSeq;
       this.lastPropSyncMs = 0;
       this.lastRefereeSyncMs = 0;
       this.lastSyncedRefereeStage = null;
@@ -1162,7 +1163,7 @@ export class LocalEngineBridge {
         void this.localEngine
           .mcuStopHil(reason)
           .then((status) => {
-            if (!this.disposed && status) {
+            if (!this.disposed && stopSeq === this.hilSyncSeq && status) {
               this.applyMcuHilStatusToRuntime(status);
             }
           })
@@ -2269,23 +2270,39 @@ export class LocalEngineBridge {
     });
   }
 
-  private async stopRenderResources(epochAtStop: number): Promise<void> {
+  private stopRenderResources(epochAtStop: number): Promise<void> {
     this.intentionalRenderStop = true;
     this.openedShmKey = null;
-    try {
-      if (this.shell.isElectron()) {
-        await this.shell.closeRenderShm();
+    let stopPromise: Promise<void> | null = null;
+    stopPromise = (async () => {
+      try {
+        try {
+          if (this.shell.isElectron()) {
+            await this.shell.closeRenderShm();
+          }
+        } catch (err) {
+          offlineLogger.warn(
+            'RENDER',
+            `closeRenderShm failed during stop: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          if (this.localEngine.isConnected()) {
+            await this.localEngine
+              .configureRender({ enabled: false, width: 1280, height: 720 })
+              .catch(() => {});
+          }
+        }
+      } finally {
+        if (epochAtStop === this.renderSwitchEpoch) {
+          this.intentionalRenderStop = false;
+        }
+        if (this.pendingRenderStopPromise === stopPromise) {
+          this.pendingRenderStopPromise = null;
+        }
       }
-      if (this.localEngine.isConnected()) {
-        await this.localEngine
-          .configureRender({ enabled: false, width: 1280, height: 720 })
-          .catch(() => {});
-      }
-    } finally {
-      if (epochAtStop === this.renderSwitchEpoch) {
-        this.intentionalRenderStop = false;
-      }
-    }
+    })();
+    this.pendingRenderStopPromise = stopPromise;
+    return stopPromise;
   }
 
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
@@ -2312,6 +2329,15 @@ export class LocalEngineBridge {
         this.disposed || myEpoch !== this.renderSwitchEpoch || abortCtrl.signal.aborted;
 
       try {
+        if (this.pendingRenderStopPromise) {
+          await LocalEngineBridge.raceWithAbort(
+            this.pendingRenderStopPromise,
+            abortCtrl.signal,
+          ).catch(() => {});
+          if (isAborted()) return;
+        }
+        this.intentionalRenderStop = false;
+
         if (this.shell.isElectron() && !this.localEngine.isConnected()) {
           store.pushToast('info', '正在连接桌面端本地引擎…', 3500, 'render:native-status');
           await LocalEngineBridge.raceWithAbort(
@@ -2400,10 +2426,15 @@ export class LocalEngineBridge {
           if (shmRes && !shmRes.ok) {
             this.openedShmKey = null;
             this.intentionalRenderStop = true;
-            await this.localEngine
-              .configureRender({ enabled: false, width: 1280, height: 720 })
-              .catch(() => {});
-            this.intentionalRenderStop = false;
+            try {
+              await this.localEngine
+                .configureRender({ enabled: false, width: 1280, height: 720 })
+                .catch(() => {});
+            } finally {
+              if (myEpoch === this.renderSwitchEpoch) {
+                this.intentionalRenderStop = false;
+              }
+            }
             throw new Error(shmRes.error || '共享显存打开失败');
           }
           this.openedShmKey = nextKey;
@@ -2415,11 +2446,21 @@ export class LocalEngineBridge {
             if (isAborted()) return;
             this.openedShmKey = null;
             this.intentionalRenderStop = true;
-            await this.shell.closeRenderShm();
-            await this.localEngine
-              .configureRender({ enabled: false, width: 1280, height: 720 })
-              .catch(() => {});
-            this.intentionalRenderStop = false;
+            try {
+              await this.shell.closeRenderShm();
+            } catch (closeErr) {
+              offlineLogger.warn(
+                'RENDER',
+                `closeRenderShm failed after render timeout: ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
+              );
+            } finally {
+              await this.localEngine
+                .configureRender({ enabled: false, width: 1280, height: 720 })
+                .catch(() => {});
+              if (myEpoch === this.renderSwitchEpoch) {
+                this.intentionalRenderStop = false;
+              }
+            }
             throw frameErr;
           }
         }
@@ -2650,7 +2691,12 @@ export class LocalEngineBridge {
       logUserAction('sensors.configure', detail);
     }
     if (this.localEngine.isConnected()) {
-      await this.localEngine.sendRequest('sensors.configure', patch).catch(() => {});
+      await this.localEngine.sendRequest('sensors.configure', patch).catch((err) => {
+        offlineLogger.warn(
+          'SENSORS',
+          `sensors.configure failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
     }
   }
 
@@ -2797,6 +2843,7 @@ export class LocalEngineBridge {
     this.renderAbortController = null;
     this.renderSwitchInFlight = false;
     this.intentionalRenderStop = false;
+    this.pendingRenderStopPromise = null;
     this.manualUpdateCheckInFlight = false;
     useAppStore.getState().setRenderStarting(false);
     setDefaultRenderEngineTransport(null);

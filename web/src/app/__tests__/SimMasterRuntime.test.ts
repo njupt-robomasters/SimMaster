@@ -199,7 +199,6 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       assetManager: manager,
       localEngine: mockEngine,
       visualReadyTimeoutMs: 4000,
-      assemblyOverlayDelayMs: 30,
       registerGlobalDiag: false,
     });
 

@@ -104,6 +104,7 @@ export class UnifiedMultiplayerManager {
   private webrtcTransport: WebRtcRoomTransport | null = null;
   private bcTransport: BroadcastChannelRoomTransport | null = null;
   private overlayRelay: OverlayRelayPlane | null = null;
+  private roomOpEpoch = 0;
   private lobbyDirectory: WebRtcLobbyDirectory | null = null;
   private bcLobbyDirectory: BroadcastChannelLobbyDirectory | null = null;
   private webrtcLobbyInitPromise: Promise<void> | null = null;
@@ -401,7 +402,9 @@ export class UnifiedMultiplayerManager {
 
   async hostRoom(options: HostRoomOptions): Promise<MultiplayerSnapshot> {
     const id = this.requireIdentity();
-    await this.leaveRoom();
+    const opEpoch = ++this.roomOpEpoch;
+    await this.leaveRoomInternal(opEpoch);
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
     const roomCode = options.roomCode ?? generateRoomCode();
     const roomId = `room_${roomCode}_${Date.now().toString(36)}`;
@@ -410,9 +413,11 @@ export class UnifiedMultiplayerManager {
     const maxMembers = options.maxMembers ?? arenaIdToMaxMembers(options.arenaId);
     const allowJoin = options.allowJoin !== false;
     const publicVisible = allowJoin && options.broadcastInLobby !== false;
+    const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
+
     this.hostedHasPassword = Boolean(options.password);
     this.joinConfirmedByHost = true;
-    const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
     const caps = this.engine.getCapabilities();
     const seatEligibility = evaluateSeatEligibility(rules, caps);
     const hostMember = createHostMember(id, seatEligibility, caps.localEngineConnected, {
@@ -438,12 +443,14 @@ export class UnifiedMultiplayerManager {
     this.stateSync.setLatestRoomMetaFromSnapshot(this.snapshot);
     this.hostMigration.startAsOriginalHost({ roomId, roomCode, selfPeerId: 'host', selfPublicId: id.publicPlayerId });
 
-    const realSelfPeerId = await this.connectRoomTransports(roomCode, options.password, iceConfig.iceServers, options.customRelays, id);
+    const realSelfPeerId = await this.connectRoomTransports(roomCode, options.password, iceConfig.iceServers, options.customRelays, id, opEpoch);
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
     this.applySelfPeerId(realSelfPeerId);
     this.stateSync.setLatestRoomMetaFromSnapshot(this.snapshot);
 
     if (publicVisible) {
       await this.ensureBcLobbyDirectory();
+      if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
       const hostedEntry = buildHostedLobbyEntry({
         roomId, roomCode, hostName: id.displayName, format, maxMembers,
         allowDirectControl: rules.allowDirectControl, options,
@@ -452,7 +459,7 @@ export class UnifiedMultiplayerManager {
       // Ensure WebRTC + direct MQTT lobby directory is started and receives the hosted beacon.
       void this.ensureWebRtcLobbyDirectory()
         .then(() => {
-          if (this.snapshot.isHost && this.snapshot.roomId === roomId && this.snapshot.allowJoin && this.snapshot.publicVisible) {
+          if (opEpoch === this.roomOpEpoch && this.snapshot.isHost && this.snapshot.roomId === roomId && this.snapshot.allowJoin && this.snapshot.publicVisible) {
             this.lobbyDirectory?.setHostedRoom(this.buildCurrentHostedLobbyEntry());
           }
         })
@@ -474,9 +481,12 @@ export class UnifiedMultiplayerManager {
     const id = this.requireIdentity();
     const parsed = parseRoomShareCode(codeOrShareCode);
     if (!parsed) throw new Error(`Invalid room code or share code: "${codeOrShareCode}"`);
-    await this.leaveRoom();
+    const opEpoch = ++this.roomOpEpoch;
+    await this.leaveRoomInternal(opEpoch);
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
     const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
     const initialRules = options.initialRoomMeta?.rules;
     const initialEligibility = initialRules ? evaluateSeatEligibility(initialRules, this.engine.getCapabilities()) : undefined;
     this.stateSync.initForMemberRoom({
@@ -500,8 +510,9 @@ export class UnifiedMultiplayerManager {
     this.joinStartedAtMs = this.nowFn();
     const realSelfPeerId = await this.connectRoomTransports(
       parsed.roomCode, options.password, iceConfig.iceServers,
-      { mqtt: parsed.customMqttRelays, nostr: parsed.customNostrRelays }, id,
+      { mqtt: parsed.customMqttRelays, nostr: parsed.customNostrRelays }, id, opEpoch,
     );
+    if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
     this.applySelfPeerId(realSelfPeerId);
     this.startAntiEntropyLoop();
 
@@ -1083,6 +1094,11 @@ export class UnifiedMultiplayerManager {
   }
 
   async leaveRoom(): Promise<void> {
+    const opEpoch = ++this.roomOpEpoch;
+    await this.leaveRoomInternal(opEpoch);
+  }
+
+  private async leaveRoomInternal(opEpoch: number): Promise<void> {
     const wasHost = this.snapshot.isHost;
     this.stopAntiEntropyLoop();
     this.clearJoinWatchdog();
@@ -1105,8 +1121,17 @@ export class UnifiedMultiplayerManager {
       this.lobbyDirectory?.setHostedRoom(null);
       this.bcLobbyDirectory?.setHostedRoom(null);
     }
-    if (this.webrtcTransport) { await this.webrtcTransport.close(); this.webrtcTransport = null; }
-    if (this.bcTransport) { await this.bcTransport.close(); this.bcTransport = null; }
+    const prevWebrtc = this.webrtcTransport;
+    this.webrtcTransport = null;
+    if (prevWebrtc) {
+      await prevWebrtc.close();
+    }
+    const prevBc = this.bcTransport;
+    this.bcTransport = null;
+    if (prevBc) {
+      await prevBc.close();
+    }
+    if (opEpoch !== this.roomOpEpoch) return;
     this.updateSnapshot(
       buildIdleSnapshotPatch(
         this.hostMigration.getSnapshot(),
@@ -1536,11 +1561,12 @@ export class UnifiedMultiplayerManager {
   private async connectRoomTransports(
     roomCode: string, password: string | undefined, iceServers: RTCIceServer[],
     customRelays: CustomRelayHints | undefined, identity: LocalIdentityRecord,
+    opEpoch: number,
   ): Promise<string> {
     const { mqttRelayUrls, nostrRelayUrls } = resolveCombinedRelays(customRelays, this.relays);
 
     this.overlayRelay?.stop();
-    this.overlayRelay = new OverlayRelayPlane({
+    const localOverlay = new OverlayRelayPlane({
       selfPeerId: this.getSelfPeerId(),
       role: this.resolveLocalOverlayRole(),
       deviceClass: this.engine.getCapabilities().localEngineConnected ? 'desktop' : 'browser-pc',
@@ -1549,15 +1575,19 @@ export class UnifiedMultiplayerManager {
       callbacks: {
         sendDirectBytes: (ch, bytes, directPeerId) => this.sendDirectChannelBytes(ch, bytes, directPeerId),
         deliverInnerBytes: (originPeerId, ch, payload) => {
+          if (opEpoch !== this.roomOpEpoch) return;
           void this.handleTransportBytes(originPeerId, ch, payload, true);
         },
         onIndirectPeerJoin: (peerId, estimatedRttMs) => {
+          if (opEpoch !== this.roomOpEpoch) return;
           this.handleTransportPeerJoin(peerId, roomCode, identity, true, estimatedRttMs);
         },
         onIndirectPeerLeave: (peerId) => {
+          if (opEpoch !== this.roomOpEpoch) return;
           this.handleTransportPeerLeave(peerId, true);
         },
         isIngressRelayAllowed: (ingressPeerId, originPeerId) => {
+          if (opEpoch !== this.roomOpEpoch) return false;
           if (this.peerAuth.isRejectedPeer(ingressPeerId)) return false;
           if (ingressPeerId !== originPeerId) {
             const member = this.snapshot.members.find((m) => m.peerId === ingressPeerId);
@@ -1569,8 +1599,10 @@ export class UnifiedMultiplayerManager {
         },
       },
     });
+    this.overlayRelay = localOverlay;
 
     let webrtcErr: unknown = null;
+    let localWebrtc: WebRtcRoomTransport | null = null;
     try {
       await openWebRtcRoomTransport({
         roomCode, password, iceServers, mqttRelayUrls, nostrRelayUrls,
@@ -1581,16 +1613,48 @@ export class UnifiedMultiplayerManager {
           if (healthy) this.relays.reportRelaySuccess(url);
           else this.relays.reportRelayFailure(url);
         },
-        onAssign: (t) => { this.webrtcTransport = t; },
-        onSelfIdReady: (selfId) => this.applySelfPeerId(selfId),
-        onPeerJoin: (peerId) => this.handleTransportPeerJoin(peerId, roomCode, identity, false),
-        onPeerLeave: (peerId) => this.handleTransportPeerLeave(peerId, false),
-        onMessage: (peerId, ch, bytes) => void this.handleTransportBytes(peerId, ch, bytes, false),
-        onPeerPathUpdated: (peerId, diagnosis) => this.handlePeerPathDiagnosis(peerId, diagnosis),
+        onAssign: (t) => {
+          if (t) {
+            localWebrtc = t;
+            if (opEpoch === this.roomOpEpoch) {
+              this.webrtcTransport = t;
+            }
+          } else if (this.webrtcTransport === localWebrtc) {
+            this.webrtcTransport = null;
+          }
+        },
+        onSelfIdReady: (selfId) => {
+          if (opEpoch === this.roomOpEpoch) this.applySelfPeerId(selfId);
+        },
+        onPeerJoin: (peerId) => {
+          if (opEpoch === this.roomOpEpoch) this.handleTransportPeerJoin(peerId, roomCode, identity, false);
+        },
+        onPeerLeave: (peerId) => {
+          if (opEpoch === this.roomOpEpoch) this.handleTransportPeerLeave(peerId, false);
+        },
+        onMessage: (peerId, ch, bytes) => {
+          if (opEpoch === this.roomOpEpoch) void this.handleTransportBytes(peerId, ch, bytes, false);
+        },
+        onPeerPathUpdated: (peerId, diagnosis) => {
+          if (opEpoch === this.roomOpEpoch) this.handlePeerPathDiagnosis(peerId, diagnosis);
+        },
       });
     } catch (err) {
       webrtcErr = err;
-      this.webrtcTransport = null;
+      if (this.webrtcTransport === localWebrtc) {
+        this.webrtcTransport = null;
+      }
+      localWebrtc = null;
+    }
+
+    if (opEpoch !== this.roomOpEpoch) {
+      if (localWebrtc) {
+        await (localWebrtc as WebRtcRoomTransport).close().catch(() => {});
+        if (this.webrtcTransport === localWebrtc) this.webrtcTransport = null;
+      }
+      localOverlay.stop();
+      if (this.overlayRelay === localOverlay) this.overlayRelay = null;
+      return '';
     }
 
     let bcStarted = false;
@@ -1604,21 +1668,40 @@ export class UnifiedMultiplayerManager {
           BroadcastChannelImpl: this.broadcastChannelImpl,
         },
         {
-          onPeerJoin: (peerId) => this.handleTransportPeerJoin(peerId, roomCode, identity, false),
-          onPeerLeave: (peerId) => this.handleTransportPeerLeave(peerId, false),
-          onMessage: (peerId, ch, bytes) => void this.handleTransportBytes(peerId, ch, bytes, false),
-          onPeerPathUpdated: (peerId, diagnosis) => this.handlePeerPathDiagnosis(peerId, diagnosis),
+          onPeerJoin: (peerId) => {
+            if (opEpoch === this.roomOpEpoch) this.handleTransportPeerJoin(peerId, roomCode, identity, false);
+          },
+          onPeerLeave: (peerId) => {
+            if (opEpoch === this.roomOpEpoch) this.handleTransportPeerLeave(peerId, false);
+          },
+          onMessage: (peerId, ch, bytes) => {
+            if (opEpoch === this.roomOpEpoch) void this.handleTransportBytes(peerId, ch, bytes, false);
+          },
+          onPeerPathUpdated: (peerId, diagnosis) => {
+            if (opEpoch === this.roomOpEpoch) this.handlePeerPathDiagnosis(peerId, diagnosis);
+          },
         },
       );
       this.bcTransport = bc;
       if (!this.localPeerId) this.applySelfPeerId(bc.selfId);
       await bc.connect();
+      if (opEpoch !== this.roomOpEpoch) {
+        await bc.close().catch(() => {});
+        if (this.bcTransport === bc) this.bcTransport = null;
+        if (localWebrtc) {
+          await (localWebrtc as WebRtcRoomTransport).close().catch(() => {});
+          if (this.webrtcTransport === localWebrtc) this.webrtcTransport = null;
+        }
+        localOverlay.stop();
+        if (this.overlayRelay === localOverlay) this.overlayRelay = null;
+        return '';
+      }
       bcStarted = bc.isActive;
     }
 
     if (!this.webrtcTransport && !bcStarted) {
-      this.overlayRelay?.stop();
-      this.overlayRelay = null;
+      localOverlay.stop();
+      if (this.overlayRelay === localOverlay) this.overlayRelay = null;
       throw webrtcErr instanceof Error ? webrtcErr : new Error('No room transport could be initialized');
     }
 
@@ -2371,5 +2454,3 @@ function mergeTeamStartingFormations(
   }
   return cloneStartingFormations(incoming);
 }
-
-export const unifiedMultiplayerManager = new UnifiedMultiplayerManager();
