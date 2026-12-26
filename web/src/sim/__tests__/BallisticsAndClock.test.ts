@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { formatReticleTelemetry } from '@/ui/hud/HeatReticleCanvas';
+import { deriveLiveRefereeValues } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
 import {
   BallisticsEngine,
   buildBaseTarget,
@@ -648,6 +650,191 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     session.sendRefereeCommand('reset_match');
     expect(session.getLatestRenderFrame().props.redBaseOpening).toBe(0);
     expect(session.getLatestRenderFrame().props.blueBaseOpening).toBe(0);
+    session.dispose();
+  });
+
+  it('applies 1:1 native speed spread & angular dispersion per shot, updates HUD/0x0207 telemetry, and resets to dash (-) on reset_robot, reset_match, match start, and arena switch', async () => {
+    let seed = 987654321;
+    const rng = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      autoRunLoop: false,
+      rng,
+      robotParameters: {
+        projectileMuzzleSpeedMps: 24.0,
+        projectileSpeedRangeMps: 1.0,
+        dispersionDistanceM: 10,
+        directControlFireRateHz: 25,
+        directControlHeatProtectionEnabled: false,
+      },
+    });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+
+    // 1. Initial unfired state: muzzleSpeedMps = 0, FPV reticle displays '-'
+    const initialSnap = session.getLatestMatchSnapshot();
+    expect(initialSnap.muzzleSpeedMps).toBe(0);
+    expect(initialSnap.robots.find((r) => r.robotId === 3)?.lastShotSpeedMps).toBe(0);
+    expect(formatReticleTelemetry(initialSnap.robots.find((r) => r.robotId === 3), initialSnap.muzzleSpeedMps).speedText).toBe('-');
+
+    // Remote shot by Blue 103 MUST NOT overwrite local Red 3's unfired '-' telemetry
+    session.spawnRemoteProjectile({
+      shooterId: 103,
+      position: vec3(-5, 0, 0.5),
+      velocity: vec3(24.65, 0, 0),
+      ammoType: '17mm',
+    });
+    const afterRemoteSnap = session.getLatestMatchSnapshot();
+    expect(afterRemoteSnap.muzzleSpeedMps).toBe(0);
+    expect(afterRemoteSnap.robots.find((r) => r.robotId === 103)?.lastShotSpeedMps).toBeCloseTo(24.65, 4);
+
+    // 2. Fire 15 shots with speedRange=1.0 & dispersionDistanceM=10 -> varying sampled speeds & directions
+    const firedShots: Array<{ speed: number; dir: { x: number; y: number; z: number }; snapSpeed: number; oscSpeed: number }> = [];
+    const unsub = session.subscribeShotFired((shot) => {
+      const mag = Math.hypot(shot.velocity.x, shot.velocity.y, shot.velocity.z);
+      firedShots.push({
+        speed: mag,
+        dir: { x: shot.velocity.x / mag, y: shot.velocity.y / mag, z: shot.velocity.z / mag },
+        snapSpeed: 0,
+        oscSpeed: 0,
+      });
+    });
+
+    const fireInput = {
+      moveForward: 0,
+      moveRight: 0,
+      gimbalYawDeltaRad: 0,
+      gimbalPitchDeltaRad: 0,
+      firePrimary: true,
+      fireSecondary: false,
+      spinTop: false,
+      jump: false,
+      crouchOrFold: false,
+      boostCap: false,
+      cameraMode: 1 as const,
+      freeFlyUp: 0,
+      freeFlyFast: false,
+    };
+
+    for (let i = 0; i < 15; i++) {
+      const prevCount = firedShots.length;
+      session.pushInput(fireInput);
+      session.stepFrame(0.05);
+      expect(firedShots.length).toBe(prevCount + 1);
+      const snap = session.getLatestMatchSnapshot();
+      const last = firedShots[firedShots.length - 1];
+      last.snapSpeed = snap.muzzleSpeedMps;
+      const refVals = deriveLiveRefereeValues({
+        matchSnapshot: snap,
+        selectedRobotId: 3,
+        perfStats: session.getPerformanceStats(),
+        mcuBoards: [],
+        controlSource: 'direct',
+        timeSec: i * 0.05,
+      });
+      last.oscSpeed = refVals.initial_speed;
+    }
+
+    // Every shot's snapshot.muzzleSpeedMps & 0x0207.initial_speed match actual sampled projectile speed
+    const roundedSpeeds = firedShots.map((s) => Math.round(s.speed * 10000) / 10000);
+    for (let i = 0; i < firedShots.length; i++) {
+      expect(firedShots[i].snapSpeed).toBeCloseTo(roundedSpeeds[i], 4);
+      expect(firedShots[i].oscSpeed).toBeCloseTo(roundedSpeeds[i], 4);
+      // Native BallisticDispersion: truncated ±3σ around 24.0 with sigma = 1.0/6 => [23.5, 24.5]
+      expect(firedShots[i].speed).toBeGreaterThanOrEqual(23.5);
+      expect(firedShots[i].speed).toBeLessThanOrEqual(24.5);
+    }
+    expect(new Set(roundedSpeeds).size).toBeGreaterThanOrEqual(10);
+    expect(new Set(firedShots.map((s) => s.snapSpeed.toFixed(1))).size).toBeGreaterThanOrEqual(3);
+
+    // Angular cone dispersion genuinely varies shot direction when dispersionDistanceM > 0
+    let maxAngularDiffRad = 0;
+    for (let i = 1; i < firedShots.length; i++) {
+      const a = firedShots[0].dir;
+      const b = firedShots[i].dir;
+      const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
+      maxAngularDiffRad = Math.max(maxAngularDiffRad, Math.acos(dot));
+    }
+    expect(maxAngularDiffRad).toBeGreaterThan(0.001);
+
+    // 3. Zero speedRange & zero dispersionDistanceM => exact nominal speed & exact aim direction
+    session.setRobotParameters({ projectileSpeedRangeMps: 0, dispersionDistanceM: 0 });
+    const zeroStart = firedShots.length;
+    for (let i = 0; i < 3; i++) {
+      session.pushInput(fireInput);
+      session.stepFrame(0.05);
+    }
+    const zeroShots = firedShots.slice(zeroStart);
+    expect(zeroShots.length).toBe(3);
+    for (const s of zeroShots) {
+      expect(s.speed).toBeCloseTo(24.0, 5);
+      expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(24);
+      const dot =
+        zeroShots[0].dir.x * s.dir.x + zeroShots[0].dir.y * s.dir.y + zeroShots[0].dir.z * s.dir.z;
+      expect(dot).toBeGreaterThan(0.999999);
+    }
+
+    // 4. reset_robot clears Red 3 back to 0 ('-') without disturbing Blue 103
+    session.applyRefereeCommand('reset_robot', 3);
+    const afterResetRobot = session.getLatestMatchSnapshot();
+    expect(afterResetRobot.muzzleSpeedMps).toBe(0);
+    expect(afterResetRobot.robots.find((r) => r.robotId === 3)?.lastShotSpeedMps).toBe(0);
+    expect(afterResetRobot.robots.find((r) => r.robotId === 103)?.lastShotSpeedMps).toBeCloseTo(24.65, 4);
+    expect(formatReticleTelemetry(afterResetRobot.robots.find((r) => r.robotId === 3), afterResetRobot.muzzleSpeedMps).speedText).toBe('-');
+
+    // 5. Firing during warmup then entering official match (InProgress) clears back to 0 ('-')
+    session.setRobotParameters({ projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
+    session.pushInput(fireInput);
+    session.stepFrame(0.05);
+    expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(0);
+
+    session.applyRefereeCommand('skip-to-match');
+    expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
+    expect(session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)?.lastShotSpeedMps).toBe(0);
+
+    // 6. Firing in official match with spread across 25.0 m/s limit triggers real overspeed penalty, and reset_match clears all
+    session.applyRefereeCommand('add-gold', 1, 500);
+    session.getRefereeEngine().updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    expect(session.getRefereeEngine().buyAmmo(3, { amount: 100 })).toBe(true);
+    session.setRobotParameters({ projectileMuzzleSpeedMps: 25.0, projectileSpeedRangeMps: 2.0, dispersionDistanceM: 0 });
+    let hitOverspeed = false;
+    for (let i = 0; i < 20 && !hitOverspeed; i++) {
+      session.pushInput(fireInput);
+      session.stepFrame(0.05);
+      const r3 = session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      if (r3.fireLockRemainingSeconds > 0) {
+        expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(25.0);
+        hitOverspeed = true;
+      }
+    }
+    expect(hitOverspeed).toBe(true);
+
+    session.applyRefereeCommand('reset_match');
+    const afterMatchReset = session.getLatestMatchSnapshot();
+    expect(afterMatchReset.muzzleSpeedMps).toBe(0);
+    expect(afterMatchReset.robots.every((r) => (r.lastShotSpeedMps ?? 0) === 0)).toBe(true);
+
+    // 7. Arena switch to 42mm Heavy (#1) clears speed to 0 ('-') and applies speed spread to 42mm shots
+    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 1);
+    session.setRobotParameters({ projectileMuzzleSpeedMps: 24.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
+    expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
+    const heavyStart = firedShots.length;
+    for (let i = 0; i < 6; i++) {
+      session.pushInput(fireInput);
+      session.stepFrame(0.05);
+    }
+    const heavyShots = firedShots.slice(heavyStart);
+    expect(heavyShots.length).toBe(6);
+    for (const s of heavyShots) {
+      expect(s.speed).toBeGreaterThanOrEqual(14.5);
+      expect(s.speed).toBeLessThanOrEqual(15.5);
+    }
+    expect(new Set(heavyShots.map((s) => Math.round(s.speed * 10000) / 10000)).size).toBeGreaterThanOrEqual(4);
+
+    unsub();
     session.dispose();
   });
 });

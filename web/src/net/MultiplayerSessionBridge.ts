@@ -1241,7 +1241,7 @@ export class MultiplayerSessionBridge {
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
       if (refRobot?.isOnline) {
-        const speedMps = Math.hypot(vel.x, vel.y, vel.z);
+        const speedMps = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 10000) / 10000;
         const perm = ref.tryFire(shooterId, speedMps, {
           heavy: ammoType === '42mm',
           shotId,

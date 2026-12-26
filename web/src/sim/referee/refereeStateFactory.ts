@@ -75,6 +75,7 @@ export function createRobotInternal(
     fireLockTotal: 0,
     heatAtLock: 0,
     lastAcceptedShot: 0,
+    lastShotSpeedMps: 0,
     respawnRemaining: 0,
     respawnTotal: 0,
     invulnerableRemaining: 0,
@@ -168,6 +169,7 @@ export function createRefereeRuntimeState(
     sequence: 0,
     resetSequence: 0,
     lastMuzzleSpeedMps: 0,
+    lastShooterRobotId: null,
     runes: [createEmptyRuneSide(1), createEmptyRuneSide(1)],
     runeMotion: { angle: 0, direction: 1, time: 0, amplitude: 0, frequency: 0 },
     runeGranted: 0,
@@ -219,6 +221,7 @@ export function resetRoundRuntimeState(
   state.winReason = MatchWinReasonCode.None;
   state.aborted = false;
   state.lastMuzzleSpeedMps = 0;
+  state.lastShooterRobotId = null;
   state.pendingEvents.length = 0;
   state.recentEvents.length = 0;
 

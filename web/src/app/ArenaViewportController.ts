@@ -1582,7 +1582,9 @@ export class ArenaViewportController {
       const resolvedInitialSpeed =
         typeof activeHilPose?.lastShotSpeedMps === 'number' && Number.isFinite(activeHilPose.lastShotSpeedMps) && activeHilPose.lastShotSpeedMps > 0
           ? activeHilPose.lastShotSpeedMps
-          : snap.muzzleSpeedMps;
+          : typeof selfMatch.lastShotSpeedMps === 'number' && Number.isFinite(selfMatch.lastShotSpeedMps)
+            ? selfMatch.lastShotSpeedMps
+            : snap.muzzleSpeedMps;
       const feederRpm = mFeeder ? mFeeder.speedRadS * radSToRpm : launchingFreqHz * 7.5;
       const frictionWheelRpm = mFriction
         ? mFriction.speedRadS * radSToRpm

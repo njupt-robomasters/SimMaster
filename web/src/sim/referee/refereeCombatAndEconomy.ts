@@ -577,7 +577,9 @@ export function tryFireState(
 
   robot.lastAcceptedShot = shotId;
   robot.heat = practice ? Math.min(robot.heatLimit, nextHeat) : nextHeat;
+  robot.lastShotSpeedMps = muzzleSpeedMps;
   state.lastMuzzleSpeedMps = muzzleSpeedMps;
+  state.lastShooterRobotId = robotId;
 
   const team = getTeamState(state, robot.team);
   team.ammoFired++;

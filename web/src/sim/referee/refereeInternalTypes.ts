@@ -139,6 +139,7 @@ export interface RobotInternalState {
   fireLockTotal: number;
   heatAtLock: number;
   lastAcceptedShot: number;
+  lastShotSpeedMps: number;
   respawnRemaining: number;
   respawnTotal: number;
   invulnerableRemaining: number;
@@ -234,6 +235,7 @@ export interface RefereeRuntimeState {
   sequence: number;
   resetSequence: number;
   lastMuzzleSpeedMps: number;
+  lastShooterRobotId: number | null;
   readonly runes: [RuneSideState, RuneSideState];
   runeMotion: RuneMotionState;
   runeGranted: number;

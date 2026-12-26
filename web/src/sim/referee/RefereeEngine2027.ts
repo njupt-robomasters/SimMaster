@@ -999,6 +999,24 @@ export class RefereeEngine2027 {
     this.state.customUiGraphics.length = 0;
   }
 
+  /** Clears recorded last-shot muzzle speed(s) back to unfired (0 -> '-' on HUD). */
+  clearRecordedShotSpeeds(robotId?: number): void {
+    if (typeof robotId === 'number') {
+      const robot = this.state.robots.get(robotId);
+      if (robot) robot.lastShotSpeedMps = 0;
+      if (this.state.lastShooterRobotId === robotId) {
+        this.state.lastMuzzleSpeedMps = 0;
+        this.state.lastShooterRobotId = null;
+      }
+      return;
+    }
+    this.state.lastMuzzleSpeedMps = 0;
+    this.state.lastShooterRobotId = null;
+    for (const robot of this.state.robots.values()) {
+      robot.lastShotSpeedMps = 0;
+    }
+  }
+
   getOutpostOwner(team: 'red' | 'blue'): 'red' | 'blue' {
     return (
       this.state.territories.find((t) => t.team === team && t.kind === RefereeTerritoryKind.Outpost)
