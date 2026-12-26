@@ -1,5 +1,6 @@
 import {
   DEFAULT_LOBBY_RULES,
+  MatchStage,
   createDefaultMatchFormations,
   getDefaultLobbyRulesForMode,
   type ArenaId,
@@ -424,6 +425,18 @@ export class MultiplayerStateSync {
 
   syncAudioTick(tick: MatchTickMsg, authority: string): void {
     this.audioClock.receive(tick, this.latestRoomMeta, authority);
+  }
+
+  syncCheckpointAudio(checkpoint: AuthoritativeRoomCheckpoint, authority: string): void {
+    const { roomMeta, matchTick } = checkpoint;
+    if (!roomMeta || roomMeta !== this.latestRoomMeta || !matchTick || !this.latestMatchTick) return;
+    const latest = this.latestMatchTick;
+    // A newer Ch1 packet may already have advanced the sequence in this same pause.
+    // The accepted checkpoint still carries the exact paired cursor when its tick is redundant.
+    if (matchTick.stage !== latest.stage || matchTick.resetSequence !== latest.resetSequence) return;
+    if (matchTick.sequence !== latest.sequence &&
+        (matchTick.stage !== MatchStage.Paused || matchTick.metaRevision !== latest.metaRevision)) return;
+    this.audioClock.receive(matchTick, roomMeta, authority, true);
   }
 
   syncAuthorityEpoch(epoch: number): void {

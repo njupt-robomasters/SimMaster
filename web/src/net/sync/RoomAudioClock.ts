@@ -114,7 +114,7 @@ export class RoomAudioClock {
   }
 
   /** Only accepted authority ticks enter here. A checkpoint supplies position, never a clock sample. */
-  receive(tick: MatchTickMsg, meta: RoomMetaMsg | null, authority: string): void {
+  receive(tick: MatchTickMsg, meta: RoomMetaMsg | null, authority: string, paired = false): void {
     const epoch = meta?.bgmEpochUnixMs;
     const sent = tick.serverUnixMs;
     if (!epoch || !sent || epoch <= 0 || sent <= 0 || !Number.isSafeInteger(epoch) || !Number.isSafeInteger(sent)) {
@@ -131,7 +131,8 @@ export class RoomAudioClock {
     const stage = phaseOf(tick);
     const paused = tick.stage === MatchStage.Paused;
     const round = [tick.resetSequence ?? 0, tick.currentRound ?? 0].join('/');
-    const changed = this.wasHost || this.authority !== authority || this.round !== round || this.epoch !== epoch ||
+    const correctedPause = paused && paired && Math.abs(this.frozenMs - (sent - epoch)) >= 1;
+    const changed = correctedPause || this.wasHost || this.authority !== authority || this.round !== round || this.epoch !== epoch ||
       stage !== this.segment?.stage || paused !== this.segment?.paused;
     if (changed) {
       // While paused the point is fully defined by the host stamp and the virtual epoch.

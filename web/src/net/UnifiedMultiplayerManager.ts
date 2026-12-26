@@ -190,7 +190,7 @@ export class UnifiedMultiplayerManager {
           this.handleAuthorityTransition(migSnap, isLocalActingHost, prevActingHostPeerId);
         },
         onHostCheckpointApplied: (cp, appliedMatchTick) => {
-          if (appliedMatchTick) this.stateSync.syncAudioTick(appliedMatchTick, this.audioAuthority());
+          this.stateSync.syncCheckpointAudio(cp, this.audioAuthority());
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
             this.markGuestJoinedByHost();
             this.syncLocalNatType();
@@ -1116,7 +1116,12 @@ export class UnifiedMultiplayerManager {
     this.stateSync.recordMatchTickState(stampedTick, (seq) => this.hostMigration.recordWorldSequence(seq));
     if (change) {
       this.updateSnapshot({ metaRevision: change.fence.metaRevision });
-      if (this.hasActiveRoomTransport()) this.sendEnvelope({ roomMeta: change.meta });
+      if (this.hasActiveRoomTransport()) {
+        this.sendEnvelope({ roomMeta: change.meta });
+        // Bundle the exact pause tick with its epoch on the reliable channel. A delayed or
+        // missing Ch1 sample must not add a full tick to the frozen cursor.
+        if (this.stateSync.audioClock.current?.paused) this.hostMigration.broadcastCheckpoint();
+      }
     }
     if (stampedTick.resetSequence !== undefined && stampedTick.resetSequence > this.snapshot.arenaEpoch) {
       this.updateSnapshot({ arenaEpoch: stampedTick.resetSequence });
