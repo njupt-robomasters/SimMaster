@@ -9,6 +9,7 @@ import {
   formations3v3Equal,
   resolveTeam3v3Formation,
   type ArenaId,
+  type CameraMode,
   type Formation3v3SlotKey,
   type FormationSlotKey,
   type FormationTeam,
@@ -22,6 +23,7 @@ import {
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { UnifiedMultiplayerManager } from '@/net';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
@@ -325,24 +327,37 @@ export function HudRoomPanel({
     syncRulesToCommands(nextRules);
 
     if (st.screen === 'arena') {
+      const canPreserveSeat =
+        st.selectedTeam !== 'spectator' &&
+        st.selectedRobotId > 0 &&
+        isRobotSeatAvailableInArena(nextArenaId, st.selectedRobotId, nextRules);
+      const nextTeam: TeamSide = canPreserveSeat ? st.selectedTeam : 'spectator';
+      const nextRobotId = canPreserveSeat ? st.selectedRobotId : 0;
+      const nextCamMode: CameraMode = canPreserveSeat
+        ? (st.cameraMode === 3 ? 1 : st.cameraMode)
+        : 3;
+
       if (commands.startSoloSession) {
         void commands.startSoloSession({
           arenaId: nextArenaId,
           venueId: st.venueId,
           profileId: st.selectedProfileId,
-          robotId: 0,
-          team: 'spectator',
+          robotId: nextRobotId,
+          team: nextTeam,
           controlSource: st.controlSource,
+          initialCameraMode: nextCamMode,
         });
       } else {
-        st.setSelectedTeam('spectator');
-        st.setSelectedRobotId(0);
-        st.setCameraMode(3);
-        void activeSession.startArena(nextArenaId, st.venueId, st.selectedProfileId, 0, 3).then(() => {
-          const latestStore = useAppStore.getState();
-          latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
-          latestStore.setPerfStats(activeSession.getPerformanceStats());
-        });
+        st.setSelectedTeam(nextTeam);
+        st.setSelectedRobotId(nextRobotId);
+        st.setCameraMode(nextCamMode);
+        void activeSession
+          .startArena(nextArenaId, st.venueId, st.selectedProfileId, nextRobotId, nextCamMode)
+          .then(() => {
+            const latestStore = useAppStore.getState();
+            latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+            latestStore.setPerfStats(activeSession.getPerformanceStats());
+          });
       }
     }
   };

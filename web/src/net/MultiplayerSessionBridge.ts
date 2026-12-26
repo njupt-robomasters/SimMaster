@@ -23,6 +23,7 @@ import {
   arenaIdToWireFormat,
   arenaIdToWireMapId,
   decodeRefereeCommandAction,
+  isRobotSeatAvailableInArena,
   isValidRobotSeatForArena,
   wireFormatToArenaId,
 } from './sync/ArenaMapCodec';
@@ -455,6 +456,7 @@ export class MultiplayerSessionBridge {
       this.session.subscribeShotFired((shot) => this.handleLocalShotFired(shot)),
       this.session.subscribeArmorHit((hit) => this.handleLocalArmorHit(hit)),
       this.session.subscribeOverpowerTripped((robotId) => this.handleLocalOverpowerTripped(robotId)),
+      this.session.subscribeArenaStarted((arenaId) => this.handleSessionArenaStarted(arenaId)),
       this.session.subscribeMatchReset((resetSeq) => this.handleHostMatchReset(resetSeq)),
       this.mp.onWorldFrame((frame, robots, source, peerId) =>
         this.handleInboundWorldFrame(frame, robots, source, peerId),
@@ -567,6 +569,19 @@ export class MultiplayerSessionBridge {
         );
       }
     }
+  }
+
+  private handleSessionArenaStarted(arenaId: string): void {
+    if (!this.activeRoomId) return;
+    this.onlineRemoteRobotProfiles.clear();
+    const snap = this.mp.getSnapshot();
+    if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== arenaId) return;
+    this.reconcileRemoteMembers(snap);
+    const nowMs = this.nowFn();
+    if (snap.isHost) {
+      this.syncRemoteTracksToSessionPoses(nowMs);
+    }
+    this.pumpNow(nowMs, true);
   }
 
   private handleHostMatchReset(resetSeq: number): void {
@@ -783,8 +798,9 @@ export class MultiplayerSessionBridge {
     // 1. Propagate seated combat members & explicit RoomMeta vehicle hot-swaps immediately
     //    (so seated players are online in RefereeEngine2027 even before their first Ch0 ClientFrame!).
     const localArenaId = this.session.getArenaId();
+    if (localArenaId !== snap.arenaId) return;
     for (const [robotId, memberProfileId] of seatedMembersByRobotId.entries()) {
-      if (robotId === localRobotId || !isValidRobotSeatForArena(localArenaId, robotId)) continue;
+      if (robotId === localRobotId || !isRobotSeatAvailableInArena(localArenaId, robotId, snap.rules)) continue;
       const prevMemberProfile = this.lastMemberProfileByRobotId.get(robotId);
       if (memberProfileId) {
         this.lastMemberProfileByRobotId.set(robotId, memberProfileId);

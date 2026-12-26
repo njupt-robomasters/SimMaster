@@ -40,7 +40,7 @@ import {
 import { withBoundedTimeout } from './transport/ReconnectBackoff';
 import {
   arenaIdToFormat, arenaIdToMaxMembers, arenaIdToWireMapId,
-  decodeWireMapIdDefaultZero, encodeRefereeCommandAction, isValidRobotSeatForArena,
+  decodeWireMapIdDefaultZero, encodeRefereeCommandAction, isRobotSeatAvailableInArena,
 } from './sync/ArenaMapCodec';
 import {
   cloneStartingFormations, sanitizeStartingFormations, type RoomAuthorityFence,
@@ -571,9 +571,18 @@ export class UnifiedMultiplayerManager {
     }
 
     const eligibility = evaluateSeatEligibility(merged, this.engine.getCapabilities());
-    const members = applyDirectControlRuleToMembers(
+    let members = applyDirectControlRuleToMembers(
       this.snapshot.members, merged.allowDirectControl, this.identity.getIdentity()?.publicPlayerId, this.snapshot.isHost,
     );
+    if (merged.allowManualSentryControl === false) {
+      members = members.map((m) => {
+        if (m.role === 0 && m.robotId > 0 && !isRobotSeatAvailableInArena(this.snapshot.arenaId, m.robotId, merged)) {
+          this.remoteSync.removeRobot(m.robotId);
+          return { ...m, role: 1, robotId: 0, isReady: false };
+        }
+        return m;
+      });
+    }
     const robotParameters = this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, merged.followHostRobotParams);
     this.updateSnapshot({ rules: merged, seatEligibility: eligibility, members, robotParameters });
     if (this.snapshot.isHost && this.isInActiveRoom()) {
@@ -1163,14 +1172,25 @@ export class UnifiedMultiplayerManager {
       true,
     );
 
-    if (arenaChanged) {
-      // Evict invalid combat robot seats for the new map and clear all stale remote pose tracks!
-      nextMembers = nextMembers.map((m) =>
-        m.role === 0 && m.robotId > 0 && !isValidRobotSeatForArena(targetArenaId, m.robotId)
-          ? { ...m, role: 1, robotId: 0, isReady: false }
-          : m,
-      );
-      this.remoteSync.clear();
+    if (arenaChanged || nextRules.allowManualSentryControl === false) {
+      // Preserve every valid member seat across arena switches; evict ONLY seats absent in
+      // `targetArenaId` (or sentry seats when manual sentry control is disabled in `nextRules`).
+      nextMembers = nextMembers.map((m) => {
+        if (
+          m.role === 0 &&
+          m.robotId > 0 &&
+          !isRobotSeatAvailableInArena(targetArenaId, m.robotId, nextRules)
+        ) {
+          if (!arenaChanged) {
+            this.remoteSync.removeRobot(m.robotId);
+          }
+          return { ...m, role: 1, robotId: 0, isReady: false };
+        }
+        return m;
+      });
+      if (arenaChanged) {
+        this.remoteSync.clear();
+      }
     }
 
     if (params.robotParameters) {
@@ -1181,7 +1201,7 @@ export class UnifiedMultiplayerManager {
     const nextAllowJoin = params.allowJoin ?? this.snapshot.allowJoin;
     const nextPublicVisible = nextAllowJoin ? (params.publicVisible ?? this.snapshot.publicVisible) : false;
 
-    this.updateSnapshot({
+    const nextSnapshotPatch: Partial<MultiplayerSnapshot> = {
       arenaId: targetArenaId,
       ...(params.venueId ? { venueId: params.venueId } : {}),
       ...(params.roomName ? { roomName: params.roomName } : {}),
@@ -1193,12 +1213,30 @@ export class UnifiedMultiplayerManager {
       seatEligibility: eligibility,
       members: nextMembers,
       robotParameters: effectiveParams,
+    };
+
+    const committed = this.stateSync.commitHostMutation(
+      { ...this.snapshot, ...nextSnapshotPatch },
+      {
+        authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
+        arenaId: targetArenaId,
+        venueId: params.venueId,
+      },
+    );
+    const storeState = this.stateSync.roomStore.getState();
+
+    this.updateSnapshot({
+      ...nextSnapshotPatch,
+      metaRevision: committed.fence.metaRevision,
+      arenaEpoch: committed.fence.arenaEpoch,
+      startingFormations: cloneStartingFormations(storeState.startingFormations),
+      propStates: this.stateSync.getPropStatesCopy(),
     });
 
-    this.commitAndBroadcastHostState({
-      arenaId: targetArenaId,
-      venueId: params.venueId,
-    });
+    if (this.hasActiveRoomTransport()) {
+      this.sendEnvelope({ roomMeta: committed.meta });
+      this.hostMigration.broadcastCheckpoint();
+    }
     this.syncHostedLobbyBeacon();
     this.notifyEngineLanHostRoom();
     return true;
@@ -1635,7 +1673,7 @@ export class UnifiedMultiplayerManager {
         const wantSpec = Boolean(cmd.flag) || !cmd.value || cmd.value <= 0;
         const targetRole: 0 | 1 = wantSpec ? 1 : 0;
         const targetRobotId = wantSpec ? 0 : Math.floor(cmd.value ?? 0);
-        if (targetRole === 0 && !isValidRobotSeatForArena(this.snapshot.arenaId, targetRobotId)) {
+        if (targetRole === 0 && !isRobotSeatAvailableInArena(this.snapshot.arenaId, targetRobotId, this.snapshot.rules)) {
           this.sendEnvelope({ seatRejected: { robotId: targetRobotId, code: SeatRejectCode.UNAVAILABLE } }, senderPeerId);
           return;
         }
@@ -2007,17 +2045,18 @@ export class UnifiedMultiplayerManager {
             }
           }
           const nextRules = patch.rules ?? this.snapshot.rules;
+          const targetArenaId = patch.arenaId ?? this.snapshot.arenaId;
           const nextEligibility = patch.rules
             ? evaluateSeatEligibility(nextRules, this.engine.getCapabilities())
             : this.snapshot.seatEligibility;
-          const nextMembers = patch.members
+          let nextMembers = patch.members
             ? applyDirectControlRuleToMembers(
                 patch.members,
                 nextRules.allowDirectControl,
                 this.identity.getIdentity()?.publicPlayerId,
                 this.snapshot.isHost,
               )
-            : patch.rules
+            : patch.rules || patch.arenaChanged
               ? applyDirectControlRuleToMembers(
                   this.snapshot.members,
                   nextRules.allowDirectControl,
@@ -2025,6 +2064,13 @@ export class UnifiedMultiplayerManager {
                   this.snapshot.isHost,
                 )
               : undefined;
+          if (nextMembers && (patch.arenaChanged || nextRules.allowManualSentryControl === false)) {
+            nextMembers = nextMembers.map((m) =>
+              m.role === 0 && m.robotId > 0 && !isRobotSeatAvailableInArena(targetArenaId, m.robotId, nextRules)
+                ? { ...m, role: 1, robotId: 0, isReady: false }
+                : m,
+            );
+          }
           const effectiveRobotParams =
             patch.robotParameters !== undefined || patch.rules !== undefined
               ? this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, nextRules.followHostRobotParams)

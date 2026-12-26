@@ -1,4 +1,4 @@
-import type { ArenaId, VenueId } from '@/contracts';
+import type { ArenaId, LobbyRules, VenueId } from '@/contracts';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
 
 /**
@@ -95,6 +95,21 @@ export function arenaIdToMaxMembers(arenaId: ArenaId): number {
 export function isValidRobotSeatForArena(arenaId: ArenaId, robotId: number): boolean {
   if (!Number.isInteger(robotId) || robotId <= 0) return false;
   return getRosterForArena(arenaId).some((entry) => entry.robotId === robotId);
+}
+
+/**
+ * Single authoritative check for whether `robotId` is a valid, controllable combat seat in
+ * `arenaId` under `rules` (including sentry slot `7`/`107` gating when
+ * `rules.allowManualSentryControl === false`).
+ */
+export function isRobotSeatAvailableInArena(
+  arenaId: ArenaId,
+  robotId: number,
+  rules?: Partial<Pick<LobbyRules, 'allowManualSentryControl'>> | null,
+): boolean {
+  if (!isValidRobotSeatForArena(arenaId, robotId)) return false;
+  if (rules?.allowManualSentryControl === false && robotId % 100 === 7) return false;
+  return true;
 }
 
 /**

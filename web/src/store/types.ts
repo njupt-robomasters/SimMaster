@@ -238,6 +238,7 @@ export interface AppCommandBus {
     robotId: number;
     team: TeamSide;
     controlSource: ControlSource;
+    initialCameraMode?: CameraMode;
   }) => Promise<void> | void;
   leaveToMenu?: () => Promise<void> | void;
   importRobotZip?: (file: File) => Promise<RobotCatalogEntry | void> | void;
