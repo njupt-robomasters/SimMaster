@@ -276,6 +276,36 @@ function stepDriveForward(
 }
 
 describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () => {
+  it('sends a clock epoch through RoomMeta and checkpoints only on audio transitions', async () => {
+    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+    try {
+      const hostEpoch = () => host.mp.getHostMigrationController().broadcastCheckpoint()?.roomMeta?.bgmEpochUnixMs;
+      const initial = hostEpoch();
+      expect(initial).toBeGreaterThan(0);
+      expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.NotStarted);
+      const revision = host.mp.getAuthorityFence().metaRevision;
+      await pumpBoth();
+      expect(host.mp.getAuthorityFence().metaRevision).toBe(revision);
+      expect(hostEpoch()).toBe(initial);
+      host.session.applyRefereeCommand('start');
+      await pumpBoth();
+      expect(hostEpoch()).toBeGreaterThan(initial!);
+      expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.Preparation);
+      host.session.applyRefereeCommand('pause-toggle');
+      await pumpBoth();
+      expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(true);
+      host.session.applyRefereeCommand('pause-toggle');
+      await pumpBoth();
+      expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(false);
+      expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.Preparation);
+      await guest.mp.leaveRoom();
+      expect(guest.mp.getRoomAudioAnchor()).toBeNull();
+    } finally {
+      await host.dispose();
+      await guest.dispose();
+    }
+  });
+
   it('Path A (Solo 开启联机) & Path B (Lobby 开放联机): Host and Guest both move >0.3m before/after join & chassis swap', async () => {
     // --- Path A: Solo -> Red 3 -> enableMultiplayer (preserveArenaSession: true) ---
     const rigA = await setupHostAndGuest7v7({ preserveSoloSession: true });
