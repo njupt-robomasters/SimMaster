@@ -2,17 +2,73 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_STUN_URLS,
   DEFAULT_TURN_CONFIG,
+  TURN_CONFIG_STORAGE_KEY,
   TurnCredentialResolver,
+  loadTurnConfig,
   mintLocalTurnCredentials,
   resolveIceServers,
 } from '../TurnCredentialResolver';
 
 describe('TurnCredentialResolver', () => {
-  it('provides domestic-friendly STUN defaults', () => {
-    expect(DEFAULT_STUN_URLS).toContain('stun:stun.miwifi.com:3478');
-    expect(DEFAULT_STUN_URLS).toContain('stun:stun.qq.com:3478');
-    expect(DEFAULT_STUN_URLS).toContain('stun:stun.cloudflare.com:3478');
-    expect(DEFAULT_STUN_URLS).toContain('stun:stun.l.google.com:19302');
+  it('provides live-verified domestic-friendly STUN defaults without dead stun.qq.com or stun.cloudflare.com', () => {
+    expect(DEFAULT_STUN_URLS).toEqual([
+      'stun:stun.miwifi.com:3478',
+      'stun:stun.hitv.com:3478',
+      'stun:stun.chat.bilibili.com:3478',
+      'stun:stun.l.google.com:19302',
+    ]);
+    expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.qq.com:3478');
+    expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.cloudflare.com:3478');
+  });
+
+  it('loadTurnConfig() automatically strips legacy dead stun.qq.com & stun.cloudflare.com and heals legacy defaults', () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      // Case 1: Persisted legacy default pool -> healed cleanly to the full new live DEFAULT_STUN_URLS
+      store.set(
+        TURN_CONFIG_STORAGE_KEY,
+        JSON.stringify({
+          mode: 'none',
+          stunUrls: [
+            'stun:stun.miwifi.com:3478',
+            'stun:stun.qq.com:3478',
+            'stun:stun.cloudflare.com:3478',
+            'stun:stun.l.google.com:19302',
+          ],
+        }),
+      );
+      const healedDefaults = loadTurnConfig();
+      expect(healedDefaults.stunUrls).toEqual([...DEFAULT_STUN_URLS]);
+
+      // Case 2: Persisted config with custom STUN + legacy dead STUN -> preserves custom STUN, strips dead entries
+      store.set(
+        TURN_CONFIG_STORAGE_KEY,
+        JSON.stringify({
+          mode: 'none',
+          stunUrls: [
+            'stun:stun.qq.com:3478',
+            'stun:stun.team-rm.cn:3478',
+            'stun:stun.cloudflare.com:3478',
+          ],
+        }),
+      );
+      const strippedCustom = loadTurnConfig();
+      expect(strippedCustom.stunUrls).toEqual(['stun:stun.team-rm.cn:3478']);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
   });
 
   it('Mode 2 (host-local-secret): mints RFC draft-uberti-behave-turn-rest HMAC-SHA1 credentials with 1h expiry', async () => {

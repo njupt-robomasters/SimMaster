@@ -29,12 +29,25 @@ export function RoomCapsuleTrigger({
   onToggle,
   onCopyCode,
 }: RoomCapsuleTriggerProps) {
+  const isConnectingBadge = roleBadgeText === '连接中…';
+  const isErrorBadge = roleBadgeText === '未连接';
   const roleBadgeColorClass =
-    isMigrated && roleBadgeText === '代理房主'
-      ? 'text-[#F4A261]'
-      : roleBadgeText === '房主' || roleBadgeText === '管理员'
-        ? 'text-[#7CE6FC]'
-        : 'text-[#9EB5CE]';
+    isErrorBadge
+      ? 'text-[#FCA5A5]'
+      : isConnectingBadge
+        ? 'text-[#F4A261]'
+        : isMigrated && roleBadgeText === '代理房主'
+          ? 'text-[#F4A261]'
+          : roleBadgeText === '房主' || roleBadgeText === '管理员'
+            ? 'text-[#7CE6FC]'
+            : 'text-[#9EB5CE]';
+  const statusDotColor = isErrorBadge
+    ? '#E63946'
+    : isConnectingBadge || isMigrated
+      ? SM_THEME.amber
+      : hasRoom
+        ? SM_THEME.greenBright
+        : SM_THEME.blue;
 
   return (
     <div
@@ -53,7 +66,7 @@ export function RoomCapsuleTrigger({
     >
       <div className="flex flex-col gap-[2px] min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: isMigrated ? SM_THEME.amber : hasRoom ? SM_THEME.greenBright : SM_THEME.blue }} />
+          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: statusDotColor }} />
           <span className="text-[11.5px] leading-none font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
           {roomCode && (
             <button

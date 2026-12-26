@@ -196,7 +196,7 @@ export function deriveCanManageRoom(params: {
   if (!selfId) return false;
   const selfMember = params.roomMembers.find((m) => m.publicPlayerId === selfId);
   if (selfMember?.isAdmin) return true;
-  if (params.hostMigration?.actingHostPublicId) {
+  if (params.hostMigration?.actingHostPublicId && params.hostMigration.authorityEpoch > 0) {
     return params.hostMigration.actingHostPublicId === selfId;
   }
   return Boolean(selfMember?.isActingHost || selfMember?.isOwner);

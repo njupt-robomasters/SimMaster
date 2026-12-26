@@ -23,7 +23,8 @@ import {
   type TeamStartingFormation,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import type { UnifiedMultiplayerManager } from '@/net';
+import { formatMultiplayerErrorToast } from '@/app/runtime/RuntimeCommandRegistrar';
+import type { MultiplayerStatus, UnifiedMultiplayerManager } from '@/net';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
@@ -144,9 +145,25 @@ export function HudRoomPanel({
   const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
   const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
-  const [mpAccess, setMpAccess] = useState(() => {
+  const [mpAccess, setMpAccess] = useState<{
+    allowJoin: boolean;
+    publicVisible: boolean;
+    isHost: boolean;
+    status: MultiplayerStatus;
+    lastError: string | null;
+    roomId: string | null;
+    localConnectionPath: PeerConnectionPath;
+  }>(() => {
     const snap = activeMultiplayer?.getSnapshot?.();
-    return { allowJoin: snap?.allowJoin ?? true, publicVisible: snap?.publicVisible ?? true };
+    return {
+      allowJoin: snap?.allowJoin ?? true,
+      publicVisible: snap?.publicVisible ?? true,
+      isHost: snap?.isHost ?? false,
+      status: snap?.status ?? 'idle',
+      lastError: snap?.lastError ?? null,
+      roomId: snap?.roomId ?? null,
+      localConnectionPath: snap?.localConnectionPath ?? localConnectionPath,
+    };
   });
 
   const anchorPos = useRoomPopoverBehavior({
@@ -161,9 +178,20 @@ export function HudRoomPanel({
   useEffect(() => {
     const mp = activeMultiplayer;
     if (!mp) return;
-    const snap = mp.getSnapshot?.();
-    if (snap) setMpAccess({ allowJoin: snap.allowJoin, publicVisible: snap.publicVisible });
-    return mp.subscribe?.((s) => setMpAccess({ allowJoin: s.allowJoin, publicVisible: s.publicVisible }));
+    const applySnap = (s: ReturnType<UnifiedMultiplayerManager['getSnapshot']> | undefined) => {
+      if (!s) return;
+      setMpAccess({
+        allowJoin: s.allowJoin,
+        publicVisible: s.publicVisible,
+        isHost: s.isHost,
+        status: s.status,
+        lastError: s.lastError,
+        roomId: s.roomId,
+        localConnectionPath: s.localConnectionPath,
+      });
+    };
+    applySnap(mp.getSnapshot?.());
+    return mp.subscribe?.((s) => applySnap(s));
   }, [activeMultiplayer]);
 
   useEffect(() => {
@@ -175,8 +203,44 @@ export function HudRoomPanel({
     if (identity?.displayName) setRemarkDraft(identity.displayName);
   }, [identity?.displayName]);
 
+  const activeMpSelfPeerId = activeMultiplayer?.getSelfPeerId?.();
+  const hasLiveMpRoom = Boolean(mpAccess.roomId && mpAccess.status !== 'idle');
+  const authoritativeMpIsHost = hasLiveMpRoom
+    ? mpAccess.isHost
+    : Boolean(
+        identity?.publicPlayerId &&
+          hostMigrationSnap &&
+          hostMigrationSnap.authorityEpoch > 0 &&
+          hostMigrationSnap.actingHostPublicId === identity.publicPlayerId,
+      );
+  const isGuestPendingConnection = Boolean(
+    currentRoom && roomMembers.length === 0 && !authoritativeMpIsHost,
+  );
+
   const effectiveMembers = useMemo<RoomMemberView[]>(() => {
     if (roomMembers.length > 0) return roomMembers;
+    // When in a multiplayer room as a joining/unconnected guest, NEVER synthesize `isOwner: true`
+    // or `isAdmin: true` — show a non-owner local connecting placeholder until Host confirms!
+    if (currentRoom && !authoritativeMpIsHost) {
+      return [{
+        peerId: activeMpSelfPeerId && activeMpSelfPeerId !== 'local' ? activeMpSelfPeerId : 'local-self',
+        publicPlayerId: identity?.publicPlayerId ?? '',
+        displayName: identity?.displayName ?? (remarkDraft.trim() || '本地操作手'),
+        role: selectedTeam === 'spectator' ? 1 : 0,
+        robotId: selectedTeam === 'spectator' ? 0 : selectedRobotId,
+        profileId: selectedProfileId,
+        isReady: false,
+        isOwner: false,
+        isOriginalOwner: false,
+        isActingHost: false,
+        isAdmin: false,
+        isOnline: true,
+        isVerifiedIdentity: Boolean(identity),
+        connectionPath: 'connecting',
+        rttMs: -1,
+        hasLocalEngine: capabilities.localEngineConnected,
+      }];
+    }
     return [{
       peerId: 'local-self',
       publicPlayerId: identity?.publicPlayerId ?? 'solo-local',
@@ -186,12 +250,15 @@ export function HudRoomPanel({
       profileId: selectedProfileId,
       isReady: true, isOwner: true, isAdmin: true, isOnline: true,
       isVerifiedIdentity: Boolean(identity),
-      connectionPath: localConnectionPath, rttMs: 0,
+      connectionPath: currentRoom ? 'local-host' : localConnectionPath, rttMs: 0,
       hasLocalEngine: capabilities.localEngineConnected,
     }];
-  }, [roomMembers, identity, remarkDraft, selectedTeam, selectedRobotId, selectedProfileId, localConnectionPath, capabilities.localEngineConnected]);
+  }, [
+    roomMembers, currentRoom, authoritativeMpIsHost, activeMpSelfPeerId,
+    identity, remarkDraft, selectedTeam, selectedRobotId, selectedProfileId,
+    localConnectionPath, capabilities.localEngineConnected,
+  ]);
 
-  const activeMpSelfPeerId = activeMultiplayer?.getSelfPeerId?.();
   const selfMember = useMemo<RoomMemberView | undefined>(() => {
     // SECURITY: in multiplayer (`roomMembers.length > 0`), NEVER fall back to `effectiveMembers[0]`
     // (which is typically the Host!) or `connectionPath === 'local-host'` when identity has not matched yet!
@@ -206,17 +273,28 @@ export function HudRoomPanel({
   const selfPeerId = selfMember?.peerId ?? activeMpSelfPeerId ?? 'local-self';
 
   const migration = useMemo(
-    () => hostMigrationProp ?? deriveHostMigrationStatus(effectiveMembers, currentRoom, hostMigrationSnap),
-    [hostMigrationProp, effectiveMembers, currentRoom, hostMigrationSnap]
+    () => {
+      if (isGuestPendingConnection) {
+        return {
+          isMigrated: false,
+          originalHostName: currentRoom?.hostName ?? null,
+          originalHostOnline: true,
+          actingHostName: null,
+        };
+      }
+      return hostMigrationProp ?? deriveHostMigrationStatus(effectiveMembers, currentRoom, hostMigrationSnap);
+    },
+    [isGuestPendingConnection, hostMigrationProp, effectiveMembers, currentRoom, hostMigrationSnap]
   );
 
   const actingHostPeerId = useMemo(() => {
+    if (isGuestPendingConnection) return null;
     if (hostMigrationSnap?.actingHostPeerId) return hostMigrationSnap.actingHostPeerId;
     if (migration.isMigrated && migration.actingHostName) {
       return effectiveMembers.find((m) => m.displayName === migration.actingHostName)?.peerId ?? null;
     }
     return effectiveMembers.find((m) => m.isActingHost)?.peerId ?? null;
-  }, [hostMigrationSnap?.actingHostPeerId, migration, effectiveMembers]);
+  }, [isGuestPendingConnection, hostMigrationSnap?.actingHostPeerId, migration, effectiveMembers]);
 
   const liveOverlayTopology = activeMultiplayer?.getOverlayTopologySnapshot?.() ?? null;
   const liveOverlayRevisionKey = liveOverlayTopology
@@ -247,13 +325,24 @@ export function HudRoomPanel({
   const specCount = effectiveMembers.filter((m) => isRoomMemberSpectator(m)).length;
   const isLocalActingHost = Boolean(
     currentRoom &&
+    !isGuestPendingConnection &&
     actingHostPeerId === selfPeerId &&
     (migration.isMigrated || !selfMember?.isOwner)
   );
-  const isLocalHost = Boolean(!currentRoom || (selfMember?.isOwner && !isLocalActingHost));
-  const isLocalAdmin = Boolean(selfMember?.isAdmin);
+  const isLocalHost = Boolean(!currentRoom || (!isGuestPendingConnection && selfMember?.isOwner && !isLocalActingHost));
+  const isLocalAdmin = Boolean(!isGuestPendingConnection && selfMember?.isAdmin);
   const canManageRoom = isLocalHost || isLocalActingHost || isLocalAdmin;
-  const roleBadgeText = !currentRoom ? '单机' : isLocalActingHost ? '代理房主' : isLocalHost ? '房主' : isLocalAdmin ? '管理员' : '成员';
+  const roleBadgeText = !currentRoom
+    ? '单机'
+    : isGuestPendingConnection
+      ? (mpAccess.status === 'error' ? '未连接' : '连接中…')
+      : isLocalActingHost
+        ? '代理房主'
+        : isLocalHost
+          ? '房主'
+          : isLocalAdmin
+            ? '管理员'
+            : '成员';
   const viewerTeam: TeamSide = currentRoom
     ? (selfMember && selfMember.role === 0 && selfMember.robotId > 0
       ? (selfMember.robotId >= 100 ? 'blue' : 'red')
@@ -603,16 +692,16 @@ export function HudRoomPanel({
     const allowJoinChanging = patch.allowJoin !== undefined && patch.allowJoin !== mpAccess.allowJoin;
     if (isLiveMultiplayerRoom() && activeMultiplayer?.setRoomAccess) {
       const next = activeMultiplayer.setRoomAccess(patch);
-      setMpAccess(next);
+      setMpAccess((prev) => ({ ...prev, ...next }));
       return;
     }
     const next = activeMultiplayer?.setRoomAccess?.(patch);
     if (next) {
-      setMpAccess(next);
+      setMpAccess((prev) => ({ ...prev, ...next }));
     } else {
       setMpAccess((prev) => {
         const allowJoin = patch.allowJoin ?? prev.allowJoin;
-        return { allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
+        return { ...prev, allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
       });
     }
     if (allowJoinChanging) {
@@ -630,6 +719,48 @@ export function HudRoomPanel({
     ? {}
     : { position: 'fixed', top: 8, left: 12, zIndex: 35, transform: `scale(${scale})`, transformOrigin: 'top left' };
 
+  const guestConnectionBanner = isGuestPendingConnection ? (() => {
+    const isError = mpAccess.status === 'error';
+    const errorDetail =
+      isError && mpAccess.lastError
+        ? formatMultiplayerErrorToast(mpAccess.lastError).message
+        : isError
+          ? '尚未连接到房主，请检查房间号与网络后重试'
+          : '正在通过信令连接房主…';
+    return (
+      <div
+        data-guest-connection-banner
+        data-guest-connection-state={isError ? 'error' : 'joining'}
+        className={`mb-2 px-2.5 py-2 rounded-md border flex items-center justify-between gap-2 text-[10.8px] shrink-0 ${
+          isError
+            ? 'bg-[#36151D]/90 border-[#E63946]/70 text-[#FFD0D5]'
+            : 'bg-[#102438]/90 border-[#38BDF8]/55 text-[#CBEBFF]'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isError ? 'bg-[#E63946]' : 'bg-[#F4A261] animate-pulse'
+            }`}
+          />
+          <span className="leading-snug">{errorDetail}</span>
+        </div>
+        {isError && (
+          <button
+            type="button"
+            data-retry-join-btn
+            onClick={() => {
+              activeMultiplayer?.retryJoinConnection?.();
+            }}
+            className="px-2 py-1 rounded-[4px] border border-[#38BDF8]/75 bg-[#0E253B] text-[10.2px] font-bold text-[#7CE6FC] hover:border-[#7CE6FC] hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            重试连接
+          </button>
+        )}
+      </div>
+    );
+  })() : null;
+
   const popoverContent = expanded ? (
     <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
       style={{ top: anchorPos.top, left: anchorPos.left, width: 460, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}>
@@ -639,6 +770,7 @@ export function HudRoomPanel({
           onClose={() => setExpanded(false)}
         />
         <RoomMigrationBanner migration={migration} />
+        {guestConnectionBanner}
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
           {activeTab === 'members' ? (
             <div className="space-y-2">
@@ -655,7 +787,9 @@ export function HudRoomPanel({
                 copiedKey={copiedKey}
                 onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
               />
-              {currentRoom && <RoomMeshStatusCard summary={topologyModel.summary} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} />}
+              {currentRoom && !isGuestPendingConnection && (
+                <RoomMeshStatusCard summary={topologyModel.summary} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} />
+              )}
             </div>
           ) : activeTab === 'settings' ? (
             <div className="space-y-2.5">

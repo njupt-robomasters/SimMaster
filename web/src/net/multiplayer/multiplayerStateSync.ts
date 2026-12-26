@@ -340,6 +340,7 @@ export function createMigrationControllerCallbacks(deps: {
   updateSnapshot: (patch: Partial<MultiplayerSnapshot>) => void;
   notifyMigrationEvent: (ev: HostMigrationEvent) => void;
   onAuthorityTransition?: (migSnap: HostMigrationSnapshot, isLocalActingHost: boolean, prevActingHostPeerId: string | null) => void;
+  onHostCheckpointApplied?: (cp: AuthoritativeRoomCheckpoint) => void;
   onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
@@ -359,6 +360,7 @@ export function createMigrationControllerCallbacks(deps: {
         cp, deps.getSnapshot(), deps.getCapabilities(), deps.remoteSync, deps.recordWorldSequence,
       );
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
+      deps.onHostCheckpointApplied?.(cp);
     },
     onAuthorityChanged: (migSnap, isLocalActingHost) => {
       const previous = prevActingHostPeerId;

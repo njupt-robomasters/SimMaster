@@ -198,6 +198,9 @@ export async function openWebRtcRoomTransport(params: {
   mqttRelayUrls: string[];
   nostrRelayUrls: string[];
   strategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
+  mqttWebSocketImpl?: WebRtcRoomTransportOptions['mqttWebSocketImpl'];
+  rtcPeerConnectionCtor?: WebRtcRoomTransportOptions['rtcPeerConnectionCtor'];
+  onMqttRelayHealthChange?: WebRtcRoomTransportOptions['onMqttRelayHealthChange'];
   onAssign: (transport: WebRtcRoomTransport | null) => void;
   onSelfIdReady?: (selfId: string) => void;
   onPeerJoin: (peerId: string) => void;
@@ -213,6 +216,9 @@ export async function openWebRtcRoomTransport(params: {
       mqttRelayUrls: params.mqttRelayUrls,
       nostrRelayUrls: params.nostrRelayUrls,
       strategyLoader: params.strategyLoader,
+      mqttWebSocketImpl: params.mqttWebSocketImpl,
+      rtcPeerConnectionCtor: params.rtcPeerConnectionCtor,
+      onMqttRelayHealthChange: params.onMqttRelayHealthChange,
     },
     {
       onSelfIdReady: params.onSelfIdReady,

@@ -4,14 +4,26 @@ import { bytesToBase64, hmacSha1, utf8ToBytes } from '@/identity/cryptoPrimitive
 export const TURN_CONFIG_STORAGE_KEY = 'simmaster.turnConfig.v1';
 
 /**
- * Domestic-friendly STUN defaults paired with global fallbacks.
+ * Live-verified fast domestic + global STUN defaults (dead stun.qq.com & stun.cloudflare.com removed).
  */
 export const DEFAULT_STUN_URLS: readonly string[] = [
+  'stun:stun.miwifi.com:3478',
+  'stun:stun.hitv.com:3478',
+  'stun:stun.chat.bilibili.com:3478',
+  'stun:stun.l.google.com:19302',
+];
+
+const LEGACY_DEAD_STUN_URLS = new Set<string>([
+  'stun:stun.qq.com:3478',
+  'stun:stun.cloudflare.com:3478',
+]);
+
+const LEGACY_DEFAULT_STUN_URLS = new Set<string>([
   'stun:stun.miwifi.com:3478',
   'stun:stun.qq.com:3478',
   'stun:stun.cloudflare.com:3478',
   'stun:stun.l.google.com:19302',
-];
+]);
 
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
 
@@ -63,6 +75,21 @@ function normalizeStunUrls(urls: string[] | undefined): string[] {
     .map((u) => u.trim())
     .filter((u) => u.startsWith('stun:') || u.startsWith('stuns:'));
   return list.length > 0 ? Array.from(new Set(list)) : [...DEFAULT_STUN_URLS];
+}
+
+function migratePersistedStunUrls(urls: string[] | undefined): string[] {
+  const normalized = normalizeStunUrls(urls);
+  const hasLegacyDead = normalized.some((u) => LEGACY_DEAD_STUN_URLS.has(u.toLowerCase()));
+  if (!hasLegacyDead) return normalized;
+
+  const stripped = normalized.filter((u) => !LEGACY_DEAD_STUN_URLS.has(u.toLowerCase()));
+  const allRemainingWereLegacyDefaults =
+    stripped.length === 0 ||
+    stripped.every((u) => LEGACY_DEFAULT_STUN_URLS.has(u.toLowerCase()));
+  if (allRemainingWereLegacyDefaults) {
+    return [...DEFAULT_STUN_URLS];
+  }
+  return stripped;
 }
 
 function normalizeTurnUrls(urls: string[] | undefined): string[] {
@@ -273,7 +300,7 @@ export function loadTurnConfig(): TurnConfig {
         : [],
       sharedSecret: typeof parsed.sharedSecret === 'string' ? parsed.sharedSecret : '',
       ttlSeconds: clampTtlSeconds(parsed.ttlSeconds),
-      stunUrls: normalizeStunUrls(
+      stunUrls: migratePersistedStunUrls(
         Array.isArray(parsed.stunUrls)
           ? parsed.stunUrls.filter((u): u is string => typeof u === 'string')
           : undefined
