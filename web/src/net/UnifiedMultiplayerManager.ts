@@ -305,14 +305,17 @@ export class UnifiedMultiplayerManager {
       profileId: options.profileId,
     });
 
+    const hostedRobotParameters = this.stateSync.initForHostedRoom(options.robotParameters, {
+      arenaId: options.arenaId,
+      venueId: options.venueId,
+      format,
+      startingFormations: options.startingFormations,
+    });
     this.updateSnapshot(
       buildHostedSnapshotPatch({
         roomId, roomCode, format, maxMembers, allowJoin, publicVisible, rules, seatEligibility, hostMember, iceConfig,
-        robotParameters: this.stateSync.initForHostedRoom(options.robotParameters, {
-          arenaId: options.arenaId,
-          venueId: options.venueId,
-          format,
-        }),
+        robotParameters: hostedRobotParameters,
+        startingFormations: this.stateSync.getStartingFormationsCopy(),
         options,
       }),
     );
@@ -552,12 +555,11 @@ export class UnifiedMultiplayerManager {
       return this.hostMigration.sendFormationUpdate(sanitized, team);
     }
 
-    const nextFormations = team
-      ? {
-          red: team === 'red' ? { ...sanitized.red } : { ...this.snapshot.startingFormations.red },
-          blue: team === 'blue' ? { ...sanitized.blue } : { ...this.snapshot.startingFormations.blue },
-        }
-      : sanitized;
+    const nextFormations = mergeTeamStartingFormations(
+      this.snapshot.startingFormations,
+      sanitized,
+      team,
+    );
     this.commitAndBroadcastHostState({ startingFormations: nextFormations });
     return true;
   }
@@ -1432,20 +1434,8 @@ export class UnifiedMultiplayerManager {
 
     const incoming = sanitizeStartingFormations(msg.formations, this.snapshot.startingFormations);
     const current = this.snapshot.startingFormations;
-    let nextFormations: MatchStartingFormations;
-    if (isManager) {
-      if (msg.team === 'red') {
-        nextFormations = { red: { ...incoming.red }, blue: { ...current.blue } };
-      } else if (msg.team === 'blue') {
-        nextFormations = { red: { ...current.red }, blue: { ...incoming.blue } };
-      } else {
-        nextFormations = incoming;
-      }
-    } else if (senderTeam === 'red') {
-      nextFormations = { red: { ...incoming.red }, blue: { ...current.blue } };
-    } else {
-      nextFormations = { red: { ...current.red }, blue: { ...incoming.blue } };
-    }
+    const targetTeam = isManager ? msg.team : senderTeam ?? undefined;
+    const nextFormations = mergeTeamStartingFormations(current, incoming, targetTeam);
 
     this.commitAndBroadcastHostState({ startingFormations: nextFormations });
   }
@@ -1966,6 +1956,30 @@ export class UnifiedMultiplayerManager {
     const snap = this.getSnapshot();
     safeNotifyListeners(this.stateListeners, (l) => l(snap));
   }
+}
+
+function mergeTeamStartingFormations(
+  current: MatchStartingFormations,
+  incoming: MatchStartingFormations,
+  team?: 'red' | 'blue',
+): MatchStartingFormations {
+  if (team === 'red') {
+    return {
+      red: { ...incoming.red },
+      blue: { ...current.blue },
+      ...(incoming.red3v3 ? { red3v3: { ...incoming.red3v3 } } : {}),
+      ...(current.blue3v3 ? { blue3v3: { ...current.blue3v3 } } : {}),
+    };
+  }
+  if (team === 'blue') {
+    return {
+      red: { ...current.red },
+      blue: { ...incoming.blue },
+      ...(current.red3v3 ? { red3v3: { ...current.red3v3 } } : {}),
+      ...(incoming.blue3v3 ? { blue3v3: { ...incoming.blue3v3 } } : {}),
+    };
+  }
+  return cloneStartingFormations(incoming);
 }
 
 export const unifiedMultiplayerManager = new UnifiedMultiplayerManager();

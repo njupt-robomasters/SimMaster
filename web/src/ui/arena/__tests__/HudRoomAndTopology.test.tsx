@@ -993,4 +993,66 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
       session.dispose();
     }
   });
+
+  it('switches RoomFormationSection dynamically between 7V7 2x2, 3V3 1x3 row (with live slot swap + immediate repositioning), and 1V1 empty state', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+      session.setRemotePlayerOnline(7, true, 'tunnel_sentry');
+      session.setRemotePlayerOnline(1, true, 'wheel_leg');
+
+      act(() => {
+        useAppStore.getState().setArenaId('rmuc2027_7v7');
+      });
+      mountElement(<HudRoomPanel inline defaultExpanded defaultTab="formation" session={session} />);
+      let section = document.body.querySelector('[data-room-formation-section]')!;
+      expect(section.getAttribute('data-formation-arena-mode')).toBe('grid-2x2');
+      expect(section.querySelectorAll('select')).toHaveLength(8);
+
+      // Switch to 3V3 -> renders 1x3 horizontal row (左 / 中 / 右) with ONLY 7/3/1 (NO 4号步兵)
+      act(() => {
+        useAppStore.getState().setArenaId('rmul2027_3v3');
+      });
+      section = document.body.querySelector('[data-room-formation-section]')!;
+      expect(section.getAttribute('data-formation-arena-mode')).toBe('row-3v3');
+      expect(section.querySelectorAll('select')).toHaveLength(6);
+      expect(section.textContent).not.toContain('4 号步兵');
+
+      const redLeftSelect = section.querySelector('[data-formation-select="red-left"]') as HTMLSelectElement;
+      const redCenterSelect = section.querySelector('[data-formation-select="red-center"]') as HTMLSelectElement;
+      const redRightSelect = section.querySelector('[data-formation-select="red-right"]') as HTMLSelectElement;
+      expect(redLeftSelect.value).toBe('7');
+      expect(redCenterSelect.value).toBe('3');
+      expect(redRightSelect.value).toBe('1');
+
+      // Swap Red 1 into Left via select change -> Red 7 swaps to Right & Standby physics positions update immediately!
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+        setter?.call(redLeftSelect, '1');
+        redLeftSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(session.getTeam3v3Formation('red')).toEqual({ left: 1, center: 3, right: 7 });
+      expect(session.getPhysicsBridge().getRobotState(1)!.position.x).toBeCloseTo(3.97, 3);
+      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(5.53, 3);
+
+      // Click 恢复默认排布 -> restores { left: 7, center: 3, right: 1 } cleanly
+      const resetBtn = section.querySelector('[data-formation-reset-btn]') as HTMLButtonElement;
+      expect(resetBtn.disabled).toBe(false);
+      clickEl(resetBtn);
+      expect(session.getTeam3v3Formation('red')).toEqual({ left: 7, center: 3, right: 1 });
+      expect(session.getPhysicsBridge().getRobotState(7)!.position.x).toBeCloseTo(3.97, 3);
+
+      // Switch to 1V1 -> empty formation panel with ZERO selects and ZERO reset button
+      act(() => {
+        useAppStore.getState().setArenaId('rmul2027_1v1');
+      });
+      section = document.body.querySelector('[data-room-formation-section]')!;
+      expect(section.getAttribute('data-formation-arena-mode')).toBe('none');
+      expect(section.querySelector('[data-formation-empty]')?.textContent).toContain('1V1 模式无出生排布配置');
+      expect(section.querySelectorAll('select')).toHaveLength(0);
+      expect(section.querySelector('[data-formation-reset-btn]')).toBeNull();
+    } finally {
+      session.dispose();
+    }
+  });
 });

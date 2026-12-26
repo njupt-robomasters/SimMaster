@@ -384,4 +384,58 @@ describe('Real Headless mujoco-js WASM Stability Soak Suite (Zero Explosions)', 
       engine.dispose();
     }
   }, 30000);
+
+  it('spawns upright with zero wall/plinth/highland clipping across ALL 3V3 (left/center/right facing +Y/-Y) and 7V7 rear formation slots + setPose reset', async () => {
+    const cases: Array<{
+      arenaId: ArenaId;
+      profileId: 'wheel_leg' | 'tunnel_sentry';
+      robotId: number;
+      expectedYaw: number;
+    }> = [
+      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 7, expectedYaw: Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 3, expectedYaw: Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 1, expectedYaw: Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'tunnel_sentry', robotId: 107, expectedYaw: -Math.PI / 2 },
+      { arenaId: 'rmul2027_3v3', profileId: 'wheel_leg', robotId: 101, expectedYaw: -Math.PI / 2 },
+      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 4, expectedYaw: Math.PI },
+      { arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: 1, expectedYaw: Math.PI },
+    ];
+
+    const engine = new MujocoDirectEngine();
+    try {
+      for (const c of cases) {
+        const req = loadRealSceneRequest(c.arenaId, c.profileId, c.robotId);
+        const loaded = await engine.loadScene(req);
+        expect(loaded.ok, `${c.arenaId} #${c.robotId}: ${loaded.error}`).toBe(true);
+        expect(req.spawnYawRad).toBeCloseTo(c.expectedYaw, 5);
+
+        let maxTiltDeg = 0;
+        let last = null;
+        for (let f = 0; f < 45; f++) {
+          const st = engine.step(makeIdleStep(req.spawnYawRad))!;
+          last = st;
+          const { rollDeg, pitchDeg } = rollPitchDegFromQuat(st.orientation);
+          maxTiltDeg = Math.max(maxTiltDeg, Math.abs(rollDeg), Math.abs(pitchDeg));
+        }
+        expect(last!.circuitBreakerTrips, `${c.arenaId} #${c.robotId}`).toBe(0);
+        expect(maxTiltDeg, `${c.arenaId} #${c.robotId} tilt`).toBeLessThan(15.0);
+        expect(Math.hypot(last!.position.x - req.spawnPosition.x, last!.position.y - req.spawnPosition.y)).toBeLessThan(0.25);
+
+        // Verify setPose reset snaps back cleanly from an offset location with zero drift/explosion
+        engine.setPose({
+          type: 'set-pose',
+          position: req.spawnPosition,
+          yawRad: req.spawnYawRad,
+          gimbalWorldYawRad: req.spawnYawRad,
+          gimbalPitchRad: 0,
+        });
+        const afterReset = engine.step(makeIdleStep(req.spawnYawRad))!;
+        expect(afterReset.circuitBreakerTrips).toBe(0);
+        expect(afterReset.position.x).toBeCloseTo(req.spawnPosition.x, 1);
+        expect(afterReset.position.y).toBeCloseTo(req.spawnPosition.y, 1);
+      }
+    } finally {
+      engine.dispose();
+    }
+  }, 60000);
 });

@@ -1,13 +1,23 @@
 import React from 'react';
 import { Lock, RotateCcw } from 'lucide-react';
 import {
+  DEFAULT_BLUE_3V3_FORMATION,
   DEFAULT_BLUE_FORMATION,
+  DEFAULT_RED_3V3_FORMATION,
   DEFAULT_RED_FORMATION,
+  FORMATION_3V3_SLOT_KEYS,
+  FORMATION_3V3_SLOT_META,
   FORMATION_SLOT_KEYS,
   FORMATION_SLOT_META,
   formatFormationRobotLabel,
+  formations3v3Equal,
   formationsEqual,
+  getArenaFormationMode,
+  getTeam3v3FormationRobotIds,
   getTeamFormationRobotIds,
+  resolveTeam3v3Formation,
+  type ArenaId,
+  type Formation3v3SlotKey,
   type FormationSlotKey,
   type FormationTeam,
   type MatchStartingFormations,
@@ -22,7 +32,7 @@ export interface FormationEditPermissions {
 }
 
 /**
- * Pure permission resolver for 4-slot starting formation editing:
+ * Pure permission resolver for starting formation editing:
  * - Host / Acting Host / Admin / Solo owner -> edit BOTH Red & Blue
  * - Logged-in Red member -> edit Red only
  * - Logged-in Blue member -> edit Blue only
@@ -65,10 +75,12 @@ export function resolveFormationPermissions(params: {
 }
 
 export interface RoomFormationSectionProps {
+  arenaId?: ArenaId;
   formations: MatchStartingFormations;
   canManageRoom: boolean;
   viewerTeam: TeamSide;
   onAssignSlot: (team: FormationTeam, slot: FormationSlotKey, robotId: number) => void;
+  onAssign3v3Slot?: (team: FormationTeam, slot: Formation3v3SlotKey, robotId: number) => void;
   onResetDefault: (team?: FormationTeam) => void;
 }
 
@@ -78,7 +90,6 @@ const TEAM_CONFIG: ReadonlyArray<{
   accent: string;
   borderTint: string;
   bgTint: string;
-  defaultFormation: Readonly<typeof DEFAULT_RED_FORMATION>;
 }> = [
   {
     team: 'red',
@@ -86,7 +97,6 @@ const TEAM_CONFIG: ReadonlyArray<{
     accent: '#EE4B56',
     borderTint: 'rgba(230, 57, 70, 0.42)',
     bgTint: 'rgba(62, 18, 25, 0.34)',
-    defaultFormation: DEFAULT_RED_FORMATION,
   },
   {
     team: 'blue',
@@ -94,25 +104,61 @@ const TEAM_CONFIG: ReadonlyArray<{
     accent: '#28B8F0',
     borderTint: 'rgba(0, 180, 216, 0.42)',
     bgTint: 'rgba(13, 44, 66, 0.34)',
-    defaultFormation: DEFAULT_BLUE_FORMATION,
   },
 ];
 
+const SLOT_3V3_SUBLABEL: Readonly<Record<Formation3v3SlotKey, string>> = {
+  left: '左侧',
+  center: '居中',
+  right: '右侧',
+};
+
 /**
- * Compact 2x2 Starting Formation editor mounted inside `HudRoomPanel` (出生排布).
- * Top row: 左前 / 右前; Bottom row: 左后 / 右后. Duplicate selections auto-swap cleanly.
+ * Arena-aware Starting Formation editor mounted inside `HudRoomPanel` (出生排布):
+ * - 7V7 / LAB: 2x2 grid (左前 / 右前 / 左后 / 右后)
+ * - 3V3: 1x3 horizontal row along the start-zone long edge facing the arena short edge (左 / 中 / 右)
+ * - 1V1: Empty panel (single fixed corner spawn per team)
  */
 export function RoomFormationSection({
+  arenaId = 'rmuc2027_7v7',
   formations,
   canManageRoom,
   viewerTeam,
   onAssignSlot,
+  onAssign3v3Slot,
   onResetDefault,
 }: RoomFormationSectionProps) {
-  const perms = resolveFormationPermissions({ canManageRoom, viewerTeam });
+  const mode = getArenaFormationMode(arenaId);
 
-  const redIsDefault = formationsEqual(formations.red, DEFAULT_RED_FORMATION);
-  const blueIsDefault = formationsEqual(formations.blue, DEFAULT_BLUE_FORMATION);
+  if (mode === 'none') {
+    return (
+      <div
+        className="p-2.5 rounded-md bg-[#0B1422]/90 border border-[#2C415C] space-y-2 text-xs"
+        data-room-formation-section
+        data-formation-arena-mode="none"
+      >
+        <div className="min-w-0">
+          <div className="text-[11.5px] font-semibold text-[#EEF4FC]">出生阵型排布</div>
+        </div>
+        <div
+          className="px-3 py-5 rounded-md bg-[#09121F]/90 border border-dashed border-[#2C415C] text-center text-[11px] text-[#8DA6C4]"
+          data-formation-empty
+        >
+          1V1 模式无出生排布配置
+        </div>
+      </div>
+    );
+  }
+
+  const perms = resolveFormationPermissions({ canManageRoom, viewerTeam });
+  const is3v3 = mode === 'row-3v3';
+
+  const redIsDefault = is3v3
+    ? formations3v3Equal(resolveTeam3v3Formation(formations, 'red'), DEFAULT_RED_3V3_FORMATION)
+    : formationsEqual(formations.red, DEFAULT_RED_FORMATION);
+  const blueIsDefault = is3v3
+    ? formations3v3Equal(resolveTeam3v3Formation(formations, 'blue'), DEFAULT_BLUE_3V3_FORMATION)
+    : formationsEqual(formations.blue, DEFAULT_BLUE_FORMATION);
   const canResetEditable =
     (perms.canEditRed && !redIsDefault) || (perms.canEditBlue && !blueIsDefault);
 
@@ -131,11 +177,16 @@ export function RoomFormationSection({
     <div
       className="p-2.5 rounded-md bg-[#0B1422]/90 border border-[#2C415C] space-y-2.5 text-xs"
       data-room-formation-section
+      data-formation-arena-mode={mode}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[11.5px] font-semibold text-[#EEF4FC]">出生阵型排布</div>
-          <div className="text-[10px] text-[#8DA6C4]">{perms.modeLabel} · 冲突席位自动互换</div>
+          <div className="text-[10px] text-[#8DA6C4]">
+            {is3v3
+              ? `${perms.modeLabel} · 长边横排面向短边 · 冲突席位自动互换`
+              : `${perms.modeLabel} · 冲突席位自动互换`}
+          </div>
         </div>
         <button
           type="button"
@@ -162,8 +213,6 @@ export function RoomFormationSection({
       <div className="space-y-2">
         {TEAM_CONFIG.map(({ team, title, accent, borderTint, bgTint }) => {
           const canEditTeam = team === 'red' ? perms.canEditRed : perms.canEditBlue;
-          const teamFormation = formations[team];
-          const unitIds = getTeamFormationRobotIds(team);
 
           return (
             <div
@@ -192,44 +241,89 @@ export function RoomFormationSection({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                {FORMATION_SLOT_KEYS.map((slotKey) => {
-                  const meta = FORMATION_SLOT_META[slotKey];
-                  const assignedId = teamFormation[slotKey];
-                  return (
-                    <label
-                      key={slotKey}
-                      data-formation-slot={`${team}-${slotKey}`}
-                      className="flex flex-col gap-1 p-1.5 rounded-[5px] bg-[#09121F]/95 border border-[#283F5B]"
-                    >
-                      <div className="flex items-center justify-between text-[9.8px]">
-                        <span className="font-bold text-[#DCE9F7]">{meta.labelZh}</span>
-                        <span className="text-[#7B95B3]">{meta.row === 'front' ? '前排' : '后排'}</span>
-                      </div>
-                      <select
-                        aria-label={`${title}${meta.labelZh}`}
-                        data-formation-select={`${team}-${slotKey}`}
-                        disabled={!canEditTeam}
-                        value={String(assignedId)}
-                        onChange={(e) => {
-                          if (!canEditTeam) return;
-                          const nextId = Number(e.target.value);
-                          if (Number.isInteger(nextId)) {
-                            onAssignSlot(team, slotKey, nextId);
-                          }
-                        }}
-                        className="h-[25px] w-full rounded-[4px] bg-[#0F1D30] border border-[#355274] px-1.5 text-[10.8px] font-semibold text-[#F1F6FC] outline-none focus:border-[#38BDF8] disabled:opacity-55 disabled:cursor-not-allowed"
+              {is3v3 ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {FORMATION_3V3_SLOT_KEYS.map((slotKey) => {
+                    const meta = FORMATION_3V3_SLOT_META[slotKey];
+                    const teamFormation3v3 = resolveTeam3v3Formation(formations, team);
+                    const assignedId = teamFormation3v3[slotKey];
+                    const unitIds3v3 = getTeam3v3FormationRobotIds(team);
+                    return (
+                      <label
+                        key={slotKey}
+                        data-formation-slot={`${team}-${slotKey}`}
+                        className="flex flex-col gap-1 p-1.5 rounded-[5px] bg-[#09121F]/95 border border-[#283F5B]"
                       >
-                        {unitIds.map((uid) => (
-                          <option key={uid} value={String(uid)} className="bg-[#0E1826] text-[#F1F6FC]">
-                            {formatFormationRobotLabel(uid)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                })}
-              </div>
+                        <div className="flex items-center justify-between text-[9.8px]">
+                          <span className="font-bold text-[#DCE9F7]">{meta.labelZh}</span>
+                          <span className="text-[#7B95B3]">{SLOT_3V3_SUBLABEL[slotKey]}</span>
+                        </div>
+                        <select
+                          aria-label={`${title}${meta.labelZh}`}
+                          data-formation-select={`${team}-${slotKey}`}
+                          disabled={!canEditTeam}
+                          value={String(assignedId)}
+                          onChange={(e) => {
+                            if (!canEditTeam) return;
+                            const nextId = Number(e.target.value);
+                            if (Number.isInteger(nextId)) {
+                              onAssign3v3Slot?.(team, slotKey, nextId);
+                            }
+                          }}
+                          className="h-[25px] w-full rounded-[4px] bg-[#0F1D30] border border-[#355274] px-1.5 text-[10.8px] font-semibold text-[#F1F6FC] outline-none focus:border-[#38BDF8] disabled:opacity-55 disabled:cursor-not-allowed"
+                        >
+                          {unitIds3v3.map((uid) => (
+                            <option key={uid} value={String(uid)} className="bg-[#0E1826] text-[#F1F6FC]">
+                              {formatFormationRobotLabel(uid)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FORMATION_SLOT_KEYS.map((slotKey) => {
+                    const meta = FORMATION_SLOT_META[slotKey];
+                    const teamFormation = formations[team];
+                    const assignedId = teamFormation[slotKey];
+                    const unitIds = getTeamFormationRobotIds(team);
+                    return (
+                      <label
+                        key={slotKey}
+                        data-formation-slot={`${team}-${slotKey}`}
+                        className="flex flex-col gap-1 p-1.5 rounded-[5px] bg-[#09121F]/95 border border-[#283F5B]"
+                      >
+                        <div className="flex items-center justify-between text-[9.8px]">
+                          <span className="font-bold text-[#DCE9F7]">{meta.labelZh}</span>
+                          <span className="text-[#7B95B3]">{meta.row === 'front' ? '前排' : '后排'}</span>
+                        </div>
+                        <select
+                          aria-label={`${title}${meta.labelZh}`}
+                          data-formation-select={`${team}-${slotKey}`}
+                          disabled={!canEditTeam}
+                          value={String(assignedId)}
+                          onChange={(e) => {
+                            if (!canEditTeam) return;
+                            const nextId = Number(e.target.value);
+                            if (Number.isInteger(nextId)) {
+                              onAssignSlot(team, slotKey, nextId);
+                            }
+                          }}
+                          className="h-[25px] w-full rounded-[4px] bg-[#0F1D30] border border-[#355274] px-1.5 text-[10.8px] font-semibold text-[#F1F6FC] outline-none focus:border-[#38BDF8] disabled:opacity-55 disabled:cursor-not-allowed"
+                        >
+                          {unitIds.map((uid) => (
+                            <option key={uid} value={String(uid)} className="bg-[#0E1826] text-[#F1F6FC]">
+                              {formatFormationRobotLabel(uid)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })}

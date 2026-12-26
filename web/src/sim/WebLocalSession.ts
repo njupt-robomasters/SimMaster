@@ -1,12 +1,18 @@
 import {
-  assignFormationSlotWithSwap, createDefaultMatchFormations, createDefaultTeamFormation,
-  DEFAULT_RENDER_QUALITY, DEFAULT_WEB_CAPABILITIES, FORMATION_SLOT_KEYS, normalizeTeamFormation,
+  assign3v3FormationSlotWithSwap, assignFormationSlotWithSwap,
+  createDefaultMatchFormations, createDefaultTeamFormation,
+  DEFAULT_BLUE_3V3_FORMATION, DEFAULT_RED_3V3_FORMATION,
+  DEFAULT_RENDER_QUALITY, DEFAULT_WEB_CAPABILITIES,
+  FORMATION_3V3_SLOT_KEYS, FORMATION_SLOT_KEYS,
+  formations3v3Equal, normalizeTeam3v3Formation, normalizeTeamFormation,
+  resolveTeam3v3Formation,
   type ArenaId, type CameraMode, type ControlLeaseState, type DirectControlInput,
-  type EngineCapabilities, type ExtendedDirectControlInput, type FormationSlotKey,
+  type EngineCapabilities, type ExtendedDirectControlInput,
+  type Formation3v3SlotKey, type FormationSlotKey,
   type FormationTeam, type ISimulationSession, type MatchStage, type MatchStartingFormations,
   type PlayerActionKind, type RenderFrameState, type RenderPropState,
   type RenderQualityConfig, type SessionMode, type SimPerformanceStats,
-  type TeamStartingFormation, type Vec3Tuple, type VenueId,
+  type Team3v3StartingFormation, type TeamStartingFormation, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import type { MatchTickMsg, PropPoseStateMsg } from '@/net/ProtoCodec';
 import { DEFAULT_ROBOT_PARAMETERS, type RobotManifest, type RobotParameters } from './types';
@@ -128,6 +134,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly enableWasmWorker: boolean;
   private readonly pilotedRobotIds = new Set<number>();
   private readonly formationListeners = new Set<(formations: MatchStartingFormations) => void>();
+  private readonly matchResetListeners = new Set<(resetSequence: number) => void>();
   private readonly propListeners = new Set<(snapshot: ArenaPropUiSnapshot) => void>();
   private readonly stepFrameListeners = new Set<(worldClockSec: number) => void>();
   private readonly shotFiredListeners = new Set<(shot: ProjectileInstance) => void>();
@@ -388,12 +395,53 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setStartingFormations(formations: MatchStartingFormations): MatchStartingFormations {
+    const prevSpawns = this.captureOnlineSpawnPoses();
+    const red3v3 = formations.red3v3 ? normalizeTeam3v3Formation('red', formations.red3v3) : undefined;
+    const blue3v3 = formations.blue3v3 ? normalizeTeam3v3Formation('blue', formations.blue3v3) : undefined;
     this.formations = {
       red: normalizeTeamFormation('red', formations.red),
       blue: normalizeTeamFormation('blue', formations.blue),
+      ...(red3v3 && !formations3v3Equal(red3v3, DEFAULT_RED_3V3_FORMATION) ? { red3v3 } : {}),
+      ...(blue3v3 && !formations3v3Equal(blue3v3, DEFAULT_BLUE_3V3_FORMATION) ? { blue3v3 } : {}),
     };
+    this.applyFormationChangeToPhysics(prevSpawns);
     this.notifyFormationListeners();
     return this.getStartingFormations();
+  }
+
+  subscribeMatchReset(listener: (resetSequence: number) => void): () => void {
+    this.matchResetListeners.add(listener);
+    return () => {
+      this.matchResetListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Executes a remote Host-authorized match reset on a multiplayer client:
+   * resets transient runtime (projectiles, auto-aim, props, queued inputs), removes offline robots,
+   * and snaps ALL currently online robots (including local Guest robot) to their configured
+   * starting formation slots cleanly with zero velocity and preset yaw.
+   */
+  applyRemoteMatchReset(resetSequence: number): void {
+    if (Number.isSafeInteger(resetSequence) && resetSequence > this.monotonicResetSequence) {
+      this.monotonicResetSequence = resetSequence;
+    }
+    this.referee.setResetSequence(this.monotonicResetSequence);
+    this.resetTransientFieldRuntime(true);
+    this.clearQueuedTransientInput();
+    const fallback = this.physics.getFallbackWorld();
+    for (const phys of this.physics.getAllRobotStates()) {
+      if (!this.referee.getRobotInternal(phys.robotId)?.isOnline) {
+        fallback.removeRobot(phys.robotId);
+      }
+    }
+    for (const r of this.referee.getSnapshot().robots) {
+      if (r.isOnline) this.placeRobotAtSpawn(r.robotId, false);
+    }
+    this.syncOnlinePositions();
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+    this.notifyArenaPropListeners();
   }
 
   setRemoteMotionProvider(provider: (() => readonly RemoteRobotMotionTarget[]) | null): void {
@@ -710,10 +758,16 @@ export class WebLocalSession implements ISimulationSession {
     return { ...this.formations[team] };
   }
 
+  getTeam3v3Formation(team: FormationTeam): Team3v3StartingFormation {
+    return resolveTeam3v3Formation(this.formations, team);
+  }
+
   getStartingFormations(): MatchStartingFormations {
     return {
       red: { ...this.formations.red },
       blue: { ...this.formations.blue },
+      ...(this.formations.red3v3 ? { red3v3: { ...this.formations.red3v3 } } : {}),
+      ...(this.formations.blue3v3 ? { blue3v3: { ...this.formations.blue3v3 } } : {}),
     };
   }
 
@@ -721,6 +775,7 @@ export class WebLocalSession implements ISimulationSession {
     team: FormationTeam,
     formation: Partial<TeamStartingFormation>,
   ): TeamStartingFormation {
+    const prevSpawns = this.captureOnlineSpawnPoses();
     const current = this.formations[team];
     const changedSlots = FORMATION_SLOT_KEYS.filter(
       (slot) => formation[slot] !== undefined && formation[slot] !== current[slot],
@@ -733,6 +788,34 @@ export class WebLocalSession implements ISimulationSession {
       ...this.formations,
       [team]: next,
     };
+    this.applyFormationChangeToPhysics(prevSpawns);
+    this.notifyFormationListeners();
+    return { ...next };
+  }
+
+  setTeam3v3Formation(
+    team: FormationTeam,
+    formation: Partial<Team3v3StartingFormation>,
+  ): Team3v3StartingFormation {
+    const prevSpawns = this.captureOnlineSpawnPoses();
+    const current = resolveTeam3v3Formation(this.formations, team);
+    const changedSlots = FORMATION_3V3_SLOT_KEYS.filter(
+      (slot) => formation[slot] !== undefined && formation[slot] !== current[slot],
+    );
+    const next =
+      changedSlots.length === 1
+        ? assign3v3FormationSlotWithSwap(current, changedSlots[0], formation[changedSlots[0]]!)
+        : normalizeTeam3v3Formation(team, { ...current, ...formation });
+    const default3v3 = team === 'red' ? DEFAULT_RED_3V3_FORMATION : DEFAULT_BLUE_3V3_FORMATION;
+    const key = team === 'red' ? 'red3v3' : 'blue3v3';
+    const updated: MatchStartingFormations = { ...this.formations };
+    if (formations3v3Equal(next, default3v3)) {
+      delete updated[key];
+    } else {
+      updated[key] = next;
+    }
+    this.formations = updated;
+    this.applyFormationChangeToPhysics(prevSpawns);
     this.notifyFormationListeners();
     return { ...next };
   }
@@ -742,21 +825,108 @@ export class WebLocalSession implements ISimulationSession {
     slot: FormationSlotKey,
     robotId: number,
   ): TeamStartingFormation {
+    const prevSpawns = this.captureOnlineSpawnPoses();
     const next = assignFormationSlotWithSwap(this.formations[team], slot, robotId);
     this.formations = {
       ...this.formations,
       [team]: next,
     };
+    this.applyFormationChangeToPhysics(prevSpawns);
     this.notifyFormationListeners();
     return { ...next };
   }
 
-  resetTeamFormation(team?: FormationTeam): MatchStartingFormations {
-    this.formations = team
-      ? { ...this.formations, [team]: createDefaultTeamFormation(team) }
-      : createDefaultMatchFormations();
+  set3v3FormationSlot(
+    team: FormationTeam,
+    slot: Formation3v3SlotKey,
+    robotId: number,
+  ): Team3v3StartingFormation {
+    const prevSpawns = this.captureOnlineSpawnPoses();
+    const current = resolveTeam3v3Formation(this.formations, team);
+    const next = assign3v3FormationSlotWithSwap(current, slot, robotId);
+    const default3v3 = team === 'red' ? DEFAULT_RED_3V3_FORMATION : DEFAULT_BLUE_3V3_FORMATION;
+    const key = team === 'red' ? 'red3v3' : 'blue3v3';
+    const updated: MatchStartingFormations = { ...this.formations };
+    if (formations3v3Equal(next, default3v3)) {
+      delete updated[key];
+    } else {
+      updated[key] = next;
+    }
+    this.formations = updated;
+    this.applyFormationChangeToPhysics(prevSpawns);
+    this.notifyFormationListeners();
+    return { ...next };
+  }
+
+  resetTeamFormation(team?: FormationTeam, arenaId?: ArenaId): MatchStartingFormations {
+    const prevSpawns = this.captureOnlineSpawnPoses();
+    if (arenaId === 'rmul2027_3v3') {
+      const updated: MatchStartingFormations = { ...this.formations };
+      if (!team || team === 'red') delete updated.red3v3;
+      if (!team || team === 'blue') delete updated.blue3v3;
+      this.formations = updated;
+    } else if (arenaId === 'rmuc2027_7v7' || arenaId === 'lab_flat') {
+      this.formations = team
+        ? { ...this.formations, [team]: createDefaultTeamFormation(team) }
+        : {
+            ...this.formations,
+            red: createDefaultTeamFormation('red'),
+            blue: createDefaultTeamFormation('blue'),
+          };
+    } else {
+      if (team) {
+        const updated: MatchStartingFormations = {
+          ...this.formations,
+          [team]: createDefaultTeamFormation(team),
+        };
+        delete updated[team === 'red' ? 'red3v3' : 'blue3v3'];
+        this.formations = updated;
+      } else {
+        this.formations = createDefaultMatchFormations();
+      }
+    }
+    this.applyFormationChangeToPhysics(prevSpawns);
     this.notifyFormationListeners();
     return this.getStartingFormations();
+  }
+
+  private captureOnlineSpawnPoses(): Map<number, RobotSpawnPose> {
+    const prev = new Map<number, RobotSpawnPose>();
+    if (!this.hasStartedArenaOnce) return prev;
+    for (const r of this.referee.getSnapshot().robots) {
+      if (r.isOnline) prev.set(r.robotId, this.resolveSpawnPose(r.robotId));
+    }
+    return prev;
+  }
+
+  private applyFormationChangeToPhysics(prevSpawns: ReadonlyMap<number, RobotSpawnPose>): void {
+    this.syncAssignedSpawnPosesToPhysics();
+    if (!this.hasStartedArenaOnce || this.referee.currentStage !== MATCH_STAGE.NotStarted) return;
+    let movedAny = false;
+    for (const r of this.referee.getSnapshot().robots) {
+      if (!r.isOnline) continue;
+      const oldPose = prevSpawns.get(r.robotId);
+      const nextPose = this.resolveSpawnPose(r.robotId);
+      const changed =
+        !oldPose ||
+        Math.hypot(oldPose.position.x - nextPose.position.x, oldPose.position.y - nextPose.position.y) > 1e-4 ||
+        Math.abs(oldPose.yawRad - nextPose.yawRad) > 1e-4;
+      if (changed) {
+        this.placeRobotAtSpawn(r.robotId, false);
+        movedAny = true;
+      }
+    }
+    if (movedAny) {
+      this.syncOnlinePositions();
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+      this.latestRenderFrame = this.buildRenderFrame(Date.now());
+    }
+  }
+
+  private syncAssignedSpawnPosesToPhysics(): void {
+    for (const phys of this.physics.getAllRobotStates()) {
+      this.physics.setAssignedSpawnPose(phys.robotId, this.resolveSpawnPose(phys.robotId));
+    }
   }
 
   subscribeFormations(listener: (formations: MatchStartingFormations) => void): () => void {
@@ -866,12 +1036,15 @@ export class WebLocalSession implements ISimulationSession {
         if (prof) savedProfiles.set(id, prof);
       }
       this.referee.resetMatch(this.pilotedRobotIds);
-      this.monotonicResetSequence = Math.max(
+      const nextResetSeq = Math.max(
         this.monotonicResetSequence,
         this.referee.getSnapshot().resetSequence,
       );
+      this.monotonicResetSequence = nextResetSeq;
+      this.referee.setResetSequence(nextResetSeq);
       for (const [id, prof] of savedProfiles) this.referee.setRobotProfile(id, prof);
       this.resetTransientFieldRuntime(true);
+      this.clearQueuedTransientInput();
       const fallback = this.physics.getFallbackWorld();
       for (const phys of this.physics.getAllRobotStates()) {
         if (!this.referee.getRobotInternal(phys.robotId)?.isOnline) fallback.removeRobot(phys.robotId);
@@ -880,6 +1053,11 @@ export class WebLocalSession implements ISimulationSession {
         if (r.isOnline) this.placeRobotAtSpawn(r.robotId, false);
       }
       this.syncOnlinePositions();
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+      this.latestRenderFrame = this.buildRenderFrame(Date.now());
+      for (const listener of this.matchResetListeners) {
+        try { listener(nextResetSeq); } catch { /* isolate */ }
+      }
     } else {
       const prevStage = this.referee.currentStage;
       this.referee.applyCommand(action, resolvedTarget, value);
@@ -929,6 +1107,14 @@ export class WebLocalSession implements ISimulationSession {
     this.lastPropNotifyWorldSec = -1;
   }
 
+  private clearQueuedTransientInput(): void {
+    this.pendingInput.gimbalYawDeltaRad = 0;
+    this.pendingInput.gimbalPitchDeltaRad = 0;
+    this.pendingInput.wheelDelta = 0;
+    this.pendingInput.jumpJustPressed = false;
+    this.pendingInput.firePrimary = false;
+  }
+
   private placeRobotAtSpawn(robotId: number, avoidOverlap: boolean): void {
     const spawn = resolveNonOverlappingSpawnPose(
       this.arenaId, robotId, this.resolveSpawnPose(robotId),
@@ -937,9 +1123,6 @@ export class WebLocalSession implements ISimulationSession {
     const refRobot = this.referee.getRobotInternal(robotId);
     const profileId = refRobot?.profileId ?? (robotId % 100 === 7 ? 'tunnel_sentry' : 'wheel_leg');
     this.physics.spawnRobot(robotId, this.registry.getSync(profileId), spawn);
-    if (robotId === this.localRobotId && this.physics.isWasmReady()) {
-      this.physics.uprightRobot(robotId);
-    }
   }
 
   selectPracticeRune(large: boolean): void {

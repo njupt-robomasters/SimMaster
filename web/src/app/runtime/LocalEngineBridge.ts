@@ -12,6 +12,7 @@ import {
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SimPropSyncPayload,
+  type Vec3Tuple,
 } from '@/contracts';
 import { VT13_KEY_BITMASK_MAP } from '@/input';
 import { offlineLogger } from '@/logging';
@@ -219,6 +220,8 @@ export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
   shell?: PlatformShellAdapter;
   onDeepLinkJoinCode?: (roomCode: string) => void;
+  /** Optional resolver for the active robot's configured starting formation spawn pose. */
+  resolveSpawnPose?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   /** Optional version override for testing low-version detection. */
   appVersion?: string;
   /** Optional handoff detection timeout override (defaults to 6000ms). */
@@ -235,6 +238,7 @@ export class LocalEngineBridge {
   private readonly localEngine: LocalEngineClient;
   private readonly shell: PlatformShellAdapter;
   private readonly onDeepLinkJoinCode?: (roomCode: string) => void;
+  private readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   private readonly appVersionOverride?: string;
   private readonly handoffTimeoutMs: number;
   private readonly triggerProtocolUriFn: (uri: string) => void;
@@ -268,6 +272,7 @@ export class LocalEngineBridge {
     this.localEngine = options.localEngine;
     this.shell = options.shell ?? platformShellAdapter;
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
+    this.resolveSpawnPoseFn = options.resolveSpawnPose;
     this.appVersionOverride = options.appVersion;
     this.handoffTimeoutMs = options.handoffTimeoutMs ?? HANDOFF_DETECT_TIMEOUT_MS;
     this.triggerProtocolUriFn = options.triggerProtocolUri ?? defaultTriggerProtocolUri;
@@ -696,6 +701,7 @@ export class LocalEngineBridge {
       'MCU',
       `Starting MCU HIL: arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
+    const spawnPose = s.selectedRobotId > 0 ? this.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
     void this.localEngine
       .mcuStartHil({
         arenaId: s.arenaId,
@@ -703,6 +709,7 @@ export class LocalEngineBridge {
         robotId: s.selectedRobotId,
         supplyVoltage: this.mcuSupplyVoltageV,
         ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
+        ...(spawnPose ? { spawnPosition: spawnPose.position, spawnYawRad: spawnPose.yawRad } : {}),
         publishHz: 60,
       })
       .then((status) => {
@@ -1616,7 +1623,35 @@ export class LocalEngineBridge {
 
   sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
     if (!this.localEngine.isConnected()) return false;
-    return this.localEngine.sendPlayerAction(action, amount, robotId);
+    const resolvedRobotId = robotId ?? useAppStore.getState().selectedRobotId;
+    const spawnPose =
+      action === 'return-to-spawn' && resolvedRobotId > 0
+        ? this.resolveSpawnPoseFn?.(resolvedRobotId) ?? null
+        : null;
+    return this.localEngine.sendPlayerAction(action, amount, robotId, spawnPose);
+  }
+
+  sendRefereeCommand(action: string, targetId?: number, value?: number): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    const normalized = action.trim().toLowerCase();
+    const isSpawnReset =
+      normalized === 'reset' ||
+      normalized === 'reset_match' ||
+      normalized === 'reset-match' ||
+      normalized === 'reset_robot' ||
+      normalized === 'reset-robot' ||
+      normalized === 'teleport_spawn' ||
+      normalized === 'teleport-spawn';
+    const localRobotId = useAppStore.getState().selectedRobotId;
+    const spawnRobotId =
+      normalized === 'reset' || normalized === 'reset_match' || normalized === 'reset-match'
+        ? localRobotId
+        : (targetId ?? localRobotId);
+    const spawnPose =
+      isSpawnReset && spawnRobotId > 0
+        ? this.resolveSpawnPoseFn?.(spawnRobotId) ?? null
+        : null;
+    return this.localEngine.sendRefereeCommand(action, targetId, value, spawnPose);
   }
 
   async refreshLogStats(): Promise<void> {

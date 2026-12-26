@@ -200,6 +200,10 @@ function buildSessionAndArenaCommands(
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
       if (action === 'upright-robot' || action === 'return-to-spawn') {
         deps.session.sendPlayerAction(action, amount);
+        if (deps.engineBridge?.isMcuHilActive?.()) {
+          const activeId = !deps.session.isSpectatorMode() ? deps.session.getLocalRobotId() : undefined;
+          deps.engineBridge.sendPlayerAction?.(action, amount, activeId);
+        }
         useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
         return;
       }
@@ -271,11 +275,27 @@ function buildSessionAndArenaCommands(
         return;
       }
       deps.session.applyRefereeCommand(action, targetId, value);
+      if (deps.engineBridge?.isMcuHilActive?.()) {
+        const normalizedAction = action.trim().toLowerCase();
+        if (
+          normalizedAction === 'reset' ||
+          normalizedAction === 'reset_match' ||
+          normalizedAction === 'reset-match' ||
+          normalizedAction === 'reset_robot' ||
+          normalizedAction === 'reset-robot' ||
+          normalizedAction === 'teleport_spawn' ||
+          normalizedAction === 'teleport-spawn'
+        ) {
+          deps.engineBridge.sendRefereeCommand?.(action, targetId, value);
+        }
+      }
       const latest = deps.session.getLatestMatchSnapshot();
       useAppStore.getState().setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
         if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
-          deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
+          if (deps.multiplayer.getArenaEpoch() < latest.resetSequence) {
+            deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
+          }
         }
         const fence = deps.multiplayer.getAuthorityFence();
         const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
@@ -618,6 +638,10 @@ function buildMultiplayerCommands(
         const initialRobotId = preserveSeat ? pre.selectedRobotId : 0;
         const initialProfileId = pre.selectedProfileId;
 
+        const initialFormations =
+          typeof deps.session?.getStartingFormations === 'function'
+            ? deps.session.getStartingFormations()
+            : undefined;
         const snap = await deps.multiplayer.hostRoom({
           roomName: params.roomName,
           arenaId: params.arenaId,
@@ -625,6 +649,7 @@ function buildMultiplayerCommands(
           format: getFormatForArena(params.arenaId, arenas),
           password: params.password,
           rules: params.rules,
+          ...(initialFormations ? { startingFormations: initialFormations } : {}),
           role: initialRole,
           robotId: initialRobotId,
           profileId: initialProfileId,

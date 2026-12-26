@@ -1,4 +1,4 @@
-import type { DataChannelIndex, MatchSnapshot } from '@/contracts';
+import { MatchStage, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
@@ -316,6 +316,8 @@ export class MultiplayerSessionBridge {
   private started = false;
   private activeRoomId: string | null = null;
   private activeIsHost = false;
+  private hasReceivedAuthoritativeMeta = false;
+  private lastHandledResetEpoch = 0;
   private lastSyncedArenaId: string | null = null;
   private lastSyncedArenaEpoch = -1;
   private lastAppliedRobotParamsJson = '';
@@ -442,6 +444,7 @@ export class MultiplayerSessionBridge {
       this.session.subscribeStepFrame(() => this.pumpNow(this.nowFn())),
       this.session.subscribeShotFired((shot) => this.handleLocalShotFired(shot)),
       this.session.subscribeArmorHit((hit) => this.handleLocalArmorHit(hit)),
+      this.session.subscribeMatchReset((resetSeq) => this.handleHostMatchReset(resetSeq)),
       this.mp.onWorldFrame((frame, robots, source, peerId) =>
         this.handleInboundWorldFrame(frame, robots, source, peerId),
       ),
@@ -508,8 +511,88 @@ export class MultiplayerSessionBridge {
     }
   }
 
+  private clearCombatDedupCaches(): void {
+    this.localShotIds.clear();
+    this.seenFireShotKeys.clear();
+    this.seenHitKeys.clear();
+    this.seenRestingKeys.clear();
+    this.sentRestingIds.clear();
+  }
+
+  private syncRemoteTracksToSessionPoses(nowMs = this.nowFn()): void {
+    const localRobotId = this.session.isSpectatorMode() ? 0 : this.session.getLocalRobotId();
+    const refSnap = this.session.getRefereeEngine().getSnapshot();
+    const onlineIds = new Set<number>();
+    for (const r of refSnap.robots) {
+      if (r.isOnline) onlineIds.add(r.robotId);
+    }
+    for (const rid of Array.from(this.onlineRemoteRobotProfiles.keys())) {
+      if (!onlineIds.has(rid)) {
+        this.onlineRemoteRobotProfiles.delete(rid);
+        this.mp.remoteSync.removeRobot(rid);
+      }
+    }
+    for (const r of refSnap.robots) {
+      if (!r.isOnline) {
+        if (r.robotId !== localRobotId) this.mp.remoteSync.removeRobot(r.robotId);
+        continue;
+      }
+      if (r.robotId === localRobotId) continue;
+      const phys = this.session.getPhysicsBridge().getRobotState(r.robotId);
+      if (phys) {
+        this.mp.remoteSync.resetTrackToPose(
+          r.robotId,
+          {
+            profileId: phys.profileId,
+            position: phys.position,
+            orientation: phys.orientation,
+            gimbalWorldYawRad: phys.gimbalWorldYawRad,
+            gimbalPitchRad: phys.gimbalPitchRad,
+            joints: phys.joints,
+          },
+          nowMs,
+        );
+      }
+    }
+  }
+
+  private handleHostMatchReset(resetSeq: number): void {
+    if (!this.activeRoomId || !this.activeIsHost) return;
+    const nowMs = this.nowFn();
+    this.clearCombatDedupCaches();
+    this.syncRemoteTracksToSessionPoses(nowMs);
+    const effectiveEpoch =
+      this.mp.getArenaEpoch() < resetSeq
+        ? this.mp.bumpArenaEpoch(resetSeq)
+        : this.mp.getArenaEpoch();
+    this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, effectiveEpoch);
+    this.lastSyncedArenaEpoch = Math.max(this.lastSyncedArenaEpoch, effectiveEpoch);
+    this.pumpPoseFrame(this.mp.getSnapshot());
+    this.pumpAuthoritativeMatchTick(nowMs);
+  }
+
+  private applyGuestMatchReset(nextResetSeq: number): void {
+    this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, nextResetSeq);
+    this.lastSyncedArenaEpoch = Math.max(this.lastSyncedArenaEpoch, nextResetSeq);
+    this.clearCombatDedupCaches();
+    this.mp.remoteSync.clear();
+    this.session.applyRemoteMatchReset(nextResetSeq);
+    this.pumpPoseFrame(this.mp.getSnapshot());
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+  }
+
   private syncAuthoritativeSessionState(snap: MultiplayerSnapshot): void {
     if (!this.activeRoomId) return;
+
+    const hadAuthoritativeMeta = this.hasReceivedAuthoritativeMeta;
+    const sameArena = this.lastSyncedArenaId === snap.arenaId;
+    if (!this.hasReceivedAuthoritativeMeta && (snap.isHost || snap.metaRevision > 0)) {
+      this.hasReceivedAuthoritativeMeta = true;
+      this.lastHandledResetEpoch = Math.max(
+        typeof snap.arenaEpoch === 'number' ? snap.arenaEpoch : 0,
+        this.session.getMonotonicResetSequence(),
+      );
+    }
 
     // 1. Keep session monotonic resetSequence aligned with authoritative arenaEpoch.
     if (typeof snap.arenaEpoch === 'number' && snap.arenaEpoch > 0) {
@@ -519,11 +602,10 @@ export class MultiplayerSessionBridge {
     // 2. Clear combat dedup caches whenever authoritative arena or arenaEpoch advances.
     if (this.lastSyncedArenaId !== snap.arenaId || this.lastSyncedArenaEpoch !== snap.arenaEpoch) {
       if (this.lastSyncedArenaId !== null) {
-        this.localShotIds.clear();
-        this.seenFireShotKeys.clear();
-        this.seenHitKeys.clear();
-        this.seenRestingKeys.clear();
-        this.sentRestingIds.clear();
+        this.clearCombatDedupCaches();
+      }
+      if (!sameArena && typeof snap.arenaEpoch === 'number') {
+        this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, snap.arenaEpoch);
       }
       this.lastSyncedArenaId = snap.arenaId;
       this.lastSyncedArenaEpoch = snap.arenaEpoch;
@@ -538,16 +620,34 @@ export class MultiplayerSessionBridge {
       }
     }
 
-    // 4. Synchronize authoritative startingFormations onto session.
+    // 4. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
     if (snap.startingFormations) {
       const formJson = JSON.stringify(snap.startingFormations);
       if (formJson !== this.lastAppliedFormationsJson) {
         this.lastAppliedFormationsJson = formJson;
         this.session.setStartingFormations(snap.startingFormations);
+        if (this.session.getRefereeEngine().currentStage === MatchStage.NotStarted) {
+          if (snap.isHost) {
+            this.syncRemoteTracksToSessionPoses(this.nowFn());
+          }
+          this.pumpPoseFrame(snap);
+        }
       }
     }
 
-    // 5. Hydrate authoritative checkpoint propStates onto Guest session.
+    // 5. If Guest observes a same-arena epoch advance via checkpoint before MatchTick,
+    //    snap local & remote runtime cleanly to their configured starting formations.
+    if (
+      hadAuthoritativeMeta &&
+      sameArena &&
+      !snap.isHost &&
+      typeof snap.arenaEpoch === 'number' &&
+      snap.arenaEpoch > this.lastHandledResetEpoch
+    ) {
+      this.applyGuestMatchReset(snap.arenaEpoch);
+    }
+
+    // 6. Hydrate authoritative checkpoint propStates onto Guest session.
     if (!snap.isHost && Array.isArray(snap.propStates)) {
       const propJson = JSON.stringify(snap.propStates);
       if (propJson !== this.lastAppliedPropStatesJson) {
@@ -590,11 +690,9 @@ export class MultiplayerSessionBridge {
   private clearTrackingSets(): void {
     this.onlineRemoteRobotProfiles.clear();
     this.lastMemberProfileByRobotId.clear();
-    this.localShotIds.clear();
-    this.seenFireShotKeys.clear();
-    this.seenHitKeys.clear();
-    this.seenRestingKeys.clear();
-    this.sentRestingIds.clear();
+    this.clearCombatDedupCaches();
+    this.hasReceivedAuthoritativeMeta = false;
+    this.lastHandledResetEpoch = 0;
     this.lastSyncedArenaId = null;
     this.lastSyncedArenaEpoch = -1;
     this.lastAppliedRobotParamsJson = '';
@@ -907,7 +1005,19 @@ export class MultiplayerSessionBridge {
     if (typeof tick.sequence === 'number' && tick.sequence > this.outboundMatchTickSeq) {
       this.outboundMatchTickSeq = tick.sequence;
     }
+    const tickResetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
+    const isRemoteMatchReset =
+      tickResetSeq > this.lastHandledResetEpoch &&
+      (this.hasReceivedAuthoritativeMeta || tick.stage === MatchStage.NotStarted);
+    this.hasReceivedAuthoritativeMeta = true;
     this.session.applyAuthoritativeMatchTick(tick);
+    if (isRemoteMatchReset) {
+      this.applyGuestMatchReset(tickResetSeq);
+      return;
+    }
+    if (tickResetSeq > this.lastHandledResetEpoch) {
+      this.lastHandledResetEpoch = tickResetSeq;
+    }
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
   }
 
@@ -958,7 +1068,10 @@ export class MultiplayerSessionBridge {
     }
 
     if (decoded.action === 'reset') {
-      this.mp.bumpArenaEpoch(this.session.getLatestMatchSnapshot().resetSequence);
+      const latestResetSeq = this.session.getLatestMatchSnapshot().resetSequence;
+      if (this.mp.getArenaEpoch() < latestResetSeq) {
+        this.mp.bumpArenaEpoch(latestResetSeq);
+      }
     }
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
     this.pumpAuthoritativeMatchTick(this.nowFn());

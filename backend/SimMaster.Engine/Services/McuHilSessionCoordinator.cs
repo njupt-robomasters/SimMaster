@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
@@ -76,6 +77,8 @@ internal sealed class McuHilSessionCoordinator(
     private RemoteRobotObstacle[] _lastRemoteObstacles = [];
     private Process? _openOcdProcess;
     private Vt13State _lastVt13;
+    private Vector3? _customSpawnPos;
+    private float? _customSpawnYaw;
     private volatile bool _disposed;
     private int _disposeStarted;
 
@@ -160,11 +163,28 @@ internal sealed class McuHilSessionCoordinator(
         finally { ReleaseGateSafe(); }
     }
 
-    public void ApplyPlayerAction(string action, ArenaMapId arenaMap, RobotSlotId slot)
+    public void ApplyPlayerAction(
+        string action,
+        ArenaMapId arenaMap,
+        RobotSlotId slot,
+        Vec3Dto? spawnPosition = null,
+        double? spawnYawRad = null)
     {
         if (_disposed) return;
         MujocoArenaPhysicsWorld? world;
-        lock (_stateGate) world = _hilWorld;
+        Vector3? customPos;
+        float? customYaw;
+        lock (_stateGate)
+        {
+            world = _hilWorld;
+            if (TryExtractSpawnPose(spawnPosition, spawnYawRad, out var nextPos, out var nextYaw))
+            {
+                _customSpawnPos = nextPos;
+                _customSpawnYaw = nextYaw;
+            }
+            customPos = _customSpawnPos;
+            customYaw = _customSpawnYaw;
+        }
         if (world is null) return;
 
         var normalized = action.Trim().ToLowerInvariant();
@@ -173,11 +193,83 @@ internal sealed class McuHilSessionCoordinator(
             if (normalized == "upright-robot") world.UprightInPlace();
             else if (normalized == "return-to-spawn")
             {
-                var (pos, yaw) = MujocoArenaPhysicsWorld.GetOfficialSpawnMj(arenaMap, slot);
+                var (pos, yaw) = ResolveEffectiveSpawnPose(arenaMap, slot, customPos, customYaw);
                 world.ResetRobotPose(pos, yaw, 0f, snapToGround: true);
             }
         }
         catch (ObjectDisposedException) { }
+    }
+
+    public void ApplyRefereeResetPose(
+        string action,
+        int? targetId,
+        ArenaMapId arenaMap,
+        RobotSlotId activeSlot,
+        Vec3Dto? spawnPosition = null,
+        double? spawnYawRad = null)
+    {
+        if (_disposed) return;
+        var normalized = action.Trim().ToLowerInvariant();
+        bool isGlobalReset = normalized is "reset" or "reset_match" or "reset-match";
+        bool isRobotReset = normalized is "reset_robot" or "reset-robot" or "teleport_spawn" or "teleport-spawn";
+        if (!isGlobalReset && !isRobotReset) return;
+        if (isRobotReset && targetId is > 0 && targetId.Value != (int)activeSlot) return;
+
+        MujocoArenaPhysicsWorld? world;
+        Vector3? customPos;
+        float? customYaw;
+        lock (_stateGate)
+        {
+            world = _hilWorld;
+            if (TryExtractSpawnPose(spawnPosition, spawnYawRad, out var nextPos, out var nextYaw))
+            {
+                _customSpawnPos = nextPos;
+                _customSpawnYaw = nextYaw;
+            }
+            customPos = _customSpawnPos;
+            customYaw = _customSpawnYaw;
+        }
+        if (world is null) return;
+
+        try
+        {
+            var (pos, yaw) = ResolveEffectiveSpawnPose(arenaMap, activeSlot, customPos, customYaw);
+            world.ResetRobotPose(pos, yaw, 0f, snapToGround: true);
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static bool TryExtractSpawnPose(
+        Vec3Dto? spawnPosition,
+        double? spawnYawRad,
+        out Vector3 pos,
+        out float yaw)
+    {
+        if (spawnPosition is not null
+            && double.IsFinite(spawnPosition.X)
+            && double.IsFinite(spawnPosition.Y)
+            && double.IsFinite(spawnPosition.Z)
+            && spawnYawRad.HasValue
+            && double.IsFinite(spawnYawRad.Value))
+        {
+            pos = new Vector3((float)spawnPosition.X, (float)spawnPosition.Y, (float)spawnPosition.Z);
+            yaw = (float)spawnYawRad.Value;
+            return true;
+        }
+        pos = default;
+        yaw = 0f;
+        return false;
+    }
+
+    private static (Vector3 PositionMj, float YawRad) ResolveEffectiveSpawnPose(
+        ArenaMapId arenaMap,
+        RobotSlotId slot,
+        Vector3? customPos,
+        float? customYaw)
+    {
+        if (customPos.HasValue && customYaw.HasValue)
+            return (customPos.Value, customYaw.Value);
+        return MujocoArenaPhysicsWorld.GetOfficialSpawnMj(arenaMap, slot);
     }
 
     public void HandlePropSync(SimPropSyncPayload? req)
@@ -275,6 +367,16 @@ internal sealed class McuHilSessionCoordinator(
                 if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
                     _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
+                if (TryExtractSpawnPose(req.SpawnPosition, req.SpawnYawRad, out var customPos, out var customYaw))
+                {
+                    _customSpawnPos = customPos;
+                    _customSpawnYaw = customYaw;
+                }
+                else
+                {
+                    _customSpawnPos = null;
+                    _customSpawnYaw = null;
+                }
                 if (!string.IsNullOrWhiteSpace(canonicalBoardId) && req.Mips is > 0)
                     _boardMipsOverrides[new BoardMipsKey(resolvedProfileId, canonicalBoardId)] = req.Mips.Value;
 
@@ -827,6 +929,17 @@ internal sealed class McuHilSessionCoordinator(
         bool transferred = false;
         try
         {
+            Vector3? customSpawnPos;
+            float? customSpawnYaw;
+            lock (_stateGate)
+            {
+                customSpawnPos = _customSpawnPos;
+                customSpawnYaw = _customSpawnYaw;
+            }
+            if (customSpawnPos.HasValue && customSpawnYaw.HasValue)
+            {
+                world.ResetRobotPose(customSpawnPos.Value, customSpawnYaw.Value, 0f, snapToGround: true);
+            }
             world.SyncProps(in propSync);
             if (remoteObstacles.Length > 0) world.SyncRemotePoses(remoteObstacles);
 

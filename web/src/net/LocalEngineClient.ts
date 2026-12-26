@@ -931,13 +931,37 @@ export class LocalEngineClient {
   }
 
   /** Fire-and-forget player action forwarding (e.g. upright-robot / return-to-spawn in HIL). */
-  sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
+  sendPlayerAction(
+    action: string,
+    amount?: number,
+    robotId?: number,
+    spawn?: { position: Vec3Tuple; yawRad: number } | null
+  ): boolean {
     return this.sendEnvelope({
       type: 'sim.playerAction',
       payload: {
         action,
         ...(amount !== undefined ? { amount } : {}),
         ...(robotId !== undefined ? { robotId } : {}),
+        ...(spawn ? { spawnPosition: spawn.position, spawnYawRad: spawn.yawRad } : {}),
+      },
+    });
+  }
+
+  /** Fire-and-forget referee command forwarding (e.g. reset_match / reset_robot / teleport_spawn in HIL). */
+  sendRefereeCommand(
+    action: string,
+    targetId?: number,
+    value?: number,
+    spawn?: { position: Vec3Tuple; yawRad: number } | null
+  ): boolean {
+    return this.sendEnvelope({
+      type: 'sim.refereeCommand',
+      payload: {
+        action,
+        ...(targetId !== undefined ? { targetId } : {}),
+        ...(value !== undefined ? { value } : {}),
+        ...(spawn ? { spawnPosition: spawn.position, spawnYawRad: spawn.yawRad } : {}),
       },
     });
   }

@@ -1,11 +1,16 @@
-import type {
-  ArenaId,
-  DirectControlInput,
-  ExtendedDirectControlInput,
-  LegStance,
-  QuatTuple,
-  SpinDirection,
-  Vec3Tuple,
+import {
+  createDefaultMatchFormations,
+  get1v1SpawnPose,
+  get3v3FormationSlotPose,
+  getFormationSlotPose,
+  resolveRobotFormationPose,
+  type ArenaId,
+  type DirectControlInput,
+  type ExtendedDirectControlInput,
+  type LegStance,
+  type QuatTuple,
+  type SpinDirection,
+  type Vec3Tuple,
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
 import { DEFAULT_ROBOT_PARAMETERS } from '../types';
@@ -68,54 +73,48 @@ interface InternalRobotBody {
   energy: ChassisEnergy2027;
   chassisPowerLimitW: number;
   externalCutSeconds: number;
+  assignedSpawnPose: RobotSpawnPose;
 }
 
+const DEFAULT_FALLBACK_FORMATIONS = createDefaultMatchFormations();
+
 /**
- * Pure data-driven spawn poses in MuJoCo right-handed Z-up meters matching native
- * `SimRender/pipeline/transforms.cpp` & `RuleSet2027` (`X_mj = X_gltf`, `Y_mj = -Z_gltf`):
- * - `rmuc2027_7v7`: Red `(5.95, -2.20)` / Blue `(-5.95, +2.20)`
- * - `rmul2027_3v3`: Red `(4.35, -2.20)` / Blue `(-4.35, +2.20)`
- * - `rmul2027_1v1`: Red `(1.55, -1.55)` / Blue `(-1.55, +1.55)`
- * - `lab_flat`:     Red `(2.00,  0.00)` / Blue `(-2.00,  0.00)`
+ * Pure data-driven default spawn poses in MuJoCo right-handed Z-up meters derived from
+ * `StartingFormation` as the single source of truth:
+ * - `rmuc2027_7v7`: Red 2x2 around Base (`10.34, ±0.52` / `11.92, ±1.31`, yaw `PI`) / Blue `(-x, -y)` yaw `0`
+ * - `rmul2027_3v3`: Red 1x3 row along long edge (`3.97/4.75/5.53, -1.50`, yaw `+PI/2`) / Blue `(-x, -y)` yaw `-PI/2`
+ * - `rmul2027_1v1`: Red `(1.55, -1.55)` yaw `PI` / Blue `(-1.55, +1.55)` yaw `0`
+ * - `lab_flat`:     Red 2x2 (`2.0/3.4, ±0.9`, yaw `PI`) / Blue `(-x, -y)` yaw `0`
  */
 export function getDefaultSpawnPose(arenaId: ArenaId, robotId: number): RobotSpawnPose {
-  const isRed = robotId < 100;
+  const team = robotId < 100 ? 'red' : 'blue';
   const num = robotId % 100;
-  const sign = isRed ? 1 : -1;
-  const yawRad = isRed ? Math.PI : 0;
+  const sign = team === 'red' ? 1 : -1;
+  const yawRad = team === 'red' ? Math.PI : 0;
 
-  if (arenaId === 'rmuc2027_7v7') {
-    const offsets: Record<number, [number, number]> = {
-      1: [10.34, -0.52],
-      3: [5.95, -2.2],
-      4: [11.92, -1.31],
-      6: [12.68, -0.76],
-      7: [11.92, 1.31],
+  if (arenaId === 'rmul2027_1v1') {
+    const pose = get1v1SpawnPose(team);
+    return { position: vec3(pose.position.x, pose.position.y, 0), yawRad: pose.yawRad };
+  }
+  if (arenaId === 'rmuc2027_7v7' && num === 6) {
+    return { position: vec3(sign * 12.68, sign * -0.76, 0), yawRad };
+  }
+  const slotPose = resolveRobotFormationPose(arenaId, robotId, DEFAULT_FALLBACK_FORMATIONS);
+  if (slotPose) {
+    return {
+      position: vec3(slotPose.position.x, slotPose.position.y, 0),
+      yawRad: slotPose.yawRad,
     };
-    const [ox, oy] = offsets[num] ?? [5.95, -2.2];
-    return { position: vec3(sign * ox, sign * oy, 0), yawRad };
   }
   if (arenaId === 'rmul2027_3v3') {
-    const offsets: Record<number, [number, number]> = {
-      1: [5.15, -2.65],
-      3: [4.35, -2.2],
-      7: [4.8, -1.4],
-    };
-    const [ox, oy] = offsets[num] ?? [4.35, -2.2];
-    return { position: vec3(sign * ox, sign * oy, 0), yawRad };
+    const center = get3v3FormationSlotPose(team, 'center');
+    return { position: vec3(center.position.x, center.position.y, 0), yawRad: center.yawRad };
   }
-  if (arenaId === 'rmul2027_1v1') {
-    return { position: vec3(sign * 1.55, -sign * 1.55, 0), yawRad };
-  }
-  // lab_flat
-  const offsets: Record<number, [number, number]> = {
-    1: [2.0, 1.4],
-    3: [2.0, 0.0],
-    4: [2.0, -1.4],
-    7: [3.2, 0.0],
+  const fallbackSlot = getFormationSlotPose(arenaId, team, 'frontLeft');
+  return {
+    position: vec3(fallbackSlot.position.x, fallbackSlot.position.y, 0),
+    yawRad: fallbackSlot.yawRad,
   };
-  const [ox, oy] = offsets[num] ?? [2.0, 0.0];
-  return { position: vec3(sign * ox, sign * oy, 0), yawRad };
 }
 
 /**
@@ -236,6 +235,10 @@ export class KinematicFallbackWorld {
       energy: new ChassisEnergy2027(),
       chassisPowerLimitW: manifest.directDrive.powerLimit?.maxPowerW ?? 80,
       externalCutSeconds: 0,
+      assignedSpawnPose: {
+        position: vec3(spawn.position.x, spawn.position.y, 0),
+        yawRad: spawn.yawRad,
+      },
     };
 
     this.applySuspensionAndFoldJoints(body);
@@ -301,10 +304,25 @@ export class KinematicFallbackWorld {
     this.resetChildJoints(b);
   }
 
-  returnToSpawn(robotId: number): void {
+  setAssignedSpawnPose(robotId: number, spawn: RobotSpawnPose): void {
     const b = this.bodies.get(robotId);
     if (!b) return;
-    const spawn = getDefaultSpawnPose(this.arenaId, robotId);
+    b.assignedSpawnPose = {
+      position: vec3(spawn.position.x, spawn.position.y, 0),
+      yawRad: spawn.yawRad,
+    };
+  }
+
+  returnToSpawn(robotId: number, customSpawn?: RobotSpawnPose): void {
+    const b = this.bodies.get(robotId);
+    if (!b) return;
+    const spawn = customSpawn ?? b.assignedSpawnPose ?? getDefaultSpawnPose(this.arenaId, robotId);
+    if (customSpawn) {
+      b.assignedSpawnPose = {
+        position: vec3(customSpawn.position.x, customSpawn.position.y, 0),
+        yawRad: customSpawn.yawRad,
+      };
+    }
     const floorZ = sampleArenaFloorZ(this.arenaId, spawn.position.x, spawn.position.y);
     const hasLegs = hasFiveBarLegs(b.manifest);
     const baseHeight = hasLegs

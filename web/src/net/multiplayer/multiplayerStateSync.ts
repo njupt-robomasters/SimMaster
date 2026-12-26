@@ -218,6 +218,7 @@ export function buildHostedSnapshotPatch(params: {
   allowJoin: boolean; publicVisible: boolean; rules: LobbyRules;
   seatEligibility: SeatEligibility; hostMember: RoomMemberView;
   iceConfig: ResolvedIceConfig; robotParameters: RobotParametersStateMsg | null;
+  startingFormations?: MatchStartingFormations;
   options: HostRoomOptions;
 }): Partial<MultiplayerSnapshot> {
   return {
@@ -232,7 +233,9 @@ export function buildHostedSnapshotPatch(params: {
     robotParameters: params.robotParameters,
     metaRevision: 1,
     arenaEpoch: 0,
-    startingFormations: createDefaultMatchFormations(),
+    startingFormations: params.startingFormations
+      ? cloneStartingFormations(params.startingFormations)
+      : createDefaultMatchFormations(),
     propStates: [],
   };
 }
@@ -411,7 +414,12 @@ export class MultiplayerStateSync {
 
   initForHostedRoom(
     robotParameters?: RobotParametersStateMsg,
-    initArena?: { arenaId: ArenaId; venueId: VenueId; format?: string },
+    initArena?: {
+      arenaId: ArenaId;
+      venueId: VenueId;
+      format?: string;
+      startingFormations?: MatchStartingFormations;
+    },
   ): RobotParametersStateMsg | null {
     const initial = robotParameters ? { ...robotParameters } : this.localRobotParameters ? { ...this.localRobotParameters } : null;
     this.latestRobotParameters = initial ? { ...initial } : null;
@@ -427,6 +435,7 @@ export class MultiplayerStateSync {
       authorityEpoch: 1,
       metaRevision: 1,
       arenaEpoch: 0,
+      startingFormations: initArena?.startingFormations,
     });
     return this.getRobotParametersCopy();
   }

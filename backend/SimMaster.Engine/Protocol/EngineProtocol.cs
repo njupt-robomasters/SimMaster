@@ -222,12 +222,16 @@ public sealed record SimStartArenaPayload(
 public sealed record SimPlayerActionPayload(
     string Action,
     int? Amount = null,
-    int? RobotId = null);
+    int? RobotId = null,
+    Vec3Dto? SpawnPosition = null,
+    double? SpawnYawRad = null);
 
 public sealed record SimRefereeCommandPayload(
     string Action,
     int? TargetId = null,
-    int? Value = null);
+    int? Value = null,
+    Vec3Dto? SpawnPosition = null,
+    double? SpawnYawRad = null);
 
 public sealed record McuLoadFirmwarePayload(
     string? ProfileId,
@@ -523,7 +527,9 @@ public sealed record McuStartHilPayload(
     double? BatteryResistanceMilliOhm = null,
     bool? GdbEnabled = null,
     int? GdbPort = null,
-    int? TclPort = null);
+    int? TclPort = null,
+    Vec3Dto? SpawnPosition = null,
+    double? SpawnYawRad = null);
 
 public sealed record McuStopHilPayload(
     string? Reason = null);

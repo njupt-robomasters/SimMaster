@@ -6,6 +6,9 @@ import {
   DEFAULT_LOBBY_RULES,
   DEFAULT_WEB_CAPABILITIES,
   MatchStage,
+  createDefaultMatchFormations,
+  get3v3FormationSlotPose,
+  getFormationSlotPose,
   type DataChannelIndex,
   type RoomDirectoryEntry,
   type RoomMemberView,
@@ -47,6 +50,7 @@ import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { arenaIdToWireMapId, wireMapIdToArenaId } from '../sync/ArenaMapCodec';
 import { AuthoritativeRoomStore } from '../sync/AuthoritativeRoomStore';
 import { WebLocalSession } from '@/sim/WebLocalSession';
+import { vec3, yawFromQuat } from '@/sim/math3d';
 import { useAppStore } from '@/store';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 
@@ -1186,5 +1190,173 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     expect(store.evaluateInboundMatchTick(3, 1)).toBe('drop-stale');
     expect(store.evaluateInboundMatchTick(4, 2)).toBe('need-resync');
     expect(store.evaluateInboundMatchTick(3, 2)).toBe('accept');
+  });
+
+  it('8. Multiplayer Host reset_match snaps BOTH Host and Guest robots to customized 7V7 & 3V3 starting formations without stale remoteSync snap-back', async () => {
+    const MockBc = createMockBroadcastChannelHub();
+    const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
+    await hostIdSvc.createIdentity('ResetHost');
+    await guestIdSvc.createIdentity('ResetGuest');
+
+    const hostMgr = new UnifiedMultiplayerManager({
+      identityService: hostIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-reset-formations',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+    const guestMgr = new UnifiedMultiplayerManager({
+      identityService: guestIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-reset-formations',
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+
+    const hostSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialRobotId: 3,
+      initialCameraMode: 1,
+    });
+    const guestSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      reportPhysicsErrorsToStore: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialRobotId: 103,
+      initialCameraMode: 1,
+    });
+    await hostSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    await guestSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 103, 1);
+
+    const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, { enableFallbackTimer: false });
+    const guestBridge = new MultiplayerSessionBridge(guestMgr, guestSession, { enableFallbackTimer: false });
+    hostBridge.start();
+    guestBridge.start();
+
+    try {
+      // Part A: 7V7 customized formation + live match movement + Host reset_match
+      const custom7v7 = {
+        red: { frontLeft: 4, frontRight: 7, rearLeft: 3, rearRight: 1 },
+        blue: { frontLeft: 104, frontRight: 107, rearLeft: 101, rearRight: 103 },
+      };
+      await hostMgr.hostRoom({
+        roomName: 'Reset Formation 7V7',
+        arenaId: 'rmuc2027_7v7',
+        venueId: 'default_studio',
+        format: '7V7',
+        roomCode: '818181',
+        broadcastInLobby: false,
+        startingFormations: custom7v7,
+        role: 0,
+        robotId: 3,
+      });
+      await guestMgr.joinRoomByCode('818181');
+      await wait(80);
+      expect(guestMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+      await wait(60);
+
+      // Start match, drive BOTH Host (Red 3) and Guest (Blue 103) to midfield (0, 0), and exchange live poses
+      hostSession.applyRefereeCommand('start-running');
+      hostBridge.pumpNow(Date.now() + 100, true);
+      await wait(50);
+
+      const hostFb = hostSession.getPhysicsBridge().getFallbackWorld();
+      const guestFb = guestSession.getPhysicsBridge().getFallbackWorld();
+      hostFb.setRobotPoseDirect(3, vec3(0.5, 0.5, hostFb.getRobotState(3)!.position.z), hostFb.getRobotState(3)!.orientation);
+      guestFb.setRobotPoseDirect(103, vec3(-0.5, -0.5, guestFb.getRobotState(103)!.position.z), guestFb.getRobotState(103)!.orientation);
+      guestBridge.pumpNow(Date.now() + 200, true);
+      hostBridge.pumpNow(Date.now() + 250, true);
+      await wait(60);
+
+      // Step once so both remote tracks reflect midfield before reset
+      hostSession.stepFrame(0.016);
+      guestSession.stepFrame(0.016);
+      expect(hostSession.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-0.5, 1);
+
+      // Host executes reset_match -> BOTH Host and Guest MUST snap to exact customized slots and stay there!
+      hostSession.applyRefereeCommand('reset_match');
+      await wait(70);
+      hostSession.stepFrame(0.016);
+      guestSession.stepFrame(0.016);
+      await wait(50);
+      hostSession.stepFrame(0.016);
+      guestSession.stepFrame(0.016);
+
+      const expectedHost3 = getFormationSlotPose('rmuc2027_7v7', 'red', 'rearLeft');
+      const expectedGuest103 = getFormationSlotPose('rmuc2027_7v7', 'blue', 'rearRight');
+
+      expect(hostSession.getStartingFormations()).toEqual(custom7v7);
+      expect(guestSession.getStartingFormations()).toEqual(custom7v7);
+
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(expectedHost3.position.x, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.y).toBeCloseTo(expectedHost3.position.y, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(expectedGuest103.position.x, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(103)!.position.y).toBeCloseTo(expectedGuest103.position.y, 2);
+
+      expect(guestSession.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(expectedGuest103.position.x, 2);
+      expect(guestSession.getPhysicsBridge().getRobotState(103)!.position.y).toBeCloseTo(expectedGuest103.position.y, 2);
+      expect(guestSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(expectedHost3.position.x, 2);
+      expect(guestSession.getPhysicsBridge().getRobotState(3)!.position.y).toBeCloseTo(expectedHost3.position.y, 2);
+
+      // Part B: 3V3 customized 1x3 formation sync & reset_match (facing +Y Red / -Y Blue)
+      hostMgr.updateArena('rmul2027_3v3');
+      await wait(60);
+      await hostSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3, 1);
+      await guestSession.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 103, 1);
+      const custom3v3 = {
+        ...createDefaultMatchFormations(),
+        red3v3: { left: 1, center: 7, right: 3 },
+        blue3v3: { left: 103, center: 101, right: 107 },
+      };
+      expect(hostMgr.updateStartingFormations(custom3v3)).toBe(true);
+      await wait(70);
+
+      expect(hostSession.getTeam3v3Formation('red')).toEqual({ left: 1, center: 7, right: 3 });
+      expect(guestSession.getTeam3v3Formation('blue')).toEqual({ left: 103, center: 101, right: 107 });
+
+      // Move both 3V3 robots away and trigger Host reset_match
+      hostSession.applyRefereeCommand('start-running');
+      hostBridge.pumpNow(Date.now() + 400, true);
+      await wait(40);
+      const h3Fb = hostSession.getPhysicsBridge().getFallbackWorld();
+      const g3Fb = guestSession.getPhysicsBridge().getFallbackWorld();
+      h3Fb.setRobotPoseDirect(3, vec3(0, 0, h3Fb.getRobotState(3)!.position.z), h3Fb.getRobotState(3)!.orientation);
+      g3Fb.setRobotPoseDirect(103, vec3(0, 0, g3Fb.getRobotState(103)!.position.z), g3Fb.getRobotState(103)!.orientation);
+      guestBridge.pumpNow(Date.now() + 500, true);
+      hostBridge.pumpNow(Date.now() + 550, true);
+      await wait(50);
+
+      hostSession.applyRefereeCommand('reset_match');
+      await wait(70);
+      hostSession.stepFrame(0.016);
+      guestSession.stepFrame(0.016);
+
+      const expected3v3Red3 = get3v3FormationSlotPose('red', 'right'); // (5.53, -1.50), yaw = +PI/2
+      const expected3v3Blue103 = get3v3FormationSlotPose('blue', 'left'); // (-3.97, +1.50), yaw = -PI/2
+
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(expected3v3Red3.position.x, 2);
+      expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.y).toBeCloseTo(expected3v3Red3.position.y, 2);
+      expect(yawFromQuat(hostSession.getPhysicsBridge().getRobotState(3)!.orientation)).toBeCloseTo(Math.PI / 2, 3);
+
+      expect(guestSession.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(expected3v3Blue103.position.x, 2);
+      expect(guestSession.getPhysicsBridge().getRobotState(103)!.position.y).toBeCloseTo(expected3v3Blue103.position.y, 2);
+      expect(yawFromQuat(guestSession.getPhysicsBridge().getRobotState(103)!.orientation)).toBeCloseTo(-Math.PI / 2, 3);
+    } finally {
+      hostBridge.stop();
+      guestBridge.stop();
+      hostSession.dispose();
+      guestSession.dispose();
+      await guestMgr.dispose();
+      await hostMgr.dispose();
+    }
   });
 });

@@ -149,6 +149,53 @@ export class RemoteRobotSyncAdapter {
     this.tracks.delete(robotId);
   }
 
+  /**
+   * Snaps an existing remote robot track directly to an authoritative spawn/reset pose
+   * with zero linear/angular velocity while preserving `lastClientTick` so stale out-of-order
+   * pre-reset `ClientFrame` packets continue to be dropped.
+   */
+  resetTrackToPose(
+    robotId: number,
+    pose: {
+      profileId?: string;
+      position: { x: number; y: number; z: number };
+      orientation: { x: number; y: number; z: number; w: number };
+      gimbalWorldYawRad: number;
+      gimbalPitchRad?: number;
+      joints?: Readonly<Record<string, number>>;
+    },
+    nowMs = this.nowFn(),
+  ): void {
+    const existing = this.tracks.get(robotId);
+    if (!existing) return;
+    const zero = { x: 0, y: 0, z: 0 };
+    const nextPacked: PackedRobotPose = {
+      robotId,
+      flags: existing.currPose.flags,
+      position: { ...pose.position },
+      orientation: { ...pose.orientation },
+      linearVelocity: zero,
+      angularVelocityZ: 0,
+    };
+    existing.prevPose = nextPacked;
+    existing.currPose = nextPacked;
+    existing.hasPrevPose = false;
+    existing.poseReceivedMs = nowMs;
+    existing.serverTimeUs = Math.round(nowMs * 1000);
+    existing.prevGimbalYawRad = pose.gimbalWorldYawRad;
+    existing.currGimbalYawRad = pose.gimbalWorldYawRad;
+    const pitch = pose.gimbalPitchRad ?? 0;
+    existing.prevGimbalPitchRad = pitch;
+    existing.currGimbalPitchRad = pitch;
+    if (pose.profileId) existing.profileId = pose.profileId;
+    if (pose.joints) {
+      existing.prevJoints = { ...pose.joints };
+      existing.currJoints = { ...pose.joints };
+      existing.hasPrevJoints = false;
+    }
+    existing.jointReceivedMs = nowMs;
+  }
+
   decodeJointArray(
     profileId: string,
     angles: readonly number[] | undefined,

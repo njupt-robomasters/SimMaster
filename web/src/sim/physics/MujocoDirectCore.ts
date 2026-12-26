@@ -476,6 +476,7 @@ export class MujocoDirectEngine {
     this.controller.followYawRateRadS = 0;
     this.controller.coyoteTimer = 0.08;
     this.controller.jumpBufferTimer = 0;
+    this.controller.prevJumpHeld = false;
 
     this.guard.isGrounded = true;
     this.guard.groundContactGraceTimer = 0.04;
