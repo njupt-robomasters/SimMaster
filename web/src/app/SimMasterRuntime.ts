@@ -13,6 +13,10 @@ import { useAppStore } from '@/store';
 import { APP_BUILD_ID } from '@/version';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import {
+  readUserPreferences,
+  resolveHydratedDirectParams,
+} from './UserPreferencesStore';
+import {
   attachSessionPersistence, clearPersistedSession, computeManifestHash,
   consumePurgedLegacyLocalSession, evaluateBootRestore, fromPersistedScreen,
   getRequiredBundleIdsForSession, loadBuildStamp, loadFreshPersistedSession,
@@ -153,6 +157,10 @@ export class SimMasterRuntime {
     const initialCameraMode: CameraMode =
       persisted?.cameraMode ?? (initialRobotId > 0 ? storeState.cameraMode : 3);
 
+    const hydratedRobotParameters = resolveHydratedDirectParams(
+      readUserPreferences().directControlParams,
+    );
+
     this.session = new WebLocalSession({
       assetBaseUrl: './assets',
       enableWasmWorker: options.enableWasmWorker ?? true,
@@ -162,6 +170,7 @@ export class SimMasterRuntime {
       initialProfileId,
       initialRobotId,
       initialCameraMode,
+      robotParameters: hydratedRobotParameters,
     });
 
     const existingId = identityService.getIdentity();

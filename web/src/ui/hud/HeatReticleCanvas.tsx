@@ -1,6 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
 import { useI18n, type SupportedLanguage } from '@/i18n';
+import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
 import { useAppStore } from '@/store';
 import {
   computeVirtualViewportTransform,
@@ -8,6 +10,13 @@ import {
   HUD_VIRTUAL_WIDTH,
   RM_17MM_SPEED_LIMIT_MPS,
 } from './hudUtils';
+import {
+  AUTO_AIM_FOV_SLIDER_PREVIEW_KEYS,
+  drawAutoAimFovFrame,
+  parseAutoAimFovInputValue,
+  resolveAutoAimFovControlInput,
+  type AutoAimFovControlKind,
+} from './utils/autoAimFovFrame';
 
 export interface HeatReticleCanvasProps {
   robot: MatchRobotSnapshot | undefined;
@@ -19,6 +28,10 @@ export interface HeatReticleCanvasProps {
   aimbotExposureMs?: number;
   isMatchFinished?: boolean;
   language?: SupportedLanguage;
+  /** Optional explicit Auto-Aim FOV preview override in degrees (`10..120`); null/undefined defers to live slider/input interaction. */
+  autoAimFovPreviewDeg?: number | null;
+  /** Optional explicit camera vertical FOV override in degrees for Auto-Aim FOV frame projection. */
+  cameraVerticalFovDeg?: number;
 }
 
 export interface ReticleTelemetryDisplay {
@@ -233,7 +246,9 @@ function areHeatReticlePropsEqual(
     prev.showOuterArcs !== next.showOuterArcs ||
     prev.previewAimbotCamera !== next.previewAimbotCamera ||
     prev.isMatchFinished !== next.isMatchFinished ||
-    prev.language !== next.language
+    prev.language !== next.language ||
+    prev.autoAimFovPreviewDeg !== next.autoAimFovPreviewDeg ||
+    prev.cameraVerticalFovDeg !== next.cameraVerticalFovDeg
   ) {
     return false;
   }
@@ -284,12 +299,173 @@ function areHeatReticlePropsEqual(
 }
 
 /**
+ * 1:1 port of native `MainWindow.AimPreview.cs`:
+ * Displays the viewport-centered 4:3 Auto-Aim FOV reference frame whenever the user actively
+ * adjusts the `自瞄视场` slider (pointer drag / arrow keys) or focuses/edits its numeric input,
+ * and dismisses immediately on release, blur, Escape/Enter, or popover close.
+ */
+function useLiveAutoAimFovPreview(): number | null {
+  const [previewFovDeg, setPreviewFovDeg] = useState<number | null>(null);
+  const activeElementRef = useRef<HTMLInputElement | null>(null);
+  const activeKindRef = useRef<AutoAimFovControlKind | null>(null);
+  const pointerDraggingRef = useRef(false);
+  const keyAdjustingRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const begin = (el: HTMLInputElement, kind: AutoAimFovControlKind) => {
+      activeElementRef.current = el;
+      activeKindRef.current = kind;
+      const parsed = parseAutoAimFovInputValue(el.value);
+      if (parsed !== null) {
+        setPreviewFovDeg(parsed);
+      }
+    };
+
+    const end = () => {
+      pointerDraggingRef.current = false;
+      keyAdjustingRef.current = false;
+      activeElementRef.current = null;
+      activeKindRef.current = null;
+      setPreviewFovDeg(null);
+    };
+
+    const onPointerDown = (e: Event) => {
+      const hit = resolveAutoAimFovControlInput(e.target);
+      if (!hit || hit.kind !== 'slider' || hit.element.disabled) return;
+      pointerDraggingRef.current = true;
+      begin(hit.element, 'slider');
+    };
+
+    const onPointerEnd = () => {
+      if (!pointerDraggingRef.current) return;
+      pointerDraggingRef.current = false;
+      if (activeKindRef.current === 'slider' && !keyAdjustingRef.current) {
+        end();
+      }
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      const hit = resolveAutoAimFovControlInput(e.target);
+      if (!hit || hit.kind !== 'text' || hit.element.disabled) return;
+      begin(hit.element, 'text');
+    };
+
+    const onFocusOut = (e: FocusEvent) => {
+      const hit = resolveAutoAimFovControlInput(e.target);
+      if (!hit) return;
+      if (hit.element === activeElementRef.current) {
+        end();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const hit = resolveAutoAimFovControlInput(e.target);
+      if (!hit || hit.element.disabled) return;
+      if (hit.kind === 'slider' && AUTO_AIM_FOV_SLIDER_PREVIEW_KEYS.has(e.key)) {
+        keyAdjustingRef.current = true;
+        begin(hit.element, 'slider');
+      } else if (hit.kind === 'text' && (e.key === 'Enter' || e.key === 'Escape')) {
+        end();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!keyAdjustingRef.current) return;
+      if (AUTO_AIM_FOV_SLIDER_PREVIEW_KEYS.has(e.key)) {
+        keyAdjustingRef.current = false;
+        if (activeKindRef.current === 'slider' && !pointerDraggingRef.current) {
+          end();
+        }
+      }
+    };
+
+    const onInput = (e: Event) => {
+      const hit = resolveAutoAimFovControlInput(e.target);
+      if (!hit || hit.element.disabled) return;
+      if (
+        activeElementRef.current === hit.element ||
+        pointerDraggingRef.current ||
+        keyAdjustingRef.current ||
+        document.activeElement === hit.element
+      ) {
+        begin(hit.element, hit.kind);
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (activeElementRef.current !== null) {
+        end();
+      }
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('focusout', onFocusOut, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('keyup', onKeyUp, true);
+    document.addEventListener('input', onInput, true);
+    document.addEventListener('change', onInput, true);
+    window.addEventListener('pointerup', onPointerEnd, true);
+    window.addEventListener('pointercancel', onPointerEnd, true);
+    window.addEventListener('mouseup', onPointerEnd, true);
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('focusout', onFocusOut, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keyup', onKeyUp, true);
+      document.removeEventListener('input', onInput, true);
+      document.removeEventListener('change', onInput, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('mouseup', onPointerEnd, true);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, []);
+
+  const isPreviewActive = previewFovDeg !== null;
+  useEffect(() => {
+    if (!isPreviewActive || typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      const el = activeElementRef.current;
+      if (el && (!el.isConnected || el.disabled)) {
+        pointerDraggingRef.current = false;
+        keyAdjustingRef.current = false;
+        activeElementRef.current = null;
+        activeKindRef.current = null;
+        setPreviewFovDeg(null);
+      }
+    });
+    if (document.body) {
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled'],
+      });
+    }
+    return () => observer.disconnect();
+  }, [isPreviewActive]);
+
+  return previewFovDeg;
+}
+
+/**
  * 1:1 port of `SimMaster.DesignSystem.Controls.HeatReticleControl` (`06-native-arena-lab-flat.png`):
  * - Curved outer bracket arcs (976/992 aspect) + right-flank telemetry box (`射击初速度` & `允许发弹量`).
  * - Full 360° barrel heat gauge ring (`r = 76`, mint -> yellow -> red + overheat red pulse + centered `热量超限`).
  * - Fire-lock recovery outer ring (`r = 90`, `已超限，锁定 Xs`).
  * - Clean official FPV crosshair (no extra direct-control auto-aim lock diamond overlay).
  * - Low-exposure industrial aimbot camera framing overlay when previewing.
+ * - Native `MainWindow.AimPreview` viewport-centered 4:3 Auto-Aim FOV reference frame while tuning FOV.
  */
 export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   robot,
@@ -301,9 +477,18 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   aimbotExposureMs,
   isMatchFinished = false,
   language: languageProp,
+  autoAimFovPreviewDeg: autoAimFovPreviewDegProp,
+  cameraVerticalFovDeg: cameraVerticalFovDegProp,
 }: HeatReticleCanvasProps) {
   const { language: i18nLanguage, languagePreference } = useI18n();
   const storeLanguage = useAppStore((s) => s.language);
+  const storeCameraFovDeg = useAppStore((s) => s.renderQuality.cameraFovDeg);
+  const livePreviewFovDeg = useLiveAutoAimFovPreview();
+  const activeFovPreviewDeg =
+    autoAimFovPreviewDegProp !== undefined && autoAimFovPreviewDegProp !== null && Number.isFinite(autoAimFovPreviewDegProp)
+      ? normalizeAutoAimFovDeg(autoAimFovPreviewDegProp)
+      : livePreviewFovDeg;
+  const showFovPreview = activeFovPreviewDeg !== null;
   const isEn =
     languageProp === 'en-US' ||
     (languageProp === undefined &&
@@ -349,7 +534,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!visible && !previewAimbotCamera) {
+    if (!visible && !previewAimbotCamera && !showFovPreview) {
       const ctx = canvas.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
@@ -594,6 +779,34 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
 
       ctx.restore();
 
+      // Native MainWindow.AimPreview: viewport-centered 4:3 Auto-Aim FOV boundary frame
+      // drawn in raw CSS viewport pixels so its aspect & projection match the 3D camera 1:1.
+      if (activeFovPreviewDeg !== null) {
+        let resolvedCamV = cameraVerticalFovDegProp;
+        if (
+          resolvedCamV === undefined ||
+          !Number.isFinite(resolvedCamV) ||
+          resolvedCamV <= 1 ||
+          resolvedCamV >= 175
+        ) {
+          const frame = simMasterRuntime?.session?.getLatestRenderFrame?.();
+          if (previewAimbotCamera && frame?.industrialCamera?.fovDeg) {
+            resolvedCamV = frame.industrialCamera.fovDeg;
+          } else if (frame?.mainCamera?.fovDeg) {
+            resolvedCamV = frame.mainCamera.fovDeg;
+          } else {
+            resolvedCamV = storeCameraFovDeg ?? 68;
+          }
+        }
+        drawAutoAimFovFrame(ctx, {
+          viewportWidth: cssW,
+          viewportHeight: cssH,
+          autoAimFovDeg: activeFovPreviewDeg,
+          cameraVerticalFovDeg: resolvedCamV,
+          isEn,
+        });
+      }
+
       if (needNextFrame) {
         rafRef.current = window.requestAnimationFrame(renderFrame);
       } else {
@@ -615,6 +828,10 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     visible,
     showOuterArcs,
     previewAimbotCamera,
+    showFovPreview,
+    activeFovPreviewDeg,
+    cameraVerticalFovDegProp,
+    storeCameraFovDeg,
     exposureText,
     isMatchFinished,
     isEn,
@@ -638,11 +855,12 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     reserveText,
   ]);
 
-  if (!visible && !previewAimbotCamera) return null;
+  if (!visible && !previewAimbotCamera && !showFovPreview) return null;
 
   return (
     <canvas
       ref={canvasRef}
+      data-autoaim-fov-preview={activeFovPreviewDeg !== null ? String(activeFovPreviewDeg) : undefined}
       className="pointer-events-none fixed inset-0 z-10 h-full w-full"
       style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-hidden="true"

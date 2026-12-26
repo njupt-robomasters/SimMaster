@@ -51,6 +51,7 @@ import {
   type ArenaPropTeamSide,
   type ArenaPropUiSnapshot,
 } from './ArenaPropController';
+import { normalizeAutoAimFovDeg } from './autoaim/AutoAimProjection';
 import { createIdleAutoAimTelemetry, WebSimpleAutoAim, type WebAutoAimTelemetry } from './autoaim/WebSimpleAutoAim';
 import {
   applyArmorHitsToReferee, applyDrivingModeGate, assembleCombatTargets, assembleRenderFrameState,
@@ -166,6 +167,7 @@ export class WebLocalSession implements ISimulationSession {
   } | null = null;
   private powerRuneKeyHeld = false;
   private autoAimToggled = false;
+  private wasAutoAimActiveLastStep = false;
   private fireCooldownSec = 0;
   private fireTriggerBufferSec = 0;
   private readonly propController: ArenaPropController;
@@ -233,6 +235,9 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     this.parameters = { ...DEFAULT_ROBOT_PARAMETERS, ...options.robotParameters };
+    this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
+    this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
+    this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
     this.renderQuality = { ...DEFAULT_RENDER_QUALITY, ...options.renderQuality };
     this.physics.setRobotParameters(this.parameters);
 
@@ -1259,6 +1264,12 @@ export class WebLocalSession implements ISimulationSession {
 
   setRobotParameters(params: Partial<RobotParameters>): void {
     this.parameters = { ...this.parameters, ...params };
+    this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
+    this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
+    this.lastAutoAimTelemetry = {
+      ...this.lastAutoAimTelemetry,
+      fovDeg: this.parameters.autoAimFovDeg,
+    };
     this.physics.setRobotParameters(this.parameters);
     this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
@@ -1356,7 +1367,8 @@ export class WebLocalSession implements ISimulationSession {
     this.wasPropsAnimating = false;
     this.lastPropNotifyWorldSec = -1;
     this.lastAutoAim = null;
-    this.lastAutoAimTelemetry = createIdleAutoAimTelemetry();
+    this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
+    this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
     this.lastArmorHits = [];
     this.externalChassisEnergy = null;
     this.lastPhysicsError = null;
@@ -1779,12 +1791,21 @@ export class WebLocalSession implements ISimulationSession {
     });
 
     // 8. Web Simple Auto-Aim (RMB hold or Auto-Aim toggle) & Primary Launcher Firing — Driving Modes ONLY!
+    // Exact native ArenaCombatController.cs:206 parity: RMB only engages Auto-Aim gating when AutoAimMode != Off.
     const localAlive =
       this.localRobotId > 0 && Boolean(matchSnap.robots.find((r) => r.robotId === this.localRobotId)?.isAlive);
     const autoAimActive =
-      canDriveRobot && localAlive && Boolean(localState && camOut.mounts) && (rawInput.fireSecondary || this.autoAimToggled);
+      canDriveRobot &&
+      localAlive &&
+      this.parameters.autoAimMode !== 'off' &&
+      Boolean(localState && camOut.mounts) &&
+      (rawInput.fireSecondary || this.autoAimToggled);
 
     if (autoAimActive && localState && camOut.mounts) {
+      const viewportAspect =
+        typeof window !== 'undefined' && window.innerHeight > 0 && window.innerWidth > 0
+          ? clamp(window.innerWidth / window.innerHeight, 0.5, 4.0)
+          : 16 / 9;
       const aimRes = this.autoAimer.update(
         buildAutoAimUpdateParams(
           localRobotDtSec,
@@ -1796,6 +1817,8 @@ export class WebLocalSession implements ISimulationSession {
           targets,
           this.arenaId,
           this.physics.getArenaCollider(),
+          camOut.mainCamera,
+          viewportAspect,
         ),
       );
       this.lastAutoAim = aimRes.solution;
@@ -1815,17 +1838,28 @@ export class WebLocalSession implements ISimulationSession {
       this.lastAutoAimTelemetry = this.autoAimer.telemetry;
     }
 
+    // Never fire a stale buffered LMB click right when RMB auto-aim is released without holding LMB
+    if (!autoAimActive && this.wasAutoAimActiveLastStep && !rawInput.firePrimary) {
+      this.fireTriggerBufferSec = 0;
+    }
+    this.wasAutoAimActiveLastStep = autoAimActive;
+
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
     this.fireTriggerBufferSec = canDriveRobot && rawInput.firePrimary
       ? 0.14
       : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+    // Exact native CombatTargets.CanShoot parity: while auto-aim (RMB) is active, LMB MUST wait for
+    // a locked target AND forward-ballistic firePermitted === true (never fire when unlocked!).
+    const autoAimFireAllowed =
+      !autoAimActive ||
+      Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted);
     if (
       canDriveRobot &&
       (rawInput.firePrimary || this.fireTriggerBufferSec > 0) &&
       localState &&
       camOut.mounts &&
       this.fireCooldownSec <= 1e-8 &&
-      (!autoAimActive || (this.lastAutoAim?.firePermitted ?? true))
+      autoAimFireAllowed
     ) {
       const isHeavy = this.localRobotId % 100 === 1;
       const speed = resolveMuzzleSpeedMps(isHeavy, this.parameters);

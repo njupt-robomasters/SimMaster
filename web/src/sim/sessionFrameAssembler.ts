@@ -2,7 +2,7 @@ import {
   resolveRobotFormationPose,
   type ArenaId, type CameraMode, type DirectControlInput, type ExtendedDirectControlInput,
   type MatchRobotSnapshot, type MatchSnapshot, type MatchStartingFormations,
-  type RenderFrameState, type RenderPropState, type RenderQualityConfig,
+  type RenderCameraPose, type RenderFrameState, type RenderPropState, type RenderQualityConfig,
   type RenderRobotState, type RobotLedState, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
@@ -367,11 +367,19 @@ export function buildAutoAimUpdateParams(
   targets: readonly CombatTarget[],
   arenaId?: ArenaId,
   colliderOverride?: IArenaBallisticsCollider | null,
+  activeCameraPose?: RenderCameraPose | null,
+  viewportAspect?: number,
 ): WebAutoAimUpdateParams {
   const isHeavy = shooterId % 100 === 1;
-  const aimCam = mounts.industrialCamera ?? mounts.fpvCamera;
+  const aimCam = activeCameraPose ?? mounts.industrialCamera ?? mounts.fpvCamera;
   const collider =
     colliderOverride ?? (arenaId ? getRegisteredArenaBallisticsCollider(arenaId) : null);
+  const resolvedAspect =
+    viewportAspect !== undefined && Number.isFinite(viewportAspect) && viewportAspect > 0.05
+      ? viewportAspect
+      : activeCameraPose
+        ? 16 / 9
+        : undefined;
   return {
     dtSec,
     active: true,
@@ -393,6 +401,8 @@ export function buildAutoAimUpdateParams(
     minPitchRad: (localManifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD,
     maxPitchRad: (localManifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD,
     fovDeg: parameters.autoAimFovDeg,
+    cameraVerticalFovDeg: activeCameraPose ? activeCameraPose.fovDeg : undefined,
+    viewportAspect: resolvedAspect,
     maxRangeM: WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M,
     mode: parameters.autoAimMode,
     targets,

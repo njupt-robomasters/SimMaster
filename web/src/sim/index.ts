@@ -5,6 +5,15 @@ export * from './RobotZipLoader';
 export * from './CameraStateMachine';
 export * from './WebLocalSession';
 
+export {
+  AUTO_AIM_SENSOR_VERTICAL_RATIO,
+  computeAutoAimProjection,
+  createAutoAimProjection,
+  MAX_AUTO_AIM_FOV_DEG,
+  MIN_AUTO_AIM_FOV_DEG,
+  normalizeAutoAimFovDeg,
+  type AutoAimProjection,
+} from './autoaim/AutoAimProjection';
 export * from './autoaim/WebSimpleAutoAim';
 
 export * from './referee/RuleSet2027';
