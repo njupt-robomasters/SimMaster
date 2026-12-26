@@ -197,6 +197,10 @@ export interface RenderRobotState {
 export interface RenderProjectileState {
   id: number;
   ammoType: '17mm' | '42mm';
+  /** Optional explicit caliber in mm (`17` or `42`) for renderer disambiguation. */
+  caliberMm?: 17 | 42;
+  /** Optional physical sphere radius in meters (`0.0085` for 17mm, `0.02125` for 42.5mm). */
+  radiusM?: number;
   position: Vec3Tuple;
   velocity: Vec3Tuple;
   isResting: boolean;

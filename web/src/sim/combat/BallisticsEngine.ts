@@ -19,13 +19,27 @@ import {
   type IArenaBallisticsCollider,
 } from '../physics/ArenaBallisticsCollider';
 import {
+  computeQuadraticDragFactor,
   DEFAULT_BALLISTICS_SETTINGS,
+  dragFactorForAmmo,
   FIXED_BALLISTIC_STEP_SEC,
   intersectRaySphere,
+  PROJECTILE_17MM_CD,
+  PROJECTILE_17MM_DIAMETER_M,
+  PROJECTILE_17MM_MASS_KG,
+  PROJECTILE_17MM_RADIUS_M,
+  PROJECTILE_42MM_CD_DIMPLED,
+  PROJECTILE_42MM_DIAMETER_M,
+  PROJECTILE_42MM_DRAG_FACTOR,
+  PROJECTILE_42MM_MASS_KG,
+  PROJECTILE_42MM_RADIUS_M,
+  PROJECTILE_42MM_SHORE_HARDNESS_HA,
   reflectBallisticVelocity,
   restitutionForMaterial,
   sampleDispersedVelocity,
+  STANDARD_AIR_DENSITY_KG_M3,
   stepBallisticKinematics,
+  tangentialFrictionForAmmo,
   type ArenaBounds,
   type ArmorHitEvent0x0206,
   type ArmorPlateDef,
@@ -57,16 +71,31 @@ export {
   DEFAULT_AUTO_AIM_HALF_FOV_RAD,
   DEFAULT_BALLISTICS_SETTINGS,
   FIXED_BALLISTIC_STEP_SEC,
+  PROJECTILE_17MM_CD,
+  PROJECTILE_17MM_DIAMETER_M,
+  PROJECTILE_17MM_MASS_KG,
+  PROJECTILE_17MM_RADIUS_M,
+  PROJECTILE_42MM_CD_DIMPLED,
+  PROJECTILE_42MM_DIAMETER_M,
+  PROJECTILE_42MM_DRAG_FACTOR,
+  PROJECTILE_42MM_MASS_KG,
+  PROJECTILE_42MM_RADIUS_M,
+  PROJECTILE_42MM_SHORE_HARDNESS_HA,
   RUNE_AXIS,
+  STANDARD_AIR_DENSITY_KG_M3,
   buildBaseTarget,
   buildOutpostTarget,
   buildPowerRuneTarget,
   computeAutoAimSolution,
+  computeQuadraticDragFactor,
+  dragFactorForAmmo,
   hasClearParabolicPath,
   intersectRaySphere,
   predictArmorPlateFrame,
+  restitutionForMaterial,
   sampleDispersedVelocity,
   stepBallisticKinematics,
+  tangentialFrictionForAmmo,
   type ArenaBounds,
   type ArmorHitEvent0x0206,
   type ArmorPlateDef,
@@ -151,6 +180,7 @@ export class BallisticsEngine {
       spawnTimeSeconds: this.simClockSec,
       bounceCount: 0,
       hasImpacted: false,
+      hasHitTarget: false,
       firstImpactTimeSeconds: -1,
       isResting: false,
       restingAgeSeconds: 0,
@@ -197,12 +227,13 @@ export class BallisticsEngine {
           : this.settings.collisionRadius17mmM;
 
       for (let s = 0; s < stepCount && !p.isResting && !p.isExpired; s++) {
+        const postImpactLimit =
+          p.ammoType === '42mm'
+            ? Math.max(this.settings.maxPostImpactSeconds, 5.0)
+            : this.settings.maxPostImpactSeconds;
         const deadline =
           p.hasImpacted && p.firstImpactTimeSeconds >= 0
-            ? Math.min(
-                this.settings.maxFlightSeconds,
-                p.firstImpactTimeSeconds + this.settings.maxPostImpactSeconds,
-              )
+            ? Math.min(this.settings.maxFlightSeconds, p.firstImpactTimeSeconds + postImpactLimit)
             : this.settings.maxFlightSeconds;
 
         if (p.ageSeconds >= deadline || p.position.z < -0.5) {
@@ -216,6 +247,7 @@ export class BallisticsEngine {
           p.velocity,
           FIXED_BALLISTIC_STEP_SEC,
           this.settings,
+          p.ammoType,
         );
         const nextAge = p.ageSeconds + FIXED_BALLISTIC_STEP_SEC;
         const targetOffsetSec = (s - stepCount) * FIXED_BALLISTIC_STEP_SEC;
@@ -228,6 +260,7 @@ export class BallisticsEngine {
           targets,
           bounds,
           targetOffsetSec,
+          p.ammoType === '42mm' && p.hasImpacted && Math.abs(nextVel.z) < 0.35,
         );
         if (!hit) {
           p.position = end;
@@ -237,24 +270,64 @@ export class BallisticsEngine {
         }
 
         const normal = normalizeVec3(hit.normal, vec3(0, 0, 1));
-        const contactPos = addVec3(
-          lerpVec3(start, end, clamp(hit.fraction, 0, 1)),
-          scaleVec3(normal, 0.0001),
-        );
         const normalSpeed = Math.max(0, -dotVec3(nextVel, normal));
         const totalSpeed = lengthVec3(nextVel);
 
-        if (!p.hasImpacted) {
+        const isCombatTargetHit =
+          hit.kind === 'robot-armor' ||
+          hit.kind === 'outpost-armor' ||
+          hit.kind === 'base-armor' ||
+          hit.kind === 'power-rune-blade' ||
+          hit.kind === 'robot-hull';
+
+        if (!p.hasImpacted && !p.hasHitTarget) {
           const damageEvent = this.tryBuildDamageEvent(p, hit, normalSpeed, totalSpeed, nextAge);
           if (damageEvent) hits.push(damageEvent);
         }
+        if (isCombatTargetHit) {
+          p.hasHitTarget = true;
+        }
 
-        const restitution = restitutionForMaterial(hit.material, this.settings);
+        const staticGround =
+          hit.kind === 'arena' &&
+          hit.material === 'ground' &&
+          normal.z >= 0.7 &&
+          hit.position.z >= -0.5;
+
+        // Shore 90HA 42mm TPE floor roll-out: once vertical hop dies out, roll smoothly along
+        // ground tangent with low rolling resistance until horizontal speed decays to rest.
+        if (staticGround && p.ammoType === '42mm' && p.hasImpacted && normalSpeed < 0.35) {
+          const rollPos = addVec3(hit.position, scaleVec3(normal, 1e-6));
+          const vn = dotVec3(nextVel, normal);
+          const tangent = subVec3(nextVel, scaleVec3(normal, vn));
+          const tanSpeed = lengthVec3(tangent);
+          const rollingDecel =
+            this.settings.rollingFriction42mm * this.settings.gravityMps2 * FIXED_BALLISTIC_STEP_SEC;
+          const nextTanSpeed = Math.max(0, tanSpeed - rollingDecel);
+          p.ageSeconds = nextAge;
+          p.position = rollPos;
+          if (nextTanSpeed <= this.settings.restSpeedMps) {
+            p.isResting = true;
+            p.velocity = vec3(0, 0, 0);
+            p.restingAgeSeconds = 0;
+          } else {
+            p.velocity = scaleVec3(tangent, nextTanSpeed / tanSpeed);
+          }
+          continue;
+        }
+
+        const contactClearanceM = isCombatTargetHit ? 0.0005 : 0.0001;
+        const contactPos = addVec3(
+          lerpVec3(start, end, clamp(hit.fraction, 0, 1)),
+          scaleVec3(normal, contactClearanceM),
+        );
+        const restitution = restitutionForMaterial(hit.material, this.settings, p.ammoType);
+        const tangentialFriction = tangentialFrictionForAmmo(p.ammoType, this.settings);
         const outgoing = reflectBallisticVelocity(
           nextVel,
           normal,
           restitution,
-          this.settings.tangentialFriction,
+          tangentialFriction,
         );
         const outgoingSpeed = lengthVec3(outgoing);
         p.bounceCount++;
@@ -263,15 +336,25 @@ export class BallisticsEngine {
         p.ageSeconds = nextAge;
         p.position = contactPos;
 
-        const staticGround =
-          hit.kind === 'arena' &&
-          hit.material === 'ground' &&
-          normal.z >= 0.7 &&
-          contactPos.z >= -0.5;
+        const normalRestThreshold = p.ammoType === '42mm' ? 0.28 : 0.45;
+        const outgoingNormalSpeed = Math.abs(dotVec3(outgoing, normal));
+        if (
+          staticGround &&
+          p.ammoType === '42mm' &&
+          outgoingNormalSpeed < normalRestThreshold &&
+          outgoingSpeed > this.settings.restSpeedMps
+        ) {
+          // Transition smoothly into rolling contact along the arena floor instead of snapping dead.
+          const vnOut = dotVec3(outgoing, normal);
+          p.position = addVec3(hit.position, scaleVec3(normal, 1e-6));
+          p.velocity = subVec3(outgoing, scaleVec3(normal, vnOut));
+          continue;
+        }
+
         const restingOnGround =
           staticGround &&
           (outgoingSpeed <= this.settings.restSpeedMps ||
-            Math.abs(dotVec3(outgoing, normal)) < 0.45);
+            outgoingNormalSpeed < normalRestThreshold);
         const settledAfterBounces =
           staticGround &&
           ((p.bounceCount >= Math.min(4, this.settings.maximumBounces) && outgoingSpeed <= 1.25) ||
@@ -308,13 +391,18 @@ export class BallisticsEngine {
   }
 
   getRenderProjectiles(): RenderProjectileState[] {
-    return this.projectiles.map((p) => ({
-      id: p.id,
-      ammoType: p.ammoType,
-      position: { ...p.position },
-      velocity: { ...p.velocity },
-      isResting: p.isResting,
-    }));
+    return this.projectiles.map((p) => {
+      const is42 = p.ammoType === '42mm';
+      return {
+        id: p.id,
+        ammoType: p.ammoType,
+        caliberMm: is42 ? 42 : 17,
+        radiusM: is42 ? this.settings.collisionRadius42mmM : this.settings.collisionRadius17mmM,
+        position: { ...p.position },
+        velocity: { ...p.velocity },
+        isResting: p.isResting,
+      };
+    });
   }
 
   private sweepSegment(
@@ -325,6 +413,7 @@ export class BallisticsEngine {
     targets: readonly CombatTarget[],
     bounds: ArenaBounds,
     targetOffsetSec: number,
+    probeRollingGround = false,
   ): SweepHit | null {
     let best: SweepHit | null = null;
     const seg = subVec3(end, start);
@@ -337,6 +426,7 @@ export class BallisticsEngine {
       const cullR = Math.max(1.2, target.hullRadiusM + 0.8, target.hullHeightM + 0.35) + segLen;
       if (distanceSqVec3(mid, targetPos) > cullR * cullR) continue;
 
+      let hitFrontPlateOnTarget = false;
       for (const plate of target.armorPlates) {
         const frame = predictArmorPlateFrame(target, plate, targetOffsetSec);
         const d0 = dotVec3(subVec3(start, frame.center), frame.normal);
@@ -347,11 +437,14 @@ export class BallisticsEngine {
         const frontFace = denom > 0;
         let frac: number;
         if (frontFace) {
-          if (d0 < -radius - 0.02 || d1 > radius) continue;
+          // Only trigger front-face impact when approaching from the front side (`d0 >= -0.002`)
+          // into contact (`d1 <= radius`); never grab a projectile already moving away from the back face.
+          if (d0 < -0.002 || d1 > radius) continue;
           frac = clamp((d0 - radius) / denom, 0, 1);
         } else {
-          // Projectile crossing armor plate from behind -> non-damaging hull bounce (never penetrates back face)
-          if (d0 > radius + 0.02 || d1 < -radius) continue;
+          // Only trigger back-face hull bounce when approaching from behind (`d0 <= 0.002`);
+          // never trap a projectile that just bounced outward from the front face (`d0 >= radius`).
+          if (d0 > 0.002 || d1 < -radius) continue;
           frac = clamp((d0 + radius) / denom, 0, 1);
         }
         if (best && frac >= best.fraction) continue;
@@ -379,6 +472,7 @@ export class BallisticsEngine {
           ? Math.round(localY * 1000)
           : clamp(Math.round((localY + plate.heightM * 0.5) * 1000), 0, Math.round(plate.heightM * 1000));
 
+        if (frontFace) hitFrontPlateOnTarget = true;
         best = {
           fraction: frac,
           position: hitPos,
@@ -392,9 +486,23 @@ export class BallisticsEngine {
         };
       }
 
-      if (target.hullRadiusM > 0) {
-        const hullCenter = vec3(targetPos.x, targetPos.y, targetPos.z + target.hullHeightM * 0.35);
-        const hitFrac = intersectRaySphere(start, seg, hullCenter, target.hullRadiusM + radius);
+      // Coarse hull sphere catches chassis/pillar shots that miss armor plates, inscribed
+      // strictly behind the target's own armor plate support planes so it can NEVER intercept
+      // a shot before reaching exterior armor (e.g. tunnel_sentry or open Base lower armor).
+      if (target.hullRadiusM > 0 && !hitFrontPlateOnTarget) {
+        const hullCenterLocalZ = target.hullHeightM * 0.35;
+        let effectiveHullRadius = target.hullRadiusM;
+        for (const plate of target.armorPlates) {
+          const supportDist =
+            plate.localCenterM.x * plate.localNormal.x +
+            plate.localCenterM.y * plate.localNormal.y +
+            (plate.localCenterM.z - hullCenterLocalZ) * plate.localNormal.z;
+          if (supportDist > 0.05 && supportDist - 0.005 < effectiveHullRadius) {
+            effectiveHullRadius = supportDist - 0.005;
+          }
+        }
+        const hullCenter = vec3(targetPos.x, targetPos.y, targetPos.z + hullCenterLocalZ);
+        const hitFrac = intersectRaySphere(start, seg, hullCenter, effectiveHullRadius + radius);
         if (hitFrac !== null && (!best || hitFrac < best.fraction)) {
           const hitPos = lerpVec3(start, end, hitFrac);
           best = {
@@ -431,6 +539,22 @@ export class BallisticsEngine {
           localXMm: 0,
           localYMm: 0,
         };
+      }
+      if (!best && probeRollingGround) {
+        const support = arenaCollider.raycast(end, vec3(0, 0, -1), radius + 0.0015);
+        if (support && !support.inside && !support.isDynamicProp && support.normal.z >= 0.7) {
+          best = {
+            fraction: 1,
+            position: addVec3(support.position, scaleVec3(support.normal, radius)),
+            normal: support.normal,
+            material: 'ground',
+            kind: 'arena',
+            targetId: 0,
+            armorId: 0,
+            localXMm: 0,
+            localYMm: 0,
+          };
+        }
       }
       return best;
     }
@@ -493,10 +617,12 @@ export class BallisticsEngine {
     ageSeconds: number,
   ): ArmorHitEvent0x0206 | null {
     if (
-      hit.kind !== 'robot-armor' &&
-      hit.kind !== 'outpost-armor' &&
-      hit.kind !== 'base-armor' &&
-      hit.kind !== 'power-rune-blade'
+      shot.hasImpacted ||
+      shot.hasHitTarget ||
+      (hit.kind !== 'robot-armor' &&
+        hit.kind !== 'outpost-armor' &&
+        hit.kind !== 'base-armor' &&
+        hit.kind !== 'power-rune-blade')
     ) {
       return null;
     }

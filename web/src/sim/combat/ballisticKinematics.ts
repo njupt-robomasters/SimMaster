@@ -27,10 +27,63 @@ export type BallisticSurfaceKind =
 
 export type BallisticMaterial = 'ground' | 'wall' | 'hull' | 'armor';
 
+/** Standard sea-level air density (kg/m^3, 15 degC) for quadratic aerodynamic drag. */
+export const STANDARD_AIR_DENSITY_KG_M3 = 1.225;
+
+/** Official 17mm UV fluorescent TPU projectile specs (17 mm diameter, ~3.2 g). */
+export const PROJECTILE_17MM_DIAMETER_M = 0.017;
+export const PROJECTILE_17MM_RADIUS_M = 0.0085;
+export const PROJECTILE_17MM_MASS_KG = 0.0032;
+export const PROJECTILE_17MM_CD = 0.47;
+
+/**
+ * Official 42mm Heavy (`重装`) dimpled golf-ball TPE projectile specs:
+ * - Appearance: crisp white golf-ball dimpled sphere
+ * - Diameter: 42.5 ± 0.5 mm (`0.0425 m`, radius `0.02125 m`)
+ * - Mass: 41 ± 1 g (`0.041 kg`)
+ * - Hardness & Material: Shore 90HA thermoplastic elastomer (`塑胶 TPE`)
+ * - Aerodynamic drag: dimpled surface reduces `Cd` from smooth sphere `0.47` to `0.38`
+ *   at 15-16.5 m/s (`Re ~ 4.5e4`), combined with 12.8x higher mass for lower deceleration.
+ */
+export const PROJECTILE_42MM_DIAMETER_M = 0.0425;
+export const PROJECTILE_42MM_RADIUS_M = 0.02125;
+export const PROJECTILE_42MM_MASS_KG = 0.041;
+export const PROJECTILE_42MM_SHORE_HARDNESS_HA = 90;
+export const PROJECTILE_42MM_CD_DIMPLED = 0.38;
+
+/**
+ * Specific quadratic aerodynamic drag factor `k = (rho * Cd * pi * r^2) / (2 * m)` [1/m]
+ * for `a_drag = -k * |v| * v`.
+ */
+export function computeQuadraticDragFactor(
+  radiusM: number,
+  massKg: number,
+  dragCoeffCd: number,
+  airDensityKgM3 = STANDARD_AIR_DENSITY_KG_M3,
+): number {
+  const crossSectionAreaM2 = Math.PI * radiusM * radiusM;
+  return (airDensityKgM3 * dragCoeffCd * crossSectionAreaM2) / (2 * massKg);
+}
+
+/** Precomputed 42.5 mm / 41 g / Cd=0.38 dimpled golf-ball TPE drag factor (~0.008053 1/m). */
+export const PROJECTILE_42MM_DRAG_FACTOR = computeQuadraticDragFactor(
+  PROJECTILE_42MM_RADIUS_M,
+  PROJECTILE_42MM_MASS_KG,
+  PROJECTILE_42MM_CD_DIMPLED,
+);
+
 export interface BallisticsSettings {
   gravityMps2: number;
+  /** 17mm quadratic drag factor `k = (rho * Cd * A) / (2 * m)` [1/m]. */
   dragCoefficient: number;
+  /** 42mm dimpled golf-ball TPE quadratic drag factor `k` [1/m] (~0.008053). */
+  dragCoefficient42mm: number;
+  /** 42mm projectile mass in kg (official 41 ± 1 g). */
+  mass42mmKg: number;
+  /** 42mm dimpled sphere dimensionless drag coefficient `Cd` (`0.38` vs smooth `0.47`). */
+  aerodynamicCd42mm: number;
   collisionRadius17mmM: number;
+  /** Official 42.5 ± 0.5 mm diameter -> `0.02125 m` radius. */
   collisionRadius42mmM: number;
   minimumDamageSpeedMps: number;
   minimumArmorIntervalSec: number;
@@ -41,6 +94,14 @@ export interface BallisticsSettings {
   hullRestitution: number;
   armorRestitution: number;
   tangentialFriction: number;
+  /** Shore 90HA TPE restitution & friction for 42mm heavy projectiles (crisper rebound & lower rolling loss). */
+  groundRestitution42mm: number;
+  wallRestitution42mm: number;
+  hullRestitution42mm: number;
+  armorRestitution42mm: number;
+  tangentialFriction42mm: number;
+  /** Rolling resistance coefficient (`a_roll = mu_roll * g`) during 42mm TPE floor roll-out. */
+  rollingFriction42mm: number;
   maxFlightSeconds: number;
   maxPostImpactSeconds: number;
   maxRestingSeconds: number;
@@ -49,8 +110,11 @@ export interface BallisticsSettings {
 export const DEFAULT_BALLISTICS_SETTINGS: BallisticsSettings = {
   gravityMps2: 9.7833,
   dragCoefficient: 0.0204,
+  dragCoefficient42mm: PROJECTILE_42MM_DRAG_FACTOR,
+  mass42mmKg: PROJECTILE_42MM_MASS_KG,
+  aerodynamicCd42mm: PROJECTILE_42MM_CD_DIMPLED,
   collisionRadius17mmM: 0.0084,
-  collisionRadius42mmM: 0.021,
+  collisionRadius42mmM: PROJECTILE_42MM_RADIUS_M,
   minimumDamageSpeedMps: 12.0,
   minimumArmorIntervalSec: 0.05,
   restSpeedMps: 0.18,
@@ -60,6 +124,12 @@ export const DEFAULT_BALLISTICS_SETTINGS: BallisticsSettings = {
   hullRestitution: 0.2,
   armorRestitution: 0.38,
   tangentialFriction: 0.16,
+  groundRestitution42mm: 0.58,
+  wallRestitution42mm: 0.46,
+  hullRestitution42mm: 0.3,
+  armorRestitution42mm: 0.5,
+  tangentialFriction42mm: 0.09,
+  rollingFriction42mm: 0.45,
   maxFlightSeconds: 6.0,
   maxPostImpactSeconds: 3.5,
   maxRestingSeconds: 15.0,
@@ -116,6 +186,8 @@ export interface ProjectileInstance {
   spawnTimeSeconds: number;
   bounceCount: number;
   hasImpacted: boolean;
+  /** True once this projectile has impacted any combat target (armor plate or hull); prevents duplicate damage. */
+  hasHitTarget: boolean;
   firstImpactTimeSeconds: number;
   isResting: boolean;
   restingAgeSeconds: number;
@@ -135,15 +207,31 @@ export interface ArenaBounds {
 
 export const FIXED_BALLISTIC_STEP_SEC = 0.001; // 1 ms sub-stepping
 
+export function dragFactorForAmmo(
+  ammoType: ProjectileAmmoType,
+  settings: BallisticsSettings = DEFAULT_BALLISTICS_SETTINGS,
+): number {
+  return ammoType === '42mm' ? settings.dragCoefficient42mm : settings.dragCoefficient;
+}
+
+export function tangentialFrictionForAmmo(
+  ammoType: ProjectileAmmoType,
+  settings: BallisticsSettings = DEFAULT_BALLISTICS_SETTINGS,
+): number {
+  return ammoType === '42mm' ? settings.tangentialFriction42mm : settings.tangentialFriction;
+}
+
 /** Deterministic 1 ms gravity + quadratic aerodynamic drag integrator (Z-up meters). */
 export function stepBallisticKinematics(
   position: Vec3Tuple,
   velocity: Vec3Tuple,
   dt: number,
   settings: BallisticsSettings = DEFAULT_BALLISTICS_SETTINGS,
+  ammoType: ProjectileAmmoType = '17mm',
 ): { position: Vec3Tuple; velocity: Vec3Tuple } {
   const speed = lengthVec3(velocity);
-  const dragFactor = speed > 0 ? -settings.dragCoefficient * speed : 0;
+  const k = dragFactorForAmmo(ammoType, settings);
+  const dragFactor = speed > 0 ? -k * speed : 0;
   const nextVel: Vec3Tuple = {
     x: velocity.x + dragFactor * velocity.x * dt,
     y: velocity.y + dragFactor * velocity.y * dt,
@@ -211,16 +299,18 @@ export function sampleDispersedVelocity(
 export function restitutionForMaterial(
   material: BallisticMaterial,
   settings: BallisticsSettings,
+  ammoType: ProjectileAmmoType = '17mm',
 ): number {
+  const is42 = ammoType === '42mm';
   switch (material) {
     case 'ground':
-      return settings.groundRestitution;
+      return is42 ? settings.groundRestitution42mm : settings.groundRestitution;
     case 'wall':
-      return settings.wallRestitution;
+      return is42 ? settings.wallRestitution42mm : settings.wallRestitution;
     case 'hull':
-      return settings.hullRestitution;
+      return is42 ? settings.hullRestitution42mm : settings.hullRestitution;
     case 'armor':
-      return settings.armorRestitution;
+      return is42 ? settings.armorRestitution42mm : settings.armorRestitution;
   }
 }
 
@@ -253,8 +343,10 @@ export function intersectRaySphere(
   const sqrtD = Math.sqrt(disc);
   const t1 = (-b - sqrtD) / (2 * a);
   if (t1 >= 0 && t1 <= 1) return t1;
+  // Never snag on sphere exit (`t2`) when a rebounding projectile is moving outward from inside;
+  // only report immediate contact (`0`) if starting inside and still moving inward toward center.
   const t2 = (-b + sqrtD) / (2 * a);
-  if (t2 >= 0 && t2 <= 1) return t2;
+  if (t1 < 0 && t2 >= 0 && dotVec3(oc, seg) < 0) return 0;
   return null;
 }
 

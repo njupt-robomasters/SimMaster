@@ -3,7 +3,8 @@ import type { RenderProjectileState } from '@/contracts';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 
 export const RADIUS_17MM_M = 0.0085;
-export const RADIUS_42MM_M = 0.021;
+/** Official 42mm Heavy (`重装`) dimpled golf-ball TPE sphere: 42.5 ± 0.5 mm diameter -> 0.02125 m radius. */
+export const RADIUS_42MM_M = 0.02125;
 export const STREAK_MIN_SPEED_MPS = 1.5;
 export const RESTING_SPEED_THRESHOLD_MPS = 0.25;
 export const SHUTTER_DT_SEC = 1 / 60;
@@ -15,14 +16,30 @@ export const STREAK_MAX_LENGTH_M = 0.55;
 // flying bullets & streaks exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
 export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
 export const FLYING_EMISSIVE_PEAK_17MM = 4.0;
-export const FLYING_EMISSIVE_PEAK_42MM = 4.2;
 export const STREAK_EMISSIVE_PEAK_17MM = 3.85;
-export const STREAK_EMISSIVE_PEAK_42MM = 4.05;
 export const RESTING_EMISSIVE_PEAK = 0.72;
+
+// Official 42mm Heavy (`重装`) white Shore 90HA golf-ball TPE visuals:
+// Crisp matte-satin off-white body + restrained cool-silver kinetic wake strictly below bloom threshold
+// (< 1.3875 soft-knee / 1.85 default / 2.55 LIVE) so heavy shots never glow neon green or blow out white.
+export const HEAVY_42MM_ALBEDO_HEX = 0xf4f6f9;
+export const HEAVY_42MM_EMISSIVE_HEX = 0xeef3f8;
+export const HEAVY_42MM_ROUGHNESS = 0.46;
+export const HEAVY_42MM_RESTING_ROUGHNESS = 0.48;
+export const HEAVY_42MM_METALNESS = 0.02;
+export const HEAVY_42MM_FLYING_EMISSIVE_INTENSITY = 0.36;
+export const HEAVY_42MM_RESTING_EMISSIVE_INTENSITY = 0.08;
+export const FLYING_EMISSIVE_PEAK_42MM = HEAVY_42MM_FLYING_EMISSIVE_INTENSITY;
+export const HEAVY_42MM_TRAIL_CHROMA_RGB = [0.86, 0.91, 0.97] as const;
+export const STREAK_EMISSIVE_PEAK_42MM = 1.15;
+export const HEAVY_42MM_STREAK_OPACITY = 0.56;
+export const HEAVY_42MM_STREAK_RADIUS_SCALE = 0.88;
 
 // Strictly <= 768 instances per InstancedMesh (768 * 64B = 49,152B << 65,536B WebGPU uniform buffer limit).
 export const MAX_ACTIVE_INSTANCES = 512;
 export const MAX_RESTING_INSTANCES = 768;
+export const MAX_HEAVY_ACTIVE_INSTANCES = 128;
+export const MAX_HEAVY_RESTING_INSTANCES = 256;
 
 const PREWARMED_POOL = 256;
 export const CAMERA_NEAR_MARGIN_M = 0.055;
@@ -60,6 +77,14 @@ const _scale = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 const _color = new THREE.Color();
 const _up = new THREE.Vector3(0, 1, 0);
+
+/** Reliably identifies 42mm Heavy (`重装`) projectiles across airborne & resting states. */
+export function isHeavy42mmProjectile(p: RenderProjectileState): boolean {
+  if (p.ammoType === '42mm') return true;
+  if (p.caliberMm === 42) return true;
+  if (typeof p.radiusM === 'number' && Number.isFinite(p.radiusM) && p.radiusM >= 0.015) return true;
+  return false;
+}
 
 /** Two-exponential UV phosphor decay matching native SimRender (`projectiles.hlsl:37`). */
 export function computePhosphorCharge(ageSec: number): number {
@@ -153,7 +178,7 @@ function buildCapsuleStreakGeometry(): THREE.BufferGeometry {
 /**
  * Uniform luminous capsule plateau texture (linear RGBA, `NoColorSpace`):
  * soft feather only across the trailing 18% cap (`alpha 0 -> 0.86`), then a solid steady
- * luminous bar (`alpha 0.86 -> 1.0`) preserving exact mint-cyan phosphor hue from tail to head.
+ * luminous bar (`alpha 0.86 -> 1.0`) preserving exact hue from tail to head.
  */
 function createStreakGradientTexture(): THREE.DataTexture {
   const height = 64;
@@ -178,6 +203,137 @@ function createStreakGradientTexture(): THREE.DataTexture {
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Procedural equirectangular golf-ball dimple albedo + tangent-space normal maps (`DataTexture`,
+ * zero DOM dependency -> identical on WebGPU, WebGL2, and headless Node/Vitest).
+ * Uses a 260-point Fibonacci sphere (`~4.5 mm` dimples on a `42.5 mm` sphere) with subtle
+ * cavity occlusion over crisp matte-satin white TPE (`#F4F6F9`).
+ */
+export function createGolfBallTextures(): {
+  albedoMap: THREE.DataTexture;
+  normalMap: THREE.DataTexture;
+} {
+  const width = 128;
+  const height = 64;
+  const dimpleCount = 260;
+  const dimpleRadiusRad = 0.108;
+  const cosDimpleRadius = Math.cos(dimpleRadiusRad);
+  const ySearchPad = Math.sin(dimpleRadiusRad) + 0.025;
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+  const cx = new Float32Array(dimpleCount);
+  const cy = new Float32Array(dimpleCount);
+  const cz = new Float32Array(dimpleCount);
+  for (let k = 0; k < dimpleCount; k++) {
+    const y = 1 - (2 * k + 1) / dimpleCount;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = k * goldenAngle;
+    cx[k] = Math.cos(th) * r;
+    cy[k] = y;
+    cz[k] = Math.sin(th) * r;
+  }
+
+  const albedoData = new Uint8Array(width * height * 4);
+  const normalData = new Uint8Array(width * height * 4);
+
+  for (let iy = 0; iy < height; iy++) {
+    const v = (iy + 0.5) / height;
+    const theta = (1 - v) * Math.PI;
+    const sinTheta = Math.sin(theta);
+    const cosTheta = Math.cos(theta);
+
+    // cy[k] is strictly decreasing with k -> narrow candidate latitude band for fast generation
+    const kMin = Math.max(0, Math.floor(((1 - (cosTheta + ySearchPad)) * dimpleCount - 1) * 0.5));
+    const kMax = Math.min(dimpleCount - 1, Math.ceil(((1 - (cosTheta - ySearchPad)) * dimpleCount - 1) * 0.5));
+
+    for (let ix = 0; ix < width; ix++) {
+      const u = (ix + 0.5) / width;
+      const phi = u * Math.PI * 2;
+      const cosPhi = Math.cos(phi);
+      const sinPhi = Math.sin(phi);
+
+      // Exact Three.js SphereGeometry outward normal & right-handed tangent basis (tu, tv)
+      const px = -cosPhi * sinTheta;
+      const py = cosTheta;
+      const pz = sinPhi * sinTheta;
+      const tux = sinPhi;
+      const tuz = cosPhi;
+      const tvx = cosPhi * cosTheta;
+      const tvy = sinTheta;
+      const tvz = -sinPhi * cosTheta;
+
+      let bestDot = cosDimpleRadius;
+      let bestK = -1;
+      for (let k = kMin; k <= kMax; k++) {
+        const d = px * cx[k] + py * cy[k] + pz * cz[k];
+        if (d > bestDot) {
+          bestDot = d;
+          bestK = k;
+        }
+      }
+
+      let nx = 0;
+      let ny = 0;
+      let nz = 1;
+      let cavity = 0;
+
+      if (bestK >= 0) {
+        const clampedDot = Math.min(1, bestDot);
+        const alpha = Math.acos(clampedDot);
+        const t = alpha / dimpleRadiusRad;
+        if (t < 1) {
+          const rim = THREE.MathUtils.smoothstep(t, 0.72, 1.0);
+          const slope = 0.64 * t * (1 - rim);
+          // Tangent projection of vector from surface point toward dimple center
+          const dtx = cx[bestK] - clampedDot * px;
+          const dty = cy[bestK] - clampedDot * py;
+          const dtz = cz[bestK] - clampedDot * pz;
+          const dtLen = Math.hypot(dtx, dty, dtz);
+          if (dtLen > 1e-6) {
+            const invLen = slope / dtLen;
+            nx = (dtx * tux + dtz * tuz) * invLen;
+            ny = (dtx * tvx + dty * tvy + dtz * tvz) * invLen;
+            nz = Math.sqrt(Math.max(0.04, 1 - nx * nx - ny * ny));
+          }
+          cavity = (1 - t * t) * (1 - THREE.MathUtils.smoothstep(t, 0.8, 1.0));
+        }
+      }
+
+      const o = (iy * width + ix) * 4;
+      // Crisp white TPE (#F4F6F9) with gentle concave dimple cavity shading (#DCE1E9)
+      albedoData[o] = Math.round(THREE.MathUtils.lerp(244, 220, cavity));
+      albedoData[o + 1] = Math.round(THREE.MathUtils.lerp(246, 225, cavity));
+      albedoData[o + 2] = Math.round(THREE.MathUtils.lerp(249, 233, cavity));
+      albedoData[o + 3] = 255;
+
+      normalData[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalData[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalData[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalData[o + 3] = 255;
+    }
+  }
+
+  const albedoMap = new THREE.DataTexture(albedoData, width, height, THREE.RGBAFormat);
+  albedoMap.colorSpace = THREE.SRGBColorSpace;
+  albedoMap.magFilter = THREE.LinearFilter;
+  albedoMap.minFilter = THREE.LinearFilter;
+  albedoMap.wrapS = THREE.RepeatWrapping;
+  albedoMap.wrapT = THREE.ClampToEdgeWrapping;
+  albedoMap.generateMipmaps = false;
+  albedoMap.needsUpdate = true;
+
+  const normalMap = new THREE.DataTexture(normalData, width, height, THREE.RGBAFormat);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.minFilter = THREE.LinearFilter;
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.ClampToEdgeWrapping;
+  normalMap.generateMipmaps = false;
+  normalMap.needsUpdate = true;
+
+  return { albedoMap, normalMap };
 }
 
 function makeInstancedMesh(
@@ -254,10 +410,12 @@ function clampNearCameraTailLength(
 }
 
 /**
- * Zero-allocation instanced 17mm/42mm UV-charged fluorescent projectile renderer:
- * - Authentic mint-cyan phosphor glow (`Vec{48, 310, 178}` chroma matching real RoboMaster UV pellets)
- * - Continuous uniform-diameter rounded-end motion-blur capsule streaks (`NormalBlending`, zero blowout)
- * - Sub-bloom resting floor pellets (`0.72 < 1.3875`) with natural pale TPU body + soft phosphor afterglow
+ * Zero-allocation instanced 17mm & 42mm Heavy (`重装`) projectile renderer:
+ * - 17mm: authentic UV-charged mint-cyan phosphor glow (`Vec{48, 310, 178}` chroma), uniform-width
+ *   rounded-end motion-blur capsule streaks (`NormalBlending`), and sub-bloom pale TPU resting pellets
+ * - 42mm Heavy (`重装`): true 42.5 mm (`radius = 0.02125 m`) crisp matte-satin white dimpled golf-ball
+ *   Shore 90HA TPE sphere (both airborne & resting) with a restrained cool-silver kinetic wake streak
+ * - All InstancedMeshes maintain fixed UBO-safe capacity (`<= 768`) before first render for WebGPU parity
  * - Electric friction-wheel launchers have zero muzzle flash
  */
 export class ProjectileTrailRenderer {
@@ -265,9 +423,14 @@ export class ProjectileTrailRenderer {
   readonly flyingBallMesh: THREE.InstancedMesh;
   readonly restingBallMesh: THREE.InstancedMesh;
   readonly streakMesh: THREE.InstancedMesh;
+  readonly heavyFlyingBallMesh: THREE.InstancedMesh;
+  readonly heavyRestingBallMesh: THREE.InstancedMesh;
+  readonly heavyStreakMesh: THREE.InstancedMesh;
 
   private readonly scene: THREE.Scene;
   private readonly streakTex: THREE.DataTexture;
+  private readonly golfBallAlbedoTex: THREE.DataTexture;
+  private readonly golfBallNormalTex: THREE.DataTexture;
   private readonly trackedById = new Map<number, TrackedProjectile>();
   private readonly activeRecords: TrackedProjectile[] = [];
   private readonly freePool: TrackedProjectile[] = [];
@@ -277,12 +440,19 @@ export class ProjectileTrailRenderer {
   private prevFlyingCount = 0;
   private prevStreakCount = 0;
   private prevRestingCount = 0;
+  private prevHeavyFlyingCount = 0;
+  private prevHeavyStreakCount = 0;
+  private prevHeavyRestingCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.group.name = 'ProjectilesRoot';
     this.streakTex = createStreakGradientTexture();
+    const golfTextures = createGolfBallTextures();
+    this.golfBallAlbedoTex = golfTextures.albedoMap;
+    this.golfBallNormalTex = golfTextures.normalMap;
 
+    // 17mm UV fluorescent mint-cyan TPU materials (untouched)
     const flyingMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       toneMapped: true,
@@ -299,6 +469,38 @@ export class ProjectileTrailRenderer {
       color: 0xffffff,
       transparent: true,
       opacity: 0.92,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      toneMapped: true,
+    });
+
+    // 42mm Heavy (`重装`) crisp matte-satin white dimpled golf-ball TPE materials
+    const heavyFlyingMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.golfBallAlbedoTex,
+      normalMap: this.golfBallNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      emissive: new THREE.Color(HEAVY_42MM_EMISSIVE_HEX),
+      emissiveIntensity: HEAVY_42MM_FLYING_EMISSIVE_INTENSITY,
+      roughness: HEAVY_42MM_ROUGHNESS,
+      metalness: HEAVY_42MM_METALNESS,
+    });
+    const heavyRestingMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.golfBallAlbedoTex,
+      normalMap: this.golfBallNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      emissive: new THREE.Color(HEAVY_42MM_EMISSIVE_HEX),
+      emissiveIntensity: HEAVY_42MM_RESTING_EMISSIVE_INTENSITY,
+      roughness: HEAVY_42MM_RESTING_ROUGHNESS,
+      metalness: HEAVY_42MM_METALNESS,
+    });
+    const heavyStreakMat = new THREE.MeshBasicMaterial({
+      map: this.streakTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: HEAVY_42MM_STREAK_OPACITY,
       blending: THREE.NormalBlending,
       depthWrite: false,
       side: THREE.FrontSide,
@@ -329,7 +531,39 @@ export class ProjectileTrailRenderer {
       true,
       8,
     );
-    this.group.add(this.restingBallMesh, this.flyingBallMesh, this.streakMesh);
+    this.heavyFlyingBallMesh = makeInstancedMesh(
+      new THREE.SphereGeometry(1, 18, 12),
+      heavyFlyingMat,
+      MAX_HEAVY_ACTIVE_INSTANCES,
+      'ProjectileHeavy42mmFlyingBalls',
+      false,
+      6,
+    );
+    this.heavyRestingBallMesh = makeInstancedMesh(
+      new THREE.SphereGeometry(1, 16, 10),
+      heavyRestingMat,
+      MAX_HEAVY_RESTING_INSTANCES,
+      'ProjectileHeavy42mmRestingBalls',
+      false,
+      0,
+    );
+    this.heavyStreakMesh = makeInstancedMesh(
+      buildCapsuleStreakGeometry(),
+      heavyStreakMat,
+      MAX_HEAVY_ACTIVE_INSTANCES,
+      'ProjectileHeavy42mmMotionStreaks',
+      true,
+      7,
+    );
+
+    this.group.add(
+      this.restingBallMesh,
+      this.heavyRestingBallMesh,
+      this.flyingBallMesh,
+      this.heavyFlyingBallMesh,
+      this.streakMesh,
+      this.heavyStreakMesh,
+    );
     this.scene.add(this.group);
 
     for (let i = 0; i < PREWARMED_POOL; i++) {
@@ -347,6 +581,18 @@ export class ProjectileTrailRenderer {
 
   get activeRestingCount(): number {
     return this.prevRestingCount;
+  }
+
+  get activeHeavyFlyingCount(): number {
+    return this.prevHeavyFlyingCount;
+  }
+
+  get activeHeavyStreakCount(): number {
+    return this.prevHeavyStreakCount;
+  }
+
+  get activeHeavyRestingCount(): number {
+    return this.prevHeavyRestingCount;
   }
 
   getPoolStats(): { activeCount: number; pooledCount: number; allocatedRecords: number } {
@@ -401,13 +647,16 @@ export class ProjectileTrailRenderer {
     let flyingCount = 0;
     let restingCount = 0;
     let streakCount = 0;
+    let heavyFlyingCount = 0;
+    let heavyRestingCount = 0;
+    let heavyStreakCount = 0;
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       mujocoPosToThree(p.position, _pos);
       mujocoDirToThree(p.velocity, _vel);
       const speed = p.isResting ? 0 : _vel.length();
-      const is42 = p.ammoType === '42mm';
+      const is42 = isHeavy42mmProjectile(p);
       const baseRadius = is42 ? RADIUS_42MM_M : RADIUS_17MM_M;
       const isEffectivelyResting = p.isResting || speed < RESTING_SPEED_THRESHOLD_MPS;
       if (speed > 1e-6) _dir.copy(_vel).multiplyScalar(1 / speed);
@@ -452,60 +701,94 @@ export class ProjectileTrailRenderer {
       }
 
       rec.lastSeenFrame = frameId;
-      const charge = computePhosphorCharge(rec.ageSec);
-      const peakBase = is42 ? FLYING_EMISSIVE_PEAK_42MM : FLYING_EMISSIVE_PEAK_17MM;
-      let targetGlow = RESTING_EMISSIVE_PEAK;
-      if (!isEffectivelyResting) {
-        const sT = THREE.MathUtils.clamp(
-          (speed - RESTING_SPEED_THRESHOLD_MPS) / (STREAK_MIN_SPEED_MPS - RESTING_SPEED_THRESHOLD_MPS),
-          0,
-          1,
-        );
-        targetGlow =
-          RESTING_EMISSIVE_PEAK + (peakBase * charge - RESTING_EMISSIVE_PEAK) * (sT * sT * (3 - 2 * sT));
-      }
-      rec.glow += (targetGlow - rec.glow) * settleAlpha;
 
-      const useRestingMesh = isEffectivelyResting && rec.glow <= RESTING_EMISSIVE_PEAK + 0.08;
-      const ballRadius = computeAdaptiveBallRadius(baseRadius, _pos.distanceTo(cameraPosThree), useRestingMesh);
-      _quat.identity();
-      _scale.set(ballRadius, ballRadius, ballRadius);
-      _mat.compose(_pos, _quat, _scale);
+      if (is42) {
+        const ballRadius = computeAdaptiveBallRadius(baseRadius, _pos.distanceTo(cameraPosThree), isEffectivelyResting);
+        _quat.identity();
+        _scale.set(ballRadius, ballRadius, ballRadius);
+        _mat.compose(_pos, _quat, _scale);
 
-      if (useRestingMesh) {
-        if (restingCount < MAX_RESTING_INSTANCES) {
-          this.restingBallMesh.setMatrixAt(restingCount++, _mat);
+        if (isEffectivelyResting) {
+          if (heavyRestingCount < MAX_HEAVY_RESTING_INSTANCES) {
+            this.heavyRestingBallMesh.setMatrixAt(heavyRestingCount++, _mat);
+          }
+        } else if (heavyFlyingCount < MAX_HEAVY_ACTIVE_INSTANCES) {
+          this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
         }
-      } else if (flyingCount < MAX_ACTIVE_INSTANCES) {
-        this.flyingBallMesh.setMatrixAt(flyingCount, _mat);
-        _color.setRGB(
-          PHOSPHOR_CHROMA_RGB[0] * rec.glow,
-          PHOSPHOR_CHROMA_RGB[1] * rec.glow,
-          PHOSPHOR_CHROMA_RGB[2] * rec.glow,
-        );
-        this.flyingBallMesh.setColorAt(flyingCount++, _color);
-      }
 
-      if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && streakCount < MAX_ACTIVE_INSTANCES) {
-        const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
-        const rawLen = computeStreakLengthM(speed, frameTravelM, fwd);
-        const streakLen = clampNearCameraTailLength(rawLen, _pos, _dir, cameraPosThree);
-        if (streakLen > 1e-4) {
-          _quat.setFromUnitVectors(_up, _dir);
-          _scale.set(ballRadius, streakLen, ballRadius);
-          _mat.compose(_pos, _quat, _scale);
-          this.streakMesh.setMatrixAt(streakCount, _mat);
-          const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 1.5);
-          const streakPeak =
-            (is42 ? STREAK_EMISSIVE_PEAK_42MM : STREAK_EMISSIVE_PEAK_17MM) *
-            charge *
-            THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
-          _color.setRGB(
-            PHOSPHOR_CHROMA_RGB[0] * streakPeak,
-            PHOSPHOR_CHROMA_RGB[1] * streakPeak,
-            PHOSPHOR_CHROMA_RGB[2] * streakPeak,
+        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && heavyStreakCount < MAX_HEAVY_ACTIVE_INSTANCES) {
+          const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
+          const rawLen = computeStreakLengthM(speed, frameTravelM, fwd);
+          const streakLen = clampNearCameraTailLength(rawLen, _pos, _dir, cameraPosThree);
+          if (streakLen > 1e-4) {
+            const streakRadius = ballRadius * HEAVY_42MM_STREAK_RADIUS_SCALE;
+            _quat.setFromUnitVectors(_up, _dir);
+            _scale.set(streakRadius, streakLen, streakRadius);
+            _mat.compose(_pos, _quat, _scale);
+            this.heavyStreakMesh.setMatrixAt(heavyStreakCount, _mat);
+            const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 3.5);
+            const streakPeak = STREAK_EMISSIVE_PEAK_42MM * THREE.MathUtils.lerp(0.55, 1.0, speedBlend);
+            _color.setRGB(
+              HEAVY_42MM_TRAIL_CHROMA_RGB[0] * streakPeak,
+              HEAVY_42MM_TRAIL_CHROMA_RGB[1] * streakPeak,
+              HEAVY_42MM_TRAIL_CHROMA_RGB[2] * streakPeak,
+            );
+            this.heavyStreakMesh.setColorAt(heavyStreakCount++, _color);
+          }
+        }
+      } else {
+        const charge = computePhosphorCharge(rec.ageSec);
+        let targetGlow = RESTING_EMISSIVE_PEAK;
+        if (!isEffectivelyResting) {
+          const sT = THREE.MathUtils.clamp(
+            (speed - RESTING_SPEED_THRESHOLD_MPS) / (STREAK_MIN_SPEED_MPS - RESTING_SPEED_THRESHOLD_MPS),
+            0,
+            1,
           );
-          this.streakMesh.setColorAt(streakCount++, _color);
+          targetGlow =
+            RESTING_EMISSIVE_PEAK +
+            (FLYING_EMISSIVE_PEAK_17MM * charge - RESTING_EMISSIVE_PEAK) * (sT * sT * (3 - 2 * sT));
+        }
+        rec.glow += (targetGlow - rec.glow) * settleAlpha;
+
+        const useRestingMesh = isEffectivelyResting && rec.glow <= RESTING_EMISSIVE_PEAK + 0.08;
+        const ballRadius = computeAdaptiveBallRadius(baseRadius, _pos.distanceTo(cameraPosThree), useRestingMesh);
+        _quat.identity();
+        _scale.set(ballRadius, ballRadius, ballRadius);
+        _mat.compose(_pos, _quat, _scale);
+
+        if (useRestingMesh) {
+          if (restingCount < MAX_RESTING_INSTANCES) {
+            this.restingBallMesh.setMatrixAt(restingCount++, _mat);
+          }
+        } else if (flyingCount < MAX_ACTIVE_INSTANCES) {
+          this.flyingBallMesh.setMatrixAt(flyingCount, _mat);
+          _color.setRGB(
+            PHOSPHOR_CHROMA_RGB[0] * rec.glow,
+            PHOSPHOR_CHROMA_RGB[1] * rec.glow,
+            PHOSPHOR_CHROMA_RGB[2] * rec.glow,
+          );
+          this.flyingBallMesh.setColorAt(flyingCount++, _color);
+        }
+
+        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && streakCount < MAX_ACTIVE_INSTANCES) {
+          const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
+          const rawLen = computeStreakLengthM(speed, frameTravelM, fwd);
+          const streakLen = clampNearCameraTailLength(rawLen, _pos, _dir, cameraPosThree);
+          if (streakLen > 1e-4) {
+            _quat.setFromUnitVectors(_up, _dir);
+            _scale.set(ballRadius, streakLen, ballRadius);
+            _mat.compose(_pos, _quat, _scale);
+            this.streakMesh.setMatrixAt(streakCount, _mat);
+            const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 1.5);
+            const streakPeak = STREAK_EMISSIVE_PEAK_17MM * charge * THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
+            _color.setRGB(
+              PHOSPHOR_CHROMA_RGB[0] * streakPeak,
+              PHOSPHOR_CHROMA_RGB[1] * streakPeak,
+              PHOSPHOR_CHROMA_RGB[2] * streakPeak,
+            );
+            this.streakMesh.setColorAt(streakCount++, _color);
+          }
         }
       }
 
@@ -533,6 +816,9 @@ export class ProjectileTrailRenderer {
     this.prevFlyingCount = flushMesh(this.flyingBallMesh, flyingCount, this.prevFlyingCount);
     this.prevRestingCount = flushMesh(this.restingBallMesh, restingCount, this.prevRestingCount);
     this.prevStreakCount = flushMesh(this.streakMesh, streakCount, this.prevStreakCount);
+    this.prevHeavyFlyingCount = flushMesh(this.heavyFlyingBallMesh, heavyFlyingCount, this.prevHeavyFlyingCount);
+    this.prevHeavyRestingCount = flushMesh(this.heavyRestingBallMesh, heavyRestingCount, this.prevHeavyRestingCount);
+    this.prevHeavyStreakCount = flushMesh(this.heavyStreakMesh, heavyStreakCount, this.prevHeavyStreakCount);
   }
 
   reset(): void {
@@ -544,9 +830,15 @@ export class ProjectileTrailRenderer {
     resetInstancedMesh(this.flyingBallMesh, MAX_ACTIVE_INSTANCES);
     resetInstancedMesh(this.restingBallMesh, MAX_RESTING_INSTANCES);
     resetInstancedMesh(this.streakMesh, MAX_ACTIVE_INSTANCES);
+    resetInstancedMesh(this.heavyFlyingBallMesh, MAX_HEAVY_ACTIVE_INSTANCES);
+    resetInstancedMesh(this.heavyRestingBallMesh, MAX_HEAVY_RESTING_INSTANCES);
+    resetInstancedMesh(this.heavyStreakMesh, MAX_HEAVY_ACTIVE_INSTANCES);
     this.prevFlyingCount = 0;
     this.prevRestingCount = 0;
     this.prevStreakCount = 0;
+    this.prevHeavyFlyingCount = 0;
+    this.prevHeavyRestingCount = 0;
+    this.prevHeavyStreakCount = 0;
     this.lastTimestampMs = -1;
   }
 
@@ -554,7 +846,16 @@ export class ProjectileTrailRenderer {
     this.reset();
     this.scene.remove(this.group);
     this.streakTex.dispose();
-    for (const mesh of [this.flyingBallMesh, this.restingBallMesh, this.streakMesh]) {
+    this.golfBallAlbedoTex.dispose();
+    this.golfBallNormalTex.dispose();
+    for (const mesh of [
+      this.flyingBallMesh,
+      this.restingBallMesh,
+      this.streakMesh,
+      this.heavyFlyingBallMesh,
+      this.heavyRestingBallMesh,
+      this.heavyStreakMesh,
+    ]) {
       mesh.geometry.dispose();
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) m.dispose();

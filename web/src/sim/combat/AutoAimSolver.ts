@@ -22,6 +22,7 @@ import {
   stepBallisticKinematics,
   type BallisticsSettings,
   type CombatTarget,
+  type ProjectileAmmoType,
 } from './ballisticKinematics';
 import { predictArmorPlateFrame } from './combatTargetBuilders';
 
@@ -45,6 +46,7 @@ export interface AutoAimRequest {
   gimbalPivot?: Vec3Tuple;
   barrelLengthM?: number;
   projectileSpeedMps: number;
+  ammoType?: ProjectileAmmoType;
   halfFovRad?: number;
   cameraVerticalFovDeg?: number;
   viewportAspect?: number;
@@ -227,6 +229,7 @@ function solvePlateIntercept(
   predictedHitPosition: Vec3Tuple;
   missDistanceM: number;
 } | null {
+  const ammoType: ProjectileAmmoType = request.ammoType ?? '17mm';
   let muzzle = request.muzzlePosition;
   let flightTime = distanceVec3(muzzle, initialCenter) / request.projectileSpeedMps;
   let yaw = 0;
@@ -256,6 +259,7 @@ function solvePlateIntercept(
       request.projectileSpeedMps,
       nextYaw,
       settings,
+      ammoType,
     );
     if (!pitchSolved) break;
 
@@ -315,6 +319,7 @@ function solvePlateIntercept(
         plate.armorId,
         settings,
         request.hasClearLineOfSight,
+        ammoType,
       )
     ) {
       return null;
@@ -339,6 +344,7 @@ export function hasClearParabolicPath(
   armorId: number,
   settings: BallisticsSettings,
   query: AutoAimLineOfSightQuery,
+  ammoType: ProjectileAmmoType = '17mm',
 ): boolean {
   if (flightTimeSec <= 0.05 || distanceSqVec3(muzzlePosition, hitPosition) < 1.0) {
     return query(muzzlePosition, hitPosition, targetId, armorId);
@@ -352,14 +358,14 @@ export function hasClearParabolicPath(
   for (let seg = 1; seg < segmentCount; seg++) {
     const sampleTime = (flightTimeSec * seg) / segmentCount;
     while (elapsed + FIXED_BALLISTIC_STEP_SEC <= sampleTime) {
-      const next = stepBallisticKinematics(pos, vel, FIXED_BALLISTIC_STEP_SEC, settings);
+      const next = stepBallisticKinematics(pos, vel, FIXED_BALLISTIC_STEP_SEC, settings, ammoType);
       pos = next.position;
       vel = next.velocity;
       elapsed += FIXED_BALLISTIC_STEP_SEC;
     }
     const rem = sampleTime - elapsed;
     const waypoint =
-      rem > 1e-5 ? stepBallisticKinematics(pos, vel, rem, settings).position : pos;
+      rem > 1e-5 ? stepBallisticKinematics(pos, vel, rem, settings, ammoType).position : pos;
     if (!query(segStart, waypoint, 0, 0)) return false;
     segStart = waypoint;
   }
@@ -373,6 +379,7 @@ function trySolveBallisticPitch(
   launchSpeed: number,
   yawRad: number,
   settings: BallisticsSettings,
+  ammoType: ProjectileAmmoType = '17mm',
 ): { pitchRad: number; flightTimeSec: number; impactPos: Vec3Tuple; impactVel: Vec3Tuple } | null {
   const samples = 32;
   let hasPrev = false;
@@ -382,7 +389,7 @@ function trySolveBallisticPitch(
   for (let i = 0; i <= samples; i++) {
     const currentPitch =
       PITCH_SEARCH_MIN_RAD + ((PITCH_SEARCH_MAX_RAD - PITCH_SEARCH_MIN_RAD) * i) / samples;
-    const res = tryHeightAtRange(currentPitch, horizontalDist, launchSpeed, yawRad, settings);
+    const res = tryHeightAtRange(currentPitch, horizontalDist, launchSpeed, yawRad, settings, ammoType);
     if (!res) continue;
 
     const err = res.height - verticalDist;
@@ -414,7 +421,7 @@ function trySolveBallisticPitch(
 
     for (let iter = 0; iter < 20; iter++) {
       const mid = (low + high) * 0.5;
-      const midRes = tryHeightAtRange(mid, horizontalDist, launchSpeed, yawRad, settings);
+      const midRes = tryHeightAtRange(mid, horizontalDist, launchSpeed, yawRad, settings, ammoType);
       if (!midRes) {
         high = mid;
         continue;
@@ -449,6 +456,7 @@ function tryHeightAtRange(
   launchSpeed: number,
   yawRad: number,
   settings: BallisticsSettings,
+  ammoType: ProjectileAmmoType = '17mm',
 ): { height: number; time: number; position: Vec3Tuple; velocity: Vec3Tuple } | null {
   const hSpeed = launchSpeed * Math.cos(pitchRad);
   let velocity = vec3(
@@ -461,7 +469,7 @@ function tryHeightAtRange(
   const steps = Math.floor(AUTO_AIM_MAX_FLIGHT_SEC / FIXED_BALLISTIC_STEP_SEC);
 
   for (let i = 0; i < steps; i++) {
-    const stepped = stepBallisticKinematics(prev, velocity, FIXED_BALLISTIC_STEP_SEC, settings);
+    const stepped = stepBallisticKinematics(prev, velocity, FIXED_BALLISTIC_STEP_SEC, settings, ammoType);
     elapsed += FIXED_BALLISTIC_STEP_SEC;
     const horiz = Math.hypot(stepped.position.x, stepped.position.y);
     if (horiz >= horizontalDist) {

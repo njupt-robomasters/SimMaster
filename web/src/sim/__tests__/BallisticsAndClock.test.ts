@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
   BallisticsEngine,
+  buildBaseTarget,
   buildOutpostTarget,
+  buildPowerRuneTarget,
   computeAutoAimSolution,
+  computeQuadraticDragFactor,
+  DEFAULT_BALLISTICS_SETTINGS,
+  dragFactorForAmmo,
   LocalClockIsolator,
   MATCH_STAGE,
   predictArmorPlateFrame,
+  PROJECTILE_42MM_CD_DIMPLED,
+  PROJECTILE_42MM_DIAMETER_M,
+  PROJECTILE_42MM_DRAG_FACTOR,
+  PROJECTILE_42MM_MASS_KG,
+  PROJECTILE_42MM_RADIUS_M,
+  PROJECTILE_42MM_SHORE_HARDNESS_HA,
   quatFromAxisAngle,
+  restitutionForMaterial,
   sampleDispersedVelocity,
+  STANDARD_AIR_DENSITY_KG_M3,
   stepBallisticKinematics,
+  tangentialFrictionForAmmo,
   vec3,
   WebLocalSession,
   type CombatTarget,
@@ -35,6 +49,98 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     expect(restingShot?.isResting).toBe(true);
     expect(restingShot?.velocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(restingShot!.position.z).toBeLessThan(0.05);
+  });
+
+  it('models official 42mm Heavy (重装) dimpled golf-ball TPE physics (42.5mm, 41g, Cd=0.38, Shore 90HA bounce & roll-out)', () => {
+    // 1. Exact official physical constants
+    expect(PROJECTILE_42MM_DIAMETER_M).toBeCloseTo(0.0425, 6);
+    expect(PROJECTILE_42MM_RADIUS_M).toBeCloseTo(0.02125, 6);
+    expect(PROJECTILE_42MM_MASS_KG).toBeCloseTo(0.041, 6);
+    expect(PROJECTILE_42MM_SHORE_HARDNESS_HA).toBe(90);
+    expect(PROJECTILE_42MM_CD_DIMPLED).toBeCloseTo(0.38, 6);
+    expect(DEFAULT_BALLISTICS_SETTINGS.collisionRadius42mmM).toBeCloseTo(0.02125, 6);
+    expect(DEFAULT_BALLISTICS_SETTINGS.mass42mmKg).toBeCloseTo(0.041, 6);
+    expect(DEFAULT_BALLISTICS_SETTINGS.aerodynamicCd42mm).toBeCloseTo(0.38, 6);
+
+    const expectedDragK42 =
+      (STANDARD_AIR_DENSITY_KG_M3 * 0.38 * Math.PI * 0.02125 * 0.02125) / (2 * 0.041);
+    expect(PROJECTILE_42MM_DRAG_FACTOR).toBeCloseTo(expectedDragK42, 8);
+    expect(computeQuadraticDragFactor(0.02125, 0.041, 0.38)).toBeCloseTo(expectedDragK42, 8);
+    expect(dragFactorForAmmo('42mm', DEFAULT_BALLISTICS_SETTINGS)).toBeCloseTo(expectedDragK42, 8);
+    expect(dragFactorForAmmo('42mm', DEFAULT_BALLISTICS_SETTINGS)).toBeLessThan(
+      dragFactorForAmmo('17mm', DEFAULT_BALLISTICS_SETTINGS) * 0.5,
+    );
+
+    // 2. Dimpled 41g 42.5mm golf ball retains significantly more velocity in flight than 17mm TPU
+    let p17 = vec3(0, 0, 2.0);
+    let v17 = vec3(16.0, 0, 0);
+    let p42 = vec3(0, 0, 2.0);
+    let v42 = vec3(16.0, 0, 0);
+    for (let i = 0; i < 500; i++) {
+      const s17 = stepBallisticKinematics(p17, v17, 0.001, DEFAULT_BALLISTICS_SETTINGS, '17mm');
+      p17 = s17.position;
+      v17 = s17.velocity;
+      const s42 = stepBallisticKinematics(p42, v42, 0.001, DEFAULT_BALLISTICS_SETTINGS, '42mm');
+      p42 = s42.position;
+      v42 = s42.velocity;
+    }
+    expect(v42.x).toBeGreaterThan(v17.x + 1.0);
+    expect(p42.x).toBeGreaterThan(p17.x + 0.25);
+
+    // 3. Shore 90HA TPE has crisper elastic rebound & lower tangential/rolling friction than soft 17mm TPU
+    expect(restitutionForMaterial('ground', DEFAULT_BALLISTICS_SETTINGS, '42mm')).toBeGreaterThan(
+      restitutionForMaterial('ground', DEFAULT_BALLISTICS_SETTINGS, '17mm'),
+    );
+    expect(restitutionForMaterial('wall', DEFAULT_BALLISTICS_SETTINGS, '42mm')).toBeGreaterThan(
+      restitutionForMaterial('wall', DEFAULT_BALLISTICS_SETTINGS, '17mm'),
+    );
+    expect(tangentialFrictionForAmmo('42mm', DEFAULT_BALLISTICS_SETTINGS)).toBeLessThan(
+      tangentialFrictionForAmmo('17mm', DEFAULT_BALLISTICS_SETTINGS),
+    );
+
+    // Drop test: 42mm Shore 90HA rebounds visibly higher off arena floor than 17mm TPU
+    const eng17 = new BallisticsEngine();
+    const eng42 = new BallisticsEngine();
+    const drop17 = eng17.spawnProjectile(3, vec3(0, 0, 1.0), vec3(0, 0, -1), 0.1, '17mm');
+    const drop42 = eng42.spawnProjectile(1, vec3(0, 0, 1.0), vec3(0, 0, -1), 0.1, '42mm');
+    let apex17 = 0;
+    let apex42 = 0;
+    const bounds = { halfWidthX: 20, halfDepthY: 20 };
+    for (let i = 0; i < 1200; i++) {
+      eng17.step(0.001, [], bounds);
+      eng42.step(0.001, [], bounds);
+      if (drop17.bounceCount === 1) apex17 = Math.max(apex17, drop17.position.z);
+      if (drop42.bounceCount === 1) apex42 = Math.max(apex42, drop42.position.z);
+    }
+    expect(apex42).toBeGreaterThan(apex17 + 0.1);
+
+    // Horizontal shot rolls out realistically on floor and settles cleanly to isResting at z ≈ 0.02125m
+    const rollEng = new BallisticsEngine();
+    const heavyShot = rollEng.spawnProjectile(1, vec3(0, 0, 0.8), vec3(1, 0, 0), 10.0, '42mm');
+    const airborneRender = rollEng.getRenderProjectiles().find((p) => p.id === heavyShot.id)!;
+    expect(airborneRender.ammoType).toBe('42mm');
+    expect(airborneRender.caliberMm).toBe(42);
+    expect(airborneRender.radiusM).toBeCloseTo(0.02125, 6);
+    expect(airborneRender.isResting).toBe(false);
+
+    let firstBounceX = -1;
+    for (let i = 0; i < 200; i++) {
+      rollEng.step(0.02, [], bounds);
+      if (firstBounceX < 0 && heavyShot.bounceCount >= 1) {
+        firstBounceX = heavyShot.position.x;
+      }
+    }
+    const restingShot = rollEng.activeProjectiles.find((p) => p.id === heavyShot.id);
+    expect(restingShot).toBeDefined();
+    expect(restingShot?.isResting).toBe(true);
+    expect(restingShot!.position.z).toBeCloseTo(0.02125, 3);
+    // Rolls noticeably beyond first bounce point
+    expect(restingShot!.position.x).toBeGreaterThan(firstBounceX + 4.0);
+    const restingRender = rollEng.getRenderProjectiles().find((p) => p.id === heavyShot.id)!;
+    expect(restingRender.ammoType).toBe('42mm');
+    expect(restingRender.caliberMm).toBe(42);
+    expect(restingRender.radiusM).toBeCloseTo(0.02125, 6);
+    expect(restingRender.isResting).toBe(true);
   });
 
   it('applies Gaussian speed variance and angular dispersion driven by RobotParameters', () => {
@@ -129,6 +235,192 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
       reboundHits.push(...engine.step(0.01, [reboundTarget], { halfWidthX: 20, halfDepthY: 20 }));
     }
     expect(reboundHits).toHaveLength(0);
+  });
+
+  it('rebounds 17mm and 42mm (90HA TPE) cleanly off Robot, Base Upper, Base Lower, Outpost, and Power Rune armor plates without disappearing or dealing duplicate damage', () => {
+    const bounds = { halfWidthX: 25, halfDepthY: 25 };
+
+    // 1. Robot tilted armor plate (including tunnel_sentry geometry where armor sits inside coarse hullRadiusM)
+    const sentryTarget: CombatTarget = {
+      targetId: 107,
+      kind: 'robot-armor',
+      team: 'blue',
+      position: vec3(4.0, 0.0, 0.25),
+      orientation: { x: 0, y: 0, z: 0, w: 1 },
+      linearVelocity: vec3(0, 0, 0),
+      angularVelocity: vec3(0, 0, 0),
+      hullRadiusM: 0.323,
+      hullHeightM: 0.383,
+      isAlive: true,
+      armorPlates: [
+        {
+          armorId: 2,
+          localCenterM: vec3(-0.27688, 0, 0.04015),
+          localNormal: vec3(-0.9659258, 0, 0.258819),
+          widthM: 0.14,
+          heightM: 0.125,
+        },
+      ],
+    };
+
+    const runArmorBounce = (ammo: '17mm' | '42mm', speed: number) => {
+      const eng = new BallisticsEngine();
+      const plateFrame = predictArmorPlateFrame(sentryTarget, sentryTarget.armorPlates[0], 0);
+      const origin = vec3(plateFrame.center.x - 1.2, plateFrame.center.y, plateFrame.center.z + 0.015);
+      const shot = eng.spawnProjectile(3, origin, vec3(1, 0, 0), speed, ammo);
+      const hits = [];
+      let reboundOutwardSpeed = -1;
+      let postBouncePosDist = 0;
+
+      for (let step = 0; step < 450; step++) {
+        const stepHits = eng.step(0.01, [sentryTarget], bounds);
+        hits.push(...stepHits);
+        if (shot.hasHitTarget && reboundOutwardSpeed < 0) {
+          reboundOutwardSpeed =
+            shot.velocity.x * plateFrame.normal.x +
+            shot.velocity.y * plateFrame.normal.y +
+            shot.velocity.z * plateFrame.normal.z;
+          // Advance 20 ms further to prove projectile is flying AWAY from plate, not trapped inside it!
+          for (let k = 0; k < 2; k++) {
+            hits.push(...eng.step(0.01, [sentryTarget], bounds));
+          }
+          postBouncePosDist =
+            (shot.position.x - plateFrame.center.x) * plateFrame.normal.x +
+            (shot.position.y - plateFrame.center.y) * plateFrame.normal.y +
+            (shot.position.z - plateFrame.center.z) * plateFrame.normal.z;
+        }
+      }
+      const finalShot = eng.activeProjectiles.find((p) => p.id === shot.id);
+      return { hits, reboundOutwardSpeed, postBouncePosDist, finalShot };
+    };
+
+    const r17 = runArmorBounce('17mm', 24.0);
+    const r42 = runArmorBounce('42mm', 16.0);
+
+    // Strictly ONE armor hit event, projectile stays active & bounces away along plate normal, then rests on floor!
+    expect(r17.hits).toHaveLength(1);
+    expect(r17.hits[0].armorId).toBe(2);
+    expect(r17.reboundOutwardSpeed).toBeGreaterThan(7.0); // ~24 * 0.966 * 0.38 ≈ 8.8 m/s
+    expect(r17.postBouncePosDist).toBeGreaterThan(0.12); // flew >= 12 cm away in 20 ms
+    expect(r17.finalShot).toBeDefined();
+    expect(r17.finalShot?.hasHitTarget).toBe(true);
+    expect(r17.finalShot?.isResting).toBe(true);
+
+    expect(r42.hits).toHaveLength(1);
+    expect(r42.hits[0].armorId).toBe(2);
+    expect(r42.reboundOutwardSpeed).toBeGreaterThan(6.5); // ~16 * 0.966 * 0.50 ≈ 7.7 m/s (firmer 90HA TPE)
+    expect(r42.reboundOutwardSpeed / 16.0).toBeGreaterThan(r17.reboundOutwardSpeed / 24.0);
+    expect(r42.postBouncePosDist).toBeGreaterThan(0.12);
+    expect(r42.finalShot).toBeDefined();
+    expect(r42.finalShot?.hasHitTarget).toBe(true);
+    expect(r42.finalShot?.isResting).toBe(true);
+
+    // 2. Base Upper Armor (#0, inclined 62.5° upward) & Base Lower Armor (#3, open) — MUST bounce cleanly, NEVER vanish!
+    const redBaseOpen = buildBaseTarget('red', 1.0, true);
+    for (const plateId of [0, 3] as const) {
+      for (const ammo of ['17mm', '42mm'] as const) {
+        const eng = new BallisticsEngine();
+        const plate = redBaseOpen.armorPlates.find((p) => p.armorId === plateId)!;
+        const frame = predictArmorPlateFrame(redBaseOpen, plate, 0);
+        const speed = ammo === '42mm' ? 16.0 : 24.0;
+        const origin = vec3(
+          frame.center.x + frame.normal.x * 1.0,
+          frame.center.y + frame.normal.y * 1.0,
+          frame.center.z + frame.normal.z * 1.0 + 0.01,
+        );
+        const dir = vec3(-frame.normal.x, -frame.normal.y, -frame.normal.z);
+        const shot = eng.spawnProjectile(103, origin, dir, speed, ammo);
+        const hits = [];
+        let bouncedVelNormal = -1;
+        let clearedDistM = 0;
+
+        for (let step = 0; step < 450; step++) {
+          hits.push(...eng.step(0.01, [redBaseOpen], bounds));
+          if (shot.hasHitTarget && bouncedVelNormal < 0) {
+            bouncedVelNormal =
+              shot.velocity.x * frame.normal.x +
+              shot.velocity.y * frame.normal.y +
+              shot.velocity.z * frame.normal.z;
+            for (let k = 0; k < 3; k++) {
+              hits.push(...eng.step(0.01, [redBaseOpen], bounds));
+            }
+            clearedDistM =
+              (shot.position.x - frame.center.x) * frame.normal.x +
+              (shot.position.y - frame.center.y) * frame.normal.y +
+              (shot.position.z - frame.center.z) * frame.normal.z;
+          }
+        }
+        expect(hits, `Base plate #${plateId} (${ammo}) hit count`).toHaveLength(1);
+        expect(hits[0].armorId).toBe(plateId);
+        expect(bouncedVelNormal, `Base plate #${plateId} (${ammo}) rebound speed`).toBeGreaterThan(5.0);
+        expect(clearedDistM, `Base plate #${plateId} (${ammo}) rebounds clear of plate`).toBeGreaterThan(0.15);
+        expect(shot.isExpired, `Base plate #${plateId} (${ammo}) must not vanish`).toBe(false);
+        expect(shot.isResting, `Base plate #${plateId} (${ammo}) settles to floor rest`).toBe(true);
+      }
+    }
+
+    // 3. Outpost Armor & Power Rune Blade rebound cleanly with strictly 1 hit
+    const outpost = buildOutpostTarget('blue', 0, 0, true);
+    const outpostFrame = predictArmorPlateFrame(outpost, outpost.armorPlates[0], 0);
+    const outpostEng = new BallisticsEngine();
+    const outpostShot = outpostEng.spawnProjectile(
+      3,
+      vec3(
+        outpostFrame.center.x + outpostFrame.normal.x * 1.0,
+        outpostFrame.center.y + outpostFrame.normal.y * 1.0,
+        outpostFrame.center.z + outpostFrame.normal.z * 1.0 + 0.01,
+      ),
+      vec3(-outpostFrame.normal.x, -outpostFrame.normal.y, -outpostFrame.normal.z),
+      24.0,
+      '17mm',
+    );
+    const outpostHits = [];
+    let outpostRebound = -1;
+    for (let i = 0; i < 150; i++) {
+      outpostHits.push(...outpostEng.step(0.01, [outpost], bounds));
+      if (outpostShot.hasHitTarget && outpostRebound < 0) {
+        outpostRebound =
+          outpostShot.velocity.x * outpostFrame.normal.x +
+          outpostShot.velocity.y * outpostFrame.normal.y +
+          outpostShot.velocity.z * outpostFrame.normal.z;
+      }
+    }
+    expect(outpostHits).toHaveLength(1);
+    expect(outpostRebound).toBeGreaterThan(7.0);
+    expect(outpostShot.isExpired).toBe(false);
+
+    const rune = buildPowerRuneTarget(
+      'red',
+      { angle: 0, direction: 0, time: 0, amplitude: 0, frequency: 0 },
+      0b11111,
+    );
+    const runeFrame = predictArmorPlateFrame(rune, rune.armorPlates[0], 0);
+    const runeEng = new BallisticsEngine();
+    const runeShot = runeEng.spawnProjectile(
+      3,
+      vec3(
+        runeFrame.center.x + runeFrame.normal.x * 1.2,
+        runeFrame.center.y + runeFrame.normal.y * 1.2,
+        runeFrame.center.z + runeFrame.normal.z * 1.2 + 0.015,
+      ),
+      vec3(-runeFrame.normal.x, -runeFrame.normal.y, -runeFrame.normal.z),
+      24.0,
+      '17mm',
+    );
+    const runeHits = [];
+    let runeRebound = -1;
+    for (let i = 0; i < 150; i++) {
+      runeHits.push(...runeEng.step(0.01, [rune], bounds));
+      if (runeShot.hasHitTarget && runeRebound < 0) {
+        runeRebound =
+          runeShot.velocity.x * runeFrame.normal.x +
+          runeShot.velocity.y * runeFrame.normal.y +
+          runeShot.velocity.z * runeFrame.normal.z;
+      }
+    }
+    expect(runeHits).toHaveLength(1);
+    expect(runeRebound).toBeGreaterThan(7.0);
+    expect(runeShot.isExpired).toBe(false);
   });
 
   it('computes shooter-side ballistic lead AutoAim compensating target linear velocity and spinning armor', () => {
