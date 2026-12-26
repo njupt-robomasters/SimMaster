@@ -1,4 +1,4 @@
-import type { ArenaId, MatchSnapshot, MatchStage, Vec3Tuple } from '@/contracts';
+import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { clamp } from '../math3d';
@@ -984,6 +984,19 @@ export class RefereeEngine2027 {
 
   getSnapshot(): MatchSnapshot {
     return buildMatchSnapshot(this.state);
+  }
+
+  /** Replaces the active 0x0301 Custom UI graphics layer (sourced from MCU HIL RefereeLink.Graphics). */
+  setCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
+    this.state.customUiGraphics.length = 0;
+    for (const g of graphics) {
+      this.state.customUiGraphics.push({ ...g });
+    }
+  }
+
+  /** Clears all active 0x0301 Custom UI graphics. */
+  clearCustomUiGraphics(): void {
+    this.state.customUiGraphics.length = 0;
   }
 
   getOutpostOwner(team: 'red' | 'blue'): 'red' | 'blue' {

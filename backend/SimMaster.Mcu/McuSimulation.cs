@@ -194,8 +194,8 @@ public sealed class McuSimulation : IDisposable
             throw failure ?? new OperationCanceledException("Board session ended.");
         await operation.Task.ConfigureAwait(false);
     }
-    public void TriggerHit(int armor = 0, int x = 0, int y = 0) =>
-        commands.Enqueue((hardware, _) => hardware.Referee.TriggerHit(armor, 0, hardware.TimeUs, x, y));
+    public void TriggerHit(int armor = 0, int x = 0, int y = 0, int reason = 0) =>
+        commands.Enqueue((hardware, _) => hardware.Referee.TriggerHit(armor, reason, hardware.TimeUs, x, y));
     public void ClearGraphics() => commands.Enqueue((hardware, _) => hardware.Referee.ClearGraphics());
     public bool TryReadShot(out (Vector3 Origin, Vector3 Velocity) shot) => shots.TryDequeue(out shot);
 

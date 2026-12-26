@@ -17,6 +17,7 @@ export interface PointerDriverContext {
   robotActiveOnline: boolean;
   allowDirectDrive: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
+  isMcuMode?: boolean;
 }
 
 export interface PointerCaptureCallbacks {
@@ -39,6 +40,8 @@ export interface PointerCaptureOptions {
 export interface ConsumedPointerDeltas {
   yawDeltaRad: number;
   pitchDeltaRad: number;
+  mouseDxPx: number;
+  mouseDyPx: number;
   wheelDelta: number;
   topDownPanDeltaPx?: { x: number; y: number };
   isDragLook: boolean;
@@ -96,6 +99,8 @@ export class PointerCaptureController {
 
   private pendingYawDeltaRad = 0;
   private pendingPitchDeltaRad = 0;
+  private pendingRawMouseDxPx = 0;
+  private pendingRawMouseDyPx = 0;
   private pendingWheelDelta = 0;
   private pendingTopDownPanX = 0;
   private pendingTopDownPanY = 0;
@@ -211,6 +216,10 @@ export class PointerCaptureController {
   public updateFrameTiming(actualFps: number, targetFps?: number): void {
     if (Number.isFinite(actualFps) && actualFps > 0) this.actualFps = actualFps;
     if (targetFps !== undefined && Number.isFinite(targetFps) && targetFps > 0) this.targetFps = targetFps;
+  }
+
+  public getOfficialSensitivitySlider(): number {
+    return this.officialSensitivitySlider;
   }
 
   public getEffectiveMouseSensitivityRadPerPx(): number {
@@ -367,6 +376,8 @@ export class PointerCaptureController {
   }
 
   public accumulateLookDelta(dxPx: number, dyPx: number, sensitivity: number): void {
+    this.pendingRawMouseDxPx += dxPx;
+    this.pendingRawMouseDyPx += dyPx;
     this.pendingYawDeltaRad += dxPx * sensitivity * (this.invertYaw ? -1 : 1);
     this.pendingPitchDeltaRad += dyPx * sensitivity * (this.invertPitch ? 1 : -1);
   }
@@ -614,6 +625,7 @@ export class PointerCaptureController {
   }
 
   private shouldIgnoreRightButton(ctx: PointerDriverContext): boolean {
+    if (ctx.isMcuMode) return false;
     return ctx.autoAimMode === 'off' && this.canDrive(ctx);
   }
 
@@ -663,6 +675,8 @@ export class PointerCaptureController {
     const out: ConsumedPointerDeltas = {
       yawDeltaRad: this.pendingYawDeltaRad,
       pitchDeltaRad: this.pendingPitchDeltaRad,
+      mouseDxPx: this.pendingRawMouseDxPx,
+      mouseDyPx: this.pendingRawMouseDyPx,
       wheelDelta: this.pendingWheelDelta,
       topDownPanDeltaPx: this.pendingTopDownPanX !== 0 || this.pendingTopDownPanY !== 0
         ? { x: this.pendingTopDownPanX, y: this.pendingTopDownPanY } : undefined,
@@ -675,6 +689,8 @@ export class PointerCaptureController {
   public discardDeltas(): void {
     this.pendingYawDeltaRad = 0;
     this.pendingPitchDeltaRad = 0;
+    this.pendingRawMouseDxPx = 0;
+    this.pendingRawMouseDyPx = 0;
     this.pendingWheelDelta = 0;
     this.pendingTopDownPanX = 0;
     this.pendingTopDownPanY = 0;

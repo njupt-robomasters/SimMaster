@@ -299,9 +299,39 @@ internal sealed class McuHilSessionCoordinator(
             req.Pause, req.Fn1, req.Fn2, req.Trigger, req.MouseX, req.MouseY, req.MouseZ,
             req.MouseLeft, req.MouseRight, req.MouseMiddle, req.Keys, req.Disconnected);
         _ = vt13.Encode();
+        var remoteOnly = new Vt13State(
+            Mode: req.Mode, LeftX: req.LeftX, LeftY: req.LeftY, RightX: req.RightX, RightY: req.RightY,
+            Wheel: req.Wheel, Pause: req.Pause, Fn1: req.Fn1, Fn2: req.Fn2, Trigger: req.Trigger,
+            Disconnected: req.Disconnected);
+        var viewportOnly = new Vt13State(
+            MouseX: req.MouseX, MouseY: req.MouseY, MouseZ: req.MouseZ,
+            MouseLeft: req.MouseLeft, MouseRight: req.MouseRight, MouseMiddle: req.MouseMiddle,
+            Keys: req.Keys);
         McuSimulation? sim;
         lock (_stateGate) { _lastVt13 = vt13; sim = _mcuSimulation; }
-        sim?.SetRemote(vt13);
+        if (sim is not null)
+        {
+            sim.SetRemote(remoteOnly);
+            sim.SetViewportInput(req.Disconnected ? null : viewportOnly);
+        }
+    }
+
+    public void HandleTriggerHit(McuTriggerHitPayload? req)
+    {
+        if (req is null || _disposed) return;
+        McuSimulation? sim;
+        lock (_stateGate) sim = _mcuSimulation;
+        if (sim is not null && !sim.IsCompleted)
+            sim.TriggerHit(req.ArmorId, req.HitPosXMm, req.HitPosYMm, req.Reason);
+    }
+
+    public void HandleClearCustomUi()
+    {
+        if (_disposed) return;
+        McuSimulation? sim;
+        lock (_stateGate) sim = _mcuSimulation;
+        if (sim is not null && !sim.IsCompleted)
+            sim.ClearGraphics();
     }
 
     public void PushInputsSnapshot()
@@ -948,7 +978,20 @@ internal sealed class McuHilSessionCoordinator(
                 line => { renodeLogs.Append(line); logger.Debug("RENODE", line); },
                 previousShutdown: null, renodeDir: renodeDir, boardOverrides: mipsOverridesCopy);
 
-            if (!lastVt13.Equals(default)) sim.SetRemote(lastVt13);
+            if (!lastVt13.Equals(default))
+            {
+                sim.SetRemote(new Vt13State(
+                    Mode: lastVt13.Mode, LeftX: lastVt13.LeftX, LeftY: lastVt13.LeftY,
+                    RightX: lastVt13.RightX, RightY: lastVt13.RightY, Wheel: lastVt13.Wheel,
+                    Pause: lastVt13.Pause, Fn1: lastVt13.Fn1, Fn2: lastVt13.Fn2,
+                    Trigger: lastVt13.Trigger, Disconnected: lastVt13.Disconnected));
+                if (!lastVt13.Disconnected)
+                {
+                    sim.SetViewportInput(new Vt13State(
+                        MouseLeft: lastVt13.MouseLeft, MouseRight: lastVt13.MouseRight,
+                        MouseMiddle: lastVt13.MouseMiddle, Keys: lastVt13.Keys));
+                }
+            }
             var bootDeadline = Stopwatch.StartNew();
             while (!sim.IsRunning && !sim.IsCompleted && sim.Failure is null
                    && bootDeadline.ElapsedMilliseconds < BootTimeoutMs && !ct.IsCancellationRequested)
@@ -1178,6 +1221,11 @@ internal sealed class McuHilSessionCoordinator(
 
                 HilRobotPoseSnapshot pose;
                 try { pose = world.CapturePoseSnapshot(); } catch (ObjectDisposedException) { break; }
+
+                // Refresh RefereeState pose (0x0203 robot_pos, 0x020B ground_robot_position) and UnixTimeUs (~20 Hz)
+                // even in FreeRoam / idle stages when no MatchSnapshot changes arrive via sim.refereeSync.
+                if (tick % 3 == 0)
+                    sim.Update(BuildInputs(world, pose));
 
                 var snap = sim.Snapshot;
                 var localScale = Math.Max(0.0, sim.Rate);
@@ -1421,10 +1469,11 @@ internal sealed class McuHilSessionCoordinator(
         }
     }
 
-    private McuInputs BuildInputs(MujocoArenaPhysicsWorld? worldOverride = null)
+    private McuInputs BuildInputs(MujocoArenaPhysicsWorld? worldOverride = null, HilRobotPoseSnapshot? preCapturedPose = null)
     {
         var ctx = getContext();
         double voltage, friction, resistanceMilliOhm; string debugBoard; MujocoArenaPhysicsWorld? world;
+        RemoteRobotObstacle[] remoteObstacles;
         lock (_stateGate)
         {
             voltage = _hilSupplyVoltage;
@@ -1432,8 +1481,10 @@ internal sealed class McuHilSessionCoordinator(
             resistanceMilliOhm = _hilBatteryResistanceMilliOhm;
             debugBoard = _debugBoard;
             world = worldOverride ?? _hilWorld;
+            remoteObstacles = _lastRemoteObstacles;
         }
-        return McuHilBridgeSupport.BuildMcuInputs(ctx, world, voltage, friction, debugBoard, resistanceMilliOhm);
+        return McuHilBridgeSupport.BuildMcuInputs(
+            ctx, world, voltage, friction, debugBoard, resistanceMilliOhm, remoteObstacles, preCapturedPose);
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)

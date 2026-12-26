@@ -176,7 +176,6 @@ export function ArenaViewport() {
     keyboardControlSource: 'official',
     videoOrientation: 'normal',
   });
-  const [customUiCleared, setCustomUiCleared] = useState(false);
   const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
 
   const pushNotice = useCallback(
@@ -443,6 +442,7 @@ export function ArenaViewport() {
       isLoggedInPlayer: isArenaScreen && !isSpectator,
       robotActiveOnline: isArenaScreen && !isSpectator && Boolean(localMatchRobot?.isOnline ?? true),
       allowDirectDrive: (isMcuMode || lobbyRules.allowDirectControl) && hudUiPrefs.keyboardControlSource === 'official',
+      isMcuMode: isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0,
       allowExtraCameras: lobbyRules.allowExtraCameras,
       allowRobotUpright: lobbyRules.allowRobotUpright,
       canActivatePowerRune,
@@ -631,7 +631,6 @@ export function ArenaViewport() {
       } else {
         inputRef.current?.setCameraMode(1);
       }
-      setCustomUiCleared(false);
       void controllerRef.current?.applyPlayerVehicleConfig(cfg, inputRef.current);
       useAppStore.getState().closeOverlay('playerSettings');
       pushNotice(
@@ -839,7 +838,7 @@ export function ArenaViewport() {
             minimapPings={minimapPings}
             showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
             showMinimap={hudUiPrefs.showMinimap}
-            showCustomUi={hudUiPrefs.showCustomUi && !customUiCleared}
+            showCustomUi={hudUiPrefs.showCustomUi}
             showTopRightStats={false}
             showMouseStrip={false}
             previewAimbotCamera={renderQuality.previewAimbotCamera}
@@ -1007,7 +1006,11 @@ export function ArenaViewport() {
                 }}
                 uiPrefs={hudUiPrefs}
                 onUiPrefsChange={(patch) => setHudUiPrefs((prev) => ({ ...prev, ...patch }))}
-                onClearCustomUi={() => setCustomUiCleared(true)}
+                onClearCustomUi={() => {
+                  simMasterRuntime.session.clearMcuCustomUiGraphics?.();
+                  useAppStore.getState().setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
+                  simMasterRuntime.engineBridge?.sendMcuClearCustomUi?.();
+                }}
               />
             </Suspense>
           )}

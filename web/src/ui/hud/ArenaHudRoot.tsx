@@ -170,14 +170,13 @@ export function ArenaHudRoot({
   );
   const suppressPlayerHud = isYellowScreenBlocked && !canManageRoom;
 
-  // Official 0x0301 Custom UI is rendered strictly in FPV for the possessed local robot
+  // Official 0x0301 Custom UI matches native OfficialArenaHudView._canShowSight:
+  // rendered strictly in FPV when not yellow-screen blocked for any possessed/attached robot.
   const showCustomUi = Boolean(
     allowCustomUi &&
-      !resolvedIsSpectator &&
       !isYellowScreenBlocked &&
       isFpv &&
-      localRobotId !== null &&
-      localRobot !== undefined &&
+      possessedRobot !== undefined &&
       snapshot.customUiGraphics.length > 0,
   );
 

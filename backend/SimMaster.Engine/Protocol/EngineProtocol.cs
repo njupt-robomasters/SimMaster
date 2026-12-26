@@ -391,7 +391,9 @@ public sealed record MatchBuffDto(
     int Kind,
     double Value,
     double RemainingSeconds,
-    double TotalSeconds);
+    double TotalSeconds,
+    int SourceCode = 0,
+    bool IsSustainedActive = false);
 
 public sealed record MatchRobotSnapshotDto(
     int RobotId,
@@ -406,8 +408,8 @@ public sealed record MatchRobotSnapshotDto(
     double CurrentHeat,
     int HeatLimit,
     double CoolingRate,
-    int ChassisPowerWatts,
-    int ChassisPowerLimitWatts,
+    double ChassisPowerWatts,
+    double ChassisPowerLimitWatts,
     double SuperCapEnergyRatio,
     double ChassisCutSeconds,
     double OverpowerRemainingSeconds,
@@ -427,7 +429,10 @@ public sealed record MatchRobotSnapshotDto(
     int Kills,
     uint RfidMask1,
     uint RfidMask2,
-    IReadOnlyList<MatchBuffDto> Buffs);
+    IReadOnlyList<MatchBuffDto> Buffs,
+    double? BaseCoolingRate = null,
+    bool? HasParticipated = null,
+    double? OutOfCombatSeconds = null);
 
 public sealed record MatchTerritorySnapshotDto(
     string Team,
@@ -436,7 +441,17 @@ public sealed record MatchTerritorySnapshotDto(
     string TemporaryOwner,
     double CaptureProgressSeconds,
     double FullControlProgressSeconds,
-    string HighGroundHolder);
+    string HighGroundHolder,
+    bool RedActive = false,
+    bool BlueActive = false);
+
+public sealed record MatchControlZoneSnapshotDto(
+    int Id,
+    string? Owner,
+    bool RedActive,
+    bool BlueActive,
+    double RedCaptureProgressSeconds = 0,
+    double BlueCaptureProgressSeconds = 0);
 
 public sealed record MatchRuneSnapshotDto(
     double AngleRad,
@@ -448,7 +463,11 @@ public sealed record MatchRuneSnapshotDto(
     double RedRemainingSec,
     double BlueRemainingSec,
     bool IsLarge,
-    bool IsStopped);
+    bool IsStopped,
+    int RedOpportunities = 0,
+    int BlueOpportunities = 0,
+    bool RedLarge = false,
+    bool BlueLarge = false);
 
 public sealed record SightGraphicPrimitiveDto(
     uint Name,
@@ -491,7 +510,17 @@ public sealed record MatchSnapshotDto(
     IReadOnlyList<MatchTerritorySnapshotDto> Territories,
     MatchRuneSnapshotDto Rune,
     IReadOnlyList<SightGraphicPrimitiveDto> CustomUiGraphics,
-    double MuzzleSpeedMps);
+    double MuzzleSpeedMps,
+    IReadOnlyList<MatchControlZoneSnapshotDto>? ControlZones = null,
+    int? PausedFromStage = null,
+    long? RedDamageDealt = null,
+    long? BlueDamageDealt = null,
+    int? RedAmmoPurchased = null,
+    int? BlueAmmoPurchased = null,
+    double? RedDartWindowSeconds = null,
+    double? BlueDartWindowSeconds = null,
+    int? RedDartInfo = null,
+    int? BlueDartInfo = null);
 
 public sealed record EngineStatePushPayload(
     MatchSnapshotDto? Match = null,
@@ -576,6 +605,47 @@ public sealed record McuMotorTelemetryDto(
     double CommandHz,
     double FeedbackHz);
 
+public sealed record McuTriggerHitPayload(
+    int ArmorId = 0,
+    int Reason = 0,
+    int HitPosXMm = 0,
+    int HitPosYMm = 0);
+
+public sealed record McuClearCustomUiPayload();
+
+public sealed record McuEnergyTelemetryDto(
+    double PowerW,
+    double BufferJ,
+    double CapacitorJ,
+    double CapacityJ,
+    double ThrustScale,
+    double CutSeconds,
+    bool CapacitorEnabled,
+    bool LimitEnabled,
+    double LimitW);
+
+public sealed record McuBatteryTelemetryDto(
+    double OpenCircuitV,
+    double ResistanceMilliOhm,
+    double VoltageV,
+    double CurrentA,
+    double DropV,
+    double PowerW);
+
+public sealed record McuCapacitorTelemetryDto(
+    bool Connected,
+    bool ConverterEnabled,
+    double BusVoltageV,
+    double BusCurrentA,
+    double OutputCurrentA,
+    double TerminalV,
+    double OpenCircuitV,
+    double CurrentA,
+    double EnergyJ,
+    double CapacityJ,
+    double VirtualBufferJ,
+    double TargetPowerW);
+
 public sealed record McuHilPosePayload(
     bool Running,
     int RobotId,
@@ -608,7 +678,14 @@ public sealed record McuHilPosePayload(
     double CpuUsagePct = -1,
     bool GdbEnabled = false,
     string? GdbBoardId = null,
-    int GdbPort = 0);
+    int GdbPort = 0,
+    IReadOnlyList<SightGraphicPrimitiveDto>? CustomUiGraphics = null,
+    McuEnergyTelemetryDto? Energy = null,
+    McuBatteryTelemetryDto? Battery = null,
+    McuCapacitorTelemetryDto? Capacitor = null,
+    double? LauncherSpeedMps = null,
+    double? LauncherRateHz = null,
+    double? LastShotSpeedMps = null);
 
 public sealed record McuHilStatusDto(
     bool Running,

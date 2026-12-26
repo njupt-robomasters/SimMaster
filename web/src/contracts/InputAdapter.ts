@@ -21,6 +21,10 @@ export interface ExtendedDirectControlInput extends DirectControlInput {
   jumpJustPressed?: boolean;
   /** Accumulated mouse-wheel zoom notches (+scroll up / -scroll down) */
   wheelDelta?: number;
+  /** Accumulated raw pointer horizontal delta in pixels (+right / -left) */
+  mouseDxPx?: number;
+  /** Accumulated raw pointer vertical delta in pixels (+down / -up, screen coords) */
+  mouseDyPx?: number;
   /** TopDown left-drag pan delta in pixels */
   topDownPanDeltaPx?: { x: number; y: number };
   /** Whether camera look is coming from active pointer drag (non-captured modes) */

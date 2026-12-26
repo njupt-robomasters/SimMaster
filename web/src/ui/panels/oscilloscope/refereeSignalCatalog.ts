@@ -544,7 +544,33 @@ export function deriveLiveRefereeValues(params: {
     robot?.currentHeat ??
     0;
   const gold = allyTeam === 'blue' ? (matchSnapshot?.blueGold ?? 0) : (matchSnapshot?.redGold ?? 0);
-  const buffOf = (kind: number) => robot?.buffs.find((b) => b.kind === kind)?.value ?? 0;
+
+  // Exact native RefereeLink.Downlink.cs:153-174 buff kind & unit mapping:
+  // RefereeBuffKind: 0=Defense (0..1), 1=Healing (HP/s), 2=CoolingMultiplier, 3=CoolingBonus, 4=Attack (mult), 5=Vulnerability (0..1).
+  let buffDefense = 0;
+  let buffHealingHpPerSec = 0;
+  let buffVulnerability = 0;
+  let buffAttackMult = 1;
+  let buffCoolingMult = 1;
+  let buffCoolingBonus = 0;
+  for (const b of robot?.buffs ?? []) {
+    if (!Number.isFinite(b.value)) continue;
+    switch (b.kind) {
+      case 0: buffDefense = Math.max(buffDefense, b.value); break;
+      case 1: buffHealingHpPerSec = Math.max(buffHealingHpPerSec, b.value); break;
+      case 2: buffCoolingMult = Math.max(buffCoolingMult, b.value); break;
+      case 3: buffCoolingBonus = Math.max(buffCoolingBonus, b.value); break;
+      case 4: buffAttackMult = Math.max(buffAttackMult, b.value); break;
+      case 5: buffVulnerability = Math.max(buffVulnerability, b.value); break;
+    }
+  }
+  const baseCooling = robot?.baseCoolingRate ?? robot?.coolingRate ?? 20;
+  const effectiveCooling = Math.max(baseCooling * buffCoolingMult, baseCooling + buffCoolingBonus);
+  const recoveryBuffPct = Math.round((buffHealingHpPerSec / Math.max(1, robot?.maxHp ?? 200)) * 100);
+  const coolingBuffDelta = Math.max(0, Math.round(effectiveCooling - baseCooling));
+  const defenceBuffPct = Math.round(buffDefense * 100);
+  const vulnerabilityBuffPct = Math.round(buffVulnerability * 100);
+  const attackBuffPct = Math.max(0, Math.round((buffAttackMult - 1) * 100));
 
   const gameType =
     matchSnapshot?.arenaId === 'rmul2027_3v3'
@@ -587,10 +613,16 @@ export function deriveLiveRefereeValues(params: {
   let eventBits1 = 0;
   let eventBits2 = 0;
   if (matchSnapshot) {
-    const runeStage = allyTeam === 'blue' ? matchSnapshot.rune.blueStage : matchSnapshot.rune.redStage;
-    eventBits1 |= (runeStage & 3) << (matchSnapshot.rune.isLarge ? 3 : 1);
+    const rawRuneStage = allyTeam === 'blue' ? matchSnapshot.rune.blueStage : matchSnapshot.rune.redStage;
+    // Native RefereeLink.Downlink.cs:194: RuneStage.Active (2) -> 1, RuneStage.Activating (1) -> 2, Idle (0) -> 0.
+    const wireRuneStage = rawRuneStage === 2 ? 1 : rawRuneStage === 1 ? 2 : 0;
+    const allyRuneLarge = allyTeam === 'blue'
+      ? Boolean(matchSnapshot.rune.blueLarge ?? matchSnapshot.rune.isLarge)
+      : Boolean(matchSnapshot.rune.redLarge ?? matchSnapshot.rune.isLarge);
+    eventBits1 |= (wireRuneStage & 3) << (allyRuneLarge ? 3 : 1);
     for (const z of matchSnapshot.controlZones ?? []) {
-      const active = (z.redActive ? 1 : 0) | (z.blueActive ? 2 : 0);
+      let active = (z.redActive ? 1 : 0) | (z.blueActive ? 2 : 0);
+      if (allyTeam === 'blue' && (active === 1 || active === 2)) active = 3 - active;
       const owner = z.owner === null || z.owner === 'none' ? 0 : z.owner === allyTeam ? 1 : 2;
       eventBits2 |= ((active | (owner << 2)) << (16 + 4 * z.id)) >>> 0;
     }
@@ -608,9 +640,25 @@ export function deriveLiveRefereeValues(params: {
     ((finiteRaw(rawSample, 'motor.gimbal_yaw') ?? 0) * Math.PI) / 180;
   const pitchRad = finiteRaw(rawSample, 'gimbal_pitch_rad') ?? 0;
   const headingAngle =
-    finiteRaw(rawSample, 'angle') ?? ((((yawRad * 180) / Math.PI) % 360 + 360) % 360);
+    finiteRaw(rawSample, 'angle') ?? ((((270 - (yawRad * 180) / Math.PI) % 360) + 360) % 360);
   const muzzleSpeed =
-    finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? (isHeavy ? 16 : 25);
+    finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? (isHeavy ? 16.5 : 25);
+
+  const effectiveStage =
+    matchSnapshot?.stage === 6 && matchSnapshot.pausedFromStage !== undefined
+      ? matchSnapshot.pausedFromStage
+      : (matchSnapshot?.stage ?? 0);
+  const matchFinished = effectiveStage === 5;
+  const inMatch = matchSnapshot?.arenaId !== 'lab_flat' && effectiveStage === 4;
+  const unitOnlineAndAlive = Boolean(!matchFinished && (!robot || (robot.isAlive && robot.isOnline)));
+  const unitFireLocked = Boolean(
+    robot && (robot.fireLockRemainingSeconds > 0 || robot.isHeatLocked || robot.weaknessRemainingSeconds > 0),
+  );
+  const availableAmmo = (robot?.ammoRemaining ?? 0) + (robot?.ammoReserve ?? 0);
+  const teamAmmoPurchased =
+    allyTeam === 'blue' ? (matchSnapshot?.blueAmmoPurchased ?? 0) : (matchSnapshot?.redAmmoPurchased ?? 0);
+  const allyRuneStage = allyTeam === 'blue' ? (matchSnapshot?.rune.blueStage ?? 0) : (matchSnapshot?.rune.redStage ?? 0);
+  const allyRuneOpps = allyTeam === 'blue' ? (matchSnapshot?.rune.blueOpportunities ?? 0) : (matchSnapshot?.rune.redOpportunities ?? 0);
 
   const primaryMcuBoard = controlSource === 'mcu' ? mcuBoards[0] : undefined;
   const syncTimestampMs =
@@ -673,14 +721,14 @@ export function deriveLiveRefereeValues(params: {
     robot_level: robot?.level ?? 1,
     current_HP: hp,
     maximum_HP: robot?.maxHp ?? 200,
-    shooter_barrel_cooling_value: robot?.coolingRate ?? 20,
+    shooter_barrel_cooling_value: baseCooling,
     shooter_barrel_heat_limit: robot?.heatLimit ?? 100,
     chassis_power_limit: powerLimit,
     bullet_speed_limit: isHeavy ? 16.5 : 25,
-    power_management_gimbal_output: robot && !robot.isDisabled ? 1 : 0,
-    power_management_chassis_output:
-      robot && !robot.isDisabled && robot.chassisCutSeconds <= 0 ? 1 : 0,
-    power_management_shooter_output: robot && !robot.isDisabled && !robot.isHeatLocked ? 1 : 0,
+    power_management_gimbal_output: unitOnlineAndAlive ? 1 : 0,
+    power_management_chassis_output: unitOnlineAndAlive && (robot?.chassisCutSeconds ?? 0) <= 0 ? 1 : 0,
+    power_management_shooter_output:
+      unitOnlineAndAlive && !unitFireLocked && (!inMatch || availableAmmo > 0) ? 1 : 0,
 
     // 0x0202 power_heat_data
     chassis_power: chassisPower,
@@ -697,11 +745,11 @@ export function deriveLiveRefereeValues(params: {
     angle: headingAngle,
 
     // 0x0204 buff
-    recovery_buff: buffOf(1),
-    cooling_buff: buffOf(2),
-    defence_buff: buffOf(3),
-    vulnerability_buff: buffOf(4),
-    attack_buff: buffOf(5),
+    recovery_buff: recoveryBuffPct,
+    cooling_buff: coolingBuffDelta,
+    defence_buff: defenceBuffPct,
+    vulnerability_buff: vulnerabilityBuffPct,
+    attack_buff: attackBuffPct,
 
     // 0x0206 hurt_data
     armor_id: finiteRaw(rawSample, 'armor_id') ?? 0,
@@ -722,9 +770,9 @@ export function deriveLiveRefereeValues(params: {
     remaining_gold_coin: gold,
     projectile_allowance_fortress: robot?.ammoReserve ?? 0,
 
-    // 0x0209 rfid_status
-    rfid_status: robot?.rfidMask1 ?? 0,
-    rfid_status_2: robot?.rfidMask2 ?? 0,
+    // 0x0209 rfid_status (active strictly during MatchStage.InProgress; native mask 31-bit + 9-bit)
+    rfid_status: effectiveStage === 4 ? ((robot?.rfidMask1 ?? 0) & 0x7fffffff) >>> 0 : 0,
+    rfid_status_2: effectiveStage === 4 ? ((robot?.rfidMask2 ?? 0) & 0x1ff) >>> 0 : 0,
 
     // 0x020B ground_robot_position
     heavyengineer_x: finiteRaw(rawSample, 'heavyengineer_x') ?? 0,
@@ -734,14 +782,11 @@ export function deriveLiveRefereeValues(params: {
     standard_4_x: finiteRaw(rawSample, 'standard_4_x') ?? 0,
     standard_4_y: finiteRaw(rawSample, 'standard_4_y') ?? 0,
 
-    // 0x020D sentry_info
+    // 0x020D sentry_info (RMUC team ammo quota = 1000; rune_available = Idle && opportunities > 0)
     out_of_combat: (robot?.outOfCombatSeconds ?? 0) <= 0 ? 1 : 0,
     free_respawn_ready: robot && !robot.isAlive && robot.respawnRemainingSeconds <= 0 ? 1 : 0,
-    team_ammo_quota_left: Math.max(0, 750 - Math.max(0, robot?.ammoReserve ?? 0)),
-    rune_available:
-      (allyTeam === 'blue' ? matchSnapshot?.rune.blueStage : matchSnapshot?.rune.redStage) === 1
-        ? 1
-        : 0,
+    team_ammo_quota_left: Math.max(0, Math.min(2047, 1000 - Math.max(0, teamAmmoPurchased))),
+    rune_available: allyRuneStage === 0 && allyRuneOpps > 0 ? 1 : 0,
 
     // 0x0301 robot_interaction_data
     data_cmd_id: (matchSnapshot?.customUiGraphics.length ?? 0) > 0 ? 0x0101 : 0,

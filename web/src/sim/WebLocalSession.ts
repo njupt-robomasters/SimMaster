@@ -11,7 +11,7 @@ import {
   type Formation3v3SlotKey, type FormationSlotKey,
   type FormationTeam, type ISimulationSession, type MatchStage, type MatchStartingFormations,
   type PlayerActionKind, type RenderFrameState, type RenderPropState,
-  type RenderQualityConfig, type SessionMode, type SimPerformanceStats,
+  type RenderQualityConfig, type SessionMode, type SightGraphicPrimitive, type SimPerformanceStats,
   type Team3v3StartingFormation, type TeamStartingFormation, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import type { MatchTickMsg, PropPoseStateMsg } from '@/net/ProtoCodec';
@@ -175,6 +175,7 @@ export class WebLocalSession implements ISimulationSession {
   private lastAutoAimTelemetry: WebAutoAimTelemetry = createIdleAutoAimTelemetry();
   private lastArmorHits: ArmorHitEvent0x0206[] = [];
   private armorHitFilter: ((hit: ArmorHitEvent0x0206) => boolean) | null = null;
+  private externalChassisEnergy: LocalChassisEnergyTelemetry | null = null;
   private lastPhysicsError: PhysicsErrorInfo | null = null;
   private readonly onPhysicsErrorCallback?: (error: PhysicsErrorInfo) => void;
   private readonly reportPhysicsErrorsToStore: boolean;
@@ -484,6 +485,67 @@ export class WebLocalSession implements ISimulationSession {
     return () => {
       this.overpowerTrippedListeners.delete(listener);
     };
+  }
+
+  /** Updates active 0x0301 MCU Custom UI primitives and refreshes the latest MatchSnapshot. */
+  setMcuCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
+    this.referee.setCustomUiGraphics(graphics);
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+  }
+
+  /** Clears active 0x0301 MCU Custom UI primitives and refreshes the latest MatchSnapshot. */
+  clearMcuCustomUiGraphics(): void {
+    this.referee.clearCustomUiGraphics();
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+  }
+
+  /** Overrides local chassis energy telemetry with authoritative MCU HIL EnergySnapshot (null clears). */
+  setExternalChassisEnergy(energy: LocalChassisEnergyTelemetry | null): void {
+    this.externalChassisEnergy = energy ? { ...energy } : null;
+    if (energy && energy.robotId > 0) {
+      this.referee.setRobotChassisTelemetry(energy.robotId, energy.powerW, energy.capacitorRatio);
+    }
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+  }
+
+  /**
+   * Registers a physical projectile discharged by MCU HIL friction-wheel + feeder hardware:
+   * updates barrel heat, allowed/reserve ammo, overheat/overspeed locks, muzzle speed, and spawns
+   * the projectile in BallisticsEngine identically to native ArenaMcu -> Referee.TryFire(measuredDischarge: true).
+   */
+  applyMcuDischargedShot(
+    robotId: number,
+    origin: Vec3Tuple,
+    velocity: Vec3Tuple,
+  ): ProjectileInstance | null {
+    const vx = Number.isFinite(velocity.x) ? velocity.x : 0;
+    const vy = Number.isFinite(velocity.y) ? velocity.y : 0;
+    const vz = Number.isFinite(velocity.z) ? velocity.z : 0;
+    const speed = Math.hypot(vx, vy, vz);
+    if (!Number.isFinite(speed) || speed <= 0.1) return null;
+
+    const isHeavy = robotId % 100 === 1;
+    const ammoType: ProjectileAmmoType = isHeavy ? '42mm' : '17mm';
+    this.referee.tryFire(robotId, speed, {
+      heavy: isHeavy,
+      protectHeat: false,
+      measuredDischarge: true,
+    });
+
+    const shot = this.ballistics.spawnProjectile(
+      robotId,
+      { x: origin.x, y: origin.y, z: origin.z },
+      { x: vx / speed, y: vy / speed, z: vz / speed },
+      speed,
+      ammoType,
+    );
+    shot.velocity = { x: vx, y: vy, z: vz };
+    for (const listener of this.shotFiredListeners) {
+      try { listener(shot); } catch { /* isolate */ }
+    }
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+    return shot;
   }
 
   /**
@@ -1296,6 +1358,7 @@ export class WebLocalSession implements ISimulationSession {
     this.lastAutoAim = null;
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry();
     this.lastArmorHits = [];
+    this.externalChassisEnergy = null;
     this.lastPhysicsError = null;
     this.authoritativeMatchTick = null;
     if (this.reportPhysicsErrorsToStore) {
@@ -1368,6 +1431,8 @@ export class WebLocalSession implements ISimulationSession {
     this.autoAimer.release();
     this.lastAutoAim = null;
     this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    this.externalChassisEnergy = null;
+    this.referee.clearCustomUiGraphics();
 
     if (nextIsSpectator) {
       if (prevRobotId > 0) {
@@ -1668,7 +1733,13 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     const localState = this.localRobotId > 0 ? this.physics.getRobotState(this.localRobotId) : null;
-    if (localState && this.localRobotId > 0) {
+    if (this.externalChassisEnergy && this.externalChassisEnergy.robotId === this.localRobotId) {
+      this.referee.setRobotChassisTelemetry(
+        this.localRobotId,
+        this.externalChassisEnergy.powerW,
+        this.externalChassisEnergy.capacitorRatio,
+      );
+    } else if (localState && this.localRobotId > 0) {
       this.referee.setRobotChassisTelemetry(
         this.localRobotId, localState.chassisPowerWatts, localState.superCapEnergyRatio,
       );
@@ -1814,7 +1885,11 @@ export class WebLocalSession implements ISimulationSession {
 
   private buildMatchSnapshot(): WebMatchSnapshot {
     const localEnergy =
-      !this.isSpectator && this.localRobotId > 0 ? this.physics.getLocalEnergyTelemetry(this.localRobotId) : null;
+      !this.isSpectator && this.localRobotId > 0
+        ? (this.externalChassisEnergy && this.externalChassisEnergy.robotId === this.localRobotId
+            ? this.externalChassisEnergy
+            : this.physics.getLocalEnergyTelemetry(this.localRobotId))
+        : null;
     const base = assembleWebMatchSnapshot(
       this.referee.getSnapshot(),
       this.lastAutoAimTelemetry,

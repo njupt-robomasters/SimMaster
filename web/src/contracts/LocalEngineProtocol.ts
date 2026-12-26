@@ -6,6 +6,7 @@ import type {
   McuBoardTelemetry,
   SensorsBridgeStatus,
   SensorSerialNodeInfo,
+  SightGraphicPrimitive,
 } from './ISimulationSession';
 import type { RoomDirectoryEntry } from './NetworkTypes';
 
@@ -73,6 +74,8 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.resetBoard',
   'mcu.openOcdToggle',
   'mcu.vt13',
+  'mcu.triggerHit',
+  'mcu.clearCustomUi',
   'sensors.configure',
   'sensors.wslList',
   'lan.discover',
@@ -330,6 +333,51 @@ export interface HilShotEvent {
   velocity: Vec3Tuple;
 }
 
+export interface McuTriggerHitPayload {
+  armorId: number;
+  reason?: number;
+  hitPosXMm?: number;
+  hitPosYMm?: number;
+}
+
+export type McuClearCustomUiPayload = Record<string, never>;
+
+export interface McuEnergyTelemetry {
+  powerW: number;
+  bufferJ: number;
+  capacitorJ: number;
+  capacityJ: number;
+  thrustScale: number;
+  cutSeconds: number;
+  capacitorEnabled: boolean;
+  limitEnabled: boolean;
+  limitW: number;
+}
+
+export interface McuBatteryTelemetry {
+  openCircuitV: number;
+  resistanceMilliOhm: number;
+  voltageV: number;
+  currentA: number;
+  dropV: number;
+  powerW: number;
+}
+
+export interface McuCapacitorTelemetry {
+  connected: boolean;
+  converterEnabled: boolean;
+  busVoltageV: number;
+  busCurrentA: number;
+  outputCurrentA: number;
+  terminalV: number;
+  openCircuitV: number;
+  currentA: number;
+  energyJ: number;
+  capacityJ: number;
+  virtualBufferJ: number;
+  targetPowerW: number;
+}
+
 export interface McuHilPosePayload {
   running: boolean;
   robotId: number;
@@ -355,6 +403,13 @@ export interface McuHilPosePayload {
   motors?: McuMotorTelemetry[] | null;
   shots?: HilShotEvent[] | null;
   error?: string | null;
+  customUiGraphics?: SightGraphicPrimitive[] | null;
+  energy?: McuEnergyTelemetry | null;
+  battery?: McuBatteryTelemetry | null;
+  capacitor?: McuCapacitorTelemetry | null;
+  launcherSpeedMps?: number | null;
+  launcherRateHz?: number | null;
+  lastShotSpeedMps?: number | null;
 }
 
 export interface McuHilStatusPayload {
@@ -477,6 +532,8 @@ export interface LocalEngineClientPayloadMap {
   'mcu.resetBoard': McuResetBoardPayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;
   'mcu.vt13': McuVt13Payload;
+  'mcu.triggerHit': McuTriggerHitPayload;
+  'mcu.clearCustomUi': McuClearCustomUiPayload;
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
   'lan.discover': LanDiscoverRequestPayload;

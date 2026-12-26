@@ -185,6 +185,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         currentHeat: r.heat,
         heatLimit: r.heatLimit,
         coolingRate: effectiveCoolingRate(r),
+        baseCoolingRate: r.coolingPerSecond,
         chassisPowerWatts: r.measuredPowerWatts,
         chassisPowerLimitWatts: effectiveChassisPowerLimit(r),
         superCapEnergyRatio: r.superCapEnergyRatio,
@@ -262,6 +263,10 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     blueRemainingSec: state.runes[1].remaining,
     isLarge: state.runes[0].large || state.runes[1].large,
     isStopped: state.runeStopped,
+    redOpportunities: state.runes[0].opportunities,
+    blueOpportunities: state.runes[1].opportunities,
+    redLarge: state.runes[0].large,
+    blueLarge: state.runes[1].large,
   };
 
   const redControl =
@@ -312,5 +317,12 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
     rune,
     customUiGraphics: state.customUiGraphics.slice(),
     muzzleSpeedMps: state.lastMuzzleSpeedMps,
+    pausedFromStage: state.pausedFrom,
+    redDamageDealt: state.red.damageDealt,
+    blueDamageDealt: state.blue.damageDealt,
+    redAmmoPurchased: state.red.ammoPurchased,
+    blueAmmoPurchased: state.blue.ammoPurchased,
+    redDartWindowSeconds: state.red.dartWindowSeconds,
+    blueDartWindowSeconds: state.blue.dartWindowSeconds,
   };
 }
