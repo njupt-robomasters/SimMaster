@@ -1,14 +1,16 @@
-import React, { useCallback, useState } from 'react';
-import { HardDrive, KeyRound, Radio } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { HardDrive, Info, KeyRound, Radio } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
+import type { SystemPreferencesTabId } from '@/store/types';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { ControlHintStrip, PageBreadcrumbBar } from '@/ui/common';
+import { SystemAboutTab } from './SystemAboutTab';
 import { SystemGeneralAndCacheTab } from './SystemGeneralAndCacheTab';
 import { SystemIdentityTab } from './SystemIdentityTab';
 import { SystemNetworkAndToolsTab } from './SystemNetworkAndToolsTab';
 
-export type SystemPreferencesTabId = 'general' | 'identity' | 'network';
+export type { SystemPreferencesTabId };
 
 export interface SystemPreferencesPageProps {
   onClose: () => void;
@@ -17,7 +19,11 @@ export interface SystemPreferencesPageProps {
 
 interface SystemTabSpec {
   id: SystemPreferencesTabId;
-  labelKey: 'web.system.tabGeneral' | 'web.system.tabIdentity' | 'web.system.tabNetwork';
+  labelKey:
+    | 'web.system.tabGeneral'
+    | 'web.system.tabIdentity'
+    | 'web.system.tabNetwork'
+    | 'web.system.tabAbout';
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -25,6 +31,7 @@ const SYSTEM_TABS: readonly SystemTabSpec[] = [
   { id: 'general', labelKey: 'web.system.tabGeneral', icon: HardDrive },
   { id: 'identity', labelKey: 'web.system.tabIdentity', icon: KeyRound },
   { id: 'network', labelKey: 'web.system.tabNetwork', icon: Radio },
+  { id: 'about', labelKey: 'web.system.tabAbout', icon: Info },
 ];
 
 /**
@@ -34,14 +41,31 @@ const SYSTEM_TABS: readonly SystemTabSpec[] = [
  */
 export function SystemPreferencesPage({
   onClose,
-  defaultTab = 'general',
+  defaultTab,
 }: SystemPreferencesPageProps) {
   const { t } = useI18n();
   const identity = useAppStore((s) => s.identity);
   const relays = useAppStore((s) => s.relays);
+  const storeSystemTab = useAppStore((s) => s.systemPreferencesTab);
+  const setStoreSystemTab = useAppStore((s) => s.setSystemPreferencesTab);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [activeTab, setActiveTab] = useState<SystemPreferencesTabId>(defaultTab);
+  const [activeTab, setActiveTab] = useState<SystemPreferencesTabId>(
+    defaultTab ?? storeSystemTab ?? 'general',
+  );
+
+  useEffect(() => {
+    if (defaultTab === undefined && storeSystemTab) {
+      setActiveTab(storeSystemTab);
+    }
+  }, [defaultTab, storeSystemTab]);
+
+  const handleSelectTab = (tabId: SystemPreferencesTabId) => {
+    setActiveTab(tabId);
+    if (defaultTab === undefined) {
+      setStoreSystemTab(tabId);
+    }
+  };
 
   const enabledRelaysCount = relays.filter((r) => r.enabled).length;
 
@@ -105,7 +129,7 @@ export function SystemPreferencesPage({
                 role="tab"
                 aria-selected={active}
                 data-system-tab={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleSelectTab(tab.id)}
                 className={`relative inline-flex items-center h-[36px] gap-2 px-4 rounded-[3px] border text-[13px] font-semibold transition-all cursor-pointer ${
                   active
                     ? 'bg-[#0B121F] border-[#00B4D8] text-[#F4FAFF] shadow-[0_0_16px_rgba(0,180,216,0.22)]'
@@ -147,6 +171,7 @@ export function SystemPreferencesPage({
           {activeTab === 'general' && <SystemGeneralAndCacheTab onCopyText={handleCopyText} />}
           {activeTab === 'identity' && <SystemIdentityTab onCopyText={handleCopyText} />}
           {activeTab === 'network' && <SystemNetworkAndToolsTab />}
+          {activeTab === 'about' && <SystemAboutTab />}
         </div>
       </div>
 

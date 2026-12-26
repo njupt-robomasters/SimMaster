@@ -133,7 +133,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
   const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
   const requestMultiplayerEntry = useAppStore((s) => s.requestMultiplayerEntry);
-  const openOverlay = useAppStore((s) => s.openOverlay);
+  const openSystemPreferences = useAppStore((s) => s.openSystemPreferences);
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
   const pushToast = useAppStore((s) => s.pushToast);
   const commands = useAppStore((s) => s.commands);
@@ -264,7 +264,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                   onOpenSettings();
                 } else {
                   setSettingsTab('system');
-                  openOverlay('settings');
+                  openSystemPreferences('general');
                 }
               }}
             />
@@ -332,33 +332,64 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             </div>
           </nav>
 
-          {/* Bottom-Left Diagnostics Stamp (Version · Build Time · Browser) */}
-          <div
-            className="flex flex-nowrap items-center gap-x-2.5 pl-0.5 sm-mono text-[12px] leading-tight text-[#7D95B2] whitespace-nowrap"
-            data-app-version
-          >
-            <span>
-              <span className="text-[#6F88A6] mr-1">{isEn ? 'Version' : '软件版本'}</span>
-              <span className="font-semibold text-[#D6E7F7]">{APP_BUILD_VERSION}</span>
-            </span>
-            {APP_BUILD_DATE && (
-              <>
-                <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                <span data-app-build-date>
-                  <span className="text-[#6F88A6] mr-1">{isEn ? 'Built' : '编译时间'}</span>
-                  <span className="text-[#95ABC6]">{APP_BUILD_DATE}</span>
+          {/* Bottom-Left Diagnostics Stamp & One-Click Jump to System Settings -> About */}
+          <div className="space-y-1 pl-0.5">
+            <button
+              type="button"
+              onPointerEnter={() => {
+                void preloadSettingsOverlay();
+              }}
+              onFocus={() => {
+                void preloadSettingsOverlay();
+              }}
+              onClick={() => openSystemPreferences('about')}
+              data-open-about-btn
+              title={isEn ? 'Open About & Open-Source Notices' : '查看关于与开源版权声明'}
+              className="group flex flex-col items-start gap-1 text-left cursor-pointer focus:outline-none"
+            >
+              <div
+                data-app-version
+                className="flex flex-nowrap items-center gap-x-2.5 sm-mono text-[12px] leading-tight text-[#7D95B2] group-hover:text-[#A4BDD8] whitespace-nowrap transition-colors"
+              >
+                <span>
+                  <span className="text-[#6F88A6] mr-1">{isEn ? 'Version' : '软件版本'}</span>
+                  <span className="font-semibold text-[#D6E7F7] group-hover:text-white">{APP_BUILD_VERSION}</span>
                 </span>
-              </>
-            )}
-            {!isDesktopApp && (
-              <>
-                <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                <span data-app-browser>
-                  <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
-                  <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
+                {APP_BUILD_DATE && (
+                  <>
+                    <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                    <span data-app-build-date>
+                      <span className="text-[#6F88A6] mr-1">{isEn ? 'Built' : '编译时间'}</span>
+                      <span className="text-[#95ABC6]">{APP_BUILD_DATE}</span>
+                    </span>
+                  </>
+                )}
+                {!isDesktopApp && (
+                  <>
+                    <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                    <span data-app-browser>
+                      <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
+                      <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-tight text-[#6C84A0]"
+                data-open-source-footer
+              >
+                <span>
+                  {isEn
+                    ? 'MIT Code · Arena & Robot Assets CC BY-NC-SA 4.0 (Non-Commercial)'
+                    : '代码 MIT · 赛场与战车资产 CC BY-NC-SA 4.0（非商用）'}
                 </span>
-              </>
-            )}
+                <span aria-hidden="true" className="text-[#3C5675]">·</span>
+                <span className="text-[#7CE6FC]/90 group-hover:text-[#BDF3FF] group-hover:underline transition-colors">
+                  {isEn ? 'About & Open-Source Notices ▸' : '关于与开源声明 ▸'}
+                </span>
+              </div>
+            </button>
           </div>
         </aside>
 

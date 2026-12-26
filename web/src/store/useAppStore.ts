@@ -92,6 +92,7 @@ import {
   type RobotCatalogEntry,
   type SettingsOverlayMode,
   type SettingsTabId,
+  type SystemPreferencesTabId,
   type ToastItem,
   type ToastKind,
   type VenueCatalogEntry,
@@ -172,6 +173,7 @@ export interface AppStoreState {
   screen: AppScreen;
   openOverlays: OpenOverlaysState;
   settingsTab: SettingsTabId;
+  systemPreferencesTab: SystemPreferencesTabId;
   settingsOverlayMode: SettingsOverlayMode;
   pendingMultiplayerEntry: boolean;
   pendingIdentityAction: PendingIdentityAction | null;
@@ -247,8 +249,9 @@ export interface AppStoreState {
   toggleOverlay: (overlay: OverlayId) => void;
   closeAllOverlays: () => void;
   setSettingsTab: (tab: SettingsTabId) => void;
+  setSystemPreferencesTab: (tab: SystemPreferencesTabId) => void;
   setSettingsOverlayMode: (mode: SettingsOverlayMode) => void;
-  openSystemPreferences: () => void;
+  openSystemPreferences: (tab?: SystemPreferencesTabId) => void;
   openArenaEscModal: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
@@ -423,6 +426,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
     openOverlays: { ...INITIAL_OVERLAYS },
     settingsTab: 'graphics' as SettingsTabId,
+    systemPreferencesTab: 'general' as SystemPreferencesTabId,
     settingsOverlayMode: 'system-preferences' as SettingsOverlayMode,
     pendingMultiplayerEntry: false,
     pendingIdentityAction: null as PendingIdentityAction | null,
@@ -598,10 +602,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }),
 
   setSettingsTab: (settingsTab) => set({ settingsTab }),
+  setSystemPreferencesTab: (systemPreferencesTab) => set({ systemPreferencesTab }),
   setSettingsOverlayMode: (settingsOverlayMode) => set({ settingsOverlayMode }),
-  openSystemPreferences: () =>
+  openSystemPreferences: (tab = 'general') =>
     set((s) => ({
       settingsTab: 'system',
+      systemPreferencesTab: tab,
       settingsOverlayMode: 'system-preferences',
       openOverlays: { ...s.openOverlays, settings: true },
     })),

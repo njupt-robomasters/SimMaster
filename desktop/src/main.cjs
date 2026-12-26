@@ -872,6 +872,14 @@ function createMainWindow() {
     },
   });
 
+  // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
+      void shell.openExternal(url.trim()).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
   // Global key takeover inside the arena window
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
