@@ -130,8 +130,8 @@
 - **官方开源链接**：https://bbs.robomaster.com/article/1969791
 - **协议**：CC BY-NC-SA 4.0
 - **SimMaster 所作修改摘要**：
-  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 Potential 战队 RMLAB 进行模型格式转换，再由 SimMaster 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/robot.xml`、`robot.json`）；
-  2. 最终衍生三维模型资产整体延续原作品 **CC BY-NC-SA 4.0** 许可；RMLAB 转换辅助成果随附其 MIT 许可声明如下：
+  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 · Potential 战队进行模型格式转换，再由 SimMaster 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/robot.xml`、`robot.json`）；
+  2. 最终衍生三维模型资产整体延续原作品 **CC BY-NC-SA 4.0** 许可；模型转换辅助成果随附其 MIT 许可声明如下：
 
 ~~~text
 MIT License

@@ -36,7 +36,7 @@ export interface AssetAttributionEntry {
  * Strictly ordered open-source asset attributions:
  * 1. Official 2027 Arena & Movable Props
  * 2. Robot #1: Wheel-Legged Infantry (Born of Fire)
- * 3. Robot #2: Tunnel Sentry (South China Tigers / RMLAB)
+ * 3. Robot #2: Tunnel Sentry (South China Tigers / NJUPT Potential)
  */
 export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = [
   {
@@ -70,9 +70,9 @@ export const OPEN_SOURCE_ASSET_ATTRIBUTIONS: readonly AssetAttributionEntry[] = 
     authorZh: '华南理工大学 · 华南虎战队',
     authorEn: 'South China University of Technology · South China Tigers Team',
     noteZh:
-      '经南京邮电大学 Potential 战队 RMLAB 模型转换（转换辅助成果附 MIT 许可，衍生三维模型延续 CC BY-NC-SA 4.0）',
+      '经南京邮电大学 · Potential 战队模型转换（转换辅助成果附 MIT 许可，衍生三维模型延续 CC BY-NC-SA 4.0）',
     noteEn:
-      'Converted via NJUPT Potential Team RMLAB (conversion tooling under MIT; derivative 3D model under CC BY-NC-SA 4.0)',
+      'Converted by NJUPT · Potential Team (conversion tooling under MIT; derivative 3D model under CC BY-NC-SA 4.0)',
     license: 'CC BY-NC-SA 4.0',
     url: 'https://bbs.robomaster.com/article/1969791',
   },
