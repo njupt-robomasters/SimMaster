@@ -361,6 +361,7 @@ function onOutpostChanged(
   post: TerritoryInternal,
   rebuilt: boolean,
   callbacks: ZoneFieldCallbacks,
+  announce = true,
 ): void {
   for (const r of state.robots.values()) {
     const fullyControlled = post.temporaryOwner === null && post.fullOwner === r.team;
@@ -377,9 +378,25 @@ function onOutpostChanged(
   }
   updateHighGroundState(state, callbacks);
   updateFortressesState(state, callbacks);
+  state.sequence++;
+  if (!announce) return;
+  const halfZh = post.team === 'red' ? '红方' : '蓝方';
+  const controller = post.temporaryOwner ?? post.fullOwner;
+  const ownerZh = controller === 'red' ? '红方' : '蓝方';
   if (rebuilt) {
-    const ownerZh = post.fullOwner === 'red' ? '红方' : '蓝方';
     emitRefereeEvent(state, 'outpost_rebuilt', `${ownerZh}前哨站重建成功`, 'info', 0);
+  } else if (post.temporaryOwner === null) {
+    emitRefereeEvent(state, 'outpost_restored', `${ownerZh}恢复${halfZh}前哨站区完全控制`, 'info', 0);
+  } else if (post.temporaryOwner === post.fullOwner) {
+    emitRefereeEvent(
+      state,
+      'outpost_destroyed_temporary',
+      `${halfZh}前哨站被击毁，${ownerZh}暂获该区控制权`,
+      'info',
+      0,
+    );
+  } else {
+    emitRefereeEvent(state, 'outpost_captured', `${ownerZh}占领${halfZh}前哨站增益点`, 'info', 0);
   }
 }
 
@@ -388,6 +405,7 @@ function setFullControl(
   territory: TerritoryInternal,
   owner: 'red' | 'blue',
   callbacks: ZoneFieldCallbacks,
+  announce = true,
 ): void {
   territory.temporaryOwner = null;
   territory.captureProgress = 0;
@@ -399,7 +417,7 @@ function setFullControl(
     getTeamState(state, territory.team).outpostHp = 500;
     state.rebuildCounts[teamIndex(territory.team)]++;
   }
-  onOutpostChanged(state, territory, rebuild, callbacks);
+  onOutpostChanged(state, territory, rebuild, callbacks, announce);
 }
 
 export function advanceTerritoriesState(
@@ -457,6 +475,7 @@ export function recordOutpostDestroyedState(
   state: RefereeRuntimeState,
   destroyedTeam: 'red' | 'blue',
   callbacks: ZoneFieldCallbacks,
+  announce = true,
 ): void {
   if (state.rules.arenaId !== 'rmuc2027_7v7') return;
   const post = state.territories.find(
@@ -465,7 +484,7 @@ export function recordOutpostDestroyedState(
   if (!post) return;
   stopOutpostRotationState(state, destroyedTeam);
   if (post.temporaryOwner !== null && post.temporaryOwner !== post.fullOwner) {
-    setFullControl(state, post, post.temporaryOwner, callbacks);
+    setFullControl(state, post, post.temporaryOwner, callbacks, announce);
     return;
   }
   getTeamState(state, destroyedTeam).outpostHp = 0;
@@ -473,5 +492,24 @@ export function recordOutpostDestroyedState(
   post.temporaryOwner = post.fullOwner;
   post.captureProgress = 0;
   post.fullControlProgress = 0;
-  onOutpostChanged(state, post, false, callbacks);
+  onOutpostChanged(state, post, false, callbacks, announce);
+}
+
+/**
+ * Native `RefereeEngine.RepairOutpost`:
+ * Restoring HP (> 0) through the referee panel cancels a pending rebuild
+ * (`temporaryOwner === fullOwner`), not an ongoing enemy occupation (`temporaryOwner !== fullOwner`).
+ */
+export function repairOutpostState(
+  state: RefereeRuntimeState,
+  side: 'red' | 'blue',
+  callbacks: ZoneFieldCallbacks,
+): void {
+  if (state.rules.arenaId !== 'rmuc2027_7v7' || getTeamState(state, side).outpostHp <= 0) return;
+  const post = state.territories.find(
+    (t) => t.team === side && t.kind === RefereeTerritoryKind.Outpost,
+  );
+  if (post && post.temporaryOwner === post.fullOwner) {
+    setFullControl(state, post, post.fullOwner, callbacks, false);
+  }
 }

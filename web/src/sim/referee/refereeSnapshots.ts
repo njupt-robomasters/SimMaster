@@ -120,12 +120,12 @@ export function determineTimedWinnerState(state: RefereeRuntimeState): 'red' | '
 
   const redControl =
     state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.ceil(state.red.control - 1e-8)
-      : Math.floor(state.red.control + 1e-8);
+      ? Math.max(0, Math.ceil(state.red.control - 1e-8)) || 0
+      : Math.max(0, Math.floor(state.red.control + 1e-8)) || 0;
   const blueControl =
     state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.ceil(state.blue.control - 1e-8)
-      : Math.floor(state.blue.control + 1e-8);
+      ? Math.max(0, Math.ceil(state.blue.control - 1e-8)) || 0
+      : Math.max(0, Math.floor(state.blue.control + 1e-8)) || 0;
 
   if (redControl !== blueControl) {
     return decide(
@@ -265,12 +265,12 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
 
   const redControl =
     state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.ceil(state.red.control - 1e-8)
-      : Math.floor(state.red.control + 1e-8);
+      ? Math.max(0, Math.ceil(state.red.control - 1e-8)) || 0
+      : Math.max(0, Math.floor(state.red.control + 1e-8)) || 0;
   const blueControl =
     state.rules.arenaId === 'rmul2027_3v3'
-      ? Math.ceil(state.blue.control - 1e-8)
-      : Math.floor(state.blue.control + 1e-8);
+      ? Math.max(0, Math.ceil(state.blue.control - 1e-8)) || 0
+      : Math.max(0, Math.floor(state.blue.control + 1e-8)) || 0;
 
   return {
     sequence: state.sequence,

@@ -11,6 +11,7 @@ import {
   RefereeBuffKind,
   RefereeBuffSource,
   RefereeTerritoryKind,
+  REMOTE_AMMO_AMOUNT,
   RuneStage,
 } from './RuleSet2027';
 import {
@@ -22,6 +23,7 @@ import {
   isPracticeStage,
   isRobotAlive,
   MATCH_STAGE,
+  OUT_OF_COMBAT_DELAY_SECONDS,
   teamIndex,
   type ControlZoneInternal,
   type RefereeActionResult,
@@ -43,6 +45,7 @@ import {
   buyAmmoState,
   buyRemoteHealthState,
   buyRespawnState,
+  computeRemoteHealing,
   createCombatCallbacks,
   issueRedCardState,
   issueYellowCardState,
@@ -51,10 +54,12 @@ import {
   tryFireState,
 } from './refereeCombatAndEconomy';
 import {
+  advanceRuneDemoState,
   computeRuneRing,
   hitPowerRuneState,
   resetPracticeRuneState,
   selectPracticeRuneState,
+  setRuneDeviceState,
   triggerPowerRuneState,
   updatePowerRuneHoldState,
   updateRuneOpportunitiesState,
@@ -62,6 +67,7 @@ import {
 import { buildMatchSnapshot } from './refereeSnapshots';
 import {
   recordOutpostDestroyedState,
+  repairOutpostState,
   updateFortressesState,
   updateHighGroundState,
 } from './refereeTerritoriesAndFortress';
@@ -128,8 +134,12 @@ export class RefereeEngine2027 {
   get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
   getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
-  getRuneMeta(): { granted: number; stopped: boolean } {
-    return { granted: this.state.runeGranted, stopped: this.state.runeStopped };
+  getRuneMeta(): { granted: number; stopped: boolean; practiceLarge: boolean } {
+    return {
+      granted: this.state.runeGranted,
+      stopped: this.state.runeStopped,
+      practiceLarge: this.state.runePracticeLarge,
+    };
   }
   getBaseShields(): [boolean, boolean] {
     return [this.state.baseShields[0], this.state.baseShields[1]];
@@ -159,8 +169,8 @@ export class RefereeEngine2027 {
     const t = team === 'red' ? this.state.red : this.state.blue;
     const displayedControl =
       this.state.rules.arenaId === 'rmul2027_3v3'
-        ? Math.ceil(t.control - 1e-8)
-        : Math.floor(t.control + 1e-8);
+        ? Math.max(0, Math.ceil(t.control - 1e-8)) || 0
+        : Math.max(0, Math.floor(t.control + 1e-8)) || 0;
     const controlRemainder = t.control - displayedControl;
     return {
       control: displayedControl,
@@ -358,6 +368,7 @@ export class RefereeEngine2027 {
       if (typeof tick.rune.amplitude === 'number' && Number.isFinite(tick.rune.amplitude)) s.runeMotion.amplitude = tick.rune.amplitude;
       if (typeof tick.rune.frequency === 'number' && Number.isFinite(tick.rune.frequency)) s.runeMotion.frequency = tick.rune.frequency;
       if (typeof tick.rune.granted === 'number' && Number.isFinite(tick.rune.granted)) s.runeGranted = tick.rune.granted;
+      if (typeof tick.rune.practiceLarge === 'boolean') s.runePracticeLarge = tick.rune.practiceLarge;
       if (typeof tick.rune.stopped === 'boolean') s.runeStopped = tick.rune.stopped;
 
       const hydrateRuneSide = (src: NonNullable<MatchTickMsg['rune']>['red'], dst: RuneSideState) => {
@@ -365,6 +376,10 @@ export class RefereeEngine2027 {
         if (typeof src.stage === 'number') dst.stage = src.stage as RuneStage;
         if (typeof src.large === 'boolean') dst.large = src.large;
         if (typeof src.noTimeout === 'boolean') dst.noTimeout = src.noTimeout;
+        if (typeof src.inStepMode === 'boolean') dst.inStepMode = src.inStepMode;
+        if (typeof src.autoStepRemaining === 'number' && Number.isFinite(src.autoStepRemaining)) {
+          dst.autoStepRemaining = Math.max(0, src.autoStepRemaining);
+        }
         if (typeof src.opportunities === 'number') dst.opportunities = src.opportunities;
         if (typeof src.completedLarge === 'number') dst.completedLarge = src.completedLarge;
         if (typeof src.lit === 'number') dst.lit = src.lit;
@@ -382,6 +397,7 @@ export class RefereeEngine2027 {
       hydrateRuneSide(tick.rune.red, s.runes[0]);
       hydrateRuneSide(tick.rune.blue, s.runes[1]);
     }
+    updateRuneOpportunitiesState(s);
 
     const buffsByRobot = new Map<number, RefereeBuffState[]>();
     if (Array.isArray(tick.robotBuffs)) {
@@ -404,6 +420,8 @@ export class RefereeEngine2027 {
     }
 
     if (Array.isArray(tick.robots)) {
+      s.fortressQueue.length = 0;
+      s.fortressOwner[0] = s.fortressOwner[1] = null;
       for (const tr of tick.robots) {
         const rid = tr?.robotId ?? 0;
         if (rid <= 0) continue;
@@ -421,8 +439,20 @@ export class RefereeEngine2027 {
         }
         if (typeof tr.currentHeat === 'number' && Number.isFinite(tr.currentHeat)) r.heat = Math.max(0, tr.currentHeat);
         if (typeof tr.cooling === 'number' && Number.isFinite(tr.cooling)) r.coolingPerSecond = Math.max(0, tr.cooling);
-        if (typeof tr.reserve === 'number' && Number.isFinite(tr.reserve)) r.ammoReserve = Math.max(0, Math.round(tr.reserve));
-        if (typeof tr.experience === 'number' && Number.isFinite(tr.experience)) r.experience = Math.max(0, tr.experience);
+        if (typeof tr.reserve === 'number' && Number.isFinite(tr.reserve)) {
+          r.ammoReserve = tr.isFortressActive === false ? 0 : Math.max(0, Math.round(tr.reserve));
+        }
+        if (tr.isFortressActive || (tr.isFortressActive === undefined && (tr.reserve ?? 0) > 0)) {
+          s.fortressOwner[teamIndex(r.team)] = r.id;
+          if (!s.fortressQueue.includes(r)) s.fortressQueue.push(r);
+        }
+        if (typeof tr.experience === 'number' && Number.isFinite(tr.experience)) {
+          const tenths =
+            typeof tr.experienceTenths === 'number' && Number.isFinite(tr.experienceTenths)
+              ? Math.max(0, Math.min(9, Math.round(tr.experienceTenths))) / 10
+              : 0;
+          r.experience = Math.max(0, tr.experience + (Number.isInteger(tr.experience) ? tenths : 0));
+        }
         if (typeof tr.online === 'boolean') {
           if (options?.preserveOnlineRobotId === rid) {
             r.isOnline = true;
@@ -433,23 +463,54 @@ export class RefereeEngine2027 {
           }
         }
         if (typeof tr.hasEverJoined === 'boolean') r.participated = tr.hasEverJoined || r.isOnline;
+        if (typeof tr.combat === 'number' && Number.isFinite(tr.combat)) {
+          r.lastCombatActionTime =
+            s.stage === MATCH_STAGE.Settlement || tr.combat <= 0
+              ? null
+              : s.fieldClockSeconds +
+                clamp(tr.combat, 0, OUT_OF_COMBAT_DELAY_SECONDS) -
+                OUT_OF_COMBAT_DELAY_SECONDS;
+        }
         if (typeof tr.respawn === 'number' && Number.isFinite(tr.respawn)) r.respawnRemaining = Math.max(0, tr.respawn);
         if (typeof tr.respawnTotal === 'number' && Number.isFinite(tr.respawnTotal)) r.respawnTotal = Math.max(0, tr.respawnTotal);
         if (typeof tr.invulnerable === 'number' && Number.isFinite(tr.invulnerable)) r.invulnerableRemaining = Math.max(0, tr.invulnerable);
         if (typeof tr.invulnerableTotal === 'number' && Number.isFinite(tr.invulnerableTotal)) r.invulnerableTotal = Math.max(0, tr.invulnerableTotal);
         if (typeof tr.invulnerableElapsed === 'number' && Number.isFinite(tr.invulnerableElapsed)) r.invulnerableElapsed = Math.max(0, tr.invulnerableElapsed);
+        if (typeof tr.respawnPowerBoost === 'number' && Number.isFinite(tr.respawnPowerBoost)) {
+          r.respawnPowerBoostRemaining = Math.max(0, tr.respawnPowerBoost);
+        }
         if (typeof tr.damage === 'number' && Number.isFinite(tr.damage)) r.damageDealt = Math.max(0, tr.damage);
         if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) r.kills = Math.max(0, Math.round(tr.kills));
-        if (typeof tr.supply === 'boolean') r.atSupply = tr.supply;
+        if (typeof tr.supply === 'boolean') {
+          r.canBuyHere = tr.supply;
+          r.atSupply = mask1 !== undefined || mask2 !== undefined ? (r.rfidMask & 1n) !== 0n : tr.supply;
+        }
         if (typeof tr.chassisPowerWatts === 'number' && Number.isFinite(tr.chassisPowerWatts)) {
           r.measuredPowerWatts = Math.max(0, tr.chassisPowerWatts);
         }
-        if (typeof tr.weaknessRemaining === 'number' && Number.isFinite(tr.weaknessRemaining)) r.weaknessRemaining = Math.max(0, tr.weaknessRemaining);
+        if (typeof tr.weaknessRemaining === 'number' && Number.isFinite(tr.weaknessRemaining)) {
+          r.weaknessRemaining = Math.max(0, tr.weaknessRemaining);
+        } else if (tr.isWeak) {
+          r.weaknessRemaining = Math.max(0.1, r.invulnerableRemaining);
+        }
         if (typeof tr.weaknessTotal === 'number' && Number.isFinite(tr.weaknessTotal)) r.weaknessTotal = Math.max(0, tr.weaknessTotal);
+        if (typeof tr.readBarRespawn === 'boolean') {
+          r.invulnerableFromReadBarRespawn = tr.readBarRespawn || (tr.weaknessTotal ?? 0) > 3;
+        } else if (typeof tr.weaknessTotal === 'number' && tr.weaknessTotal > 3) {
+          r.invulnerableFromReadBarRespawn = true;
+        }
         if (typeof tr.pendingAmmoDelay === 'number' && Number.isFinite(tr.pendingAmmoDelay)) r.pendingAmmoDelay = Math.max(0, tr.pendingAmmoDelay);
         if (typeof tr.pendingAmmo === 'number' && Number.isFinite(tr.pendingAmmo)) r.pendingAmmo = Math.max(0, Math.round(tr.pendingAmmo));
+        if (r.pendingAmmoDelay > 0 && r.pendingAmmo === 0) r.pendingAmmo = REMOTE_AMMO_AMOUNT;
         if (typeof tr.pendingHealDelay === 'number' && Number.isFinite(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
         if (typeof tr.pendingHealAmount === 'number' && Number.isFinite(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
+        if (r.pendingHealDelay > 0 && r.pendingHealAmount === 0) r.pendingHealAmount = computeRemoteHealing(s, r);
+        if (typeof tr.sentryMinutesCollected === 'number' && Number.isFinite(tr.sentryMinutesCollected)) {
+          r.sentryMinutesCollected = Math.max(0, Math.round(tr.sentryMinutesCollected));
+        }
+        if (typeof tr.lastAcceptedShot === 'number' && Number.isFinite(tr.lastAcceptedShot)) {
+          r.lastAcceptedShot = Math.max(0, Math.round(tr.lastAcceptedShot));
+        }
         if (typeof tr.redCardEjected === 'boolean') r.ejected = tr.redCardEjected;
         if (typeof tr.yellowCards === 'number' && Number.isFinite(tr.yellowCards)) r.yellowCards = Math.max(0, Math.round(tr.yellowCards));
         if (typeof tr.yellowWindowSeconds === 'number' && Number.isFinite(tr.yellowWindowSeconds)) r.yellowWindowSeconds = Math.max(0, tr.yellowWindowSeconds);
@@ -593,6 +654,20 @@ export class RefereeEngine2027 {
     this.state.baseShields[teamIndex(team)] = enabled;
   }
 
+  /** Native `RefereeRoom.SetDartGate` (RMUC §5.7.3): opening gate starts a single 30 s window; closing clears it. */
+  setDartGate(team: 'red' | 'blue', fullyOpen: boolean): void {
+    const side = team === 'red' ? this.state.red : this.state.blue;
+    if (fullyOpen) {
+      if (side.dartWindowSeconds === null) {
+        side.dartWindowSeconds = 30;
+        this.state.sequence++;
+      }
+    } else if (side.dartWindowSeconds !== null) {
+      side.dartWindowSeconds = null;
+      this.state.sequence++;
+    }
+  }
+
   setControlZoneOccupancy(zoneId: number, redActive: boolean, blueActive: boolean): void {
     const zone = this.state.controlZones.find((z) => z.id === zoneId);
     if (!zone) return;
@@ -624,6 +699,7 @@ export class RefereeEngine2027 {
     );
     robot.heat = Math.min(robot.heat, robot.heatLimit);
     if (changed && !robot.ejected) robot.hp = robot.maxHp;
+    this.state.sequence++;
     return true;
   }
 
@@ -679,6 +755,13 @@ export class RefereeEngine2027 {
       this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.selfCheckSeconds;
+      for (const r of this.state.robots.values()) {
+        if (!r.ejected) {
+          r.hp = r.maxHp;
+          r.respawnRemaining = 0;
+          r.respawnTotal = 0;
+        }
+      }
     } else if (target === MATCH_STAGE.Countdown5s) {
       this.state.stage = MATCH_STAGE.Countdown5s;
       this.clearStaleFireLocks();
@@ -793,6 +876,19 @@ export class RefereeEngine2027 {
   triggerPowerRune(robotId: number): boolean {
     return triggerPowerRuneState(this.state, robotId);
   }
+  setRuneDevice(
+    team: number,
+    spec: number | null,
+    motion: number | null,
+    start: boolean,
+    reset: boolean,
+    step = false,
+  ): void {
+    setRuneDeviceState(this.state, team, spec, motion, start, reset, step);
+  }
+  advanceRuneDemo(team: number, automatic: boolean): boolean {
+    return advanceRuneDemoState(this.state, team, automatic);
+  }
 
   hitPowerRune(
     attackerId: number,
@@ -820,8 +916,12 @@ export class RefereeEngine2027 {
     updateFieldState(this.state, positions, createCombatCallbacks(this.state));
   }
 
-  recordOutpostDestroyed(destroyedTeam: 'red' | 'blue'): void {
-    recordOutpostDestroyedState(this.state, destroyedTeam, createCombatCallbacks(this.state));
+  recordOutpostDestroyed(destroyedTeam: 'red' | 'blue', announce = true): void {
+    recordOutpostDestroyedState(this.state, destroyedTeam, createCombatCallbacks(this.state), announce);
+  }
+
+  repairOutpost(side: 'red' | 'blue'): void {
+    repairOutpostState(this.state, side, createCombatCallbacks(this.state));
   }
 
   advance(elapsedSeconds: number): void {

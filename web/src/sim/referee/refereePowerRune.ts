@@ -74,6 +74,7 @@ export function initializeRuneState(state: RefereeRuntimeState, opportunities = 
     frequency: 0,
   };
   state.runeGranted = 0;
+  state.runePracticeLarge = false;
   state.runeStopped = false;
   state.runes[0] = createEmptyRuneSide(opportunities);
   state.runes[1] = createEmptyRuneSide(opportunities);
@@ -140,15 +141,52 @@ function lightNextRune(state: RefereeRuntimeState, side: RuneSideState): RuneSid
   const completed = side.large ? 0 : side.locked;
   const count = side.large ? 2 : 1;
   for (let i = 0; i < count; i++) {
-    let bit = 1;
+    let bit = 0;
     let attempts = 0;
     do {
       bit = 1 << Math.floor(state.rng() * 5);
       attempts++;
     } while (((mask | completed) & bit) !== 0 && attempts < 32);
+    if (((mask | completed) & bit) !== 0) {
+      for (let b = 0; b < 5; b++) {
+        const candidate = 1 << b;
+        if (((mask | completed) & candidate) === 0) {
+          bit = candidate;
+          break;
+        }
+      }
+    }
     mask |= bit;
   }
   return { ...side, lit: mask, locked: completed, armTime: 2.5, blanking: 0 };
+}
+
+function stepRuneDemo(state: RefereeRuntimeState, side: RuneSideState): RuneSideState {
+  if (side.blanking > 0) return lightNextRune(state, side);
+  let next = side;
+  // Native RefereeEngine.PowerRune.cs:135 — advancing by button forfeits the current group, including a partly hit pair.
+  if (runeSecondWindow(next)) {
+    const scores = next.rings.slice();
+    scores[next.groups * 2] = 0;
+    next = { ...next, rings: scores };
+  }
+  if (next.groups >= 3) {
+    return {
+      ...next,
+      stage: RuneStage.Active,
+      groups: 5,
+      lit: 0,
+      locked: 31,
+      armTime: 0,
+      blanking: 0,
+      autoStepRemaining: 0,
+    };
+  }
+  return lightNextRune(state, {
+    ...next,
+    groups: next.groups + 1,
+    locked: next.locked | next.lit,
+  });
 }
 
 function restartRuneSequence(side: RuneSideState): RuneSideState {
@@ -168,6 +206,7 @@ function startRuneState(
   teamIdx: number,
   large: boolean,
   manual: boolean,
+  step = false,
 ): void {
   clearRuneState(state, teamIdx);
   state.runeStopped = false;
@@ -185,11 +224,72 @@ function startRuneState(
     ...side,
     stage: RuneStage.Activating,
     large,
+    inStepMode: step,
+    autoStepRemaining: 0,
     noTimeout: manual,
     remaining: manual ? 0 : 20,
     opportunities: side.opportunities - (manual || isPracticeStage(state) ? 0 : 1),
   };
   state.runes[teamIdx] = lightNextRune(state, next);
+}
+
+/**
+ * Native `RefereeEngine.SetRuneDevice`: manual practice/demo control for Power Rune.
+ */
+export function setRuneDeviceState(
+  state: RefereeRuntimeState,
+  teamIdx: number,
+  spec: number | null,
+  motion: number | null,
+  start: boolean,
+  reset: boolean,
+  step = false,
+): void {
+  if (state.rules.arenaId !== 'rmuc2027_7v7' || teamIdx < 0 || teamIdx > 1) return;
+  const practice = isPracticeStage(state);
+  if (spec !== null) state.runePracticeLarge = spec === 1;
+  if (motion !== null && practice) {
+    state.runeStopped = motion === 0;
+    if (!state.runeStopped) {
+      state.runeMotion = {
+        ...state.runeMotion,
+        direction: (motion === 1) !== (teamIdx === 1) ? -1 : 1,
+      };
+    }
+  }
+  if (reset) {
+    state.runeStopped = false;
+    state.runePracticeLarge = false;
+    clearRuneState(state, teamIdx);
+  }
+  if (practice && (spec !== null || reset) && state.runes[teamIdx].stage === RuneStage.Idle) {
+    state.runes[teamIdx] = { ...state.runes[teamIdx], large: state.runePracticeLarge };
+  }
+  if (start) {
+    startRuneState(state, teamIdx, state.runePracticeLarge, true, step);
+  }
+  state.sequence++;
+}
+
+/**
+ * Native `RefereeEngine.AdvanceRuneDemo`: advances a stepped Power Rune demo or switches to auto-step.
+ */
+export function advanceRuneDemoState(
+  state: RefereeRuntimeState,
+  teamIdx: number,
+  automatic: boolean,
+): boolean {
+  if (teamIdx < 0 || teamIdx > 1 || !state.runes[teamIdx].inStepMode) return false;
+  const side = state.runes[teamIdx];
+  if (side.stage === RuneStage.Active) {
+    clearRuneState(state, teamIdx);
+  } else if (automatic) {
+    state.runes[teamIdx] = { ...side, inStepMode: false, autoStepRemaining: 0.8 };
+  } else {
+    state.runes[teamIdx] = stepRuneDemo(state, side);
+  }
+  state.sequence++;
+  return true;
 }
 
 function finishRuneGroup(
@@ -204,7 +304,7 @@ function finishRuneGroup(
   }
   for (let g = 0; g < 5; g++) {
     if ((updated.rings[g * 2] ?? 0) <= 0) {
-      return { ...updated, stage: RuneStage.Active, locked: 31 };
+      return { ...updated, stage: RuneStage.Active, locked: 31, autoStepRemaining: 0 };
     }
   }
   const hits = runeHits(updated);
@@ -214,6 +314,8 @@ function finishRuneGroup(
     stage: RuneStage.Active,
     remaining: duration,
     noTimeout: false,
+    inStepMode: false,
+    autoStepRemaining: 0,
     locked: 31,
     completedLarge: updated.completedLarge + (updated.large ? 1 : 0),
   };
@@ -303,6 +405,7 @@ export function selectPracticeRuneState(
   if (state.runes[ti].large === large) return true;
   clearRuneState(state, ti);
   state.runes[ti].large = large;
+  state.sequence++;
   return true;
 }
 
@@ -364,6 +467,7 @@ export function hitPowerRuneState(
     victimId !== 12 + ti * 100 ||
     side.stage !== RuneStage.Activating ||
     side.blanking > 0 ||
+    side.autoStepRemaining > 0 ||
     ring === 0
   ) {
     return false;
@@ -391,6 +495,9 @@ export function hitPowerRuneState(
     }
   } else if (second) {
     updated = { ...updated, lit: 0 };
+  }
+  if (updated.inStepMode && second) {
+    updated = finishRuneGroup(state, ti, updated, callbacks);
   }
 
   state.runes[ti] = updated;
@@ -422,10 +529,19 @@ export function advanceRuneState(
         continue;
       }
     }
+    if (side.autoStepRemaining > 0) {
+      side = { ...side, autoStepRemaining: side.autoStepRemaining - dt };
+      if (side.autoStepRemaining <= 1e-8) {
+        side = stepRuneDemo(state, { ...side, autoStepRemaining: 0.8 });
+      }
+    }
     if (side.blanking > 0) {
       side = { ...side, blanking: side.blanking - dt };
       if (side.blanking <= 1e-8) side = lightNextRune(state, side);
-    } else if (side.stage === RuneStage.Activating && (!side.noTimeout || runeSecondWindow(side))) {
+    } else if (
+      side.stage === RuneStage.Activating &&
+      (!side.noTimeout || (runeSecondWindow(side) && !side.inStepMode))
+    ) {
       side = { ...side, armTime: side.armTime - dt };
       if (side.armTime <= 1e-8) {
         side = runeSecondWindow(side)

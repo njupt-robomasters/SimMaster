@@ -993,6 +993,8 @@ export function respawnOutsideMatchState(state: RefereeRuntimeState, robotId: nu
   robot.weaknessRemaining = 0;
   robot.weaknessTotal = 0;
   robot.respawnPowerBoostRemaining = 0;
+  const teamZh = robot.team === 'red' ? '红方' : '蓝方';
+  emitRefereeEvent(state, 'respawned', `${teamZh}${robotId % 100}号机器人已复活`, 'success', 0);
   state.sequence++;
   return true;
 }

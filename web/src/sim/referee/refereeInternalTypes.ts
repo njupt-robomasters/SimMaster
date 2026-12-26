@@ -65,6 +65,8 @@ export interface RuneSideState {
   stage: RuneStage;
   large: boolean;
   noTimeout: boolean;
+  inStepMode: boolean;
+  autoStepRemaining: number;
   opportunities: number;
   completedLarge: number;
   lit: number;
@@ -232,6 +234,7 @@ export interface RefereeRuntimeState {
   readonly runes: [RuneSideState, RuneSideState];
   runeMotion: RuneMotionState;
   runeGranted: number;
+  runePracticeLarge: boolean;
   runeStopped: boolean;
   onSupplyDelivered?: (robotId: number, ammo: number, healHp: number) => void;
 }
@@ -436,6 +439,8 @@ export function createEmptyRuneSide(opportunities = 1): RuneSideState {
     stage: RuneStage.Idle,
     large: false,
     noTimeout: false,
+    inStepMode: false,
+    autoStepRemaining: 0,
     opportunities,
     completedLarge: 0,
     lit: 0,
