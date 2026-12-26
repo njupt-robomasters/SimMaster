@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type {
   MatchRobotSnapshot,
   MatchSnapshot,
@@ -208,7 +209,12 @@ export function SupplyExchangeModals({
     <>
       {/* O/I-Key: Official 17mm / 42mm Supply Ammo Modal */}
       {activeModal === 'ammo' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]">
+        <div
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onModalChange?.('none');
+          }}
+        >
           <TacticalChamferModal
             width={516}
             accentColor={derived.isHero ? '#F4A261' : '#3CC8E8'}
@@ -217,17 +223,29 @@ export function SupplyExchangeModals({
             dataAttr="supply-ammo"
           >
             <div className="flex flex-col gap-[12px]">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[17px] font-bold text-[#F4F8FC]">
                   {supplyPanelTitle}
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => onModalChange?.('none')}
-                  className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
-                >
-                  {supplyCloseHint}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onModalChange?.('none')}
+                    className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
+                  >
+                    {supplyCloseHint}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onModalChange?.('none')}
+                    data-supply-close-btn
+                    aria-label="关闭弹丸补给面板"
+                    title="关闭 (ESC)"
+                    className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="h-px bg-[#324860]" />
@@ -344,7 +362,12 @@ export function SupplyExchangeModals({
 
       {/* H-Key: Official 3-Card Remote Exchange Modal (CTRL+1 HP, CTRL+2 17mm, CTRL+3 42mm) */}
       {activeModal === 'hp' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]">
+        <div
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onModalChange?.('none');
+          }}
+        >
           <TacticalChamferModal
             width={560}
             accentColor="#38C8E8"
@@ -354,15 +377,27 @@ export function SupplyExchangeModals({
           >
             <div className="flex flex-col gap-[14px]">
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[17px] font-bold text-[#F4F8FC]">远程兑换</h2>
-                  <button
-                    type="button"
-                    onClick={() => onModalChange?.('none')}
-                    className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
-                  >
-                    H键关闭面板
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onModalChange?.('none')}
+                      className="px-2 py-1 text-[12px] text-[#C4D0DF] transition hover:text-white cursor-pointer"
+                    >
+                      H键关闭面板
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onModalChange?.('none')}
+                      data-remote-exchange-close-btn
+                      aria-label="关闭远程兑换面板"
+                      title="关闭 (H / ESC)"
+                      className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3B5068] bg-[#162231] text-[#C4D0DF] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div
                   className="mt-0.5 text-[12.5px] font-semibold"
@@ -505,7 +540,17 @@ export function SupplyExchangeModals({
                 </div>
               )}
 
-              <div className="text-center text-[11.8px] text-[#8DA5BF]">确认后 6 秒生效</div>
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <span className="text-[11.8px] text-[#8DA5BF]">确认后 6 秒生效</span>
+                <button
+                  type="button"
+                  data-remote-exchange-cancel-btn
+                  onClick={() => onModalChange?.('none')}
+                  className="h-[32px] min-w-[78px] rounded-[3px] border border-[#3C5066] bg-[#152030] px-4 text-[12.5px] font-bold text-slate-200 transition hover:bg-slate-800 cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
             </div>
           </TacticalChamferModal>
         </div>

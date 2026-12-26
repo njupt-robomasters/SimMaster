@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import {
   DEFAULT_RENDER_QUALITY,
   MatchStage,
@@ -10,6 +11,7 @@ import {
 } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
@@ -93,14 +95,63 @@ const DEFAULT_UI_PREFS: OfficialHudUiPrefs = {
   videoOrientation: 'normal',
 };
 
-let lastAppliedPrefs = {
-  autoAimMode: 'enemy' as AutoAimMode,
+interface PlayerPanelPrefs {
+  autoAimMode: AutoAimMode;
+  sensitivity: number;
+  chassisPriority: ChassisPriority;
+  weaponPriority: WeaponPriority;
+  muzzleSpeedMps: number;
+  uiPrefs: OfficialHudUiPrefs;
+}
+
+const DEFAULT_PLAYER_PANEL_PREFS: PlayerPanelPrefs = {
+  autoAimMode: 'enemy',
   sensitivity: 36,
-  chassisPriority: 'health' as ChassisPriority,
-  weaponPriority: 'cooling' as WeaponPriority,
+  chassisPriority: 'health',
+  weaponPriority: 'cooling',
   muzzleSpeedMps: 24,
   uiPrefs: { ...DEFAULT_UI_PREFS },
 };
+
+function readHydratedPlayerPanelPrefs(): PlayerPanelPrefs {
+  const saved = readUserPreferences().playerPrefs;
+  if (!saved) {
+    return {
+      ...DEFAULT_PLAYER_PANEL_PREFS,
+      uiPrefs: { ...DEFAULT_UI_PREFS },
+    };
+  }
+  return {
+    autoAimMode: saved.autoAimMode ?? DEFAULT_PLAYER_PANEL_PREFS.autoAimMode,
+    sensitivity: saved.sensitivity ?? DEFAULT_PLAYER_PANEL_PREFS.sensitivity,
+    chassisPriority: saved.chassisPriority ?? DEFAULT_PLAYER_PANEL_PREFS.chassisPriority,
+    weaponPriority: saved.weaponPriority ?? DEFAULT_PLAYER_PANEL_PREFS.weaponPriority,
+    muzzleSpeedMps: saved.muzzleSpeedMps ?? DEFAULT_PLAYER_PANEL_PREFS.muzzleSpeedMps,
+    uiPrefs: {
+      ...DEFAULT_UI_PREFS,
+      ...saved.uiPrefs,
+    },
+  };
+}
+
+let lastAppliedPrefs: PlayerPanelPrefs = readHydratedPlayerPanelPrefs();
+
+function persistPlayerPanelPrefs(next: PlayerPanelPrefs): void {
+  lastAppliedPrefs = {
+    ...next,
+    uiPrefs: { ...next.uiPrefs },
+  };
+  patchUserPreferences({
+    playerPrefs: {
+      autoAimMode: next.autoAimMode,
+      sensitivity: next.sensitivity,
+      chassisPriority: next.chassisPriority,
+      weaponPriority: next.weaponPriority,
+      muzzleSpeedMps: next.muzzleSpeedMps,
+      uiPrefs: { ...next.uiPrefs },
+    },
+  });
+}
 
 function formatSeatCode(robotId: number): string {
   const blue = robotId >= 100;
@@ -271,23 +322,54 @@ export function PlayerSettingsPanelView({
   };
 
   const [selectedSlotId, setSelectedSlotId] = useState<number>(pickDefaultSeat);
-  const [sensitivity, setSensitivity] = useState(lastAppliedPrefs.sensitivity);
-  const [chassisPriority, setChassisPriority] = useState<ChassisPriority>(lastAppliedPrefs.chassisPriority);
-  const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(lastAppliedPrefs.weaponPriority);
-  const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(lastAppliedPrefs.uiPrefs);
+  const [sensitivity, setSensitivity] = useState(() => readHydratedPlayerPanelPrefs().sensitivity);
+  const [chassisPriority, setChassisPriority] = useState<ChassisPriority>(
+    () => readHydratedPlayerPanelPrefs().chassisPriority,
+  );
+  const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(
+    () => readHydratedPlayerPanelPrefs().weaponPriority,
+  );
+  const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(
+    () => readHydratedPlayerPanelPrefs().uiPrefs,
+  );
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
+
+  // Hydrate persisted player preferences (sensitivity + HUD UI toggles) into parent viewport on mount (F5 recovery at t=0).
+  const didMountHydrateRef = useRef(false);
+  useEffect(() => {
+    if (didMountHydrateRef.current) return;
+    didMountHydrateRef.current = true;
+    const saved = readUserPreferences().playerPrefs;
+    if (!saved) return;
+    const hydrated = readHydratedPlayerPanelPrefs();
+    lastAppliedPrefs = hydrated;
+    if (saved.sensitivity !== undefined) {
+      onSensitivityChange?.(hydrated.sensitivity);
+    }
+    if (saved.uiPrefs) {
+      onUiPrefsChange?.({ ...hydrated.uiPrefs });
+    }
+  }, [onSensitivityChange, onUiPrefsChange]);
 
   const uiPrefs = controlledUiPrefs ?? localUiPrefs;
   const updateUiPrefs = (patch: Partial<OfficialHudUiPrefs>) => {
     const next = { ...uiPrefs, ...patch };
-    lastAppliedPrefs.uiPrefs = next;
+    persistPlayerPanelPrefs({
+      ...lastAppliedPrefs,
+      sensitivity,
+      chassisPriority,
+      weaponPriority,
+      uiPrefs: next,
+    });
     if (!controlledUiPrefs) setLocalUiPrefs(next);
     onUiPrefsChange?.(patch);
   };
 
   useEffect(() => {
     if (!isOpen) return;
+    const hydrated = readHydratedPlayerPanelPrefs();
+    lastAppliedPrefs = hydrated;
     const defaultSeat =
       (redSeats.includes(3) ? 3 : undefined) ??
       allSeats.find((id) => allowManualSentryControl || id % 100 !== 7) ??
@@ -295,15 +377,16 @@ export function PlayerSettingsPanelView({
       3;
     const activeSeat = loggedIn ? selectedRobotId : defaultSeat;
     setSelectedSlotId(activeSeat);
-    setSensitivity(lastAppliedPrefs.sensitivity);
+    setSensitivity(hydrated.sensitivity);
+    if (!controlledUiPrefs) setLocalUiPrefs(hydrated.uiPrefs);
     const liveInternal = loggedIn
       ? simMasterRuntime?.session?.getRefereeEngine?.()?.getRobotInternal?.(selectedRobotId)
       : undefined;
-    setChassisPriority(liveInternal?.chassisPriority ?? lastAppliedPrefs.chassisPriority);
-    setWeaponPriority(liveInternal?.weaponPriority ?? lastAppliedPrefs.weaponPriority);
+    setChassisPriority(liveInternal?.chassisPriority ?? hydrated.chassisPriority);
+    setWeaponPriority(liveInternal?.weaponPriority ?? hydrated.weaponPriority);
     setConflictMsg(null);
     setLoginBusy(false);
-  }, [isOpen, loggedIn, selectedRobotId, redSeats, allSeats, allowManualSentryControl]);
+  }, [isOpen, loggedIn, selectedRobotId, redSeats, allSeats, allowManualSentryControl, controlledUiPrefs]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -344,13 +427,13 @@ export function PlayerSettingsPanelView({
     const nextChassis = overrides?.chassisPriority ?? chassisPriority;
     const nextWeapon = overrides?.weaponPriority ?? weaponPriority;
     const nextSens = overrides?.sensitivity ?? sensitivity;
-    lastAppliedPrefs = {
+    persistPlayerPanelPrefs({
       ...lastAppliedPrefs,
       sensitivity: nextSens,
       chassisPriority: nextChassis,
       weaponPriority: nextWeapon,
       uiPrefs,
-    };
+    });
     if (onApply) {
       return onApply({
         team: isSpec ? 'spectator' : team,
@@ -456,13 +539,10 @@ export function PlayerSettingsPanelView({
     setSensitivity(36);
     setChassisPriority('health');
     setWeaponPriority('cooling');
-    lastAppliedPrefs = {
-      ...lastAppliedPrefs,
-      sensitivity: 36,
-      chassisPriority: 'health',
-      weaponPriority: 'cooling',
+    persistPlayerPanelPrefs({
+      ...DEFAULT_PLAYER_PANEL_PREFS,
       uiPrefs: { ...DEFAULT_UI_PREFS },
-    };
+    });
     patchAudioConfig({ ...DEFAULT_AUDIO_CONFIG });
     patchRenderQuality({
       ...DEFAULT_RENDER_QUALITY,
@@ -481,7 +561,13 @@ export function PlayerSettingsPanelView({
 
   const handleChassisChange = (next: ChassisPriority) => {
     setChassisPriority(next);
-    lastAppliedPrefs.chassisPriority = next;
+    persistPlayerPanelPrefs({
+      ...lastAppliedPrefs,
+      sensitivity,
+      chassisPriority: next,
+      weaponPriority,
+      uiPrefs,
+    });
     if (loggedIn && !perfLocked) {
       applyLivePerformance(selectedRobotId, next, weaponPriority);
     }
@@ -489,7 +575,13 @@ export function PlayerSettingsPanelView({
 
   const handleWeaponChange = (next: WeaponPriority) => {
     setWeaponPriority(next);
-    lastAppliedPrefs.weaponPriority = next;
+    persistPlayerPanelPrefs({
+      ...lastAppliedPrefs,
+      sensitivity,
+      chassisPriority,
+      weaponPriority: next,
+      uiPrefs,
+    });
     if (loggedIn && !perfLocked) {
       applyLivePerformance(selectedRobotId, chassisPriority, next);
     }
@@ -498,7 +590,13 @@ export function PlayerSettingsPanelView({
   const handleSensitivityChange = (next: number) => {
     const clamped = Math.max(1, Math.min(100, Math.round(next)));
     setSensitivity(clamped);
-    lastAppliedPrefs.sensitivity = clamped;
+    persistPlayerPanelPrefs({
+      ...lastAppliedPrefs,
+      sensitivity: clamped,
+      chassisPriority,
+      weaponPriority,
+      uiPrefs,
+    });
     onSensitivityChange?.(clamped);
   };
 
@@ -530,6 +628,9 @@ export function PlayerSettingsPanelView({
       aria-modal="true"
       aria-label="设置面板"
       data-player-settings-panel
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loginBusy) onClose();
+      }}
     >
       <div style={{ transform: `scale(${fitScale})`, transformOrigin: 'center center' }}>
         <div className="w-[1380px] flex flex-col overflow-hidden rounded-[5px] border border-[#3B424D] bg-[#1D2026]/95 shadow-[0_12px_40px_rgba(0,0,0,0.72)]">
@@ -547,13 +648,25 @@ export function PlayerSettingsPanelView({
               </button>
               <span className="ml-[12px] text-[11.5px] text-[#9AA4B2]">一键重置所有设置项，请谨慎使用</span>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-[8px] py-[4px] text-[12px] text-[#C4D0DF] hover:text-white transition-colors cursor-pointer"
-            >
-              P键关闭面板
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-[8px] py-[4px] text-[12px] text-[#C4D0DF] hover:text-white transition-colors cursor-pointer"
+              >
+                P键关闭面板
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                data-player-settings-close
+                aria-label="关闭设置面板"
+                title="关闭设置面板 (P / ESC)"
+                className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-[3px] border border-[#3B424E] bg-[#252A33] text-[#C4D0DF] hover:border-[#6A7688] hover:bg-[#313743] hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* 4-COLUMN BORDERED SUB-CARDS BODY (Official 320/360/360/400 proportions in Native dark palette) */}

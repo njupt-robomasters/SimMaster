@@ -537,7 +537,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   </span>
                 </div>
                 <div>
-                  当前显卡：{detectedGpuLabel} · Draw Calls {rtDrawCalls}
+                  当前显卡：{detectedGpuLabel} · 绘制调用 {rtDrawCalls}
                 </div>
               </div>
             )}

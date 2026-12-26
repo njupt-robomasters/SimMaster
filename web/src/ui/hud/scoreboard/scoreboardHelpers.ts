@@ -173,10 +173,17 @@ export function resolveFortressState(
   return territory.fullOwner === team ? 'occupied' : 'neutral';
 }
 
-export function computeAnchoredPos(rect: DOMRect, popupWidth: number): AnchorPos {
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+export function computeAnchoredPos(
+  rect: DOMRect,
+  popupWidth: number,
+  popupHeight = 140,
+): AnchorPos {
+  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
   const cx = rect.left + rect.width * 0.5;
   const left = Math.max(10, Math.min(vw - popupWidth - 10, cx - popupWidth * 0.5));
-  const top = Math.max(48, rect.bottom + 6);
+  const effectiveHeight = Math.min(popupHeight, Math.max(120, vh - 120));
+  const maxTop = Math.max(48, vh - effectiveHeight - 44);
+  const top = Math.max(48, Math.min(maxTop, rect.bottom + 6));
   return { left, top };
 }

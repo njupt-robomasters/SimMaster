@@ -31,6 +31,7 @@ export interface MinimapOverlayProps {
   defaultCollapsed?: boolean;
   onPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
+  onToggleBigMap?: () => void;
   embedded?: boolean;
   canvasWidth?: number;
   canvasHeight?: number;
@@ -115,7 +116,7 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  */
 export function MinimapOverlay({
   snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose, pings = [],
-  defaultCollapsed = false, onPing, onTacticalMove, embedded = false,
+  defaultCollapsed = false, onPing, onTacticalMove, onToggleBigMap, embedded = false,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
   rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale,
 }: MinimapOverlayProps) {
@@ -318,6 +319,20 @@ export function MinimapOverlay({
     if (world) onTacticalMove(world.x, world.y, arenaId);
   };
 
+  const handleToggleBigMap = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.currentTarget.blur();
+    if (onToggleBigMap) {
+      onToggleBigMap();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const init: KeyboardEventInit = { key: 'm', code: 'KeyM', bubbles: true, cancelable: true };
+      window.dispatchEvent(new KeyboardEvent('keydown', init));
+      window.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+  };
+
   const hasBottomStrip = Boolean(bottomDockSlot || (!embedded && showMouseStrip));
   const minimapBody = (
     <div className="flex flex-col items-end gap-[6px]">
@@ -329,7 +344,27 @@ export function MinimapOverlay({
       ) : (
         <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
           <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
-          <button type="button" onClick={() => setCollapsed(true)} title="收起小地图" aria-label="收起小地图" className="absolute right-1 top-1 flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-55 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer">▾</button>
+          <div className="absolute right-1 top-1 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleToggleBigMap}
+              title="展开战术大地图 (M)"
+              aria-label="展开战术大地图"
+              data-minimap-bigmap-btn
+              className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-[#7CE6FC] group-hover:opacity-100 cursor-pointer"
+            >
+              ⤢
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              title="收起小地图"
+              aria-label="收起小地图"
+              className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer"
+            >
+              ▾
+            </button>
+          </div>
         </div>
       )}
       {bottomDockSlot ? (

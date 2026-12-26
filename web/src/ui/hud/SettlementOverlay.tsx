@@ -832,9 +832,9 @@ export function SettlementOverlay({
 
             <div className="flex flex-col items-center px-2">
               <span className="rounded-full bg-white px-4 py-0.5 text-sm font-black text-[#10151E]">
-                Round {Math.max(1, snapshot.currentRound)}/{Math.max(1, snapshot.totalRounds)}
+                第 {Math.max(1, snapshot.currentRound)}/{Math.max(1, snapshot.totalRounds)} 局
               </span>
-              <span className="mt-1 text-[12px] text-[#B9C6CF]">Round Duration</span>
+              <span className="mt-1 text-[12px] text-[#B9C6CF]">本局用时</span>
               <span className="font-mono text-3xl font-black leading-tight text-white">
                 {formatMatchClock(snapshot.elapsedSeconds)}
               </span>

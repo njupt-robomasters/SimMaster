@@ -64,7 +64,7 @@ export function RobotPrecisionRefereeMenu({
 
   return (
     <div
-      className="pointer-events-auto fixed z-50 w-[276px] rounded-[4px] border p-2.5 shadow-2xl"
+      className="pointer-events-auto fixed z-50 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto sm-scroll rounded-[4px] border p-2.5 shadow-2xl"
       style={{
         left: ctxMenu.pos.left,
         top: ctxMenu.pos.top,

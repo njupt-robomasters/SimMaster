@@ -623,9 +623,11 @@ function buildMultiplayerCommands(
           st.pushToast('warning', snap.seatEligibility.guidanceMessage);
         }
       } catch (err) {
-        useAppStore
-          .getState()
-          .pushToast('error', `加入房间失败：${formatRoomActionErrorZh(err)}`);
+        const msg = `加入房间失败：${formatRoomActionErrorZh(err)}`;
+        useAppStore.getState().pushToast('error', msg);
+        const localized = new Error(msg) as Error & { __toasted?: boolean };
+        localized.__toasted = true;
+        throw localized;
       }
     },
 
@@ -868,9 +870,11 @@ export async function joinRoomByCodeAndSync(
       st.pushToast('warning', snap.seatEligibility.guidanceMessage);
     }
   } catch (err) {
-    useAppStore
-      .getState()
-      .pushToast('error', `加入房间失败：${formatRoomActionErrorZh(err)}`);
+    const msg = `加入房间失败：${formatRoomActionErrorZh(err)}`;
+    useAppStore.getState().pushToast('error', msg);
+    const localized = new Error(msg) as Error & { __toasted?: boolean };
+    localized.__toasted = true;
+    throw localized;
   }
 }
 
@@ -886,6 +890,12 @@ function formatSeatRejectReasonZh(reason?: string): string {
 function formatRoomActionErrorZh(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   if (raw === 'PLAYER_IDENTITY_REQUIRED') return '请先创建或导入选手身份';
+  if (raw === 'JOIN_REJECTED_WRONG_PASSWORD' || /wrong password|invalid password/i.test(raw)) {
+    return '房间密码错误，请核对后重试';
+  }
+  if (raw === 'JOIN_REJECTED_ROOM_LOCKED' || /room_locked|room_full/i.test(raw)) {
+    return '该房间已关闭加入或人数已满';
+  }
   if (/invalid room code/i.test(raw)) return '房间号格式无效';
   if (/no room transport could be initialized/i.test(raw)) return '联机通道初始化失败，请检查网络后重试';
   if (/timeout|timed out/i.test(raw)) return '连接超时，请检查网络后重试';

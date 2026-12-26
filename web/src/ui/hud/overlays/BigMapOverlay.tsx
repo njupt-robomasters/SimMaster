@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
@@ -157,7 +158,16 @@ export function BigMapOverlay({
   const showObserver = Boolean(observerPose && !visibleRobots.some((r) => r.isLocalPlayer));
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-[45] flex items-center justify-center p-4" style={{ zIndex: 45 }} data-official-aux-panel="map" role="region" aria-label="战术大地图">
+    <div
+      className="pointer-events-auto fixed inset-0 z-[45] flex items-center justify-center bg-[#04080F]/45 p-4"
+      style={{ zIndex: 45 }}
+      data-official-aux-panel="map"
+      role="region"
+      aria-label="战术大地图"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+    >
       <div
         className="pointer-events-auto w-[780px] max-w-[94vw] p-[1px]"
         style={{
@@ -192,8 +202,18 @@ export function BigMapOverlay({
                   <span className="text-[#28B2FF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
                 </div>
               )}
-              <button type="button" onClick={onClose} className="rounded-[3px] border border-[#3E536B] bg-[#162231] px-2 py-0.5 font-mono text-[11px] font-medium text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer" data-bigmap-close aria-label="关闭战术大地图">
-                M / ESC 关闭
+              <span className="rounded-[3px] border border-[#2E4258] bg-[#121D2B] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#9EB5CC]">
+                M / ESC
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#3E536B] bg-[#162231] text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer"
+                data-bigmap-close
+                aria-label="关闭战术大地图"
+                title="关闭战术大地图 (M / ESC)"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>

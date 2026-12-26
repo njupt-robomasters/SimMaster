@@ -48,6 +48,12 @@ import {
   type BootRestoreDecision,
 } from '@/app/SessionPersistence';
 import {
+  patchUserPreferences,
+  readUserPreferences,
+  resolveHydratedKeyBindings,
+  resolveHydratedRenderQuality,
+} from '@/app/UserPreferencesStore';
+import {
   clearAllWebCachesPreservingIdentity,
   type ClearWebCachesOptions,
   type ClearWebCachesResult,
@@ -412,8 +418,9 @@ function readInitialLogLevel(): LogLevel {
   return offlineLogger.getLevel();
 }
 
-function createInitialDataState(hydrateFromStorage = false) {
+export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
+  const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
   const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
@@ -435,8 +442,10 @@ function createInitialDataState(hydrateFromStorage = false) {
     isEngineConnecting: false,
     desktopUpdateState: null as DesktopUpdateState | null,
     desktopHandoffState: createInitialDesktopHandoffState(),
-    renderQuality: cloneDefaultRenderQuality(),
-    activeRenderBackendId: 'three-webgpu' as RenderBackendId,
+    renderQuality: savedPrefs?.renderQuality
+      ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
+      : cloneDefaultRenderQuality(),
+    activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
@@ -468,7 +477,9 @@ function createInitialDataState(hydrateFromStorage = false) {
       turnUrls: [...DEFAULT_TURN_CONFIG.turnUrls],
       stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
     },
-    keyBindings: { ...NATIVE_KEY_BINDINGS },
+    keyBindings: savedPrefs?.keyBindings
+      ? resolveHydratedKeyBindings(savedPrefs.keyBindings)
+      : { ...NATIVE_KEY_BINDINGS },
     audioConfig: hydrateFromStorage ? readInitialAudioConfig() : { ...DEFAULT_AUDIO_CONFIG },
     logLevel: hydrateFromStorage ? readInitialLogLevel() : ('Info' as LogLevel),
     logStats: null as LogStorageStats | null,
@@ -804,6 +815,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setRenderQuality: (renderQuality) => {
     set({ renderQuality });
+    patchUserPreferences({ renderQuality });
     get().commands.applyRenderQuality?.(renderQuality);
   },
 
@@ -823,6 +835,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }
     set({ renderQuality: next });
+    patchUserPreferences({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
 
@@ -833,6 +846,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       mainImaging: { ...current.mainImaging, ...patch },
     };
     set({ renderQuality: next });
+    patchUserPreferences({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
 
@@ -857,6 +871,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       aimbotImaging: nextAimbot,
     };
     set({ renderQuality: next });
+    patchUserPreferences({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
 
@@ -867,11 +882,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       previewAimbotCamera: !current.previewAimbotCamera,
     };
     set({ renderQuality: next });
+    patchUserPreferences({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
 
-  setActiveRenderBackendId: (activeRenderBackendId) =>
-    set((s) => (s.activeRenderBackendId === activeRenderBackendId ? s : { activeRenderBackendId })),
+  setActiveRenderBackendId: (activeRenderBackendId) => {
+    patchUserPreferences({ activeRenderBackendId });
+    set((s) => (s.activeRenderBackendId === activeRenderBackendId ? s : { activeRenderBackendId }));
+  },
 
   requestRenderBackendSwitch: (backendId) => {
     const switchCmd = get().commands.switchRenderBackend;
@@ -879,6 +897,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       void switchCmd(backendId);
       return;
     }
+    patchUserPreferences({ activeRenderBackendId: backendId });
     set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
 
@@ -1188,6 +1207,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     set({ keyBindings: next });
+    patchUserPreferences({ keyBindings: next });
     get().commands.syncKeyBindings?.(next);
     return { swappedWith };
   },
@@ -1195,6 +1215,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resetKeyBindings: () => {
     const next: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS };
     set({ keyBindings: next });
+    patchUserPreferences({ keyBindings: next });
     get().commands.syncKeyBindings?.(next);
   },
 

@@ -130,7 +130,7 @@ export function RespawnCardModal({
 
           <div className="flex items-start gap-2.5 rounded-[4px] border border-[#334A62] bg-[#182434]/35 px-3 py-2.5">
             <span className="mt-0.5 shrink-0 rounded-[3px] bg-[#E88A2E] px-1.5 py-0.5 text-[10.5px] font-black text-[#10141B]">
-              TIPS
+              提示
             </span>
             <div className="flex flex-1 flex-col gap-0.5 text-[11.5px] text-[#B4C6DA]">
               <span>

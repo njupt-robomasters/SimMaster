@@ -9,6 +9,11 @@ import {
   type NativeKeyBindingsConfig,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import {
+  patchUserPreferences,
+  readUserPreferences,
+  resolveHydratedDirectParams,
+} from '@/app/UserPreferencesStore';
 import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
@@ -45,15 +50,19 @@ export interface QuickSimPopoverProps {
   className?: string;
 }
 
-/** Retains applied direct-drive tuning across popover open/close cycles within the session. */
-let sessionDirectParams: RobotParameters = { ...DEFAULT_ROBOT_PARAMETERS };
+/** Retains applied direct-drive tuning across popover open/close cycles and F5 reloads. */
+let sessionDirectParams: RobotParameters = resolveHydratedDirectParams(
+  readUserPreferences().directControlParams,
+);
 
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 const MCU_ELECTRICAL_DEBOUNCE_MS = 250;
 
-let sessionMcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
-let sessionMcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
+let sessionMcuSupplyVoltageV =
+  readUserPreferences().mcuSupplyVoltageV ?? DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+let sessionMcuBatteryResistanceMilliOhm =
+  readUserPreferences().mcuBatteryResistanceMOhm ?? DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
 
 type QuickKeybindAction = keyof NativeKeyBindingsConfig;
 
@@ -177,15 +186,28 @@ export function QuickSimPopover({
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [capturingKey, setCapturingKey] = useState<QuickKeybindAction | null>(null);
-  const [params, setParams] = useState<RobotParameters>(() => ({ ...sessionDirectParams }));
-  const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState<number>(
-    () => simMasterRuntime?.engineBridge?.getMcuSupplyVoltage?.() ?? sessionMcuSupplyVoltageV,
-  );
+  const [params, setParams] = useState<RobotParameters>(() => {
+    const saved = readUserPreferences().directControlParams;
+    const hydrated = saved ? resolveHydratedDirectParams(saved) : { ...DEFAULT_ROBOT_PARAMETERS };
+    sessionDirectParams = hydrated;
+    return hydrated;
+  });
+  const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState<number>(() => {
+    const saved = readUserPreferences().mcuSupplyVoltageV;
+    const initial =
+      saved ?? simMasterRuntime?.engineBridge?.getMcuSupplyVoltage?.() ?? DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+    sessionMcuSupplyVoltageV = initial;
+    return initial;
+  });
   const [mcuBatteryResistanceMilliOhm, setMcuBatteryResistanceMilliOhm] = useState<number>(() => {
+    const saved = readUserPreferences().mcuBatteryResistanceMOhm;
     const bridgeExt = simMasterRuntime?.engineBridge as
       | { getMcuBatteryResistanceMilliOhm?: () => number }
       | undefined;
-    return bridgeExt?.getMcuBatteryResistanceMilliOhm?.() ?? sessionMcuBatteryResistanceMilliOhm;
+    const initial =
+      saved ?? bridgeExt?.getMcuBatteryResistanceMilliOhm?.() ?? DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
+    sessionMcuBatteryResistanceMilliOhm = initial;
+    return initial;
   });
   const batteryResTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [flashingBoardId, setFlashingBoardId] = useState<string | null>(null);
@@ -358,6 +380,7 @@ export function QuickSimPopover({
     setParams((prev) => {
       const next = { ...prev, ...patch };
       sessionDirectParams = next;
+      patchUserPreferences({ directControlParams: next });
       onDirectParamsChange?.(patch);
       if (patch.projectileMuzzleSpeedMps !== undefined) {
         void commands.updateRobotParams?.({ muzzleSpeedMps: patch.projectileMuzzleSpeedMps });
@@ -414,6 +437,7 @@ export function QuickSimPopover({
     const clamped = Math.max(0, Math.min(100, Math.round(nextResistanceMilliOhm)));
     setMcuBatteryResistanceMilliOhm(clamped);
     sessionMcuBatteryResistanceMilliOhm = clamped;
+    patchUserPreferences({ mcuBatteryResistanceMOhm: clamped });
 
     const bridgeExt = simMasterRuntime?.engineBridge as
       | {
@@ -458,6 +482,7 @@ export function QuickSimPopover({
   const updateMcuSupplyVoltage = (nextVoltageV: number) => {
     setMcuSupplyVoltageV(nextVoltageV);
     sessionMcuSupplyVoltageV = nextVoltageV;
+    patchUserPreferences({ mcuSupplyVoltageV: nextVoltageV });
     simMasterRuntime?.engineBridge?.setMcuSupplyVoltage?.(nextVoltageV);
   };
 
@@ -478,6 +503,7 @@ export function QuickSimPopover({
     });
     setMcuSupplyVoltageV(DEFAULT_MCU_SUPPLY_VOLTAGE_V);
     sessionMcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+    patchUserPreferences({ mcuSupplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V });
     simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
       supplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
       wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
