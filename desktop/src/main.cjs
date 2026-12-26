@@ -19,6 +19,7 @@ const {
   normalizeGpuAdapters,
   loadDesktopConfig,
   saveDesktopConfig,
+  resolveWindowIconPath: resolveWindowIconPathFromRoots,
 } = require('./config.cjs');
 const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
 const {
@@ -542,23 +543,12 @@ function resolveSystemUsername() {
 
 function resolveWindowIconPath() {
   const { desktopRoot, resourcesPath } = resolveBundledRoots();
-  const iconFiles = process.platform === 'win32'
-    ? ['icon.ico', 'icon.png']
-    : ['icon.png', 'icon.ico'];
-  const candidateDirs = [
-    path.join(resourcesPath, 'app', 'resources'),
-    path.join(desktopRoot, 'resources'),
-    path.resolve(__dirname, '..', 'resources'),
-  ];
-  for (const dir of candidateDirs) {
-    for (const file of iconFiles) {
-      const candidate = path.join(dir, file);
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return undefined;
+  return resolveWindowIconPathFromRoots({
+    resourcesPath,
+    desktopRoot,
+    srcDir: __dirname,
+    platform: process.platform,
+  });
 }
 
 function detectHostRid() {

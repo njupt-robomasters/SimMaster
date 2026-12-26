@@ -86,7 +86,7 @@
 ### 4. 挂载机制与 Docker 透传
 
 - **Windows → WSL2**：在「算法外设」面板选择目标 WSL2 发行版并打开对应开关，引擎自动唤醒发行版、加载 `vhci-hcd` / `cdc-acm` / `uvcvideo` 并挂载设备，退出时自动卸载。
-- **原生 Linux**：开启开关时通过 `pkexec` 授权调用随包 `runtime/sensors/usbip_attach.py`；普通用户读写串口与视频设备需加入 `dialout` 与 `video` 组（`sudo usermod -aG dialout,video $USER` 后重新登录）。
+- **原生 Linux**：开启开关时通过 `pkexec` 授权调用随包 `runtime/scripts/usbip_attach.py`；普通用户读写串口与视频设备需加入 `dialout` 与 `video` 组（`sudo usermod -aG dialout,video $USER` 后重新登录）。
 - **Docker 容器**：WSL2 各发行版与 Docker Desktop 共享同一内核，宿主机/WSL 挂载完成后容器可直接通过 `--device=/dev/ttyACM0`、`--device=/dev/video0`、`--privileged -v /dev:/dev` 或 `--network=host` 访问全部虚拟传感器。
 
 ## 使用 `SimSensors.py` 诊断与预览

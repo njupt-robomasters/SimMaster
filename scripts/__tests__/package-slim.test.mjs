@@ -7,13 +7,17 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  copyDesktopIcons,
   getEngineElectronBuilderFilter,
   isExcludedEngineRelPath,
   isExcludedSimRenderRelPath,
   makeEngineStageFilter,
   makeSimRenderStageFilter,
+  packageWebRelease,
   parseArgs as parsePackagerArgs,
   stageDesktopRuntimes,
+  verifyStandaloneDesktopStage,
+  writeComplianceNotices,
 } from '../package-desktop.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,11 +32,29 @@ async function writeFixtureFiles(rootDir, fileMap) {
   }
 }
 
-test('engine staging filter excludes runtime/renode, runtime/render, and duplicate mujoco libs while keeping engine core', () => {
+async function listMatchingBasenames(rootDir, basenameLower) {
+  const found = [];
+  async function walk(cur) {
+    const entries = await fsp.readdir(cur, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile() && entry.name.toLowerCase() === basenameLower) {
+        found.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+      }
+    }
+  }
+  await walk(rootDir);
+  return found.sort();
+}
+
+test('engine staging filter excludes nested runtime/ tree (renode/render/scripts/sensors) and duplicate mujoco libs while keeping engine core and .NET runtimes/', () => {
   const winSpec = parsePackagerArgs(['--rid', 'win-x64']).spec;
   const linuxSpec = parsePackagerArgs(['--rid', 'linux-x64']).spec;
 
   for (const excluded of [
+    'runtime',
     'runtime/renode',
     'runtime/renode/renode.exe',
     'runtime/renode/f407.repl',
@@ -40,6 +62,10 @@ test('engine staging filter excludes runtime/renode, runtime/render, and duplica
     'runtime/render/SimRender.exe',
     'runtime/render/dxcompiler.dll',
     'runtime/render/dxil.dll',
+    'runtime/scripts',
+    'runtime/scripts/usbip_attach.py',
+    'runtime/sensors',
+    'runtime/sensors/usbip_attach.py',
     'mujoco.dll',
     'libmujoco.so',
     'libmujoco.so.3.17.0',
@@ -58,7 +84,7 @@ test('engine staging filter excludes runtime/renode, runtime/render, and duplica
     'SimMaster.OpenOcd.exe',
     'hostfxr.dll',
     'libhostfxr.so',
-    'runtime/sensors/usbip_attach.py',
+    'runtimes/win-x64/native/libSkiaSharp.dll',
   ]) {
     assert.equal(isExcludedEngineRelPath(kept, winSpec), false, `win should keep ${kept}`);
     assert.equal(isExcludedEngineRelPath(kept, linuxSpec), false, `linux should keep ${kept}`);
@@ -67,19 +93,27 @@ test('engine staging filter excludes runtime/renode, runtime/render, and duplica
   const engineRoot = path.join(os.tmpdir(), 'fake-engine-root');
   const filterWin = makeEngineStageFilter(engineRoot, winSpec);
   assert.equal(filterWin(path.join(engineRoot, 'SimMaster.Engine.exe')), true);
+  assert.equal(filterWin(path.join(engineRoot, 'runtimes', 'win-x64', 'native', 'libSkiaSharp.dll')), true);
   assert.equal(filterWin(path.join(engineRoot, 'mujoco.dll')), false);
+  assert.equal(filterWin(path.join(engineRoot, 'runtime')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'render', 'SimRender.exe')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'renode', 'renode.exe')), false);
+  assert.equal(filterWin(path.join(engineRoot, 'runtime', 'scripts', 'usbip_attach.py')), false);
+  assert.equal(filterWin(path.join(engineRoot, 'runtime', 'sensors', 'usbip_attach.py')), false);
 
   const ebFilter = getEngineElectronBuilderFilter(winSpec);
+  assert.ok(ebFilter.includes('!runtime'));
+  assert.ok(ebFilter.includes('!runtime/**'));
   assert.ok(ebFilter.includes('!runtime/renode/**'));
   assert.ok(ebFilter.includes('!runtime/render/**'));
+  assert.ok(ebFilter.includes('!runtime/scripts/**'));
+  assert.ok(ebFilter.includes('!runtime/sensors/**'));
   assert.ok(ebFilter.includes('!mujoco.dll'));
   assert.ok(ebFilter.includes('!libmujoco.so'));
   assert.ok(ebFilter.includes('!libmujoco.so.*'));
 });
 
-test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving complete Portable Renode (win-x64 & linux-x64)', async () => {
+test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_attach.py exists ONLY at resources/runtime/scripts/usbip_attach.py (win-x64 & linux-x64)', async () => {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-slim-stage-'));
   try {
     for (const rid of ['win-x64', 'linux-x64']) {
@@ -106,6 +140,7 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
         [`runtime/render/${simRenderBin}`]: 'DUPLICATE-SIMRENDER',
         ...(isWin ? { 'runtime/render/dxcompiler.dll': 'DUPLICATE-DXC', 'runtime/render/dxil.dll': 'DUPLICATE-DXIL' } : {}),
         [`runtime/renode/${spec.renodeBin}`]: 'DUPLICATE-RENODE',
+        'runtime/scripts/usbip_attach.py': '#!/usr/bin/env python3\n',
         'runtime/sensors/usbip_attach.py': '#!/usr/bin/env python3\n',
       });
 
@@ -146,18 +181,27 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
         sources: { engineSource, simRenderDir, renodeDir, mujocoDir, usbipAttachScript },
       });
 
-      // 1. Engine has NO duplicate runtime/renode, runtime/render, or mujoco lib
+      // 1. Engine has ZERO nested runtime/ directory and NO duplicate mujoco lib
       assert.equal(fs.existsSync(path.join(result.engineDst, spec.engineBin)), true);
+      assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime')), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime', 'renode')), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime', 'render')), false);
+      assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime', 'scripts')), false);
+      assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime', 'sensors')), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, spec.mujocoLib)), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, 'libmujoco.so.3.17.0')), false);
 
-      // 2. MuJoCo lives solely in resources/runtime/mujoco/
+      // 2. usbip_attach.py appears EXACTLY ONCE at resources/runtime/scripts/usbip_attach.py (no runtime/sensors/)
+      assert.equal(fs.existsSync(path.join(result.scriptsDst, 'usbip_attach.py')), true);
+      assert.equal(fs.existsSync(path.join(stageDir, 'resources', 'runtime', 'sensors')), false);
+      const foundAttach = await listMatchingBasenames(stageDir, 'usbip_attach.py');
+      assert.deepEqual(foundAttach, ['resources/runtime/scripts/usbip_attach.py']);
+
+      // 3. MuJoCo lives solely in resources/runtime/mujoco/
       assert.equal(fs.existsSync(path.join(result.mujocoDst, spec.mujocoLib)), true);
       assert.equal(fs.existsSync(path.join(result.mujocoDst, 'VERSION')), true);
 
-      // 3. SimRender binaries bundled cleanly WITHOUT duplicate runtime/render/assets/ or cmake/out/
+      // 4. SimRender binaries bundled cleanly WITHOUT duplicate runtime/render/assets/ or cmake/out/
       assert.equal(fs.existsSync(path.join(result.simRenderDst, simRenderBin)), true);
       assert.equal(fs.existsSync(path.join(result.simRenderDst, 'assets')), false);
       assert.equal(fs.existsSync(path.join(result.simRenderDst, 'cmake')), false);
@@ -171,7 +215,7 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
         assert.equal(fs.existsSync(path.join(result.simRenderDst, 'dxil.dll')), true);
       }
 
-      // 4. Complete Portable Renode is copied intact without pruning
+      // 5. Complete Portable Renode is copied intact without pruning
       assert.equal(fs.existsSync(path.join(result.renodeDst, spec.renodeBin)), true);
       assert.equal(fs.existsSync(path.join(result.renodeDst, 'SimMaster.RenodePlugins.dll')), true);
       assert.equal(fs.existsSync(path.join(result.renodeDst, 'f407.repl')), true);
@@ -186,8 +230,220 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
   }
 });
 
-test('package-desktop.mjs preserves standard ZIP_DEFLATED compresslevel=6 archive format', async () => {
+test('clean desktop layout stages app/icons, resources/package-manifest.json, root LICENSE + THIRD-PARTY-LICENSES.md, and raw licenses/ texts without duplicates or NOTICE.txt', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-layout-verify-'));
+  try {
+    const { spec } = parsePackagerArgs(['--rid', 'win-x64']);
+    const srcRoot = path.join(tmpRoot, 'src');
+    const stageDir = path.join(tmpRoot, 'stage');
+    const electronDist = path.join(srcRoot, 'electron-dist');
+    const koffiDir = path.join(srcRoot, 'koffi');
+    const mujocoDir = path.join(srcRoot, 'mujoco');
+    const engineSource = path.join(srcRoot, 'engine');
+    const iconIco = path.join(srcRoot, 'icons', 'icon.ico');
+    const iconPng = path.join(srcRoot, 'icons', 'icon.png');
+    const usbipAttachScript = path.join(srcRoot, 'usbip_attach.py');
+    const licenseFile = path.join(REPO_ROOT, 'LICENSE');
+    const thirdPartyFile = path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md');
+
+    await writeFixtureFiles(electronDist, {
+      'LICENSE': 'Copyright (c) Electron contributors\nMIT License\n',
+      'LICENSES.chromium.html': '<html><body>Chromium Third Party Licenses</body></html>',
+    });
+    await writeFixtureFiles(koffiDir, { 'LICENSE.txt': 'koffi MIT License' });
+    await writeFixtureFiles(mujocoDir, {
+      'mujoco.dll': 'MUJOCO-DLL',
+      'VERSION': '3.17.0',
+      'LICENSE': 'Apache License 2.0 (MuJoCo)',
+    });
+    await writeFixtureFiles(engineSource, {
+      'SimMaster.Engine.exe': 'ENGINE',
+      'hostfxr.dll': 'HOSTFXR',
+      'SimMaster.Engine.dll': 'DLL',
+      'SimMaster.Engine.runtimeconfig.json': '{"runtimeOptions":{"includedFrameworks":[{"name":"Microsoft.NETCore.App"}]}}',
+      'runtime/scripts/usbip_attach.py': '#!/usr/bin/env python3\n',
+    });
+    await writeFixtureFiles(path.dirname(iconIco), {
+      'icon.ico': 'ICO-DATA',
+      'icon.png': 'PNG-DATA',
+    });
+    await fsp.writeFile(usbipAttachScript, '#!/usr/bin/env python3\n', 'utf8');
+
+    // Simulate Electron dist copy to stageDir (bringing Electron's root LICENSE + LICENSES.chromium.html)
+    await writeFixtureFiles(stageDir, {
+      'SimMaster.exe': 'ELECTRON-RENAMED',
+      'LICENSE': 'Copyright (c) Electron contributors\nMIT License\n',
+      'LICENSES.chromium.html': '<html><body>Chromium Third Party Licenses</body></html>',
+      'resources/app/package.json': '{"name":"simmaster-desktop"}',
+      'resources/package-manifest.json': '{"version":"0.1.0"}',
+    });
+
+    const sources = {
+      electronDist,
+      koffiDir,
+      mujocoDir,
+      engineSource,
+      iconIco,
+      iconPng,
+      usbipAttachScript,
+      licenseFile,
+      thirdPartyFile,
+    };
+
+    const appDir = path.join(stageDir, 'resources', 'app');
+    await copyDesktopIcons(sources, appDir);
+    await stageDesktopRuntimes({ stageDir, sources, spec });
+    await writeComplianceNotices(stageDir, sources);
+
+    // Verify clean layout passes verifyStandaloneDesktopStage
+    await verifyStandaloneDesktopStage(stageDir, { spec, sources });
+
+    // Assert exact icon, manifest, and license paths
+    assert.equal(fs.existsSync(path.join(appDir, 'icons', 'icon.ico')), true);
+    assert.equal(fs.existsSync(path.join(appDir, 'icons', 'icon.png')), true);
+    assert.equal(fs.existsSync(path.join(appDir, 'resources')), false);
+
+    assert.equal(fs.existsSync(path.join(stageDir, 'resources', 'package-manifest.json')), true);
+    assert.equal(fs.existsSync(path.join(stageDir, 'package-manifest.json')), false);
+    assert.equal(fs.existsSync(path.join(stageDir, 'Launch-SimMaster.cmd')), false);
+
+    const rootLicenseText = await fsp.readFile(path.join(stageDir, 'LICENSE'), 'utf8');
+    assert.match(rootLicenseText, /SimMaster Contributors/);
+    assert.doesNotMatch(rootLicenseText, /Electron contributors/);
+    const rootThirdPartyText = await fsp.readFile(path.join(stageDir, 'THIRD-PARTY-LICENSES.md'), 'utf8');
+    assert.match(rootThirdPartyText, /Electron/);
+    assert.match(rootThirdPartyText, /CC BY-NC-SA 4\.0/);
+
+    assert.equal(fs.existsSync(path.join(stageDir, 'LICENSES.chromium.html')), false);
+    const licenseDirEntries = (await fsp.readdir(path.join(stageDir, 'licenses'))).sort();
+    assert.deepEqual(licenseDirEntries, [
+      'chromium.html',
+      'electron-LICENSE.txt',
+      'koffi-LICENSE.txt',
+      'mujoco-LICENSE.txt',
+    ]);
+    assert.match(
+      await fsp.readFile(path.join(stageDir, 'licenses', 'electron-LICENSE.txt'), 'utf8'),
+      /Electron contributors/,
+    );
+
+    // Negative verification checks: every forbidden regression must fail verifyStandaloneDesktopStage
+    const checkRejects = async (mutate, pattern) => {
+      const copyRoot = path.join(tmpRoot, `neg-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+      await fsp.cp(stageDir, copyRoot, { recursive: true });
+      await mutate(copyRoot);
+      await assert.rejects(() => verifyStandaloneDesktopStage(copyRoot, { spec, sources }), pattern);
+    };
+
+    await checkRejects(
+      async (dir) => {
+        await fsp.mkdir(path.join(dir, 'resources', 'runtime', 'engine', 'runtime'), { recursive: true });
+      },
+      /nested engine runtime/i,
+    );
+    await checkRejects(
+      async (dir) => {
+        await writeFixtureFiles(dir, { 'resources/runtime/sensors/usbip_attach.py': '# dup\n' });
+      },
+      /usbip_attach\.py exactly once/i,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.mkdir(path.join(dir, 'resources', 'app', 'resources'), { recursive: true });
+      },
+      /resources\/app\/resources|resources\\app\\resources/i,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'Launch-SimMaster.cmd'), '@echo off\n', 'utf8');
+      },
+      /Launch-SimMaster\.cmd/,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'package-manifest.json'), '{}', 'utf8');
+      },
+      /package-manifest\.json/,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'licenses', 'LICENSE'), 'dup', 'utf8');
+      },
+      /licenses[\\/]+LICENSE/,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'licenses', 'THIRD-PARTY-LICENSES.md'), 'dup', 'utf8');
+      },
+      /THIRD-PARTY-LICENSES\.md/,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'licenses', 'NOTICE.txt'), 'redundant', 'utf8');
+      },
+      /NOTICE\.txt/,
+    );
+    await checkRejects(
+      async (dir) => {
+        await fsp.writeFile(path.join(dir, 'LICENSES.chromium.html'), '<html></html>', 'utf8');
+      },
+      /LICENSES\.chromium\.html/,
+    );
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md alongside index.html and _headers', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-web-legal-'));
+  try {
+    const webSource = path.join(tmpRoot, 'web-src');
+    const releaseDir = path.join(tmpRoot, 'release');
+    await writeFixtureFiles(webSource, {
+      'index.html': '<!doctype html><html><body>SimMaster</body></html>',
+      '_headers': '/*\n  Cache-Control: no-cache\n',
+    });
+
+    await packageWebRelease(
+      {
+        webSource,
+        webHeadersFile: path.join(webSource, '_headers'),
+        sharedAssets: null,
+        licenseFile: path.join(REPO_ROOT, 'LICENSE'),
+        thirdPartyFile: path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md'),
+      },
+      { releaseDir, skipZip: true, webOnly: false },
+      'v0.0.0-test',
+    );
+
+    const unpackedWeb = path.join(releaseDir, 'unpacked', 'SimMaster-v0.0.0-test-web');
+    assert.equal(fs.existsSync(path.join(unpackedWeb, 'index.html')), true);
+    assert.equal(fs.existsSync(path.join(unpackedWeb, '_headers')), true);
+    assert.equal(fs.existsSync(path.join(unpackedWeb, 'LICENSE')), true);
+    assert.equal(fs.existsSync(path.join(unpackedWeb, 'THIRD-PARTY-LICENSES.md')), true);
+    assert.match(await fsp.readFile(path.join(unpackedWeb, 'LICENSE'), 'utf8'), /MIT License/);
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mjs preserves ZIP format without legacy REF_SIMMASTER_ROOT license fallback', async () => {
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'LICENSE')), true);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md')), true);
+  const thirdParty = await fsp.readFile(path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md'), 'utf8');
+  assert.doesNotMatch(thirdParty, /Avalonia|NLayer/);
+  assert.match(thirdParty, /Electron/);
+  assert.match(thirdParty, /Three\.js/);
+  assert.match(thirdParty, /meshoptimizer/);
+  assert.match(thirdParty, /libwebp/);
+  assert.match(thirdParty, /MuJoCo/);
+  assert.match(thirdParty, /Renode/);
+  assert.match(thirdParty, /CC BY-NC-SA 4\.0/);
+
   const src = await fsp.readFile(path.join(REPO_ROOT, 'scripts', 'package-desktop.mjs'), 'utf8');
   assert.match(src, /zipfile\.ZipFile\(out,\s*"w",\s*compression=zipfile\.ZIP_DEFLATED,\s*compresslevel=6\)/);
   assert.doesNotMatch(src, /nativeSimRenderAssets/);
+  assert.doesNotMatch(src, /Launch-SimMaster\.cmd['"],\s*'@echo off/);
+  assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'LICENSE'/);
+  assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'THIRD-PARTY-LICENSES\.md'/);
 });
