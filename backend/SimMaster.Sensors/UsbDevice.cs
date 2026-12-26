@@ -98,13 +98,31 @@ internal abstract class UsbDevice
         switch (setup.Request)
         {
             case 0: return [0, 0]; // GET_STATUS
-            case 1: case 3: case 5: case 0x30: case 0x31: return [];
+            case 1: // CLEAR_FEATURE
+                if ((setup.Type & 0x1F) == 0x02 && setup.Value == 0)
+                    ClearEndpointHalt((byte)setup.Index);
+                return [];
+            case 3: case 0x30: case 0x31: return [];
+            case 5: // SET_ADDRESS
+                configuration = 0;
+                ResetDeviceState();
+                return [];
             case 6: return GetDescriptor(setup.Value >> 8, (byte)setup.Value);
             case 8: return [configuration];
-            case 9:
+            case 9: // SET_CONFIGURATION
                 if (setup.Value > 1) return null;
-                configuration = (byte)setup.Value;
-                if (configuration == 0) Disconnect();
+                byte next = (byte)setup.Value;
+                if (next == 0)
+                {
+                    configuration = 0;
+                    Disconnect();
+                }
+                else
+                {
+                    bool wasConfigured = configuration != 0;
+                    configuration = next;
+                    if (wasConfigured) ResetDeviceState();
+                }
                 return [];
             case 10: return [0];
             case 11: return setup.Value == 0 ? [] : null;
@@ -113,6 +131,8 @@ internal abstract class UsbDevice
     }
 
     protected virtual byte[]? ClassControl(UsbSetup request, byte[] output) => null;
+    protected virtual void ResetDeviceState() { }
+    protected virtual void ClearEndpointHalt(byte endpoint) { }
     protected virtual void Disconnect() => configuration = 0;
     public abstract ValueTask<ReadOnlyMemory<byte>?> TransferAsync(int endpoint, int length, byte[] output, CancellationToken ct);
 }

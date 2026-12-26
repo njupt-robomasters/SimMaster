@@ -9,6 +9,7 @@ namespace SimMaster.Sensors;
 internal sealed class U3vDevice : UsbDevice
 {
     private const ushort ReadMem = 0x0800, WriteMem = 0x0802;
+    private const long IdleTimeoutMs = 10_000;
     private readonly U3vRegisters registers;
     private readonly CameraStream stream;
     private readonly object gate = new();
@@ -18,7 +19,9 @@ internal sealed class U3vDevice : UsbDevice
     private ushort eventId;
     private ulong blockId;
     private TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private CancellationTokenSource? acquisitionCts;
     private U3vBlock? block;
+    private byte[]? pixelScratch;
     private Timer? idle;
     private long lastRead;
     private int generation, waiting;
@@ -140,8 +143,10 @@ internal sealed class U3vDevice : UsbDevice
     private void ChangeAcquisition()
     {
         generation++;
+        CancelAcquisitionCtsLocked();
         if (registers.Streaming)
         {
+            acquisitionCts = new CancellationTokenSource();
             StartCapture();
             started.TrySetResult();
         }
@@ -152,12 +157,24 @@ internal sealed class U3vDevice : UsbDevice
         }
     }
 
+    private void CancelAcquisitionCtsLocked()
+    {
+        var cts = acquisitionCts;
+        acquisitionCts = null;
+        if (cts != null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
     private async ValueTask<ReadOnlyMemory<byte>> ImageAsync(int length, CancellationToken ct)
     {
         while (true)
         {
             Task? wait;
             int current;
+            CancellationTokenSource? linked = null;
             lock (gate)
             {
                 wait = registers.Streaming ? null : started.Task;
@@ -166,6 +183,8 @@ internal sealed class U3vDevice : UsbDevice
                 {
                     StartCapture();
                     if (block != null) return Chunk(length);
+                    acquisitionCts ??= new CancellationTokenSource();
+                    linked = CancellationTokenSource.CreateLinkedTokenSource(ct, acquisitionCts.Token);
                     waiting++;
                 }
             }
@@ -175,23 +194,53 @@ internal sealed class U3vDevice : UsbDevice
                 continue;
             }
             IndustrialFrame frame;
-            try { frame = await stream.ReadAsync(ct).ConfigureAwait(false); }
-            finally { lock (gate) waiting--; }
             try
             {
-                int format;
+                using (linked)
+                {
+                    frame = await stream.ReadAsync(linked!.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return ReadOnlyMemory<byte>.Empty;
+            }
+            finally
+            {
                 lock (gate)
                 {
-                    if (current != generation) continue;
+                    waiting--;
+                    lastRead = Environment.TickCount64;
+                }
+            }
+            try
+            {
+                if (frame.Bgra.Length < frame.Width * frame.Height * 4)
+                    continue;
+                int format;
+                byte[]? scratch;
+                lock (gate)
+                {
+                    if (current != generation)
+                    {
+                        if (!registers.Streaming) return ReadOnlyMemory<byte>.Empty;
+                        continue;
+                    }
                     format = registers.Format;
                     registers.Meter(frame);
+                    scratch = pixelScratch;
                 }
-                byte[] pixels = CameraPixels.Convert(frame, Formats[format]);
+                int pixelLen = CameraPixels.ConvertInto(frame, Formats[format], ref scratch);
                 lock (gate)
                 {
-                    if (current != generation) continue;
+                    if (current != generation)
+                    {
+                        if (!registers.Streaming) return ReadOnlyMemory<byte>.Empty;
+                        continue;
+                    }
+                    pixelScratch = scratch;
                     registers.TimestampNs = frame.TimestampNs;
-                    block = new(++blockId, frame, format, pixels, registers);
+                    block = new(++blockId, frame, format, scratch ?? [], pixelLen, registers);
                     return Chunk(length);
                 }
             }
@@ -201,6 +250,7 @@ internal sealed class U3vDevice : UsbDevice
 
     private ReadOnlyMemory<byte> Chunk(int length)
     {
+        lastRead = Environment.TickCount64;
         var bytes = block!.Read(length);
         if (block.Done) block = null;
         return bytes;
@@ -209,15 +259,18 @@ internal sealed class U3vDevice : UsbDevice
     private void StartCapture()
     {
         lastRead = Environment.TickCount64;
+        stream.SetPreferRawMjpeg(false);
         stream.SetStreaming(true);
-        idle ??= new Timer(CheckIdle, null, 1000, 500);
+        idle ??= new Timer(CheckIdle, null, 1000, 1000);
     }
 
     private void CheckIdle(object? state)
     {
         lock (gate)
         {
-            if (waiting == 0 && Environment.TickCount64 - lastRead >= 1000) StopCapture();
+            // Never discard an in-flight block mid-frame; tolerate brief OpenVINO compile pauses between frames.
+            if (waiting == 0 && block == null && Environment.TickCount64 - lastRead >= IdleTimeoutMs)
+                StopCapture();
         }
     }
 
@@ -229,6 +282,47 @@ internal sealed class U3vDevice : UsbDevice
         stream.SetStreaming(false);
     }
 
+    protected override void ResetDeviceState()
+    {
+        lock (gate)
+        {
+            registers.Reset();
+            ChangeAcquisition();
+            responses.Clear();
+            events.Clear();
+            block = null;
+            pixelScratch = null;
+            received = 0;
+        }
+    }
+
+    protected override void ClearEndpointHalt(byte endpoint)
+    {
+        lock (gate)
+        {
+            switch (endpoint)
+            {
+                case 0x01:
+                    received = 0;
+                    break;
+                case 0x81:
+                    responses.Clear();
+                    break;
+                case 0x82:
+                    events.Clear();
+                    break;
+                case 0x83:
+                    block = null;
+                    pixelScratch = null;
+                    generation++;
+                    CancelAcquisitionCtsLocked();
+                    if (registers.Streaming)
+                        acquisitionCts = new CancellationTokenSource();
+                    break;
+            }
+        }
+    }
+
     protected override void Disconnect()
     {
         lock (gate)
@@ -238,6 +332,8 @@ internal sealed class U3vDevice : UsbDevice
             ChangeAcquisition();
             responses.Clear();
             events.Clear();
+            block = null;
+            pixelScratch = null;
             received = 0;
         }
     }
@@ -245,20 +341,23 @@ internal sealed class U3vDevice : UsbDevice
     // USB/IP serializes requests per endpoint. Retain unread tails across short IN buffers.
     private sealed class Pipe
     {
+        private readonly object unreadGate = new();
         private readonly Channel<byte[]> queue = Channel.CreateBounded<byte[]>(32);
         private ReadOnlyMemory<byte> unread;
         public bool Write(byte[] packet) => queue.Writer.TryWrite(packet);
         public async ValueTask<ReadOnlyMemory<byte>> ReadAsync(int length, CancellationToken ct)
         {
-            if (unread.IsEmpty) unread = await queue.Reader.ReadAsync(ct).ConfigureAwait(false);
-            int count = Math.Min(length, unread.Length);
-            var result = unread[..count];
-            unread = unread[count..];
+            ReadOnlyMemory<byte> current;
+            lock (unreadGate) current = unread;
+            if (current.IsEmpty) current = await queue.Reader.ReadAsync(ct).ConfigureAwait(false);
+            int count = Math.Min(length, current.Length);
+            var result = current[..count];
+            lock (unreadGate) unread = current[count..];
             return result;
         }
         public void Clear()
         {
-            unread = default;
+            lock (unreadGate) unread = default;
             while (queue.Reader.TryRead(out _)) { }
         }
     }

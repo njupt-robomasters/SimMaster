@@ -30,7 +30,7 @@ internal sealed class McuHilSessionCoordinator(
     Action<ArenaMapId?, string?, int?> updateContext,
     Func<IClientMessenger?> getMessenger) : IAsyncDisposable
 {
-    internal const int DefaultBootTimeoutMs = 15_000;
+    internal const int DefaultBootTimeoutMs = 45_000;
     private const int DefaultOpenOcdGdbPort = 3333;
     private const int DefaultOpenOcdTclPort = 6666;
 
@@ -1236,6 +1236,7 @@ internal sealed class McuHilSessionCoordinator(
                         await errMessenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
                         await errMessenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
                     }
+                    ScheduleEndedSessionCleanup(world, sim);
                     break;
                 }
 
@@ -1257,6 +1258,7 @@ internal sealed class McuHilSessionCoordinator(
                             await doneMessenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
                             await doneMessenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
                         }
+                        ScheduleEndedSessionCleanup(world, sim);
                     }
                     break;
                 }
@@ -1307,6 +1309,58 @@ internal sealed class McuHilSessionCoordinator(
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { logWarn("MCU", $"MCU HIL publish loop terminated unexpectedly: {ex.Message}"); }
+    }
+
+    private void ScheduleEndedSessionCleanup(MujocoArenaPhysicsWorld endedWorld, McuSimulation endedSim)
+    {
+        _ = Task.Run(async () =>
+        {
+            if (!await TryAcquireGateAsync(CancellationToken.None).ConfigureAwait(false))
+                return;
+            try
+            {
+                CancellationTokenSource? pubCts = null;
+                Task? pubTask = null;
+                McuSimulation? simToStop = null;
+                MujocoArenaPhysicsWorld? worldToDispose = null;
+                lock (_stateGate)
+                {
+                    if (!ReferenceEquals(_mcuSimulation, endedSim) && !ReferenceEquals(_hilWorld, endedWorld))
+                        return;
+
+                    if (ReferenceEquals(_mcuSimulation, endedSim))
+                    {
+                        simToStop = _mcuSimulation;
+                        _mcuSimulation = null;
+                    }
+                    if (ReferenceEquals(_hilWorld, endedWorld))
+                    {
+                        worldToDispose = _hilWorld;
+                        _hilWorld = null;
+                    }
+                    pubCts = _hilPublishCts;
+                    pubTask = _hilPublishTask;
+                    _hilPublishCts = null;
+                    _hilPublishTask = null;
+                }
+
+                if (pubTask is not null)
+                {
+                    try { await pubTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+                }
+                try { pubCts?.Dispose(); } catch { }
+                if (simToStop is not null)
+                    await StopSimulationSafeAsync(simToStop).ConfigureAwait(false);
+                if (worldToDispose is not null)
+                {
+                    try { worldToDispose.Dispose(); } catch { }
+                }
+            }
+            finally
+            {
+                ReleaseGateSafe();
+            }
+        });
     }
 
     private void InitializeBoardsLocked(string profileId)

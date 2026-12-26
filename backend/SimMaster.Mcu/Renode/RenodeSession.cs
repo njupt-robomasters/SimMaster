@@ -130,7 +130,7 @@ public sealed partial class RenodeSession : IDisposable
         client.NoDelay = true;
         using var cancellation = deadline.Token.Register(client.Dispose);
         var stream = client.GetStream();
-        input = new BinaryReader(stream);
+        input = new BinaryReader(new BufferedStream(stream, 8192));
         using var setup = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         Configure(setup, stores);
         selector = input.ReadInt32();

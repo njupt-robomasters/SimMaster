@@ -74,6 +74,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
     private JsonElement? _queuedFrame;
     private bool _framePumpActive;
+    private Task? _framePumpTask;
     private string _lastCameraSignature = string.Empty;
     private string _lastRobotsSignature = string.Empty;
     private string _lastProjectilesSignature = string.Empty;
@@ -385,7 +386,18 @@ public sealed class RenderProcessManager : IAsyncDisposable
         var cloned = frameJson.Clone();
         bool startPump;
         bool sceneReady;
-        lock (_stateGate) sceneReady = _sceneReady;
+        CancellationToken loopCt = CancellationToken.None;
+        lock (_stateGate)
+        {
+            sceneReady = _sceneReady;
+            if (sceneReady)
+            {
+                var cts = _sessionCts;
+                if (cts is null) return;
+                try { loopCt = cts.Token; }
+                catch (ObjectDisposedException) { return; }
+            }
+        }
 
         lock (_frameGate)
         {
@@ -396,8 +408,8 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
         if (startPump)
         {
-            var loopCt = _sessionCts?.Token ?? CancellationToken.None;
-            _ = Task.Run(() => DrainFrameQueueAsync(loopCt), CancellationToken.None);
+            var pumpTask = Task.Run(() => DrainFrameQueueAsync(loopCt), CancellationToken.None);
+            lock (_frameGate) _framePumpTask = pumpTask;
         }
     }
 
@@ -1192,7 +1204,8 @@ public sealed class RenderProcessManager : IAsyncDisposable
         }
         if (startPump)
         {
-            _ = Task.Run(() => DrainFrameQueueAsync(ct), CancellationToken.None);
+            var pumpTask = Task.Run(() => DrainFrameQueueAsync(ct), CancellationToken.None);
+            lock (_frameGate) _framePumpTask = pumpTask;
         }
     }
 
@@ -1356,8 +1369,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
         await _writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_stream is null) return;
-            await _stream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+            var activeStream = _stream;
+            if (activeStream is null) return;
+            await activeStream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1367,8 +1381,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
     private async Task SendNotificationUnlockedAsync(string method, JsonObject parameters, CancellationToken ct)
     {
-        var stream = _stream;
-        if (stream is null) return;
+        if (_stream is null) return;
 
         var payload = new JsonObject
         {
@@ -1380,8 +1393,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
         await _writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_stream is null) return;
-            await JsonRpcFraming.WriteMessageAsync(_stream, payload.ToJsonString(), ct).ConfigureAwait(false);
+            var activeStream = _stream;
+            if (activeStream is null) return;
+            await JsonRpcFraming.WriteMessageAsync(activeStream, payload.ToJsonString(), ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1406,21 +1420,24 @@ public sealed class RenderProcessManager : IAsyncDisposable
             ["params"] = parameters
         };
 
-        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await JsonRpcFraming.WriteMessageAsync(_stream, payload.ToJsonString(), ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
+            await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var activeStream = _stream;
+                if (activeStream is null)
+                    throw new InvalidOperationException("Render RPC stream is not connected.");
+                await JsonRpcFraming.WriteMessageAsync(activeStream, payload.ToJsonString(), ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-        using var reg = timeoutCts.Token.Register(() => tcs.TrySetCanceled(timeoutCts.Token));
-        try
-        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            using var reg = timeoutCts.Token.Register(() => tcs.TrySetCanceled(timeoutCts.Token));
             return await tcs.Task.ConfigureAwait(false);
         }
         finally
@@ -1801,10 +1818,13 @@ public sealed class RenderProcessManager : IAsyncDisposable
         try { _listener?.Stop(); } catch { }
         _listener = null;
 
+        Task? framePumpTask;
         lock (_frameGate)
         {
             _queuedFrame = null;
             _framePumpActive = false;
+            framePumpTask = _framePumpTask;
+            _framePumpTask = null;
         }
 
         try { _stream?.Dispose(); } catch { }
@@ -1820,7 +1840,10 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 {
                     try { proc.StandardInput.Close(); } catch { }
                     if (!proc.WaitForExit(1500))
+                    {
                         proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1000);
+                    }
                 }
             }
             catch { }
@@ -1829,6 +1852,11 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 proc.Dispose();
                 _process = null;
             }
+        }
+
+        if (framePumpTask is not null)
+        {
+            try { await framePumpTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
         }
 
         if (_readLoopTask is not null)

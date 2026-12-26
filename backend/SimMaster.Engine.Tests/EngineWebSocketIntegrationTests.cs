@@ -447,7 +447,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     [Fact]
     public async Task OpenOcdMultiBoardState_AndBoundedDispose()
     {
-        Assert.Equal(15_000, McuHilSessionCoordinator.DefaultBootTimeoutMs);
+        Assert.Equal(45_000, McuHilSessionCoordinator.DefaultBootTimeoutMs);
 
         var repoRoot = TestPaths.FindRepoRoot();
 

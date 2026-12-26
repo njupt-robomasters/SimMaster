@@ -27,6 +27,7 @@ internal sealed class SerialDevice : UsbDevice
                 }
                 Channel.Connected = connected;
             }
+            if (!connected) Channel.NotifyStateChanged();
         }
 
         public async ValueTask<ReadOnlyMemory<byte>?> SendAsync(byte[] output, CancellationToken ct)
@@ -40,7 +41,10 @@ internal sealed class SerialDevice : UsbDevice
                 int count = Math.Min(16384, output.Length - offset);
                 lock (this)
                 {
-                    if (current != generation) return null;
+                    // If DTR is low or channel is disconnected/closed, complete immediately rather than
+                    // blocking USB/IP tails[bulkOut] (which would stall Linux close(/dev/ttyACM0) for 30s).
+                    if (current != generation || !Channel.Connected || Channel.IsClosed)
+                        return ReadOnlyMemory<byte>.Empty;
                     if (Channel.TryWrite(output.AsSpan(offset, count)))
                     {
                         Interlocked.Add(ref ToBoard, count);
@@ -48,7 +52,7 @@ internal sealed class SerialDevice : UsbDevice
                         continue;
                     }
                 }
-                await Task.Delay(1, ct).ConfigureAwait(false);
+                await Channel.WaitTxAsync(ct).ConfigureAwait(false);
             }
             return ReadOnlyMemory<byte>.Empty;
         }
@@ -63,7 +67,7 @@ internal sealed class SerialDevice : UsbDevice
                 ct.ThrowIfCancellationRequested();
                 lock (this)
                 {
-                    if (current != generation) return ReadOnlyMemory<byte>.Empty;
+                    if (current != generation || Channel.IsClosed) return ReadOnlyMemory<byte>.Empty;
                     if (unread.IsEmpty && Channel.TryRead(out var packet)) unread = packet.Data;
                     if (!unread.IsEmpty)
                     {
@@ -74,7 +78,7 @@ internal sealed class SerialDevice : UsbDevice
                         return result;
                     }
                 }
-                await Task.Delay(1, ct).ConfigureAwait(false);
+                await Channel.WaitRxAsync(ct).ConfigureAwait(false);
             }
         }
     }
@@ -145,6 +149,11 @@ internal sealed class SerialDevice : UsbDevice
         }
         if (endpoint < 128) return await port.SendAsync(output, ct).ConfigureAwait(false);
         return await port.ReceiveAsync(length, ct).ConfigureAwait(false);
+    }
+
+    protected override void ResetDeviceState()
+    {
+        foreach (var port in ports) port.SetDtr(false);
     }
 
     protected override void Disconnect()

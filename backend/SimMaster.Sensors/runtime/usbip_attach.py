@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 import json
 import os
 from pathlib import Path
@@ -23,6 +27,8 @@ SERIAL = '1-2'
 VHCI = Path('/sys/devices/platform/vhci_hcd.0')
 USB_SYSFS = Path('/sys/bus/usb/devices')
 STATE_PATHS = (Path('/run/simmaster-usbip.json'), Path('/tmp/simmaster-usbip.json'))
+_STATE_LOCK_DEPTH = 0
+_STATE_LOCK_FILE = None
 PREFERRED_PORT = 3241
 SAFE_DEV_LINK = re.compile(r'^/dev/[A-Za-z0-9._-]+$')
 DETACH_WAIT_TIMEOUT = 3.0
@@ -283,7 +289,42 @@ def _state_file(for_write: bool = False) -> Path:
     return STATE_PATHS[-1]
 
 
-def load_state() -> dict[str, dict[str, object]]:
+def _lock_file() -> Path:
+    return _state_file(for_write=True).with_suffix('.lock')
+
+
+@contextmanager
+def _state_lock():
+    global _STATE_LOCK_DEPTH, _STATE_LOCK_FILE
+    if fcntl is None:
+        yield
+        return
+    if _STATE_LOCK_DEPTH > 0:
+        _STATE_LOCK_DEPTH += 1
+        try:
+            yield
+        finally:
+            _STATE_LOCK_DEPTH -= 1
+        return
+    lock_handle = None
+    with suppress(OSError):
+        lock_handle = open(_lock_file(), 'a+', encoding='utf-8')
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+    _STATE_LOCK_FILE = lock_handle
+    _STATE_LOCK_DEPTH = 1
+    try:
+        yield
+    finally:
+        _STATE_LOCK_DEPTH = 0
+        _STATE_LOCK_FILE = None
+        if lock_handle is not None:
+            with suppress(OSError):
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+            with suppress(OSError):
+                lock_handle.close()
+
+
+def _load_state_unlocked() -> dict[str, dict[str, object]]:
     path = _state_file(for_write=False)
     if not path.is_file():
         return {}
@@ -295,10 +336,53 @@ def load_state() -> dict[str, dict[str, object]]:
         return {}
 
 
-def save_state(ports: dict[str, dict[str, object]]) -> None:
+def _save_state_unlocked(ports: dict[str, dict[str, object]]) -> None:
     path = _state_file(for_write=True)
-    with suppress(OSError):
-        path.write_text(json.dumps({'ports': ports}, ensure_ascii=False, indent=2), encoding='utf-8')
+    content = json.dumps({'ports': ports}, ensure_ascii=False, indent=2)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        tmp.write_text(content, encoding='utf-8')
+        os.replace(tmp, path)
+    except OSError:
+        with suppress(OSError):
+            tmp.unlink()
+        with suppress(OSError):
+            path.write_text(content, encoding='utf-8')
+
+
+def load_state() -> dict[str, dict[str, object]]:
+    with _state_lock():
+        return _load_state_unlocked()
+
+
+def save_state(ports: dict[str, dict[str, object]]) -> None:
+    with _state_lock():
+        _save_state_unlocked(ports)
+
+
+def _modify_state(mutator) -> None:
+    with _state_lock():
+        state = _load_state_unlocked()
+        mutator(state)
+        _save_state_unlocked(state)
+
+
+def _relax_node_permissions(nodes: list[str], wait_timeout: float = 0.5) -> None:
+    if os.name != 'posix' or not nodes:
+        return
+    geteuid = getattr(os, 'geteuid', None)
+    if geteuid is None or geteuid() != 0:
+        return
+    for node in nodes:
+        if not node:
+            continue
+        path = Path(node)
+        if not path.exists() and wait_timeout > 0:
+            deadline = time.monotonic() + wait_timeout
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        with suppress(OSError):
+            os.chmod(node, 0o666)
 
 
 def _read_text_or(path: Path, default: str = '') -> str:
@@ -495,7 +579,7 @@ def detach_port(rhport: int, extra_unlinks: list[str] | None = None, *,
         wait_port_disconnected(rhport, old_local_busid)
 
     removed = remove_symlinks(unlinks)
-    save_state(state)
+    _modify_state(lambda current: current.pop(str(rhport), None))
     return removed
 
 
@@ -527,29 +611,28 @@ def attach(host: str, port: int, found: dict[str, set[int]], *,
         selected = {bus_filter: found[bus_filter]}
     load_modules(selected)
     results: list[dict[str, object]] = []
-    state = load_state()
     for bus, interfaces in selected.items():
         avoid_ports: set[int] = set()
         if replace:
             detached_ports, _ = detach_bus(bus, wait_disconnect=True)
             avoid_ports.update(detached_ports)
-            state = load_state()
         rhport = attach_sysfs(host, port, bus, avoid_ports=avoid_ports)
         discovered = discover_nodes(rhport, bus, interfaces) if discover else {
             'localBusId': '', 'vidPid': '', 'protocol': 'serial' if bus == SERIAL else ('uvc' if 14 in interfaces else 'u3v'), 'nodes': []
         }
         nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
+        _relax_node_permissions(nodes)
         is_uvc = bus == CAMERA and 14 in interfaces
         created_links = create_symlinks(nodes, symlink, is_uvc=is_uvc) if symlink and (bus == SERIAL or is_uvc) else []
         dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if bus == SERIAL else (False, '')
-        state[str(rhport)] = {
+        entry = {
             'bus': bus,
             'host': host,
             'port': port,
             'localBusId': discovered['localBusId'],
             'symlinks': [item['link'] for item in created_links],
         }
-        save_state(state)
+        _modify_state(lambda current, k=str(rhport), v=entry: current.__setitem__(k, v))
         results.append({
             'bus': bus,
             'rhport': rhport,
@@ -578,18 +661,18 @@ def attach_reverse(expected_host: str | None, bus: str, protocol: str, *,
         'localBusId': '', 'vidPid': '', 'protocol': protocol, 'nodes': []
     }
     nodes = list(discovered['nodes']) if isinstance(discovered['nodes'], list) else []
+    _relax_node_permissions(nodes)
     is_uvc = bus == CAMERA and 14 in interfaces
     created_links = create_symlinks(nodes, symlink, is_uvc=is_uvc) if symlink and (bus == SERIAL or is_uvc) else []
     dialout_warn, dialout_hint = check_dialout(nodes, user_hint) if bus == SERIAL else (False, '')
-    state = load_state()
-    state[str(rhport)] = {
+    entry = {
         'bus': bus,
         'host': peer_ip,
         'port': 0,
         'localBusId': discovered['localBusId'],
         'symlinks': [item['link'] for item in created_links],
     }
-    save_state(state)
+    _modify_state(lambda current: current.__setitem__(str(rhport), entry))
     return peer_ip, [{
         'bus': bus,
         'rhport': rhport,

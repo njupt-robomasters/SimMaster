@@ -29,6 +29,8 @@ internal sealed class UvcDevice : UsbDevice
     private byte[] probe;
     private byte[] committed;
     private byte[]? image;
+    private int imageLength;
+    private byte[]? convertScratch;
     private int position;
     private byte fid;
     private uint pts;
@@ -174,7 +176,9 @@ internal sealed class UvcDevice : UsbDevice
         {
             committed = probe;
             image = null;
+            imageLength = 0;
             delivery.Pending = default;
+            stream.SetPreferRawMjpeg(committed[2] == 1);
             var (width, height) = sizes[output[3] - 1];
             stream.Update(s => s with { Width = width, Height = height, Fps = fps });
         }
@@ -186,6 +190,7 @@ internal sealed class UvcDevice : UsbDevice
         if (endpoint != 0x81 || length == 0) return null;
         lock (delivery)
         {
+            stream.SetPreferRawMjpeg(committed[2] == 1);
             stream.SetStreaming(true);
             lastRead = Environment.TickCount64;
             delivery.Idle ??= new Timer(CheckIdle, null, 1000, 500);
@@ -193,10 +198,12 @@ internal sealed class UvcDevice : UsbDevice
         while (true)
         {
             byte[] reservation;
+            byte[]? scratch;
             lock (delivery)
             {
                 if (image != null) return ReadChunk(length);
                 reservation = committed;
+                scratch = convertScratch;
                 waiting = true;
             }
             IndustrialFrame frame;
@@ -211,12 +218,31 @@ internal sealed class UvcDevice : UsbDevice
             }
             try
             {
-                var converted = CameraPixels.Convert(frame, reservation[2] == 1 ? CameraFormat.Mjpeg : CameraFormat.Yuy2);
+                bool wantMjpeg = reservation[2] == 1;
+                byte[]? nextImage;
+                int nextLength;
+                if (wantMjpeg && frame.EncodedMjpeg is { Length: > 0 } rawMjpeg)
+                {
+                    nextImage = rawMjpeg;
+                    nextLength = rawMjpeg.Length;
+                }
+                else
+                {
+                    if (frame.Bgra.Length < frame.Width * frame.Height * 4)
+                        continue;
+                    nextLength = CameraPixels.ConvertInto(frame, wantMjpeg ? CameraFormat.Mjpeg : CameraFormat.Yuy2, ref scratch);
+                    if (nextLength == 0 || scratch == null)
+                        continue;
+                    nextImage = scratch;
+                }
                 lock (delivery)
                 {
                     if (committed != reservation) continue;
+                    if (!wantMjpeg || frame.EncodedMjpeg is not { Length: > 0 })
+                        convertScratch = scratch;
                     pts = (uint)(frame.TimestampNs / 1000 * 48);
-                    image = converted;
+                    image = nextImage;
+                    imageLength = nextLength;
                     position = 0;
                     fid ^= 1;
                 }
@@ -229,22 +255,26 @@ internal sealed class UvcDevice : UsbDevice
     {
         if (delivery.Pending.Bytes.IsEmpty)
         {
-            int count = Math.Min(Payload - 6, image!.Length - position);
+            int count = Math.Min(Payload - 6, imageLength - position);
             // A short payload that ends exactly on a packet boundary would need a USB ZLP.
             if (count < Payload - 6 && (count + 6) % 1024 == 0) count--;
-            bool end = position + count == image.Length;
+            bool end = position + count == imageLength;
             byte[] packet = GC.AllocateUninitializedArray<byte>(count + 6);
             packet[0] = 6;
             packet[1] = (byte)(0x84 | fid | (end ? 2 : 0));
             WriteUInt32LittleEndian(packet.AsSpan(2), pts);
-            image.AsSpan(position, count).CopyTo(packet.AsSpan(6));
+            image!.AsSpan(position, count).CopyTo(packet.AsSpan(6));
             position += count;
             delivery.Pending = new(packet, end);
         }
         var chunk = delivery.Pending;
         int take = Math.Min(length, chunk.Bytes.Length);
         delivery.Pending = new(chunk.Bytes[take..], chunk.End);
-        if (delivery.Pending.Bytes.IsEmpty && chunk.End) image = null;
+        if (delivery.Pending.Bytes.IsEmpty && chunk.End)
+        {
+            image = null;
+            imageLength = 0;
+        }
         return chunk.Bytes[..take];
     }
 
@@ -252,7 +282,7 @@ internal sealed class UvcDevice : UsbDevice
     {
         lock (delivery)
         {
-            if (!waiting && Environment.TickCount64 - lastRead >= 1000) Stop();
+            if (!waiting && image == null && Environment.TickCount64 - lastRead >= 5000) Stop();
         }
     }
 
@@ -262,7 +292,27 @@ internal sealed class UvcDevice : UsbDevice
         delivery.Idle = null;
         delivery.Pending = default;
         image = null;
+        imageLength = 0;
+        stream.SetPreferRawMjpeg(false);
         stream.SetStreaming(false);
+    }
+
+    protected override void ResetDeviceState()
+    {
+        lock (delivery) Stop();
+    }
+
+    protected override void ClearEndpointHalt(byte endpoint)
+    {
+        if (endpoint == 0x81)
+        {
+            lock (delivery)
+            {
+                image = null;
+                imageLength = 0;
+                delivery.Pending = default;
+            }
+        }
     }
 
     protected override void Disconnect()

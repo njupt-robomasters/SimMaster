@@ -8,6 +8,7 @@ internal sealed class U3vBlock
 {
     private readonly byte[] trailer = new byte[32];
     private readonly byte[] pixels;
+    private readonly int pixelLength;
     private readonly int transferSize, transferCount, final1, final2;
     private int index, offset;
     private ReadOnlyMemory<byte> pending;
@@ -16,8 +17,12 @@ internal sealed class U3vBlock
     public bool Done => sendingTrailer && pending.IsEmpty;
 
     public U3vBlock(ulong id, IndustrialFrame frame, int format, byte[] pixels, U3vRegisters registers)
+        : this(id, frame, format, pixels, pixels.Length, registers) { }
+
+    public U3vBlock(ulong id, IndustrialFrame frame, int format, byte[] pixels, int pixelLength, U3vRegisters registers)
     {
         this.pixels = pixels;
+        this.pixelLength = Math.Clamp(pixelLength, 0, pixels.Length);
         byte[] leader = new byte[52];
         "U3VL"u8.CopyTo(leader);
         WriteUInt16LittleEndian(leader.AsSpan(6), (ushort)leader.Length);
@@ -32,7 +37,7 @@ internal sealed class U3vBlock
         "U3VT"u8.CopyTo(trailer);
         WriteUInt16LittleEndian(trailer.AsSpan(6), (ushort)trailer.Length);
         WriteUInt64LittleEndian(trailer.AsSpan(8), id);
-        WriteInt64LittleEndian(trailer.AsSpan(20), pixels.Length);
+        WriteInt64LittleEndian(trailer.AsSpan(20), this.pixelLength);
         WriteInt32LittleEndian(trailer.AsSpan(28), frame.Height);
         transferSize = registers.TransferSize;
         transferCount = registers.TransferCount;
@@ -44,7 +49,7 @@ internal sealed class U3vBlock
     {
         if (pending.IsEmpty)
         {
-            if (offset == pixels.Length)
+            if (offset == pixelLength)
             {
                 sendingTrailer = true;
                 pending = trailer;
@@ -52,7 +57,7 @@ internal sealed class U3vBlock
             else
             {
                 int request = index < transferCount ? transferSize : index == transferCount ? final1 : final2;
-                int remaining = pixels.Length - offset;
+                int remaining = pixelLength - offset;
                 int take = request > 0 ? Math.Min(request, remaining) : remaining;
                 pending = pixels.AsMemory(offset, take);
                 offset += take;
