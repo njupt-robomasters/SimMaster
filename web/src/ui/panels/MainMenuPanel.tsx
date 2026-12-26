@@ -313,13 +313,13 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               <div className="min-w-0">
                 <span
                   data-brand-tagline
-                  className={`block w-fit font-bold leading-snug bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent pr-1 ${
+                  className={`block w-fit font-bold leading-snug bg-gradient-to-r from-[#22D3EE] via-[#67E8F9] to-[#BAE6FD] bg-clip-text text-transparent pr-1 ${
                     isEn
                       ? 'text-[11.5px] sm:text-[12.5px] tracking-[0.02em]'
                       : 'text-[15.5px] sm:text-[17px] tracking-[0.16em]'
                   }`}
                   style={{
-                    filter: 'drop-shadow(0 1px 6px rgba(180, 215, 245, 0.18))',
+                    filter: 'drop-shadow(0 0 10px rgba(0, 212, 255, 0.34))',
                   }}
                 >
                   {t('web.brand.tagline')}

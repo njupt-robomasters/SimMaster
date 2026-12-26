@@ -261,13 +261,13 @@ export function SplashView({
               <span
                 data-brand-tagline
                 data-splash-tagline
-                className={`block font-bold leading-snug bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent ${
+                className={`block font-bold leading-snug bg-gradient-to-r from-[#22D3EE] via-[#67E8F9] to-[#BAE6FD] bg-clip-text text-transparent ${
                   isEn
                     ? 'text-[12px] sm:text-[13px] tracking-[0.03em]'
                     : 'text-[15.5px] sm:text-[17px] tracking-[0.16em] pl-[0.16em]'
                 }`}
                 style={{
-                  filter: 'drop-shadow(0 1px 8px rgba(180, 215, 245, 0.22))',
+                  filter: 'drop-shadow(0 0 10px rgba(0, 212, 255, 0.34))',
                 }}
               >
                 {t('web.brand.tagline')}
