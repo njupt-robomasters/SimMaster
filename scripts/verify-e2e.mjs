@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Comprehensive End-to-End Verification Suite for SimMaster-Web.
+ * Comprehensive End-to-End Verification Suite for SimMaster.
  * - Uses strictly isolated random ports (port 0) and `tmp/verify/` so persistent preview server (8080) is untouched.
  * - Drives real headless Chrome via raw CDP over Node 24 WebSocket to capture visual screenshots and assert DOM/3D state.
  * - Spawns real compiled `.NET 8 SimMaster.Engine` on port 0 to verify WS handshake, single-controller lease takeover,

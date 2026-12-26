@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Declarative, reproducible SimMaster-Web asset compression & manifest builder.
+ * Declarative, reproducible SimMaster asset compression & manifest builder.
  * - Compresses GLB models with Meshopt (14-bit position quantization -> zero armor/arc distortion) + WebP textures.
  * - Converts heavy standalone PBR PNGs to WebP (configurable in asset-pipeline.config.json).
  * - Preserves all physics MJCF/STL, ELF firmware, i18n JSON, UI icons, stickers, SVG, audio, HDR.

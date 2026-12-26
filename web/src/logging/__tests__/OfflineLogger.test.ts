@@ -41,7 +41,7 @@ describe('OfflineLogger', () => {
 
     const fatalRec = records.find((r) => r.fatal);
     expect(fatalRec).toBeDefined();
-    expect(formatLogLine(fatalRec!)).toContain('[ERROR][FATAL][SimMaster.Web] [WebGL]');
+    expect(formatLogLine(fatalRec!)).toContain('[ERROR][FATAL][SimMaster] [WebGL]');
 
     // Switching level to Debug starts capturing Debug records.
     logger.setLevel('Debug');
@@ -152,9 +152,9 @@ describe('OfflineLogger', () => {
 
     const webZip = unzipSync(webBundle.zipBytes);
     const frontendLog = strFromU8(webZip['frontend.log']);
-    expect(frontendLog).toContain('SimMaster.Web v0.13.0 Diagnostic Log');
+    expect(frontendLog).toContain('SimMaster v0.13.0 Diagnostic Log');
     expect(frontendLog).toContain('gpu=NVIDIA RTX 4090');
-    expect(frontendLog).toContain('[ERROR][FATAL][SimMaster.Web] [Render] simulated fatal');
+    expect(frontendLog).toContain('[ERROR][FATAL][SimMaster] [Render] simulated fatal');
 
     const envJson = JSON.parse(strFromU8(webZip['environment.json']));
     expect(envJson.localEngineAttached).toBe(false);
