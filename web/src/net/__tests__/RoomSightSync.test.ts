@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SightGraphicPrimitive } from '@/contracts';
+import { IdentityService } from '@/identity/IdentityService';
+import { WebLocalSession } from '@/sim/WebLocalSession';
+import { LocalEngineClient } from '../LocalEngineClient';
+import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
+import { encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
+import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
+
+const arena = 'rmuc2027_7v7';
+const roomCode = '721563';
+const graphic: SightGraphicPrimitive = {
+  name: 1, layer: 0, type: 0, color: 0, width: 2,
+  x: 210, y: 20, endX: 290, endY: 20, radius: 0, startAngle: 0, endAngle: 0, fontSize: 0, text: '',
+};
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => { await Promise.all(cleanup.splice(0).map((dispose) => dispose())); });
+
+async function setup(hostId = 3) {
+  const bus = createFullMeshWebRtcBus();
+  let now = 10_000;
+  async function peer(peerId: string, robotId: number) {
+    const identity = new IdentityService({ storage: new MemoryStorage() });
+    await identity.createIdentity(peerId);
+    const mp = new UnifiedMultiplayerManager({
+      identityService: identity, localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: bus.makeLoader(peerId), hostMigrationConfig: { enableTimers: false },
+    });
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const bridge = new MultiplayerSessionBridge(mp, session, { nowFn: () => now, enableFallbackTimer: false });
+    cleanup.push(async () => { bridge.stop(); session.dispose(); await mp.dispose(); });
+    await session.startArena(arena, 'default_studio', 'wheel_leg', robotId);
+    bridge.start();
+    if (peerId === 'host') {
+      await mp.hostRoom({ roomCode, arenaId: arena, venueId: 'default_studio', roomName: 'Sight', robotId, broadcastInLobby: false });
+    } else {
+      await mp.joinRoomByCode(roomCode);
+      await vi.waitFor(() => expect(mp.getSnapshot().members.find((m) => m.peerId === peerId)?.isVerifiedIdentity).toBe(true));
+      expect(mp.selectSeat(robotId, robotId > 0 ? 0 : 1, 'wheel_leg').ok).toBe(true);
+      await vi.waitFor(() => expect(host.mp.getSnapshot().members.find((m) => m.peerId === peerId)?.robotId).toBe(robotId));
+    }
+    return { mp, session, bridge, pump: () => bridge.pumpNow(now, true), sight: () => session.getLatestMatchSnapshot().customUiGraphics };
+  }
+  const host = await peer('host', hostId);
+  const pilot = await peer('pilot', 103);
+  return { host, pilot, peer, bus, advance: (ms: number) => { now += ms; } };
+}
+
+describe('SightState 0x0301', () => {
+  it('relays only to authenticated spectators, refreshes late viewers and clears on empty frames, seat changes and departure', async () => {
+    const { host, pilot, peer, advance } = await setup();
+    const peerPlayer = await peer('other-player', 4);
+    const spectator = await peer('viewer', 0);
+    const otherFrames: SightStateMsg[] = [];
+    peerPlayer.mp.onEnvelope((_sender, _channel, env) => { if (env.sightState) otherFrames.push(env.sightState); });
+    spectator.session.setObservedRobotId(103);
+    spectator.session.setCameraMode(1);
+    host.session.setMcuCustomUiGraphics([{ ...graphic, name: 2 }]);
+    pilot.session.setMcuCustomUiGraphics([graphic]);
+    pilot.session.applyMcuDischargedShot(103, { x: -5, y: 2, z: 0.3 }, { x: 24, y: 0, z: 0 });
+    host.pump();
+    pilot.pump();
+    await vi.waitFor(() => expect(spectator.sight()).toEqual([graphic]));
+    expect(spectator.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeCloseTo(24);
+    expect(host.sight().map((g) => g.name)).toEqual([2]);
+    expect(pilot.sight()).toEqual([graphic]);
+    expect(otherFrames).toEqual([]);
+    spectator.session.setObservedRobotId(3);
+    expect(spectator.sight().map((g) => g.name)).toEqual([2]);
+
+    const late = await peer('late', 0);
+    late.session.setObservedRobotId(103);
+    advance(510);
+    pilot.pump();
+    await vi.waitFor(() => expect(late.sight()).toEqual([graphic]));
+    pilot.session.clearMcuCustomUiGraphics();
+    pilot.pump();
+    await vi.waitFor(() => expect(late.sight()).toEqual([]));
+    pilot.session.setMcuCustomUiGraphics([graphic]);
+    pilot.pump();
+    await vi.waitFor(() => expect(late.sight()).toEqual([graphic]));
+    pilot.mp.selectSeat(0, 1);
+    await vi.waitFor(() => expect(late.sight()).toEqual([]));
+    await spectator.mp.leaveRoom();
+    expect(spectator.sight()).toEqual([]);
+  });
+
+  it('checks the sender, channel, room, seat and epoch, assigns joinSeq, and retires stale overlays', async () => {
+    const { host, pilot, peer, bus, advance } = await setup(0);
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(103);
+    host.session.setObservedRobotId(103);
+    const room = host.mp.getSnapshot();
+    const message = {
+      roomId: room.roomId!, mapId: 0, robotId: 103, resetSequence: room.arenaEpoch, graphics: [graphic], joinSeq: 999,
+    };
+    const received: SightStateMsg[] = [];
+    viewer.mp.onEnvelope((_id, _channel, env) => { if (env.sightState) received.push(env.sightState); });
+    const wrongChannel = bus.endpoints.get('host')!.receivers.get('ch0-pose')!;
+    wrongChannel(encodeEnvelope({ sightState: message }), 'pilot');
+    viewer.mp.sendEnvelope({ sightState: message }, 'host');
+    pilot.mp.sendEnvelope({ sightState: message }, 'viewer');
+    for (const invalid of [
+      { robotId: 4 }, { resetSequence: room.arenaEpoch + 1 }, { mapId: 1 }, { roomId: 'old' },
+      { muzzleSpeed: -1 }, { graphics: [{ ...graphic, layer: 10 }] }, { graphics: Array(513).fill(graphic) },
+    ]) pilot.mp.sendEnvelope({ sightState: { ...message, ...invalid } }, 'host');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(received).toEqual([]);
+    expect(host.sight()).toEqual([]);
+    pilot.mp.sendEnvelope({ sightState: message }, 'host');
+    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
+    expect(host.sight()).toEqual([graphic]);
+    expect(received).toHaveLength(1);
+    expect(received[0].joinSeq).toBe(room.members.find((m) => m.peerId === 'pilot')!.joinSeq);
+    expect(received[0].joinSeq).not.toBe(999);
+    advance(2100);
+    viewer.pump();
+    host.pump();
+    expect(viewer.sight()).toEqual([]);
+    expect(host.sight()).toEqual([]);
+  });
+
+  it('refreshes the viewer immediately after an authority transfer', async () => {
+    const { host, pilot, peer } = await setup();
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(103);
+    pilot.session.setMcuCustomUiGraphics([graphic]);
+    pilot.pump();
+    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
+    expect(host.mp.transferHost('pilot')).toBe(true);
+    await vi.waitFor(() => expect(pilot.mp.getSnapshot().isHost).toBe(true));
+    pilot.pump();
+    await vi.waitFor(() => expect(viewer.sight()).toEqual([graphic]));
+  });
+});

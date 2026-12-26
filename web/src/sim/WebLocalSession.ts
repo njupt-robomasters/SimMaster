@@ -39,7 +39,7 @@ import type { RemoteRobotMotionTarget, RobotSpawnPose } from './physics/Kinemati
 import { PhysicsBridge, type ExternalLocalPose, type PhysicsErrorInfo } from './physics/PhysicsBridge';
 import { DirectControlProvider } from './control/DirectControlProvider';
 import { McuHilControlProvider } from './control/McuHilControlProvider';
-import { RemotePeerControlProvider } from './control/RemotePeerControlProvider';
+import { RemotePeerControlProvider, type RemoteSight } from './control/RemotePeerControlProvider';
 import type { ControlInputSink, LocalControlProvider } from './control/RobotControlProvider';
 import {
   CameraStateMachine,
@@ -84,7 +84,7 @@ export { ArenaPropController, arenaPropCommandToProto };
 interface SessionControlProviders {
   direct: LocalControlProvider;
   mcu: Pick<McuHilControlProvider, 'step' | 'reset' | 'routeInput' | 'ingest' | 'setPose' | 'hasPose' | 'getTelemetry'>;
-  remote: Pick<RemotePeerControlProvider, 'step' | 'reset' | 'bind'>;
+  remote: Pick<RemotePeerControlProvider, 'step' | 'reset' | 'bind' | 'getSight' | 'setSight'>;
 }
 
 export interface WebLocalSessionOptions {
@@ -490,7 +490,15 @@ export class WebLocalSession implements ISimulationSession {
 
   setRemoteMotionProvider(provider: (() => readonly RemoteRobotMotionTarget[]) | null): void {
     if (provider) this.providers.remote.bind(provider);
-    else this.providers.remote.reset();
+    else {
+      this.providers.remote.reset();
+      if (this.isSpectator) this.latestMatchSnapshot = this.buildMatchSnapshot();
+    }
+  }
+
+  setRemoteSight(robotId: number, sight: RemoteSight | null): void {
+    this.providers.remote.setSight(robotId, sight);
+    if (this.isSpectator && this.observedRobotId === robotId) this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
 
   /**
@@ -2477,10 +2485,12 @@ export class WebLocalSession implements ISimulationSession {
       viewedRobotId > 0
         ? (viewedRobotBase?.lastShotSpeedMps ?? this.lastShotSpeedByRobot.get(viewedRobotId) ?? 0)
         : 0;
+    const remoteSight = this.isSpectator ? this.providers.remote.getSight(viewedRobotId) : undefined;
     const base: WebMatchSnapshot = {
       ...rawBase,
       robots: enrichedBaseRobots,
-      muzzleSpeedMps: resolvedMuzzleSpeedMps,
+      muzzleSpeedMps: remoteSight === undefined ? resolvedMuzzleSpeedMps : remoteSight?.muzzleSpeedMps ?? 0,
+      customUiGraphics: this.isSpectator ? remoteSight?.graphics ?? [] : rawBase.customUiGraphics,
     };
     const tick = this.authoritativeMatchTick;
     if (!tick) return base;

@@ -321,6 +321,7 @@ export function createHostMember(
 
   return {
     peerId: 'host',
+    joinSeq: 1,
     publicPlayerId: id.publicPlayerId,
     displayName: id.displayName,
     role,

@@ -45,6 +45,8 @@ export interface RoomMemberView {
   isAdmin: boolean;
   isOnline: boolean;
   isVerifiedIdentity: boolean;
+  /** Assigned by the room authority after identity verification. */
+  joinSeq?: number;
   natType?: NatType;
   connectionPath: PeerConnectionPath;
   rttMs: number;
