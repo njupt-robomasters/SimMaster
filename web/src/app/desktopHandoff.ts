@@ -7,7 +7,7 @@ export const DESKTOP_HANDOFF_SCHEME = 'simmaster://handoff';
 export const DESKTOP_HANDOFF_URL_MAX_LENGTH = 2048;
 export const DESKTOP_HANDOFF_MAX_AGE_MS = 10 * 60 * 1000;
 
-export type DesktopHandoffTargetFeature = 'arena' | 'mcu' | 'sensors' | 'simrender';
+export type DesktopHandoffTargetFeature = 'arena' | 'mcu' | 'sensors' | 'render';
 
 export interface DesktopHandoffPayload {
   handoffId: string;
@@ -51,7 +51,7 @@ const VALID_ARENAS = new Set<string>(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3'
 const VALID_VENUES = new Set<string>(['default_studio', 'none']);
 const VALID_SCREENS = new Set<string>(['menu', 'solo-setup', 'solo', 'lobby', 'room', 'arena']);
 const VALID_TEAMS = new Set<string>(['red', 'blue', 'spectator']);
-const VALID_FEATURES = new Set<string>(['arena', 'mcu', 'sensors', 'simrender']);
+const VALID_FEATURES = new Set<string>(['arena', 'mcu', 'sensors', 'render']);
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_PROFILE_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -414,7 +414,7 @@ export function formatHandoffFeatureLabelZh(feature: DesktopHandoffTargetFeature
       return '硬件电控仿真';
     case 'sensors':
       return '本地传感器接入';
-    case 'simrender':
+    case 'render':
       return '光追渲染器';
     case 'arena':
     default:

@@ -3,7 +3,7 @@ using System.Text;
 namespace SimMaster.Engine.Services;
 
 /// <summary>
-/// Thread-safe bounded rolling log buffer used to collect Engine, Renode, and SimRender logs
+/// Thread-safe bounded rolling log buffer used to collect Engine, Renode, and render logs
 /// for diagnostics and logs.bundleRequest without unbounded memory growth.
 /// </summary>
 public sealed class RollingLogBuffer

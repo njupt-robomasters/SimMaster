@@ -266,20 +266,20 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
 });
 
 describe('Part 4 (WT-58): 光追渲染器 label, instant 启动中… feedback, GPU selector visibility & legacy format', () => {
-  it('completely hides 当前显卡 and restart banner on WebGPU/WebGL2, and shows legacy-formatted SimRender adapters on 光追渲染器', () => {
+  it('completely hides 当前显卡 and restart banner on WebGPU/WebGL2, and shows legacy-formatted native render adapters on 光追渲染器', () => {
     useAppStore.getState().patchCapabilities({
       isElectronShell: true,
       localEngineConnected: true,
-      canUseNativeSimRender: true,
-      availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
+      canUseNativeRender: true,
+      availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
     });
-    useAppStore.getState().setSimRenderStatus({
+    useAppStore.getState().setRenderStatus({
       available: true,
       running: true,
       shmName: 'simmaster_fb_1',
       width: 1920,
       height: 1080,
-      backendName: 'SimRender · D3D12',
+      backendName: 'Render · D3D12',
       activeGpu: 'NVIDIA GeForce RTX 4090',
       activeAdapterIndex: 1,
       adapterDetails: [
@@ -300,12 +300,12 @@ describe('Part 4 (WT-58): 光追渲染器 label, instant 启动中… feedback, 
     expect(container.textContent).toContain('光追渲染器');
     expect(container.textContent).not.toContain('本地渲染器');
     expect(container.querySelector('select[aria-label="当前显卡"]')).toBeNull();
-    expect(container.querySelector('[data-simrender-gpu-section]')).toBeNull();
+    expect(container.querySelector('[data-native-render-gpu-section]')).toBeNull();
     expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
 
     // 2. While 光追渲染器 is starting: displays 光追渲染器 (启动中…) with WebGPU/WebGL2 still clickable
     act(() => {
-      useAppStore.getState().setSimRenderStarting(true);
+      useAppStore.getState().setRenderStarting(true);
     });
     const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]');
     expect(startingTab).not.toBeNull();
@@ -317,8 +317,8 @@ describe('Part 4 (WT-58): 光追渲染器 label, instant 启动中… feedback, 
 
     // 3. When 光追渲染器 is active: 当前显卡 appears with exact legacy format, defaults to discrete GPU, zero 自动选择显卡, zero restart banner
     act(() => {
-      useAppStore.getState().setSimRenderStarting(false);
-      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
+      useAppStore.getState().setRenderStarting(false);
+      useAppStore.getState().setActiveRenderBackendId('render-shm');
     });
     const gpuSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
     expect(gpuSelect).not.toBeNull();

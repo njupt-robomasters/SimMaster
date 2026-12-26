@@ -7,19 +7,19 @@ namespace SimMaster.Engine.Services;
 /// <summary>
 /// Cross-platform local GPU adapter enumerator returning GpuAdapterInfoDto matching IRenderBackend.ts.
 /// Uses fast OS-native sources (Windows display adapter registry, Linux /sys/class/drm) and
-/// merges live SimRender adapter details when available.
+/// merges live native render adapter details when available.
 /// </summary>
 public static class GpuEnumerator
 {
     private static readonly object CacheLock = new();
     private static IReadOnlyList<GpuAdapterInfoDto>? _cached;
 
-    public static IReadOnlyList<GpuAdapterInfoDto> Enumerate(IReadOnlyList<GpuAdapterDetail>? simRenderAdapters = null, int activeSimRenderIndex = 0)
+    public static IReadOnlyList<GpuAdapterInfoDto> Enumerate(IReadOnlyList<GpuAdapterDetail>? renderAdapters = null, int activeRenderIndex = 0)
     {
-        if (simRenderAdapters is { Count: > 0 })
+        if (renderAdapters is { Count: > 0 })
         {
-            var merged = new List<GpuAdapterInfoDto>(simRenderAdapters.Count);
-            foreach (var d in simRenderAdapters)
+            var merged = new List<GpuAdapterInfoDto>(renderAdapters.Count);
+            foreach (var d in renderAdapters)
             {
                 var vendor = ClassifyVendor(d.Name, null);
                 var kind = d.Type.ToLowerInvariant() switch
@@ -34,7 +34,7 @@ public static class GpuEnumerator
                     Name: d.Name,
                     Vendor: vendor,
                     Kind: kind,
-                    IsActive: d.Index == activeSimRenderIndex,
+                    IsActive: d.Index == activeRenderIndex,
                     HwRtCapable: d.HwRtCapable));
             }
             return merged;

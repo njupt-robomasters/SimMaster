@@ -42,7 +42,7 @@
 
 ---
 
-## 2. Native 3D Rendering Engine (`SimRender` · C++17 / HLSL)
+## 2. Native 3D Rendering Engine (`render` · C++17 / HLSL)
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
@@ -54,7 +54,7 @@
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
 | DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows only) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice (DiligentCore)**：SimRender 静态链接了基于 Apache License 2.0 发布的 DiligentCore，完整协议文本见 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice (DiligentCore)**：render 静态链接了基于 Apache License 2.0 发布的 DiligentCore，完整协议文本见 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 

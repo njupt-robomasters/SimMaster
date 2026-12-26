@@ -79,7 +79,7 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'sensors.configure',
   'sensors.wslList',
   'net.relayFrame',
-  'render.simRenderConfigure',
+  'render.configure',
   'logs.bundleRequest',
 ] as const;
 
@@ -103,7 +103,7 @@ export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
   'sensors.status',
   'sensors.wslList',
   'net.relayFrame',
-  'render.simRenderStatus',
+  'render.status',
   'logs.bundleResponse',
 ] as const;
 
@@ -140,7 +140,7 @@ export interface EngineErrorPayload {
   requestType?: string | null;
 }
 
-export interface SimRenderAdapterDetail {
+export interface RenderAdapterDetail {
   index: number;
   name: string;
   type: string;
@@ -148,19 +148,19 @@ export interface SimRenderAdapterDetail {
   hwRtCapable: boolean;
 }
 
-export interface SimRenderStatus {
+export interface RenderStatus {
   available: boolean;
   running: boolean;
   shmName: string;
   width: number;
   height: number;
-  backendName: string; // e.g. "SimRender · D3D12" or "SimRender · Vulkan"
+  backendName: string; // e.g. "Render · D3D12" or "Render · Vulkan"
   activeGpu: string;
   activeAdapterIndex?: number;
-  adapterDetails?: SimRenderAdapterDetail[] | null;
-  /** Optional real GPU utilization percentage (0..100) reported by native SimRender telemetry. */
+  adapterDetails?: RenderAdapterDetail[] | null;
+  /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */
   gpuUtilizationPct?: number | null;
-  /** Optional real per-frame render work duration in ms reported by native SimRender telemetry. */
+  /** Optional real per-frame render work duration in ms reported by native render telemetry. */
   renderWorkMs?: number | null;
 }
 
@@ -172,7 +172,7 @@ export interface EngineWelcomePayload {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  simRender: SimRenderStatus;
+  render: RenderStatus;
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
   systemUserName?: string;
@@ -442,7 +442,7 @@ export interface SensorsConfigurePayload {
   cameraWidth?: number | null;
   cameraHeight?: number | null;
   cameraFps?: number | null;
-  cameraSource?: 'threejs-stream' | 'simrender-shm' | null;
+  cameraSource?: 'threejs-stream' | 'render-shm' | null;
   selectedWslDistro?: string | null;
   mid360UdpEnabled?: boolean | null;
   mid360TargetHost?: string | null;
@@ -483,11 +483,11 @@ export interface EngineNetRelayPayload {
 export interface EngineLogsBundleResp {
   engineLogText: string;
   renodeLogText: string;
-  simRenderLogText: string;
+  renderLogText: string;
   generatedAtIso: string;
 }
 
-export interface EngineSimRenderConfigurePayload {
+export interface EngineRenderConfigurePayload {
   enabled: boolean;
   width: number;
   height: number;
@@ -501,7 +501,7 @@ export interface EngineStatePushPayload {
   match?: MatchSnapshot;
   mcuBoards?: McuBoardTelemetry[];
   sensors?: SensorsBridgeStatus;
-  simRender?: SimRenderStatus;
+  render?: RenderStatus;
   systemUserName?: string;
 }
 
@@ -528,7 +528,7 @@ export interface LocalEngineClientPayloadMap {
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
   'net.relayFrame': EngineNetRelayPayload;
-  'render.simRenderConfigure': EngineSimRenderConfigurePayload;
+  'render.configure': EngineRenderConfigurePayload;
   'logs.bundleRequest': Record<string, never>;
 }
 
@@ -545,7 +545,7 @@ export interface LocalEngineServerPayloadMap {
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
   'net.relayFrame': EngineNetRelayPayload;
-  'render.simRenderStatus': SimRenderStatus;
+  'render.status': RenderStatus;
   'logs.bundleResponse': EngineLogsBundleResp;
 }
 

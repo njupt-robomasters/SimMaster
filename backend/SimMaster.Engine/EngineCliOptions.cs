@@ -11,7 +11,7 @@ public sealed record EngineCliOptions
     public int? Port { get; init; }
     public string? AssetsDir { get; init; }
     public string? RenodeDir { get; init; }
-    public string? SimRenderPath { get; init; }
+    public string? RenderPath { get; init; }
     public string? ConfigDir { get; init; }
     public string? LogDir { get; init; }
     public bool LoopbackOnly { get; init; }
@@ -26,7 +26,7 @@ public sealed record EngineCliOptions
         int? port = null;
         string? assetsDir = null;
         string? renodeDir = null;
-        string? simRenderPath = null;
+        string? renderPath = null;
         string? configDir = null;
         string? logDir = null;
         bool loopbackOnly = false;
@@ -66,8 +66,8 @@ public sealed record EngineCliOptions
                 case "--renode-dir":
                     if (TryReadNext(args, ref i, out var r)) renodeDir = Path.GetFullPath(r);
                     break;
-                case "--simrender-path":
-                    if (TryReadNext(args, ref i, out var s)) simRenderPath = Path.GetFullPath(s);
+                case "--render-path":
+                    if (TryReadNext(args, ref i, out var s)) renderPath = Path.GetFullPath(s);
                     break;
                 case "--config-dir":
                     if (TryReadNext(args, ref i, out var c)) configDir = Path.GetFullPath(c);
@@ -86,8 +86,8 @@ public sealed record EngineCliOptions
                         assetsDir = Path.GetFullPath(arg["--assets-dir=".Length..]);
                     else if (arg.StartsWith("--renode-dir=", StringComparison.Ordinal))
                         renodeDir = Path.GetFullPath(arg["--renode-dir=".Length..]);
-                    else if (arg.StartsWith("--simrender-path=", StringComparison.Ordinal))
-                        simRenderPath = Path.GetFullPath(arg["--simrender-path=".Length..]);
+                    else if (arg.StartsWith("--render-path=", StringComparison.Ordinal))
+                        renderPath = Path.GetFullPath(arg["--render-path=".Length..]);
                     else if (arg.StartsWith("--config-dir=", StringComparison.Ordinal))
                         configDir = Path.GetFullPath(arg["--config-dir=".Length..]);
                     else if (arg.StartsWith("--log-dir=", StringComparison.Ordinal))
@@ -101,7 +101,7 @@ public sealed record EngineCliOptions
             Port = port,
             AssetsDir = assetsDir,
             RenodeDir = renodeDir,
-            SimRenderPath = simRenderPath,
+            RenderPath = renderPath,
             ConfigDir = configDir,
             LogDir = logDir,
             LoopbackOnly = loopbackOnly,
@@ -133,7 +133,7 @@ public sealed record EngineCliOptions
           --port <port>             Loopback HTTP/WebSocket port (default: 18740, fallback 18740..18744; 0 for ephemeral)
           --assets-dir <path>       Path to shared simulation assets directory
           --renode-dir <path>       Path to portable Renode runtime directory
-          --simrender-path <path>   Path to native SimRender executable
+          --render-path <path>      Path to native render executable
           --config-dir <path>       Directory for persisted configuration and runtime state
           --log-dir <path>          Directory for rolling engine and subsystem log files
           --loopback-only           Restrict sensor routing and renderer helpers to loopback interfaces

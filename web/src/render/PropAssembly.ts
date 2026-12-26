@@ -124,7 +124,7 @@ const _tmpLocal = new THREE.Matrix4();
 const _tmpRot = new THREE.Matrix4();
 const _tmpPivotOffset = new THREE.Vector3();
 
-// Saturated linear team & status colors matching SimRender/shaders/props.hlsli:75-77,
+// Saturated linear team & status colors matching backend/render/shaders/props.hlsli:75-77,
 // with green LED strips unified to the HUD `已脱战` (#1CE08A) emerald palette.
 const _tmpTeamRed = new THREE.Color(1.0, 0.005, 0.002);
 const _tmpTeamBlue = new THREE.Color(0.006, 0.055, 1.0);
@@ -203,7 +203,7 @@ function redrawPropHpColumnStrip(strip: PropHpColumnStrip, fraction: number): vo
 
 /**
  * Synthesize vertical Y-span UVs on `Base light core` (`lightRole === 3`) meshes
- * matching `SimRender/shaders/props.hlsli:245` (`span = (0.7096, 1.0086)`).
+ * matching `backend/render/shaders/props.hlsli:245` (`span = (0.7096, 1.0086)`).
  */
 export function ensureBaseCoreVerticalUvs(mesh: THREE.Mesh): PropHpColumnStrip | undefined {
   const posAttr = mesh.geometry?.getAttribute('position');
@@ -272,7 +272,7 @@ export class PropAssembly {
       pos = end + 1;
 
       if (!tag || tag.startsWith('?') || tag.startsWith('!')) continue;
-      // Split strictly on whitespace (matching SimRender/core/props_mjcf.cpp:167)
+      // Split strictly on whitespace (matching backend/render/core/props_mjcf.cpp:167)
       // so closing tags like "/body" preserve their leading slash!
       const spaceIdx = tag.search(/\s/);
       let element = spaceIdx >= 0 ? tag.slice(0, spaceIdx) : tag;
@@ -478,7 +478,7 @@ export function configurePropRoleMaterial(
   hpColumnStrip?: PropHpColumnStrip,
 ): void {
   if (lightRole === 10) {
-    // Crystal sleeve: translucent optical polycarbonate cylinder (SimRender/shaders/forward.hlsl:4-42)
+    // Crystal sleeve: translucent optical polycarbonate cylinder (backend/render/shaders/forward.hlsl:4-42)
     material.transparent = true;
     material.depthWrite = false;
     material.opacity = 0.38;
@@ -532,8 +532,8 @@ export function configurePropRoleMaterial(
 }
 
 /**
- * Update emissive states on interactive prop LEDs matching `SimRender/shaders/props.hlsli:157-274`,
- * `SimRender/core/props.hpp:9-60`, and official 2027 prop lighting rules:
+ * Update emissive states on interactive prop LEDs matching `backend/render/shaders/props.hlsli:157-274`,
+ * `backend/render/core/props.hpp:9-60`, and official 2027 prop lighting rules:
  *  - role 1, 14: Power rune blades, center R hub, and 5 target bullseyes (100% OFF when idle!)
  *  - role 6: Outpost green dart indicator (ALWAYS crisp emerald when alive)
  *  - role 4, 16: Outpost team armor & status bar LEDs

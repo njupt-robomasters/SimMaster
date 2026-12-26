@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace SimMaster.Core;
 
 /// <summary>
-/// Persisted in settings.json and pushed to SimRender via render.applySettings JSON-RPC.
+/// Persisted in settings.json and pushed to render via render.applySettings JSON-RPC.
 /// </summary>
 public sealed class RenderSettings
 {

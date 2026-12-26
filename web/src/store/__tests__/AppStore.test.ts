@@ -35,9 +35,9 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     isElectronShell: true,
     canRunRenodeMcu: true,
     canBridgeWslSensors: true,
-    canUseNativeSimRender: true,
+    canUseNativeRender: true,
     allowDirectControlInRoom: true,
-    availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
+    availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
     hasWebGpu: true,
     isSecureContext: true,
   },
@@ -53,13 +53,13 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     { id: 'gpu-0', name: 'RTX 4090', vendor: 'NVIDIA', kind: 'discrete', isActive: true },
     { id: 'gpu-1', name: 'Intel UHD', vendor: 'Intel', kind: 'integrated' },
   ],
-  simRender: {
+  render: {
     available: true,
     running: false,
     shmName: 'sm-shm-1',
     width: 1920,
     height: 1080,
-    backendName: 'SimRender · D3D12',
+    backendName: 'Render · D3D12',
     activeGpu: 'RTX 4090',
   },
   sensors: {
@@ -124,10 +124,10 @@ describe('useAppStore capability gating & state transitions', () => {
     useAppStore.getState().setControlSource('mcu');
     expect(useAppStore.getState().controlSource).toBe('mcu');
 
-    useAppStore.getState().setActiveRenderBackendId('simrender-shm');
-    expect(useAppStore.getState().activeRenderBackendId).toBe('simrender-shm');
+    useAppStore.getState().setActiveRenderBackendId('render-shm');
+    expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm');
 
-    // Disconnecting engine automatically resets capabilities, falls back MCU->direct and simrender->webgpu
+    // Disconnecting engine automatically resets capabilities, falls back MCU->direct and render-shm->webgpu
     useAppStore.getState().clearLocalEngineConnection();
     const after = useAppStore.getState();
     expect(after.capabilities.localEngineConnected).toBe(false);

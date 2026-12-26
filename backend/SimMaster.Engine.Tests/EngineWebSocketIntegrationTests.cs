@@ -121,7 +121,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.True(welcome2.Capabilities.IsElectronShell);
 
         // Follower attempting write gets control.rejected
-        await SendEnvelopeAsync(ws2, "req-deny", "render.simRenderConfigure", new EngineSimRenderConfigurePayload(false, 1280, 720));
+        await SendEnvelopeAsync(ws2, "req-deny", "render.configure", new EngineRenderConfigurePayload(false, 1280, 720));
         var rejectedEnv = await ReceiveTypeAsync(ws2, "control.rejected");
         Assert.Equal("req-deny", rejectedEnv.Id);
 
@@ -159,7 +159,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
 
-        // 6. Verify logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.simRenderConfigure + net.relayFrame
+        // 6. Verify logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure + net.relayFrame
         await SendEnvelopeAsync(ws2, "req-logs", "logs.bundleRequest", new { });
         var logsResp = (await ReceiveTypeAsync(ws2, "logs.bundleResponse", e => e.Id == "req-logs"))
             .Payload.Deserialize<EngineLogsBundleResp>(EngineJson.Options)!;
@@ -177,9 +177,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         Assert.NotNull(ocdResp.Boards);
 
-        await SendEnvelopeAsync(ws2, "req-sr-off", "render.simRenderConfigure", new EngineSimRenderConfigurePayload(false, 1280, 720));
-        var srResp = (await ReceiveTypeAsync(ws2, "render.simRenderStatus", e => e.Id == "req-sr-off"))
-            .Payload.Deserialize<SimRenderStatusDto>(EngineJson.Options)!;
+        await SendEnvelopeAsync(ws2, "req-sr-off", "render.configure", new EngineRenderConfigurePayload(false, 1280, 720));
+        var srResp = (await ReceiveTypeAsync(ws2, "render.status", e => e.Id == "req-sr-off"))
+            .Payload.Deserialize<RenderStatusDto>(EngineJson.Options)!;
         Assert.False(srResp.Running);
 
         var relayData = Convert.ToBase64String(Encoding.UTF8.GetBytes("hello-peer"));
@@ -229,9 +229,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void SimRenderProcessManager_AcceptsCompressedPrimaryAssetsNatively_AndFailsFastWhenFieldMissing()
+    public void RenderProcessManager_AcceptsCompressedPrimaryAssetsNatively_AndFailsFastWhenFieldMissing()
     {
-        var resourcesRoot = Path.Combine(_tempRoot, "packaged-simrender", "resources");
+        var resourcesRoot = Path.Combine(_tempRoot, "packaged-render", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
         var renderDir = Path.Combine(resourcesRoot, "runtime", "render");
         var webAssetsRoot = Path.Combine(resourcesRoot, "app", "web", "assets");
@@ -241,7 +241,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Directory.CreateDirectory(renderDir);
         Directory.CreateDirectory(Path.GetDirectoryName(webAssetsField)!);
 
-        var fakeExe = Path.Combine(renderDir, SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
+        var fakeExe = Path.Combine(renderDir, SimMaster.Core.Platform.PlatformServices.Executable("render"));
         File.WriteAllText(fakeExe, "stub");
 
         // Primary compressed GLB declaring EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization
@@ -250,26 +250,26 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
 
-        var (resolved, compatible) = SimRenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
+        var (resolved, compatible) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
         Assert.True(compatible);
         Assert.Equal(Path.GetFullPath(webAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
 
-        // Explicit SIMMASTER_SIMRENDER_ASSETS_DIR override still takes precedence when configured
-        var customDir = Path.Combine(_tempRoot, "custom-simrender-assets");
+        // Explicit SIMMASTER_RENDER_ASSETS_DIR override still takes precedence when configured
+        var customDir = Path.Combine(_tempRoot, "custom-render-assets");
         var customField = Path.Combine(customDir, "arenas", "rmuc2027_7v7", "field.glb");
         Directory.CreateDirectory(Path.GetDirectoryName(customField)!);
         WriteMinimalGlb(customField, "{\"asset\":{\"version\":\"2.0\"}}");
-        var prevEnv = Environment.GetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR");
+        var prevEnv = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR", customDir);
-            var (overrideResolved, overrideCompat) = SimRenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
+            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", customDir);
+            var (overrideResolved, overrideCompat) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
             Assert.True(overrideCompat);
             Assert.Equal(Path.GetFullPath(customDir), Path.GetFullPath(overrideResolved.AssetsRootDir!));
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR", prevEnv);
+            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", prevEnv);
         }
 
         // Truly missing field.glb in an isolated directory must still report incompatible
@@ -277,14 +277,14 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         try
         {
             var isoAssetsDir = Path.Combine(isolatedRoot, "resources", "app", "web", "assets");
-            var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
+            var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("render"));
             Directory.CreateDirectory(isoAssetsDir);
             Directory.CreateDirectory(Path.GetDirectoryName(isoRenderExe)!);
             File.WriteAllText(isoRenderExe, "stub");
 
             var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(isoAssetsDir);
             var isoPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: Path.Combine(isolatedRoot, "resources", "runtime", "engine"));
-            var (_, isoCompat) = SimRenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
+            var (_, isoCompat) = RenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
             Assert.False(isoCompat);
         }
         finally

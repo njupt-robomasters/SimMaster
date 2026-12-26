@@ -10,7 +10,7 @@ public enum CameraMode
     FreeFly
 }
 
-public readonly record struct SimRenderCameraPose(
+public readonly record struct RenderCameraPose(
     float EyeX,
     float EyeY,
     float EyeZ,

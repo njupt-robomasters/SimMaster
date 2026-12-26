@@ -37,7 +37,7 @@ public static class ChildProcessGuard
         if (OperatingSystem.IsLinux())
         {
             var helper = Path.Combine(AppContext.BaseDirectory, "sim-child");
-            // Test hosts run outside runtime/app or runtime/engine. Renode and SimRender are siblings.
+            // Test hosts run outside runtime/app or runtime/engine. Renode and render are siblings.
             if (!File.Exists(helper) && Path.IsPathFullyQualified(info.FileName))
             {
                 var dir = Path.GetDirectoryName(info.FileName)!;

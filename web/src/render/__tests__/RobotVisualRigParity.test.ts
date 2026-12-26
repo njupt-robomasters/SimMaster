@@ -243,7 +243,7 @@ function findRobotMesh(scene: THREE.Scene, robotId: number, matName: string): TH
   return found;
 }
 
-describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos', () => {
+describe('RobotVisualRig parity with native render & real RMUC robot photos', () => {
   it('restrains gameplay LED emissive overdrive to prevent red/blue bloom washout while preserving aimbot visibility', async () => {
     // Gameplay LED drives stay above peak bloom threshold (1.85) for crisp studio glow,
     // yet strictly restrained (<= 4.5) so bloom excess is >4.5x lower than old 9.0/12.0 blowout!
@@ -292,7 +292,7 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
     }
   });
 
-  it('implements all 10 mutually exclusive LI01 light bar states 1:1 with SimRender (ZERO yellow blinking)', async () => {
+  it('implements all 10 mutually exclusive LI01 light bar states 1:1 with native render (ZERO yellow blinking)', async () => {
     const fixture = await createMockRobotRig({});
     try {
       const sync = (patch: Partial<RenderRobotState>, timeMs = 1000) => {
@@ -517,7 +517,7 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
       const clearanceAboveRoof = enemyBar.position.y - (0.568 - 0.2);
       expect(clearanceAboveRoof).toBeGreaterThanOrEqual(0.10);
       expect(clearanceAboveRoof).toBeLessThanOrEqual(0.15);
-      // Bottom edge clearance above roof stays snugly aligned with Native SimRender (0.082 m)
+      // Bottom edge clearance above roof stays snugly aligned with native render (0.082 m)
       const bottomEdgeAboveRoof = clearanceAboveRoof - enemyBar.scale.y * 0.5;
       expect(bottomEdgeAboveRoof).toBeGreaterThanOrEqual(0.07);
       expect(bottomEdgeAboveRoof).toBeLessThanOrEqual(0.10);

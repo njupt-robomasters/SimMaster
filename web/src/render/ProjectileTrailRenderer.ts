@@ -11,7 +11,7 @@ export const SHUTTER_DT_SEC = 1 / 60;
 export const STREAK_MIN_LENGTH_M = 0.035;
 export const STREAK_MAX_LENGTH_M = 0.55;
 
-// Calibrated to native SimRender (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
+// Calibrated to native render (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
 // luminous mint-cyan / aqua-green (#6DFFC6 family) cleanly above LIVE_BLOOM_THRESHOLD (2.55) so
 // flying bullets & streaks exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
 export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
@@ -86,7 +86,7 @@ export function isHeavy42mmProjectile(p: RenderProjectileState): boolean {
   return false;
 }
 
-/** Two-exponential UV phosphor decay matching native SimRender (`projectiles.hlsl:37`). */
+/** Two-exponential UV phosphor decay matching native render (`projectiles.hlsl:37`). */
 export function computePhosphorCharge(ageSec: number): number {
   const safeAge = Math.max(0, ageSec);
   return 0.7 * Math.pow(2, -safeAge / 0.9) + 0.3 * Math.pow(2, -safeAge / 3.5);

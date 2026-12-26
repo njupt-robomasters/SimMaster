@@ -173,11 +173,11 @@ export class RenderBackendRegistry {
     });
 
     this.register({
-      id: 'simrender-shm',
+      id: 'render-shm',
       displayName: '光追渲染器 · D3D12/Vulkan',
       asyncFactory: async () => {
-        const { SimRenderShmBackend } = await import('./SimRenderShmBackend');
-        return new SimRenderShmBackend();
+        const { RenderShmBackend } = await import('./RenderShmBackend');
+        return new RenderShmBackend();
       },
     });
   }
@@ -239,8 +239,8 @@ export class RenderBackendRegistry {
     if (this.has('three-webgl2')) {
       result.push('three-webgl2');
     }
-    if (capabilities?.canUseNativeSimRender && this.has('simrender-shm')) {
-      result.push('simrender-shm');
+    if (capabilities?.canUseNativeRender && this.has('render-shm')) {
+      result.push('render-shm');
     }
     return result;
   }

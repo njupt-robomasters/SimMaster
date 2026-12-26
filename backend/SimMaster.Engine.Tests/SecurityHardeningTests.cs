@@ -91,7 +91,7 @@ public sealed class SecurityHardeningTests : IDisposable
             Assert.Equal("CLIENT_ID_CONFLICT", err.Code);
 
             // Attacker MUST NOT be active controller -> privileged command rejected!
-            await SendEnvelopeAsync(attackerWs, "a-priv", "render.simRenderConfigure", new EngineSimRenderConfigurePayload(false, 1280, 720));
+            await SendEnvelopeAsync(attackerWs, "a-priv", "render.configure", new EngineRenderConfigurePayload(false, 1280, 720));
             var rejected = await ReceiveTypeAsync(attackerWs, "control.rejected", e => e.Id == "a-priv");
             Assert.Equal("a-priv", rejected.Id);
 

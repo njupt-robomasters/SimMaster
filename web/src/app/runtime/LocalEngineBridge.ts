@@ -22,9 +22,9 @@ import { offlineLogger } from '@/logging';
 import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
 import {
-  computeSimRenderSurfaceSize,
-  setDefaultSimRenderEngineTransport,
-} from '@/render/SimRenderShmBackend';
+  computeRenderSurfaceSize,
+  setDefaultRenderEngineTransport,
+} from '@/render/RenderShmBackend';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState, Vt13ControlState } from '@/store/types';
@@ -105,7 +105,7 @@ function clampInt16(value: number | undefined): number {
 }
 
 /**
- * 1:1 port of native `SimRenderViewportControl.Input.cs:48-50` VT13 mouse scaling:
+ * 1:1 port of native `RenderViewportControl.Input.cs:48-50` VT13 mouse scaling:
  * - Screen +Y is down; VT13 uses +Y for mouse-up (`-dyPx`) and +X for mouse-right (`+dxPx`).
  * - X uses floating scaling `dx * 0.1 * 60 * sensitivity / 100`.
  * - Y uses integer multiplier `Math.trunc(60 * sensitivity / 100)` (`-dy * 0.1 * Math.trunc(60 * sensitivity / 100)`).
@@ -446,7 +446,7 @@ export interface LocalEngineBridgeOptions {
 
 /**
  * Coordinates LocalEngineClient lifecycle, Electron desktop shell GPU/deep-link/SHM bindings,
- * native SimRender toggle, MCU/sensor commands, and diagnostic log bundling.
+ * native render toggle, MCU/sensor commands, and diagnostic log bundling.
  */
 export class LocalEngineBridge {
   private readonly localEngine: LocalEngineClient;
@@ -490,11 +490,11 @@ export class LocalEngineBridge {
   private lastSyncedRefereeStage: number | null = null;
   private lastSyncedRefereeResetSeq: number | null = null;
   private openedShmKey: string | null = null;
-  private lastNonSimRenderBackendId: RenderBackendId | null = null;
-  private simRenderSwitchEpoch = 0;
-  private simRenderAbortController: AbortController | null = null;
-  private simRenderSwitchInFlight = false;
-  private intentionalSimRenderStop = false;
+  private lastNonNativeRenderBackendId: RenderBackendId | null = null;
+  private renderSwitchEpoch = 0;
+  private renderAbortController: AbortController | null = null;
+  private renderSwitchInFlight = false;
+  private intentionalRenderStop = false;
   private bound = false;
   private disposed = false;
 
@@ -535,7 +535,7 @@ export class LocalEngineBridge {
     this.bound = true;
     this.disposed = false;
     if (typeof this.localEngine.sendRequest === 'function') {
-      setDefaultSimRenderEngineTransport(this.localEngine);
+      setDefaultRenderEngineTransport(this.localEngine);
     }
 
     const store = useAppStore.getState();
@@ -672,13 +672,13 @@ export class LocalEngineBridge {
             capabilities: mergedCaps,
             lease: snap.lease,
             gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
-            simRender: snap.simRender ?? {
+            render: snap.render ?? {
               available: false,
               running: false,
               shmName: '',
               width: 0,
               height: 0,
-              backendName: 'SimRender',
+              backendName: 'Render',
               activeGpu: '',
             },
             sensors: snap.sensors ?? s.sensorsStatus,
@@ -737,22 +737,22 @@ export class LocalEngineBridge {
       if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
       if (push.mcuBoards) s.setMcuBoards(push.mcuBoards);
       if (push.sensors) s.setSensorsStatus(push.sensors);
-      if (push.simRender) {
-        s.setSimRenderStatus(push.simRender);
+      if (push.render) {
+        s.setRenderStatus(push.render);
         if (
-          !this.simRenderSwitchInFlight &&
-          s.activeRenderBackendId === 'simrender-shm' &&
-          push.simRender.running &&
-          push.simRender.shmName &&
-          this.shell.hasSimRenderShmBridge()
+          !this.renderSwitchInFlight &&
+          s.activeRenderBackendId === 'render-shm' &&
+          push.render.running &&
+          push.render.shmName &&
+          this.shell.hasRenderShmBridge()
         ) {
-          const w = push.simRender.width || 1280;
-          const h = push.simRender.height || 720;
-          const nextKey = `${push.simRender.shmName}|${w}|${h}`;
+          const w = push.render.width || 1280;
+          const h = push.render.height || 720;
+          const nextKey = `${push.render.shmName}|${w}|${h}`;
           if (nextKey !== this.openedShmKey) {
             this.openedShmKey = nextKey;
             void this.shell
-              .openSimRenderShm(push.simRender.shmName, w, h)
+              .openRenderShm(push.render.shmName, w, h)
               .then((res) => {
                 if (res && !res.ok && this.openedShmKey === nextKey) {
                   this.openedShmKey = null;
@@ -762,21 +762,21 @@ export class LocalEngineBridge {
                 if (this.openedShmKey === nextKey) this.openedShmKey = null;
               });
           }
-        } else if (!push.simRender.running) {
+        } else if (!push.render.running) {
           this.openedShmKey = null;
           if (
-            !this.intentionalSimRenderStop &&
-            !this.simRenderSwitchInFlight &&
-            s.activeRenderBackendId === 'simrender-shm'
+            !this.intentionalRenderStop &&
+            !this.renderSwitchInFlight &&
+            s.activeRenderBackendId === 'render-shm'
           ) {
             if (this.shell.isElectron()) {
-              void this.shell.closeSimRenderShm();
+              void this.shell.closeRenderShm();
             }
             const fallbackBackend: RenderBackendId =
-              this.lastNonSimRenderBackendId ??
+              this.lastNonNativeRenderBackendId ??
               (s.capabilities.hasWebGpu ? 'three-webgpu' : 'three-webgl2');
             s.setActiveRenderBackendId(fallbackBackend);
-            s.pushToast('error', '光追渲染器异常退出，已切回浏览器 GPU 渲染', 4800, 'render:simrender-status');
+            s.pushToast('error', '光追渲染器异常退出，已切回浏览器 GPU 渲染', 4800, 'render:native-status');
           }
         }
       }
@@ -1923,7 +1923,7 @@ export class LocalEngineBridge {
             : '自动选择显卡');
 
     const activeNameCandidates = [
-      st.simRenderStatus.running ? st.simRenderStatus.activeGpu : '',
+      st.renderStatus.running ? st.renderStatus.activeGpu : '',
       st.renderStats.gpuName,
     ]
       .map((s) => (s || '').trim().toLowerCase())
@@ -1947,8 +1947,8 @@ export class LocalEngineBridge {
 
   applyGpuPreference(quality: RenderQualityConfig): void {
     const st = useAppStore.getState();
-    // Switching GPU while 光追渲染器 is active switches LIVE inside SimRender with ZERO Electron restart.
-    if (st.activeRenderBackendId === 'simrender-shm') {
+    // Switching GPU while 光追渲染器 is active switches LIVE inside native render with ZERO Electron restart.
+    if (st.activeRenderBackendId === 'render-shm') {
       const adapterChanged = quality.selectedAdapterId !== this.appliedElectronAdapterId;
       this.appliedElectronGpuPref = quality.gpuPreference;
       this.appliedElectronAdapterId = quality.selectedAdapterId;
@@ -1960,13 +1960,13 @@ export class LocalEngineBridge {
         quality.selectedAdapterId &&
         typeof this.localEngine.isConnected === 'function' &&
         this.localEngine.isConnected() &&
-        typeof this.localEngine.configureSimRender === 'function' &&
-        st.simRenderStatus.running
+        typeof this.localEngine.configureRender === 'function' &&
+        st.renderStatus.running
       ) {
-        const w = st.simRenderStatus.width || 1280;
-        const h = st.simRenderStatus.height || 720;
+        const w = st.renderStatus.width || 1280;
+        const h = st.renderStatus.height || 720;
         void this.localEngine
-          .configureSimRender({
+          .configureRender({
             enabled: true,
             width: w,
             height: h,
@@ -1977,11 +1977,11 @@ export class LocalEngineBridge {
           })
           .then((res) => {
             if (!this.disposed && res) {
-              useAppStore.getState().setSimRenderStatus(res);
+              useAppStore.getState().setRenderStatus(res);
             }
           })
           .catch((err) => {
-            offlineLogger.warn('GPU', `Live SimRender GPU switch failed: ${String(err)}`);
+            offlineLogger.warn('GPU', `Live render GPU switch failed: ${String(err)}`);
           });
       }
       return;
@@ -2077,10 +2077,10 @@ export class LocalEngineBridge {
   private static raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (!signal) return promise;
     if (signal.aborted) {
-      return Promise.reject(new Error('SIMRENDER_SWITCH_ABORTED'));
+      return Promise.reject(new Error('RENDER_SWITCH_ABORTED'));
     }
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(new Error('SIMRENDER_SWITCH_ABORTED'));
+      const onAbort = () => reject(new Error('RENDER_SWITCH_ABORTED'));
       signal.addEventListener('abort', onAbort, { once: true });
       promise.then(
         (val) => {
@@ -2095,16 +2095,16 @@ export class LocalEngineBridge {
     });
   }
 
-  private waitForSimRenderStatusPush(
+  private waitForRenderStatusPush(
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<import('@/contracts').SimRenderStatus> {
+  ): Promise<import('@/contracts').RenderStatus> {
     if (signal?.aborted) {
-      return Promise.reject(new Error('SIMRENDER_SWITCH_ABORTED'));
+      return Promise.reject(new Error('RENDER_SWITCH_ABORTED'));
     }
     const snap =
       typeof this.localEngine.getSnapshot === 'function'
-        ? this.localEngine.getSnapshot()?.simRender
+        ? this.localEngine.getSnapshot()?.render
         : null;
     if (snap?.running && snap.shmName) {
       return Promise.resolve(snap);
@@ -2117,7 +2117,7 @@ export class LocalEngineBridge {
       let settled = false;
       let unsub: (() => void) | null = null;
       const onAbort = () => {
-        finish(() => reject(new Error('SIMRENDER_SWITCH_ABORTED')));
+        finish(() => reject(new Error('RENDER_SWITCH_ABORTED')));
       };
       const finish = (fn: () => void) => {
         if (settled) return;
@@ -2134,7 +2134,7 @@ export class LocalEngineBridge {
       signal?.addEventListener('abort', onAbort, { once: true });
 
       unsub = this.localEngine.onStatePush((push) => {
-        const sr = push?.simRender;
+        const sr = push?.render;
         if (!sr) return;
         if (sr.running && sr.shmName) {
           finish(() => resolve(sr));
@@ -2145,29 +2145,29 @@ export class LocalEngineBridge {
     });
   }
 
-  private waitForFirstSimRenderFrame(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+  private waitForFirstRenderFrame(timeoutMs: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
-      return Promise.reject(new Error('SIMRENDER_SWITCH_ABORTED'));
+      return Promise.reject(new Error('RENDER_SWITCH_ABORTED'));
     }
     const bridge = this.shell.getBridge();
     const useDirectPoll = Boolean(
       bridge &&
-        typeof bridge.pollSimRenderFrame === 'function' &&
-        (typeof bridge.isDirectSimRenderShmOpen === 'function'
-          ? bridge.isDirectSimRenderShmOpen()
-          : bridge.hasDirectSimRenderShm !== false && !bridge.onSimRenderFrame),
+        typeof bridge.pollRenderFrame === 'function' &&
+        (typeof bridge.isDirectRenderShmOpen === 'function'
+          ? bridge.isDirectRenderShmOpen()
+          : bridge.hasDirectRenderShm !== false && !bridge.onRenderFrame),
     );
-    const onSimRenderFrame = bridge?.onSimRenderFrame;
-    if (!useDirectPoll && !onSimRenderFrame) {
+    const onRenderFrame = bridge?.onRenderFrame;
+    if (!useDirectPoll && !onRenderFrame) {
       return Promise.resolve();
     }
 
     const isValidFrame = (
-      frame: import('@/render/SimRenderShmBackend').SimRenderShmFrame | null | undefined,
+      frame: import('@/render/RenderShmBackend').RenderShmFrame | null | undefined,
     ) => Boolean(frame && (frame.pixels || frame.data) && frame.width > 0 && frame.height > 0);
 
-    if (useDirectPoll && bridge?.pollSimRenderFrame) {
-      const immediate = bridge.pollSimRenderFrame({ replayIfNoNew: true });
+    if (useDirectPoll && bridge?.pollRenderFrame) {
+      const immediate = bridge.pollRenderFrame({ replayIfNoNew: true });
       if (isValidFrame(immediate)) {
         return Promise.resolve();
       }
@@ -2180,7 +2180,7 @@ export class LocalEngineBridge {
       let pollTimer: ReturnType<typeof setInterval> | null = null;
 
       const onAbort = () => {
-        finish(() => reject(new Error('SIMRENDER_SWITCH_ABORTED')));
+        finish(() => reject(new Error('RENDER_SWITCH_ABORTED')));
       };
 
       const finish = (fn: () => void) => {
@@ -2203,17 +2203,17 @@ export class LocalEngineBridge {
 
       signal?.addEventListener('abort', onAbort, { once: true });
 
-      if (useDirectPoll && bridge?.pollSimRenderFrame) {
+      if (useDirectPoll && bridge?.pollRenderFrame) {
         pollTimer = setInterval(() => {
-          const frame = bridge.pollSimRenderFrame?.({ replayIfNoNew: true });
+          const frame = bridge.pollRenderFrame?.({ replayIfNoNew: true });
           if (isValidFrame(frame)) {
             finish(() => resolve());
           }
         }, 16);
-      } else if (onSimRenderFrame) {
-        unsubFrame = onSimRenderFrame((frame) => {
+      } else if (onRenderFrame) {
+        unsubFrame = onRenderFrame((frame) => {
           if (isValidFrame(frame)) {
-            bridge?.ackSimRenderFrame?.();
+            bridge?.ackRenderFrame?.();
             finish(() => resolve());
           }
         });
@@ -2221,33 +2221,33 @@ export class LocalEngineBridge {
 
       if (typeof this.localEngine.onStatePush === 'function') {
         unsubPush = this.localEngine.onStatePush((push) => {
-          if (push?.simRender && !push.simRender.running) {
+          if (push?.render && !push.render.running) {
             finish(() => reject(new Error('光追渲染器在加载场景时意外退出')));
           }
         });
       }
 
       if (!useDirectPoll) {
-        bridge?.requestSimRenderFrameReplay?.();
+        bridge?.requestRenderFrameReplay?.();
       }
     });
   }
 
-  private async stopSimRenderResources(epochAtStop: number): Promise<void> {
-    this.intentionalSimRenderStop = true;
+  private async stopRenderResources(epochAtStop: number): Promise<void> {
+    this.intentionalRenderStop = true;
     this.openedShmKey = null;
     try {
       if (this.shell.isElectron()) {
-        await this.shell.closeSimRenderShm();
+        await this.shell.closeRenderShm();
       }
       if (this.localEngine.isConnected()) {
         await this.localEngine
-          .configureSimRender({ enabled: false, width: 1280, height: 720 })
+          .configureRender({ enabled: false, width: 1280, height: 720 })
           .catch(() => {});
       }
     } finally {
-      if (epochAtStop === this.simRenderSwitchEpoch) {
-        this.intentionalSimRenderStop = false;
+      if (epochAtStop === this.renderSwitchEpoch) {
+        this.intentionalRenderStop = false;
       }
     }
   }
@@ -2255,29 +2255,29 @@ export class LocalEngineBridge {
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
     let store = useAppStore.getState();
     const prevBackendId = store.activeRenderBackendId;
-    const wasStarting = this.simRenderSwitchInFlight || store.simRenderStarting;
+    const wasStarting = this.renderSwitchInFlight || store.renderStarting;
 
-    if (backendId === 'simrender-shm') {
-      if (!wasStarting && prevBackendId === 'simrender-shm' && store.simRenderStatus.running) {
+    if (backendId === 'render-shm') {
+      if (!wasStarting && prevBackendId === 'render-shm' && store.renderStatus.running) {
         return;
       }
-      if (this.simRenderSwitchInFlight) {
+      if (this.renderSwitchInFlight) {
         return;
       }
 
-      const myEpoch = ++this.simRenderSwitchEpoch;
-      this.simRenderAbortController?.abort();
+      const myEpoch = ++this.renderSwitchEpoch;
+      this.renderAbortController?.abort();
       const abortCtrl = new AbortController();
-      this.simRenderAbortController = abortCtrl;
-      this.simRenderSwitchInFlight = true;
-      store.setSimRenderStarting(true);
+      this.renderAbortController = abortCtrl;
+      this.renderSwitchInFlight = true;
+      store.setRenderStarting(true);
 
       const isAborted = () =>
-        this.disposed || myEpoch !== this.simRenderSwitchEpoch || abortCtrl.signal.aborted;
+        this.disposed || myEpoch !== this.renderSwitchEpoch || abortCtrl.signal.aborted;
 
       try {
         if (this.shell.isElectron() && !this.localEngine.isConnected()) {
-          store.pushToast('info', '正在连接桌面端本地引擎…', 3500, 'render:simrender-status');
+          store.pushToast('info', '正在连接桌面端本地引擎…', 3500, 'render:native-status');
           await LocalEngineBridge.raceWithAbort(
             this.ensureElectronEngineConnected(8000),
             abortCtrl.signal,
@@ -2286,26 +2286,26 @@ export class LocalEngineBridge {
           store = useAppStore.getState();
         }
 
-        if (!store.capabilities.canUseNativeSimRender) {
+        if (!store.capabilities.canUseNativeRender) {
           const msg = this.shell.isElectron()
             ? (store.capabilities.localEngineConnected
                 ? '当前桌面端未启用光追渲染器，请确认原生渲染组件完整'
                 : '桌面端本地引擎尚未就绪，请稍候重试')
             : '光追渲染器需使用桌面端';
-          store.pushToast('warning', msg, 3200, 'render:simrender-status');
+          store.pushToast('warning', msg, 3200, 'render:native-status');
           return;
         }
 
-        if (prevBackendId !== 'simrender-shm') {
-          this.lastNonSimRenderBackendId = prevBackendId;
+        if (prevBackendId !== 'render-shm') {
+          this.lastNonNativeRenderBackendId = prevBackendId;
         }
-        const alreadyRunning = Boolean(store.simRenderStatus.running && store.simRenderStatus.shmName);
-        if (!alreadyRunning && this.shell.hasSimRenderShmBridge()) {
+        const alreadyRunning = Boolean(store.renderStatus.running && store.renderStatus.shmName);
+        if (!alreadyRunning && this.shell.hasRenderShmBridge()) {
           store.pushToast(
             'info',
             '正在启动光追渲染器，首次编译可能需要 10–25 秒…',
             5000,
-            'render:simrender-status',
+            'render:native-status',
           );
         }
 
@@ -2314,7 +2314,7 @@ export class LocalEngineBridge {
         const cssHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
         const rawWidth = Math.max(640, Math.round(cssWidth * dpr));
         const rawHeight = Math.max(360, Math.round(cssHeight * dpr));
-        const surface = computeSimRenderSurfaceSize(rawWidth, rawHeight);
+        const surface = computeRenderSurfaceSize(rawWidth, rawHeight);
         const configurePayload = {
           enabled: true,
           width: surface.width,
@@ -2328,7 +2328,7 @@ export class LocalEngineBridge {
         let res;
         try {
           res = await LocalEngineBridge.raceWithAbort(
-            this.localEngine.configureSimRender(configurePayload),
+            this.localEngine.configureRender(configurePayload),
             abortCtrl.signal,
           );
         } catch (cfgErr) {
@@ -2336,54 +2336,54 @@ export class LocalEngineBridge {
           const msg = cfgErr instanceof Error ? cfgErr.message : String(cfgErr);
           if (/timed out after/i.test(msg)) {
             // Cold discrete GPU wakeup may exceed the 5s default WS request timeout; wait for status push.
-            res = await this.waitForSimRenderStatusPush(30_000, abortCtrl.signal);
+            res = await this.waitForRenderStatusPush(30_000, abortCtrl.signal);
           } else {
             throw cfgErr;
           }
         }
 
         if (isAborted()) return;
-        store.setSimRenderStatus(res);
+        store.setRenderStatus(res);
 
         if (!res || !res.running || !res.shmName) {
           throw new Error('未能初始化共享显存画面，请确认光追渲染器及原生资产完整');
         }
 
-        if (this.shell.hasSimRenderShmBridge()) {
+        if (this.shell.hasRenderShmBridge()) {
           const w = res.width || configurePayload.width;
           const h = res.height || configurePayload.height;
           const nextKey = `${res.shmName}|${w}|${h}`;
           const shmRes = await LocalEngineBridge.raceWithAbort(
-            this.shell.openSimRenderShm(res.shmName, w, h),
+            this.shell.openRenderShm(res.shmName, w, h),
             abortCtrl.signal,
           );
           if (isAborted()) {
-            void this.shell.closeSimRenderShm();
+            void this.shell.closeRenderShm();
             return;
           }
           if (shmRes && !shmRes.ok) {
             this.openedShmKey = null;
-            this.intentionalSimRenderStop = true;
+            this.intentionalRenderStop = true;
             await this.localEngine
-              .configureSimRender({ enabled: false, width: 1280, height: 720 })
+              .configureRender({ enabled: false, width: 1280, height: 720 })
               .catch(() => {});
-            this.intentionalSimRenderStop = false;
+            this.intentionalRenderStop = false;
             throw new Error(shmRes.error || '共享显存打开失败');
           }
           this.openedShmKey = nextKey;
 
-          // Keep Three.js rendering smoothly until SimRender publishes Frame 1 (zero black screen).
+          // Keep Three.js rendering smoothly until native render publishes Frame 1 (zero black screen).
           try {
-            await this.waitForFirstSimRenderFrame(45_000, abortCtrl.signal);
+            await this.waitForFirstRenderFrame(45_000, abortCtrl.signal);
           } catch (frameErr) {
             if (isAborted()) return;
             this.openedShmKey = null;
-            this.intentionalSimRenderStop = true;
-            await this.shell.closeSimRenderShm();
+            this.intentionalRenderStop = true;
+            await this.shell.closeRenderShm();
             await this.localEngine
-              .configureSimRender({ enabled: false, width: 1280, height: 720 })
+              .configureRender({ enabled: false, width: 1280, height: 720 })
               .catch(() => {});
-            this.intentionalSimRenderStop = false;
+            this.intentionalRenderStop = false;
             throw frameErr;
           }
         }
@@ -2395,15 +2395,15 @@ export class LocalEngineBridge {
               'error',
               `光追渲染器启动失败：${localizeRuntimeError(err, '请检查桌面端状态')}`,
               4800,
-              'render:simrender-status',
+              'render:native-status',
             );
         }
         return;
       } finally {
-        if (myEpoch === this.simRenderSwitchEpoch) {
-          this.simRenderSwitchInFlight = false;
-          this.simRenderAbortController = null;
-          useAppStore.getState().setSimRenderStarting(false);
+        if (myEpoch === this.renderSwitchEpoch) {
+          this.renderSwitchInFlight = false;
+          this.renderAbortController = null;
+          useAppStore.getState().setRenderStarting(false);
         }
       }
 
@@ -2427,21 +2427,21 @@ export class LocalEngineBridge {
 
     if (wasStarting) {
       // Cancel in-flight 光追渲染器 startup immediately without blocking user switch-back!
-      const cancelEpoch = ++this.simRenderSwitchEpoch;
-      this.simRenderAbortController?.abort();
-      this.simRenderAbortController = null;
-      this.simRenderSwitchInFlight = false;
-      store.setSimRenderStarting(false);
+      const cancelEpoch = ++this.renderSwitchEpoch;
+      this.renderAbortController?.abort();
+      this.renderAbortController = null;
+      this.renderSwitchInFlight = false;
+      store.setRenderStarting(false);
       if (store.activeRenderBackendId !== resolved) {
         store.setActiveRenderBackendId(resolved);
       }
-      void this.stopSimRenderResources(cancelEpoch);
-      offlineLogger.info('RENDER', `Canceled SimRender startup; switched -> ${resolved}`);
+      void this.stopRenderResources(cancelEpoch);
+      offlineLogger.info('RENDER', `Canceled native render startup; switched -> ${resolved}`);
       return;
-    } else if (prevBackendId === 'simrender-shm') {
-      const stopEpoch = ++this.simRenderSwitchEpoch;
-      store.setSimRenderStarting(false);
-      await this.stopSimRenderResources(stopEpoch);
+    } else if (prevBackendId === 'render-shm') {
+      const stopEpoch = ++this.renderSwitchEpoch;
+      store.setRenderStarting(false);
+      await this.stopRenderResources(stopEpoch);
     }
 
     const latestStore = useAppStore.getState();
@@ -2721,13 +2721,13 @@ export class LocalEngineBridge {
     this.wslListFetchedForConnection = false;
     this.parkedAudioByHandoff = false;
     this.openedShmKey = null;
-    this.simRenderSwitchEpoch += 1;
-    this.simRenderAbortController?.abort();
-    this.simRenderAbortController = null;
-    this.simRenderSwitchInFlight = false;
-    this.intentionalSimRenderStop = false;
-    useAppStore.getState().setSimRenderStarting(false);
-    setDefaultSimRenderEngineTransport(null);
+    this.renderSwitchEpoch += 1;
+    this.renderAbortController?.abort();
+    this.renderAbortController = null;
+    this.renderSwitchInFlight = false;
+    this.intentionalRenderStop = false;
+    useAppStore.getState().setRenderStarting(false);
+    setDefaultRenderEngineTransport(null);
     this.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.clearMcuConfigDebounceTimer();

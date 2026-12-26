@@ -637,7 +637,7 @@ export class OfflineLogger {
   /**
    * Builds a timestamped `.zip` diagnostic bundle using `fflate.zipSync`.
    * Pure Web includes `frontend.log`, `environment.json`, `asset-cache.json`.
-   * When `localEngineLogs` is supplied, also merges `engine.log`, `renode.log`, `simrender.log`.
+   * When `localEngineLogs` is supplied, also merges `engine.log`, `renode.log`, `render.log`.
    */
   async exportDiagnosticBundle(
     localEngineLogs?: EngineLogsBundleResp | null,
@@ -701,9 +701,9 @@ export class OfflineLogger {
       files['renode.log'] = strToU8(
         typeof localEngineLogs.renodeLogText === 'string' ? localEngineLogs.renodeLogText : '',
       );
-      files['simrender.log'] = strToU8(
-        typeof localEngineLogs.simRenderLogText === 'string'
-          ? localEngineLogs.simRenderLogText
+      files['render.log'] = strToU8(
+        typeof localEngineLogs.renderLogText === 'string'
+          ? localEngineLogs.renderLogText
           : '',
       );
     }

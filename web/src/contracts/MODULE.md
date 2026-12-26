@@ -4,7 +4,7 @@
 
 ## 关键入口文件
 - `EngineCapabilities.ts`：运行时能力表 `EngineCapabilities`（`DEFAULT_WEB_CAPABILITIES`）、会话模式 `SessionMode` 与单一操作权租约 `ControlLeaseState`。
-- `IRenderBackend.ts`：纯数据渲染帧 `RenderFrameState`、`IRenderBackend` 接口、后端槽位（`three-webgpu` / `three-webgl2` / `simrender-shm` / `wgpu-native`）、主/自瞄独立成像预设及 `RobotLedState`。
+- `IRenderBackend.ts`：纯数据渲染帧 `RenderFrameState`、`IRenderBackend` 接口、后端槽位（`three-webgpu` / `three-webgl2` / `render-shm` / `wgpu-native`）、主/自瞄独立成像预设及 `RobotLedState`。
 - `ISimulationSession.ts`：仿真会话接口、`MatchSnapshot`、`DirectControlInput`、`McuBoardTelemetry`、`SensorsBridgeStatus` 与慢机降速统计 `SimPerformanceStats`。
 - `LocalEngineProtocol.ts`：本地引擎 WS（默认 `18740..18744`）信封契约与 32 字节小端 `SMIC` 工业相机二进制头常量。
 - `NetworkTypes.ts` / `Identity.ts` / `AssetManifest.ts` / `InputAdapter.ts` / `LogTypes.ts`：联机、加密身份、资产清单、键位/触控与日志契约。

@@ -26,7 +26,7 @@ import {
 } from './math3d';
 import { getArenaDimensions } from './referee/RuleSet2027';
 
-/** Default industrial aimbot camera vertical/horizontal FOV matching native `SimRender/core/quality.hpp:64` */
+/** Default industrial aimbot camera vertical/horizontal FOV matching native `backend/render/core/quality.hpp:64` */
 export const DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG = 56.0;
 
 export interface RobotLinkMountsWorld {
@@ -69,9 +69,9 @@ export function computeNextFreeFlySpeedMps(currentSpeedMps: number, deltaNotches
 }
 
 /**
- * Exact 1:1 Native `SimRender/pipeline/scene.cpp:15-26` (`kCameraPresets`, indices 3..7,
+ * Exact 1:1 native `backend/render/pipeline/scene.cpp:15-26` (`kCameraPresets`, indices 3..7,
  * corresponding to presets 4..8 = Base, Station, Energy, Outpost, Tech Core).
- * Each tuple is `[eyeX, eyeY, eyeZ, targetX, targetY, targetZ, presetFocal]` in SimRender/glTF Y-up meters.
+ * Each tuple is `[eyeX, eyeY, eyeZ, targetX, targetY, targetZ, presetFocal]` in render/glTF Y-up meters.
  */
 export const PROP_CAMERA_PRESETS_7V7: Readonly<
   Record<ArenaPropLocateTarget, readonly [number, number, number, number, number, number, number]>
@@ -131,7 +131,7 @@ export function computePropLocateCameraPose(
     tgtGlZ = -tgtGlZ;
   }
 
-  // Convert glTF/SimRender Y-up -> MuJoCo Z-up: (X_mj = X_gl, Y_mj = -Z_gl, Z_mj = Y_gl)
+  // Convert glTF/render Y-up -> MuJoCo Z-up: (X_mj = X_gl, Y_mj = -Z_gl, Z_mj = Y_gl)
   return {
     eye: vec3(eyeGlX, -eyeGlZ, eyeGlY),
     target: vec3(tgtGlX, -tgtGlZ, tgtGlY),
@@ -754,7 +754,7 @@ export class CameraStateMachine {
 
   /**
    * Switches cleanly into FreeFly (Mode 5) at `eyePosZUp` looking directly at `targetPosZUp`,
-   * matching Native `ArenaCameraController.SyncFreeFlyFromSimRenderPose`.
+   * matching native `ArenaCameraController.SyncFreeFlyFromRenderPose`.
    */
   focusFreeCamera(
     eyePosZUp: Vec3Tuple,

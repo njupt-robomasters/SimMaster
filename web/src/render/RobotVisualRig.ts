@@ -160,7 +160,7 @@ const CONTACT_SHADOW_FADE_HEIGHT_M = 0.35;
 const CONTACT_SHADOW_FLOOR_Y_M = 0.0035;
 
 /**
- * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, Native `SimRender`,
+ * Calibrated HDR emissive drives aligned with real RMUC/RMUL photos, native `render`,
  * and Web peak-channel studio bloom (`threshold = 1.85`).
  * Keeps armor/LI01 LEDs crisp and richly saturated while restraining bloom spill so
  * adjacent dark carbon-fiber and CNC chassis panels never wash out in neon haze.
@@ -194,7 +194,7 @@ export const OVERHEAD_BAR_GREEN_HEX = OUT_OF_COMBAT_GREEN_HEX;
 export const OVERHEAD_BAR_GREEN_BRIGHT_HEX = '#4DF2A8';
 export const OVERHEAD_BAR_GREEN_BORDER = 'rgba(28, 224, 138, 0.88)';
 
-// Exact linear team & LI01 indicator colors matching SimRender/shaders/props.hlsli:75-85,
+// Exact linear team & LI01 indicator colors matching backend/render/shaders/props.hlsli:75-85,
 // with green LI01 strip unified to the HUD `已脱战` (#1CE08A) crisp emerald palette.
 const COL_TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 const COL_TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
@@ -227,7 +227,7 @@ function linearToSrgbByte(linear: number): number {
 
 /**
  * Generate cached procedural tileable 2x2 carbon-twill and brushed anodized CNC
- * albedo, normal & roughness maps (matching SimRender/shaders/material.hlsli carbonTwill + surfaceGrain).
+ * albedo, normal & roughness maps (matching backend/render/shaders/material.hlsli carbonTwill + surfaceGrain).
  */
 function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinishTextures {
   const size = 256;
@@ -526,7 +526,7 @@ function hasFullSpanHealthBarUvs(geo: THREE.BufferGeometry): boolean {
 /**
  * Synthesize canonical full-span `[0, 1]` `TEXCOORD_0` UVs on UV-less, zero-UV, or cropped-UV
  * `health_bar` meshes from vertex local Z span (`u = (z - minZ) / (maxZ - minZ)`, `v = 0.5`),
- * matching `SimRender/assets/resident.cpp:222` & `props.hlsli:260` 1:1.
+ * matching `backend/render/assets/resident.cpp:222` & `props.hlsli:260` 1:1.
  */
 function synthesizeHealthBarUvs(mesh: THREE.Mesh, ownedGeometries: THREE.BufferGeometry[]): void {
   const geo = mesh.geometry;
@@ -585,7 +585,7 @@ function detectHealthBarUvReversed(mesh: THREE.Mesh): boolean | null {
 
 /**
  * Pure reference evaluator for the continuous LI01 main health strip mask,
- * matching `SimRender/shaders/props.hlsli:103-109` 1:1 (symmetric team HP,
+ * matching `backend/render/shaders/props.hlsli:103-109` 1:1 (symmetric team HP,
  * unidirectional green healing sweep / full-supply solid green, and respawn progress).
  */
 export function evaluateHealthStripMask(
@@ -902,7 +902,7 @@ function createOverheadBar(robotId: number): OverheadBarHandle {
   sprite.name = 'RobotOverheadHealthBar';
   sprite.userData.isOverheadHealthBar = true;
   sprite.userData.excludeFromIndustrialCamera = true;
-  // Compact 5.0:1 low-profile broadcast bar matching SimRender/shaders/overhead.hlsl proportions
+  // Compact 5.0:1 low-profile broadcast bar matching backend/render/shaders/overhead.hlsl proportions
   sprite.scale.set(OVERHEAD_BAR_WIDTH_M, OVERHEAD_BAR_HEIGHT_M, 1);
   sprite.renderOrder = 20;
 
@@ -1826,7 +1826,7 @@ export class RobotVisualRigManager {
   /**
    * Drive official 2027 LI01 10-state mutually exclusive LED logic (`RobotLedState` 0..8,
    * with `Healing` distinguishing partial-HP forward sweep vs full-HP steady green) matching
-   * `SimRender/shaders/props.hlsli:82-112` 1:1 — strictly ZERO yellow blinking.
+   * `backend/render/shaders/props.hlsli:82-112` 1:1 — strictly ZERO yellow blinking.
    */
   private updateRobotLeds(
     inst: RobotInstance,

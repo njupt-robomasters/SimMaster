@@ -11,7 +11,7 @@ import {
   PropAssembly,
 } from './PropAssembly';
 import { RenderBackendRegistry } from './RenderBackendRegistry';
-import { SimRenderShmBackend, type SimRenderShmFrame } from './SimRenderShmBackend';
+import { RenderShmBackend, type RenderShmFrame } from './RenderShmBackend';
 
 const DEFAULT_PROPS: RenderPropState = {
   redBaseOpening: 0,
@@ -32,39 +32,39 @@ const DEFAULT_PROPS: RenderPropState = {
   stationDoorOpenBlue: 0,
 };
 
-describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
+describe('RenderBackendRegistry, RenderShmBackend & PropAssembly', () => {
   it('registers all active render backends and selects defaults from EngineCapabilities', () => {
     const registry = new RenderBackendRegistry();
     expect(registry.has('three-webgpu')).toBe(true);
     expect(registry.has('three-webgl2')).toBe(true);
-    expect(registry.has('simrender-shm')).toBe(true);
+    expect(registry.has('render-shm')).toBe(true);
     expect(registry.has('wgpu-native')).toBe(false);
 
     // Pure browser without WebGPU falls back cleanly to three-webgl2
     expect(
       registry.selectBestBackend('three-webgpu', {
         hasWebGpu: false,
-        canUseNativeSimRender: false,
+        canUseNativeRender: false,
       }),
     ).toBe('three-webgl2');
 
-    // Electron with native SimRender exposes simrender-shm
+    // Electron with native render exposes render-shm
     const desktopAvailable = registry.getAvailableBackends({
       hasWebGpu: true,
-      canUseNativeSimRender: true,
+      canUseNativeRender: true,
     });
     expect(desktopAvailable).toContain('three-webgpu');
     expect(desktopAvailable).toContain('three-webgl2');
-    expect(desktopAvailable).toContain('simrender-shm');
+    expect(desktopAvailable).toContain('render-shm');
 
     // Creates instances for every active backend
     expect(registry.create('three-webgpu').id).toBe('three-webgpu');
     expect(registry.create('three-webgl2').id).toBe('three-webgl2');
-    expect(registry.create('simrender-shm').id).toBe('simrender-shm');
+    expect(registry.create('render-shm').id).toBe('render-shm');
   });
 
-  it('SimRenderShmBackend ingests BGRA/RGBA frames and reports native badge', async () => {
-    const backend = new SimRenderShmBackend();
+  it('RenderShmBackend ingests BGRA/RGBA frames and reports native badge', async () => {
+    const backend = new RenderShmBackend();
     const fakeCanvas = {
       width: 640,
       height: 480,
@@ -76,11 +76,11 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     expect(backend.getStats().backendBadge).toBe('光追渲染器 · D3D12/Vulkan');
     expect(backend.getIndustrialCameraSource()).toBeNull();
 
-    const frame: SimRenderShmFrame = {
+    const frame: RenderShmFrame = {
       width: 4,
       height: 2,
       pixelFormat: 'bgra',
-      backendName: 'SimRender · D3D12',
+      backendName: 'Render · D3D12',
       gpuName: 'NVIDIA GeForce RTX 4090',
       frameTimeMs: 3.5,
       drawCalls: 120,
@@ -111,8 +111,8 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     backend.dispose();
   });
 
-  it('SimRenderShmBackend subscribes to window.simmasterDesktop.onSimRenderFrame and swizzles BGRA on 2D fallback', async () => {
-    let pushedCb: ((f: SimRenderShmFrame) => void) | null = null;
+  it('RenderShmBackend subscribes to window.simmasterDesktop.onRenderFrame and swizzles BGRA on 2D fallback', async () => {
+    let pushedCb: ((f: RenderShmFrame) => void) | null = null;
     let unsubscribed = false;
     let capturedImageData: { data: Uint8ClampedArray } | null = null;
 
@@ -120,7 +120,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     const prevImageData = globalThis.ImageData;
     (globalThis as Record<string, unknown>).window = {
       simmasterDesktop: {
-        onSimRenderFrame: (cb: (f: SimRenderShmFrame) => void) => {
+        onRenderFrame: (cb: (f: RenderShmFrame) => void) => {
           pushedCb = cb;
           return () => {
             unsubscribed = true;
@@ -140,7 +140,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     };
 
     try {
-      const backend = new SimRenderShmBackend();
+      const backend = new RenderShmBackend();
       const fakeCanvas = {
         width: 2,
         height: 1,
@@ -163,7 +163,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
         width: 1,
         height: 1,
         pixelFormat: 'bgra',
-        backendName: 'SimRender · Vulkan',
+        backendName: 'Render · Vulkan',
         data: new Uint8Array([10, 20, 240, 255]),
       });
 

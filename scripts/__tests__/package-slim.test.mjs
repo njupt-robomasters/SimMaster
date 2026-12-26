@@ -10,9 +10,9 @@ import {
   copyDesktopIcons,
   getEngineElectronBuilderFilter,
   isExcludedEngineRelPath,
-  isExcludedSimRenderRelPath,
+  isExcludedRenderRelPath,
   makeEngineStageFilter,
-  makeSimRenderStageFilter,
+  makeRenderStageFilter,
   packageWebRelease,
   parseArgs as parsePackagerArgs,
   stageDesktopRuntimes,
@@ -59,7 +59,7 @@ test('engine staging filter excludes nested runtime/ tree (renode/render/scripts
     'runtime/renode/renode.exe',
     'runtime/renode/f407.repl',
     'runtime/render',
-    'runtime/render/SimRender.exe',
+    'runtime/render/render.exe',
     'runtime/render/dxcompiler.dll',
     'runtime/render/dxil.dll',
     'runtime/scripts',
@@ -96,7 +96,7 @@ test('engine staging filter excludes nested runtime/ tree (renode/render/scripts
   assert.equal(filterWin(path.join(engineRoot, 'runtimes', 'win-x64', 'native', 'libSkiaSharp.dll')), true);
   assert.equal(filterWin(path.join(engineRoot, 'mujoco.dll')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime')), false);
-  assert.equal(filterWin(path.join(engineRoot, 'runtime', 'render', 'SimRender.exe')), false);
+  assert.equal(filterWin(path.join(engineRoot, 'runtime', 'render', 'render.exe')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'renode', 'renode.exe')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'scripts', 'usbip_attach.py')), false);
   assert.equal(filterWin(path.join(engineRoot, 'runtime', 'sensors', 'usbip_attach.py')), false);
@@ -122,12 +122,12 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       const srcRoot = path.join(tmpRoot, `src-${rid}`);
       const stageDir = path.join(tmpRoot, `stage-${rid}`);
       const engineSource = path.join(srcRoot, 'engine-publish');
-      const simRenderDir = path.join(srcRoot, 'simrender-out');
+      const renderDir = path.join(srcRoot, 'render-out');
       const renodeDir = path.join(srcRoot, 'renode-staged');
       const mujocoDir = path.join(srcRoot, 'mujoco');
       const usbipAttachScript = path.join(srcRoot, 'sensors', 'usbip_attach.py');
 
-      const simRenderBin = isWin ? 'SimRender.exe' : 'SimRender';
+      const renderBin = isWin ? 'render.exe' : 'render';
       const coreClrLib = isWin ? 'coreclr.dll' : 'libcoreclr.so';
 
       await writeFixtureFiles(engineSource, {
@@ -137,18 +137,18 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
         'SimMaster.Engine.runtimeconfig.json': '{"runtimeOptions":{"includedFrameworks":[{"name":"Microsoft.NETCore.App"}]}}',
         [spec.mujocoLib]: 'DUPLICATE-MUJOCO-IN-ENGINE',
         ...(isWin ? {} : { 'libmujoco.so.3.17.0': 'DUPLICATE-VERSIONED-MUJOCO' }),
-        [`runtime/render/${simRenderBin}`]: 'DUPLICATE-SIMRENDER',
+        [`runtime/render/${renderBin}`]: 'DUPLICATE-RENDER',
         ...(isWin ? { 'runtime/render/dxcompiler.dll': 'DUPLICATE-DXC', 'runtime/render/dxil.dll': 'DUPLICATE-DXIL' } : {}),
         [`runtime/renode/${spec.renodeBin}`]: 'DUPLICATE-RENODE',
         'runtime/scripts/usbip_attach.py': '#!/usr/bin/env python3\n',
         'runtime/sensors/usbip_attach.py': '#!/usr/bin/env python3\n',
       });
 
-      await writeFixtureFiles(simRenderDir, {
-        [simRenderBin]: 'CANONICAL-SIMRENDER',
+      await writeFixtureFiles(renderDir, {
+        [renderBin]: 'CANONICAL-RENDER',
         ...(isWin ? { 'dxcompiler.dll': 'DXC', 'dxil.dll': 'DXIL' } : {}),
         'cmake/CMakeCache.txt': 'CMAKE-CACHE-DO-NOT-STAGE',
-        'out/SimRender.exe': 'STALE-OUT-DO-NOT-STAGE',
+        'out/render.exe': 'STALE-OUT-DO-NOT-STAGE',
       });
 
       await writeFixtureFiles(renodeDir, {
@@ -178,7 +178,7 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       const result = await stageDesktopRuntimes({
         stageDir,
         spec,
-        sources: { engineSource, simRenderDir, renodeDir, mujocoDir, usbipAttachScript },
+        sources: { engineSource, renderDir, renodeDir, mujocoDir, usbipAttachScript },
       });
 
       // 1. Engine has ZERO nested runtime/ directory and NO duplicate mujoco lib
@@ -201,18 +201,18 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       assert.equal(fs.existsSync(path.join(result.mujocoDst, spec.mujocoLib)), true);
       assert.equal(fs.existsSync(path.join(result.mujocoDst, 'VERSION')), true);
 
-      // 4. SimRender binaries bundled cleanly WITHOUT duplicate runtime/render/assets/ or cmake/out/
-      assert.equal(fs.existsSync(path.join(result.simRenderDst, simRenderBin)), true);
-      assert.equal(fs.existsSync(path.join(result.simRenderDst, 'assets')), false);
-      assert.equal(fs.existsSync(path.join(result.simRenderDst, 'cmake')), false);
-      assert.equal(fs.existsSync(path.join(result.simRenderDst, 'out')), false);
-      assert.equal(isExcludedSimRenderRelPath('cmake/CMakeCache.txt'), true);
-      assert.equal(isExcludedSimRenderRelPath('out/SimRender.exe'), true);
-      assert.equal(isExcludedSimRenderRelPath(simRenderBin), false);
-      assert.equal(typeof makeSimRenderStageFilter(simRenderDir), 'function');
+      // 4. Render binaries bundled cleanly WITHOUT duplicate runtime/render/assets/ or cmake/out/
+      assert.equal(fs.existsSync(path.join(result.renderDst, renderBin)), true);
+      assert.equal(fs.existsSync(path.join(result.renderDst, 'assets')), false);
+      assert.equal(fs.existsSync(path.join(result.renderDst, 'cmake')), false);
+      assert.equal(fs.existsSync(path.join(result.renderDst, 'out')), false);
+      assert.equal(isExcludedRenderRelPath('cmake/CMakeCache.txt'), true);
+      assert.equal(isExcludedRenderRelPath('out/render.exe'), true);
+      assert.equal(isExcludedRenderRelPath(renderBin), false);
+      assert.equal(typeof makeRenderStageFilter(renderDir), 'function');
       if (isWin) {
-        assert.equal(fs.existsSync(path.join(result.simRenderDst, 'dxcompiler.dll')), true);
-        assert.equal(fs.existsSync(path.join(result.simRenderDst, 'dxil.dll')), true);
+        assert.equal(fs.existsSync(path.join(result.renderDst, 'dxcompiler.dll')), true);
+        assert.equal(fs.existsSync(path.join(result.renderDst, 'dxil.dll')), true);
       }
 
       // 5. Complete Portable Renode is copied intact without pruning
@@ -442,7 +442,7 @@ test('repo-root LICENSE and THIRD-PARTY-LICENSES.md exist and package-desktop.mj
 
   const src = await fsp.readFile(path.join(REPO_ROOT, 'scripts', 'package-desktop.mjs'), 'utf8');
   assert.match(src, /zipfile\.ZipFile\(out,\s*"w",\s*compression=zipfile\.ZIP_DEFLATED,\s*compresslevel=6\)/);
-  assert.doesNotMatch(src, /nativeSimRenderAssets/);
+  assert.doesNotMatch(src, /nativeRenderAssets/);
   assert.doesNotMatch(src, /Launch-SimMaster\.cmd['"],\s*'@echo off/);
   assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'LICENSE'/);
   assert.doesNotMatch(src, /REF_SIMMASTER_ROOT,\s*'THIRD-PARTY-LICENSES\.md'/);

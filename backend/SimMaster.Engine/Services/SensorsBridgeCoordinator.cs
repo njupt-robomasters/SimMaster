@@ -534,8 +534,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 if (req.CameraFps is >= 10 and <= 240) _sensorSettings.CameraFps = req.CameraFps.Value;
                 if (!string.IsNullOrWhiteSpace(req.CameraSource))
                 {
-                    _cameraSource = string.Equals(req.CameraSource, "simrender-shm", StringComparison.OrdinalIgnoreCase)
-                        ? "simrender-shm"
+                    _cameraSource = string.Equals(req.CameraSource, "render-shm", StringComparison.OrdinalIgnoreCase)
+                        ? "render-shm"
                         : "threejs-stream";
                 }
                 if (req.SelectedWslDistro is not null)

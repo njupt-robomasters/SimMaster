@@ -77,13 +77,13 @@ function createFakeLocalEngineWs() {
             leaseEpoch: 1,
           },
           gpus: [],
-          simRender: {
+          render: {
             available: false,
             running: false,
             shmName: '',
             width: 0,
             height: 0,
-            backendName: 'SimRender',
+            backendName: 'Render',
             activeGpu: '',
           },
           sensors: {
@@ -199,7 +199,7 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
     hostEl = null;
   });
 
-  it('matches native SimRenderViewportControl.Input.cs VT13 mouse X/Y/Z signs and integer-Y sensitivity formula 1:1', () => {
+  it('matches native RenderViewportControl.Input.cs VT13 mouse X/Y/Z signs and integer-Y sensitivity formula 1:1', () => {
     // Default sensitivity = 36:
     // X = trunc(dx * 0.1 * 60 * 36 / 100) = trunc(dx * 2.16)
     // Y = trunc(-dy * 0.1 * trunc(60 * 36 / 100)) = trunc(-dy * 2.1)

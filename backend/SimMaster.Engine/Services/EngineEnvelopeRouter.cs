@@ -39,7 +39,7 @@ public sealed class EngineEnvelopeRouter
         "sensors.configure",
         "sensors.wslList",
         "net.relayFrame",
-        "render.simRenderConfigure",
+        "render.configure",
         "logs.bundleRequest"
     };
 
@@ -57,7 +57,7 @@ public sealed class EngineEnvelopeRouter
         "sensors.status",
         "sensors.wslList",
         "net.relayFrame",
-        "render.simRenderStatus",
+        "render.status",
         "logs.bundleResponse"
     };
 
@@ -80,15 +80,15 @@ public sealed class EngineEnvelopeRouter
         _sensors = sensors;
         _uptime = uptime;
 
-        _host.SimRender.RayFallback += OnSimRenderRayFallback;
+        _host.Render.RayFallback += OnRenderRayFallback;
     }
 
-    private void OnSimRenderRayFallback(SimRenderRayFallbackEvent fallback)
+    private void OnRenderRayFallback(RenderRayFallbackEvent fallback)
     {
         if (_host.Messenger is not { } messenger)
             return;
 
-        var status = _host.SimRender.GetStatus();
+        var status = _host.Render.GetStatus();
         var enrichedStatus = new
         {
             status.Available,
@@ -106,7 +106,7 @@ public sealed class EngineEnvelopeRouter
                 fallback.RayTracing
             }
         };
-        _ = messenger.BroadcastAsync("render.simRenderStatus", enrichedStatus);
+        _ = messenger.BroadcastAsync("render.status", enrichedStatus);
     }
 
     public async Task RouteTextEnvelopeAsync(
@@ -162,7 +162,7 @@ public sealed class EngineEnvelopeRouter
                     var startArenaReq = DeserializeOrDefault<SimStartArenaPayload>(envelope.Payload);
                     await _host.HandleStartArenaAsync(startArenaReq, reqId, connectionClientId, ct).ConfigureAwait(false);
                     if (startArenaReq is not null)
-                        await _host.SimRender.NotifyArenaChangedAsync(startArenaReq.ArenaId, startArenaReq.VenueId, ct).ConfigureAwait(false);
+                        await _host.Render.NotifyArenaChangedAsync(startArenaReq.ArenaId, startArenaReq.VenueId, ct).ConfigureAwait(false);
                     break;
 
                 case "sim.playerAction":
@@ -184,7 +184,7 @@ public sealed class EngineEnvelopeRouter
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     var propSyncReq = DeserializeOrDefault<SimPropSyncPayload>(envelope.Payload);
                     _mcu.HandlePropSync(propSyncReq);
-                    await _host.SimRender.NotifyPropSyncAsync(propSyncReq, ct).ConfigureAwait(false);
+                    await _host.Render.NotifyPropSyncAsync(propSyncReq, ct).ConfigureAwait(false);
                     break;
 
                 case "sim.remotePoses":
@@ -253,9 +253,9 @@ public sealed class EngineEnvelopeRouter
                     await _host.HandleNetRelayFrameAsync(connectionClientId, DeserializeOrDefault<EngineNetRelayPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
-                case "render.simRenderConfigure":
+                case "render.configure":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    await RouteSimRenderMessageAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
+                    await RouteRenderMessageAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "logs.bundleRequest":
@@ -388,7 +388,7 @@ public sealed class EngineEnvelopeRouter
         return false;
     }
 
-    private async Task RouteSimRenderMessageAsync(
+    private async Task RouteRenderMessageAsync(
         string clientId,
         JsonElement payload,
         string? reqId,
@@ -397,23 +397,23 @@ public sealed class EngineEnvelopeRouter
         if (payload.ValueKind != JsonValueKind.Object)
             return;
 
-        // Live scene frame sync carried on the canonical `render.simRenderConfigure` envelope.
+        // Live scene frame sync carried on the canonical `render.configure` envelope.
         if (payload.TryGetProperty("frame", out var frameEl) && frameEl.ValueKind == JsonValueKind.Object)
         {
-            _host.SimRender.QueueFrameState(frameEl);
+            _host.Render.QueueFrameState(frameEl);
             if (!string.IsNullOrEmpty(reqId))
             {
-                await _host.SendReplyAsync(clientId, "render.simRenderStatus", _host.SimRender.GetStatus(), reqId, ct).ConfigureAwait(false);
+                await _host.SendReplyAsync(clientId, "render.status", _host.Render.GetStatus(), reqId, ct).ConfigureAwait(false);
             }
             return;
         }
         if (payload.TryGetProperty("mainCamera", out var camEl) && camEl.ValueKind == JsonValueKind.Object
             && !payload.TryGetProperty("enabled", out _))
         {
-            _host.SimRender.QueueFrameState(payload);
+            _host.Render.QueueFrameState(payload);
             if (!string.IsNullOrEmpty(reqId))
             {
-                await _host.SendReplyAsync(clientId, "render.simRenderStatus", _host.SimRender.GetStatus(), reqId, ct).ConfigureAwait(false);
+                await _host.SendReplyAsync(clientId, "render.status", _host.Render.GetStatus(), reqId, ct).ConfigureAwait(false);
             }
             return;
         }
@@ -421,18 +421,18 @@ public sealed class EngineEnvelopeRouter
         var ctx = _host.GetSessionContext();
         var fallbackArenaId = SimMaster.Core.ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId);
         var requestedEnabled = payload.TryGetProperty("enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
-        var status = await _host.SimRender.ConfigureFromJsonAsync(payload, fallbackArenaId, ct).ConfigureAwait(false);
-        if (requestedEnabled && !status.Running && !string.IsNullOrEmpty(reqId) && !string.IsNullOrWhiteSpace(_host.SimRender.LastError))
+        var status = await _host.Render.ConfigureFromJsonAsync(payload, fallbackArenaId, ct).ConfigureAwait(false);
+        if (requestedEnabled && !status.Running && !string.IsNullOrEmpty(reqId) && !string.IsNullOrWhiteSpace(_host.Render.LastError))
         {
             await _host.SendReplyAsync(
                 clientId,
                 "engine.error",
-                new EngineErrorPayload("SIMRENDER_START_FAILED", _host.SimRender.LastError!, "render.simRenderConfigure"),
+                new EngineErrorPayload("RENDER_START_FAILED", _host.Render.LastError!, "render.configure"),
                 reqId,
                 ct).ConfigureAwait(false);
             return;
         }
-        await _host.SendReplyAsync(clientId, "render.simRenderStatus", status, reqId, ct).ConfigureAwait(false);
+        await _host.SendReplyAsync(clientId, "render.status", status, reqId, ct).ConfigureAwait(false);
     }
 
     private static T? DeserializeOrDefault<T>(JsonElement element)

@@ -66,7 +66,7 @@ public sealed record EngineCapabilitiesDto(
     bool IsElectronShell,
     bool CanRunRenodeMcu,
     bool CanBridgeWslSensors,
-    bool CanUseNativeSimRender,
+    bool CanUseNativeRender,
     bool AllowDirectControlInRoom,
     IReadOnlyList<string> AvailableRenderBackends,
     bool HasWebGpu,
@@ -88,14 +88,14 @@ public sealed record GpuAdapterInfoDto(
     bool? IsActive = null,
     bool? HwRtCapable = null);
 
-public sealed record SimRenderAdapterDetailDto(
+public sealed record RenderAdapterDetailDto(
     int Index,
     string Name,
     string Type,
     long VramMb,
     bool HwRtCapable);
 
-public sealed record SimRenderStatusDto(
+public sealed record RenderStatusDto(
     bool Available,
     bool Running,
     string ShmName,
@@ -104,7 +104,7 @@ public sealed record SimRenderStatusDto(
     string BackendName,
     string ActiveGpu,
     int ActiveAdapterIndex = 0,
-    IReadOnlyList<SimRenderAdapterDetailDto>? AdapterDetails = null);
+    IReadOnlyList<RenderAdapterDetailDto>? AdapterDetails = null);
 
 public sealed record SensorSerialNodeInfoDto(
     string BoardName,
@@ -179,7 +179,7 @@ public sealed record EngineWelcomePayload(
     EngineCapabilitiesDto Capabilities,
     ControlLeaseStateDto Lease,
     IReadOnlyList<GpuAdapterInfoDto> Gpus,
-    SimRenderStatusDto SimRender,
+    RenderStatusDto Render,
     SensorsBridgeStatusDto Sensors,
     IReadOnlyList<McuBoardTelemetryDto> McuBoards,
     string? SystemUserName = null);
@@ -335,7 +335,7 @@ public sealed record RenderQualityConfigDto(
     bool PreviewAimbotCamera = false,
     bool ShowOverheadHealthBars = true);
 
-public sealed record EngineSimRenderConfigurePayload(
+public sealed record EngineRenderConfigurePayload(
     bool Enabled,
     int Width,
     int Height,
@@ -345,7 +345,7 @@ public sealed record EngineSimRenderConfigurePayload(
 public sealed record EngineLogsBundleResp(
     string EngineLogText,
     string RenodeLogText,
-    string SimRenderLogText,
+    string RenderLogText,
     string GeneratedAtIso);
 
 public sealed record MatchBuffDto(
@@ -493,7 +493,7 @@ public sealed record EngineStatePushPayload(
     MatchSnapshotDto? Match = null,
     IReadOnlyList<McuBoardTelemetryDto>? McuBoards = null,
     SensorsBridgeStatusDto? Sensors = null,
-    SimRenderStatusDto? SimRender = null,
+    RenderStatusDto? Render = null,
     string? SystemUserName = null);
 
 public sealed record EnginePongPayload(

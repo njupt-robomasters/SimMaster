@@ -566,7 +566,7 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   return currentSources;
 }
 
-export function isExcludedSimRenderRelPath(relPath) {
+export function isExcludedRenderRelPath(relPath) {
   const normalized = String(relPath || '')
     .replace(/\\/g, '/')
     .replace(/^\/+/, '')
@@ -596,25 +596,25 @@ export function isExcludedSimRenderRelPath(relPath) {
   return false;
 }
 
-export function makeSimRenderStageFilter(simRenderRoot) {
+export function makeRenderStageFilter(renderRoot) {
   return (fullPath) => {
-    const rel = path.relative(simRenderRoot, fullPath);
-    return !isExcludedSimRenderRelPath(rel);
+    const rel = path.relative(renderRoot, fullPath);
+    return !isExcludedRenderRelPath(rel);
   };
 }
 
-function resolveSimRenderDir(rid, spec) {
-  const simRenderBin = spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender';
-  // Prefer canonical build/render/<rid> staged by scripts/build-simrender.mjs before legacy out/ dirs.
+function resolveRenderDir(rid, spec) {
+  const renderBin = spec.platformDir === 'windows' ? 'render.exe' : 'render';
+  // Prefer canonical build/render/<rid> staged by scripts/build-render.mjs before legacy out/ dirs.
   const candidates = [
     path.join(BUILD_ROOT, 'render', rid),
     path.join(BUILD_ROOT, 'render', rid, 'out'),
     path.join(REPO_ROOT, 'backend', '.artifacts', 'render', rid),
-    path.join(REPO_ROOT, 'backend', 'SimRender', 'build', 'out', rid),
+    path.join(REPO_ROOT, 'backend', 'render', 'build', 'out', rid),
   ];
 
   for (const dir of candidates) {
-    if (exists(path.join(dir, simRenderBin)) && !exists(path.join(dir, 'CMakeCache.txt'))) {
+    if (exists(path.join(dir, renderBin)) && !exists(path.join(dir, 'CMakeCache.txt'))) {
       return dir;
     }
   }
@@ -659,7 +659,7 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'publish', 'SimMaster.Engine', 'release'),
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
-    simRenderDir: resolveSimRenderDir(rid, spec),
+    renderDir: resolveRenderDir(rid, spec),
     portableRenodeDir,
     renodeDir: stagedRenodeDir || portableRenodeDir,
     usbipAttachScript: firstExistingFile([
@@ -1079,7 +1079,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     'import os, shutil, stat, sys, zipfile',
     'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
     'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "SimMaster.OpenOcd", "SimRender",',
+    '    "SimMaster", "SimMaster.Engine", "SimMaster.OpenOcd", "render",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
     '    "usbip_attach.py",',
@@ -1431,7 +1431,7 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
 export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
   const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
   const engineDst = path.join(runtimeRoot, 'engine');
-  const simRenderDst = path.join(runtimeRoot, 'render');
+  const renderDst = path.join(runtimeRoot, 'render');
   const renodeDst = path.join(runtimeRoot, 'renode');
   const scriptsDst = path.join(runtimeRoot, 'scripts');
   const mujocoDst = path.join(runtimeRoot, 'mujoco');
@@ -1445,8 +1445,8 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     );
     engineBundled = true;
   }
-  if (sources.simRenderDir) {
-    await copyDir(sources.simRenderDir, simRenderDst, makeSimRenderStageFilter(sources.simRenderDir));
+  if (sources.renderDir) {
+    await copyDir(sources.renderDir, renderDst, makeRenderStageFilter(sources.renderDir));
   }
   if (sources.renodeDir) {
     await copyDir(sources.renodeDir, renodeDst);
@@ -1459,7 +1459,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
 
   return {
     engineDst,
-    simRenderDst,
+    renderDst,
     renodeDst,
     scriptsDst,
     mujocoDst,
@@ -1701,17 +1701,17 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
     }
   }
 
-  const stagedSimRenderDir = path.join(stageDir, 'resources', 'runtime', 'render');
-  const stagedSimRenderBin = path.join(
-    stagedSimRenderDir,
-    spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender',
+  const stagedRenderDir = path.join(stageDir, 'resources', 'runtime', 'render');
+  const stagedRenderBin = path.join(
+    stagedRenderDir,
+    spec.platformDir === 'windows' ? 'render.exe' : 'render',
   );
-  if (exists(stagedSimRenderBin)) {
+  if (exists(stagedRenderBin)) {
     for (const forbiddenSubdir of ['assets', 'cmake', 'out']) {
-      const forbiddenPath = path.join(stagedSimRenderDir, forbiddenSubdir);
+      const forbiddenPath = path.join(stagedRenderDir, forbiddenSubdir);
       if (exists(forbiddenPath)) {
         throw new Error(
-          `Package deduplication verification failed: unexpected SimRender directory at ${forbiddenPath}`,
+          `Package deduplication verification failed: unexpected render directory at ${forbiddenPath}`,
         );
       }
     }
@@ -1726,10 +1726,10 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
       'field.glb',
     );
     if (exists(sharedFieldGlb)) {
-      console.log('[package-desktop] Verified SimRender uses shared resources/app/web/assets/ (no duplicate runtime/render/assets/).');
+      console.log('[package-desktop] Verified render uses shared resources/app/web/assets/ (no duplicate runtime/render/assets/).');
     } else {
       warnYellow(
-        `[package-desktop] WARNING: SimRender binary is bundled, but shared arena asset was not found at ${sharedFieldGlb}.`,
+        `[package-desktop] WARNING: render binary is bundled, but shared arena asset was not found at ${sharedFieldGlb}.`,
       );
     }
   }
@@ -1871,9 +1871,9 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
       filter: getEngineElectronBuilderFilter(spec),
     });
   }
-  if (sources.simRenderDir) {
+  if (sources.renderDir) {
     extraResources.push({
-      from: sources.simRenderDir,
+      from: sources.renderDir,
       to: 'runtime/render',
       filter: [
         '**/*',
@@ -2046,7 +2046,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     // 4. Runtime components (engine, render, renode, scripts, mujoco)
     const {
       engineDst,
-      simRenderDst,
+      renderDst,
       renodeDst,
       scriptsDst,
       mujocoDst,
@@ -2083,7 +2083,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       files: Math.max(0, appTotal.files - webSourceTotal.files - sharedAssetsTotal.files),
     };
     const engineTotal = await measureDir(engineDst);
-    const renderTotal = await measureDir(simRenderDst);
+    const renderTotal = await measureDir(renderDst);
     const renodeTotal = await measureDir(renodeDst);
     const scriptsTotal = await measureDir(scriptsDst);
     const mujocoTotal = await measureDir(mujocoDst);
@@ -2124,7 +2124,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'Web Bundle', bytes: webSourceTotal.bytes, zipEst: Math.round(webSourceTotal.bytes * 0.35), files: webSourceTotal.files },
       { name: 'Shared Assets', bytes: sharedAssetsTotal.bytes, zipEst: Math.round(sharedAssetsTotal.bytes * 0.90), files: sharedAssetsTotal.files },
       { name: 'SimMaster.Engine', bytes: engineTotal.bytes, zipEst: Math.round(engineTotal.bytes * 0.44), files: engineTotal.files },
-      { name: 'SimRender', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
+      { name: 'Render', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
       { name: 'Portable Renode', bytes: renodeTotal.bytes, zipEst: Math.round(renodeTotal.bytes * 0.38), files: renodeTotal.files },
       { name: 'Runtime Scripts', bytes: scriptsTotal.bytes, zipEst: Math.round(scriptsTotal.bytes * 0.35), files: scriptsTotal.files },
       { name: 'Portable MuJoCo', bytes: mujocoTotal.bytes, zipEst: Math.round(mujocoTotal.bytes * 0.42), files: mujocoTotal.files },
@@ -2143,8 +2143,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           packagedAtIso: new Date().toISOString(),
           webSource: path.relative(REPO_ROOT, sources.webSource).replace(/\\/g, '/'),
           engineBundled,
-          simRenderBundled: renderTotal.files > 0,
-          simRenderSharedAssets: renderTotal.files > 0,
+          renderBundled: renderTotal.files > 0,
+          renderSharedAssets: renderTotal.files > 0,
           renodeBundled: renodeTotal.files > 0,
           mujocoBundled: mujocoTotal.files > 0,
           deduplicatedRuntime: true,
@@ -2266,8 +2266,8 @@ async function main() {
   console.log(
     `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : `(not built -> will build self-contained into ${path.join(BUILD_ROOT, 'backend', opts.rid, 'publish')})`}`,
   );
-  console.log(`[package-desktop] SimRender: ${sources.simRenderDir || `(not built; expected ${path.join(BUILD_ROOT, 'render', opts.rid, 'out')})`}`);
-  console.log(`[package-desktop] SimRender assets: ${sources.simRenderDir ? 'shared resources/app/web/assets/ (no duplicate runtime/render/assets/)' : '(skipped; SimRender not built)'}`);
+  console.log(`[package-desktop] Render:    ${sources.renderDir || `(not built; expected ${path.join(BUILD_ROOT, 'render', opts.rid)})`}`);
+  console.log(`[package-desktop] Render assets: ${sources.renderDir ? 'shared resources/app/web/assets/ (no duplicate runtime/render/assets/)' : '(skipped; render not built)'}`);
   console.log(
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
   );
@@ -2329,8 +2329,8 @@ async function main() {
     const engSize = sources.engineSource
       ? await measureDir(sources.engineSource, makeEngineStageFilter(sources.engineSource, opts.spec))
       : { bytes: 0, files: 0 };
-    const rSize = sources.simRenderDir
-      ? await measureDir(sources.simRenderDir, makeSimRenderStageFilter(sources.simRenderDir))
+    const rSize = sources.renderDir
+      ? await measureDir(sources.renderDir, makeRenderStageFilter(sources.renderDir))
       : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
     const scriptSize = sources.usbipAttachScript
@@ -2347,7 +2347,7 @@ async function main() {
       { name: 'Web Bundle', bytes: wSize.bytes, zipEst: Math.round(wSize.bytes * 0.35), files: wSize.files },
       { name: 'Shared Assets', bytes: aSize.bytes, zipEst: Math.round(aSize.bytes * 0.90), files: aSize.files },
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
-      { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
+      { name: 'Render', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
       { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
       { name: 'Runtime Scripts', bytes: scriptSize.bytes, zipEst: Math.round(scriptSize.bytes * 0.35), files: scriptSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },

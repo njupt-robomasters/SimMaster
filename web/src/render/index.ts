@@ -6,5 +6,5 @@ export * from './RobotVisualRig';
 export * from './ArenaSceneManager';
 export * from './IndustrialCameraStreamer';
 export * from './ThreeJsRenderBackend';
-export * from './SimRenderShmBackend';
+export * from './RenderShmBackend';
 export * from './RenderBackendRegistry';

@@ -6,12 +6,12 @@ RoboMaster 2027 跨平台全栈仿真平台，支持浏览器直接运行与 Win
 
 | 能力域 | 纯网页端（浏览器即开即玩） | 桌面客户端 / 本地引擎（`SimMaster.Engine`） |
 | --- | --- | --- |
-| **3D 渲染与画质** | Three.js `WebGPURenderer`（自动回退 WebGL2）、PBR/Bloom、主视口与自瞄工业相机独立曝光、一键预览自瞄画面 | 完整保留网页端渲染能力，额外支持本地 `SimRender`（D3D12 / Vulkan 光追）共享内存热切与显卡偏好管理 |
+| **3D 渲染与画质** | Three.js `WebGPURenderer`（自动回退 WebGL2）、PBR/Bloom、主视口与自瞄工业相机独立曝光、一键预览自瞄画面 | 完整保留网页端渲染能力，额外支持本地 `Render`（D3D12 / Vulkan 光追）共享内存热切与显卡偏好管理 |
 | **物理与裁判** | Web Worker `mujoco-js` WASM 物理仿真、2027 官方 7V7 / 3V3 / 1V1 / 平地裁判与全套 HUD、慢机仅本车降速隔离 | 额外提供单车 1 kHz 进程内原生 MuJoCo HIL 锁步，支持与真单片机实时闭环 |
 | **操控与自瞄** | 键鼠直控、Gamepad 手柄、移动端虚拟摇杆与可拖拽布局编辑器、网页简化自瞄与弹道预测、`.zip` 战车包拖拽导入 | 完整支持真单片机仿真（便携 Renode 1.17.1、STM32F407 / H723）、虚拟 VT13 遥控器、100 Hz 示波器与 OpenOCD 虚拟 SWD/GDB/Tcl |
 | **算法外设桥接** | 浏览器工业相机独立曝光预览 | Windows → WSL2 与原生 Linux USB/IP（UVC / 海康 USB3 Vision / STM32 CDC-ACM 虚拟串口）与 Livox MID-360 UDP 点云/IMU |
 | **多人联机** | 无服务器 WebRTC 4 通道 Proto3（`0.13.0`）、MQTT/Nostr 信令池、双模式 TURN、路径诊断、全网格房主迁移、无账号 PKCS#8 PEM 身份 | 额外支持无公网离线局域网 mDNS 自动发现、手动开启局域网网页共享服与 `simmaster://` 协议唤醒 |
-| **诊断与缓存** | 4 阶段 SHA-256 压缩资产缓存、IndexedDB 滚动日志与 `.zip` 离线诊断包导出 | 额外提供本地引擎/Renode/`SimRender` 合并日志导出与单一操作权租约无缝接管 |
+| **诊断与缓存** | 4 阶段 SHA-256 压缩资产缓存、IndexedDB 滚动日志与 `.zip` 离线诊断包导出 | 额外提供本地引擎/Renode/`render` 合并日志导出与单一操作权租约无缝接管 |
 
 ## 系统架构
 
@@ -26,7 +26,7 @@ flowchart LR
 
   subgraph Renderers["渲染后端"]
     THREE["Three.js\nWebGPU / WebGL2"]
-    SIMR["SimRender\nD3D12 / Vulkan (SHM)"]
+    SIMR["Render\nD3D12 / Vulkan (SHM)"]
   end
 
   subgraph Desktop["桌面壳与本地无头引擎 (desktop/ + backend/)"]
@@ -70,7 +70,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 | `... web [--dev \| --port N \| --dir PATH \| --lan \| --no-open]` | 启动最新解包网页预览服（`release/unpacked/SimMaster-*-web/`，缺失时从 `release/dist/` 自动解包或构建打包，默认 `http://localhost:8080`，端口冲突自动顺延 `8081..8089`）并打开浏览器，或 `--dev` 启动 Vite 开发服 |
 | `... desktop [--dev]` | 启动 `release/unpacked/` 最新桌面客户端（缺失时从 `release/dist/` 自动解包），或 `--dev` 启动 Electron 开发模式 |
 | `... test` | 运行 `web/` Vitest、`desktop/` 共享内存测试与 `backend/` xUnit 测试 |
-| `... ci [--fast \| --with-simrender \| --only STEP,...]` | 本地预跑与 GitHub Actions 一致的 CI 校验（`tsc`、Vitest、前端构建、桌面端与脚本测试、`.NET 8` 引擎测试；`--fast` 跳过前端打包，`--with-simrender` 附加原生 `SimRender` Release 编译） |
+| `... ci [--fast \| --with-render \| --only STEP,...]` | 本地预跑与 GitHub Actions 一致的 CI 校验（`tsc`、Vitest、前端构建、桌面端与脚本测试、`.NET 8` 引擎测试；`--fast` 跳过前端打包，`--with-render` 附加原生 `render` Release 编译） |
 | `... package [--rid <rid> \| --web-only \| --skip-web \| --skip-zip \| --version <ver>]` | 产出 `release/dist/`（`*.zip` 与 `SHA256SUMS.txt`）与对称的 `release/unpacked/` 目录；`v*` 标签使用 `SimMaster-<tag>-*`，常规开发构建使用 `SimMaster-YYYYMMDD-HHmm-<sha>-*` |
 | `... clean [--all]` | 清理 `build/`（加 `--all` 同时清理 `release/` 与 `tmp/`） |
 | `python3 SimSensors.py [install-deps\|uvc\|hik\|serial\|lidar]` | Linux / WSL2 外设自检、预览与协议诊断工具（无参进入交互菜单） |
@@ -89,7 +89,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 
 ## 仓库目录与产物路径
 
-- **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `SimRender`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
+- **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `render`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
 - **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/render/<rid>/`、`build/desktop/`
 - **便携工具缓存**：`tools/<platform>/renode/`（构建引擎时自动获取并校验 SHA-256）
 - **统一发布目录**：`release/`
@@ -124,7 +124,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 - **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`。
 - **Linux**：解压 `SimMaster-<ver>-linux-x64.zip`，执行 `./SimMaster`。
 
-离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `SimRender`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真、原生渲染热切与局域网联机。
+离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `Render`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真、原生渲染热切与局域网联机。
 
 ## 专题文档
 

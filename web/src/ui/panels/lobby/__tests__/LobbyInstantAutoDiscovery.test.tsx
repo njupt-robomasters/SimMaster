@@ -508,7 +508,7 @@ describe('Join Match Instant Auto-Discovery', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  simRender: {
+                  render: {
                     available: false,
                     running: false,
                     shmName: '',

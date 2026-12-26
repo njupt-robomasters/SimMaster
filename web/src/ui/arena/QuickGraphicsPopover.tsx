@@ -24,7 +24,7 @@ import {
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
   formatDetectedGpuName,
-  formatSimRenderGpuOptionLabel,
+  formatRenderGpuOptionLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
@@ -296,8 +296,8 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const rtDrawCalls = useAppStore((s) => (rtDetailsOpen ? s.renderStats.drawCalls : 0));
   const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
-  const simRenderStarting = useAppStore((s) => s.simRenderStarting);
-  const simRenderStatus = useAppStore((s) => s.simRenderStatus);
+  const renderStarting = useAppStore((s) => s.renderStarting);
+  const renderStatus = useAppStore((s) => s.renderStatus);
   const availableGpus = useAppStore((s) => s.availableGpus);
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
@@ -315,14 +315,11 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const popFpsColor = hasLiveFps
     ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
     : SM_THEME.gold;
-  const hasHardwareRt = Boolean(
-    capabilities.canUseNativeSimRender ||
-      (capabilities as typeof capabilities & { canRunSimRender?: boolean }).canRunSimRender
-  );
-  const isSimRenderActive = activeRenderBackendId === 'simrender-shm';
-  const simRenderGpuOptions =
-    simRenderStatus.adapterDetails && simRenderStatus.adapterDetails.length > 0
-      ? simRenderStatus.adapterDetails.map((d) => ({
+  const hasHardwareRt = Boolean(capabilities.canUseNativeRender);
+  const isNativeRenderActive = activeRenderBackendId === 'render-shm';
+  const renderGpuOptions =
+    renderStatus.adapterDetails && renderStatus.adapterDetails.length > 0
+      ? renderStatus.adapterDetails.map((d) => ({
           id: `adapter-${d.index}`,
           name: d.name,
           isDiscrete: d.type.toLowerCase() === 'discrete',
@@ -336,33 +333,33 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             isDiscrete: g.kind === 'discrete',
             hwRtCapable: Boolean(g.hwRtCapable),
           }));
-  const resolvedSimRenderAdapterId = (() => {
-    if (simRenderGpuOptions.length === 0) return '';
+  const resolvedRenderAdapterId = (() => {
+    if (renderGpuOptions.length === 0) return '';
     if (
       renderQuality.selectedAdapterId &&
-      simRenderGpuOptions.some((o) => o.id === renderQuality.selectedAdapterId)
+      renderGpuOptions.some((o) => o.id === renderQuality.selectedAdapterId)
     ) {
       return renderQuality.selectedAdapterId;
     }
     if (
-      simRenderStatus.adapterDetails &&
-      simRenderStatus.adapterDetails.length > 0 &&
-      typeof simRenderStatus.activeAdapterIndex === 'number'
+      renderStatus.adapterDetails &&
+      renderStatus.adapterDetails.length > 0 &&
+      typeof renderStatus.activeAdapterIndex === 'number'
     ) {
-      const activeByIndex = simRenderGpuOptions.find(
-        (o) => o.id === `adapter-${simRenderStatus.activeAdapterIndex}`,
+      const activeByIndex = renderGpuOptions.find(
+        (o) => o.id === `adapter-${renderStatus.activeAdapterIndex}`,
       );
       if (activeByIndex) return activeByIndex.id;
     }
-    const activeName = (simRenderStatus.activeGpu || '').trim().toLowerCase();
+    const activeName = (renderStatus.activeGpu || '').trim().toLowerCase();
     if (activeName) {
-      const activeByName = simRenderGpuOptions.find(
+      const activeByName = renderGpuOptions.find(
         (o) => o.name.trim().toLowerCase() === activeName,
       );
       if (activeByName) return activeByName.id;
     }
-    const firstDiscrete = simRenderGpuOptions.find((o) => o.isDiscrete);
-    return (firstDiscrete ?? simRenderGpuOptions[0]).id;
+    const firstDiscrete = renderGpuOptions.find((o) => o.isDiscrete);
+    return (firstDiscrete ?? renderGpuOptions[0]).id;
   })();
   const detectedGpuLabel = formatDetectedGpuName(renderGpuName);
   const rtMode = getRayTracingMode(renderQuality);
@@ -470,7 +467,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             <CapabilitySegmentedBar<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
-              options={getRenderBackendOptions(capabilities, simRenderStarting)}
+              options={getRenderBackendOptions(capabilities, renderStarting)}
               onChange={setActiveRenderBackendId}
               tipPlacement="bottom"
               onWakeup={handleWakeup}
@@ -478,22 +475,22 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             />
           </div>
 
-          {isSimRenderActive && (
-            <div className="space-y-1" data-simrender-gpu-section>
+          {isNativeRenderActive && (
+            <div className="space-y-1" data-native-render-gpu-section>
               <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
-              {simRenderGpuOptions.length > 0 ? (
+              {renderGpuOptions.length > 0 ? (
                 <select
                   aria-label="当前显卡"
-                  value={resolvedSimRenderAdapterId}
+                  value={resolvedRenderAdapterId}
                   onChange={(e) => {
                     const nextId = e.target.value || null;
                     patchRenderQuality({ selectedAdapterId: nextId });
                   }}
                   className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
                 >
-                  {simRenderGpuOptions.map((gpu) => (
+                  {renderGpuOptions.map((gpu) => (
                     <option key={gpu.id} value={gpu.id}>
-                      {formatSimRenderGpuOptionLabel(gpu.name, gpu.hwRtCapable)}
+                      {formatRenderGpuOptionLabel(gpu.name, gpu.hwRtCapable)}
                     </option>
                   ))}
                 </select>
@@ -596,7 +593,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                     />
                   </div>
                 </div>
-                {!isSimRenderActive && (
+                {!isNativeRenderActive && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
                     <div className="text-[10.5px] text-[#95ABC6]">显卡电源偏好</div>
                     <NativeSegmentedSelector<GpuPreference>
@@ -629,14 +626,14 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell)}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
-                if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'simrender-shm') {
+                if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'render-shm') {
                   const extCommands = commands as typeof commands & {
                     selectRenderBackend?: (id: RenderBackendId) => Promise<void> | void;
                   };
                   if (extCommands.selectRenderBackend) {
-                    void extCommands.selectRenderBackend('simrender-shm');
+                    void extCommands.selectRenderBackend('render-shm');
                   } else {
-                    setActiveRenderBackendId('simrender-shm');
+                    setActiveRenderBackendId('render-shm');
                   }
                 }
               }}
@@ -652,7 +649,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 <div>
                   当前管线：
                   <span className="text-[#DCE8F5]">
-                    {activeRenderBackendId === 'simrender-shm' && renderQuality.rayTracing
+                    {activeRenderBackendId === 'render-shm' && renderQuality.rayTracing
                       ? '硬件光追（光追渲染器）'
                       : renderQuality.simulatedRayTracing
                         ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'

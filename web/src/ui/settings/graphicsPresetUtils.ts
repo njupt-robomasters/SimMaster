@@ -320,7 +320,7 @@ export function formatDetectedGpuName(gpuName?: string | null): string {
   return trimmed;
 }
 
-export function formatSimRenderGpuOptionLabel(name: string, hwRtCapable: boolean): string {
+export function formatRenderGpuOptionLabel(name: string, hwRtCapable: boolean): string {
   return `${name} (${hwRtCapable ? '支持硬件光追' : '仅光栅'})`;
 }
 
@@ -335,7 +335,7 @@ export interface SegmentedCapabilityOption<T extends string | number> {
 
 export function getRenderBackendOptions(
   capabilities: EngineCapabilities,
-  simRenderStarting = false,
+  renderStarting = false,
 ): Array<SegmentedCapabilityOption<RenderBackendId>> {
   const electronEngineConnecting = Boolean(
     capabilities.isElectronShell && !capabilities.localEngineConnected,
@@ -352,11 +352,11 @@ export function getRenderBackendOptions(
       disabled: !capabilities.availableRenderBackends.includes('three-webgl2'),
     },
     {
-      value: 'simrender-shm',
-      label: simRenderStarting ? '光追渲染器 (启动中…)' : '光追渲染器',
-      disabled: !capabilities.canUseNativeSimRender && !electronEngineConnecting,
-      requiresDesktopClient: !capabilities.canUseNativeSimRender && !capabilities.isElectronShell,
-      loading: simRenderStarting,
+      value: 'render-shm',
+      label: renderStarting ? '光追渲染器 (启动中…)' : '光追渲染器',
+      disabled: !capabilities.canUseNativeRender && !electronEngineConnecting,
+      requiresDesktopClient: !capabilities.canUseNativeRender && !capabilities.isElectronShell,
+      loading: renderStarting,
       ...(electronEngineConnecting ? { title: '桌面端引擎连接中… 点击立即尝试连接' } : {}),
     },
   ];

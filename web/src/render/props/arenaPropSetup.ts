@@ -114,7 +114,7 @@ export function bakeVerticalSpanUvs(
 
 /**
  * Bake planar Energy Rune blade UVs `(u = along, v = across)` matching
- * `SimRender/shaders/props.hlsli:188-235` onto `role 1` (arm) and `role 14` (bullseye) meshes.
+ * `backend/render/shaders/props.hlsli:188-235` onto `role 1` (arm) and `role 14` (bullseye) meshes.
  */
 export function bakeEnergyRuneBladeUvs(
   mesh: THREE.Mesh,

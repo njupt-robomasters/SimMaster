@@ -16,7 +16,7 @@ public sealed record UserDataPaths(
     string ConfigDir,
     string SettingsFilePath,
     string LogsDir,
-    string? SimRenderExecutablePath,
+    string? RenderExecutablePath,
     bool IsCustomConfigOverride,
     bool IsCustomLogOverride,
     string CacheDir = "",
@@ -56,14 +56,14 @@ public sealed record UserDataPaths(
             ? Path.GetFullPath(cliCacheDir!.Trim())
             : Path.Combine(configDir, "cache");
 
-        var simRenderPath = FindSimRenderExecutable(appRoot, baseDir);
+        var renderPath = FindRenderExecutable(appRoot, baseDir);
 
         return new UserDataPaths(
             AppRootDir: appRoot,
             ConfigDir: configDir,
             SettingsFilePath: Path.Combine(configDir, "settings.json"),
             LogsDir: logsDir,
-            SimRenderExecutablePath: simRenderPath,
+            RenderExecutablePath: renderPath,
             IsCustomConfigOverride: hasCustomConfig,
             IsCustomLogOverride: hasCustomLog,
             CacheDir: cacheDir,
@@ -96,7 +96,7 @@ public sealed record UserDataPaths(
                 }
 
                 var parent = di.Parent.FullName;
-                if (Directory.Exists(Path.Combine(parent, "SimRender"))
+                if (Directory.Exists(Path.Combine(parent, "render"))
                     || Directory.Exists(Path.Combine(parent, "assets"))
                     || File.Exists(Path.Combine(parent, PlatformServices.Executable("SimMaster"))))
                 {
@@ -111,9 +111,9 @@ public sealed record UserDataPaths(
         return baseDir;
     }
 
-    public static string? FindSimRenderExecutable(string appRoot, string baseDir)
+    public static string? FindRenderExecutable(string appRoot, string baseDir)
     {
-        var exeName = PlatformServices.Executable("SimRender");
+        var exeName = PlatformServices.Executable("render");
         var normalizedBaseDir = Path.GetFullPath(baseDir)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var baseParent = string.IsNullOrEmpty(normalizedBaseDir)
@@ -129,8 +129,8 @@ public sealed record UserDataPaths(
             candidates.Add(Path.Combine(baseParent, "render", exeName));
         }
         candidates.Add(Path.Combine(baseDir, "runtime", "render", exeName));
-        candidates.Add(Path.Combine(appRoot, "SimRender", exeName));
-        candidates.Add(Path.Combine(baseDir, "SimRender", exeName));
+        candidates.Add(Path.Combine(appRoot, "render", exeName));
+        candidates.Add(Path.Combine(baseDir, "render", exeName));
         candidates.Add(Path.Combine(appRoot, exeName));
 
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
@@ -143,9 +143,9 @@ public sealed record UserDataPaths(
             candidates.Add(Path.Combine(repoRoot, "build", "render", rid, "out", exeName));
             candidates.Add(Path.Combine(repoRoot, "build", "render", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "backend", ".artifacts", "render", rid, exeName));
-            candidates.Add(Path.Combine(repoRoot, "backend", "SimRender", "build", "out", rid, exeName));
+            candidates.Add(Path.Combine(repoRoot, "backend", "render", "build", "out", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "runtime", "render", exeName));
-            candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "SimRender", exeName));
+            candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "render", exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "intermediate", "cmake", exeName));
         }
 

@@ -1,13 +1,13 @@
 /**
  * Pure data-driven 3D render abstraction layer (`IRenderBackend`).
  * Business/HUD/Sim layers MUST ONLY push `RenderFrameState` here and NEVER touch
- * Three.js, SimRender, or future wgpu internals directly.
+ * Three.js, native render, or future wgpu internals directly.
  */
 
 export type RenderBackendId =
   | 'three-webgpu'
   | 'three-webgl2'
-  | 'simrender-shm'
+  | 'render-shm'
   | 'wgpu-native'; // Reserved slot for future native/WebAssembly wgpu backend
 
 export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
@@ -80,7 +80,7 @@ export interface RenderQualityConfig {
   /** Software simulated ray-tracing upgrade on Three.js (WebGPU & WebGL2): roughness-aware soft floor reflections, grazing Fresnel sheen, higher-res soft contact shadows & GI bounce */
   simulatedRayTracing?: boolean;
   bloom: boolean;
-  rayTracing: boolean; // Honored by SimRender / future wgpu hardware ray tracing
+  rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
   gpuPreference: GpuPreference;
   selectedAdapterId: string | null;
@@ -306,7 +306,7 @@ export interface IndustrialFramePacket {
 
 export interface RenderStats {
   backendId: RenderBackendId;
-  /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "SimRender · D3D12" */
+  /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "Render · D3D12" */
   backendBadge: string;
   gpuName: string;
   fps: number;
