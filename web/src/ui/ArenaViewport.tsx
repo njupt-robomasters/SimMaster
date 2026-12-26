@@ -22,6 +22,7 @@ import {
 import {
   formatMatchNoticeClock,
   formatOfficialRefereeEvent,
+  formatSeatLoginNotice,
   shouldClearNoticesOnStageTransition,
 } from '@/ui/hud/utils/officialBattleMessageFormatter';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
@@ -250,8 +251,8 @@ export function ArenaViewport() {
   const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
 
   const pushNotice = useCallback(
-    (message: string, tone: HudNoticeEntry['tone'] = 'info', includeClock = false) => {
-      const clock = includeClock ? formatMatchNoticeClock(useAppStore.getState().matchSnapshot) : '';
+    (message: string, tone: HudNoticeEntry['tone'] = 'info') => {
+      const clock = formatMatchNoticeClock(useAppStore.getState().matchSnapshot);
       setNotices((prev) => [
         ...prev.slice(-11),
         { id: Date.now() + Math.random(), timestamp24h: clock, message, tone },
@@ -273,11 +274,9 @@ export function ArenaViewport() {
         useAppStore.getState().pushToast('success', '战车已扶正', 2200, 'player:upright');
       } else if (action === 'return-to-spawn' && st.lobbyRules.allowReturnToSpawn) {
         useAppStore.getState().pushToast('info', '已返回出生点', 2200, 'player:return-spawn');
-      } else if (action === 'trigger-power-rune') {
-        pushNotice('已触发能量机关激活', 'success', true);
       }
     },
-    [pushNotice],
+    [],
   );
 
   const handleSelectCameraMode = useCallback((mode: CameraMode, silent = false) => {
@@ -583,15 +582,19 @@ export function ArenaViewport() {
           }));
 
     const fresh: HudNoticeEntry[] = [];
+    const activeLanguage = useAppStore.getState().language;
     for (const evt of candidates) {
       if (evt.seq <= lastRefereeEventSeqRef.current) continue;
       lastRefereeEventSeqRef.current = evt.seq;
       const formatted = formatOfficialRefereeEvent(evt, {
         stage: snapshot.stage,
+        pausedFromStage: snapshot.pausedFromStage,
+        arenaId: snapshot.arenaId,
         matchRemainingSeconds: snapshot.phaseRemainingSeconds,
         resetSequence: snapshot.resetSequence,
         viewerTeam: selectedTeam,
         localRobotId: isSpectator ? null : selectedRobotId,
+        language: activeLanguage,
       });
       if (formatted.length > 0) fresh.push(...formatted);
     }
@@ -914,10 +917,14 @@ export function ArenaViewport() {
       }
       void controllerRef.current?.applyPlayerVehicleConfig(cfg, inputRef.current);
       useAppStore.getState().closeOverlay('playerSettings');
+      const appState = useAppStore.getState();
       pushNotice(
-        isSpec
-          ? '已登出战车 · 返回观战席'
-          : `${useAppStore.getState().identity?.displayName || '选手'} 已登录 ${getRobotFullLabel(cfg.robotId)}`,
+        formatSeatLoginNotice({
+          isSpectator: isSpec,
+          displayName: appState.identity?.displayName,
+          robotId: cfg.robotId,
+          language: appState.language,
+        }),
         'success',
       );
     },

@@ -179,6 +179,21 @@ function updateTerrain(
       if (seven && !state.terrainAwards.has(awardKey)) {
         state.terrainAwards.add(awardKey);
         callbacks.addExperience(r, 300);
+        const terrainLabelZh =
+          source === 'terrain.RoadCrossing'
+            ? '跨越公路'
+            : source === 'terrain.HighGroundCrossing'
+              ? '跨越高地'
+              : source === 'terrain.TunnelPassage'
+                ? '穿越隧道'
+                : '跨越隧道';
+        emitRefereeEvent(
+          state,
+          'terrain_leap_first',
+          `[#${r.id}] 首次${terrainLabelZh}成功，获得 300 经验`,
+          'success',
+          r.team === 'red' ? 1 : 2,
+        );
       }
     }
   }
@@ -253,6 +268,13 @@ export function updateFieldState(
       if (!state.terrainAwards.has(key)) {
         state.terrainAwards.add(key);
         callbacks.addExperience(r, 300);
+        emitRefereeEvent(
+          state,
+          'terrain_leap_first',
+          `[#${r.id}] 首次占领制高点，获得 300 经验`,
+          'success',
+          r.team === 'red' ? 1 : 2,
+        );
       }
     }
 
@@ -308,9 +330,16 @@ export function advanceControlZonesState(state: RefereeRuntimeState, dt: number)
     }
     if (z.redProgress < 1e-6) z.redProgress = 0;
     if (z.blueProgress < 1e-6) z.blueProgress = 0;
+    const prevOwner = z.owner;
     if (z.redProgress >= 5 - 1e-8) z.owner = 'red';
     else if (z.blueProgress >= 5 - 1e-8) z.owner = 'blue';
     else if (z.redProgress === 0 && z.blueProgress === 0) z.owner = null;
+    if (z.owner !== null && z.owner !== prevOwner) {
+      const zoneName =
+        z.id === 0 ? '红方高地控制区' : z.id === 1 ? '蓝方高地控制区' : '中央控制区';
+      const ownerZh = z.owner === 'red' ? '红方' : '蓝方';
+      emitRefereeEvent(state, 'control_zone_captured', `${ownerZh}已占领${zoneName}`, 'info', 0);
+    }
   }
 }
 

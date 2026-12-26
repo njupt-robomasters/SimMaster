@@ -9,6 +9,7 @@ import {
   computeRobotUnitStatus, computeSlantedPolygon, DEFAULT_SUPERCAP_CAPACITY_J,
   formatOfficialBuffItems, getRobotNumber, getRobotRoleLabel, robotSupportsLevel,
 } from './hudUtils';
+import { NON_MATCH_LOG_CLOCK } from './utils/officialBattleMessageFormatter';
 
 export interface BottomLeftStatusPanelProps {
   robot: MatchRobotSnapshot | undefined;
@@ -92,10 +93,16 @@ function battleMessageShadow(tone: HudNoticeEntry['tone'], neutralOnly: boolean)
   return '1px 1px 0 rgba(56, 8, 8, 0.55)';
 }
 
-function formatLogClock(raw: string): string {
+function formatLogClock(raw: string, requireClockPrefix = false): string {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
-  return /^\d{2}:\d{2}$/.test(trimmed) && trimmed.startsWith('0') ? trimmed.slice(1) : trimmed;
+  if (!trimmed || trimmed === '--:--' || trimmed === '--') {
+    return requireClockPrefix ? NON_MATCH_LOG_CLOCK : '';
+  }
+  const mmss = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (mmss) {
+    return `${mmss[1].padStart(2, '0')}:${mmss[2]}`;
+  }
+  return trimmed;
 }
 
 function OfficialBuffStripSvg({ items }: { items: readonly OfficialBuffDisplayItem[] }) {
@@ -256,11 +263,11 @@ function OfficialCombatStateBadge({
   );
 }
 
-/** Official RoboMaster Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body, inline `M:SS ` clock). */
+/** Official RoboMaster Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body, aligned `MM:SS` / `00:00` clock). */
 function OfficialBattleLogBox({
-  tabChars, entries, testAttr, bodyHeight = 106, neutralOnly = false,
+  tabChars, entries, testAttr, bodyHeight = 106, neutralOnly = false, requireClockPrefix = false,
 }: {
-  tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean;
+  tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean; requireClockPrefix?: boolean;
 }) {
   return (
     <div className="grid w-[456px] grid-cols-[26px_1fr] gap-[2px]">
@@ -283,18 +290,22 @@ function OfficialBattleLogBox({
         {...{ [testAttr]: true }}
       >
         {entries.slice(-4).map((entry) => {
-          const clockPrefix = formatLogClock(entry.timestamp24h);
-          const lineText = clockPrefix ? `${clockPrefix} ${entry.message}` : entry.message;
+          const clockPrefix = formatLogClock(entry.timestamp24h, requireClockPrefix);
           return (
             <div
               key={entry.id}
-              className="min-w-0 truncate text-[14.5px] leading-[1.3]"
+              className="flex min-w-0 items-baseline text-[14.5px] leading-[1.3]"
               style={{
                 color: neutralOnly ? '#D5FEF7' : battleMessageColor(entry.tone),
                 textShadow: battleMessageShadow(entry.tone, neutralOnly),
               }}
             >
-              {lineText}
+              {clockPrefix && (
+                <span className="shrink-0 whitespace-pre font-mono tabular-nums" data-log-clock>
+                  {`${clockPrefix} `}
+                </span>
+              )}
+              <span className="min-w-0 truncate">{entry.message}</span>
             </div>
           );
         })}
@@ -486,7 +497,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
         data-bottom-left-status-panel
       >
         <div className="flex flex-col gap-[6px]">
-          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={106} />
+          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={106} requireClockPrefix />
           <OfficialBattleLogBox tabChars={['机', '器', '人']} entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
         </div>
 

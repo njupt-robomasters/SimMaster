@@ -552,6 +552,8 @@ export function executeRefereeCommandState(
         state.matchRemaining = nextSec;
         state.phaseRemaining = nextSec;
         state.matchElapsed = Math.max(0, state.rules.matchSeconds - nextSec);
+        state.milestone3MinNotified = state.matchElapsed >= 180 - 1e-8;
+        state.milestone4MinNotified = state.matchElapsed >= 240 - 1e-8;
         updateRuneOpportunitiesState(state);
         if (state.rules.arenaId === 'rmuc2027_7v7') {
           if (state.matchElapsed >= 180 - 1e-8) {

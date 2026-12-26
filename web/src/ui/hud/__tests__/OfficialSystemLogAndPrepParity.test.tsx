@@ -11,9 +11,12 @@ import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { OfficialScoreboardPlateSvg } from '../scoreboard/ScoreboardPlatesSvg';
 import { getStageMeta } from '../utils/robotRosterMeta';
 import {
+  NON_MATCH_LOG_CLOCK,
   OFFICIAL_SYS_LOG_COLORS,
   formatMatchNoticeClock,
   formatOfficialRefereeEvent,
+  formatSeatLoginNotice,
+  formatSecondsAsMatchClock,
   getOfficialMatchDurationSeconds,
   shouldClearNoticesOnStageTransition,
   type RefereeNoticeFormatContext,
@@ -170,8 +173,8 @@ describe('Requirement 1 — Spectator Mode hides Bottom-Left 系统 & 机器人 
   });
 });
 
-describe('Requirement 2 — Official 系统 log styling, Unity 3-color palette & inline M:SS', () => {
-  it('renders official #D5FEF7 / #00EE8B / #FE393A colors, inline clock without 62px grid column, and 106px height', () => {
+describe('Requirement 2 — Official 系统 log styling, Unity 3-color palette & aligned MM:SS / 00:00 clock', () => {
+  it('renders official #D5FEF7 / #00EE8B / #FE393A colors, tabular-nums MM:SS alignment, unified 00:00 for empty/--:-- non-match entries, and 106px height', () => {
     const robot = makeRobot({ robotId: 3, team: 'red' });
     const html = renderToStaticMarkup(
       React.createElement(BottomLeftStatusPanel, {
@@ -180,7 +183,7 @@ describe('Requirement 2 — Official 系统 log styling, Unity 3-color palette &
         notices: [
           { id: '1', timestamp24h: '06:00', message: '获得 100 金币', tone: 'info' },
           { id: '2', timestamp24h: '5:42', message: '当前机器人已升到2级', tone: 'success' },
-          { id: '3', timestamp24h: '5:10', message: '当前机器人功率已超限', tone: 'error' },
+          { id: '3', timestamp24h: '--:--', message: '当前机器人功率已超限', tone: 'error' },
           { id: '4', timestamp24h: '', message: '选手 已登录 红 3 步兵', tone: 'warning' },
         ],
       }),
@@ -193,7 +196,9 @@ describe('Requirement 2 — Official 系统 log styling, Unity 3-color palette &
     expect(html).toContain('gap-[4px]');
     expect(html).toContain('text-[14.5px]');
     expect(html).toContain('leading-[1.3]');
+    expect(html).toContain('tabular-nums');
     expect(html).not.toContain('grid-cols-[62px_1fr]');
+    expect(html).not.toContain('--:--');
 
     // Exact Unity 3-color palette (warning maps to red #FE393A)
     expect(OFFICIAL_SYS_LOG_COLORS).toEqual({
@@ -208,29 +213,44 @@ describe('Requirement 2 — Official 系统 log styling, Unity 3-color palette &
     expect(html).not.toContain('#FFDA65');
     expect(html).not.toContain('#77F1AE');
 
-    // Inline M:SS with single space; empty timestamp renders with ZERO prefix/space
-    expect(html).toContain('>6:00 获得 100 金币<');
-    expect(html).toContain('>5:42 当前机器人已升到2级<');
-    expect(html).toContain('>5:10 当前机器人功率已超限<');
-    expect(html).toContain('>选手 已登录 红 3 步兵<');
+    // Every 「系统」 row renders aligned fixed-width MM:SS (normalized 5:42 -> 05:42) or unified 00:00
+    expect(html).toContain('data-log-clock="true">06:00 </span><span class="min-w-0 truncate">获得 100 金币</span>');
+    expect(html).toContain('data-log-clock="true">05:42 </span><span class="min-w-0 truncate">当前机器人已升到2级</span>');
+    expect(html).toContain('data-log-clock="true">00:00 </span><span class="min-w-0 truncate">当前机器人功率已超限</span>');
+    expect(html).toContain('data-log-clock="true">00:00 </span><span class="min-w-0 truncate">选手 已登录 红 3 步兵</span>');
   });
 });
 
-describe('Requirement 3 — Official BattleMessage templates, timestamps, stage auto-clear & referee emitters', () => {
-  it('enforces live-InProgress-only M:SS clock, fixes 1V1 duration to 120s, and clears log on Prep/Countdown5s/InProgress', () => {
+describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM:SS timestamps, stage auto-clear & 2027 referee emitters', () => {
+  it('enforces unified 00:00 prefix in all non-match stages, MM:SS in active match, fixes 1V1 duration to 120s, and clears log on Prep/Countdown5s/InProgress', () => {
+    expect(NON_MATCH_LOG_CLOCK).toBe('00:00');
     expect(getOfficialMatchDurationSeconds('rmul2027_1v1')).toBe(120);
     expect(getOfficialMatchDurationSeconds('rmul2027_3v3')).toBe(300);
     expect(getOfficialMatchDurationSeconds('rmuc2027_7v7')).toBe(420);
 
-    expect(formatMatchNoticeClock({ stage: MatchStage.NotStarted, phaseRemainingSeconds: 420 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.Preparation, phaseRemainingSeconds: 180 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.SelfCheck, phaseRemainingSeconds: 15 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.Countdown5s, phaseRemainingSeconds: 5 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.Paused, phaseRemainingSeconds: 300 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.Settlement, phaseRemainingSeconds: 0 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 0 })).toBe('');
-    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 359.2 })).toBe('6:00');
-    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 9.4 })).toBe('0:10');
+    // Format helper pads single-digit minutes to MM:SS and normalizes <=0 / non-finite to 00:00
+    expect(formatSecondsAsMatchClock(0)).toBe('00:00');
+    expect(formatSecondsAsMatchClock(-5)).toBe('00:00');
+    expect(formatSecondsAsMatchClock(Number.NaN)).toBe('00:00');
+    expect(formatSecondsAsMatchClock(9.4)).toBe('00:10');
+    expect(formatSecondsAsMatchClock(359.2)).toBe('06:00');
+
+    // Non-match stages uniformly display 00:00
+    expect(formatMatchNoticeClock(null)).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.NotStarted, phaseRemainingSeconds: 420 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Preparation, phaseRemainingSeconds: 180 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.SelfCheck, phaseRemainingSeconds: 15 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Countdown5s, phaseRemainingSeconds: 5 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Paused, phaseRemainingSeconds: 300 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Paused, pausedFromStage: MatchStage.Preparation, phaseRemainingSeconds: 120 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Settlement, phaseRemainingSeconds: 0 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, arenaId: 'lab_flat', phaseRemainingSeconds: 900 })).toBe('00:00');
+
+    // Active match stages (InProgress & mid-match Official Pause) display authoritative MM:SS
+    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 0 })).toBe('00:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 359.2 })).toBe('06:00');
+    expect(formatMatchNoticeClock({ stage: MatchStage.InProgress, phaseRemainingSeconds: 9.4 })).toBe('00:10');
+    expect(formatMatchNoticeClock({ stage: MatchStage.Paused, pausedFromStage: MatchStage.InProgress, phaseRemainingSeconds: 245 })).toBe('04:05');
 
     expect(shouldClearNoticesOnStageTransition(MatchStage.NotStarted, MatchStage.Preparation)).toBe(true);
     expect(shouldClearNoticesOnStageTransition(MatchStage.SelfCheck, MatchStage.Countdown5s)).toBe(true);
@@ -265,7 +285,7 @@ describe('Requirement 3 — Official BattleMessage templates, timestamps, stage 
     expect(formatOfficialRefereeEvent(goldEv, red3Ctx)[0]).toMatchObject({
       message: '获得 100 金币',
       tone: 'info',
-      timestamp24h: '5:59',
+      timestamp24h: '05:59',
     });
     expect(formatOfficialRefereeEvent(sentryEv, red3Ctx)[0]).toMatchObject({
       message: '7号机器人已获得 17mm 弹丸补给 100 发',
@@ -500,10 +520,356 @@ describe('Requirement 3 — Official BattleMessage templates, timestamps, stage 
     // Small & Large Power Rune wording (note enemy large has NO trailing exclamation mark)
     const smallRuneEv = { seq: 1, timestampSec: 300, code: 'power_rune_active', message: '红方小能量机关已激活！', targetTeam: 0 as const };
     const largeRuneEv = { seq: 2, timestampSec: 180, code: 'power_rune_active', message: '红方大能量机关已激活！', targetTeam: 0 as const };
-    expect(formatOfficialRefereeEvent(smallRuneEv, red3Ctx)[0]).toMatchObject({ message: '小能量机关已激活！', tone: 'success' });
-    expect(formatOfficialRefereeEvent(smallRuneEv, blue3Ctx)[0]).toMatchObject({ message: '敌方激活小能量机关！', tone: 'error' });
-    expect(formatOfficialRefereeEvent(largeRuneEv, red3Ctx)[0]).toMatchObject({ message: '大能量机关已激活！', tone: 'success' });
-    expect(formatOfficialRefereeEvent(largeRuneEv, blue3Ctx)[0]).toMatchObject({ message: '敌方激活大能量机关', tone: 'error' });
+    expect(formatOfficialRefereeEvent(smallRuneEv, red3Ctx)[0]).toMatchObject({ message: '小能量机关已激活！', tone: 'success', timestamp24h: '05:00' });
+    expect(formatOfficialRefereeEvent(smallRuneEv, blue3Ctx)[0]).toMatchObject({ message: '敌方激活小能量机关！', tone: 'error', timestamp24h: '05:00' });
+    expect(formatOfficialRefereeEvent(largeRuneEv, red3Ctx)[0]).toMatchObject({ message: '大能量机关已激活！', tone: 'success', timestamp24h: '03:00' });
+    expect(formatOfficialRefereeEvent(largeRuneEv, blue3Ctx)[0]).toMatchObject({ message: '敌方激活大能量机关', tone: 'error', timestamp24h: '03:00' });
+  });
+
+  it('expands 2027 RMUC/RMUL official-style broadcasts with 00:00 non-match prefix, MM:SS match clock, team perspectives & EN parity', () => {
+    const red3Live: RefereeNoticeFormatContext = {
+      stage: MatchStage.InProgress,
+      arenaId: 'rmuc2027_7v7',
+      matchRemainingSeconds: 360,
+      resetSequence: 2,
+      viewerTeam: 'red',
+      localRobotId: 3,
+    };
+    const blue3Live: RefereeNoticeFormatContext = { ...red3Live, viewerTeam: 'blue', localRobotId: 103 };
+    const red4Live: RefereeNoticeFormatContext = { ...red3Live, localRobotId: 4 };
+    const specLive: RefereeNoticeFormatContext = { ...red3Live, viewerTeam: 'spectator', localRobotId: null };
+    const prepCtx: RefereeNoticeFormatContext = { ...red3Live, stage: MatchStage.Preparation, matchRemainingSeconds: 180 };
+    const enRedLive: RefereeNoticeFormatContext = { ...red3Live, language: 'en-US' };
+
+    // 1. Match lifecycle stages (non-match -> 00:00, live start -> MM:SS)
+    const refFlow = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng());
+    refFlow.startMatch();
+    const prepEv = refFlow.drainEvents().find((e) => e.code === 'match_prep')!;
+    expect(formatOfficialRefereeEvent(prepEv, prepCtx)[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '进入准备阶段',
+      tone: 'info',
+    });
+
+    refFlow.skipToStage(MatchStage.SelfCheck);
+    const scEv = refFlow.drainEvents().find((e) => e.code === 'match_self_check')!;
+    expect(formatOfficialRefereeEvent(scEv, { ...prepCtx, stage: MatchStage.SelfCheck })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '进入 15 秒裁判系统自检阶段',
+      tone: 'info',
+    });
+
+    refFlow.skipToStage(MatchStage.Countdown5s);
+    const cdEv = refFlow.drainEvents().find((e) => e.code === 'match_countdown')!;
+    expect(formatOfficialRefereeEvent(cdEv, { ...prepCtx, stage: MatchStage.Countdown5s })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '比赛即将开始，进入 5 秒倒计时',
+      tone: 'info',
+    });
+
+    refFlow.skipToStage(MatchStage.InProgress);
+    const startEv = refFlow.drainEvents().find((e) => e.code === 'match_start')!;
+    expect(formatOfficialRefereeEvent(startEv, red3Live)[0]).toMatchObject({
+      timestamp24h: '07:00',
+      message: '比赛开始！',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(startEv, enRedLive)[0]).toMatchObject({
+      timestamp24h: '07:00',
+      message: 'Match started!',
+      tone: 'success',
+    });
+
+    // Pause / Resume during active match preserves frozen MM:SS
+    refFlow.advance(60);
+    refFlow.drainEvents();
+    refFlow.pause();
+    const pauseEv = refFlow.drainEvents().find((e) => e.code === 'match_paused')!;
+    expect(
+      formatOfficialRefereeEvent(pauseEv, {
+        ...red3Live,
+        stage: MatchStage.Paused,
+        pausedFromStage: MatchStage.InProgress,
+      })[0],
+    ).toMatchObject({
+      timestamp24h: '06:00',
+      message: '官方暂停，比赛计时已冻结',
+      tone: 'info',
+    });
+    refFlow.resume();
+    const resumeEv = refFlow.drainEvents().find((e) => e.code === 'match_resumed')!;
+    expect(formatOfficialRefereeEvent(resumeEv, red3Live)[0]).toMatchObject({
+      timestamp24h: '06:00',
+      message: '比赛已恢复',
+      tone: 'success',
+    });
+
+    // 2. 7V7 Power Rune refresh (1:30), 3-min milestone (outpost stop + large rune + fortress), 4-min supply heal upgrade
+    refFlow.advance(31); // t = 91s -> 1:30 small rune refresh
+    const runeReadyEv = refFlow.drainEvents().find((e) => e.code === 'power_rune_ready')!;
+    expect(formatOfficialRefereeEvent(runeReadyEv, red3Live)[0]).toMatchObject({
+      message: '小能量机关已刷新可激活次数',
+      tone: 'info',
+    });
+
+    // Trigger power rune activation -> broadcasts activating notice
+    expect(refFlow.triggerPowerRune(3)).toBe(true);
+    const runeActEv = refFlow.drainEvents().find((e) => e.code === 'power_rune_activating')!;
+    expect(formatOfficialRefereeEvent(runeActEv, red3Live)[0]).toMatchObject({
+      message: '我方正在激活小能量机关',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(runeActEv, blue3Live)[0]).toMatchObject({
+      message: '敌方正在激活小能量机关',
+      tone: 'error',
+    });
+
+    refFlow.advance(90); // t = 181s -> crosses 3:00 milestone
+    const m3Ev = refFlow.drainEvents().find((e) => e.code === 'match_milestone_3min')!;
+    expect(formatOfficialRefereeEvent(m3Ev, red3Live)[0]).toMatchObject({
+      timestamp24h: '04:00',
+      message: '比赛满 3 分钟，前哨站停止旋转，大能量机关与敌方堡垒已开放',
+      tone: 'info',
+    });
+
+    refFlow.advance(60); // t = 241s -> crosses 4:00 milestone
+    const m4Ev = refFlow.drainEvents().find((e) => e.code === 'match_milestone_4min')!;
+    expect(formatOfficialRefereeEvent(m4Ev, red3Live)[0]).toMatchObject({
+      timestamp24h: '03:00',
+      message: '比赛满 4 分钟，补给区脱战回血速率提升至 25%/s',
+      tone: 'info',
+    });
+
+    // 3. First Blood + subsequent combat kill + non-combat destruction + Dual Yellow Card
+    refFlow.applyRobotDamage(3, 103, 500); // First Blood!
+    const fbEv = refFlow.drainEvents().find((e) => e.code === 'robot_destroyed')!;
+    expect(formatOfficialRefereeEvent(fbEv, red3Live)[0]).toMatchObject({
+      message: '红 3 步兵 击毁 蓝 3 步兵（第一滴血）',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(fbEv, blue3Live)[0]).toMatchObject({
+      message: '红 3 步兵 击毁 蓝 3 步兵（第一滴血）',
+      tone: 'error',
+    });
+    expect(formatOfficialRefereeEvent(fbEv, enRedLive)[0]).toMatchObject({
+      message: 'Red 3 Infantry destroyed Blue 3 Infantry (First Blood)',
+      tone: 'success',
+    });
+
+    refFlow.applyRobotDamage(3, 104, 500); // Second kill -> no First Blood suffix
+    const kill2Ev = refFlow.drainEvents().find((e) => e.code === 'robot_destroyed')!;
+    expect(formatOfficialRefereeEvent(kill2Ev, red3Live)[0]).toMatchObject({
+      message: '红 3 步兵 击毁 蓝 4 步兵',
+      tone: 'success',
+    });
+
+    refFlow.executeRefereeCommand('yellow-both');
+    const ybEv = refFlow.drainEvents().find((e) => e.code === 'yellow_both')!;
+    expect(formatOfficialRefereeEvent(ybEv, red3Live)[0]).toMatchObject({
+      message: '双方黄牌警告',
+      tone: 'error',
+    });
+    expect(formatOfficialRefereeEvent(ybEv, enRedLive)[0]).toMatchObject({
+      message: 'Both teams issued a yellow card warning',
+      tone: 'error',
+    });
+
+    // 4. Outpost temporary destroy, capture, restore + Base <4000 4x respawn milestone + Dart gate + Match End
+    const refTer = new RefereeEngine2027('rmuc2027_7v7', makeDeterministicRng());
+    refTer.skipToStage(MatchStage.InProgress);
+    refTer.drainEvents();
+
+    // Blue captures Red outpost territory -> outpost_captured
+    refTer.updateField(new Map([[103, { x: 2.8, y: 3.8, z: 0 }]]));
+    refTer.advance(5.0);
+    const outCapEv = refTer.drainEvents().find((e) => e.code === 'outpost_captured')!;
+    expect(formatOfficialRefereeEvent(outCapEv, red3Live)[0]).toMatchObject({
+      message: '我方前哨阵地已被敌方临时控制，基地失去无敌保护',
+      tone: 'error',
+    });
+    expect(formatOfficialRefereeEvent(outCapEv, blue3Live)[0]).toMatchObject({
+      message: '我方已临时控制敌方前哨阵地',
+      tone: 'success',
+    });
+
+    // Blue leaves for 5s -> Red restores full control -> outpost_restored
+    refTer.updateField(new Map());
+    refTer.advance(5.0);
+    const outRestEv = refTer.drainEvents().find((e) => e.code === 'outpost_restored')!;
+    expect(formatOfficialRefereeEvent(outRestEv, red3Live)[0]).toMatchObject({
+      message: '我方已恢复前哨阵地完全控制',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(outRestEv, blue3Live)[0]).toMatchObject({
+      message: '敌方已恢复前哨阵地完全控制',
+      tone: 'error',
+    });
+
+    // Destroy Blue outpost -> outpost_destroyed_temporary
+    refTer.applyOutpostDamage('blue', 1000, 3);
+    const outDestEv = refTer.drainEvents().find((e) => e.code === 'outpost_destroyed_temporary')!;
+    expect(formatOfficialRefereeEvent(outDestEv, red3Live)[0]).toMatchObject({
+      message: '敌方前哨站被击毁，敌方前哨阵地转为临时控制',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(outDestEv, blue3Live)[0]).toMatchObject({
+      message: '我方前哨站被击毁，前哨阵地转为临时控制，基地失去无敌保护',
+      tone: 'error',
+    });
+
+    // Blue base drops below 4000 HP -> base_low_hp_accel (fires once)
+    refTer.applyBaseDamage('blue', 6500, 3);
+    const lowHpEv = refTer.drainEvents().find((e) => e.code === 'base_low_hp_accel')!;
+    expect(formatOfficialRefereeEvent(lowHpEv, red3Live)[0]).toMatchObject({
+      message: '敌方基地血量低于 4000，敌方复活读条加速至 4 倍',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(lowHpEv, blue3Live)[0]).toMatchObject({
+      message: '我方基地血量低于 4000，复活读条加速至 4 倍',
+      tone: 'error',
+    });
+
+    // Dart gate opened -> dart_gate_opened
+    refTer.setDartGate('red', true);
+    const dartEv = refTer.drainEvents().find((e) => e.code === 'dart_gate_opened')!;
+    expect(formatOfficialRefereeEvent(dartEv, red3Live)[0]).toMatchObject({
+      message: '我方飞镖发射站闸门已开启（30 秒窗口）',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(dartEv, blue3Live)[0]).toMatchObject({
+      message: '敌方飞镖发射站闸门已开启，请注意隐蔽',
+      tone: 'error',
+    });
+
+    // Sniper Peak first-time +300 XP -> terrain_leap_first (self-filtered!)
+    refTer.updateField(new Map([[3, { x: 12.55, y: -4.62, z: 0 }]]));
+    const leapEv = refTer.drainEvents().find((e) => e.code === 'terrain_leap_first')!;
+    expect(formatOfficialRefereeEvent(leapEv, red3Live)[0]).toMatchObject({
+      message: '首次占领制高点，获得 300 经验',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(leapEv, red4Live)).toEqual([]); // self-filtered
+
+    // Destroy Blue base -> match_end (Settlement stage -> 00:00 prefix!)
+    refTer.applyBaseDamage('blue', 4000, 3);
+    const endEv = refTer.drainEvents().find((e) => e.code === 'match_end')!;
+    expect(formatOfficialRefereeEvent(endEv, { ...red3Live, stage: MatchStage.Settlement })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '比赛结束，红方获胜（敌方基地被摧毁）',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(endEv, { ...blue3Live, stage: MatchStage.Settlement })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '比赛结束，红方获胜（敌方基地被摧毁）',
+      tone: 'error',
+    });
+    expect(formatOfficialRefereeEvent(endEv, { ...enRedLive, stage: MatchStage.Settlement })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: 'Match over: Red wins (Enemy Base Destroyed)',
+      tone: 'success',
+    });
+
+    // 5. 3V3 Control Zone capture broadcast
+    const refZone = new RefereeEngine2027('rmul2027_3v3', makeDeterministicRng());
+    refZone.skipToStage(MatchStage.InProgress);
+    refZone.drainEvents();
+    refZone.setControlZoneOccupancy(2, true, false);
+    refZone.advance(5.1);
+    const czEv = refZone.drainEvents().find((e) => e.code === 'control_zone_captured')!;
+    expect(formatOfficialRefereeEvent(czEv, red3Live)[0]).toMatchObject({
+      message: '我方已占领中央控制区',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(czEv, blue3Live)[0]).toMatchObject({
+      message: '敌方已占领中央控制区',
+      tone: 'error',
+    });
+    expect(formatOfficialRefereeEvent(czEv, specLive)[0]).toMatchObject({
+      message: '红方已占领中央控制区',
+      tone: 'info',
+    });
+
+    // 6. Base shield toggle, Dart hit, all Terrain Leap variants, Draw/Aborted/Manual match end, and BOT box non-injection
+    refTer.setBaseShield('red', true);
+    const shieldOnEv = refTer.drainEvents().find((e) => e.code === 'base_shield_changed')!;
+    expect(formatOfficialRefereeEvent(shieldOnEv, red3Live)[0]).toMatchObject({
+      message: '红方基地无敌护盾已开启',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(shieldOnEv, enRedLive)[0]).toMatchObject({
+      message: 'Red Base shield enabled',
+      tone: 'success',
+    });
+
+    const dartHitEv = { seq: 70, timestampSec: 120, code: 'dart_hit', message: '红方飞镖命中前哨站', targetTeam: 0 as const };
+    expect(formatOfficialRefereeEvent(dartHitEv, red3Live)[0]).toMatchObject({
+      timestamp24h: '02:00',
+      message: '我方飞镖命中敌方前哨站',
+      tone: 'success',
+    });
+    expect(formatOfficialRefereeEvent(dartHitEv, blue3Live)[0]).toMatchObject({
+      timestamp24h: '02:00',
+      message: '敌方飞镖命中我方前哨站',
+      tone: 'error',
+    });
+
+    for (const [msg, expectedZh, expectedEn] of [
+      ['[#3] 首次跨越公路成功，获得 300 经验', '首次跨越公路成功，获得 300 经验', 'First Road Leap bonus: +300 XP'],
+      ['[#3] 首次跨越高地成功，获得 300 经验', '首次跨越高地成功，获得 300 经验', 'First High Ground Leap bonus: +300 XP'],
+      ['[#3] 首次穿越隧道成功，获得 300 经验', '首次穿越隧道成功，获得 300 经验', 'First Tunnel Passage bonus: +300 XP'],
+      ['[#3] 首次跨越隧道成功，获得 300 经验', '首次跨越隧道成功，获得 300 经验', 'First Tunnel Leap bonus: +300 XP'],
+    ] as const) {
+      const ev = { seq: 71, timestampSec: 200, code: 'terrain_leap_first', message: msg, targetTeam: 1 as const };
+      expect(formatOfficialRefereeEvent(ev, red3Live)[0]?.message).toBe(expectedZh);
+      expect(formatOfficialRefereeEvent(ev, enRedLive)[0]?.message).toBe(expectedEn);
+    }
+
+    const refDraw = new RefereeEngine2027('rmul2027_1v1');
+    refDraw.skipToStage(MatchStage.InProgress);
+    refDraw.drainEvents();
+    refDraw.abortMatch();
+    const abortEv = refDraw.drainEvents().find((e) => e.code === 'match_end')!;
+    expect(formatOfficialRefereeEvent(abortEv, { ...red3Live, stage: MatchStage.Settlement })[0]).toMatchObject({
+      timestamp24h: '00:00',
+      message: '比赛已中止',
+      tone: 'info',
+    });
+    expect(
+      formatOfficialRefereeEvent(
+        { seq: 80, timestampSec: 0, code: 'match_end', message: '比赛结束，双方平局', targetTeam: 0 },
+        { ...enRedLive, stage: MatchStage.Settlement },
+      )[0],
+    ).toMatchObject({
+      timestamp24h: '00:00',
+      message: 'Match over: Draw',
+      tone: 'info',
+    });
+
+    // 7. Bilingual seat login/logout notices & BOT ticker keeps clean 0x0301 payloads without fake 00:00
+    expect(formatSeatLoginNotice({ isSpectator: false, displayName: 'Alex', robotId: 3, language: 'zh-CN' })).toBe(
+      'Alex 已登录 红 3 步兵',
+    );
+    expect(formatSeatLoginNotice({ isSpectator: false, displayName: 'Alex', robotId: 103, language: 'en-US' })).toBe(
+      'Alex logged into Blue 3 Infantry',
+    );
+    expect(formatSeatLoginNotice({ isSpectator: true, robotId: 0, language: 'zh-CN' })).toBe(
+      '已登出战车 · 返回观战席',
+    );
+    expect(formatSeatLoginNotice({ isSpectator: true, robotId: 0, language: 'en-US' })).toBe(
+      'Logged out · Returned to Spectator',
+    );
+
+    const botHtml = renderToStaticMarkup(
+      React.createElement(BottomLeftStatusPanel, {
+        robot: makeRobot({ robotId: 3, team: 'red' }),
+        snapshot: makeSnapshot({ stage: MatchStage.NotStarted, phaseRemainingSeconds: 0 }),
+        notices: [{ id: 's1', timestamp24h: '', message: '进入准备阶段', tone: 'info' }],
+        robotNotices: [{ id: 'b1', timestamp24h: '', message: '0x0301 SYNC OK', tone: 'info' }],
+      }),
+    );
+    expect(botHtml).toContain('data-log-clock="true">00:00 </span><span class="min-w-0 truncate">进入准备阶段</span>');
+    expect(botHtml).toContain('<span class="min-w-0 truncate">0x0301 SYNC OK</span>');
+    expect(botHtml).not.toContain('00:00 </span><span class="min-w-0 truncate">0x0301 SYNC OK</span>');
   });
 });
 

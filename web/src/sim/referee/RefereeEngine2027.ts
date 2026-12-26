@@ -16,6 +16,7 @@ import {
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
+  emitRefereeEvent,
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isInfantryId,
@@ -64,7 +65,7 @@ import {
   updatePowerRuneHoldState,
   updateRuneOpportunitiesState,
 } from './refereePowerRune';
-import { buildMatchSnapshot } from './refereeSnapshots';
+import { buildMatchSnapshot, emitMatchEndEvent } from './refereeSnapshots';
 import {
   recordOutpostDestroyedState,
   repairOutpostState,
@@ -236,6 +237,8 @@ export class RefereeEngine2027 {
     }
     if (typeof tick.elapsed === 'number' && Number.isFinite(tick.elapsed)) {
       s.matchElapsed = Math.max(0, tick.elapsed);
+      if (s.matchElapsed >= 180 - 1e-8) s.milestone3MinNotified = true;
+      if (s.matchElapsed >= 240 - 1e-8) s.milestone4MinNotified = true;
     }
     if (typeof tick.phaseRemainingSeconds === 'number' && Number.isFinite(tick.phaseRemainingSeconds)) {
       const rem = Math.max(0, tick.phaseRemainingSeconds);
@@ -249,8 +252,14 @@ export class RefereeEngine2027 {
 
     if (typeof tick.redGold === 'number' && Number.isFinite(tick.redGold)) s.red.gold = Math.max(0, tick.redGold);
     if (typeof tick.blueGold === 'number' && Number.isFinite(tick.blueGold)) s.blue.gold = Math.max(0, tick.blueGold);
-    if (typeof tick.redBaseHp === 'number' && Number.isFinite(tick.redBaseHp)) s.red.baseHp = Math.max(0, tick.redBaseHp);
-    if (typeof tick.blueBaseHp === 'number' && Number.isFinite(tick.blueBaseHp)) s.blue.baseHp = Math.max(0, tick.blueBaseHp);
+    if (typeof tick.redBaseHp === 'number' && Number.isFinite(tick.redBaseHp)) {
+      s.red.baseHp = Math.max(0, tick.redBaseHp);
+      if (s.rules.arenaId === 'rmuc2027_7v7' && s.red.baseHp < 4000) s.baseLowHpNotified[0] = true;
+    }
+    if (typeof tick.blueBaseHp === 'number' && Number.isFinite(tick.blueBaseHp)) {
+      s.blue.baseHp = Math.max(0, tick.blueBaseHp);
+      if (s.rules.arenaId === 'rmuc2027_7v7' && s.blue.baseHp < 4000) s.baseLowHpNotified[1] = true;
+    }
     if (typeof tick.redOutpostHp === 'number' && Number.isFinite(tick.redOutpostHp)) s.red.outpostHp = Math.max(0, tick.redOutpostHp);
     if (typeof tick.blueOutpostHp === 'number' && Number.isFinite(tick.blueOutpostHp)) s.blue.outpostHp = Math.max(0, tick.blueOutpostHp);
     if (typeof tick.redScore === 'number' && Number.isFinite(tick.redScore)) s.redScore = Math.max(0, Math.round(tick.redScore));
@@ -521,7 +530,10 @@ export class RefereeEngine2027 {
           r.respawnPowerBoostRemaining = Math.max(0, tr.respawnPowerBoost);
         }
         if (typeof tr.damage === 'number' && Number.isFinite(tr.damage)) r.damageDealt = Math.max(0, tr.damage);
-        if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) r.kills = Math.max(0, Math.round(tr.kills));
+        if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) {
+          r.kills = Math.max(0, Math.round(tr.kills));
+          if (r.kills > 0) s.firstBloodClaimed = true;
+        }
         if (typeof tr.supply === 'boolean') {
           r.canBuyHere = tr.supply;
           r.atSupply = mask1 !== undefined || mask2 !== undefined ? (r.rfidMask & 1n) !== 0n : tr.supply;
@@ -722,7 +734,17 @@ export class RefereeEngine2027 {
   }
 
   setBaseShield(team: 'red' | 'blue', enabled: boolean): void {
-    this.state.baseShields[teamIndex(team)] = enabled;
+    const idx = teamIndex(team);
+    if (this.state.baseShields[idx] === enabled) return;
+    this.state.baseShields[idx] = enabled;
+    const teamZh = team === 'red' ? '红方' : '蓝方';
+    emitRefereeEvent(
+      this.state,
+      'base_shield_changed',
+      `${teamZh}基地无敌护盾已${enabled ? '开启' : '关闭'}`,
+      enabled ? 'info' : 'warn',
+      0,
+    );
   }
 
   /** Native `RefereeRoom.SetDartGate` (RMUC §5.7.3): opening gate starts a single 30 s window; closing clears it. */
@@ -731,6 +753,14 @@ export class RefereeEngine2027 {
     if (fullyOpen) {
       if (side.dartWindowSeconds === null) {
         side.dartWindowSeconds = 30;
+        const teamZh = team === 'red' ? '红方' : '蓝方';
+        emitRefereeEvent(
+          this.state,
+          'dart_gate_opened',
+          `${teamZh}飞镖发射站闸门已开启`,
+          'warn',
+          0,
+        );
         this.state.sequence++;
       }
     } else if (side.dartWindowSeconds !== null) {
@@ -796,6 +826,7 @@ export class RefereeEngine2027 {
     this.state.stage = MATCH_STAGE.Preparation;
     resetPracticeRuneState(this.state);
     this.state.phaseRemaining = this.state.rules.preparationSeconds;
+    emitRefereeEvent(this.state, 'match_prep', '进入准备阶段', 'info', 0);
     this.state.sequence++;
     return true;
   }
@@ -818,11 +849,13 @@ export class RefereeEngine2027 {
       this.state.phaseRemaining = this.state.rules.matchSeconds;
       this.state.matchRemaining = this.state.rules.matchSeconds;
       updateRuneOpportunitiesState(this.state);
+      emitRefereeEvent(this.state, 'match_start', '比赛开始！', 'success', 0);
     } else if (target === MATCH_STAGE.Preparation) {
       this.state.stage = MATCH_STAGE.Preparation;
       this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.preparationSeconds;
+      emitRefereeEvent(this.state, 'match_prep', '进入准备阶段', 'info', 0);
     } else if (target === MATCH_STAGE.SelfCheck) {
       this.state.stage = MATCH_STAGE.SelfCheck;
       this.clearStaleFireLocks();
@@ -835,11 +868,13 @@ export class RefereeEngine2027 {
           r.respawnTotal = 0;
         }
       }
+      emitRefereeEvent(this.state, 'match_self_check', '进入 15 秒裁判系统自检阶段', 'info', 0);
     } else if (target === MATCH_STAGE.Countdown5s) {
       this.state.stage = MATCH_STAGE.Countdown5s;
       this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.countdownSeconds;
+      emitRefereeEvent(this.state, 'match_countdown', '比赛即将开始，进入 5 秒倒计时', 'info', 0);
     } else if (target === MATCH_STAGE.NotStarted) {
       this.resetMatch();
       return;
@@ -851,6 +886,7 @@ export class RefereeEngine2027 {
     if (this.state.stage !== MATCH_STAGE.Paused && this.state.stage !== MATCH_STAGE.Settlement) {
       this.state.pausedFrom = this.state.stage;
       this.state.stage = MATCH_STAGE.Paused;
+      emitRefereeEvent(this.state, 'match_paused', '官方暂停，比赛计时已冻结', 'info', 0);
       this.state.sequence++;
     }
   }
@@ -858,6 +894,7 @@ export class RefereeEngine2027 {
   resume(): void {
     if (this.state.stage === MATCH_STAGE.Paused) {
       this.state.stage = this.state.pausedFrom;
+      emitRefereeEvent(this.state, 'match_resumed', '比赛已恢复', 'success', 0);
       this.state.sequence++;
     }
   }
@@ -899,6 +936,7 @@ export class RefereeEngine2027 {
       : MatchWinReasonCode.Aborted;
     if (manualWinner === 'red') this.state.redScore++;
     else if (manualWinner === 'blue') this.state.blueScore++;
+    emitMatchEndEvent(this.state);
     this.state.sequence++;
   }
 
