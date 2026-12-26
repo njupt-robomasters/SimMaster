@@ -242,7 +242,7 @@ export function formatOfficialBuffItems(
       detail: `防御增益 · ${pct} · ${Math.ceil(defRem)}s`,
     });
   } else if (netDef < -1e-4) {
-    const pct = `${Math.round(-netDef * 100)}%`;
+    const pct = `-${Math.round(-netDef * 100)}%`;
     items.push({
       id: 'vulnerability',
       icon: 'vulnerability',

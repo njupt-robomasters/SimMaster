@@ -110,9 +110,17 @@ describe('WT-25: 1. 3rd Yellow Card Immediate Red Card Ejection & No Red-Card Vi
     expect(events.some((e) => e.code === 'red_card')).toBe(true);
     expect(events.some((e) => e.code === 'yellow_card')).toBe(false);
 
-    // PenaltyScreenState MUST be null for Red Card (NO blocking vision screen!)
-    expect(derivePenaltyScreenState(r3)).toBeNull();
-    expect(derivePenaltyScreenState({ ...r3, screenBlockSeconds: 5.0 })).toBeNull();
+    // Red Card produces non-blocking grayscale `ServerKillMask` (`kind: 'red'`, `remainingSeconds: 0`), NEVER a yellow screen block!
+    expect(derivePenaltyScreenState(r3)).toMatchObject({
+      kind: 'red',
+      offenderLabel: 'R3',
+      remainingSeconds: 0,
+      yellowCards: 3,
+    });
+    expect(derivePenaltyScreenState({ ...r3, screenBlockSeconds: 5.0 })).toMatchObject({
+      kind: 'red',
+      remainingSeconds: 0,
+    });
 
     // Notice formatter reflects 3rd yellow -> Red Card escalation with unified 裁判指令 prefix
     const noticeZh = formatRefereeNotice('yellow-card', 3, undefined, {

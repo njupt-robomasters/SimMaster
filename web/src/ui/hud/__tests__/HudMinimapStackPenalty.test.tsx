@@ -10,7 +10,10 @@ import {
   type MatchTerritorySnapshot,
 } from '@/contracts';
 import { I18nProvider } from '@/i18n';
-import { RefereeBuffKind, RefereeBuffSource, RefereeTerritoryKind } from '@/sim/referee';
+import { MATCH_STAGE, RefereeBuffKind, RefereeBuffSource, RefereeEngine2027, RefereeTerritoryKind } from '@/sim/referee';
+import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
+import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
+import { derivePenaltyScreenState } from '@/app/ArenaViewportController';
 import { useAppStore } from '@/store';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import {
@@ -493,34 +496,107 @@ describe('2. Outpost/Fortress Capture Color Policy (Blue Active / Amber Negative
   });
 });
 
-describe('3. Non-Blocking Viewport-Only Yellow Card Mask & Red Card Zero-Shield', () => {
-  it('renders concise Yellow Card copy at z-[8] pointer-events-none strictly below HUD controls and renders null for Red Card', () => {
-    expect(formatYellowCardCountdownText(5.0)).toBe('5 秒后解除遮挡');
-    expect(formatYellowCardCountdownText(4.01)).toBe('5 秒后解除遮挡');
-    expect(formatYellowCardCountdownText(3.9)).toBe('4 秒后解除遮挡');
-    expect(formatYellowCardCountdownText(0.2)).toBe('1 秒后解除遮挡');
+describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (ServerKillMask)', () => {
+  it('renders official YellowWarningMask copy, geometry & z-[8] layering and grayscale-only Red Card ServerKillMask', () => {
+    expect(formatYellowCardCountdownText(5.0)).toBe('5s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(4.01)).toBe('5s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(3.0)).toBe('3s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(0.2)).toBe('1s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(0)).toBe('1s后解除界面遮挡');
 
-    // Red card NEVER renders a vision shield
-    expect(
-      renderToStaticMarkup(
-        <PenaltyScreen
-          penalty={{
-            kind: 'red',
-            offenderLabel: 'R3',
-            robotName: '红 3 步兵',
-            penaltyPercent: 100,
-            remainingSeconds: 0,
-            yellowCards: 3,
-          }}
-        />,
-      ),
-    ).toBe('');
+    // Red Card renders grayscale-only FPV (NO opaque screen blackout) + compact 584x144 罚下 plaque
+    const redMarkup = renderToStaticMarkup(
+      <PenaltyScreen
+        penalty={{
+          kind: 'red',
+          offenderLabel: 'R3',
+          robotName: '红 3 步兵',
+          penaltyPercent: 100,
+          remainingSeconds: 0,
+          yellowCards: 3,
+        }}
+      />,
+    );
+    expect(redMarkup).toContain('data-penalty-screen="red"');
+    expect(redMarkup).toContain('data-red-card-grayscale="true"');
+    expect(redMarkup).toContain('grayscale(1)');
+    expect(redMarkup).toContain('background:transparent');
+    expect(redMarkup).not.toContain('radial-gradient');
+    expect(redMarkup).toContain('z-[8]');
+    expect(redMarkup).toContain('pointer-events-none');
+    expect(redMarkup).toContain('h-[144px]');
+    expect(redMarkup).toContain('max-w-[584px]');
+    expect(redMarkup).toContain('data-plaque-edge-bar="left"');
+    expect(redMarkup).toContain('data-plaque-edge-bar="right"');
+    expect(redMarkup).toContain('>罚下<');
+    expect(redMarkup).toContain('严重违反规则规定；被处以红牌警告，不可复活');
+    expect(redMarkup).not.toContain('data-penalty-headline');
+    expect(redMarkup).not.toContain('<svg');
 
-    // Yellow card renders inside ArenaHudRoot below ALL HUD layers, even when canManageRoom=false!
+    // Teammate & Dual Yellow Card formatting
+    const teammateMarkup = renderToStaticMarkup(
+      <PenaltyScreen
+        penalty={{
+          kind: 'yellow',
+          offenderLabel: 'R3',
+          robotName: '红 3 步兵',
+          penaltyPercent: 30,
+          remainingSeconds: 3.0,
+          offenderRobotId: 3,
+          isTeammateOffender: true,
+        }}
+      />,
+    );
+    expect(teammateMarkup).toContain('>R3违规<');
+    expect(teammateMarkup).not.toContain('R3 违规');
+    expect(teammateMarkup).toContain('红方3号机器人违规，队友扣血30%，');
+    expect(teammateMarkup).toContain('>3s<');
+    expect(teammateMarkup).not.toContain('3.0s');
+    expect(teammateMarkup).toContain('后解除界面遮挡');
+
+    const dualMarkup = renderToStaticMarkup(
+      <PenaltyScreen
+        penalty={{
+          kind: 'yellow',
+          offenderLabel: '',
+          robotName: '',
+          penaltyPercent: 15,
+          remainingSeconds: 4.1,
+          isDual: true,
+          offenderRobotId: 0,
+        }}
+      />,
+    );
+    expect(dualMarkup).not.toContain('data-penalty-headline');
+    expect(dualMarkup).toContain('>双方黄牌<');
+    expect(dualMarkup).toContain('双方违规，扣血15%，');
+    expect(dualMarkup).toContain('>5s<');
+    expect(dualMarkup).not.toContain('<svg');
+
+    // Yellow card renders inside ArenaHudRoot below ALL HUD layers (including Reticle/Telemetry), occluding ONLY 3D/CustomUI
     const host = mount(
       <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
         <ArenaHudRoot
-          snapshot={makeSnapshot()}
+          snapshot={makeSnapshot({
+            customUiGraphics: [
+              {
+                name: 1,
+                type: 7,
+                layer: 0,
+                color: 6,
+                width: 2,
+                x: 100,
+                y: 200,
+                endX: 0,
+                endY: 0,
+                radius: 0,
+                startAngle: 0,
+                endAngle: 0,
+                fontSize: 18,
+                text: 'CUSTOM UI',
+              },
+            ],
+          })}
           viewerTeam="red"
           localRobotId={3}
           cameraMode={1}
@@ -533,7 +609,7 @@ describe('3. Non-Blocking Viewport-Only Yellow Card Mask & Red Card Zero-Shield'
             offenderLabel: 'R3',
             robotName: '红 3 步兵',
             penaltyPercent: 15,
-            remainingSeconds: 4.3,
+            remainingSeconds: 2.3,
             yellowCards: 1,
           }}
           rightDockSlot={<HudConsole defaultCollapsed={false} />}
@@ -546,14 +622,183 @@ describe('3. Non-Blocking Viewport-Only Yellow Card Mask & Red Card Zero-Shield'
     expect(penaltyEl!.className).toContain('pointer-events-none');
     expect(penaltyEl!.className).toContain('z-[8]');
     expect(penaltyEl!.className).not.toContain('z-[45]');
-    expect(penaltyEl!.textContent).toContain('黄牌警告');
-    expect(penaltyEl!.textContent).toContain('5 秒后解除遮挡');
-    expect(penaltyEl!.textContent).not.toContain('视野屏蔽倒计时');
-    expect(penaltyEl!.textContent).not.toContain('扣血');
+    expect(penaltyEl!.querySelectorAll('[data-plaque-edge-bar]')).toHaveLength(2);
+    expect(penaltyEl!.querySelector('svg')).toBeNull();
+    expect(penaltyEl!.querySelector('[data-penalty-headline]')?.textContent).toBe('R3违规');
+    expect(penaltyEl!.querySelector('[data-penalty-title]')?.textContent).toBe('黄牌警告');
+    expect(penaltyEl!.querySelector('[data-penalty-body]')?.textContent).toBe(
+      '红方3号机器人违规，扣血15%，3s后解除界面遮挡',
+    );
+    expect(penaltyEl!.textContent).not.toContain('3.0s');
 
-    // All HUD controls stay mounted & clickable ON TOP of z-[8] viewport mask
+    // All HUD controls & FPV Reticle stay mounted & clickable ON TOP of z-[8] viewport mask; Custom UI occluded
     expect(host.querySelector('[data-hud-console]')).not.toBeNull();
     expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
+    expect(host.querySelector('[data-bottom-left-status-panel]')).not.toBeNull();
     expect(host.querySelector('[data-under-gold-stack="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).not.toBeNull();
+    expect(host.querySelector('canvas[aria-label="0x0301 Custom UI"]')).toBeNull();
+  });
+
+  it('auto-renders grayscale Red Card ServerKillMask inside ArenaHudRoot without hiding HUD and enforces CardPenalty.cs 15%/30%/5% teammate + dual yellow parity over Proto3', () => {
+    // 1. ArenaHudRoot with local robot red-card ejected (no explicit penaltyState override)
+    const ejectedSnap = makeSnapshot({
+      robots: [
+        makeRobot({ robotId: 3, team: 'red', hp: 0, isAlive: false, isRedCardEjected: true, yellowCards: 3 }),
+        makeRobot({ robotId: 103, team: 'blue' }),
+      ],
+    });
+    const host = mount(
+      <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
+        <ArenaHudRoot
+          snapshot={ejectedSnap}
+          viewerTeam="red"
+          localRobotId={3}
+          cameraMode={1}
+          minimapVisibility={2}
+          renderStats={BASE_RENDER_STATS}
+          perf={BASE_PERF}
+          rightDockSlot={<HudConsole defaultCollapsed={false} />}
+        />
+      </I18nProvider>,
+    );
+
+    const redEl = host.querySelector<HTMLElement>('[data-penalty-screen="red"]');
+    expect(redEl).not.toBeNull();
+    expect(redEl!.className).toContain('pointer-events-none');
+    expect(redEl!.className).toContain('z-[8]');
+    expect(redEl!.style.background).toBe('transparent');
+    expect(redEl!.getAttribute('data-red-card-grayscale')).toBe('true');
+    expect(redEl!.querySelector('[data-penalty-title]')?.textContent).toBe('罚下');
+    expect(redEl!.querySelector('[data-penalty-body]')?.textContent).toBe(
+      '严重违反规则规定；被处以红牌警告，不可复活',
+    );
+    expect(redEl!.querySelector('[data-penalty-headline]')).toBeNull();
+    // HUD stays 100% mounted above z-[8]
+    expect(host.querySelector('[data-hud-console]')).not.toBeNull();
+    expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
+    expect(host.querySelector('[data-bottom-left-status-panel]')).not.toBeNull();
+    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).not.toBeNull();
+
+    // 2. CardPenalty.cs parity: single yellow card #1 on Red 3 -> offender (-15%, +5s) & alive teammate Red 4 (-5%, +2s, min 1 HP floor); enemy Blue 103 untouched
+    const hostRef = new RefereeEngine2027('rmuc2027_7v7');
+    hostRef.skipToStage(MATCH_STAGE.InProgress);
+    // Put Red 1 at 2 HP to verify min 1 HP floor for teammate penalty
+    hostRef.applyCommand('set_hp', 1, 2);
+    // Kill Red 6 to verify dead teammates stay at 0 HP and 0 screen block
+    hostRef.applyCommand('set_hp', 6, 0);
+    const blue103InitialHp = hostRef.getSnapshot().robots.find((r) => r.robotId === 103)!.hp;
+
+    hostRef.applyCommand('yellow-card', 3);
+    const snap1 = hostRef.getSnapshot();
+    const r3First = snap1.robots.find((r) => r.robotId === 3)!;
+    const r4Teammate = snap1.robots.find((r) => r.robotId === 4)!;
+    const r1Floor = snap1.robots.find((r) => r.robotId === 1)!;
+    const r6Dead = snap1.robots.find((r) => r.robotId === 6)!;
+    const b103Enemy = snap1.robots.find((r) => r.robotId === 103)!;
+
+    expect(r3First.hp).toBe(r3First.maxHp - Math.round(r3First.maxHp * 0.15)); // 200 -> 170
+    expect(r3First.screenBlockSeconds).toBeCloseTo(5.0, 5);
+    expect(r3First.penaltyPercent).toBe(15);
+    expect(r3First.penaltyOffenderId).toBe(3);
+
+    expect(r4Teammate.hp).toBe(r4Teammate.maxHp - Math.round(r4Teammate.maxHp * 0.05)); // 200 -> 190
+    expect(r4Teammate.screenBlockSeconds).toBeCloseTo(2.0, 5);
+    expect(r4Teammate.penaltyPercent).toBe(5);
+    expect(r4Teammate.penaltyOffenderId).toBe(3);
+    expect(r4Teammate.yellowCards).toBe(0);
+
+    expect(r1Floor.hp).toBe(1); // min 1 HP floor
+    expect(r1Floor.screenBlockSeconds).toBeCloseTo(2.0, 5);
+    expect(r6Dead.hp).toBe(0);
+    expect(r6Dead.screenBlockSeconds).toBe(0);
+    expect(b103Enemy.hp).toBe(blue103InitialHp);
+    expect(b103Enemy.screenBlockSeconds).toBe(0);
+
+    const offenderState = derivePenaltyScreenState(r3First)!;
+    expect(offenderState).toMatchObject({
+      kind: 'yellow',
+      offenderLabel: 'R3',
+      penaltyPercent: 15,
+      isDual: false,
+      isOffender: true,
+      isTeammateOffender: false,
+    });
+    const teammateState = derivePenaltyScreenState(r4Teammate)!;
+    expect(teammateState).toMatchObject({
+      kind: 'yellow',
+      offenderLabel: 'R3',
+      penaltyPercent: 5,
+      remainingSeconds: 2.0,
+      isDual: false,
+      isOffender: false,
+      isTeammateOffender: true,
+    });
+    const teammateHtml = renderToStaticMarkup(<PenaltyScreen penalty={teammateState} />);
+    expect(teammateHtml).toContain('>R3违规<');
+    expect(teammateHtml).toContain('红方3号机器人违规，队友扣血5%，');
+    expect(teammateHtml).toContain('>2s<');
+
+    // Proto3 MatchTick round-trip preserves offender (15%, offender=3) AND teammate (5%, offender=3)
+    const wire1 = encodeEnvelope({
+      matchTick: buildMatchTickFromSnapshot(snap1, 10, 1000, { referee: hostRef }),
+    });
+    const guestRef = new RefereeEngine2027('rmuc2027_7v7');
+    guestRef.hydrateFromMatchTick(decodeEnvelope(wire1).matchTick!);
+    const guestR3First = guestRef.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    const guestR4Teammate = guestRef.getSnapshot().robots.find((r) => r.robotId === 4)!;
+    expect(guestR3First.penaltyPercent).toBe(15);
+    expect(guestR3First.penaltyOffenderId).toBe(3);
+    expect(guestR4Teammate.penaltyPercent).toBe(5);
+    expect(guestR4Teammate.penaltyOffenderId).toBe(3);
+
+    // 3. Repeat yellow card #2 within 30s on Red 3 -> 30% penalty propagated cleanly to plaque
+    hostRef.applyCommand('yellow-card', 3);
+    const r3Second = hostRef.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    expect(r3Second.penaltyPercent).toBe(30);
+    const secondState = derivePenaltyScreenState(r3Second)!;
+    expect(secondState).toMatchObject({ kind: 'yellow', penaltyPercent: 30, isOffender: true });
+    const secondHtml = renderToStaticMarkup(<PenaltyScreen penalty={secondState} />);
+    expect(secondHtml).toContain('红方3号机器人违规，扣血30%，');
+
+    // 4. Dual yellow card (`yellow-both`) -> -5% HP, +2s screen block, offenderId = 0 -> `isDual: true` across Proto3 wire!
+    const dualRef = new RefereeEngine2027('rmuc2027_7v7');
+    dualRef.skipToStage(MATCH_STAGE.InProgress);
+    dualRef.applyCommand('yellow-both');
+    const dualSnap = dualRef.getSnapshot();
+    const dualR3 = dualSnap.robots.find((r) => r.robotId === 3)!;
+    const dualB103 = dualSnap.robots.find((r) => r.robotId === 103)!;
+    expect(dualR3.hp).toBe(dualR3.maxHp - Math.round(dualR3.maxHp * 0.05));
+    expect(dualB103.hp).toBe(dualB103.maxHp - Math.round(dualB103.maxHp * 0.05));
+    expect(dualR3.screenBlockSeconds).toBeCloseTo(2.0, 5);
+    expect(dualR3.penaltyPercent).toBe(5);
+    expect(dualR3.penaltyOffenderId).toBe(0);
+    expect(derivePenaltyScreenState(dualR3)).toMatchObject({
+      kind: 'yellow',
+      isDual: true,
+      offenderLabel: '',
+      penaltyPercent: 5,
+    });
+
+    const wireDual = encodeEnvelope({
+      matchTick: buildMatchTickFromSnapshot(dualSnap, 11, 2000, { referee: dualRef }),
+    });
+    const guestDualRef = new RefereeEngine2027('rmuc2027_7v7');
+    guestDualRef.hydrateFromMatchTick(decodeEnvelope(wireDual).matchTick!);
+    const guestDualR3 = guestDualRef.getSnapshot().robots.find((r) => r.robotId === 3)!;
+    expect(guestDualR3.penaltyPercent).toBe(5);
+    expect(guestDualR3.penaltyOffenderId).toBe(0);
+    const guestDualState = derivePenaltyScreenState(guestDualR3)!;
+    expect(guestDualState).toMatchObject({
+      kind: 'yellow',
+      isDual: true,
+      offenderLabel: '',
+      penaltyPercent: 5,
+    });
+    const guestDualHtml = renderToStaticMarkup(<PenaltyScreen penalty={guestDualState} />);
+    expect(guestDualHtml).not.toContain('data-penalty-headline');
+    expect(guestDualHtml).toContain('>双方黄牌<');
+    expect(guestDualHtml).toContain('双方违规，扣血5%，');
+    expect(guestDualHtml).toContain('>2s<');
   });
 });

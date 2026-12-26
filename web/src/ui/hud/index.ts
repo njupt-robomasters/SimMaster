@@ -9,8 +9,13 @@ export { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
 export type { OfficialHitFeedbackOverlayProps } from './OfficialHitFeedbackOverlay';
 export { MatchStartOverlay } from './MatchStartOverlay';
 export type { MatchStartOverlayProps } from './MatchStartOverlay';
-export { PenaltyScreen, formatYellowCardCountdownText } from './PenaltyScreen';
-export type { PenaltyScreenProps } from './PenaltyScreen';
+export {
+  PenaltyScreen,
+  formatYellowCardCountdownSeconds,
+  formatYellowCardCountdownText,
+  formatYellowCardDisplayParts,
+} from './PenaltyScreen';
+export type { PenaltyScreenProps, YellowCardDisplayParts } from './PenaltyScreen';
 export { UnderGoldToastHost } from './overlays/UnderGoldToastHost';
 export type { UnderGoldToastHostProps } from './overlays/UnderGoldToastHost';
 export { HeatReticleCanvas } from './HeatReticleCanvas';

@@ -19,6 +19,7 @@ import {
   applyChassisOverpowerState,
   applyRobotDamageState,
   createCombatCallbacks,
+  issueDualYellowCardState,
   issueRedCardState,
   issueYellowCardState,
   onRobotDeathState,
@@ -201,6 +202,8 @@ export function setRobotLevelState(
     robot.respawnRemaining = 0;
     robot.respawnTotal = 0;
     robot.screenBlockSeconds = 0;
+    robot.penaltyPercent = 0;
+    robot.penaltyOffenderId = 0;
     robot.chassisCutSeconds = 0;
     robot.overpowerRemainingSeconds = 0;
     robot.weaknessRemaining = 0;
@@ -307,6 +310,8 @@ export function forceLoginRobotState(
   robot.weaknessRemaining = 0;
   robot.weaknessTotal = 0;
   robot.screenBlockSeconds = 0;
+  robot.penaltyPercent = 0;
+  robot.penaltyOffenderId = 0;
   robot.chassisCutSeconds = 0;
   robot.overpowerRemainingSeconds = 0;
   robot.pendingAmmo = 0;
@@ -336,6 +341,8 @@ function reviveSingleRobot(state: RefereeRuntimeState, robotId: number): void {
   robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
   robot.screenBlockSeconds = 0;
+  robot.penaltyPercent = 0;
+  robot.penaltyOffenderId = 0;
   robot.chassisCutSeconds = 0;
   robot.overpowerRemainingSeconds = 0;
   robot.weaknessRemaining = 0;
@@ -396,7 +403,7 @@ export function executeRefereeCommandState(
       if (targetId !== undefined) issueRedCardState(state, targetId);
       break;
     case 'yellow-both':
-      for (const id of state.robots.keys()) issueYellowCardState(state, id);
+      issueDualYellowCardState(state);
       break;
     case 'eject-all':
       for (const id of state.robots.keys()) issueRedCardState(state, id);

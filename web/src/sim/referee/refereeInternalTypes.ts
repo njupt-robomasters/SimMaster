@@ -130,6 +130,8 @@ export interface RobotInternalState {
   yellowCards: number;
   yellowWindowSeconds: number;
   screenBlockSeconds: number;
+  penaltyPercent: number;
+  penaltyOffenderId: number;
   damageDealt: number;
   kills: number;
   isOnline: boolean;

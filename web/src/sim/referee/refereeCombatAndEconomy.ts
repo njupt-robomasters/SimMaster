@@ -407,7 +407,8 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
   robot.yellowCards++;
   enterCombatState(state, robot);
   // 2027 CardPenalty.cs parity: 3 yellow cards auto-escalate to permanent red-card ejection.
-  if (robot.yellowCards >= 3) {
+  const limit = 3;
+  if (robot.yellowCards >= limit) {
     return issueRedCardState(state, robotId);
   }
   const percent = robot.yellowWindowSeconds > 0 ? 30 : 15;
@@ -416,18 +417,38 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
     robot.chassisCutSeconds += 2.0;
   } else {
     robot.screenBlockSeconds += 5.0;
+    robot.penaltyPercent = percent;
+    robot.penaltyOffenderId = robotId;
   }
-  if (robot.hp > 1) {
+  if (robot.hp > 0) {
     const deduct = Math.round((robot.maxHp * percent) / 100);
     const prevHp = robot.hp;
     robot.hp = Math.max(1, robot.hp - deduct);
     const actualDeduct = prevHp - robot.hp;
     if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
   }
+
+  // Legacy CardPenalty.cs & Rulebook Table 7-2 parity:
+  // Same-team alive teammates (other than offender) take -5% max HP (min 1 HP floor) + 2s screen block.
+  for (const teammate of state.robots.values()) {
+    if (teammate.id === robotId || teammate.team !== robot.team || !isRobotAlive(teammate)) {
+      continue;
+    }
+    const tmPercent = 5;
+    const tmDeduct = Math.round((teammate.maxHp * tmPercent) / 100);
+    const prevHp = teammate.hp;
+    teammate.hp = Math.max(1, teammate.hp - tmDeduct);
+    const actualDeduct = prevHp - teammate.hp;
+    if (actualDeduct > 0) recordRobotDamageSource(teammate, 'penalty', actualDeduct);
+    teammate.screenBlockSeconds += 2.0;
+    teammate.penaltyPercent = tmPercent;
+    teammate.penaltyOffenderId = robotId;
+  }
+
   const cardMsg =
-    robot.yellowCards === 1
-      ? `[#${robotId}] 黄牌已累计1张，累计达3张将罚下机器人`
-      : `[#${robotId}] 黄牌已累计2张，再次收到将罚下机器人`;
+    robot.yellowCards >= limit - 1
+      ? `[#${robotId}] 黄牌已累计${robot.yellowCards}张，再次收到将罚下机器人`
+      : `[#${robotId}] 黄牌已累计${robot.yellowCards}张，累计达${limit}张将罚下机器人`;
   emitRefereeEvent(
     state,
     'yellow_card',
@@ -439,12 +460,41 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
   return true;
 }
 
+/**
+ * Legacy CardPenalty.cs (`target == null`) & Rulebook Table 7-2 dual yellow card (`双方黄牌`):
+ * Applies -5% max HP (min 1 HP floor for alive robots) + 2s screen block across both teams with `penaltyOffenderId = 0`.
+ */
+export function issueDualYellowCardState(state: RefereeRuntimeState): boolean {
+  let affected = false;
+  const dualPercent = 5;
+  for (const robot of state.robots.values()) {
+    if (robot.ejected) continue;
+    affected = true;
+    if (robot.hp > 0) {
+      const deduct = Math.round((robot.maxHp * dualPercent) / 100);
+      const prevHp = robot.hp;
+      robot.hp = Math.max(1, robot.hp - deduct);
+      const actualDeduct = prevHp - robot.hp;
+      if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
+    }
+    robot.screenBlockSeconds += 2.0;
+    robot.penaltyPercent = dualPercent;
+    robot.penaltyOffenderId = 0;
+  }
+  if (!affected) return false;
+  emitRefereeEvent(state, 'yellow_both', '双方黄牌警告', 'error', 0);
+  state.sequence++;
+  return true;
+}
+
 export function issueRedCardState(state: RefereeRuntimeState, robotId: number): boolean {
   const robot = state.robots.get(robotId);
   if (!robot || robot.ejected) return false;
   robot.ejected = true;
   robot.yellowWindowSeconds = 0;
   robot.screenBlockSeconds = 0;
+  robot.penaltyPercent = 0;
+  robot.penaltyOffenderId = 0;
   const prevHp = robot.hp;
   robot.hp = 0;
   if (prevHp > 0) recordRobotDamageSource(robot, 'penalty', prevHp);

@@ -437,7 +437,7 @@ describe('5-Group Large Power Rune table, Supply Stepper & Remote Exchange math'
 });
 
 describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpers', () => {
-  it('nets Defense vs Vulnerability and formats official circular buff strip items', () => {
+  it('nets Defense vs Vulnerability and formats official circular buff strip items (with leading minus on Vulnerability)', () => {
     const robot = makeRobot({
       invulnerableSeconds: 4.2,
       ammoReserve: 120,
@@ -454,6 +454,30 @@ describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpe
     expect(buffs.find((b) => b.icon === 'defense')?.valueText).toBe('30%');
     expect(buffs.find((b) => b.icon === 'attack')?.valueText).toBe('×2');
     expect(buffs.find((b) => b.icon === 'cooling')?.valueText).toBe('×3');
+
+    // Vulnerability (`易伤`) includes leading minus sign (`-15%`, `-25%`, `-100%`)
+    const vuln15 = formatOfficialBuffItems(
+      makeRobot({ buffs: [{ kind: 5, value: 0.15, remainingSeconds: 8, totalSeconds: 10 }] }),
+    );
+    expect(vuln15.find((b) => b.icon === 'vulnerability')).toMatchObject({
+      valueText: '-15%',
+      detail: '易伤减益 · -15% · 8s',
+    });
+
+    const vuln25Net = formatOfficialBuffItems(
+      makeRobot({
+        buffs: [
+          { kind: 0, value: 0.25, remainingSeconds: 10, totalSeconds: 20 },
+          { kind: 5, value: 0.5, remainingSeconds: 6, totalSeconds: 10 },
+        ],
+      }),
+    );
+    expect(vuln25Net.find((b) => b.icon === 'vulnerability')?.valueText).toBe('-25%');
+
+    const vuln100 = formatOfficialBuffItems(
+      makeRobot({ buffs: [{ kind: 5, value: 1.0, remainingSeconds: 2, totalSeconds: 2 }] }),
+    );
+    expect(vuln100.find((b) => b.icon === 'vulnerability')?.valueText).toBe('-100%');
   });
 
   it('derives 3V3 control zones and official 7v7/lab roster slots with 重装 slot 1', () => {
@@ -1085,12 +1109,15 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         },
       }),
     );
-    expect(yellowHtml).toContain('黄牌警告');
-    expect(yellowHtml).toContain('5 秒后解除遮挡');
+    expect(yellowHtml).toContain('>R3违规<');
+    expect(yellowHtml).toContain('>黄牌警告<');
+    expect(yellowHtml).toContain('红方3号机器人违规，扣血15%，');
+    expect(yellowHtml).toContain('>5s<');
+    expect(yellowHtml).toContain('后解除界面遮挡');
     expect(yellowHtml).toContain('z-[8]');
-    expect(yellowHtml).not.toContain('视野屏蔽倒计时');
+    expect(yellowHtml).not.toContain('<svg');
 
-    // Red Card does NOT obscure vision (renders null)
+    // Red Card renders grayscale FPV + compact 罚下 plaque (ZERO opaque blackout)
     const redHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
         penalty: {
@@ -1102,6 +1129,11 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         },
       }),
     );
-    expect(redHtml).toBe('');
+    expect(redHtml).toContain('grayscale(1)');
+    expect(redHtml).toContain('background:transparent');
+    expect(redHtml).toContain('>罚下<');
+    expect(redHtml).toContain('严重违反规则规定；被处以红牌警告，不可复活');
+    expect(redHtml).not.toContain('data-penalty-headline');
+    expect(redHtml).not.toContain('<svg');
   });
 });

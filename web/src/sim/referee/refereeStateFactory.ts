@@ -66,6 +66,8 @@ export function createRobotInternal(
     yellowCards: 0,
     yellowWindowSeconds: 0,
     screenBlockSeconds: 0,
+    penaltyPercent: 0,
+    penaltyOffenderId: 0,
     damageDealt: 0,
     kills: 0,
     isOnline: defaultOnline,

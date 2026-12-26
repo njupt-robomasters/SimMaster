@@ -125,6 +125,8 @@ export function buildMatchTickFromSnapshot(
       redCardEjected: r.isRedCardEjected,
       yellowCards: u32(r.yellowCards),
       screenBlockSeconds: r.screenBlockSeconds,
+      ...(r.penaltyPercent !== undefined ? { penaltyPercent: i32(r.penaltyPercent) } : {}),
+      ...(r.penaltyOffenderId !== undefined ? { penaltyOffenderId: u32(r.penaltyOffenderId) } : {}),
       chassisCutSeconds: r.chassisCutSeconds,
       fireLockRemainingSeconds: r.fireLockRemainingSeconds,
       isHeatLocked: r.isHeatLocked,
