@@ -261,7 +261,7 @@ function resolveRceditBin() {
 }
 
 function resolveReleaseVersion(appVersion) {
-  const statusRes = spawnSync('git', ['status', '--porcelain'], {
+  const statusRes = spawnSync('git', ['status', '--porcelain', '--', ':(exclude)agents/'], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
