@@ -1,6 +1,8 @@
-# SimMaster-Web 架构与工程化启发式建议单（Review Suggestions · Batch 1）
+# SimMaster 架构与工程化启发式建议单（Review Suggestions · Batch 1 · ✅ 已全部落地并归档）
 
-> **定位声明（重要）**：本清单由项目负责人与独立审查侧共同梳理，**全部条目均为启发式建议，而非死板硬指令**。执行侧拥有一线代码全貌，请结合当前实现上下文自主研判：觉得合理就直接采纳；如果某项建议受限于我们视角片面、或你有更优工程方案，**请按你认为更合理的方式实现**，只需在汇报中顺带说明取舍理由即可。  
+> **归档状态（2026-12-27）**：本建议单中的全部工程化条目（统一 `build/` + 对称 2 目录 `release/`、`electron-builder` + 官方图标 + `resources/app/icons/` + 统一 `LICENSE`/`THIRD-PARTY-LICENSES.md`、根目录 `SimMaster.ps1`/`SimMaster.sh`/`SimSensors.py`、精简极薄后端单车 HIL、PKCS#8 PEM + 12 位 UID 惰性建档与清缓存保护、Electron 禁 EcoQoS、单路径 `IndexedDB` + `/assets/manifest.json` + 根下 `_headers`、静音无头测试纪律等）**均已采纳落地并归档**，最新有效硬规约见 [AGENTS.md](../../AGENTS.md)、[agents/shared/workflow.md](../shared/workflow.md)、[agents/shared/contract.md](../shared/contract.md) 与各领域 `notes/conventions.md` / `archive/`。本文档仅作历史决策依据留档（注：关于 mDNS 与内嵌局域网服已在 `WT-60` 取消改为纯回环，关于 `SimRender` 已在 `WT-63` 全局更名为 `render`/`Render`）。
+
+> **定位声明（历史）**：本清单由项目负责人与独立审查侧共同梳理，**全部条目均为启发式建议，而非死板硬指令**。执行侧拥有一线代码全貌，请结合当前实现上下文自主研判：觉得合理就直接采纳；如果某项建议受限于我们视角片面、或你有更优工程方案，**请按你认为更合理的方式实现**，只需在汇报中顺带说明取舍理由即可。  
 > **总原则**：本次 Web 迁移同时是一次**架构减重与开源标准化重构**——优先完成 1:1 原版对齐等紧急主线，同步精简无用旧代码、对齐开源通用规范，后端只保留前端原理上绝对做不了的能力。
 
 ---
@@ -93,7 +95,8 @@
   - 树状结构按真实目录层级逐级折叠/展开（如 `arenas/` → `rmuc2027_7v7/` → `props/` → `base.glb`），每个目录节点汇总显示已缓存大小 / 总大小与文件数，叶子文件显示压缩格式、精确大小、短 SHA-256、缓存状态及复制完整 URL，方便开源社区直接定位来源与 Debug。
 - **修复 Cloudflare Pages `/assets/*` 永久强缓存撞车隐患 + 统一清单命名**：
   - 当前 Vite 代码（`web/dist/assets/*.js`）与游戏业务资产（`/assets/...`）混在同一前缀，且 `functions/_headers` 对 `/assets/*` 设为 `max-age=31536000, immutable`，而不带哈希的游戏文件（如 `field.glb`）更新后极易被 CDN 边缘缓存死一年；
-  - 建议：拉取游戏资产 URL 自动附带清单短哈希查询参数（如 `?v=<sha8>`），并调整 `functions/_headers`（不对无哈希游戏路径盲目 `immutable`）；清单命名建议简化对齐为 `/assets/manifest.json`（与 `arenas/manifest.json` 风格一致，避免 `assets/asset-manifest.json` 重复用词，未来 PWA 根目录清单使用标准 `/manifest.webmanifest` 绝不冲突）。
+  - 建议：拉取游戏资产 URL 自动附带清单短哈希查询参数（如 `?v=<sha8>`），并调整 `_headers`（不对无哈希游戏路径盲目 `immutable`）；清单命名建议简化对齐为 `/assets/manifest.json`（与 `arenas/manifest.json` 风格一致，避免 `assets/asset-manifest.json` 重复用词，未来 PWA 根目录清单使用标准 `/manifest.webmanifest` 绝不冲突）。
+  - **【Cloudflare Pages 部署关键修复】**：Cloudflare Pages 强制要求 `_headers` 位于**静态发布目录根下**（与 `index.html` 平级），当前放在 `functions/_headers` 会被 Cloudflare Pages 彻底忽略，导致缓存头全部失效！建议将源码 `_headers` 移出 `functions/`（如放 `web/_headers`），并在网页打包时复制到 `release/unpacked/SimMaster-<ver>-web/_headers` 与 `SimMaster-<ver>-web.zip` 根下（同时校验单文件 ≤ 25 MiB）；完整的“打 `v*` Tag 自动编译发 GitHub Releases + 自动同步更新 Cloudflare Pages（且严禁 AI 未经明确指令私自打 Tag）”实施方案见 [TAG-RELEASE-CF-PAGES-PLAN.md](TAG-RELEASE-CF-PAGES-PLAN.md)。
 - **修复 `AssetModelLoader.ts` 残留正则小 Bug**：`KNOWN_WEBP_CONVERTED_TEXTURE_RE` 仍匹配 `floor-print.png`，但管线已保留无损 `floor-print.png`，需移除该正则分支避免多余的 `.webp` 404 回退请求。
 - **本地存储极简化与单路径统一（消灭开发/线上环境差异）**：
   - **资产缓存取消 `CacheStorage` 双轨分支，全端统一只用 `IndexedDB`**：无论是 HTTPS 线上、localhost、无 HTTPS 局域网还是 Electron，全走唯一 `IndexedDB` 路径，元数据与二进制 Blob 在同一事务内原子读写，彻底杜绝“本地能跑、线上走另一套代码出坑”的排查困难；

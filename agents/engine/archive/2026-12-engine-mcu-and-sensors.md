@@ -1,0 +1,23 @@
+# 本地引擎、电控与算法外设域历史归档 · 2026-12（极薄回环引擎、1.00× Renode 与 WSL2 保活收口）
+
+> 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效引擎约定见 [conventions.md](../notes/conventions.md)。
+
+## 1. 极薄 `.NET 8` 回环引擎与单车 1 kHz HIL 锁步（Wave 1–7C）
+- **去重瘦身与租约控制**：删除旧 `SimMaster.GameSim` 与重复裁判代码，由前端承担全端唯一 2027 裁判真源；后端收口为极薄无头 `.NET 8 SimMaster.Engine`（本机 WS 默认 `127.0.0.1:18740` + 顺延、单一 `ActiveControllerClientId` 租约与 `control.takeover` 原子接管）。
+- **真单片机仿真 1.00× 实时全链路验通（Wave 7C / `E2E-VERIFICATION-MATRIX` 模块四）**：
+  - 清场实测双板 `wheel_leg`（F407+H723）稳态 `0.998–1.004×`、`tunnel_sentry`（H723 6 kHz CAN）稳态 `1.000–1.003×`，均达 `1.00×` 实时且 GDB 开关全通；
+  - 修复 `ArenaViewportController` 对 `mouseY` 二次取负导致的云台反转；修复浮点 `sim.refereeSync` `JsonException`；全量接通裁判串口 `0x0001..0x0301`、发射热量/弹量与真固件 45 图元 `0x0301` 自定义 UI 前端实绘；
+  - WT-43 接通 MCU HIL 无限功率/超电/弹速散布实时入参、电气滑块热更新不杀重启 Renode 及重置比赛清超电过载缓冲。
+
+## 2. 运行时去重、保留完整 Renode 与回环零防火墙（WT-52, 53→`be610bb`, 58, 59, 60, 64, `c9f497f`, `158d447`）
+- **WT-52（`d56d38c`）& `be610bb`（精简引擎、去重运行库且完整保留便携 Renode）**：
+  - `MujocoNative` 增加 `runtime/mujoco` 解析路径，消除 `engine/mujoco.dll` 与 `engine/runtime/render` 重复拷贝，精简 `.NET 8` 调试诊断库；
+  - 在 `WT-53` 评估裁剪 Renode 后，于 `be610bb` 拍板定案：**随包完整保留未裁剪的 Portable Renode 1.17.1**，同时保留资产与运行库去重瘦身红利。
+- **WT-58（`cd0eb89`）& WT-60（`b256e2b`）& `c9f497f`（零 Windows 防火墙弹窗加固）**：
+  - 移除 mDNS（`0.0.0.0:5353`）与内嵌局域网 Web 服（`0.0.0.0:18088`），使引擎严格绑定 `127.0.0.1` 回环；
+  - Windows 侧 USB/IP 改回环绑定杜绝防火墙弹窗；为 `SimMaster.Engine.exe` 补齐 `icon.ico` + `SimMaster` / `SimMaster Contributors` PE 元数据。
+- **WT-59（`e664618`）& `c872e8f` & `158d447`（WSL2 外设全链路稳定与 CI 无冲突）**：
+  - 实机验通 WSL2 `Ubuntu` UVC `/dev/video0`（5/5 MJPEG 帧）、海康 U3V `2bdf:0001` USB 3.0 枚举、STM32 CDC `/dev/ttyACM0` 真固件双向收发、MID-360 UDP 点云（10 Hz）+ 200 Hz 批量 IMU 及退场 `vhci_hcd` 零残留；
+  - 新增 WSL2 长连保活、陈旧挂载自愈与 socket-first 快速卸载（WT-59）；
+  - 精简 `SimSensors.py` 移除 Livox Viewer 2 探测项（`c872e8f`）；WSL 生命周期单测改用随机临时 MID-360 UDP 端口避免 CI 端口冲突（`158d447`）；
+  - WT-64（`3b5e1aa`）将运行时挂载脚本唯一归口至 `resources/runtime/scripts/usbip_attach.py`。

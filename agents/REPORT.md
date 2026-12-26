@@ -1,4 +1,14 @@
-# SimMaster-Web 完工汇报日志 (REPORT)
+# SimMaster 完工汇报日志 (REPORT)
+
+> 各领域按主题整理的完整历史归档见：[render](render/archive/2026-12-migration-and-rt-polish.md) · [physics](physics/archive/2026-12-sim-referee-and-audio-parity.md) · [hud](hud/archive/2026-12-hud-parity-and-ui-polish.md) · [net](net/archive/2026-12-multiplayer-webrtc-and-identity.md) · [engine](engine/archive/2026-12-engine-mcu-and-sensors.md) · [desktop](desktop/archive/2026-12-desktop-packaging-and-ci.md)。
+
+## 2026-12-27 跨网联机、光追零拷贝、架构收口与 `0.1.0-alpha` CI 闭环 (`WT-49..WT-65` → `158d447`)
+
+- **核心合并里程碑（全部已合入主线，0 残余 worktree）**：
+  - **联机与零防火墙弹窗（`WT-49 / WT-55 / WT-60 / WT-61`）**：自研直连 MQTT Trickle-ICE 信令（`DirectMqttSignalingTransport`，W3C Perfect Negotiation）+ 国内 STUN 池、彻底根治客机未握手假冒房主与跨网握手自杀；移除 mDNS 与桌面内嵌局域网 Web 服使引擎严格 `127.0.0.1` 回环（Windows USB/IP 同步回环绑定，消除防火墙弹窗）；修复 7 项复杂 NAT/ICE 重启/中继/局中检查点/离线恢复缺陷并补齐混沌测试套件。
+  - **光追渲染器 60 FPS 与全局更名（`WT-51 / WT-54 / WT-58 / WT-63`）**：C++17 `render` 原生直读 Meshopt+WebP 共享压缩资产并接入 CI 双端（Win D3D12 / Linux Vulkan）构建；Electron preload 零拷贝 SHM + 1080p 预算突破 14 MB IPC 瓶颈、支持热切显卡与可取消「启动中…」；全仓将 `SimRender` 统一更名为 `render` / `Render`（用户 UI 称「光追渲染器」）。
+  - **桌面交互、引擎去重与完整 Renode（`WT-50 / WT-52 / be610bb / WT-56 / WT-57 / WT-59`）**：根治打包版首启握手卡死；观众未选在线车禁按 `1`/`2`、示波器（去 `F9`）与 `3D 位置指示` 拆独立窗、单片机启动标黄与板卡先上后下、`QuickSimPopover` 开关浮层保活；`SimMaster.ps1`/`SimMaster.sh` 升级 1–10 编号交互菜单；去重 `runtime/{mujoco,render}` 且拍板**完整保留未裁剪便携 Renode 1.17.1**；WSL2 外设补齐保活、陈旧挂载自愈与 socket-first 快速卸载，`SimSensors.py` 移除 Livox Viewer 2。
+  - **目录/许可证收口、命名统一与本地 CI（`WT-62 / WT-64 / WT-65 / 0d6115b / 527ee6d / 0e0c1ae / 158d447`）**：桌面资源与许可证收口至 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py` 及根 `LICENSE` + `THIRD-PARTY-LICENSES.md`；清理全部 `SimMaster-Web` 残余引用为 `SimMaster`；新增本地预跑 `SimMaster ci` 与优化 GitHub Actions 缓存/CF Pages `npx wrangler@3` 部署；版本初始化为 `0.1.0` 并经 `v0.1.0-alpha.3` 验证流水线。
 
 ## 2026-12-26 Wave 7C 全量合流与五模块 26/26 真机实测验收 (`70383e4`)
 

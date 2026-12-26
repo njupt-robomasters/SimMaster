@@ -1,4 +1,4 @@
 # Net & Identity Domain Brief
-> **必读约定**：开工前先读 [用户约定与防再犯清单](notes/conventions.md)。
-- 负责统一多人联机（Trystero MQTT+Nostr 信令池 + 自定义中继探测 + 4 通道 WebRTC DataChannel + 连接路径与 RTT 诊断 + 双模式 TURN + 离线 mDNS 房间合并 + 局域网 WS 客户端）。
-- 负责单机零打扰、联机惰性创建的 WebCrypto 私钥身份码（`SMID-1-...`）与不可伪造公开玩家 ID（`sm1_...`）派生及入房验签。
+> **必读约定**：开工前先读 [用户约定与防再犯清单](notes/conventions.md)；历史归档见 [archive/](archive/2026-12-multiplayer-webrtc-and-identity.md)。
+- 负责统一多人联机：自研直连 MQTT WebSocket Trickle-ICE 信令（`DirectMqttSignalingTransport`，W3C Perfect Negotiation）+ 国内 STUN 池 + 双模式 TURN + 4 通道 WebRTC DataChannel（Proto3 `0.13.0`）+ 覆盖网中继/链路拓扑诊断 + 复杂网络混沌测试（**无 mDNS、无内嵌局域网 Web 服**，同局域网经 WebRTC ICE `host` 候选自然直连）。
+- 负责单机零打扰、确认创建/加入时惰性创建的 Ed25519 PKCS#8 PEM 私钥身份与 12 位分组纯数字 UID（底层完整公钥验签防冒充）。

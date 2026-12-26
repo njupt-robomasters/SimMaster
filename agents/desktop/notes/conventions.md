@@ -1,6 +1,6 @@
 # 桌面壳、输入适配与打包发布域 · 用户约定与防再犯清单
 
-> 汇总原 `SimMaster` 与 `SimMaster-Web` 输入捕获、Electron 桌面壳、构建目录、标准化 `release/` 发布与测试静默隔离的全部约定。
+> 汇总原 `SimMaster` 与当前重构输入捕获、Electron 桌面壳、统一 `build/`、对称 `release/` 发布、许可证布局与测试静默隔离的全部约定。历史完工记录见 [archive/](../archive/2026-12-desktop-packaging-and-ci.md)。
 
 ---
 
@@ -10,7 +10,7 @@
    - 浏览器与 WinUI/Avalonia 指针模型中，**已按住右键自瞄再按左键开火（或双键松一键）可能不触发独立 `pointerdown`/`pointerup`，而仅触发 `pointermove`**（即使 `dx == 0, dy == 0`）。
    - 必须在 `pointerdown / pointermove / pointerup / pointercancel` 的**最顶部（任何 `dx/dy` 阈值早退之前！）**统一按按键位掩码同步左/中/右键的按下与抬起边沿，确保「先右后左」「先左后右」「双键松一键」100% 不丢边沿、不卡键。
 2. **鼠标捕获、失焦清键与三段式 `ESC`**
-   - **未捕获态直按右键进入自瞄**：已登录玩家在 `1P / 3P` 未捕获态直接右键点击视口也进入捕获并立即锁敌（**不吞随后的左键开火**）；仅左键初始点击进入捕获时吞掉当次点击防误射。
+   - **未捕获态首击吸附门禁与防误射**：在 `1P / 3P` 未吸附状态下，首击（含刚退出 `ESC` 冷却期）仅用于请求指针吸附（吞掉开火与自瞄防漏发），成功吸附后再次点击才允许发射；重装 42mm 为上升沿单发半自动。
    - **松左键不丢捕获 + 失焦必清键**：切离 `1P/3P`、窗口失焦（`blur` / `Deactivated`）立刻清空全部按键状态、释放指针捕获与光标裁剪，杜绝切后台误触发或卡键。
    - **精准 `ESC` 分流**：主菜单按 `ESC` 无响应；开始/加入比赛页按 `ESC` 返回主菜单；赛场内按 `ESC` 遵循三段式——① 已捕获鼠标 → 仅释鼠恢复光标（绝不弹菜单）；② 有打开弹窗 → 关闭弹窗；③ 无弹窗 → 弹极简居中「返回主菜单」确认框（联机房主附「退出将自动移交房主」提示），再按一次 `ESC` 关闭回到赛场。
 3. **官方键鼠换算与 `F` 键透传**
@@ -24,33 +24,38 @@
 
 1. **显式禁用 Win11 EcoQoS 与后台节流**
    - `desktop/src/main.cjs` 必须注入 `--disable-features=UseEcoQoSForBackgroundProcess`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-backgrounding-occluded-windows`，防止切窗口调单片机时渲染/WebRTC/定时器卡顿。
-2. **原生共享内存桥与系统用户名预填**
-   - `koffi` 64 B v2 双缓冲共享内存读端须带序列号前后核对与**显式内存屏障**（防 ARM64 撕裂读），撕裂帧直接丢弃。
+2. **零拷贝原生共享内存桥、防冷启竞态与系统用户名预填**
+   - `desktop/src/preload.cjs` 通过 `koffi` 直接零拷贝读取 `render` 64 B v2 双缓冲共享内存并由 `rAF` 驱动（绕开 14 MB Mojo IPC 瓶颈，1080p 预算拉满 60 FPS），读端带序列号前后核对与**显式内存屏障**（防 ARM64 撕裂读），撕裂帧直接丢弃。
+   - **冷启握手防卡死（WT-57）**：`LocalEngineClient` 握手失败立即退出 `handshaking` 态并支持重连，`onEngineEndpoint` 配合 `renderer-ready` 补发不丢包，新包保留 GPU 偏好与 MCU 冷启 35s 窗口。
    - 桌面端首次建档读取系统用户名（`os.userInfo().username`）作可编辑默认昵称。
-3. **官方图标、品牌大小写与语言包瘦身**
-   - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe`）。
-   - 用官方 `SimMaster.ico` / `icon.png` 替换 Electron 默认图标（写入 PE 资源 + `BrowserWindow({ icon })` + `web/index.html` favicon）；打包裁剪 Electron `locales/` **仅留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`**。
-   - 跨平台打包向标准 **`electron-builder`** 收口（一套配置覆盖 Windows / Linux，预留 macOS，标准管理 `extraResources` 与 `simmaster://` 协议注册）。
+3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
+   - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。
+   - 用官方 `desktop/resources/icon.ico` / `icon.png` 替换 Electron 默认图标（写入 PE 资源 + `BrowserWindow({ icon })` + `web/index.html` favicon），包内归口 **`resources/app/icons/`**；打包裁剪 Electron `locales/` **仅留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`**。
+   - **统一许可证与脚本布局（WT-64）**：包根目录放置统一 **`LICENSE`** + **`THIRD-PARTY-LICENSES.md`**，Electron 原始 MIT 许可归档于 `licenses/electron-LICENSE.txt`；运行时外设挂载脚本唯一归口 **`resources/runtime/scripts/usbip_attach.py`**；各运行时分置 `resources/runtime/{engine,mujoco,renode,render}/` 零重复拷贝。
+   - **Magpie 风格 GitHub Releases 自动更新**：强制校验 `SHA256SUMS.txt`、备份中断安全回滚不误删、支持 Win32 带空格路径安全重启。
+   - 跨平台打包收口为标准 **`electron-builder`**（`desktop/electron-builder.yml`，覆盖 Windows / Linux，预留 macOS）。
 
 ---
 
-## 三、目录规范、标准化 `release/`、真 `.zip` 与测试静默纪律
+## 三、统一 `build/`、对称 `release/`、打包三大硬红线与测试静默纪律
 
 1. **目录与脚本边界**
-   - 废除 `dist-preview/`、嵌套 `release/builds/`、顶层 `release/<rid>/`、`release/dist/<rid>/` 与 `LATEST-*.txt`；中间产物归 `web/dist/`、`backend/.artifacts/<rid>/`、`tmp/preview/web/`。
-   - **`scripts/` 严禁进入发布包或被运行时调用**；临时测试/验证/抓图脚本放 `tmp/`；根目录只放简洁可读的人类入口：`SimMaster.ps1`、`SimMaster.sh`（无参启动按目录 `mtime` 自动挑 `release/unpacked/` 最新对应平台成品直启，不搞运行期隐式编译）、`SimSensors.py`（不套多余 `.sh` 壳）。
-2. **标准化三目录 `release/` 与真 DEFLATE `.zip`（纯净发版 + 防锁顺延）**
-   - `release/` 顶层严格仅留 3 个目录：
-     - `release/dist/`：**100% 纯净上传区**（严禁嵌套任何解压目录或 `LATEST-*.txt`），仅含当次最新批次的真 DEFLATE `.zip`（如 `SimMaster-<ver>-web.zip`、`SimMaster-<ver>-<rid>.zip`）与严格一一对应的 `SHA256SUMS.txt`；每次打包自动清理旧版本/旧哈希 `.zip` 及残留目录，可全选直传 GitHub Releases。
-     - `release/unpacked/`：**与 `dist/*.zip` 同名 1:1 对应的桌面解压体验区**，每次打包落盘至 `release/unpacked/SimMaster-<ver>-<rid>/` 并刷新目录 `mtime`；**绝不自动删除 `release/unpacked/` 内的历史版本**（供并排对比，仅由用户手动删或执行 `clean` 时再清）。
-     - `release/web/`：最新静态网页成品（供直接预览或部署 Cloudflare Pages）。
-   - **边玩边编防锁后缀机制**：先在 `tmp/` 组装并打好 `release/dist/*.zip`，再落盘至 `release/unpacked/SimMaster-<ver>-<rid>/`；若同名目录未锁则原地替换并刷新 `mtime`，仅当正被运行中的 `SimMaster.exe` 锁定（`EBUSY/EPERM/EACCES/ENOTEMPTY`）时自动顺延至 `-2/`、`-3/`…，不强杀运行中的程序、不中断打包。
-   - **全平台统一真 DEFLATE `.zip` + 魔数强校验**：**必须强校验开头魔数 `50 4B 03 04` (`PK\x03\x04`)**（绝不再犯 Windows `bsdtar -a` 见 `.tmp` 后缀退化成未压缩 POSIX TAR 致 725 MB 且打不开的事故！）；Linux 包显式写入 POSIX `0o100755` 可执行权限位。
-   - **纯净发布白名单 + 版本号 + 中文空格路径冷启**：严禁将 `settings.json`、`logs/`、`cache/`、`*.pdb`、`refs/` 或 `scripts/` 打入发布包；研发阶段不打预发布 Git Tag，版本号与压缩包名直接用当前 7 位短哈希（脏树 `-dirty`），有正式 Tag 时直用 Tag；压缩包须经**含中文与空格路径**解压冷启验证首帧。
-3. **测试静默、常驻预览服与发布前实图门禁**
-   - 常驻本地体验 Web 服默认监听 `http://0.0.0.0:8080`（被占顺延 `8081..8089`，支持 `--port`，服务 `tmp/preview/web/`）。
-   - 开发服、Vite 与所有自动化测试/E2E/抓图/基准一律走 **随机端口 `0`、`--headless=new` / `--no-activate` 静默后台、`--loopback-only --mute` 与独立 `tmp/` 目录**，严禁前台弹窗抢焦点或触发防火墙；绝不覆盖用户 `settings.json` 与身份私钥。
-   - 任何版本推送到 `:8080` 或 `release/` 前，必须对实际构建产物跑无头 Chrome 原生 DOM 键鼠截关键页并目检（零黑屏、零错位、零报错）。
+   - 全部编译中间产物统一收口至根目录 **`build/{web,backend/<rid>,render/<rid>,desktop}`**；普通 `clean` 仅清 `build/`，`clean --all` 才连 `release/` 与 `tmp/` 一并清空。
+   - **`scripts/` 严禁进入发布包或被运行时调用**；临时测试/验证/抓图脚本放 `tmp/`；根目录提供简洁可读的人类入口：`SimMaster.ps1`、`SimMaster.sh`（无参进入 1–10 + `0` 退出编号交互菜单，编排 `build`/`web`/`desktop`/`test`/`ci`/`package`/`clean`/`install-deps`；运行成品永远从 `release/unpacked/` 取最新目录，缺失时自动解压 `release/dist/*.zip`，绝不直接占用 `build/`）与 `SimSensors.py`。
+2. **对称两目录 `release/` 与打包三大不可妥协红线**
+   - `release/` 顶层严格仅留 2 个对称目录：
+     - `release/dist/`：**100% 纯净上传区**（严禁嵌套任何解压目录或 `LATEST-*.txt`），仅含当次最新批次的真 `.zip`（`SimMaster-<ver>-web.zip`、`SimMaster-<ver>-<rid>.zip`）与严格一一对应的 `SHA256SUMS.txt`；每次打包自动清理旧批次 `.zip` 及残留目录，可全选直传 GitHub Releases。
+     - `release/unpacked/`：**与 `dist/*.zip` 同名 1:1 对应的解压体验区**（`SimMaster-<ver>-web/` 与 `SimMaster-<ver>-<rid>/`），刷新目录 `mtime`，**绝不自动删除历史版本**；若同名目录正被运行中程序锁定则顺延 `-2/`、`-3/`…，不强杀运行进程。
+   - **三大打包硬红线**：
+     1. **完整保留未裁剪便携 Renode 1.17.1**：绝不对随包 Portable Renode 做脆弱裁剪；
+     2. **严禁压缩 `assets/audio/`**：音频文件原样无损打包；
+     3. **全平台统一真 `ZIP_DEFLATED level 6`**：强校验开头魔数 `50 4B 03 04`（`PK\x03\x04`），Linux 包显式写入 POSIX `0o100755` 可执行权限位，不维护 `.tar` / `.tar.gz`。
+   - **版本号与发版红线**：非 Tag 构建带本地时间与短哈希 `SimMaster-YYYYMMDD-HHmm-<sha>-{web,<rid>}`；正式 `v*` Tag 直用标签 `SimMaster-<tag>-{web,<rid>}`；**未经用户明确指令严禁执行 `git tag`、推送 Tag 或触发 GitHub Release / Cloudflare Pages 生产部署**。
+   - **纯净发布白名单 + 中文空格路径冷启**：严禁将 `settings.json`、`logs/`、`cache/`、`*.pdb`、`refs/` 或 `scripts/` 打入发布包；Web 成品根下必含 `_headers` 且任意单文件 `≤ 25 MiB`；压缩包须经含中文与空格路径解压冷启验证。
+3. **测试静默、静音、预览服与本地预跑 CI**
+   - `SimMaster web` 默认预览端口 `http://localhost:8080`（被占顺延 `8081..8089`，支持 `--port` / `--lan`）。
+   - 开发服、Vite 与所有自动化测试/E2E/抓图/基准一律走 **随机端口 `0`、`--headless=new` / `--no-activate` 静默后台、`--mute-audio` / `--mute` 静音、`127.0.0.1` 回环与独立 `tmp/` 目录**，严禁前台弹窗抢焦点或触发 Windows 防火墙弹窗；绝不覆盖用户 `settings.json` 与身份私钥。
+   - 推送前可运行 `.\SimMaster.ps1 ci` / `./SimMaster.sh ci`（按需 `--with-render`）本地复现完整 GitHub Actions CI 校验。
 
 ---
 
@@ -59,5 +64,5 @@
 - **绝不再犯 1**：只在 `pointerdown`/`pointerup` 更新左右键，导致按住右键自瞄再按左键开不了火。
 - **绝不再犯 2**：用 `bsdtar -a -f xxx.zip.tmp` 打包退化成未压缩 TAR 冒充 `.zip`。
 - **绝不再犯 3**：漏写 PE 版本元数据与官方图标导致弹窗出现小写 `simmaster.exe` 或 Electron 默认图标，或忘裁剪 50+ 种无用 `locales/`。
-- **绝不再犯 4**：自动化测试弹前台窗口抢焦点、绑 `0.0.0.0` 弹防火墙、或在运行中 `SimMaster.exe` 锁文件时强杀/中止打包。
-- **绝不再犯 5**：Electron 漏关 Win11 EcoQoS 导致后台切窗口渲染/WebRTC 掉帧，或窗口失焦未清键造成后台卡键。
+- **绝不再犯 4**：自动化测试弹前台窗口抢焦点、开着扬声器出声、绑 `0.0.0.0` 弹防火墙、或在运行中 `SimMaster.exe` 锁文件时强杀/中止打包。
+- **绝不再犯 5**：Electron 漏关 Win11 EcoQoS 导致后台切窗口渲染/WebRTC 掉帧，或窗口失焦未清键造成后台卡键，或裁剪随包便携 Renode / 压缩 `assets/audio/` / 未经授权打 `git tag`。
