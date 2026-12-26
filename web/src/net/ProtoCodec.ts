@@ -420,6 +420,9 @@ export interface RobotMatchStatusMsg {
   captureSeconds?: number;
   captureHoldSeconds?: number;
   overpowerRemainingSeconds?: number;
+  customOverride?: boolean;
+  chassisPowerLimitWatts?: number;
+  customCoolingRate?: number;
 }
 
 export interface TeamStatsMsg {

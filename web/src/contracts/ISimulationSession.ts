@@ -59,6 +59,8 @@ export interface MatchRobotSnapshot {
   isOnline: boolean;
   /** Whether this robot slot has participated in the current match (reset to false on non-match offline). */
   hasParticipated?: boolean;
+  /** Whether manual spec overrides detached this robot from referee level/spec tables (cleared on reset_robot / reset_match). */
+  hasCustomPerformanceOverride?: boolean;
   isDisabled: boolean;
   isHeatLocked: boolean;
   isRedCardEjected: boolean;

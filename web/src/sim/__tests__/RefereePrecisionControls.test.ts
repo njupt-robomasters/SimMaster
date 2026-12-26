@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MatchSnapshot, RenderStats, SimPerformanceStats } from '@/contracts';
 import {
+  CUSTOM_COOLING_RATE_MAX,
+  CUSTOM_COOLING_RATE_MIN,
+  CUSTOM_HEAT_LIMIT_MAX,
+  CUSTOM_HEAT_LIMIT_MIN,
   CUSTOM_MAX_HP_MAX,
   CUSTOM_MAX_HP_MIN,
   CUSTOM_POWER_LIMIT_MAX_W,
@@ -15,6 +19,13 @@ import {
   vec3,
   WebLocalSession,
 } from '../index';
+import {
+  decodeRefereeCommandAction,
+  encodeRefereeCommandAction,
+  RefereeWireAction,
+} from '@/net/sync/ArenaMapCodec';
+import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
+import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { ScoreboardPopovers } from '@/ui/hud/scoreboard/ScoreboardPopovers';
 import { getRosterForArena } from '@/ui/hud/hudUtils';
@@ -330,7 +341,7 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
     const ctxMenu = { meta: blue3Meta, pos: { left: 200, top: 140 } };
 
-    // Host/Admin sees ordered precision controls: Reset+ForceLogin/Spawn -> Cards -> Level -> HP ±20 / Max HP ±20 / Power ±5 (NO Reset Match)
+    // Host/Admin sees ordered precision controls: Reset+ForceLogin/Spawn -> Cards -> Level -> 5 direct inputs (NO ± steppers, NO Reset Match)
     const hostHtml = renderToStaticMarkup(
       React.createElement(ScoreboardPopovers, {
         snapshot,
@@ -355,23 +366,39 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     expect(hostHtml).toContain('黄牌 5s');
     expect(hostHtml).toContain('红牌罚下');
     expect(hostHtml).toContain('等级 (1–10)');
-    expect(hostHtml).toContain('当前血量');
     expect(hostHtml).toContain('血量上限');
-    expect(hostHtml).toContain('-20');
-    expect(hostHtml).toContain('+20');
+    expect(hostHtml).toContain('当前血量');
     expect(hostHtml).toContain('底盘功率');
-    expect(hostHtml).toContain('-5');
-    expect(hostHtml).toContain('+5');
+    expect(hostHtml).toContain('热量上限');
+    expect(hostHtml).toContain('每秒冷却');
+    expect(hostHtml).toContain('data-param-input="ref-max-hp"');
+    expect(hostHtml).toContain('data-param-input="ref-hp"');
+    expect(hostHtml).toContain('data-param-input="ref-power-limit"');
+    expect(hostHtml).toContain('data-param-input="ref-heat-limit"');
+    expect(hostHtml).toContain('data-param-input="ref-cooling-rate"');
+    // Zero ±20 / ±5 stepper buttons
+    expect(hostHtml).not.toContain('>-20<');
+    expect(hostHtml).not.toContain('>+20<');
+    expect(hostHtml).not.toContain('>-5<');
+    expect(hostHtml).not.toContain('>+5<');
     expect(hostHtml).not.toContain('重置比赛');
     expect(hostHtml).not.toContain('扣血 -50');
-    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> Numeric Params
+    // Verify top-to-bottom section ordering: Reset -> Cards -> Level -> MaxHP -> HP -> Power -> Heat -> Cooling
     const idxReset = hostHtml.indexOf('重置该车');
     const idxCard = hostHtml.indexOf('红牌罚下');
     const idxLevel = hostHtml.indexOf('等级 (1–10)');
+    const idxMaxHp = hostHtml.indexOf('血量上限');
     const idxHp = hostHtml.indexOf('当前血量');
+    const idxPower = hostHtml.indexOf('底盘功率');
+    const idxHeat = hostHtml.indexOf('热量上限');
+    const idxCooling = hostHtml.indexOf('每秒冷却');
     expect(idxReset).toBeLessThan(idxCard);
     expect(idxCard).toBeLessThan(idxLevel);
-    expect(idxLevel).toBeLessThan(idxHp);
+    expect(idxLevel).toBeLessThan(idxMaxHp);
+    expect(idxMaxHp).toBeLessThan(idxHp);
+    expect(idxHp).toBeLessThan(idxPower);
+    expect(idxPower).toBeLessThan(idxHeat);
+    expect(idxHeat).toBeLessThan(idxCooling);
 
     // Non-Host / Non-Admin renders NO context menu at all
     const guestHtml = renderToStaticMarkup(
@@ -394,5 +421,180 @@ describe('RefereePrecisionControls — Host/Admin Precision Referee, Spawn & Sco
     );
     expect(guestHtml).not.toContain('data-robot-context-menu');
     expect(guestHtml).toBe('');
+  });
+
+  it('activates customPerformanceOverride on maxHp / powerLimit / heatLimit / coolingRate edits, protects specs from referee recalculation, and restores only on reset_robot or reset_match', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+
+    // Editing current HP within [0, maxHp] does NOT detach referee level tracking
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
+    ref.applyCommand('set_hp', 3, 120);
+    expect(getSnapRobot(ref, 3).hp).toBe(120);
+    expect(getSnapRobot(ref, 3).hasCustomPerformanceOverride).toBe(false);
+    ref.applyCommand('set-level', 3, 3);
+    expect(getSnapRobot(ref, 3).level).toBe(3);
+
+    // Editing heat limit & cooling rate clamps properly and activates custom override
+    ref.applyCommand('set-heat-limit', 3, 320);
+    ref.applyCommand('set-cooling-rate', 3, 65);
+    ref.applyCommand('set-max-hp', 3, 750);
+    ref.applyCommand('set-power-limit', 3, 180);
+
+    const customR3 = getSnapRobot(ref, 3);
+    expect(customR3.hasCustomPerformanceOverride).toBe(true);
+    expect(customR3.maxHp).toBe(750);
+    expect(customR3.chassisPowerLimitWatts).toBe(180);
+    expect(customR3.heatLimit).toBe(320);
+    expect(customR3.coolingRate).toBe(65);
+
+    // Clamp bounds for heatLimit and coolingRate
+    ref.applyCommand('set-heat-limit', 103, 0);
+    expect(getSnapRobot(ref, 103).heatLimit).toBe(CUSTOM_HEAT_LIMIT_MIN);
+    ref.applyCommand('set-heat-limit', 103, 99999);
+    expect(getSnapRobot(ref, 103).heatLimit).toBe(CUSTOM_HEAT_LIMIT_MAX);
+    ref.applyCommand('set-cooling-rate', 103, -50);
+    expect(getSnapRobot(ref, 103).coolingRate).toBe(CUSTOM_COOLING_RATE_MIN);
+    ref.applyCommand('set-cooling-rate', 103, 99999);
+    expect(getSnapRobot(ref, 103).coolingRate).toBe(CUSTOM_COOLING_RATE_MAX);
+    expect(getSnapRobot(ref, 103).hasCustomPerformanceOverride).toBe(true);
+
+    // Protected against setPerformance, set-level, cooling buffs, stage start & XP level-up
+    expect(ref.setPerformance(3, 'power', 'burst')).toBe(false);
+    ref.applyCommand('set-level', 3, 9);
+    ref.addBuff(3, {
+      kind: RefereeBuffKind.CoolingMultiplier,
+      value: 5,
+      remainingSeconds: 10,
+      source: 'supply',
+      sourceCode: RefereeBuffSource.Supply,
+      isSustainedActive: false,
+    });
+    expect(getSnapRobot(ref, 3).level).toBe(3);
+    expect(getSnapRobot(ref, 3).maxHp).toBe(750);
+    expect(getSnapRobot(ref, 3).chassisPowerLimitWatts).toBe(180);
+    expect(getSnapRobot(ref, 3).heatLimit).toBe(320);
+    expect(getSnapRobot(ref, 3).coolingRate).toBe(65);
+
+    // Transition into InProgress (clearWarmupFieldState) preserves custom overrides
+    ref.startMatch();
+    ref.skipToStage(MATCH_STAGE.InProgress);
+    const inMatchR3 = getSnapRobot(ref, 3);
+    expect(inMatchR3.hasCustomPerformanceOverride).toBe(true);
+    expect(inMatchR3.maxHp).toBe(750);
+    expect(inMatchR3.hp).toBe(750);
+    expect(inMatchR3.chassisPowerLimitWatts).toBe(180);
+    expect(inMatchR3.heatLimit).toBe(320);
+    expect(inMatchR3.coolingRate).toBe(65);
+
+    // Heavy combat XP gain does NOT auto-level up or overwrite overridden specs
+    ref.applyCommand('set_max_hp', 104, 4000);
+    ref.applyCommand('set_hp', 104, 4000);
+    ref.applyRobotDamage(3, 104, 2000);
+    const afterXpR3 = getSnapRobot(ref, 3);
+    expect(afterXpR3.hasCustomPerformanceOverride).toBe(true);
+    expect(afterXpR3.maxHp).toBe(750);
+    expect(afterXpR3.chassisPowerLimitWatts).toBe(180);
+    expect(afterXpR3.heatLimit).toBe(320);
+    expect(afterXpR3.coolingRate).toBe(65);
+
+    // Custom cooling rate takes effect directly during 10 Hz heat cooling ticks
+    ref.tryFire(3, 24, { measuredDischarge: true });
+    ref.tryFire(3, 24, { measuredDischarge: true });
+    ref.tryFire(3, 24, { measuredDischarge: true }); // +30 heat
+    expect(getSnapRobot(ref, 3).currentHeat).toBe(30);
+    ref.advance(0.2); // 2 ticks * (65 / 10) = 13 cooled -> 17 remaining
+    expect(getSnapRobot(ref, 3).currentHeat).toBeCloseTo(17, 4);
+
+    // reset_robot restores ONLY Red 3 back to referee level tracking & official Lv.1 defaults
+    ref.applyCommand('reset_robot', 3);
+    const resetR3 = getSnapRobot(ref, 3);
+    expect(resetR3.hasCustomPerformanceOverride).toBe(false);
+    expect(resetR3.level).toBe(1);
+    expect(resetR3.maxHp).toBe(200);
+    expect(resetR3.chassisPowerLimitWatts).toBe(45);
+    expect(resetR3.heatLimit).toBe(40);
+    expect(resetR3.coolingRate).toBe(12);
+    expect(ref.getRobotInternal(3)?.heatLimitOverride).toBeNull();
+    expect(ref.getRobotInternal(3)?.coolingRateOverride).toBeNull();
+
+    // Level control works again after reset_robot
+    ref.applyCommand('set-level', 3, 5);
+    expect(getSnapRobot(ref, 3).level).toBe(5);
+    expect(getSnapRobot(ref, 3).maxHp).toBe(300);
+
+    // Blue 103 remains overridden until reset_match
+    expect(getSnapRobot(ref, 103).hasCustomPerformanceOverride).toBe(true);
+    ref.applyCommand('reset_match');
+    expect(getSnapRobot(ref, 103).hasCustomPerformanceOverride).toBe(false);
+    expect(getSnapRobot(ref, 103).heatLimit).toBe(40);
+    expect(getSnapRobot(ref, 103).coolingRate).toBe(12);
+  });
+
+  it('round-trips set-heat-limit, set-cooling-rate, customOverride, powerLimit, and zero coolingRate across multiplayer wire codecs & MatchTick hydration', () => {
+    // 1. ArenaMapCodec RefereeWireAction round-trip
+    const encHeat = encodeRefereeCommandAction('set_heat_limit', 3, 350);
+    expect(encHeat).toEqual({
+      action: RefereeWireAction.SetRobotHeatLimit,
+      targetId: 3,
+      value: 350,
+    });
+    expect(decodeRefereeCommandAction(encHeat!)).toEqual({
+      action: 'set-heat-limit',
+      targetId: 3,
+      value: 350,
+    });
+
+    const encCool = encodeRefereeCommandAction('set-cooling-rate', 103, 0);
+    expect(encCool).toEqual({
+      action: RefereeWireAction.SetRobotCoolingRate,
+      targetId: 103,
+      value: 0,
+    });
+    expect(decodeRefereeCommandAction(encCool!)).toEqual({
+      action: 'set-cooling-rate',
+      targetId: 103,
+      value: 0,
+    });
+    expect(encodeRefereeCommandAction('set-cooling', 3, 48)?.action).toBe(
+      RefereeWireAction.SetRobotCoolingRate,
+    );
+
+    // 2. Host -> Proto3 MatchTick -> Guest hydration round-trip (including 0 cooling rate & reset!)
+    const hostRef = new RefereeEngine2027('rmuc2027_7v7');
+    const guestRef = new RefereeEngine2027('rmuc2027_7v7');
+
+    hostRef.applyCommand('set-max-hp', 3, 660);
+    hostRef.applyCommand('set-power-limit', 3, 185);
+    hostRef.applyCommand('set-heat-limit', 3, 350);
+    hostRef.applyCommand('set-cooling-rate', 3, 0);
+
+    const tick = buildMatchTickFromSnapshot(hostRef.getSnapshot(), 10, Date.now(), {
+      referee: hostRef,
+    });
+    const wire = encodeEnvelope({ matchTick: tick });
+    const decoded = decodeEnvelope(wire);
+    expect(decoded.matchTick).toBeDefined();
+
+    guestRef.hydrateFromMatchTick(decoded.matchTick!);
+    const guestR3 = getSnapRobot(guestRef, 3);
+    expect(guestR3.hasCustomPerformanceOverride).toBe(true);
+    expect(guestR3.maxHp).toBe(660);
+    expect(guestR3.chassisPowerLimitWatts).toBe(185);
+    expect(guestR3.heatLimit).toBe(350);
+    expect(guestR3.coolingRate).toBe(0);
+
+    // Host resets Red 3 -> Guest receives reset MatchTick and restores referee level tracking
+    hostRef.applyCommand('reset_robot', 3);
+    const resetTick = buildMatchTickFromSnapshot(hostRef.getSnapshot(), 11, Date.now(), {
+      referee: hostRef,
+    });
+    const resetDecoded = decodeEnvelope(encodeEnvelope({ matchTick: resetTick }));
+    guestRef.hydrateFromMatchTick(resetDecoded.matchTick!);
+    const guestResetR3 = getSnapRobot(guestRef, 3);
+    expect(guestResetR3.hasCustomPerformanceOverride).toBe(false);
+    expect(guestResetR3.maxHp).toBe(200);
+    expect(guestResetR3.chassisPowerLimitWatts).toBe(45);
+    expect(guestResetR3.heatLimit).toBe(40);
+    expect(guestResetR3.coolingRate).toBe(12);
   });
 });

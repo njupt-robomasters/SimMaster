@@ -693,6 +693,39 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       await pumpBoth();
       expect(host.session.getLatestMatchSnapshot().redBaseHp).toBe(3500);
       expect(guest.session.getLatestMatchSnapshot().redBaseHp).toBe(3500);
+
+      // Admin Guest sets custom performance overrides (maxHp, powerLimit, heatLimit, coolingRate) -> syncs customOverride & specs to Guest, reset_robot restores!
+      guest.commands.applyRefereeCommand!('set_max_hp', 3, 620);
+      guest.commands.applyRefereeCommand!('set_power_limit', 3, 175);
+      guest.commands.applyRefereeCommand!('set_heat_limit', 3, 340);
+      guest.commands.applyRefereeCommand!('set_cooling_rate', 3, 55);
+      await flushMicrotasks();
+      await pumpBoth();
+
+      const hostCustomR3 = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      const guestCustomR3 = guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      expect(hostCustomR3.hasCustomPerformanceOverride).toBe(true);
+      expect(hostCustomR3.maxHp).toBe(620);
+      expect(hostCustomR3.chassisPowerLimitWatts).toBe(175);
+      expect(hostCustomR3.heatLimit).toBe(340);
+      expect(hostCustomR3.coolingRate).toBe(55);
+      expect(guestCustomR3.hasCustomPerformanceOverride).toBe(true);
+      expect(guestCustomR3.maxHp).toBe(620);
+      expect(guestCustomR3.chassisPowerLimitWatts).toBe(175);
+      expect(guestCustomR3.heatLimit).toBe(340);
+      expect(guestCustomR3.coolingRate).toBe(55);
+
+      guest.commands.applyRefereeCommand!('reset_robot', 3);
+      await flushMicrotasks();
+      await pumpBoth();
+      const hostResetR3 = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      const guestResetR3 = guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      expect(hostResetR3.hasCustomPerformanceOverride).toBe(false);
+      expect(guestResetR3.hasCustomPerformanceOverride).toBe(false);
+      expect(guestResetR3.maxHp).toBe(200);
+      expect(guestResetR3.chassisPowerLimitWatts).toBe(45);
+      expect(guestResetR3.heatLimit).toBe(40);
+      expect(guestResetR3.coolingRate).toBe(12);
     } finally {
       await host.dispose();
       await guest.dispose();

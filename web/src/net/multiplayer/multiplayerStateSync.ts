@@ -142,7 +142,9 @@ export function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchT
         !isOptionalFiniteNumber(r.hp) ||
         !isOptionalFiniteNumber(r.maxHp) ||
         !isOptionalFiniteNumber(r.currentHeat) ||
-        !isOptionalFiniteNumber(r.chassisPowerWatts)
+        !isOptionalFiniteNumber(r.chassisPowerWatts) ||
+        !isOptionalFiniteNumber(r.chassisPowerLimitWatts) ||
+        !isOptionalFiniteNumber(r.customCoolingRate)
       ) {
         return false;
       }

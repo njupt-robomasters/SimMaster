@@ -74,6 +74,10 @@ import {
 import { updateFieldState } from './refereeZonesAndRfid';
 import { advanceRefereeState, clearWarmupFieldState } from './refereeLifecycle';
 import {
+  CUSTOM_COOLING_RATE_MAX,
+  CUSTOM_COOLING_RATE_MIN,
+  CUSTOM_HEAT_LIMIT_MAX,
+  CUSTOM_HEAT_LIMIT_MIN,
   CUSTOM_MAX_HP_MAX,
   CUSTOM_MAX_HP_MIN,
   CUSTOM_POWER_LIMIT_MAX_W,
@@ -438,7 +442,33 @@ export class RefereeEngine2027 {
           r.rfidMask = (BigInt((mask2 ?? 0) >>> 0) << 32n) | BigInt((mask1 ?? 0) >>> 0);
         }
         if (typeof tr.currentHeat === 'number' && Number.isFinite(tr.currentHeat)) r.heat = Math.max(0, tr.currentHeat);
-        if (typeof tr.cooling === 'number' && Number.isFinite(tr.cooling)) r.coolingPerSecond = Math.max(0, tr.cooling);
+        const syncedCooling =
+          typeof tr.customCoolingRate === 'number' && Number.isFinite(tr.customCoolingRate)
+            ? Math.max(0, tr.customCoolingRate)
+            : typeof tr.cooling === 'number' && Number.isFinite(tr.cooling)
+              ? Math.max(0, tr.cooling)
+              : undefined;
+        if (syncedCooling !== undefined) r.coolingPerSecond = syncedCooling;
+        if (
+          typeof tr.chassisPowerLimitWatts === 'number' &&
+          Number.isFinite(tr.chassisPowerLimitWatts) &&
+          tr.chassisPowerLimitWatts > 0
+        ) {
+          r.chassisPowerWatts = Math.round(tr.chassisPowerLimitWatts);
+        }
+        const isCustomOverride = Boolean(tr.customOverride);
+        r.customPerformanceOverride = isCustomOverride;
+        if (isCustomOverride) {
+          r.maxHpOverride = r.maxHp;
+          r.powerLimitOverride = r.chassisPowerWatts;
+          r.heatLimitOverride = r.heatLimit;
+          r.coolingRateOverride = r.coolingPerSecond;
+        } else {
+          r.maxHpOverride = null;
+          r.powerLimitOverride = null;
+          r.heatLimitOverride = null;
+          r.coolingRateOverride = null;
+        }
         if (typeof tr.reserve === 'number' && Number.isFinite(tr.reserve)) {
           r.ammoReserve = tr.isFortressActive === false ? 0 : Math.max(0, Math.round(tr.reserve));
         }
@@ -688,7 +718,9 @@ export class RefereeEngine2027 {
     weaponPriority: WeaponPriority,
   ): boolean {
     const robot = this.state.robots.get(robotId);
-    if (!robot || !isInfantryId(robotId) || !this.isPractice) return false;
+    if (!robot || !isInfantryId(robotId) || !this.isPractice || robot.customPerformanceOverride) {
+      return false;
+    }
     const changed = robot.chassisPriority !== chassisPriority;
     robot.chassisPriority = chassisPriority;
     robot.weaponPriority = weaponPriority;
@@ -971,6 +1003,10 @@ export class RefereeEngine2027 {
 }
 
 export {
+  CUSTOM_COOLING_RATE_MAX,
+  CUSTOM_COOLING_RATE_MIN,
+  CUSTOM_HEAT_LIMIT_MAX,
+  CUSTOM_HEAT_LIMIT_MIN,
   CUSTOM_MAX_HP_MAX,
   CUSTOM_MAX_HP_MIN,
   CUSTOM_POWER_LIMIT_MAX_W,

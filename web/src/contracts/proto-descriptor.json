@@ -26,6 +26,13 @@
           }
         },
         "RobotMatchStatus": {
+          "oneofs": {
+            "_customCoolingRate": {
+              "oneof": [
+                "customCoolingRate"
+              ]
+            }
+          },
           "fields": {
             "robotId": {
               "type": "uint32",
@@ -250,6 +257,21 @@
             "overpowerRemainingSeconds": {
               "type": "double",
               "id": 61
+            },
+            "customOverride": {
+              "type": "bool",
+              "id": 62
+            },
+            "chassisPowerLimitWatts": {
+              "type": "uint32",
+              "id": 63
+            },
+            "customCoolingRate": {
+              "type": "int32",
+              "id": 64,
+              "options": {
+                "proto3_optional": true
+              }
             },
             "rfidMask_1": {
               "type": "uint32",

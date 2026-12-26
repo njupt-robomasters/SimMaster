@@ -150,7 +150,8 @@ function TeamRosterTable({
           const hp = Math.max(0, Math.round(r?.hp ?? 0));
           const hpRatio = r && r.maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
           const clampedLevel = r ? Math.max(1, Math.min(10, Math.trunc(r.level || 1))) : 0;
-          const showLevel = Boolean(r && entry.supportsLevel && clampedLevel > 0);
+          const isCustomOverride = Boolean(r?.hasCustomPerformanceOverride);
+          const showLevel = Boolean(r && entry.supportsLevel && clampedLevel > 0 && !isCustomOverride);
           const isUnavailable = !r || !isOnline;
 
           const statusTag = !r
@@ -194,6 +195,14 @@ function TeamRosterTable({
                   {showLevel && (
                     <span className="rounded-[2px] border border-[#D8A846]/55 bg-[#2A2210]/85 px-1.5 py-[1px] font-mono text-[10.5px] font-bold text-[#FFE18C]">
                       L{clampedLevel}
+                    </span>
+                  )}
+                  {!showLevel && isCustomOverride && (
+                    <span
+                      data-tab-custom-override={entry.robotId}
+                      className="rounded-[2px] border border-cyan-400/50 bg-cyan-950/60 px-1.5 py-[1px] text-[10px] font-semibold text-cyan-200"
+                    >
+                      自定义
                     </span>
                   )}
                   {statusTag && (

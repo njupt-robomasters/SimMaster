@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { RotateCcw, Crosshair, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import {
+  CUSTOM_COOLING_RATE_MAX,
+  CUSTOM_COOLING_RATE_MIN,
+  CUSTOM_HEAT_LIMIT_MAX,
+  CUSTOM_HEAT_LIMIT_MIN,
   CUSTOM_MAX_HP_MAX,
   CUSTOM_MAX_HP_MIN,
   CUSTOM_POWER_LIMIT_MAX_W,
@@ -17,6 +21,7 @@ export interface RobotContextMenuState {
 }
 
 const LEVEL_BUTTONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const LOCKED_LEVEL_TOOLTIP = '已手动设定参数，点击「重置该车」恢复裁判系统等级';
 
 export interface RobotPrecisionRefereeMenuProps {
   ctxMenu: RobotContextMenuState;
@@ -39,9 +44,12 @@ export function RobotPrecisionRefereeMenu({
   onMemberAction,
 }: RobotPrecisionRefereeMenuProps) {
   const { robotId } = ctxMenu.meta;
-  const maxHp = Math.max(1, unit?.maxHp ?? 200);
+  const maxHp = Math.max(1, Math.round(unit?.maxHp ?? 200));
   const currentHp = Math.max(0, Math.min(maxHp, Math.round(unit?.hp ?? maxHp)));
   const powerLimitW = Math.round(unit?.chassisPowerLimitWatts ?? 60);
+  const heatLimit = Math.round(unit?.heatLimit ?? 100);
+  const coolingRate = Math.round(unit?.coolingRate ?? 20);
+  const isCustomOverride = Boolean(unit?.hasCustomPerformanceOverride);
   const isEjected = Boolean(unit?.isRedCardEjected);
   const isOfflineOrUnspawned =
     !unit ||
@@ -64,6 +72,8 @@ export function RobotPrecisionRefereeMenu({
               ? '在线战车'
               : '未上线（待命）';
 
+  const displayLevel = Math.max(1, Math.min(10, Math.round(unit?.level ?? 1)));
+
   return (
     <div
       className="pointer-events-auto fixed z-50 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto sm-scroll rounded-[4px] border p-2.5 shadow-2xl"
@@ -74,12 +84,32 @@ export function RobotPrecisionRefereeMenu({
         borderColor: 'rgba(0, 180, 216, 0.58)',
       }}
       data-robot-context-menu
+      data-custom-override={isCustomOverride ? 'true' : 'false'}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[12px] font-bold text-[#F4F8FC]">{ctxMenu.meta.fullLabel}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12px] font-bold text-[#F4F8FC]">
+              {ctxMenu.meta.fullLabel}
+            </span>
+            {isCustomOverride ? (
+              <span
+                data-custom-override-badge="true"
+                className="shrink-0 rounded-[2px] border border-cyan-400/55 bg-cyan-950/75 px-1.5 py-[1px] text-[9.6px] font-semibold text-cyan-200"
+              >
+                自定义参数
+              </span>
+            ) : ctxMenu.meta.supportsLevel && unit ? (
+              <span
+                data-menu-level-badge="true"
+                className="shrink-0 rounded-[2px] border border-amber-400/50 bg-amber-950/60 px-1.5 py-[1px] font-mono text-[9.8px] font-bold text-[#F4C461]"
+              >
+                Lv.{displayLevel}
+              </span>
+            ) : null}
+          </div>
           <div className="truncate text-[10.5px] text-[#8FA8C6]">{statusText}</div>
         </div>
         <button
@@ -155,82 +185,105 @@ export function RobotPrecisionRefereeMenu({
         </button>
       </div>
 
-      {/* 3. Level 1-10 quick controls */}
+      {/* 3. Level 1-10 quick grid (locked when custom performance override is active) */}
       {ctxMenu.meta.supportsLevel && (
-        <div className="mt-2 space-y-1 border-t border-[#22344D] pt-2">
-          <div className="flex items-center justify-between">
+        <div
+          className="mt-2 space-y-1 border-t border-[#22344D] pt-2"
+          data-level-section
+          title={isCustomOverride ? LOCKED_LEVEL_TOOLTIP : undefined}
+        >
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[10.2px] text-[#9FB6CF]">等级 (1–10)</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, Math.max(1, (unit?.level ?? 1) - 1))}
-                className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
+            {isCustomOverride ? (
+              <span
+                data-level-locked-hint="true"
+                className="truncate text-[9.6px] text-cyan-300/85"
               >
-                −
-              </button>
-              <span className="min-w-[34px] text-center font-mono text-[10.8px] font-bold text-[#F4C461]">
-                Lv.{unit?.level ?? 1}
+                点击「重置该车」恢复
               </span>
-              <button
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, Math.min(10, (unit?.level ?? 1) + 1))}
-                className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#3B5270] bg-[#223146] text-xs font-bold text-[#E4EEF8]"
+            ) : (
+              <span
+                data-level-current="true"
+                className="font-mono text-[10.6px] font-bold text-[#F4C461]"
               >
-                +
-              </button>
-            </div>
+                Lv.{displayLevel}
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-5 gap-1">
-            {LEVEL_BUTTONS.map((lv) => (
-              <button
-                key={lv}
-                type="button"
-                onClick={() => onRefereeAction?.('set-level', robotId, lv)}
-                className={`rounded-[2px] border py-0.5 font-mono text-[9.8px] font-bold ${
-                  unit?.level === lv
-                    ? 'border-amber-300/80 bg-amber-500/20 text-amber-200'
-                    : 'border-[#364D6B] bg-[#1D2A3C] text-[#DCE8F5] hover:border-amber-300/60 hover:text-amber-200'
-                }`}
-              >
-                {lv}
-              </button>
-            ))}
+            {LEVEL_BUTTONS.map((lv) => {
+              const isSelectedLevel = !isCustomOverride && unit?.level === lv;
+              return (
+                <button
+                  key={lv}
+                  type="button"
+                  disabled={isCustomOverride}
+                  data-level-btn={lv}
+                  title={isCustomOverride ? LOCKED_LEVEL_TOOLTIP : undefined}
+                  onClick={() => onRefereeAction?.('set-level', robotId, lv)}
+                  className={`rounded-[2px] border py-0.5 font-mono text-[9.8px] font-bold transition-colors ${
+                    isCustomOverride
+                      ? 'cursor-not-allowed border-[#2A3B52] bg-[#141E2C] text-[#6B7F97] opacity-45'
+                      : isSelectedLevel
+                        ? 'border-amber-300/80 bg-amber-500/20 text-amber-200'
+                        : 'border-[#364D6B] bg-[#1D2A3C] text-[#DCE8F5] hover:border-amber-300/60 hover:text-amber-200'
+                  }`}
+                >
+                  {lv}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* 4. Precision HP (±20) / Max HP (±20) / Power Limit (±5) independent adjusters */}
-      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2">
-        <PrecisionNumericRow
+      {/* 4. Five direct-input performance fields (max HP, HP, power limit, heat limit, cooling rate) */}
+      <div className="mt-2 space-y-1.5 border-t border-[#22344D] pt-2" data-direct-param-inputs>
+        <DirectNumericInputRow
+          label="血量上限"
+          unit="HP"
+          value={maxHp}
+          min={CUSTOM_MAX_HP_MIN}
+          max={CUSTOM_MAX_HP_MAX}
+          dataTestId="ref-max-hp"
+          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
+        />
+        <DirectNumericInputRow
           label="当前血量"
-          hint={`/ ${maxHp}`}
+          unit="HP"
           value={currentHp}
           min={0}
           max={maxHp}
-          step={20}
           disabled={isEjected}
           dataTestId="ref-hp"
           onCommit={(val) => onRefereeAction?.('set_hp', robotId, val)}
         />
-        <PrecisionNumericRow
-          label="血量上限"
-          hint="HP"
-          value={maxHp}
-          min={CUSTOM_MAX_HP_MIN}
-          max={CUSTOM_MAX_HP_MAX}
-          step={20}
-          dataTestId="ref-max-hp"
-          onCommit={(val) => onRefereeAction?.('set_max_hp', robotId, val)}
-        />
-        <PrecisionNumericRow
+        <DirectNumericInputRow
           label="底盘功率"
-          hint="W"
+          unit="W"
           value={powerLimitW}
           min={CUSTOM_POWER_LIMIT_MIN_W}
           max={CUSTOM_POWER_LIMIT_MAX_W}
-          step={5}
           dataTestId="ref-power-limit"
           onCommit={(val) => onRefereeAction?.('set_power_limit', robotId, val)}
+        />
+        <DirectNumericInputRow
+          label="热量上限"
+          unit="热"
+          value={heatLimit}
+          min={CUSTOM_HEAT_LIMIT_MIN}
+          max={CUSTOM_HEAT_LIMIT_MAX}
+          dataTestId="ref-heat-limit"
+          onCommit={(val) => onRefereeAction?.('set_heat_limit', robotId, val)}
+        />
+        <DirectNumericInputRow
+          label="每秒冷却"
+          unit="/s"
+          value={coolingRate}
+          min={CUSTOM_COOLING_RATE_MIN}
+          max={CUSTOM_COOLING_RATE_MAX}
+          dataTestId="ref-cooling-rate"
+          onCommit={(val) => onRefereeAction?.('set_cooling_rate', robotId, val)}
         />
       </div>
 
@@ -263,99 +316,106 @@ export function RobotPrecisionRefereeMenu({
   );
 }
 
-function PrecisionNumericRow({
+function DirectNumericInputRow({
   label,
-  hint,
+  unit,
   value,
   min,
   max,
-  step,
   disabled = false,
   dataTestId,
   onCommit,
 }: {
   label: string;
-  hint: string;
+  unit: string;
   value: number;
   min: number;
   max: number;
-  step: number;
   disabled?: boolean;
   dataTestId: string;
   onCommit: (nextValue: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastCommittedRef = useRef<number | null>(null);
 
   useEffect(() => {
+    lastCommittedRef.current = null;
     if (!focused) setDraft(String(value));
   }, [value, focused]);
 
   const clampVal = (n: number) => Math.max(min, Math.min(max, Math.round(n)));
+  const trimmed = draft.trim();
+  const parsed = trimmed.length > 0 ? Number(trimmed) : Number.NaN;
+  const resolvedDraft = Number.isFinite(parsed) ? clampVal(parsed) : value;
+  const isDirty = Number.isFinite(parsed) && resolvedDraft !== value;
 
   const commitDraft = () => {
-    const parsed = Number(draft.trim());
-    const next = Number.isFinite(parsed) && draft.trim().length > 0 ? clampVal(parsed) : value;
+    if (disabled) return;
+    const next = resolvedDraft;
     setDraft(String(next));
-    if (next !== value) onCommit(next);
-  };
-
-  const applyStep = (delta: number) => {
-    const next = clampVal(value + delta);
-    setDraft(String(next));
-    onCommit(next);
+    if (next !== value && next !== lastCommittedRef.current) {
+      lastCommittedRef.current = next;
+      onCommit(next);
+    }
   };
 
   return (
-    <div className="flex items-center justify-between gap-1.5" data-precision-row={dataTestId}>
-      <div className="flex min-w-[78px] shrink-0 items-baseline gap-1">
-        <span className="text-[10.6px] font-semibold text-[#CFE0F2]">{label}</span>
-        <span className="font-mono text-[9.4px] text-[#7D97B4]">{hint}</span>
-      </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <button
-          type="button"
-          disabled={disabled || value <= min}
-          onClick={() => applyStep(-step)}
-          className="h-[24px] shrink-0 rounded-[2px] border border-rose-500/45 bg-rose-950/60 px-1.5 font-mono text-[10px] font-bold text-rose-200 hover:bg-rose-900/60 disabled:opacity-35"
-        >
-          -{step}
-        </button>
-        <input
-          type="number"
-          min={min}
-          max={max}
-          disabled={disabled}
-          value={draft}
-          aria-label={label}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            setFocused(false);
+    <div className="flex items-center gap-1.5" data-precision-row={dataTestId}>
+      <span className="w-[56px] shrink-0 text-[10.6px] font-semibold text-[#CFE0F2]">{label}</span>
+      <input
+        ref={inputRef}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        disabled={disabled}
+        value={draft}
+        aria-label={label}
+        data-param-input={dataTestId}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          lastCommittedRef.current = null;
+          setDraft(e.target.value);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          commitDraft();
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
             commitDraft();
-          }}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Enter') {
-              commitDraft();
-              e.currentTarget.blur();
-            } else if (e.key === 'Escape') {
-              setDraft(String(value));
-              e.currentTarget.blur();
-            }
-          }}
-          onKeyUp={(e) => e.stopPropagation()}
-          className="h-[24px] w-full min-w-0 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-1.5 text-center font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-        />
-        <button
-          type="button"
-          disabled={disabled || value >= max}
-          onClick={() => applyStep(step)}
-          className="h-[24px] shrink-0 rounded-[2px] border border-emerald-500/45 bg-emerald-950/60 px-1.5 font-mono text-[10px] font-bold text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-35"
-        >
-          +{step}
-        </button>
-      </div>
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            lastCommittedRef.current = null;
+            setDraft(String(value));
+            e.currentTarget.blur();
+          }
+        }}
+        onKeyUp={(e) => e.stopPropagation()}
+        className="h-[24px] min-w-0 flex-1 rounded-[2px] border border-[#354B66] bg-[#0B121E] px-2 text-right font-mono text-[11px] font-bold text-white outline-none focus:border-cyan-400 disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+      />
+      <span className="w-[22px] shrink-0 font-mono text-[9.6px] text-[#7D97B4]">{unit}</span>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={`应用${label}`}
+        data-apply-btn={dataTestId}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          commitDraft();
+          inputRef.current?.blur();
+        }}
+        className={`flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[2px] border transition-colors disabled:opacity-35 ${
+          isDirty
+            ? 'border-cyan-400/75 bg-cyan-950/80 text-cyan-200 hover:bg-cyan-900/80'
+            : 'border-[#334863] bg-[#172334] text-[#8FA8C6] hover:border-cyan-400/50 hover:text-cyan-200'
+        }`}
+      >
+        <Check className="h-3 w-3" />
+      </button>
     </div>
   );
 }

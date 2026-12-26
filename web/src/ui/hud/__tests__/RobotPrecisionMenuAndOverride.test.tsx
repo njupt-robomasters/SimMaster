@@ -1,0 +1,293 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RenderStats, SimPerformanceStats } from '@/contracts';
+import { RefereeEngine2027 } from '@/sim';
+import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
+import { TabMatchStatsModal } from '../overlays/TabMatchStatsModal';
+import { TopScoreboardBar } from '../TopScoreboardBar';
+import { RobotPrecisionRefereeMenu } from '../scoreboard/RobotPrecisionRefereeMenu';
+import { ScoreboardPopovers } from '../scoreboard/ScoreboardPopovers';
+import { getRosterForArena } from '../hudUtils';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const TEST_RENDER_STATS: RenderStats = {
+  backendId: 'three-webgpu',
+  backendBadge: 'WebGPU',
+  gpuName: 'Test GPU',
+  fps: 60,
+  frameTimeMs: 16.6,
+  drawCalls: 12,
+  triangles: 5000,
+  activeArenaId: 'rmuc2027_7v7',
+};
+
+const TEST_PERF: SimPerformanceStats = {
+  worldTimeScale: 1,
+  localRobotTimeScale: 1,
+  physicsStepMs: 2,
+  physicsHz: 200,
+  isLocalSlowdownActive: false,
+  engineBackend: 'mujoco-wasm',
+};
+
+let hostEl: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+function mount(node: React.ReactElement): HTMLDivElement {
+  hostEl = document.createElement('div');
+  document.body.appendChild(hostEl);
+  root = createRoot(hostEl);
+  act(() => {
+    root!.render(node);
+  });
+  return hostEl;
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+afterEach(() => {
+  if (root) {
+    act(() => {
+      root!.unmount();
+    });
+    root = null;
+  }
+  if (hostEl) {
+    hostEl.remove();
+    hostEl = null;
+  }
+});
+
+describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', () => {
+  it('renders 5 direct numeric inputs with ZERO ± buttons, commits exact values via Enter / apply button without duplicate calls, and syncs live values', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
+    const onRefereeAction = vi.fn((action: string, targetId?: number, value?: number) => {
+      ref.applyCommand(action, targetId, value);
+    });
+
+    const renderMenu = () => {
+      const unit = ref.getSnapshot().robots.find((r) => r.robotId === 3)!;
+      return React.createElement(RobotPrecisionRefereeMenu, {
+        ctxMenu: { meta: red3Meta, pos: { left: 100, top: 100 } },
+        unit,
+        localRobotId: 3,
+        onClose: () => {},
+        onRefereeAction,
+      });
+    };
+
+    const container = mount(renderMenu());
+
+    // Zero ±20 / ±5 / + / - stepper buttons anywhere
+    const allBtnTexts = Array.from(container.querySelectorAll('button')).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(allBtnTexts).not.toContain('-20');
+    expect(allBtnTexts).not.toContain('+20');
+    expect(allBtnTexts).not.toContain('-5');
+    expect(allBtnTexts).not.toContain('+5');
+    expect(allBtnTexts).not.toContain('−');
+    expect(allBtnTexts).not.toContain('+');
+
+    // All 5 inputs show current official Lv.1 values
+    const maxHpInput = container.querySelector<HTMLInputElement>('[data-param-input="ref-max-hp"]')!;
+    const hpInput = container.querySelector<HTMLInputElement>('[data-param-input="ref-hp"]')!;
+    const powerInput = container.querySelector<HTMLInputElement>('[data-param-input="ref-power-limit"]')!;
+    const heatInput = container.querySelector<HTMLInputElement>('[data-param-input="ref-heat-limit"]')!;
+    const coolInput = container.querySelector<HTMLInputElement>('[data-param-input="ref-cooling-rate"]')!;
+
+    expect(maxHpInput.value).toBe('200');
+    expect(hpInput.value).toBe('200');
+    expect(powerInput.value).toBe('45');
+    expect(heatInput.value).toBe('40');
+    expect(coolInput.value).toBe('12');
+
+    // Before custom override: Lv.1 badge visible and level buttons enabled
+    expect(container.querySelector('[data-menu-level-badge]')?.textContent).toBe('Lv.1');
+    expect(container.querySelector('[data-custom-override-badge]')).toBeNull();
+    const lv5Btn = container.querySelector<HTMLButtonElement>('[data-level-btn="5"]')!;
+    expect(lv5Btn.disabled).toBe(false);
+
+    // Direct input into 热量上限 + Enter -> commits ONCE with exact typed value
+    act(() => {
+      heatInput.focus();
+      setInputValue(heatInput, '360');
+    });
+    act(() => {
+      heatInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onRefereeAction).toHaveBeenCalledTimes(1);
+    expect(onRefereeAction).toHaveBeenLastCalledWith('set_heat_limit', 3, 360);
+
+    // Re-render menu with updated snapshot -> Lv.X badge hidden, 自定义参数 shown, all 10 level buttons disabled
+    act(() => {
+      root!.render(renderMenu());
+    });
+    expect(container.querySelector('[data-menu-level-badge]')).toBeNull();
+    expect(container.querySelector('[data-level-current]')).toBeNull();
+    expect(container.querySelector('[data-custom-override-badge]')?.textContent).toBe('自定义参数');
+    const levelBtns = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-level-btn]'),
+    );
+    expect(levelBtns).toHaveLength(10);
+    expect(levelBtns.every((b) => b.disabled)).toBe(true);
+
+    // Direct input into 每秒冷却 + clicking apply button (✓) commits ONCE
+    const coolApplyBtn = container.querySelector<HTMLButtonElement>('[data-apply-btn="ref-cooling-rate"]')!;
+    act(() => {
+      coolInput.focus();
+      setInputValue(coolInput, '75');
+    });
+    act(() => {
+      coolApplyBtn.click();
+    });
+    expect(onRefereeAction).toHaveBeenCalledTimes(2);
+    expect(onRefereeAction).toHaveBeenLastCalledWith('set_cooling_rate', 3, 75);
+
+    // Direct input into 血量上限, 当前血量, 底盘功率
+    act(() => {
+      maxHpInput.focus();
+      setInputValue(maxHpInput, '600');
+      maxHpInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    act(() => {
+      root!.render(renderMenu());
+    });
+    act(() => {
+      hpInput.focus();
+      setInputValue(hpInput, '450');
+      hpInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    act(() => {
+      powerInput.focus();
+      setInputValue(powerInput, '150');
+      powerInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    act(() => {
+      root!.render(renderMenu());
+    });
+
+    expect(onRefereeAction).toHaveBeenCalledWith('set_max_hp', 3, 600);
+    expect(onRefereeAction).toHaveBeenCalledWith('set_hp', 3, 450);
+    expect(onRefereeAction).toHaveBeenCalledWith('set_power_limit', 3, 150);
+    expect(maxHpInput.value).toBe('600');
+    expect(hpInput.value).toBe('450');
+    expect(powerInput.value).toBe('150');
+    expect(heatInput.value).toBe('360');
+    expect(coolInput.value).toBe('75');
+
+    // Click 重置该车 -> restores referee level tracking, Lv.1 badge & re-enables level buttons
+    const resetBtn = container.querySelector<HTMLButtonElement>('[data-action="reset_robot"]')!;
+    act(() => {
+      resetBtn.click();
+    });
+    act(() => {
+      root!.render(renderMenu());
+    });
+
+    expect(container.querySelector('[data-menu-level-badge]')?.textContent).toBe('Lv.1');
+    expect(container.querySelector('[data-custom-override-badge]')).toBeNull();
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[data-level-btn]')).every(
+        (b) => !b.disabled,
+      ),
+    ).toBe(true);
+    expect(maxHpInput.value).toBe('200');
+    expect(powerInput.value).toBe('45');
+    expect(heatInput.value).toBe('40');
+    expect(coolInput.value).toBe('12');
+  });
+
+  it('hides robot level across TopScoreboardBar, RobotHoverPopup, BottomLeftStatusPanel, and TabMatchStatsModal when custom override is active and restores it on reset_robot', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    ref.applyCommand('set-level', 3, 4);
+    const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
+
+    const renderHud = () => {
+      const snapshot = ref.getSnapshot();
+      const red3 = snapshot.robots.find((r) => r.robotId === 3)!;
+      return React.createElement(
+        'div',
+        null,
+        React.createElement(TopScoreboardBar, {
+          snapshot,
+          viewerTeam: 'red',
+          localRobotId: 3,
+          attachedRobotId: 3,
+          renderStats: TEST_RENDER_STATS,
+          perf: TEST_PERF,
+          collapsed: false,
+          onToggleCollapse: () => {},
+        }),
+        React.createElement(ScoreboardPopovers, {
+          snapshot,
+          canManageRoom: true,
+          localRobotId: 3,
+          hoverInfo: { meta: red3Meta, pos: { left: 100, top: 100 } },
+          ctxMenu: null,
+          valEditor: null,
+          roundEditor: null,
+          onCloseCtxMenu: () => {},
+          onCloseValEditor: () => {},
+          onCloseRoundEditor: () => {},
+          onValDraftChange: () => {},
+          onCommitValEditor: () => {},
+          onRoundEditorChange: () => {},
+          onCommitRoundEditor: () => {},
+        }),
+        React.createElement(BottomLeftStatusPanel, {
+          robot: red3,
+          snapshot,
+          isSpectator: false,
+        }),
+        React.createElement(TabMatchStatsModal, {
+          snapshot,
+          localRobotId: 3,
+        }),
+      );
+    };
+
+    const container = mount(renderHud());
+
+    // Initially Lv.4 is shown on roster card, hover popup, bottom-left panel, and Tab overview
+    expect(container.querySelector('[data-roster-level-badge="3"]')?.textContent).toBe('L4');
+    expect(container.querySelector('[data-robot-hover-popup]')?.textContent).toContain('Lv.4');
+    expect(container.querySelector('[data-portrait-level-badge]')).not.toBeNull();
+    expect(container.querySelector('[data-bottom-left-status-panel]')?.textContent).toContain('Lv.4');
+    expect(container.querySelector('[data-tab-robot-row="3"]')?.textContent).toContain('L4');
+
+    // Trigger custom override via set_power_limit -> level hidden everywhere!
+    ref.applyCommand('set_power_limit', 3, 140);
+    act(() => {
+      root!.render(renderHud());
+    });
+
+    expect(container.querySelector('[data-roster-level-badge="3"]')).toBeNull();
+    expect(container.querySelector('[data-robot-hover-popup]')?.textContent).not.toContain('Lv.4');
+    expect(container.querySelector('[data-portrait-level-badge]')).toBeNull();
+    expect(container.querySelector('[data-bottom-left-status-panel]')?.textContent).not.toContain('Lv.4');
+    expect(container.querySelector('[data-tab-robot-row="3"]')?.textContent).not.toContain('L4');
+    expect(container.querySelector('[data-tab-custom-override="3"]')?.textContent).toBe('自定义');
+
+    // Reset Red 3 -> L1 / Lv.1 reappears everywhere!
+    ref.applyCommand('reset_robot', 3);
+    act(() => {
+      root!.render(renderHud());
+    });
+
+    expect(container.querySelector('[data-roster-level-badge="3"]')?.textContent).toBe('L1');
+    expect(container.querySelector('[data-robot-hover-popup]')?.textContent).toContain('Lv.1');
+    expect(container.querySelector('[data-portrait-level-badge]')).not.toBeNull();
+    expect(container.querySelector('[data-bottom-left-status-panel]')?.textContent).toContain('Lv.1');
+    expect(container.querySelector('[data-tab-robot-row="3"]')?.textContent).toContain('L1');
+    expect(container.querySelector('[data-tab-custom-override="3"]')).toBeNull();
+  });
+});

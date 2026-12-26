@@ -151,6 +151,8 @@ export const RefereeWireAction = {
   Overpower: 118,
   Damage: 119,
   AddGold: 120,
+  SetRobotHeatLimit: 121,
+  SetRobotCoolingRate: 122,
 } as const;
 
 export function encodeRefereeCommandAction(
@@ -195,6 +197,8 @@ export function encodeRefereeCommandAction(
       return { action: RefereeWireAction.ReviveAll };
     case 'set-level':
     case 'set_level':
+    case 'set-robot-level':
+    case 'set_robot_level':
       return {
         action: RefereeWireAction.SetRobotLevel,
         ...(targetId !== undefined ? { targetId } : {}),
@@ -232,16 +236,32 @@ export function encodeRefereeCommandAction(
       return { action: RefereeWireAction.AdjustRobotHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-max-hp':
     case 'set_max_hp':
+    case 'set-robot-max-hp':
+    case 'set_robot_max_hp':
       return { action: RefereeWireAction.SetRobotMaxHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-max-hp':
     case 'adjust_max_hp':
       return { action: RefereeWireAction.AdjustRobotMaxHp, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'set-power-limit':
     case 'set_power_limit':
+    case 'set-robot-power':
+    case 'set_robot_power':
       return { action: RefereeWireAction.SetRobotPowerLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'adjust-power-limit':
     case 'adjust_power_limit':
       return { action: RefereeWireAction.AdjustRobotPowerLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
+    case 'set-heat-limit':
+    case 'set_heat_limit':
+    case 'set-robot-heat-limit':
+    case 'set_robot_heat_limit':
+      return { action: RefereeWireAction.SetRobotHeatLimit, targetId, value: value !== undefined ? Math.round(value) : undefined };
+    case 'set-cooling-rate':
+    case 'set_cooling_rate':
+    case 'set-cooling':
+    case 'set_cooling':
+    case 'set-robot-cooling':
+    case 'set_robot_cooling':
+      return { action: RefereeWireAction.SetRobotCoolingRate, targetId, value: value !== undefined ? Math.round(value) : undefined };
     case 'full-hp':
     case 'full_hp':
       return { action: RefereeWireAction.FullRobotHp, targetId };
@@ -385,6 +405,10 @@ export function decodeRefereeCommandAction(cmd: {
       return { action: 'damage', targetId: cmd.targetId, value: cmd.value };
     case RefereeWireAction.AddGold:
       return { action: 'add-gold', targetId: cmd.targetId, value: cmd.value };
+    case RefereeWireAction.SetRobotHeatLimit:
+      return { action: 'set-heat-limit', targetId: cmd.targetId, value: cmd.value };
+    case RefereeWireAction.SetRobotCoolingRate:
+      return { action: 'set-cooling-rate', targetId: cmd.targetId, value: cmd.value };
     default:
       return null;
   }

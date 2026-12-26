@@ -33,6 +33,15 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     screenBlockSeconds: r.screenBlockSeconds,
     chassisPriority: r.chassisPriority,
     weaponPriority: r.weaponPriority,
+    customPerformanceOverride: r.customPerformanceOverride,
+    maxHp: r.maxHp,
+    maxHpOverride: r.maxHpOverride,
+    chassisPowerWatts: r.chassisPowerWatts,
+    powerLimitOverride: r.powerLimitOverride,
+    heatLimit: r.heatLimit,
+    heatLimitOverride: r.heatLimitOverride,
+    coolingPerSecond: r.coolingPerSecond,
+    coolingRateOverride: r.coolingRateOverride,
   }));
   resetRoundRuntimeState(state);
   for (const old of prev) {
@@ -48,9 +57,19 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.yellowWindowSeconds = old.yellowWindowSeconds;
     r.screenBlockSeconds = old.ejected ? 0 : old.screenBlockSeconds;
     r.matchLockActive = old.ejected;
-    if (isInfantryId(r.id)) {
-      r.chassisPriority = old.chassisPriority;
-      r.weaponPriority = old.weaponPriority;
+    r.chassisPriority = old.chassisPriority;
+    r.weaponPriority = old.weaponPriority;
+    if (old.customPerformanceOverride) {
+      r.customPerformanceOverride = true;
+      r.maxHpOverride = old.maxHpOverride;
+      r.maxHp = old.maxHp;
+      r.powerLimitOverride = old.powerLimitOverride;
+      r.chassisPowerWatts = old.chassisPowerWatts;
+      r.heatLimitOverride = old.heatLimitOverride;
+      r.heatLimit = old.heatLimit;
+      r.coolingRateOverride = old.coolingRateOverride;
+      r.coolingPerSecond = old.coolingPerSecond;
+    } else if (isInfantryId(r.id)) {
       applyRobotAttributes(
         r,
         getInfantryAttributes2027(state.rules.arenaId, r.level, old.chassisPriority, old.weaponPriority),
