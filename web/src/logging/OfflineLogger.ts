@@ -109,13 +109,13 @@ export function formatLogLine(record: LogRecord): string {
   const category = typeof record?.category === 'string' ? record.category : 'Unknown';
   const message = typeof record?.message === 'string' ? record.message : '';
   const ctxSuffix = record?.contextJson ? ` | ctx=${record.contextJson}` : '';
-  return `[${ts}][${levelTag}]${fatalTag}[SimMaster.Web] [${category}] ${message}${ctxSuffix}`;
+  return `[${ts}][${levelTag}]${fatalTag}[SimMaster] [${category}] ${message}${ctxSuffix}`;
 }
 
 export function formatEnvironmentBanner(env: DiagnosticEnvironmentInfo): string {
   return [
     '========================================================================',
-    `SimMaster.Web v${env.appVersion} Diagnostic Log`,
+    `SimMaster v${env.appVersion} Diagnostic Log`,
     `session=${env.sessionId}`,
     `platform=${env.platform} secureContext=${env.isSecureContext}`,
     `userAgent=${env.userAgent}`,

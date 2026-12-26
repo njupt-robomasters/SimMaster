@@ -1,4 +1,4 @@
-# SimMaster-Web 协作入口
+# SimMaster 协作入口
 
 新会话按序读本页、[领域路由](agents/README.md) 与 [TODO.md](agents/TODO.md)，再查对应领域 `BRIEF.md`、`notes/conventions.md` 与 [技术契约](agents/shared/contract.md)。入口上限 5 KB。
 

@@ -1,5 +1,5 @@
 /**
- * Runtime error & keybind localization helpers for SimMaster-Web.
+ * Runtime error & keybind localization helpers for SimMaster.
  * Converts raw English WebGPU / WebGL / WebSocket / C# engine / updater / ZIP / crypto
  * exceptions into concise, objective Chinese while preserving already-localized Chinese text.
  */

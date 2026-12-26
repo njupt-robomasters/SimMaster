@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Isolated Visual Parity Audit Harness for SimMaster-Web vs Native SimMaster.exe.
+ * Isolated Visual Parity Audit Harness for SimMaster vs Native SimMaster.exe.
  *
  * Features:
  * - Ephemeral static HTTP server bound strictly to `127.0.0.1:0` (NEVER touches persistent preview server 8080).
@@ -83,7 +83,7 @@ const KEY_DEFS = {
 
 function printHelp() {
   console.log(`
-SimMaster-Web Visual Parity Audit Harness
+SimMaster Visual Parity Audit Harness
 
 Usage:
   node scripts/visual-parity-audit.mjs [options]
@@ -520,7 +520,7 @@ async function enterArena(cdp, arenaId, profileId = 'wheel_leg', robotId = 3, se
 
 /**
  * Selects a logical camera view (`'broadcast' | 'tpv' | 'fpv'`) in a way that works
- * across BOTH current SimMaster-Web camera numbering (1=TPV, 2=FPV, 3=Orbit)
+ * across BOTH legacy web camera numbering (1=TPV, 2=FPV, 3=Orbit)
  * AND unified Native parity numbering (1=FPV, 2=TPV, 3=Broadcast).
  */
 async function selectCameraView(cdp, logicalView) {
@@ -1647,7 +1647,7 @@ async function main() {
   const reportPath = path.join(opts.outDir, 'report.json');
   await fsp.writeFile(reportPath, JSON.stringify(report, null, 2), 'utf8');
 
-  console.log('\n=== SimMaster-Web Visual Parity Audit Summary ===');
+  console.log('\n=== SimMaster Visual Parity Audit Summary ===');
   console.log(`  Mode:             ${opts.mode}`);
   console.log(`  Backend / GPU:    ${renderBackendSummary?.backendBadge ?? 'n/a'} / ${renderBackendSummary?.gpuName ?? 'n/a'}`);
   console.log(`  Measured FPS:     ${renderBackendSummary?.measuredFps ?? 'n/a'} fps`);

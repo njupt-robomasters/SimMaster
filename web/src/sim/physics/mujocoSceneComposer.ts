@@ -42,7 +42,7 @@ export function composeCombinedSceneXml(req: WorkerLoadSceneRequest, sceneDir: s
   const robotContact = extractInnerTag(req.robotXml, 'contact');
 
   return `<?xml version="1.0" encoding="utf-8"?>
-<mujoco model="simmaster_web_scene">
+<mujoco model="simmaster_scene">
   <compiler angle="radian" autolimits="true" />
   <option timestep="0.0025" gravity="0 0 -9.81" integrator="implicitfast" solver="Newton" iterations="36">
     <flag multiccd="disable" />

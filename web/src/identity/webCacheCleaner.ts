@@ -3,7 +3,7 @@ import {
   PROTECTED_IDENTITY_STORAGE_KEYS,
 } from './identityVault';
 
-/** Known non-identity IndexedDB databases (current & legacy) created by SimMaster-Web. */
+/** Known non-identity IndexedDB databases (current & legacy) created by SimMaster. */
 export const KNOWN_CACHE_INDEXED_DB_NAMES: readonly string[] = [
   'simmaster-assets',
   'simmaster-logs',

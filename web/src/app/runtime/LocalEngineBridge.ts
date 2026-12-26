@@ -527,7 +527,7 @@ export class LocalEngineBridge {
       cachedBundlesCount: 0,
     });
     offlineLogger.installGlobalErrorHooks();
-    offlineLogger.info('BOOT', 'SimMaster-Web runtime starting');
+    offlineLogger.info('BOOT', 'SimMaster runtime starting');
   }
 
   bind(): void {

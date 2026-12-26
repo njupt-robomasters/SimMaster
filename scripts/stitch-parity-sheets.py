@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Side-by-Side Visual Parity Stitcher for SimMaster-Web vs Native SimMaster.exe.
+Side-by-Side Visual Parity Stitcher for SimMaster vs Native SimMaster.exe.
 
-Pairs every captured SimMaster-Web screenshot with its matching golden reference in
+Pairs every captured SimMaster screenshot with its matching golden reference in
 `tmp/native-ref/` (1280x720), generates:
-  1. Individual 2-column side-by-side comparison PNGs: `[Native SimMaster.exe | SimMaster-Web]`
+  1. Individual 2-column side-by-side comparison PNGs: `[Native SimMaster.exe | SimMaster]`
   2. Grouped 2x2 overview contact sheets for rapid visual inspection
   3. Structured visual metrics in `<out>/summary.json` (mean RGB delta, luminance delta,
      MAD pixel diff, top-band sky/studio luminance check, and non-blank canvas check).
@@ -508,7 +508,7 @@ def render_side_by_side_pair(
     # Right subheader (Web)
     rx = panel_w + divider_w
     draw.rectangle([rx + 12, top_h + 6, rx + 18, top_h + sub_h - 6], fill=ACCENT_WEB)
-    draw.text((rx + 26, top_h + 5), f"SIMMASTER-WEB  ·  {web_label}", fill=TEXT_PRIMARY, font=f_sub)
+    draw.text((rx + 26, top_h + 5), f"SIMMASTER  ·  {web_label}", fill=TEXT_PRIMARY, font=f_sub)
 
     # Paste left & right panels
     out.paste(native_panel, (0, top_h + sub_h))
@@ -569,7 +569,7 @@ def build_contact_sheets(
                 font=f_sheet_title,
             )
 
-            legend = "LEFT: Native SimMaster.exe   |   RIGHT: SimMaster-Web"
+            legend = "LEFT: Native SimMaster.exe   |   RIGHT: SimMaster"
             lb = draw.textbbox((0, 0), legend, font=f_sheet_sub)
             draw.text((sheet_w - (lb[2] - lb[0]) - gutter, 15), legend, fill=TEXT_MUTED, font=f_sheet_sub)
 
@@ -640,7 +640,7 @@ def discover_extra_web_pngs(web_dir: Path, consumed: set[Path], native_dir: Path
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Stitch side-by-side [Native SimMaster.exe | SimMaster-Web] visual parity PNGs and 2x2 contact sheets."
+        description="Stitch side-by-side [Native SimMaster.exe | SimMaster] visual parity PNGs and 2x2 contact sheets."
     )
     parser.add_argument(
         "--native",
@@ -652,7 +652,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "--web",
         type=Path,
         required=True,
-        help="Directory containing captured SimMaster-Web PNGs",
+        help="Directory containing captured SimMaster PNGs",
     )
     parser.add_argument(
         "--out",

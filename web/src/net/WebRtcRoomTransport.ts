@@ -77,7 +77,7 @@ export function isWebCryptoSubtleAvailable(): boolean {
   );
 }
 
-export const TRYSTERO_APP_ID = `simmaster-web-${APP_VERSION}`;
+export const TRYSTERO_APP_ID = `simmaster-${APP_VERSION}`;
 export const ROOM_TOPIC_PREFIX = 'simmaster-v1-';
 export const PUBLIC_LOBBY_ROOM_ID = 'simmaster-v1-lobby';
 

@@ -474,9 +474,9 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
   });
 
   it('derives deterministic pure-JS SHA-256 room hashes sensitive to roomTopic and password (no crypto.subtle required)', () => {
-    const h1 = deriveDirectMqttRoomHash('simmaster-web-0.13.0', 'simmaster-v1-123456', '');
-    const h2 = deriveDirectMqttRoomHash('simmaster-web-0.13.0', 'simmaster-v1-123456', '');
-    const h3 = deriveDirectMqttRoomHash('simmaster-web-0.13.0', 'simmaster-v1-123456', 'secret');
+    const h1 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', '');
+    const h2 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', '');
+    const h3 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', 'secret');
     expect(h1).toBe(h2);
     expect(h1).toMatch(/^[0-9a-f]{32}$/);
     expect(h3).not.toBe(h1);

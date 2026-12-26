@@ -117,7 +117,7 @@ function MainMenuNavItem({
 }
 
 /**
- * SimMaster Web Main Menu:
+ * SimMaster Main Menu:
  * Transparent overlay over live 3D arena, left cinematic scrim + stacked borderless hero rail,
  * top-right persistent graphics/audio chrome, bottom-right 4-arena switcher, and bottom keycap strip.
  */
