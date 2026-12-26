@@ -25,7 +25,7 @@
    - **VT13 CRC16 勘误**：官方 PDF 正文误写无反转 CCITT-FALSE，实机与固件实际为**反射多项式 `0x8408`、初值 `0xFFFF`、无终异或（`CRC-16/MCRF4XX`）**。
    - **Windows `%TEMP%\renode-<PID>` 闪退**：启动 Renode 必用 `--disable-gui --plain --port -1` + `CREATE_NO_WINDOW`，启动前必须清理非存活 `renode` 进程对应的 `%TEMP%\renode-*` 目录（防 PID 复用引发 `Win32Exception (5) 拒绝访问`），退出清理自身目录。
    - **热烧录 / ELF LMA / GDB 停机**：热烧录在 `machine.Reset()` 后**严禁再调 `cortexM.Reset()`**（会清 VTOR 致首拍 HardFault）；提 Flash 必用 **LMA（`p_paddr`）** 非 VMA；`GdbStub` 建连先吸收初始 `$S05#b8`；软件断点订阅 `CortexM.Halted`；F4 修正 `0xE000ED00 CPUID = 0x410FC241`；单板停核走从时钟门控，恢复按代次接入当前世界步并丢弃停机期过期串口/CAN。
-   - **OpenOCD 原生入口与离线语义**：`simmaster-openocd` 必须为原生 `.exe`（EmberProbe 拒 `.bat/.cmd`）；未启动或断 SWD 必报 `Error: Error connecting DP: cannot read IDR` + `Error: DP initialisation failed`。
+   - **OpenOCD 原生入口与离线语义**：项目根目录与桌面包根目录统一 `openocd_proxy/bin/openocd.exe`（Linux/macOS 为 `openocd`）。原生 apphost 复用引擎 .NET 8，EmberProbe 通过 `../scripts/{interface,target}/` 查找配置。未启动或断 SWD 必报 `Error: Error connecting DP: cannot read IDR` + `Error: DP initialisation failed`。
    - **供电、电池与五连杆执行器**：电池（$V_{oc}\in[18,26]\text{ V}$ 默认 `25.2 V`，$R_{int}\in[0,100]\text{ m}\Omega$ 默认 `40 mΩ`）与超电共用同一母线电压解析解；轮腿仅左右驱动轮计入 `chassis` 限功，4 颗 DM8009 归 `gimbal` 并计入整车总负荷；五连杆经 $J^T$ 映射后须解除 MuJoCo 执行器 `ctrllimited` 上限防起跳后仰甩头；`mj_step` 后刷新姿态防 IMU 错拍；上行 `0x0301` 严格按合法帧尾计时 `30 Hz` 限频丢帧。
    - **已证伪性能死胡同**：固件 `__WFI()` 启用后调高 MIPS（168→336）零收益；`DOTNET_gcServer=1` Renode 默认已开无增益。
 

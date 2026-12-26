@@ -650,7 +650,7 @@ internal static class McuHilBridgeSupport
 
     public static Process? TryStartOpenOcd(UserDataPaths paths, int gdbPort, int tclPort, Action<string, string> logWarn)
     {
-        var (fileName, openOcdDll) = ResolveOpenOcdLaunchTarget();
+        var (fileName, openOcdDll, scripts) = ResolveOpenOcdLaunchTarget(AppContext.BaseDirectory);
         if (fileName is null)
             return null;
 
@@ -664,8 +664,13 @@ internal static class McuHilBridgeSupport
         };
         psi.Environment["SIMMASTER_CONFIG_DIR"] = paths.ConfigDir;
         if (openOcdDll is not null) psi.ArgumentList.Add(openOcdDll);
+        if (scripts is not null)
+        {
+            psi.ArgumentList.Add("-s");
+            psi.ArgumentList.Add(scripts);
+        }
         psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("simmaster.cfg");
+        psi.ArgumentList.Add("interface/simmaster.cfg");
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"gdb_port {gdbPort}");
         psi.ArgumentList.Add("-c");
@@ -692,29 +697,46 @@ internal static class McuHilBridgeSupport
         }
     }
 
-    private static (string? FileName, string? DllPath) ResolveOpenOcdLaunchTarget()
+    internal static (string? FileName, string? DllPath, string? Scripts) ResolveOpenOcdLaunchTarget(string engineDir)
     {
+        var engine = new DirectoryInfo(engineDir);
+        // Distinguish resources/runtime/engine from build/backend/<rid>/publish.
+        // A packaged app extracted inside a checkout always runs its own proxy.
+        var proxyRoot = engine switch
+        {
+            { Name: "engine", Parent: { Name: "runtime", Parent: { Name: "resources", Parent: { } root } } } => root,
+            { Name: "publish", Parent.Parent: { Name: "backend", Parent: { Name: "build", Parent: { } root } } } => root,
+            _ => null,
+        };
+        if (proxyRoot is not null)
+        {
+            var proxyDir = Path.Combine(proxyRoot.FullName, "openocd_proxy");
+            var launcher = Path.Combine(proxyDir, "bin", PlatformServices.Executable("openocd"));
+            var scripts = Path.Combine(proxyDir, "scripts");
+            if (File.Exists(launcher) && File.Exists(Path.Combine(scripts, "interface", "simmaster.cfg")))
+                return (launcher, null, scripts);
+        }
+
+        // Framework-dependent builds and dotnet test may run directly from bin/.
         var exeName = PlatformServices.Executable("SimMaster.OpenOcd");
-        var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var configName = Path.GetFileName(baseDir);
         string[] searchDirs =
         [
-            AppContext.BaseDirectory,
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "SimMaster.OpenOcd", configName))
+            engine.FullName,
+            Path.GetFullPath(Path.Combine(engine.FullName, "..", "..", "SimMaster.OpenOcd", engine.Name))
         ];
 
         foreach (var dir in searchDirs)
         {
             var apphostPath = Path.Combine(dir, exeName);
             if (File.Exists(apphostPath))
-                return (apphostPath, null);
+                return (apphostPath, null, null);
 
             var openOcdDll = Path.Combine(dir, "SimMaster.OpenOcd.dll");
             if (File.Exists(openOcdDll))
-                return (ResolveDotnetHost(), openOcdDll);
+                return (ResolveDotnetHost(), openOcdDll, null);
         }
 
-        return (null, null);
+        return (null, null, null);
     }
 
     private static string ResolveDotnetHost()

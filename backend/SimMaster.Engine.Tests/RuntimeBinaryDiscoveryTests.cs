@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
+using SimMaster.Engine.Services;
 using SimMaster.Physics;
 using Xunit;
 
@@ -14,6 +15,45 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     {
         _tempRoot = Path.Combine(Path.GetTempPath(), $"sm-runtime-discovery-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
+    }
+
+    [Fact]
+    public void OpenOcd_ResolvesNativeProxyForSourceAndPackagedLayoutsBeforeDeveloperFallbacks()
+    {
+        var repo = Path.Combine(_tempRoot, "项目 根目录");
+        var desktop = Path.Combine(repo, "release", "unpacked", "中文 目录");
+        foreach (var (root, engineDir) in new[]
+        {
+            (repo, Path.Combine(repo, "build", "backend", "win-x64", "publish")),
+            (desktop, Path.Combine(desktop, "resources", "runtime", "engine")),
+        })
+        {
+            var launcher = Path.Combine(root, "openocd_proxy", "bin", PlatformServices.Executable("openocd"));
+            var scripts = Path.Combine(root, "openocd_proxy", "scripts");
+            Directory.CreateDirectory(engineDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(launcher)!);
+            Directory.CreateDirectory(Path.Combine(scripts, "interface"));
+            File.WriteAllText(launcher, "apphost");
+            File.WriteAllText(Path.Combine(scripts, "interface", "simmaster.cfg"), "interface");
+            File.WriteAllText(Path.Combine(engineDir, "SimMaster.OpenOcd.dll"), "dll");
+            var target = McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(engineDir + Path.DirectorySeparatorChar);
+            Assert.Equal(launcher, target.FileName);
+            Assert.Null(target.DllPath);
+            Assert.Equal(scripts, target.Scripts);
+        }
+    }
+
+    [Fact]
+    public void OpenOcd_DeveloperBuildFindsConfigurationSiblingAssembly()
+    {
+        var bin = Path.Combine(_tempRoot, "bin");
+        var engineDir = Path.Combine(bin, "SimMaster.Engine", "debug");
+        var dll = Path.Combine(bin, "SimMaster.OpenOcd", "debug", "SimMaster.OpenOcd.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
+        File.WriteAllText(dll, "dll");
+        var target = McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(engineDir);
+        Assert.Equal(dll, target.DllPath);
+        Assert.Null(target.Scripts);
     }
 
     [Fact]

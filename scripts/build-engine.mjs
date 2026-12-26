@@ -90,12 +90,12 @@ export const MUJOCO_DOWNLOADS = {
 };
 
 const RID_PLATFORMS = {
-  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', renderBin: 'render.exe', isPosix: false },
-  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', renderBin: 'render.exe', isPosix: false },
-  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
-  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
-  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
-  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
+  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'openocd.exe', renderBin: 'render.exe', isPosix: false },
+  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'openocd.exe', renderBin: 'render.exe', isPosix: false },
+  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'openocd', renderBin: 'render', isPosix: true },
+  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'openocd', renderBin: 'render', isPosix: true },
+  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'openocd', renderBin: 'render', isPosix: true },
+  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'openocd', renderBin: 'render', isPosix: true },
 };
 
 function detectHostRid() {
@@ -711,71 +711,83 @@ function cleanStaleEngineFiles(publishDir) {
   fs.rmSync(path.join(publishDir, 'runtime', 'render'), { recursive: true, force: true });
 }
 
-function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
+export const OPENOCD_MANAGED_FILES = [
+  'SimMaster.OpenOcd.dll',
+  'SimMaster.OpenOcd.deps.json',
+  'SimMaster.OpenOcd.runtimeconfig.json',
+];
+
+export const OPENOCD_CONFIGS = [
+  'interface/simmaster.cfg',
+  'target/stm32f4x.cfg',
+  'target/stm32h7x.cfg',
+];
+
+function stageProxy(dir, launcher, platInfo) {
+  const exe = path.join(dir, 'bin', platInfo.openOcdBin);
+  syncFile(launcher, exe);
+  if (platInfo.isPosix && process.platform !== 'win32') fs.chmodSync(exe, 0o755);
+  for (const config of OPENOCD_CONFIGS) {
+    const source = path.join(path.dirname(OPENOCD_CSPROJ), 'scripts', config);
+    syncFile(source, path.join(dir, 'scripts', config));
+  }
+  return exe;
+}
+
+export function verifyOpenOcdLaunch(exe) {
+  const smoke = spawnSync(exe, ['--version'], {
+    cwd: path.resolve(path.dirname(exe), '..', 'scripts'),
+    windowsHide: true,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  if (smoke.error) throw smoke.error;
+  const output = [smoke.stdout, smoke.stderr].join('').trim();
+  if (smoke.status !== 0 || !output.includes('Open On-Chip Debugger')) {
+    throw new Error(`OpenOCD smoke check failed for ${exe} (exit=${smoke.status}): ${output}`);
+  }
+  console.log(`[openocd_proxy] ${exe} --version -> ${output}`);
+}
+
+export function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
   const { rid, platInfo, publishDir, configuration, selfContained } = opts;
   const openOcdOutDir = path.join(ridArtifactsDir, 'openocd');
-  fs.rmSync(openOcdOutDir, { recursive: true, force: true });
-  fs.mkdirSync(openOcdOutDir, { recursive: true });
-
+  const proxyRoot = path.join(REPO_ROOT, 'openocd_proxy');
+  const sourceAssembly = path.relative(path.join(proxyRoot, 'bin'), path.join(publishDir, 'SimMaster.OpenOcd.dll'));
   const isRelease = configuration.toLowerCase() === 'release';
-  // SimMaster.Engine references SimMaster.OpenOcd with ReferenceOutputAssembly="false", so dotnet publish
-  // omits SimMaster.OpenOcd.dll. Build its own assembly + deps/runtimeconfig (+ apphost when self-contained)
-  // without copying a duplicate .NET runtime (matches SimMaster/scripts/renode.py publish_debugger).
   runDotnet(dotnet, [
-    'build',
-    OPENOCD_CSPROJ,
-    '-c',
-    configuration,
-    '-r',
-    rid,
-    '--self-contained',
-    selfContained ? 'true' : 'false',
-    '-p:CopyLocalLockFileAssemblies=false',
+    'build', OPENOCD_CSPROJ, '-c', configuration, '-r', rid,
+    '--self-contained', selfContained ? 'true' : 'false',
+    '-p:UseAppHost=true', '-p:CopyLocalLockFileAssemblies=false',
+    `-p:OpenOcdSourceAssembly=${sourceAssembly.split(path.sep).join('/')}`,
     `-p:ArtifactsPath=${ridArtifactsDir}`,
     ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
-    '-warnaserror',
-    '-o',
-    openOcdOutDir,
-    '--nologo',
+    '-warnaserror', '-o', openOcdOutDir, '--nologo',
   ]);
 
-  const filesToStage = [
-    'SimMaster.OpenOcd.dll',
-    'SimMaster.OpenOcd.deps.json',
-    'SimMaster.OpenOcd.runtimeconfig.json',
-  ];
-  if (selfContained) {
-    filesToStage.push(platInfo.openOcdBin);
-  } else {
-    fs.rmSync(path.join(publishDir, platInfo.openOcdBin), { force: true });
-  }
-
-  for (const name of filesToStage) {
+  for (const name of OPENOCD_MANAGED_FILES) {
     const src = path.join(openOcdOutDir, name);
-    if (!fs.existsSync(src) || fs.statSync(src).size === 0) {
-      throw new Error(`Expected built OpenOCD artifact at ${src}`);
-    }
-    const dst = path.join(publishDir, name);
-    syncFile(src, dst);
-    if (name === platInfo.openOcdBin && platInfo.isPosix && process.platform !== 'win32') {
-      fs.chmodSync(dst, 0o755);
-    }
+    if (!fs.existsSync(src) || fs.statSync(src).size === 0) throw new Error(`Missing OpenOCD artifact at ${src}`);
+    syncFile(src, path.join(publishDir, name));
   }
-
-  console.log(`[build-engine] Staged SimMaster.OpenOcd (${filesToStage.join(', ')}) -> ${publishDir}`);
+  // CI passes the publish directory between jobs. The desktop stage relocates this
+  // native apphost and the three scripts to the release root, outside the runtime.
+  stageProxy(path.join(publishDir, 'runtime', 'openocd_proxy'), path.join(openOcdOutDir, 'desktop', platInfo.openOcdBin), platInfo);
+  if (rid === detectHostRid()) {
+    const sourceExe = stageProxy(proxyRoot, path.join(openOcdOutDir, 'source', platInfo.openOcdBin), platInfo);
+    if (selfContained) verifyOpenOcdLaunch(sourceExe);
+  }
 }
 
 function verifySelfContainedPublish(publishDir, platInfo, rid) {
   const required = [
     platInfo.engineBin,
-    platInfo.openOcdBin,
     platInfo.hostfxrLib,
     'SimMaster.Engine.dll',
     'SimMaster.Engine.deps.json',
     'SimMaster.Engine.runtimeconfig.json',
-    'SimMaster.OpenOcd.dll',
-    'SimMaster.OpenOcd.deps.json',
-    'SimMaster.OpenOcd.runtimeconfig.json',
+    ...OPENOCD_MANAGED_FILES,
+    ...(rid.startsWith('linux-') ? ['sim-child'] : []),
   ];
   for (const name of required) {
     const full = path.join(publishDir, name);
@@ -790,25 +802,6 @@ function verifySelfContainedPublish(publishDir, platInfo, rid) {
     if (!Array.isArray(included) || included.length === 0) {
       throw new Error(`Expected self-contained runtimeconfig.json with includedFrameworks at ${rtConfigPath}`);
     }
-  }
-
-  if (rid === detectHostRid()) {
-    const openOcdExe = path.join(publishDir, platInfo.openOcdBin);
-    const smoke = spawnSync(openOcdExe, ['--version'], {
-      cwd: publishDir,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
-    if (smoke.error) {
-      throw new Error(`OpenOCD self-contained smoke check failed to launch ${openOcdExe}: ${smoke.error.message}`);
-    }
-    const output = `${smoke.stdout ?? ''}${smoke.stderr ?? ''}`.trim();
-    if (smoke.status !== 0 || !output.includes('Open On-Chip Debugger')) {
-      throw new Error(
-        `OpenOCD self-contained smoke check failed (exit=${smoke.status}): ${output || '(no output)'}`,
-      );
-    }
-    console.log(`[build-engine] OpenOCD smoke check PASS (${platInfo.openOcdBin} --version -> "${output}")`);
   }
 }
 

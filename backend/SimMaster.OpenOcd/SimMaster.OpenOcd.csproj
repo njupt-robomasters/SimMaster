@@ -11,4 +11,21 @@
     <Compile Include="../SimMaster.Core/Platform/ChildProcessGuard.cs" />
     <Compile Include="../SimMaster.Mcu/Storage/FlashImage.cs" />
   </ItemGroup>
+
+  <!-- Apphosts resolve their managed entry point relative to their own executable,
+       then load hostfxr from that assembly's directory. Only the embedded path
+       differs between source builds and the movable desktop distribution. -->
+  <Target Name="CreateOpenOcdLaunchers" AfterTargets="Build" Condition="'$(OpenOcdSourceAssembly)' != ''">
+    <MakeDir Directories="$(TargetDir)source;$(TargetDir)desktop" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(TargetDir)source/openocd$(_NativeExecutableExtension)"
+                   AppBinaryName="$(OpenOcdSourceAssembly)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(TargetDir)desktop/openocd$(_NativeExecutableExtension)"
+                   AppBinaryName="../../resources/runtime/engine/$(TargetFileName)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
+  </Target>
 </Project>

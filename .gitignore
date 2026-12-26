@@ -11,6 +11,7 @@
 node_modules/
 **/node_modules/
 /build/
+/openocd_proxy/
 /tools/
 backend/**/bin/
 backend/**/obj/

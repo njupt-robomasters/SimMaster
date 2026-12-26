@@ -23,6 +23,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   MUJOCO_VERSION,
+  OPENOCD_CONFIGS,
+  OPENOCD_MANAGED_FILES,
+  verifyOpenOcdLaunch,
   ensurePortableMujoco,
   isPortableMujocoInstalled,
   resolveMujocoDownloadSpec,
@@ -235,6 +238,7 @@ export function isExcludedEngineRelPath(relPath, spec = null) {
 
   // Exclude duplicate top-level MuJoCo shared libraries (canonical copy lives in resources/runtime/mujoco/)
   if (!lower.includes('/')) {
+    if (lower === 'simmaster.openocd.exe' || lower === 'simmaster.openocd') return true;
     if (DUPLICATE_ENGINE_MUJOCO_RE.test(lower)) {
       return true;
     }
@@ -429,6 +433,8 @@ function isSelfContainedEngineDir(engineDir, spec) {
     spec.hostfxrLib,
     'SimMaster.Engine.dll',
     'SimMaster.Engine.runtimeconfig.json',
+    ...OPENOCD_MANAGED_FILES,
+    ...(spec.platformDir === 'linux' ? ['sim-child'] : []),
   ];
   for (const name of required) {
     const full = path.join(engineDir, name);
@@ -472,14 +478,28 @@ function hasArmMTranslatorIfPlatformLibPresent(renodeDir) {
   });
 }
 
+function proxyFiles(spec) {
+  const binary = spec.isPosixTarget ? 'openocd' : 'openocd.exe';
+  return ['bin/' + binary, ...OPENOCD_CONFIGS.map((config) => 'scripts/' + config)];
+}
+
+function hasOpenOcdProxy(root, spec) {
+  return root && proxyFiles(spec).every((file) => {
+    const fullPath = path.join(root, 'openocd_proxy', file);
+    return exists(fullPath) && fsSync.statSync(fullPath).size > 0;
+  });
+}
+
 async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
+  const proxyReady = sources.engineSource && hasOpenOcdProxy(path.join(sources.engineSource, 'runtime'), opts.spec);
   const renodeReady = !sources.portableRenodeDir || isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
   let currentSources = sources;
 
-  if (!engineReady || !renodeReady) {
+  if (!engineReady || !renodeReady || !proxyReady) {
     const reasons = [];
     if (!engineReady) reasons.push('self-contained .NET 8 engine');
+    if (!proxyReady) reasons.push('OpenOCD launcher and scripts');
     if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
     console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
 
@@ -1030,7 +1050,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     'import os, shutil, stat, sys, zipfile',
     'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
     'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "SimMaster.OpenOcd", "render",',
+    '    "SimMaster", "SimMaster.Engine", "openocd", "sim-child", "render",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
     '    "usbip_attach.py",',
@@ -1382,6 +1402,7 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
 export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
   const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
   const engineDst = path.join(runtimeRoot, 'engine');
+  const proxyDst = path.join(stageDir, 'openocd_proxy');
   const renderDst = path.join(runtimeRoot, 'render');
   const renodeDst = path.join(runtimeRoot, 'renode');
   const scriptsDst = path.join(runtimeRoot, 'scripts');
@@ -1394,6 +1415,18 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
       engineDst,
       makeEngineStageFilter(sources.engineSource, spec),
     );
+    // Stage only the native entry and the supported probe/target files. The managed
+    // assembly and hostfxr stay beside the engine in its self-contained runtime.
+    const proxySrc = path.join(sources.engineSource, 'runtime', 'openocd_proxy');
+    for (const file of proxyFiles(spec)) {
+      const dst = path.join(proxyDst, file);
+      await fs.mkdir(path.dirname(dst), { recursive: true });
+      await fs.copyFile(path.join(proxySrc, file), dst);
+    }
+    if (spec.isPosixTarget && process.platform !== 'win32') {
+      await fs.chmod(path.join(proxyDst, 'bin', 'openocd'), 0o755);
+      if (spec.platformDir === 'linux') await fs.chmod(path.join(engineDst, 'sim-child'), 0o755);
+    }
     engineBundled = true;
   }
   if (sources.renderDir) {
@@ -1410,6 +1443,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
 
   return {
     engineDst,
+    proxyDst,
     renderDst,
     renodeDst,
     scriptsDst,
@@ -1590,6 +1624,15 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
   if (exists(stagedEngineDir)) {
     if (!isSelfContainedEngineDir(stagedEngineDir, spec)) {
       throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
+    }
+    if (!hasOpenOcdProxy(stageDir, spec)) {
+      throw new Error('Standalone verification failed: missing openocd_proxy executable or scripts.');
+    }
+    const proxyBin = path.join(stageDir, 'openocd_proxy', 'bin');
+    const proxyEntries = await fs.readdir(proxyBin);
+    if (proxyEntries.length !== 1 || exists(path.join(stagedEngineDir, 'SimMaster.OpenOcd.exe')) ||
+        exists(path.join(stagedEngineDir, 'SimMaster.OpenOcd'))) {
+      throw new Error('Standalone verification failed: duplicate OpenOCD binaries or runtime.');
     }
     const nestedEngineRuntime = path.join(stagedEngineDir, 'runtime');
     if (exists(nestedEngineRuntime)) {
@@ -1781,6 +1824,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
 
   // 4. Strict layout, license, deduplication, and standalone runtime completeness checks
   await verifyStandaloneDesktopStage(stageDir, { spec, sources });
+  if (rid === detectHostRid()) verifyOpenOcdLaunch(path.join(stageDir, 'openocd_proxy', proxyFiles(spec)[0]));
   console.log('[package-desktop] Verified standalone engine, complete Renode, deduplicated runtimes, single resources/runtime/scripts/usbip_attach.py, clean licenses/, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
@@ -1857,6 +1901,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     // 4. Runtime components (engine, render, renode, scripts, mujoco)
     const {
       engineDst,
+      proxyDst,
       renderDst,
       renodeDst,
       scriptsDst,
@@ -1894,6 +1939,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       files: Math.max(0, appTotal.files - webSourceTotal.files - sharedAssetsTotal.files),
     };
     const engineTotal = await measureDir(engineDst);
+    const proxyTotal = await measureDir(proxyDst);
     const renderTotal = await measureDir(renderDst);
     const renodeTotal = await measureDir(renodeDst);
     const scriptsTotal = await measureDir(scriptsDst);
@@ -1910,6 +1956,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
         stageTotal.bytes -
           appTotal.bytes -
           engineTotal.bytes -
+          proxyTotal.bytes -
           renderTotal.bytes -
           renodeTotal.bytes -
           scriptsTotal.bytes -
@@ -1921,6 +1968,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
         stageTotal.files -
           appTotal.files -
           engineTotal.files -
+          proxyTotal.files -
           renderTotal.files -
           renodeTotal.files -
           scriptsTotal.files -
@@ -1935,6 +1983,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'Web Bundle', bytes: webSourceTotal.bytes, zipEst: Math.round(webSourceTotal.bytes * 0.35), files: webSourceTotal.files },
       { name: 'Shared Assets', bytes: sharedAssetsTotal.bytes, zipEst: Math.round(sharedAssetsTotal.bytes * 0.90), files: sharedAssetsTotal.files },
       { name: 'SimMaster.Engine', bytes: engineTotal.bytes, zipEst: Math.round(engineTotal.bytes * 0.44), files: engineTotal.files },
+      { name: 'OpenOCD Proxy', bytes: proxyTotal.bytes, zipEst: Math.round(proxyTotal.bytes * 0.44), files: proxyTotal.files },
       { name: 'Render', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
       { name: 'Portable Renode', bytes: renodeTotal.bytes, zipEst: Math.round(renodeTotal.bytes * 0.38), files: renodeTotal.files },
       { name: 'Runtime Scripts', bytes: scriptsTotal.bytes, zipEst: Math.round(scriptsTotal.bytes * 0.35), files: scriptsTotal.files },
