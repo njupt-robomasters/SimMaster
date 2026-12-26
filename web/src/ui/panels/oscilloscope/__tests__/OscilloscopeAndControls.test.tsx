@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage, type MatchSnapshot } from '@/contracts';
+import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
@@ -32,11 +33,17 @@ import {
   SCOPE_PACKETS,
   allocateChannelColor,
   deriveLiveRefereeValues,
+  formatSignalValue,
   getPacketsForCategory,
   getRefereeSignalById,
   getSignalsForPacket,
+  quantizeSignalValue,
   resolveSampleSignalValue,
 } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
+import {
+  RefereePacketLatch,
+  computeRefereePacketSlot,
+} from '@/ui/panels/oscilloscope/refereePacketLatch';
 
 // Enable React 19 act environment for jsdom
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -380,12 +387,13 @@ describe('DesktopClientHoverTip', () => {
   });
 });
 
-describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager & Live Plotting', () => {
+describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Discrete Referee Cadence & Wire Quantization', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    clearUserPreferences();
     useAppStore.getState().resetStore();
     clearMarkers();
     container = document.createElement('div');
@@ -399,10 +407,11 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     });
     container.remove();
     clearMarkers();
+    clearUserPreferences();
     vi.restoreAllMocks();
   });
 
-  it('organizes categories with 裁判系统 first and formats every 2027 referee packet as 中文 (0xXXXX 英文)', () => {
+  it('organizes categories with 裁判系统 first, defaults to EMPTY channels ([]), and formats every 2027 referee packet as 中文 (0xXXXX 英文) with exact Hz & wireType metadata', () => {
     expect(SCOPE_CATEGORIES[0]).toEqual({ id: 'referee', label: '裁判系统' });
     expect(SCOPE_CATEGORIES.map((c) => c.id)).toEqual([
       'referee',
@@ -412,12 +421,13 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     ]);
 
     const refPackets = getPacketsForCategory('referee');
-    expect(refPackets.length).toBeGreaterThanOrEqual(15);
+    expect(refPackets.length).toBe(17);
     expect(refPackets[0].displayLabel).toBe('比赛状态数据 (0x0001 game_status)');
 
     const packetPattern = /^.+ \(0x[0-9A-F]{4} [A-Za-z0-9_]+\)$/;
     for (const pkt of refPackets) {
       expect(pkt.displayLabel).toMatch(packetPattern);
+      expect(typeof pkt.hz).toBe('number');
       expect(getSignalsForPacket(pkt.id).length).toBeGreaterThan(0);
     }
 
@@ -425,11 +435,46 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       expect(getSignalsForPacket(pkt.id).length).toBeGreaterThan(0);
     }
 
-    expect(DEFAULT_SCOPE_SIGNAL_IDS).toEqual([
-      'ref.0x0201.current_HP',
-      'ref.0x0202.chassis_power',
-      'ref.0x0202.buffer_energy',
-    ]);
+    // Default initial oscilloscope channel list must be EMPTY ([])
+    expect(DEFAULT_SCOPE_SIGNAL_IDS).toEqual([]);
+
+    // Exact C wire types & zero-decimal formatting for integer referee signals
+    const remainSig = getRefereeSignalById('ref.0x0001.stage_remain_time')!;
+    const hpSig = getRefereeSignalById('ref.0x0201.current_HP')!;
+    const powerLimitSig = getRefereeSignalById('ref.0x0201.chassis_power_limit')!;
+    const bufSig = getRefereeSignalById('ref.0x0202.buffer_energy')!;
+    const heatSig = getRefereeSignalById('ref.0x0202.shooter_17mm_barrel_heat')!;
+    const powerSig = getRefereeSignalById('ref.0x0202.chassis_power')!;
+    const posXSig = getRefereeSignalById('ref.0x0203.x')!;
+    const dmgDiffSig = getRefereeSignalById('ref.0x0003.damage_difference')!;
+
+    expect(remainSig.wireType).toBe('uint16');
+    expect(remainSig.precision).toBe(0);
+    expect(quantizeSignalValue(315.2, remainSig)).toBe(316);
+    expect(formatSignalValue(316, remainSig)).toBe('316 s');
+
+    expect(powerLimitSig.wireType).toBe('uint16');
+    expect(quantizeSignalValue(55.3, powerLimitSig)).toBe(55);
+    expect(formatSignalValue(55, powerLimitSig)).toBe('55 W');
+
+    expect(bufSig.wireType).toBe('uint16');
+    expect(quantizeSignalValue(59.43, bufSig)).toBe(59);
+    expect(quantizeSignalValue(59.7, bufSig)).toBe(60);
+    expect(formatSignalValue(59, bufSig)).toBe('59 J');
+
+    expect(heatSig.wireType).toBe('uint16');
+    expect(quantizeSignalValue(42.6, heatSig)).toBe(43);
+    expect(formatSignalValue(43, heatSig)).toBe('43');
+
+    expect(powerSig.wireType).toBe('float32');
+    expect(quantizeSignalValue(62.4, powerSig)).toBe(Math.fround(62.4));
+
+    expect(posXSig.wireType).toBe('float32');
+    expect(quantizeSignalValue(1.23456789, posXSig)).toBe(Math.fround(1.23456789));
+
+    expect(dmgDiffSig.wireType).toBe('int16');
+    expect(quantizeSignalValue(50000, dmgDiffSig)).toBe(32767);
+    expect(quantizeSignalValue(-50000, dmgDiffSig)).toBe(-32768);
 
     // Color allocator assigns distinct high-contrast colors without collision
     const assigned: string[] = [];
@@ -440,9 +485,6 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     }
 
     // Legacy sample key resolution still works transparently
-    const hpSig = getRefereeSignalById('ref.0x0201.current_HP')!;
-    const bufSig = getRefereeSignalById('ref.0x0202.buffer_energy')!;
-    const heatSig = getRefereeSignalById('ref.0x0202.shooter_17mm_barrel_heat')!;
     expect(resolveSampleSignalValue({ timestampS: 1, values: { current_HP: 185 } }, hpSig)).toBe(185);
     expect(resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig)).toBe(170);
     expect(
@@ -453,7 +495,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     ).toBe(42);
   });
 
-  it('renders strictly 2 <select> dropdowns (NO 3rd dropdown), defaults to 裁判系统 + 0x0001, shows all packet fields with + 添加, and uses clean rounded glass with zero chamfer clipPath', () => {
+  it('mounts with 0 default channels, renders 3 columns in exact order (sidebar -> chart -> right added-signals), shows clean empty prompts, wireType badges, and strictly 2 <select> dropdowns', () => {
     useAppStore.getState().setSelectedRobotId(3);
     useAppStore.getState().setMatchSnapshot(createSampleMatchSnapshot());
     useAppStore.getState().pushOscilloscopeSample({
@@ -461,7 +503,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       values: {
         current_HP: 188,
         chassis_power: 62.4,
-        buffer_energy: 45.0,
+        buffer_energy: 45.2,
         stage_remain_time: 315.5,
       },
     });
@@ -470,7 +512,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       values: {
         current_HP: 186,
         chassis_power: 64.0,
-        buffer_energy: 44.2,
+        buffer_energy: 44.7,
         stage_remain_time: 315.2,
       },
     });
@@ -488,6 +530,33 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     );
     expect(tabs).toEqual(['实时波形', '3D 位置指示']);
     expect(container.textContent).not.toContain('外设与链路');
+
+    // Verify 3-column layout DOM order: Left sidebar -> Center plot -> Right added-signals manager
+    const columnsEl = container.querySelector('[data-scope-columns]')!;
+    const sidebarEl = container.querySelector('[data-scope-sidebar]')!;
+    const plotEl = container.querySelector('[data-scope-plot-panel]')!;
+    const managerEl = container.querySelector('[data-scope-channel-manager]')!;
+    expect(columnsEl).toBeTruthy();
+    expect(sidebarEl).toBeTruthy();
+    expect(plotEl).toBeTruthy();
+    expect(managerEl).toBeTruthy();
+    expect(Array.from(columnsEl.children)).toEqual([sidebarEl, plotEl, managerEl]);
+    expect(sidebarEl.contains(managerEl)).toBe(false);
+    expect(sidebarEl.compareDocumentPosition(plotEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(plotEl.compareDocumentPosition(managerEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Default mount starts with 0 added channels, 0/0 badge, disabled 清空, and clean empty prompts
+    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(0);
+    expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('0/0');
+    expect(
+      (container.querySelector('[data-scope-clear-channels]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(container.querySelector('[data-scope-empty-prompt]')?.textContent).toContain(
+      '暂未添加信号，请从左侧选择报文并点击「+ 添加」',
+    );
+    expect(container.querySelector('[data-scope-channel-list]')?.textContent).toContain(
+      '暂无已添加信号，请从左侧报文列表点击「+ 添加」',
+    );
 
     // Top-right sampling status + clock
     expect(container.querySelector('[data-scope-status="sampling"]')?.textContent).toContain('采样中');
@@ -512,7 +581,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     expect(pktSel.value).toBe('0x0001');
     expect(pktSel.options[0].textContent?.trim()).toBe('比赛状态数据 (0x0001 game_status)');
 
-    // All fields of 0x0001 render directly below with live values & + 添加 buttons
+    // All fields of 0x0001 render directly below with wireType badges, quantized 1 Hz value & + 添加 buttons
     const initialFields = Array.from(container.querySelectorAll('[data-scope-field]')).map((el) =>
       el.getAttribute('data-scope-field'),
     );
@@ -522,14 +591,18 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       'stage_remain_time',
       'SyncTimeStamp',
     ]);
+    expect(container.querySelector('[data-scope-field-type="stage_remain_time"]')?.textContent).toBe(
+      'uint16',
+    );
+    // 0x0001 is 1 Hz & uint16 ceil: t=12.0 (315.5 -> 316) held through t=12.34
     expect(
       container.querySelector('[data-scope-field-value="stage_remain_time"]')?.textContent,
-    ).toContain('315.2 s');
+    ).toBe('316 s');
     expect(
       container.querySelector('[data-scope-add-field="stage_remain_time"]')?.textContent,
     ).toContain('添加');
 
-    // Switch Dropdown 2 to 0x0202 power_heat_data -> shows all 0x0202 fields directly below
+    // Switch Dropdown 2 to 0x0202 power_heat_data -> shows all 0x0202 fields with wireType badges
     act(() => {
       setNativeInputValue(pktSel, '0x0202');
     });
@@ -544,20 +617,30 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       'shooter_17mm_barrel_heat',
       'shooter_42mm_barrel_heat',
     ]);
-    // Already-added fields display 已添加 pill; unadded field displays 添加
+    expect(container.querySelector('[data-scope-field-type="chassis_power"]')?.textContent).toBe('float32');
+    expect(container.querySelector('[data-scope-field-type="buffer_energy"]')?.textContent).toBe('uint16');
+    // Since default starts empty, all fields start unadded until clicked
+    expect(
+      container.querySelector('[data-scope-add-field="chassis_power"]')?.getAttribute(
+        'data-scope-field-added',
+      ),
+    ).toBe('false');
+    // Clicking + 添加 populates the RIGHT column and flips the left pill to 已添加
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="chassis_power"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     expect(
       container.querySelector('[data-scope-add-field="chassis_power"]')?.getAttribute(
         'data-scope-field-added',
       ),
     ).toBe('true');
-    expect(
-      container.querySelector('[data-scope-add-field="shooter_17mm_barrel_heat"]')?.getAttribute(
-        'data-scope-field-added',
-      ),
-    ).toBe('false');
+    expect(managerEl.querySelector('[data-scope-channel="chassis_power"]')).toBeTruthy();
+    expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('1/1');
   });
 
-  it('assigns distinct colors in the left channel manager, displays live values, and independently toggles plotted Canvas2D traces via checkboxes', () => {
+  it('adds signals from left sidebar into the right-side 已添加信号 column, displays quantized values, toggles visibility/color/remove/clear, and persists via UserPreferencesStore', () => {
     const mock2d = createMockCanvas2dContext();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
       mock2d.ctx as never,
@@ -570,8 +653,8 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       values: {
         current_HP: 195,
         chassis_power: 52.0,
-        buffer_energy: 48.0,
-        shooter_17mm_barrel_heat: 25.0,
+        buffer_energy: 48.2,
+        shooter_17mm_barrel_heat: 25.3,
         stage_remain_time: 320.0,
       },
     });
@@ -580,7 +663,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       values: {
         current_HP: 188,
         chassis_power: 62.4,
-        buffer_energy: 45.0,
+        buffer_energy: 45.4,
         shooter_17mm_barrel_heat: 38.5,
         stage_remain_time: 319.5,
       },
@@ -590,53 +673,79 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       root.render(<OscilloscopeOverlay isOpen />);
     });
 
-    // Add `stage_remain_time` from 0x0001 and `shooter_17mm_barrel_heat` from 0x0202
+    // Starts with 0 channels
+    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(0);
+    expect(container.querySelector('[data-scope-empty-prompt]')).toBeTruthy();
+
+    // Add `stage_remain_time` from 0x0001
     act(() => {
       container
         .querySelector('[data-scope-add-field="stage_remain_time"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     const pktSel = container.querySelector('[data-scope-select="packet"]') as HTMLSelectElement;
+    // Add `current_HP` from 0x0201
+    act(() => {
+      setNativeInputValue(pktSel, '0x0201');
+    });
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="current_HP"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    // Add `chassis_power`, `buffer_energy`, `shooter_17mm_barrel_heat` from 0x0202
     act(() => {
       setNativeInputValue(pktSel, '0x0202');
     });
     act(() => {
       container
+        .querySelector('[data-scope-add-field="chassis_power"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container
+        .querySelector('[data-scope-add-field="buffer_energy"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container
         .querySelector('[data-scope-add-field="shooter_17mm_barrel_heat"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    // Verify all 5 channels live in the left channel manager with STRICTLY DISTINCT colors
-    const channelEls = Array.from(container.querySelectorAll('[data-scope-channel]'));
+    // Verify all 5 channels live inside the RIGHT column manager with STRICTLY DISTINCT colors
+    const rightManager = container.querySelector('[data-scope-channel-manager]')!;
+    const channelEls = Array.from(rightManager.querySelectorAll('[data-scope-channel]'));
     expect(channelEls.map((el) => el.getAttribute('data-scope-channel'))).toEqual([
+      'stage_remain_time',
       'current_HP',
       'chassis_power',
       'buffer_energy',
-      'stage_remain_time',
       'shooter_17mm_barrel_heat',
     ]);
+    expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('5/5');
     const colors = channelEls.map((el) => el.getAttribute('data-channel-color'));
     expect(new Set(colors).size).toBe(5);
-    expect(container.querySelector('[data-channel-value="shooter_17mm_barrel_heat"]')?.textContent).toContain(
-      '38.5',
+
+    // Integer uint16 wire quantization: 38.5 -> 39, 45.4 -> 45 J (NO fractional digits!)
+    expect(rightManager.querySelector('[data-channel-value="shooter_17mm_barrel_heat"]')?.textContent).toBe(
+      '39',
     );
+    expect(rightManager.querySelector('[data-channel-value="buffer_energy"]')?.textContent).toBe('45 J');
+    expect(container.querySelector('[data-scope-empty-prompt]')).toBeNull();
 
     // Every enabled channel's distinct color was genuinely stroked on Canvas2D
-    const heatColor = container
+    const heatColor = rightManager
       .querySelector('[data-scope-channel="shooter_17mm_barrel_heat"]')!
       .getAttribute('data-channel-color')!;
-    const hpColor = container
+    const hpColor = rightManager
       .querySelector('[data-scope-channel="current_HP"]')!
       .getAttribute('data-channel-color')!;
     expect(mock2d.strokedColors).toContain(heatColor);
     expect(mock2d.strokedColors).toContain(hpColor);
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
-    ).toBe('current_HP,chassis_power,buffer_energy,stage_remain_time,shooter_17mm_barrel_heat');
+    ).toBe('stage_remain_time,current_HP,chassis_power,buffer_energy,shooter_17mm_barrel_heat');
 
-    // Uncheck `current_HP` checkbox -> stays in left list with live value, disappears from canvas plot!
+    // Uncheck `current_HP` checkbox -> stays in right list with live value, disappears from canvas plot!
     mock2d.strokedColors.length = 0;
-    const hpCheckbox = container.querySelector(
+    const hpCheckbox = rightManager.querySelector(
       '[data-channel-checkbox="current_HP"]',
     ) as HTMLInputElement;
     expect(hpCheckbox.checked).toBe(true);
@@ -644,11 +753,12 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       hpCheckbox.click();
     });
     expect(hpCheckbox.checked).toBe(false);
-    expect(container.querySelector('[data-scope-channel="current_HP"]')).toBeTruthy();
-    expect(container.querySelector('[data-channel-value="current_HP"]')?.textContent).toContain('188 HP');
+    expect(rightManager.querySelector('[data-scope-channel="current_HP"]')).toBeTruthy();
+    expect(rightManager.querySelector('[data-channel-value="current_HP"]')?.textContent).toBe('188 HP');
+    expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('4/5');
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
-    ).toBe('chassis_power,buffer_energy,stage_remain_time,shooter_17mm_barrel_heat');
+    ).toBe('stage_remain_time,chassis_power,buffer_energy,shooter_17mm_barrel_heat');
     expect(mock2d.strokedColors).not.toContain(hpColor);
     expect(mock2d.strokedColors).toContain(heatColor);
 
@@ -662,34 +772,305 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
 
     // Clicking color swatch cycles channel color cleanly
     act(() => {
-      container
+      rightManager
         .querySelector('[data-channel-color-swatch="current_HP"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    const cycledColor = container
+    const cycledColor = rightManager
       .querySelector('[data-scope-channel="current_HP"]')!
       .getAttribute('data-channel-color')!;
     expect(cycledColor).not.toBe(hpColor);
 
     // Remove single channel via × button
     act(() => {
-      container
+      rightManager
         .querySelector('[data-scope-remove="buffer_energy"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(container.querySelector('[data-scope-channel="buffer_energy"]')).toBeNull();
-    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(4);
+    expect(rightManager.querySelector('[data-scope-channel="buffer_energy"]')).toBeNull();
+    expect(rightManager.querySelectorAll('[data-scope-channel]')).toHaveLength(4);
 
-    // Clear all channels via header 清空 button
+    // Verify UserPreferencesStore persisted the 4 added channels across full unmount/remount
+    expect(readUserPreferences().oscilloscope?.selectedChannels).toHaveLength(4);
+    act(() => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen />);
+    });
+    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(4);
+    expect(container.querySelector('[data-scope-channel="current_HP"]')).toBeTruthy();
+
+    // Clear all channels via header 清空 button -> persists empty [] across remount
     act(() => {
       container
         .querySelector('[data-scope-clear-channels]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(0);
+    expect(container.querySelector('[data-scope-channel-count]')?.textContent?.trim()).toBe('0/0');
+    expect(container.querySelector('[data-scope-empty-prompt]')?.textContent).toContain(
+      '暂未添加信号，请从左侧选择报文并点击「+ 添加」',
+    );
     expect(
       container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
     ).toBe('');
+    expect(readUserPreferences().oscilloscope?.selectedChannels).toEqual([]);
+  });
+
+  it('simulates exact 1/3/10 Hz & event-triggered zero-order hold cadences, C wire-type quantization, continuous non-referee telemetry, and step-after staircase plotting', () => {
+    // 1. Exact slot calculation on rational boundaries
+    expect(computeRefereePacketSlot(0.95, 1)).toBe(0);
+    expect(computeRefereePacketSlot(1.0, 1)).toBe(1);
+    expect(computeRefereePacketSlot(0.33, 3)).toBe(0);
+    expect(computeRefereePacketSlot(1 / 3, 3)).toBe(1);
+    expect(computeRefereePacketSlot(2 / 3, 3)).toBe(2);
+    expect(computeRefereePacketSlot(0.09, 10)).toBe(0);
+    expect(computeRefereePacketSlot(0.1, 10)).toBe(1);
+    expect(computeRefereePacketSlot(0.1 + 0.2, 10)).toBe(3);
+
+    // 2. 1 Hz packet (0x0203.x float32 & 0x0001.stage_remain_time uint16 ceil) holds across 0.05..0.95s, steps at >=1.0s
+    const latch1Hz = new RefereePacketLatch();
+    const x0 = 1.111111111111;
+    const x1 = 4.444444444444;
+    expect(Math.fround(x0)).not.toBe(x0); // real IEEE-754 float32 precision loss
+    const s1 = latch1Hz.processSample(0.05, { x: x0, stage_remain_time: 300.9 });
+    const s2 = latch1Hz.processSample(0.25, { x: 1.8888, stage_remain_time: 300.7 });
+    const s3 = latch1Hz.processSample(0.5, { x: 2.5555, stage_remain_time: 300.4 });
+    const s4 = latch1Hz.processSample(0.95, { x: 3.7777, stage_remain_time: 300.05 });
+    const s5 = latch1Hz.processSample(1.0, { x: x1, stage_remain_time: 299.4 });
+    const s6 = latch1Hz.processSample(1.5, { x: 9.9999, stage_remain_time: 298.1 });
+
+    expect(s1.values.x).toBe(Math.fround(x0));
+    expect(s2.values.x).toBe(Math.fround(x0));
+    expect(s3.values.x).toBe(Math.fround(x0));
+    expect(s4.values.x).toBe(Math.fround(x0));
+    expect(s5.values.x).toBe(Math.fround(x1));
+    expect(s6.values.x).toBe(Math.fround(x1));
+
+    expect(s1.values.stage_remain_time).toBe(301);
+    expect(s2.values.stage_remain_time).toBe(301);
+    expect(s3.values.stage_remain_time).toBe(301);
+    expect(s4.values.stage_remain_time).toBe(301);
+    expect(s5.values.stage_remain_time).toBe(300);
+    expect(s6.values.stage_remain_time).toBe(300);
+
+    // 3. 10 Hz packet (0x0202.buffer_energy & shooter_17mm_barrel_heat uint16) steps every 0.1s with integer precision loss
+    const latch10Hz = new RefereePacketLatch();
+    const p0 = latch10Hz.processSample(0.01, {
+      buffer_energy: 59.43,
+      shooter_17mm_barrel_heat: 42.6,
+      chassis_power_limit: 55.3,
+    });
+    const p1 = latch10Hz.processSample(0.05, {
+      buffer_energy: 58.1,
+      shooter_17mm_barrel_heat: 44.9,
+      chassis_power_limit: 60.8,
+    });
+    const p2 = latch10Hz.processSample(0.09, {
+      buffer_energy: 57.2,
+      shooter_17mm_barrel_heat: 46.2,
+      chassis_power_limit: 70.4,
+    });
+    const p3 = latch10Hz.processSample(0.1, {
+      buffer_energy: 57.7,
+      shooter_17mm_barrel_heat: 45.4,
+      chassis_power_limit: 60.8,
+    });
+    const p4 = latch10Hz.processSample(0.15, {
+      buffer_energy: 50.0,
+      shooter_17mm_barrel_heat: 90.0,
+      chassis_power_limit: 80.0,
+    });
+
+    expect(p0.values.buffer_energy).toBe(59);
+    expect(p1.values.buffer_energy).toBe(59);
+    expect(p2.values.buffer_energy).toBe(59);
+    expect(p3.values.buffer_energy).toBe(58);
+    expect(p4.values.buffer_energy).toBe(58);
+
+    expect(p0.values.shooter_17mm_barrel_heat).toBe(43);
+    expect(p2.values.shooter_17mm_barrel_heat).toBe(43);
+    expect(p3.values.shooter_17mm_barrel_heat).toBe(45);
+    expect(p0.values.chassis_power_limit).toBe(55);
+    expect(p3.values.chassis_power_limit).toBe(61);
+
+    // 4. 3 Hz packet (0x0003) steps every 1/3s and clamps damage_difference to int16 [-32768, 32767]
+    const latch3Hz = new RefereePacketLatch();
+    const h0 = latch3Hz.processSample(0.05, { damage_difference: 50000 });
+    const h1 = latch3Hz.processSample(0.3, { damage_difference: -50000 });
+    const h2 = latch3Hz.processSample(1 / 3, { damage_difference: -50000 });
+    const h3 = latch3Hz.processSample(0.65, { damage_difference: 1234 });
+    const h4 = latch3Hz.processSample(2 / 3, { damage_difference: 1234.6 });
+
+    expect(h0.values.damage_difference).toBe(32767);
+    expect(h1.values.damage_difference).toBe(32767);
+    expect(h2.values.damage_difference).toBe(-32768);
+    expect(h3.values.damage_difference).toBe(-32768);
+    expect(h4.values.damage_difference).toBe(1235);
+
+    // 5. 0x0104 (1 Hz + immediate penalty change)
+    const latchWarn = new RefereePacketLatch();
+    const w0 = latchWarn.processSample(0.1, { level: 0, offending_robot_id: 0, count: 0 });
+    const w1 = latchWarn.processSample(0.2, { level: 2, offending_robot_id: 3, count: 1 });
+    expect(w0.values.level).toBe(0);
+    expect(w1.values.level).toBe(2);
+    expect(w1.values.count).toBe(1);
+
+    // 6. Event-triggered packets (0x0206 hurt, 0x0207 shoot, 0x0002 result) stay latched until trigger event
+    const latchEvt = new RefereePacketLatch();
+    const e0 = latchEvt.processSample(0.1, {
+      hit_sequence: 0,
+      armor_id: 0,
+      hit_position_x: 0,
+      launching_frequency: 0,
+      initial_speed: 25.0,
+      game_progress: 4,
+      winner: 0,
+    });
+    // Non-triggered frame: hit_sequence unchanged, launching_frequency=0, match still in progress -> HOLD!
+    const e1 = latchEvt.processSample(0.2, {
+      hit_sequence: 0,
+      armor_id: 3,
+      hit_position_x: 150,
+      launching_frequency: 0,
+      initial_speed: 21.5,
+      game_progress: 4,
+      winner: 0,
+    });
+    // Trigger hit + shot + match end!
+    const e2 = latchEvt.processSample(0.3, {
+      hit_sequence: 1,
+      armor_id: 2,
+      hit_position_x: 40000,
+      launching_frequency: 12.4,
+      initial_speed: 24.85,
+      game_progress: 5,
+      winner: 1,
+    });
+    // Subsequent non-triggered frame holds latched values!
+    const e3 = latchEvt.processSample(0.4, {
+      hit_sequence: 1,
+      armor_id: 0,
+      hit_position_x: 0,
+      launching_frequency: 0,
+      initial_speed: 18.0,
+      game_progress: 5,
+      winner: 2,
+    });
+
+    expect(e0.values.armor_id).toBe(0);
+    expect(e1.values.armor_id).toBe(0);
+    expect(e1.values.hit_position_x).toBe(0);
+    expect(e1.values.initial_speed).toBe(Math.fround(25.0));
+    expect(e1.values.winner).toBe(0);
+
+    expect(e2.values.hit_sequence).toBe(1);
+    expect(e2.values.armor_id).toBe(2);
+    expect(e2.values.hit_position_x).toBe(32767); // int16 clamp
+    expect(e2.values.launching_frequency).toBe(12); // uint8 round
+    expect(e2.values.initial_speed).toBe(Math.fround(24.85)); // float32
+    expect(e2.values.winner).toBe(1);
+
+    expect(e3.values.armor_id).toBe(2);
+    expect(e3.values.hit_position_x).toBe(32767);
+    expect(e3.values.launching_frequency).toBe(12);
+    expect(e3.values.initial_speed).toBe(Math.fround(24.85));
+    expect(e3.values.winner).toBe(1);
+
+    // 7. Continuous motor/battery/capacitor telemetry updates every frame without ZOH or integer quantization
+    const latchCont = new RefereePacketLatch();
+    const c0 = latchCont.processSample(0.02, {
+      x: 1.0,
+      wheel_left_rpm: 100.25,
+      battery_bus_voltage_v: 23.91,
+      cap_energy_pct: 88.12,
+    });
+    const c1 = latchCont.processSample(0.05, {
+      x: 2.5,
+      wheel_left_rpm: 112.75,
+      battery_bus_voltage_v: 23.82,
+      cap_energy_pct: 87.64,
+    });
+    expect(c0.values.x).toBe(1);
+    expect(c1.values.x).toBe(1); // 0x0203 held at 1 Hz!
+    expect(c0.values.wheel_left_rpm).toBe(100.25);
+    expect(c1.values.wheel_left_rpm).toBe(112.75);
+    expect(c1.values.battery_bus_voltage_v).toBe(23.82);
+    expect(c1.values.cap_energy_pct).toBe(87.64);
+
+    // 8. Canvas2D renders crisp step-after staircase for referee channels vs direct polyline for continuous motor channels
+    const mock2d = createMockCanvas2dContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mock2d.ctx as never);
+
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 0.2,
+      values: { x: 1.0, wheel_left_rpm: 100 },
+    });
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 1.2,
+      values: { x: 5.0, wheel_left_rpm: 200 },
+    });
+
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen />);
+    });
+
+    // Add 0x0203.x (referee discrete step-after)
+    const pktSel = container.querySelector('[data-scope-select="packet"]') as HTMLSelectElement;
+    act(() => {
+      setNativeInputValue(pktSel, '0x0203');
+    });
+    mock2d.ctx.lineTo.mockClear();
+    mock2d.ctx.moveTo.mockClear();
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="x"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    // Grid draws 13 lineTo calls (6 horiz + 7 vert); referee step between 2 differing points emits TWO lineTo calls (horizontal hold + vertical jump)!
+    const refLineCalls = mock2d.ctx.lineTo.mock.calls.slice(13);
+    expect(refLineCalls).toHaveLength(2);
+    expect(refLineCalls[0][0]).toBeCloseTo(refLineCalls[1][0], 5); // same X (vertical jump!)
+    expect(refLineCalls[0][1]).not.toBeCloseTo(refLineCalls[1][1], 5); // different Y
+
+    // Switch to ONLY continuous motor channel -> draws single direct diagonal lineTo (no staircase step)
+    act(() => {
+      container
+        .querySelector('[data-scope-clear-channels]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const catSel = container.querySelector('[data-scope-select="category"]') as HTMLSelectElement;
+    act(() => {
+      setNativeInputValue(catSel, 'motor');
+    });
+    mock2d.ctx.lineTo.mockClear();
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="wheel_left_rpm"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const motorLineCalls = mock2d.ctx.lineTo.mock.calls.slice(13);
+    expect(motorLineCalls).toHaveLength(1);
+
+    // 9. Switching selectedRobotId resets the RefereePacketLatch cleanly within the same 1 Hz slot
+    act(() => {
+      useAppStore.getState().clearOscilloscopeSamples();
+      useAppStore.getState().pushOscilloscopeSample({
+        timestampS: 2.1,
+        values: { x: 2.5 },
+      });
+      useAppStore.getState().setSelectedRobotId(4);
+    });
+    act(() => {
+      setNativeInputValue(catSel, 'referee');
+    });
+    const pktSelAfter = container.querySelector('[data-scope-select="packet"]') as HTMLSelectElement;
+    act(() => {
+      setNativeInputValue(pktSelAfter, '0x0203');
+    });
+    expect(container.querySelector('[data-scope-field-value="x"]')?.textContent).toBe('2.50 m');
   });
 
   it('removes fake 演示波形, uses 2027 己方 1 号重装血量 naming, derives real non-sinusoidal telemetry, and supports bottom-right resize grip clamping', () => {
@@ -785,7 +1166,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
     const shrunkH = parseFloat(scopeEl.style.height);
     expect(shrunkW).toBeLessThan(startW);
     expect(shrunkH).toBeLessThan(startH);
-    expect(shrunkW).toBeGreaterThanOrEqual(640);
+    expect(shrunkW).toBeGreaterThanOrEqual(760);
     expect(shrunkH).toBeGreaterThanOrEqual(380);
 
     // Clamps strictly to min dimensions on extreme inward drag
@@ -793,7 +1174,7 @@ describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager
       window.dispatchEvent(new PointerEvt('pointermove', { bubbles: true, clientX: 50, clientY: 50 }));
       window.dispatchEvent(new PointerEvt('pointerup', { bubbles: true }));
     });
-    expect(parseFloat(scopeEl.style.width)).toBe(640);
+    expect(parseFloat(scopeEl.style.width)).toBe(760);
     expect(parseFloat(scopeEl.style.height)).toBe(380);
   });
 

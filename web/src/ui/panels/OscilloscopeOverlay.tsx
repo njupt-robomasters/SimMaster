@@ -13,6 +13,7 @@ import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferences
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
 import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
+import { OscilloscopeAddedSignalsPanel } from './oscilloscope/OscilloscopeAddedSignalsPanel';
 import { OscilloscopeCanvas } from './oscilloscope/OscilloscopeCanvas';
 import { OscilloscopeChannelSidebar } from './oscilloscope/OscilloscopeChannelSidebar';
 import type {
@@ -20,18 +21,20 @@ import type {
   ScopeTabId,
   SelectedScopeChannel,
 } from './oscilloscope/oscilloscopeTypes';
+import { RefereePacketLatch } from './oscilloscope/refereePacketLatch';
 import {
   allocateChannelColor,
   DEFAULT_SCOPE_SIGNAL_IDS,
   deriveLiveRefereeValues,
   getRefereeSignalById,
   nextPaletteColor,
+  quantizeRefereeValues,
   resolveSampleSignalValue,
 } from './oscilloscope/refereeSignalCatalog';
 
-const SCOPE_MIN_WIDTH = 640;
+const SCOPE_MIN_WIDTH = 760;
 const SCOPE_MIN_HEIGHT = 380;
-const SCOPE_DEFAULT_WIDTH = 980;
+const SCOPE_DEFAULT_WIDTH = 1120;
 const SCOPE_DEFAULT_HEIGHT = 556;
 const SCOPE_VIEWPORT_MARGIN = 8;
 /** Keep oscilloscope bottom >= 44px above viewport bottom so it never covers the 36px ControlHintStrip. */
@@ -107,8 +110,9 @@ export interface OscilloscopeOverlayProps {
 
 /**
  * 2-Tab Real-Time Referee-Packet Oscilloscope & 3D Position Indicator:
- * - Tab 1 (`实时波形`): Left sidebar (2-level `裁判系统` + `中文名 (0xXXXX 英文名)` packet browser
- *   & color-coded independent-enable channel manager) + Right high-DPI Canvas2D waveform plotter.
+ * - Tab 1 (`实时波形`): 3-column layout — Left full-height signal browser (2-level `裁判系统` +
+ *   `中文名 (0xXXXX 英文名)` packet selector), Center high-DPI Canvas2D waveform chart,
+ *   and Right dedicated `已添加信号` manager.
  * - Tab 2 (`3D 位置指示`): Manifest-driven component checklist synced to live 3D->2D arena overlay.
  */
 export function OscilloscopeOverlay({
@@ -148,6 +152,16 @@ export function OscilloscopeOverlay({
     originH: number;
   } | null>(null);
   const enrichedCacheRef = useRef(new WeakMap<OscilloscopeSample, OscilloscopeSample>());
+  const packetLatchRef = useRef(new RefereePacketLatch());
+  const latchScopeRef = useRef<{
+    arenaId: ArenaId;
+    resetSequence: number | null;
+    selectedRobotId: number;
+  }>({
+    arenaId,
+    resetSequence,
+    selectedRobotId,
+  });
   const lastExternalSampleAtRef = useRef(0);
   const lastSelfSampleRef = useRef<OscilloscopeSample | null>(null);
   const fallbackClockRef = useRef(0);
@@ -189,39 +203,59 @@ export function OscilloscopeOverlay({
     buildInitialSelectedChannels,
   );
 
-  // Enrich incoming raw store samples with full 2027 Referee/Motor/Battery/Capacitor telemetry
-  // while preserving explicit values pushed directly from physics, MCU HIL, or test fixtures.
+  // Enrich incoming raw store samples with full 2027 Referee/Motor/Battery/Capacitor telemetry,
+  // then pass through protocol-accurate RefereePacketLatch (discrete 1/3/10 Hz / triggered ZOH
+  // + exact C wire-type quantization) while keeping motor/battery/capacitor streams continuous.
   const enrichedSamples = useMemo<OscilloscopeSample[]>(() => {
+    const prevLatchScope = latchScopeRef.current;
+    const scopeChanged =
+      prevLatchScope.arenaId !== arenaId ||
+      prevLatchScope.selectedRobotId !== selectedRobotId ||
+      (prevLatchScope.resetSequence !== null &&
+        resetSequence !== null &&
+        prevLatchScope.resetSequence !== resetSequence);
+    if (scopeChanged || samples.length === 0) {
+      latchScopeRef.current = { arenaId, resetSequence, selectedRobotId };
+      packetLatchRef.current.reset();
+      enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
+    } else if (prevLatchScope.resetSequence !== resetSequence) {
+      latchScopeRef.current = { arenaId, resetSequence, selectedRobotId };
+    }
+
     if (samples.length === 0) return [];
+    const cache = enrichedCacheRef.current;
+    const latch = packetLatchRef.current;
+    // If even the earliest sample in the buffer has never been processed, the store buffer was
+    // cleared and repopulated within a single React batch — reset the packet latch cleanly.
+    if (!cache.has(samples[0])) {
+      latch.reset();
+    }
     const tail = samples[samples.length - 1];
     if (tail !== lastSelfSampleRef.current) {
       lastExternalSampleAtRef.current = Date.now();
     }
-    const cache = enrichedCacheRef.current;
     return samples.map((raw) => {
       const cached = cache.get(raw);
       if (cached) return cached;
-      if (!matchSnapshot) {
-        cache.set(raw, raw);
-        return raw;
-      }
-      const derived = deriveLiveRefereeValues({
-        matchSnapshot,
-        selectedRobotId,
-        perfStats,
-        mcuBoards,
-        controlSource,
-        timeSec: raw.timestampS,
-        rawSample: raw.values,
-      });
-      const merged: OscilloscopeSample = {
-        timestampS: raw.timestampS,
-        values: { ...derived, ...raw.values },
-      };
-      cache.set(raw, merged);
-      return merged;
+      const continuousValues = matchSnapshot
+        ? {
+            ...deriveLiveRefereeValues({
+              matchSnapshot,
+              selectedRobotId,
+              perfStats,
+              mcuBoards,
+              controlSource,
+              timeSec: raw.timestampS,
+              rawSample: raw.values,
+            }),
+            ...raw.values,
+          }
+        : raw.values;
+      const latched = latch.processSample(raw.timestampS, continuousValues);
+      cache.set(raw, latched);
+      return latched;
     });
-  }, [samples, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource]);
+  }, [samples, arenaId, resetSequence, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource]);
 
   const [frozenSamples, setFrozenSamples] = useState<OscilloscopeSample[]>(enrichedSamples);
   const prevMatchScopeRef = useRef<{ arenaId: ArenaId; resetSequence: number | null }>({
@@ -242,6 +276,7 @@ export function OscilloscopeOverlay({
     fallbackClockRef.current = 0;
     lastExternalSampleAtRef.current = 0;
     lastSelfSampleRef.current = null;
+    packetLatchRef.current.reset();
     enrichedCacheRef.current = new WeakMap<OscilloscopeSample, OscilloscopeSample>();
     setPaused(false);
     setFrozenSamples([]);
@@ -437,22 +472,27 @@ export function OscilloscopeOverlay({
     if (latest) return latest;
     if (!matchSnapshot) return null;
     const tSec = matchSnapshot.elapsedSeconds;
+    const derived = deriveLiveRefereeValues({
+      matchSnapshot,
+      selectedRobotId,
+      perfStats,
+      mcuBoards,
+      controlSource,
+      timeSec: tSec,
+    });
     return {
       timestampS: tSec,
-      values: deriveLiveRefereeValues({
-        matchSnapshot,
-        selectedRobotId,
-        perfStats,
-        mcuBoards,
-        controlSource,
-        timeSec: tSec,
-      }),
+      values: quantizeRefereeValues(derived),
     };
   }, [displaySamples, matchSnapshot, selectedRobotId, perfStats, mcuBoards, controlSource]);
 
   if (!isOpen) return null;
 
   const handleExportCsv = () => {
+    if (activeChannels.length === 0) {
+      pushToast('warning', '请先添加并开启至少一条信号通道');
+      return;
+    }
     if (visibleSamples.length === 0) {
       pushToast('warning', '当前无采样数据可导出');
       return;
@@ -588,26 +628,33 @@ export function OscilloscopeOverlay({
 
         {tab === 'waveform' && (
           <div className="flex-1 min-h-0 flex flex-col gap-2">
-            <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2">
+            <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 overflow-hidden" data-scope-columns>
               <OscilloscopeChannelSidebar
                 channels={resolvedChannels}
                 cursorSample={cursorSample}
                 livePreviewSample={livePreviewSample}
                 onAddChannel={handleAddChannel}
-                onToggleChannel={handleToggleChannel}
-                onCycleChannelColor={handleCycleChannelColor}
                 onRemoveChannel={handleRemoveChannel}
-                onClearChannels={handleClearChannels}
               />
               <OscilloscopeCanvas
                 visibleSamples={visibleSamples}
                 activeChannels={activeChannels}
+                totalChannelCount={resolvedChannels.length}
                 timebaseSec={timebaseSec}
                 autoScale={autoScale}
                 normalize={normalize}
                 cursorRatio={cursorRatio}
                 cursorSample={cursorSample}
                 onCursorRatioChange={setCursorRatio}
+              />
+              <OscilloscopeAddedSignalsPanel
+                channels={resolvedChannels}
+                cursorSample={cursorSample}
+                livePreviewSample={livePreviewSample}
+                onToggleChannel={handleToggleChannel}
+                onCycleChannelColor={handleCycleChannelColor}
+                onRemoveChannel={handleRemoveChannel}
+                onClearChannels={handleClearChannels}
               />
             </div>
 
