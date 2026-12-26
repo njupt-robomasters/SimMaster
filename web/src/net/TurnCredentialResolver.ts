@@ -3,14 +3,11 @@ import { bytesToBase64, hmacSha1, utf8ToBytes } from '@/identity/cryptoPrimitive
 
 export const TURN_CONFIG_STORAGE_KEY = 'simmaster.turnConfig.v1';
 
-/**
- * Live-verified fast domestic + global STUN defaults (dead stun.qq.com & stun.cloudflare.com removed).
- */
+/** Keep the default pool short so a stalled resolver cannot delay ICE completion. */
 export const DEFAULT_STUN_URLS: readonly string[] = [
   'stun:stun.miwifi.com:3478',
   'stun:stun.hitv.com:3478',
   'stun:stun.chat.bilibili.com:3478',
-  'stun:stun.l.google.com:19302',
 ];
 
 const LEGACY_DEAD_STUN_URLS = new Set<string>([
@@ -29,7 +26,8 @@ export const DEFAULT_TURN_TTL_SECONDS = 3600;
 export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
 
 export const DEFAULT_TURN_CONFIG: TurnConfig = {
-  mode: 'none',
+  mode: typeof location !== 'undefined' && location.protocol === 'https:' &&
+    /(^|\.)(simmaster\.pages\.dev|simmaster\.org)$/i.test(location.hostname) ? 'cf-functions' : 'none',
   cfEndpointUrl: '/api/turn-credentials',
   turnUrls: [],
   sharedSecret: '',
@@ -81,6 +79,10 @@ function normalizeStunUrls(urls: string[] | undefined): string[] {
 
 function migratePersistedStunUrls(urls: string[] | undefined): string[] {
   const normalized = normalizeStunUrls(urls);
+  if (normalized.length === DEFAULT_STUN_URLS.length + 1 &&
+    DEFAULT_STUN_URLS.every((url) => normalized.includes(url)) && normalized.includes('stun:stun.l.google.com:19302')) {
+    return [...DEFAULT_STUN_URLS];
+  }
   const hasLegacyDead = normalized.some((u) => LEGACY_DEAD_STUN_URLS.has(u.toLowerCase()));
   if (!hasLegacyDead) return normalized;
 
@@ -270,7 +272,12 @@ export async function resolveIceServers(
         };
       }
 
-      const remoteServers = Array.isArray(data.iceServers) ? data.iceServers : [];
+      const remoteServers = Array.isArray(data.iceServers) ? data.iceServers.flatMap((server) => {
+        if (typeof server?.username !== 'string' || typeof server.credential !== 'string' ||
+          !server.username || !server.credential) return [];
+        const urls = [server.urls].flat().filter((url) => typeof url === 'string' && /^turns?:\S+$/i.test(url));
+        return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
+      }) : [];
       const hasTurn = remoteServers.length > 0;
       const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
       const expiresAtUnixSec =
@@ -414,8 +421,9 @@ export class TurnCredentialResolver {
       return this.cached.resolved;
     }
 
-    const resolved = await resolveIceServers(this.config, options);
-    if (resolved.turnActive || resolved.mode === 'none') {
+    const config = this.config;
+    const resolved = await resolveIceServers(config, options);
+    if (config === this.config && (resolved.turnActive || resolved.mode === 'none')) {
       this.cached = { key: cacheKey, resolved };
     }
     return resolved;

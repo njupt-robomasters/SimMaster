@@ -1,7 +1,6 @@
 import type {
   RelayEndpointConfig,
   SensorsBridgeStatus,
-  TurnConfig,
 } from '@/contracts';
 import type {
   ArenaCatalogEntry,
@@ -109,17 +108,7 @@ export const DEFAULT_RELAYS: RelayEndpointConfig[] = [
   },
 ];
 
-export const DEFAULT_TURN_CONFIG: TurnConfig = {
-  mode: 'cf-functions',
-  cfEndpointUrl: '/api/turn-credentials',
-  turnUrls: [],
-  sharedSecret: '',
-  ttlSeconds: 3600,
-  stunUrls: [
-    'stun:stun.l.google.com:19302',
-    'stun:stun.cloudflare.com:3478',
-  ],
-};
+export { DEFAULT_TURN_CONFIG } from '@/net/TurnCredentialResolver';
 
 export const DEFAULT_SENSORS_STATUS: SensorsBridgeStatus = {
   enabled: false,

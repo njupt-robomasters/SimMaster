@@ -1,5 +1,9 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 MP-7 跨网连接阶段记录
+
+- `2cf7c9b`、`4992024` 补齐 MQTT 晚到候选和完成列表重发、连接超时分段、失败诊断、TURN 重启与局中续期。5 个相关套件 30/30，含双向仅 srflx 可达且首次晚到候选和完成帧均丢失、重试切换 relay、离房时丢弃异步续期。预览站凭据接口实测 503 TURN_NOT_CONFIGURED，双机实网及成品验收待补。
+
 > 各领域按主题整理的完整历史归档见：[render](render/archive/2026-12-migration-and-rt-polish.md) · [physics](physics/archive/2026-12-sim-referee-and-audio-parity.md) · [hud](hud/archive/2026-12-hud-parity-and-ui-polish.md) · [net](net/archive/2026-12-multiplayer-webrtc-and-identity.md) · [engine](engine/archive/2026-12-engine-mcu-and-sensors.md) · [desktop](desktop/archive/2026-12-desktop-packaging-and-ci.md)。
 
 ## 2026-12-27 全栈深修、三渲染器工业相机、光追进度条、RTX 3060 `pvision` CUDA 与 `v0.1.0-alpha.4/5/6` 发布 (`WT-70..WT-92` + `PV-W1..W5`)

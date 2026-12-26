@@ -29,6 +29,7 @@
     - `HostMigrationController.ts`（L238–L300）`transferAuthorityToPeer()` 复用了 `owner-return` 的 `host_handover_snapshot` 通道并把 `originalHostPublicId` 改写为新房主；
     - 新房主在 `ownerReturnVerifier.ts`（L749–L752）收到后无条件发射 `'owner-return-completed'` 并广播 `host_claim`，原房主及其他成员在 L390 因 `claimedByPublicId === originalHostPublicId` 同样判成 `'owner-return-completed'` → `RuntimeCommandRegistrar.ts` L1428 弹出「原房主已重连并恢复房主权限」，叠加 `HudRoomPanel.tsx` L573 手动弹的「已将房主权限移交至 XX」，导致矛盾双弹窗；
     - `web/src/ui/hud/scoreboard/RobotPrecisionRefereeMenu.tsx`（L310–L350）成员管理区目前只有「设为/撤销管理员」和「踢出战车」，缺少「移交房主」。
+  - **已确认**：代理房主移交后接任者仍为代理房主，原房主保留验签回归资格。正式房主主动移交时永久归属变更。
   - **执行建议**：
     - 在 `host_handover_snapshot` / `host_claim` 增加显式区分字段（如 `transferKind: 'voluntary-transfer' | 'owner-return'`）并引入独立事件 `'host-transferred'`，将「主动移交」与「断线回归」彻底解耦；由单一事件源按角色（原房主/新房主/其他成员）各自仅弹 1 条精准中文提示，删除 `HudRoomPanel.tsx` 重复手动 `pushToast`；
     - 在 `RobotPrecisionRefereeMenu.tsx` 与 `ArenaViewport.tsx` 扩展 `onMemberAction` 支持 `'transfer-host'`，当本地是房主且右键其他在线成员操控的战车时显示「移交房主」。
@@ -45,7 +46,7 @@
   - **执行建议**：
     - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
     - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或柔和暖橙），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
-- [⏳ 待完成] **【工单 MP-6】NAT 类型（NAT1~NAT4）探测、系统设置 STUN 打洞诊断、连接页分布与房内全员可见**：
+- [🔄 进行中] **【工单 MP-6】NAT 类型（NAT1~NAT4）探测、系统设置 STUN 打洞诊断、连接页分布与房内全员可见**：
   - **需求**：① 房间内每位成员（含房主、代理房主、管理员、普通成员、观众及本机自己）在房间成员列表中展示自己的 NAT 类型（`NAT1` / `NAT2` / `NAT3` / `NAT4`），并且**房间内所有人互相可见**彼此的 NAT 类型；② 在联机大厅 / 加入比赛（连接页 `LobbyRoomBrowserView.tsx`）展示本机 NAT 类型（可点击复测），并在每个房间卡片上展示该房间现有成员的 NAT 类型人数分布（例如 `NAT1 1人 · NAT3 2人 · NAT4 1人`）；③ 在系统设置「工具与网络」（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）新增**「STUN 打洞与 NAT 诊断」**模块，一键实测各 STUN 服务器可达性、映射公网端口一致性、是否支持 IPv6 直连、TURN `relay` 分配（若已配）以及本机 `NAT1~NAT4` 结论与打洞建议。
   - **执行建议**：
     - **单一权威异步探测模块（三处共享缓存，非阻塞、零防火墙弹窗）**：新增 `web/src/net/NatTypeDetector.ts`，利用 `DEFAULT_STUN_URLS`（及用户自定义 STUN）中 ≥2 个独立 STUN 服务器发起并发 WebRTC ICE 探测并缓存（网络切换 `online` 时刷新），同时输出结构化诊断报告（每个 STUN 的连通状态/耗时/`srflx` 反射 IP:Port、是否具备公网 IPv6、各 STUN 映射端口是否一致、`iceCandidateErrors` 与汇总 NAT 类型）：
@@ -58,7 +59,8 @@
       - 右侧 STUN/TURN 中继配置卡片**取消折叠**（常驻展开），将 **STUN 服务器输入框始终固定放在最前面**（三种模式下位置都不跳动），选中 `CF Functions` 或 `自建 TURN` 时在其**后方**顺次追加对应的几行配置字段；
       - 在同区/下方新增「STUN 打洞与 NAT 诊断」面板，点击「开始检测」展示本机 NAT 类型、逐条 STUN 反射 IP:端口/耗时、IPv6 公网状态、TURN `relay` 可用性（如已配）及一句直白的跨网联机结论；
     - **房内成员列表呈现（`web/src/ui/arena/room/RoomMembersAndAdminsSection.tsx`）**：在成员行展示紧凑等宽标签（如 `NAT1` / `NAT2` / `NAT3` / `NAT4` / `NAT1-3`），本机行也显示自己的 NAT 标签；配色克制（`NAT1`/`NAT2` 青绿、`NAT3`/`NAT1-3` 中性青蓝、`NAT4` 柔和暖橙，悬停 Tooltip 说明类型与联机穿透建议），零视觉拥挤或溢出换行。
-- [⏳ 待完成] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
+- [🔄 进行中] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
+  - **当前进度**：候选重放与按代结束、超时预算、失败日志、TURN 回落与续期定向 30/30。预览站接口实测 HTTP 503 TURN_NOT_CONFIGURED，需配置中继。待实际成品及双机 NAT3 跨网复验。
   - **实测现象**：用户实测同一局域网联机正常；但跨网测试时，两端网络经测均属于 **IP 和端口受限锥型（NAT3 / Port-Restricted Cone）**，无论哪一端开房，另一端加入均在发现房主后失败并提示 `JOIN_TIMEOUT_ICE_FAILED`（“已发现房主，但 P2P 连接穿透失败”）。理论上双端 NAT3 仅靠 STUN Trickle-ICE 即可直连打洞，双方向全失败高度提示存在信令/ICE 实现缺陷、STUN/候选收集问题或超时/诊断盲区。
   - **重点排查与修复方向**：
     1. **完整链路审计 `DirectMqttSignalingTransport.ts` + `UnifiedMultiplayerManager.ts`**：

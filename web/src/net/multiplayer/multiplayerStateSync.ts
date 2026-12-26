@@ -299,7 +299,7 @@ export function buildIdleSnapshotPatch(
     roomName: '', shareCode: null, maxMembers: 6, hasPassword: false, allowJoin: true, publicVisible: false,
     rules: defaultRules,
     ...(capabilities ? { seatEligibility: evaluateSeatEligibility(defaultRules, capabilities) } : {}),
-    members: [], localConnectionPath: 'connecting', hostMigration,
+    members: [], localConnectionPath: 'connecting', hostMigration, activeIceConfig: null,
     robotParameters: restoredRobotParameters,
     metaRevision: 0,
     arenaEpoch: 0,
