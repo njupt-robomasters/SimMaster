@@ -23,8 +23,8 @@ export interface RobotParameters {
 }
 
 export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
-  directControlMoveSpeedMps: 3.4,
-  directControlSpinRateRadS: 9.0,
+  directControlMoveSpeedMps: 3.5,
+  directControlSpinRateRadS: 12.5,
   directControlMoveAccelMps2: 24.0,
   directControlSpinAccelRadS2: 100.0,
   jumpHeightM: 0.45,

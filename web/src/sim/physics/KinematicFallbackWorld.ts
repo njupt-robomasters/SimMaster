@@ -649,7 +649,9 @@ export class KinematicFallbackWorld {
     const effectiveSpinRate = this.parameters.directControlSpinRateRadS || cfg.spinTopRateRadS;
     const spinAccel = Math.max(
       5,
-      this.parameters.directControlSpinAccelRadS2 || cfg.spinTopAccelRadS2 || 100,
+      this.parameters.directControlSpinAccelRadS2 ||
+        cfg.spinTopAccelRadS2 ||
+        DEFAULT_ROBOT_PARAMETERS.directControlSpinAccelRadS2,
     );
     const maxFollowRate = Math.max(cfg.chassisFollowMaxRateRadS ?? 14, effectiveSpinRate, 12);
     const dvYaw = spinAccel * dt;

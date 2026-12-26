@@ -10,7 +10,7 @@ public static class AppSettings
 {
     public const float MinDirectControlMoveSpeedMps = 0f;
     public const float MaxDirectControlMoveSpeedMps = 6.0f;
-    public const float DefaultDirectControlMoveSpeedMps = 3.0f;
+    public const float DefaultDirectControlMoveSpeedMps = 3.5f;
 
     public const float MinDirectControlSpinRateRadS = 0f;
     public const float MaxDirectControlSpinRateRadS = 25.0f;

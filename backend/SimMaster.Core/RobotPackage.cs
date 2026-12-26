@@ -19,7 +19,7 @@ public sealed record PowerControlProfile(
 }
 
 public sealed record DirectDriveTuning(
-    float MaxSpeedMps = 3.4f,
+    float MaxSpeedMps = AppSettings.DefaultDirectControlMoveSpeedMps,
     float AccelMps2 = AppSettings.DefaultDirectControlMoveAccelMps2,
     float ReverseBrakeMps2 = 34.0f,
     float StopDecelMps2 = 22.0f,
@@ -27,7 +27,7 @@ public sealed record DirectDriveTuning(
     float AirDrag = 0.45f,
     float ChassisFollowGain = 9.5f,
     float ChassisFollowMaxRateRadS = 7.2f,
-    float SpinTopRateRadS = 9.0f,
+    float SpinTopRateRadS = AppSettings.DefaultDirectControlSpinRateRadS,
     float SpinTopAccelRadS2 = AppSettings.DefaultDirectControlSpinAccelRadS2,
     float JumpVelocityMps = 4.2f,
     float GravityMps2 = 14.0f,

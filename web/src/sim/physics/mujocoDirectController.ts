@@ -1,6 +1,6 @@
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import type { ArenaId, LegStance, SpinDirection } from '@/contracts';
-import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
+import { DEFAULT_ROBOT_PARAMETERS, type RobotFoldKinematicsJson, type RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD, TWO_PI, wrapAngleRad } from '../math3d';
 import { needsLowProfileTunnel, type ArenaPlayableBounds } from '../referee/RuleSet2027';
 import type { ChassisEnergy2027, PowerControlPolicy } from '../referee/ChassisEnergy2027';
@@ -102,9 +102,18 @@ export function applyDirectController(
   if (guard.isGrounded) state.coyoteTimer = 0.08;
   else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
 
-  const effectiveSpinRate = Math.max(0, finiteOr(req.spinRateRadS, finiteOr(cfg.spinTopRateRadS, 9.0)));
-  const effectiveMoveSpeed = Math.max(0, finiteOr(req.maxSpeedMps, finiteOr(cfg.maxSpeedMps, 3.4)));
-  const effectiveSpinAccel = Math.max(5, finiteOr(req.spinAccelRadS2, finiteOr(cfg.spinTopAccelRadS2, 100)));
+  const effectiveSpinRate = Math.max(
+    0,
+    finiteOr(req.spinRateRadS, finiteOr(cfg.spinTopRateRadS, DEFAULT_ROBOT_PARAMETERS.directControlSpinRateRadS)),
+  );
+  const effectiveMoveSpeed = Math.max(
+    0,
+    finiteOr(req.maxSpeedMps, finiteOr(cfg.maxSpeedMps, DEFAULT_ROBOT_PARAMETERS.directControlMoveSpeedMps)),
+  );
+  const effectiveSpinAccel = Math.max(
+    5,
+    finiteOr(req.spinAccelRadS2, finiteOr(cfg.spinTopAccelRadS2, DEFAULT_ROBOT_PARAMETERS.directControlSpinAccelRadS2)),
+  );
   const maxFollowRate = Math.max(finiteOr(cfg.chassisFollowMaxRateRadS, 14), effectiveSpinRate, 12);
   const mu = clamp(finiteOr(req.wheelFriction, DEFAULT_WHEEL_FRICTION), 0.1, 3.0);
 
@@ -223,7 +232,10 @@ export function applyDirectController(
     fyW -= inward * n.y;
   }
 
-  const moveAccel = Math.max(0.5, finiteOr(req.moveAccelMps2, finiteOr(cfg.accelMps2, 24.0)));
+  const moveAccel = Math.max(
+    0.5,
+    finiteOr(req.moveAccelMps2, finiteOr(cfg.accelMps2, DEFAULT_ROBOT_PARAMETERS.directControlMoveAccelMps2)),
+  );
   let rate = hasMove ? moveAccel : cfg.stopDecelMps2;
   const opposingSpeed = -(wishX * curVx + wishY * curVy);
   if (hasMove && opposingSpeed > 0) {
@@ -434,7 +446,7 @@ function followAim(
     return 0;
   }
 
-  const spinAccel = Math.max(5, finiteOr(spinAccelRadS2, 100));
+  const spinAccel = Math.max(5, finiteOr(spinAccelRadS2, DEFAULT_ROBOT_PARAMETERS.directControlSpinAccelRadS2));
   const dv = spinAccel * dt;
   const prevRate = finiteOr(state.followYawRateRadS, 0);
 
