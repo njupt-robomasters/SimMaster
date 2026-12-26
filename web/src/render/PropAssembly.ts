@@ -7,6 +7,7 @@ import {
   resolveTechCoreStage,
   type TechCoreLightStyle,
 } from './props/arenaPropAnimator';
+import { UNIFIED_GREEN_LED } from './props/arenaPropTextures';
 
 export const PROP_TRANSFORM_COUNT = 49;
 export const PROP_GROUP_OUTPOST_RED_ROTOR = 8;
@@ -123,10 +124,11 @@ const _tmpLocal = new THREE.Matrix4();
 const _tmpRot = new THREE.Matrix4();
 const _tmpPivotOffset = new THREE.Vector3();
 
-// Saturated linear team & status colors matching SimRender/shaders/props.hlsli:75-77
+// Saturated linear team & status colors matching SimRender/shaders/props.hlsli:75-77,
+// with green LED strips unified to the HUD `已脱战` (#1CE08A) emerald palette.
 const _tmpTeamRed = new THREE.Color(1.0, 0.005, 0.002);
 const _tmpTeamBlue = new THREE.Color(0.006, 0.055, 1.0);
-const _tmpGreen = new THREE.Color(0.015, 1.0, 0.025);
+const _tmpGreen = UNIFIED_GREEN_LED;
 const _tmpOff = new THREE.Color(0.0, 0.0, 0.0);
 const _tmpDiffuserDark = new THREE.Color(0.024, 0.028, 0.036);
 const _tmpCoreUnlit = new THREE.Color(0.115, 0.120, 0.128);

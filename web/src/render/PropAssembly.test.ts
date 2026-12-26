@@ -22,7 +22,9 @@ import {
 import {
   CORE_ALIGN_GREEN,
   CORE_UNLIT_FROSTED,
+  DART_GREEN,
   DIFFUSER_DARK,
+  UNIFIED_GREEN_LED,
 } from './props/arenaPropTextures';
 import {
   OUTPOST_MAX_HP_REF,
@@ -230,9 +232,11 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(runeBullseyeLit.material.emissiveIntensity).toBeCloseTo(13.0, 2);
     expect(runeBullseyeOff.material.emissiveIntensity).toBe(0);
 
-    // Outpost green dart indicator (lightRole === 6) MUST stay crisp emerald green, NOT red!
-    expect(outpostGreenDart.material.emissive.g).toBeGreaterThan(0.9);
-    expect(outpostGreenDart.material.emissive.r).toBeLessThan(0.1);
+    // Outpost green dart indicator (lightRole === 6) MUST stay unified #1CE08A emerald green, NOT red or lime!
+    expect(outpostGreenDart.material.emissive.r).toBeCloseTo(UNIFIED_GREEN_LED.r, 3);
+    expect(outpostGreenDart.material.emissive.g).toBeCloseTo(UNIFIED_GREEN_LED.g, 3);
+    expect(outpostGreenDart.material.emissive.b).toBeCloseTo(UNIFIED_GREEN_LED.b, 3);
+    expect(DART_GREEN.b).toBeCloseTo(UNIFIED_GREEN_LED.b, 4);
     expect(outpostGreenDart.material.emissiveIntensity).toBeCloseTo(11.0, 2);
 
     // Outpost armor LEDs (role 4) are saturated calibrated team red driving studio bloom

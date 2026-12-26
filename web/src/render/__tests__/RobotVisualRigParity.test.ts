@@ -6,11 +6,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { RobotLedState, type RenderRobotState } from '@/contracts';
 import { AssetModelLoader } from '../AssetModelLoader';
 import {
+  COL_REAR_GREEN,
+  OVERHEAD_BAR_GREEN_HEX,
+  OVERHEAD_BAR_HEIGHT_M,
   OVERHEAD_BAR_ROOF_CLEARANCE_M,
+  OVERHEAD_BAR_WIDTH_M,
   ROBOT_LED_EMISSIVE,
   RobotVisualRigManager,
   evaluateHealthStripMask,
 } from '../RobotVisualRig';
+import {
+  CORE_ALIGN_GREEN,
+  DART_GREEN,
+  OUT_OF_COMBAT_GREEN_HEX,
+  UNIFIED_GREEN_LED,
+} from '../props/arenaPropTextures';
 import {
   DEFAULT_BLOOM_THRESHOLD,
   computePeakBloomExcess,
@@ -295,7 +305,10 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
       };
 
       const isYellow = (c: THREE.Color) => c.r > 0.95 && c.g > 0.65 && c.g < 0.74 && c.b < 0.02;
-      const isGreen = (c: THREE.Color) => c.r < 0.02 && c.g > 0.95 && c.b < 0.02;
+      const isGreen = (c: THREE.Color) =>
+        Math.abs(c.r - UNIFIED_GREEN_LED.r) < 0.005 &&
+        Math.abs(c.g - UNIFIED_GREEN_LED.g) < 0.005 &&
+        Math.abs(c.b - UNIFIED_GREEN_LED.b) < 0.005;
       const isRed = (c: THREE.Color) => c.r > 0.95 && c.g < 0.02 && c.b < 0.02;
       const isBlue = (c: THREE.Color) => c.r < 0.02 && c.g < 0.08 && c.b > 0.95;
       const isWhite = (c: THREE.Color) => c.r > 0.95 && c.g > 0.95 && c.b > 0.95;
@@ -443,9 +456,23 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
     expect(Math.min(...waveSamples)).toBeGreaterThan(0.25);
   });
 
-  it('keeps overhead 3D HP bars low-hanging (0.22–0.32 m above roof), hidden for local self, and hidden on industrial camera', async () => {
-    expect(OVERHEAD_BAR_ROOF_CLEARANCE_M).toBeGreaterThanOrEqual(0.22);
-    expect(OVERHEAD_BAR_ROOF_CLEARANCE_M).toBeLessThanOrEqual(0.32);
+  it('keeps overhead 3D HP bars compact, snugly low above roof (0.10–0.15 m), unified to #1CE08A green, hidden for local self and industrial camera', async () => {
+    expect(OVERHEAD_BAR_ROOF_CLEARANCE_M).toBeGreaterThanOrEqual(0.10);
+    expect(OVERHEAD_BAR_ROOF_CLEARANCE_M).toBeLessThanOrEqual(0.15);
+    expect(OVERHEAD_BAR_WIDTH_M).toBeLessThanOrEqual(0.34);
+    expect(OVERHEAD_BAR_HEIGHT_M).toBeLessThanOrEqual(0.068);
+    expect(OVERHEAD_BAR_WIDTH_M / OVERHEAD_BAR_HEIGHT_M).toBeCloseTo(5.0, 2);
+
+    // Unified `已脱战` (#1CE08A) green across overhead bar, robot LI01 strip, and arena prop green LEDs
+    expect(OUT_OF_COMBAT_GREEN_HEX).toBe('#1CE08A');
+    expect(OVERHEAD_BAR_GREEN_HEX).toBe('#1CE08A');
+    const expectedLinear = new THREE.Color('#1CE08A');
+    expectedLinear.multiplyScalar(1 / expectedLinear.g);
+    for (const greenLed of [COL_REAR_GREEN, UNIFIED_GREEN_LED, DART_GREEN, CORE_ALIGN_GREEN]) {
+      expect(greenLed.r).toBeCloseTo(expectedLinear.r, 4);
+      expect(greenLed.g).toBeCloseTo(1.0, 4);
+      expect(greenLed.b).toBeCloseTo(expectedLinear.b, 4);
+    }
 
     const wheelFixture = await createMockRobotRig({
       profileId: 'wheel_leg',
@@ -467,7 +494,7 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
         isLocalPlayer: false,
       });
 
-      // TPV with overhead bars enabled: local self hidden, enemy visible at roof (0.368) + 0.24 = 0.608 m
+      // TPV with overhead bars enabled: local self hidden, enemy visible at roof (0.368) + 0.12 = 0.488 m
       wheelFixture.rig.syncRobots([localSelf, enemy], 1000, true, 2, false);
       const selfBar = wheelFixture.scene
         .getObjectByName('Robot_3')!
@@ -479,6 +506,8 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
       expect(selfBar.visible).toBe(false);
       expect(enemyBar.visible).toBe(true);
       expect(enemyBar.userData.excludeFromIndustrialCamera).toBe(true);
+      expect(enemyBar.scale.x).toBeCloseTo(OVERHEAD_BAR_WIDTH_M, 4);
+      expect(enemyBar.scale.y).toBeCloseTo(OVERHEAD_BAR_HEIGHT_M, 4);
       expect((enemyBar.material as THREE.SpriteMaterial).depthTest).toBe(true);
       expect((enemyBar.material as THREE.SpriteMaterial).depthWrite).toBe(false);
       expect((enemyBar.material as THREE.SpriteMaterial).toneMapped).toBe(false);
@@ -486,8 +515,12 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
       const expectedLocalY = 0.568 - 0.2 + OVERHEAD_BAR_ROOF_CLEARANCE_M;
       expect(enemyBar.position.y).toBeCloseTo(expectedLocalY, 4);
       const clearanceAboveRoof = enemyBar.position.y - (0.568 - 0.2);
-      expect(clearanceAboveRoof).toBeGreaterThanOrEqual(0.22);
-      expect(clearanceAboveRoof).toBeLessThanOrEqual(0.32);
+      expect(clearanceAboveRoof).toBeGreaterThanOrEqual(0.10);
+      expect(clearanceAboveRoof).toBeLessThanOrEqual(0.15);
+      // Bottom edge clearance above roof stays snugly aligned with Native SimRender (0.082 m)
+      const bottomEdgeAboveRoof = clearanceAboveRoof - enemyBar.scale.y * 0.5;
+      expect(bottomEdgeAboveRoof).toBeGreaterThanOrEqual(0.07);
+      expect(bottomEdgeAboveRoof).toBeLessThanOrEqual(0.10);
 
       // Industrial camera preview (`previewAimbotCamera = true`): MUST hide ALL overhead bars (even enemies!)
       wheelFixture.rig.syncRobots([localSelf, enemy], 1100, true, 1, true);
