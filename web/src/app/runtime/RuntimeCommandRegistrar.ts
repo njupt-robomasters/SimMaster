@@ -1197,6 +1197,7 @@ function buildMultiplayerCommands(
 
     saveTurnConfig: (cfg) => {
       deps.turnResolver.setConfig(cfg);
+      deps.multiplayer.refreshRoomIceConfig();
     },
   };
 }

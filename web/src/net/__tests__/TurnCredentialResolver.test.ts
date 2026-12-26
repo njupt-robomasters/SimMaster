@@ -15,7 +15,6 @@ describe('TurnCredentialResolver', () => {
       'stun:stun.miwifi.com:3478',
       'stun:stun.hitv.com:3478',
       'stun:stun.chat.bilibili.com:3478',
-      'stun:stun.l.google.com:19302',
     ]);
     expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.qq.com:3478');
     expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.cloudflare.com:3478');
@@ -48,6 +47,11 @@ describe('TurnCredentialResolver', () => {
       );
       const healedDefaults = loadTurnConfig();
       expect(healedDefaults.stunUrls).toEqual([...DEFAULT_STUN_URLS]);
+      const google = 'stun:stun.l.google.com:19302';
+      store.set(TURN_CONFIG_STORAGE_KEY, JSON.stringify({ mode: 'none', stunUrls: [...DEFAULT_STUN_URLS, google] }));
+      expect(loadTurnConfig().stunUrls).toEqual(DEFAULT_STUN_URLS);
+      store.set(TURN_CONFIG_STORAGE_KEY, JSON.stringify({ mode: 'none', stunUrls: [google] }));
+      expect(loadTurnConfig().stunUrls).toEqual([google]);
 
       // Case 2: Persisted config with custom STUN + legacy dead STUN -> preserves custom STUN, strips dead entries
       store.set(
@@ -162,6 +166,11 @@ describe('TurnCredentialResolver', () => {
       { peerId: 'sm1_test', fetchImpl: mockFetchOk }
     );
     expect(okRes.turnActive).toBe(true);
+    const noRelay = await resolveIceServers({ ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' }, {
+      fetchImpl: async () => Response.json({ iceServers: [{ urls: 'stun:stun.example.org' }, { urls: 'turn:empty.test' }] }),
+    });
+    expect(noRelay.turnActive).toBe(false);
+    expect(noRelay.iceServers).toHaveLength(DEFAULT_STUN_URLS.length);
     expect(okRes.iceServers.some((s) => s.username === '1760003600:sm1_test')).toBe(true);
 
     const mockFetch503 = (async () =>

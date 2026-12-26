@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { RelayPool } from '../RelayPool';
+import { TurnCredentialResolver, DEFAULT_TURN_CONFIG } from '../TurnCredentialResolver';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { HostMigrationController } from '../HostMigrationController';
 import {
@@ -687,6 +688,50 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     } finally {
       for (const peer of peers) await peer.close();
       vi.useRealTimers();
+    }
+  });
+
+  it('renews short-lived TURN credentials during an active room and ignores a late response after leaving', async () => {
+    const identity = new IdentityService({ storage: new MemoryStorage() });
+    await identity.createIdentity('Renew');
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    const resolver = new TurnCredentialResolver({
+      ...DEFAULT_TURN_CONFIG, mode: 'host-local-secret', ttlSeconds: 60,
+      turnUrls: ['turn:relay.test'], sharedSecret: 'test-only',
+    });
+    const resolve = vi.spyOn(resolver, 'resolve');
+    let now = Date.now();
+    const manager = new UnifiedMultiplayerManager({
+      identityService: identity, turnResolver: resolver, enableBroadcastChannel: false,
+      mqttWebSocketImpl: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+      hostMigrationConfig: { enableTimers: false, nowFn: () => now },
+    });
+    try {
+      const room = await manager.hostRoom({
+        roomCode: '247896', roomName: 'renew', arenaId: 'rmuc2027_7v7', venueId: 'none', broadcastInLobby: false,
+      });
+      const initial = room.activeIceConfig!;
+      now += 15_000;
+      manager.tickSelfHealing();
+      expect(resolve).toHaveBeenCalledTimes(1);
+      now += 30_000;
+      manager.tickSelfHealing();
+      manager.tickSelfHealing();
+      expect(resolve).toHaveBeenCalledTimes(2);
+      const renewed = await resolve.mock.results[1].value;
+      expect(renewed.expiresAtUnixSec).toBeGreaterThan(initial.expiresAtUnixSec!);
+      expect(manager.getSnapshot().activeIceConfig).toEqual(renewed);
+      now += 45_000;
+      let release!: () => void;
+      resolve.mockImplementationOnce(() => new Promise((done) => { release = () => done(initial); }));
+      manager.tickSelfHealing();
+      await manager.leaveRoom();
+      release();
+      await Promise.resolve();
+      expect(manager.getSnapshot().activeIceConfig).toBeNull();
+    } finally {
+      await manager.dispose();
     }
   });
 

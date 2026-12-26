@@ -103,6 +103,8 @@ export class UnifiedMultiplayerManager {
   private readonly memberTimeoutMs: number;
   private readonly joinTimeoutMs: number;
   private readonly iceJoinBudgetMs: number;
+  private nextTurnRefreshMs = 0;
+  private turnRefreshEpoch = 0;
   private readonly hostMigration: HostMigrationController;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync = new MultiplayerStateSync();
@@ -275,6 +277,7 @@ export class UnifiedMultiplayerManager {
    */
   tickSelfHealing(nowMs = this.nowFn()): void {
     if (!this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
+    this.refreshTurnIfDue(nowMs);
     this.overlayRelay?.tickMaintenance(nowMs, true);
 
     if (this.snapshot.isHost) {
@@ -1139,6 +1142,8 @@ export class UnifiedMultiplayerManager {
   }
 
   private async leaveRoomInternal(opEpoch: number): Promise<void> {
+    this.turnRefreshEpoch++;
+    this.nextTurnRefreshMs = 0;
     const wasHost = this.snapshot.isHost;
     this.stopAntiEntropyLoop();
     this.clearJoinWatchdog();
@@ -1375,12 +1380,52 @@ export class UnifiedMultiplayerManager {
     return true;
   }
 
+  private scheduleTurnRefresh(expiresAtUnixSec: number | null, nowMs: number): void {
+    if (!expiresAtUnixSec) {
+      this.nextTurnRefreshMs = nowMs + 60_000;
+      return;
+    }
+    const remainingMs = expiresAtUnixSec * 1000 - nowMs;
+    const leadMs = Math.min(60_000, remainingMs / 3);
+    this.nextTurnRefreshMs = nowMs + Math.max(5000, remainingMs - leadMs);
+  }
+
+  refreshRoomIceConfig(): void {
+    if (!this.isInActiveRoom()) return;
+    this.nextTurnRefreshMs = 0;
+    this.refreshTurnIfDue(this.nowFn(), true);
+  }
+
+  private refreshTurnIfDue(nowMs: number, configChanged = false): void {
+    const config = this.snapshot.activeIceConfig;
+    if (!config || (!configChanged && config.mode === 'none') || !this.webrtcTransport || nowMs < this.nextTurnRefreshMs) return;
+    const epoch = ++this.turnRefreshEpoch;
+    const peerId = this.identity.getIdentity()?.publicPlayerId;
+    const transport = this.webrtcTransport;
+    this.nextTurnRefreshMs = Infinity;
+    void this.turn.resolve({ peerId, forceRefresh: true, nowMs }).then((next) => {
+      if (epoch !== this.turnRefreshEpoch || transport !== this.webrtcTransport) return;
+      if (!next.turnActive && next.mode !== 'none') {
+        // Keep the previous allocation usable during a temporary issuer outage.
+        this.nextTurnRefreshMs = this.nowFn() + (config.turnActive ? 15_000 : 60_000);
+        if (!configChanged && config.turnActive && (config.expiresAtUnixSec ?? 0) * 1000 > this.nowFn()) return;
+      } else {
+        this.scheduleTurnRefresh(next.expiresAtUnixSec, this.nowFn());
+      }
+      if (configChanged || config.turnActive || next.turnActive) transport.updateIceServers(next.iceServers);
+      this.updateSnapshot({ activeIceConfig: next });
+    }).catch(() => {
+      if (epoch === this.turnRefreshEpoch) this.nextTurnRefreshMs = this.nowFn() + 15_000;
+    });
+  }
+
   private startAntiEntropyLoop(): void {
     this.stopAntiEntropyLoop();
     if (!this.enableTimers) return;
     this.antiEntropyTimer = setInterval(() => {
       if (!this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
       const now = this.nowFn();
+      this.refreshTurnIfDue(now);
       if (this.snapshot.isHost) {
         // Steady-state Ch3 sync relies on 1s lightweight host_heartbeat drift detection +
         // 5s periodic HostMigrationController checkpoints (eliminates redundant 1s full floods).
@@ -1757,6 +1802,7 @@ export class UnifiedMultiplayerManager {
       throw webrtcErr instanceof Error ? webrtcErr : new Error('No room transport could be initialized');
     }
 
+    this.scheduleTurnRefresh(this.snapshot.activeIceConfig?.expiresAtUnixSec ?? null, this.nowFn());
     return this.webrtcTransport?.selfId || this.bcTransport?.selfId || identity.publicPlayerId;
   }
 
