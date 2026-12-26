@@ -1,28 +1,6 @@
-import type { ArenaId, TeamSide, VenueId } from '@/contracts';
-import type { AppScreen } from '@/contracts/SessionPersistenceTypes';
-
 export const DEFAULT_DESKTOP_RELEASES_URL =
   'https://github.com/njupt-robomasters/SimMaster/releases/latest';
-export const DESKTOP_HANDOFF_SCHEME = 'simmaster://handoff';
-export const DESKTOP_HANDOFF_URL_MAX_LENGTH = 2048;
-export const DESKTOP_HANDOFF_MAX_AGE_MS = 10 * 60 * 1000;
-
-export type DesktopHandoffTargetFeature = 'arena' | 'mcu' | 'sensors' | 'render';
-
-export interface DesktopHandoffPayload {
-  handoffId: string;
-  arenaId: ArenaId;
-  venueId: VenueId;
-  screen: AppScreen;
-  selectedTeam: TeamSide;
-  selectedRobotId: number;
-  selectedProfileId: string;
-  roomCode?: string;
-  roomPassword?: string;
-  displayName?: string;
-  targetFeature: DesktopHandoffTargetFeature;
-  createdAtMs: number;
-}
+export const DESKTOP_LAUNCH_URI = 'simmaster://launch';
 
 export type VersionComparisonResult = 'match' | 'local-outdated' | 'remote-outdated';
 
@@ -34,235 +12,17 @@ export type DesktopHandoffStatus =
 
 export interface DesktopHandoffState {
   status: DesktopHandoffStatus;
-  payload: DesktopHandoffPayload | null;
-  handoffUrl: string | null;
+  launchUrl: string | null;
   startedAtMs: number | null;
   parkedAtMs: number | null;
   reason: string | null;
 }
 
 export type DesktopHandoffEvent =
-  | { type: 'request'; payload: DesktopHandoffPayload; nowMs?: number }
+  | { type: 'request'; nowMs?: number }
   | { type: 'parked'; nowMs?: number }
   | { type: 'not-installed'; reason?: string }
   | { type: 'reset' };
-
-const VALID_ARENAS = new Set<string>(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7']);
-const VALID_VENUES = new Set<string>(['default_studio', 'none']);
-const VALID_SCREENS = new Set<string>(['menu', 'solo-setup', 'solo', 'lobby', 'room', 'arena']);
-const VALID_TEAMS = new Set<string>(['red', 'blue', 'spectator']);
-const VALID_FEATURES = new Set<string>(['arena', 'mcu', 'sensors', 'render']);
-
-const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const SAFE_PROFILE_RE = /^[A-Za-z0-9._-]{1,64}$/;
-const SAFE_ROOM_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-
-/**
- * Generates a short collision-resistant handoff identifier.
- */
-export function createDesktopHandoffId(): string {
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-  }
-  const timePart = Date.now().toString(36);
-  const randPart = Math.random().toString(36).slice(2, 10);
-  return `${timePart}${randPart}`.slice(0, 16);
-}
-
-function normalizeScreen(raw: string): AppScreen | null {
-  if (!VALID_SCREENS.has(raw)) return null;
-  return raw === 'solo' ? 'solo-setup' : (raw as AppScreen);
-}
-
-function validateHandoffPayload(payload: DesktopHandoffPayload): DesktopHandoffPayload {
-  if (!payload || typeof payload !== 'object') {
-    throw new Error('DesktopHandoffPayload must be an object');
-  }
-  const handoffId = typeof payload.handoffId === 'string' ? payload.handoffId.trim() : '';
-  if (!SAFE_ID_RE.test(handoffId)) {
-    throw new Error('Invalid handoffId');
-  }
-  if (typeof payload.arenaId !== 'string' || !VALID_ARENAS.has(payload.arenaId)) {
-    throw new Error(`Invalid arenaId: ${String(payload.arenaId)}`);
-  }
-  if (typeof payload.venueId !== 'string' || !VALID_VENUES.has(payload.venueId)) {
-    throw new Error(`Invalid venueId: ${String(payload.venueId)}`);
-  }
-  const screen = typeof payload.screen === 'string' ? normalizeScreen(payload.screen) : null;
-  if (!screen) {
-    throw new Error(`Invalid screen: ${String(payload.screen)}`);
-  }
-  if (typeof payload.selectedTeam !== 'string' || !VALID_TEAMS.has(payload.selectedTeam)) {
-    throw new Error(`Invalid selectedTeam: ${String(payload.selectedTeam)}`);
-  }
-  if (
-    typeof payload.selectedRobotId !== 'number' ||
-    !Number.isInteger(payload.selectedRobotId) ||
-    payload.selectedRobotId < 0 ||
-    payload.selectedRobotId > 999
-  ) {
-    throw new Error(`Invalid selectedRobotId: ${String(payload.selectedRobotId)}`);
-  }
-  const selectedProfileId =
-    typeof payload.selectedProfileId === 'string' ? payload.selectedProfileId.trim() : '';
-  if (!SAFE_PROFILE_RE.test(selectedProfileId)) {
-    throw new Error(`Invalid selectedProfileId: ${String(payload.selectedProfileId)}`);
-  }
-  if (typeof payload.targetFeature !== 'string' || !VALID_FEATURES.has(payload.targetFeature)) {
-    throw new Error(`Invalid targetFeature: ${String(payload.targetFeature)}`);
-  }
-  if (
-    typeof payload.createdAtMs !== 'number' ||
-    !Number.isFinite(payload.createdAtMs) ||
-    payload.createdAtMs <= 0
-  ) {
-    throw new Error('Invalid createdAtMs');
-  }
-
-  const cleaned: DesktopHandoffPayload = {
-    handoffId,
-    arenaId: payload.arenaId,
-    venueId: payload.venueId,
-    screen,
-    selectedTeam: payload.selectedTeam,
-    selectedRobotId: payload.selectedRobotId,
-    selectedProfileId,
-    targetFeature: payload.targetFeature,
-    createdAtMs: Math.trunc(payload.createdAtMs),
-  };
-
-  if (typeof payload.roomCode === 'string' && payload.roomCode.trim().length > 0) {
-    const code = payload.roomCode.trim();
-    if (!SAFE_ROOM_CODE_RE.test(code)) {
-      throw new Error('Invalid roomCode');
-    }
-    cleaned.roomCode = code;
-  }
-
-  if (typeof payload.roomPassword === 'string' && payload.roomPassword.length > 0) {
-    if (payload.roomPassword.length > 64 || CONTROL_CHAR_RE.test(payload.roomPassword)) {
-      throw new Error('Invalid roomPassword');
-    }
-    cleaned.roomPassword = payload.roomPassword;
-  }
-
-  if (typeof payload.displayName === 'string' && payload.displayName.trim().length > 0) {
-    const name = payload.displayName.trim();
-    if (name.length > 64 || CONTROL_CHAR_RE.test(name)) {
-      throw new Error('Invalid displayName');
-    }
-    cleaned.displayName = name;
-  }
-
-  return cleaned;
-}
-
-/**
- * Serializes a validated `DesktopHandoffPayload` into a compact `simmaster://handoff?...` URI.
- * Throws if validation fails or the resulting URL exceeds `DESKTOP_HANDOFF_URL_MAX_LENGTH`.
- */
-export function buildDesktopHandoffUrl(payload: DesktopHandoffPayload): string {
-  const clean = validateHandoffPayload(payload);
-  const params = new URLSearchParams();
-  params.set('v', '1');
-  params.set('id', clean.handoffId);
-  params.set('a', clean.arenaId);
-  params.set('vn', clean.venueId);
-  params.set('sc', clean.screen);
-  params.set('tm', clean.selectedTeam);
-  params.set('rid', String(clean.selectedRobotId));
-  params.set('prof', clean.selectedProfileId);
-  params.set('feat', clean.targetFeature);
-  params.set('ts', String(clean.createdAtMs));
-
-  if (clean.roomCode) params.set('rc', clean.roomCode);
-  if (clean.roomPassword) params.set('rp', clean.roomPassword);
-  if (clean.displayName) params.set('dn', clean.displayName);
-
-  const url = `${DESKTOP_HANDOFF_SCHEME}?${params.toString()}`;
-  if (url.length > DESKTOP_HANDOFF_URL_MAX_LENGTH) {
-    throw new Error(
-      `Desktop handoff URL exceeds maximum length (${url.length} > ${DESKTOP_HANDOFF_URL_MAX_LENGTH})`,
-    );
-  }
-  return url;
-}
-
-/**
- * Strictly parses and validates a `simmaster://handoff?...` URL back into a `DesktopHandoffPayload`.
- * Returns `null` for any invalid scheme, malformed parameters, unsafe values, or oversized URLs.
- */
-export function parseDesktopHandoffUrl(rawUrl: string | null | undefined): DesktopHandoffPayload | null {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (
-    trimmed.length === 0 ||
-    trimmed.length > DESKTOP_HANDOFF_URL_MAX_LENGTH ||
-    CONTROL_CHAR_RE.test(trimmed)
-  ) {
-    return null;
-  }
-  if (!trimmed.toLowerCase().startsWith('simmaster://')) {
-    return null;
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== 'simmaster:') return null;
-  const action = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
-  if (action !== 'handoff') return null;
-
-  const sp = parsed.searchParams;
-  const pick = (shortKey: string, longKey: string): string | null => {
-    const v = sp.get(shortKey) ?? sp.get(longKey);
-    return v !== null ? v : null;
-  };
-
-  const handoffId = pick('id', 'handoffId')?.trim() ?? '';
-  const arenaId = pick('a', 'arenaId')?.trim() ?? '';
-  const venueId = pick('vn', 'venueId')?.trim() ?? '';
-  const screenRaw = pick('sc', 'screen')?.trim() ?? '';
-  const selectedTeam = pick('tm', 'selectedTeam')?.trim() ?? '';
-  const robotIdRaw = pick('rid', 'selectedRobotId')?.trim() ?? '';
-  const selectedProfileId = pick('prof', 'selectedProfileId')?.trim() ?? '';
-  const targetFeature = pick('feat', 'targetFeature')?.trim() ?? '';
-  const createdAtRaw = pick('ts', 'createdAtMs')?.trim() ?? '';
-
-  if (!/^\d+$/.test(robotIdRaw) || !/^\d+$/.test(createdAtRaw)) {
-    return null;
-  }
-  const selectedRobotId = Number(robotIdRaw);
-  const createdAtMs = Number(createdAtRaw);
-
-  const roomCode = pick('rc', 'roomCode') ?? undefined;
-  const roomPassword = pick('rp', 'roomPassword') ?? undefined;
-  const displayName = pick('dn', 'displayName') ?? undefined;
-
-  try {
-    return validateHandoffPayload({
-      handoffId,
-      arenaId: arenaId as ArenaId,
-      venueId: venueId as VenueId,
-      screen: screenRaw as AppScreen,
-      selectedTeam: selectedTeam as TeamSide,
-      selectedRobotId,
-      selectedProfileId,
-      roomCode,
-      roomPassword,
-      displayName,
-      targetFeature: targetFeature as DesktopHandoffTargetFeature,
-      createdAtMs,
-    });
-  } catch {
-    return null;
-  }
-}
 
 interface ParsedSemver {
   major: number;
@@ -405,49 +165,10 @@ export function formatDesktopOutdatedNoticeZh(
   return `本地桌面端当前版本为 ${desktopTag}，已处于最新状态。`;
 }
 
-/**
- * Human-readable Chinese label helpers for session handoff summaries.
- */
-export function formatHandoffFeatureLabelZh(feature: DesktopHandoffTargetFeature): string {
-  switch (feature) {
-    case 'mcu':
-      return '硬件电控仿真';
-    case 'sensors':
-      return '本地传感器接入';
-    case 'render':
-      return '光追渲染器';
-    case 'arena':
-    default:
-      return '仿真赛场会话';
-  }
-}
-
-export function formatHandoffArenaLabelZh(arenaId: ArenaId): string {
-  switch (arenaId) {
-    case 'lab_flat':
-      return '平地实验室';
-    case 'rmul2027_1v1':
-      return 'RMUL 2027 1V1';
-    case 'rmul2027_3v3':
-      return 'RMUL 2027 3V3';
-    case 'rmuc2027_7v7':
-      return 'RMUC 2027 7V7';
-    default:
-      return arenaId;
-  }
-}
-
-export function formatHandoffTeamLabelZh(team: TeamSide, robotId?: number): string {
-  if (team === 'spectator') return '观战席';
-  const side = team === 'red' ? '红方' : '蓝方';
-  return typeof robotId === 'number' && robotId > 0 ? `${side} · #${robotId}` : side;
-}
-
 export function createInitialDesktopHandoffState(): DesktopHandoffState {
   return {
     status: 'idle',
-    payload: null,
-    handoffUrl: null,
+    launchUrl: null,
     startedAtMs: null,
     parkedAtMs: null,
     reason: null,
@@ -456,15 +177,11 @@ export function createInitialDesktopHandoffState(): DesktopHandoffState {
 
 export function beginDesktopHandoff(
   _state: DesktopHandoffState,
-  payload: DesktopHandoffPayload,
   nowMs: number = Date.now(),
 ): DesktopHandoffState {
-  const cleanPayload = validateHandoffPayload(payload);
-  const handoffUrl = buildDesktopHandoffUrl(cleanPayload);
   return {
     status: 'requesting',
-    payload: cleanPayload,
-    handoffUrl,
+    launchUrl: DESKTOP_LAUNCH_URI,
     startedAtMs: nowMs,
     parkedAtMs: null,
     reason: null,
@@ -475,7 +192,7 @@ export function markDesktopHandoffParked(
   state: DesktopHandoffState,
   nowMs: number = Date.now(),
 ): DesktopHandoffState {
-  if (state.status !== 'requesting' || !state.payload) {
+  if (state.status !== 'requesting') {
     return state;
   }
   return {
@@ -511,7 +228,7 @@ export function transitionDesktopHandoffState(
 ): DesktopHandoffState {
   switch (event.type) {
     case 'request':
-      return beginDesktopHandoff(state, event.payload, event.nowMs);
+      return beginDesktopHandoff(state, event.nowMs);
     case 'parked':
       return markDesktopHandoffParked(state, event.nowMs);
     case 'not-installed':

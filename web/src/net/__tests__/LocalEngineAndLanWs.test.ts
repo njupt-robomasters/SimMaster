@@ -212,8 +212,8 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(client.sendSmicFrame(smic)).toBe(true);
     expect(client.relayWebRtcFrame('peer-9', 2, new Uint8Array([9, 8, 7]))).toBe(true);
 
-    const uri = buildDesktopLaunchUri('http://192.168.1.50:18080/lobby');
-    expect(uri).toBe('simmaster://launch?returnUrl=http%3A%2F%2F192.168.1.50%3A18080%2Flobby');
+    const uri = buildDesktopLaunchUri();
+    expect(uri).toBe('simmaster://launch');
 
     client.disconnect();
     expect(client.isConnected()).toBe(false);

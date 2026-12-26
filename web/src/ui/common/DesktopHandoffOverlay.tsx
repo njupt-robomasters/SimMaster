@@ -5,15 +5,11 @@ import {
   Download,
   Loader2,
   MonitorCheck,
-  MonitorUp,
+  RotateCw,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_DESKTOP_RELEASES_URL,
-  formatHandoffArenaLabelZh,
-  formatHandoffFeatureLabelZh,
-  formatHandoffTeamLabelZh,
-  type DesktopHandoffPayload,
   type DesktopHandoffStatus,
 } from '@/app/desktopHandoff';
 import { useAppStore } from '@/store';
@@ -21,58 +17,47 @@ import { DESKTOP_CLIENT_DOWNLOAD_TOAST } from '@/ui/settings/graphicsPresetUtils
 
 export interface DesktopHandoffOverlayProps {
   status: DesktopHandoffStatus;
-  payload?: DesktopHandoffPayload | null;
   downloadUrl?: string;
-  arenaLabel?: string;
-  seatLabel?: string;
   onCancel?: () => void;
   onReturnToMenu?: () => void;
-  /** @deprecated Alias for onReturnToMenu */
-  onResumeWeb?: () => void;
+  onRetryWakeup?: () => void;
   onDownloadDesktop?: () => void;
   onContinueWeb?: () => void;
   className?: string;
 }
 
 /**
- * Full-screen minimalist dark overlay for Web <-> Desktop session handoff.
+ * Full-screen minimalist dark overlay for launching / switching to SimMaster Desktop.
  * Uses clean rounded borders and translucent glass surfaces.
+ * When `status === 'parked-in-desktop'`, only clicking `返回首页` dismisses the overlay.
  */
 export function DesktopHandoffOverlay({
   status,
-  payload = null,
   downloadUrl = DEFAULT_DESKTOP_RELEASES_URL,
-  arenaLabel,
-  seatLabel,
   onCancel,
   onReturnToMenu,
-  onResumeWeb,
+  onRetryWakeup,
   onDownloadDesktop,
   onContinueWeb,
   className = '',
 }: DesktopHandoffOverlayProps) {
+  const isEn = useAppStore((s) => s.language === 'en-US');
+
   useEffect(() => {
-    if (status === 'idle') return;
+    if (status === 'idle' || status === 'parked-in-desktop') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
       if (status === 'requesting') {
         onCancel?.();
       } else if (status === 'not-installed-fallback') {
-        (onContinueWeb ?? onResumeWeb ?? onCancel)?.();
+        (onContinueWeb ?? onCancel)?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [status, onCancel, onContinueWeb, onResumeWeb]);
+  }, [status, onCancel, onContinueWeb]);
 
   if (status === 'idle') return null;
-
-  const resolvedArena =
-    arenaLabel ?? (payload ? formatHandoffArenaLabelZh(payload.arenaId) : null);
-  const resolvedSeat =
-    seatLabel ??
-    (payload ? formatHandoffTeamLabelZh(payload.selectedTeam, payload.selectedRobotId) : null);
-  const resolvedFeature = payload ? formatHandoffFeatureLabelZh(payload.targetFeature) : null;
 
   const handleDownload = () => {
     if (onDownloadDesktop) {
@@ -87,11 +72,23 @@ export function DesktopHandoffOverlay({
     if (typeof window !== 'undefined' && typeof window.open === 'function' && downloadUrl) {
       window.open(downloadUrl, '_blank', 'noopener,noreferrer');
     }
-    st.pushToast('info', DESKTOP_CLIENT_DOWNLOAD_TOAST);
+    st.pushToast('info', isEn ? 'Opened SimMaster Desktop download page' : DESKTOP_CLIENT_DOWNLOAD_TOAST);
   };
 
   const handleContinueWeb = () => {
-    (onContinueWeb ?? onResumeWeb ?? onCancel)?.();
+    (onContinueWeb ?? onCancel)?.();
+  };
+
+  const handleRetryWakeup = () => {
+    if (onRetryWakeup) {
+      onRetryWakeup();
+      return;
+    }
+    const st = useAppStore.getState();
+    const fn = st.commands.launchLocalEngine ?? st.commands.wakeupLocalEngine;
+    if (fn) {
+      void fn();
+    }
   };
 
   const accentBarClass =
@@ -125,13 +122,13 @@ export function DesktopHandoffOverlay({
               id="sm-desktop-handoff-title"
               className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
             >
-              正在唤起桌面端…
+              {isEn ? 'Launching Desktop App…' : '正在唤起桌面端…'}
             </h2>
 
             <p className="mt-2 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-              {resolvedFeature
-                ? `正在唤起本地桌面端以接管「${resolvedFeature}」，请在系统提示中允许打开 SimMaster。`
-                : '正在唤起本地桌面端并同步当前会话状态，请在系统提示中允许打开 SimMaster。'}
+              {isEn
+                ? 'Please allow your browser or system prompt to open SimMaster Desktop.'
+                : '请在浏览器或系统弹窗中允许打开 SimMaster 桌面端。'}
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -142,7 +139,7 @@ export function DesktopHandoffOverlay({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold bg-[#00B4D8]/16 hover:bg-[#00B4D8]/26 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white transition-colors cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5 text-[#38C8E8]" />
-                <span>尚未安装？前往下载</span>
+                <span>{isEn ? 'Download Desktop' : '下载桌面端'}</span>
               </button>
               <button
                 type="button"
@@ -151,7 +148,7 @@ export function DesktopHandoffOverlay({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-medium bg-[#142033] hover:bg-[#1C2D45] border border-[#2F4663] text-[#D7E6F6] transition-colors cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
-                <span>取消</span>
+                <span>{isEn ? 'Cancel' : '取消'}</span>
               </button>
             </div>
           </div>
@@ -168,56 +165,25 @@ export function DesktopHandoffOverlay({
                   id="sm-desktop-handoff-title"
                   className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
                 >
-                  当前会话已切至桌面端运行
+                  {isEn ? 'Switched to Desktop App' : '已切换至桌面端'}
                 </h2>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-                  网页端已终止当前对局与连接，请直接在桌面端继续操作。
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#9BB0C9]">
+                  {isEn
+                    ? 'The web session has stopped and disconnected from multiplayer. Please continue in SimMaster Desktop.'
+                    : '网页端已停止运行并断开联机，请在桌面端中继续使用。'}
                 </p>
               </div>
             </div>
 
-            {(resolvedArena || resolvedSeat || payload?.roomCode || resolvedFeature) && (
-              <div className="mt-4 rounded-lg bg-[#09101C]/90 border border-[#22354D] px-3.5 py-2.5 text-[12px]">
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                  {resolvedArena && (
-                    <div className="min-w-0">
-                      <span className="text-[#6E86A3]">赛场</span>
-                      <div className="truncate font-medium text-[#E5F0FB]">{resolvedArena}</div>
-                    </div>
-                  )}
-                  {resolvedSeat && (
-                    <div className="min-w-0">
-                      <span className="text-[#6E86A3]">席位</span>
-                      <div className="truncate font-medium text-[#E5F0FB]">{resolvedSeat}</div>
-                    </div>
-                  )}
-                  {resolvedFeature && (
-                    <div className="min-w-0">
-                      <span className="text-[#6E86A3]">运行模块</span>
-                      <div className="truncate font-medium text-[#7CE6FC]">{resolvedFeature}</div>
-                    </div>
-                  )}
-                  {payload?.roomCode && (
-                    <div className="min-w-0">
-                      <span className="text-[#6E86A3]">房间号</span>
-                      <div className="truncate font-semibold text-[#7CE6FC] sm-mono">
-                        {payload.roomCode}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             <div className="mt-5 flex items-center justify-end">
               <button
                 type="button"
-                onClick={onReturnToMenu ?? onResumeWeb}
+                onClick={onReturnToMenu}
                 data-handoff-action="return-menu"
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#009EC0] hover:bg-[#14C1E6] active:bg-[#0086A3] text-[#051018] shadow-[0_6px_20px_rgba(0,180,216,0.28)] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
-                <span>返回主菜单</span>
+                <span>{isEn ? 'Return to Home' : '返回首页'}</span>
               </button>
             </div>
           </div>
@@ -234,38 +200,44 @@ export function DesktopHandoffOverlay({
                   id="sm-desktop-handoff-title"
                   className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
                 >
-                  未检测到运行中的桌面端
+                  {isEn ? 'SimMaster Desktop Not Detected' : '未检测到 SimMaster 桌面端'}
                 </h2>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-                  下载并启动 SimMaster 桌面端即可使用本地电控仿真、传感器接入与原生渲染功能，也可继续留在网页端运行。
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#9BB0C9]">
+                  {isEn
+                    ? 'Download and install the desktop app, retry launching, or continue using the web version.'
+                    : '请先下载安装桌面端，或重新尝试唤起；也可以继续使用网页端。'}
                 </p>
               </div>
             </div>
 
-            {resolvedFeature && (
-              <div className="mt-3.5 flex items-center gap-2 rounded-lg bg-[#09101C]/85 border border-[#22354D] px-3 py-2 text-[12px] text-[#B8CCE0]">
-                <MonitorUp className="h-3.5 w-3.5 shrink-0 text-[#52D6F5]" />
-                <span className="truncate">当前请求模块：{resolvedFeature}</span>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  data-handoff-action="download-desktop"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#009EC0] hover:bg-[#14C1E6] active:bg-[#0086A3] text-[#051018] shadow-[0_6px_18px_rgba(0,180,216,0.24)] transition-colors cursor-pointer"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>{isEn ? 'Download Desktop' : '下载桌面端'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRetryWakeup}
+                  data-handoff-action="retry-wakeup"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#00B4D8]/16 hover:bg-[#00B4D8]/26 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white transition-colors cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5 text-[#38C8E8]" />
+                  <span>{isEn ? 'Retry Launch' : '重新唤起'}</span>
+                </button>
               </div>
-            )}
-
-            <div className="mt-5 flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleDownload}
-                data-handoff-action="download-desktop"
-                className="flex-1 min-w-[148px] inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#009EC0] hover:bg-[#14C1E6] active:bg-[#0086A3] text-[#051018] shadow-[0_6px_18px_rgba(0,180,216,0.24)] transition-colors cursor-pointer"
-              >
-                <Download className="h-4 w-4" />
-                <span>下载桌面端</span>
-              </button>
               <button
                 type="button"
                 onClick={handleContinueWeb}
                 data-handoff-action="continue-web"
-                className="flex-1 min-w-[148px] inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-medium bg-[#152236] hover:bg-[#1D2F4A] border border-[#314A68] text-[#E4EEF9] transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-medium bg-[#152236] hover:bg-[#1D2F4A] border border-[#314A68] text-[#D7E6F6] transition-colors cursor-pointer"
               >
-                <span>继续在网页端使用</span>
+                <span>{isEn ? 'Continue on Web' : '继续使用网页端'}</span>
               </button>
             </div>
           </div>

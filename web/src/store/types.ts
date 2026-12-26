@@ -34,20 +34,14 @@ import type {
   PersistedSessionSnapshot,
   PersistedSessionState,
 } from '@/contracts/SessionPersistenceTypes';
-import type {
-  DesktopHandoffPayload,
-  DesktopHandoffState,
-  DesktopHandoffTargetFeature,
-} from '@/app/desktopHandoff';
+import type { DesktopHandoffState } from '@/app/desktopHandoff';
 import type { DesktopUpdateStage } from '@/ui/common/DesktopUpdateBanner';
 import type { LanguagePreference } from '@/i18n';
 
 export type {
   AppScreen,
   BootRestoreDecision,
-  DesktopHandoffPayload,
   DesktopHandoffState,
-  DesktopHandoffTargetFeature,
   PersistedScreen,
   PersistedSessionSnapshot,
   PersistedSessionState,
@@ -219,8 +213,8 @@ export interface RobotPhysicsParamsPatch {
  * local engine, asset manager, and offline logger services.
  */
 export interface AppCommandBus {
-  wakeupLocalEngine?: (targetFeature?: DesktopHandoffTargetFeature) => Promise<void> | void;
-  launchLocalEngine?: (targetFeature?: DesktopHandoffTargetFeature) => Promise<void> | void;
+  wakeupLocalEngine?: () => Promise<void> | void;
+  launchLocalEngine?: () => Promise<void> | void;
   openDesktopDownload?: () => void;
   reclaimFromDesktop?: () => void;
   cancelDesktopHandoff?: () => void;

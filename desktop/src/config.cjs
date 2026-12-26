@@ -94,7 +94,7 @@ function parseCliArgs(argv) {
 
 /**
  * Parses `simmaster://launch` and `simmaster://join?code=XXXXXX` deep links.
- * Returns null for invalid or unsupported schemes.
+ * Returns null for invalid or unsupported schemes/actions.
  */
 function parseDeepLinkUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return null;
@@ -109,12 +109,12 @@ function parseDeepLinkUrl(rawUrl) {
   if (parsed.protocol !== 'simmaster:') return null;
 
   const action = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
-  const params = {};
-  for (const [k, v] of parsed.searchParams.entries()) {
-    params[k] = v;
-  }
 
   if (action === 'join') {
+    const params = {};
+    for (const [k, v] of parsed.searchParams.entries()) {
+      params[k] = v;
+    }
     const code = typeof params.code === 'string' ? params.code.trim().toUpperCase() : '';
     return {
       url: trimmed,
@@ -129,25 +129,17 @@ function parseDeepLinkUrl(rawUrl) {
 
   if (action === 'launch' || action === '') {
     return {
-      url: trimmed,
+      url: 'simmaster://launch',
       raw: trimmed,
       action: 'launch',
       code: null,
-      arena: params.arena || null,
-      host: params.host || null,
-      params,
+      arena: null,
+      host: null,
+      params: {},
     };
   }
 
-  return {
-    url: trimmed,
-    raw: trimmed,
-    action,
-    code: params.code ? params.code.trim().toUpperCase() : null,
-    arena: params.arena || null,
-    host: params.host || null,
-    params,
-  };
+  return null;
 }
 
 /**

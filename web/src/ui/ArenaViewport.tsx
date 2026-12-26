@@ -173,6 +173,7 @@ export function ArenaViewport() {
   const lease = useAppStore((s) => s.lease);
   const sensorsStatus = useAppStore((s) => s.sensorsStatus);
   const openOverlays = useAppStore((s) => s.openOverlays);
+  const desktopHandoffStatus = useAppStore((s) => s.desktopHandoffState.status);
   const currentRoom = useAppStore((s) => s.currentRoom);
   const identity = useAppStore((s) => s.identity);
   const hostMigration = useAppStore((s) => s.hostMigration);
@@ -505,7 +506,7 @@ export function ArenaViewport() {
       snapshot.stage !== MatchStage.Settlement,
   );
   const anyModalOpen =
-    !isArenaScreen || openOverlays.settings || openOverlays.playerSettings ||
+    !isArenaScreen || desktopHandoffStatus !== 'idle' || openOverlays.settings || openOverlays.playerSettings ||
     openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
     bigMapOpen || isDeadRespawnOverlayOpen;
   const localOutOfCombatSeconds = localMatchRobot?.outOfCombatSeconds ?? 0;

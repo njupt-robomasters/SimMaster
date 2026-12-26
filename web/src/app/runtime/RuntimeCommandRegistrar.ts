@@ -172,6 +172,7 @@ function buildEngineAndHardwareCommands(
 ): Partial<AppCommandBus> {
   return {
     wakeupLocalEngine: () => deps.engineBridge.wakeupLocalEngine(),
+    launchLocalEngine: () => deps.engineBridge.launchLocalEngine(),
     openDesktopDownload: () => deps.engineBridge.openDesktopDownload(),
     requestControlTakeover: () => deps.engineBridge.requestControlTakeover(),
     switchRenderBackend: (backendId) => deps.engineBridge.switchRenderBackend(backendId),
@@ -241,6 +242,7 @@ function buildSessionAndArenaCommands(
         }
         useAppStore.getState().setCurrentRoom(null);
       }
+      deps.session.stopArena?.();
       useAppStore.getState().setScreen('menu');
     },
 

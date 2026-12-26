@@ -1622,23 +1622,34 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     expect(canRobotUseLocalSupplyZone(capturedOutpostSnap, redOutpostRobot)).toBe(false);
   });
 
-  it('Wave 6B: mounts DesktopUpdateBanner & DesktopHandoffOverlay in App and wires zero-conflict Web <-> Desktop handoff + low-version detection', async () => {
-    // 1. Web low-version detection on engine.welcome + auto-parking + reclaim
+  it('Wave 6B: mounts DesktopUpdateBanner & DesktopHandoffOverlay in App with zero-parameter simmaster://launch, strict button-only dismissal, and low-version detection', async () => {
+    // 1. Web low-version detection on engine.welcome + full parking + button-only return to home
     const subscribers: Array<(snap: unknown) => void> = [];
     const triggeredUris: string[] = [];
-    const selectSeatSpy = vi.fn().mockImplementation(async (robotId: number, role: 0 | 1) => {
-      if (role === 1 || robotId === 0) {
-        useAppStore.getState().setSelectedTeam('spectator');
-        useAppStore.getState().setSelectedRobotId(0);
-      }
-    });
-    useAppStore.getState().registerCommands({ selectSeat: selectSeatSpy });
+    const leaveRoomSpy = vi.fn().mockResolvedValue(undefined);
+    const parkSessionSpy = vi.fn();
+    useAppStore.getState().registerCommands({ leaveRoom: leaveRoomSpy });
     useAppStore.getState().setArenaId('rmul2027_3v3');
     useAppStore.getState().setVenueId('none');
     useAppStore.getState().setSelectedTeam('red');
     useAppStore.getState().setSelectedRobotId(3);
     useAppStore.getState().setSelectedProfileId('wheel_leg');
     useAppStore.getState().setScreen('arena');
+    useAppStore.getState().setCurrentRoom({
+      roomId: 'room-w6b',
+      roomCode: '112233',
+      roomName: 'Test Room',
+      hostName: 'Host',
+      arenaId: 'rmul2027_3v3',
+      venueId: 'none',
+      format: '3V3',
+      memberCount: 2,
+      maxMembers: 6,
+      hasPassword: false,
+      allowDirectControl: true,
+      source: 'webrtc-public',
+      lastSeenMs: Date.now(),
+    });
 
     const fakeEngine = {
       subscribe: vi.fn((cb: (snap: unknown) => void) => {
@@ -1649,6 +1660,7 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       onMcuHilStatus: vi.fn(() => () => {}),
       probeAndConnect: vi.fn().mockResolvedValue(null),
       sensorsWslList: vi.fn().mockResolvedValue({ distros: [], selectedDistro: '' }),
+      disconnect: vi.fn(),
       isConnected: vi.fn().mockReturnValue(false),
     };
 
@@ -1657,24 +1669,22 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       appVersion: 'v0.14.0',
       handoffTimeoutMs: 6000,
       triggerProtocolUri: (uri) => triggeredUris.push(uri),
+      onParkWebSession: parkSessionSpy,
     });
     bridge.bind();
 
-    // Launch handoff from Web -> requests simmaster://handoff?... and shows overlay
+    // Launch Desktop from Web -> requests plain zero-parameter simmaster://launch and shows overlay
     const container = mount(React.createElement(App));
     await act(async () => {
-      await bridge.wakeupLocalEngine('mcu');
+      await bridge.wakeupLocalEngine();
       await vi.dynamicImportSettled();
     });
 
-    expect(triggeredUris).toHaveLength(1);
-    expect(triggeredUris[0]).toContain('simmaster://handoff?');
-    expect(triggeredUris[0]).toContain('a=rmul2027_3v3');
-    expect(triggeredUris[0]).toContain('feat=mcu');
+    expect(triggeredUris).toEqual(['simmaster://launch']);
     expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
     expect(container.querySelector('[data-desktop-handoff-overlay="requesting"]')).not.toBeNull();
 
-    // Simulate older Desktop engine v0.13.0 coming online -> parks Web into spectator + populates outdated Desktop notice
+    // Simulate older Desktop engine v0.13.0 coming online -> parks Web completely + populates outdated Desktop notice
     act(() => {
       subscribers[0]?.({
         status: 'connected',
@@ -1693,11 +1703,15 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     });
 
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+    expect(parkSessionSpy).toHaveBeenCalledTimes(1);
+    expect(leaveRoomSpy).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().currentRoom).toBeNull();
     expect(useAppStore.getState().selectedTeam).toBe('spectator');
     expect(useAppStore.getState().selectedRobotId).toBe(0);
     expect(useAppStore.getState().screen).toBe('menu');
     expect(audioManager.getState().muted).toBe(true);
-    expect(container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]')).not.toBeNull();
+    const parkedOverlay = container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]') as HTMLElement | null;
+    expect(parkedOverlay).not.toBeNull();
 
     // Web detected Desktop v0.13.0 < Web v0.14.0 -> desktopUpdateState populated
     expect(useAppStore.getState().desktopUpdateState).toMatchObject({
@@ -1706,17 +1720,23 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       latestVersion: 'v0.14.0',
     });
 
-    // Click 「返回主菜单」 -> closes overlay, stays on Main Menu, and restores audio mute state
-    click(container.querySelector('[data-handoff-action="return-menu"]'));
+    // ESC key AND backdrop click MUST NOT dismiss parked-in-desktop
+    pressEscape();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+    expect(container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]')).not.toBeNull();
+    click(parkedOverlay);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+
+    // Click 「返回首页」 -> closes overlay, stays on home menu, and restores audio mute state
+    const returnBtn = container.querySelector('[data-handoff-action="return-menu"]');
+    expect(returnBtn?.textContent).toContain('返回首页');
+    click(returnBtn);
     expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
     expect(useAppStore.getState().screen).toBe('menu');
     expect(audioManager.getState().muted).toBe(false);
     expect(container.querySelector('[data-desktop-handoff-overlay]')).toBeNull();
 
-    // Switch back to Main Menu -> DesktopUpdateBanner mounts cleanly and supports 「稍后再说」
-    act(() => {
-      useAppStore.getState().setScreen('menu');
-    });
+    // Main Menu -> DesktopUpdateBanner mounts cleanly and supports 「稍后再说」
     const banner = container.querySelector('[data-desktop-update-banner]');
     expect(banner).not.toBeNull();
     expect(banner!.textContent).toContain('发现新版本 v0.14.0');
@@ -1725,13 +1745,11 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     expect(container.querySelector('[data-desktop-update-banner]')).toBeNull();
     expect(useAppStore.getState().desktopUpdateState?.dismissed).toBe(true);
 
-    // 2. Desktop incoming handoff & release update banner wiring
+    // 2. Desktop release update banner wiring inside Electron shell
     bridge.dispose();
     useAppStore.getState().resetStore();
 
-    let incomingHandoffCb: ((payload: { url: string }) => void) | null = null;
     let updateStateCb: ((state: unknown) => void) | null = null;
-    const sendHandoffAck = vi.fn();
     const downloadAndInstallUpdate = vi.fn().mockResolvedValue({ ok: true, restarting: true });
     const fakeDesktopShell = {
       isElectron: () => true,
@@ -1743,11 +1761,6 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
-        onIncomingHandoff: (cb: (payload: { url: string }) => void) => {
-          incomingHandoffCb = cb;
-          return () => {};
-        },
-        sendHandoffAck,
         onUpdateState: (cb: (state: unknown) => void) => {
           updateStateCb = cb;
           return () => {};
@@ -1785,44 +1798,49 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     click(autoBtn);
     expect(downloadAndInstallUpdate).toHaveBeenCalledTimes(1);
 
-    // Simulate incoming simmaster://handoff?... from Web browser
-    act(() => {
-      incomingHandoffCb?.({ url: triggeredUris[0] });
-    });
-
-    const hydrated = useAppStore.getState();
-    expect(hydrated.arenaId).toBe('rmul2027_3v3');
-    expect(hydrated.venueId).toBe('none');
-    expect(hydrated.selectedTeam).toBe('red');
-    expect(hydrated.selectedRobotId).toBe(3);
-    expect(hydrated.selectedProfileId).toBe('wheel_leg');
-    expect(hydrated.screen).toBe('arena');
-    expect(sendHandoffAck).toHaveBeenCalledTimes(1);
-    expect(
-      hydrated.toastNotifications.some((t) => t.message === '已从网页端接管会话'),
-    ).toBe(true);
-
     desktopBridge.dispose();
   });
 
-  it('Wave 6B: transitions handoff to not-installed-fallback cleanly when Desktop does not respond within timeout', async () => {
+  it('Wave 6B: transitions to not-installed-fallback on timeout and supports retry-wakeup via plain simmaster://launch', async () => {
     vi.useFakeTimers();
     try {
+      const triggeredUris: string[] = [];
       const fakeEngine = {
+        subscribe: vi.fn(() => () => {}),
+        onStatePush: vi.fn(() => () => {}),
+        onMcuHilStatus: vi.fn(() => () => {}),
         probeAndConnect: vi.fn().mockResolvedValue(null),
         isConnected: vi.fn().mockReturnValue(false),
       };
       const bridge = new LocalEngineBridge({
         localEngine: fakeEngine as never,
         handoffTimeoutMs: 6000,
-        triggerProtocolUri: () => {},
+        triggerProtocolUri: (uri) => triggeredUris.push(uri),
       });
+      bridge.bind();
 
-      await bridge.wakeupLocalEngine('sensors');
+      const container = mount(React.createElement(App));
+      await act(async () => {
+        await bridge.wakeupLocalEngine();
+        await vi.dynamicImportSettled();
+      });
       expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
+      expect(triggeredUris).toEqual(['simmaster://launch']);
 
-      vi.advanceTimersByTime(6000);
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
       expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
+      const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]');
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn!.textContent).toContain('重新唤起');
+
+      await act(async () => {
+        click(retryBtn);
+        await Promise.resolve();
+      });
+      expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
+      expect(triggeredUris).toEqual(['simmaster://launch', 'simmaster://launch']);
 
       bridge.reclaimFromDesktop();
       expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');

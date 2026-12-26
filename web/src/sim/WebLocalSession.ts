@@ -2619,6 +2619,50 @@ export class WebLocalSession implements ISimulationSession {
     return this.clockIsolator.getStats(this.physics.engineBackend);
   }
 
+  /**
+   * Stops active arena simulation, cancels any in-flight arena load, clears transient
+   * combat/ballistics state, releases the local robot seat, and terminates the MuJoCo WASM
+   * worker cleanly while keeping the session reusable for future `startArena()` calls.
+   */
+  stopArena(): void {
+    this.transitionToken += 1;
+    if (this.rafHandle !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.rafHandle);
+      this.rafHandle = null;
+    }
+    this.isSpectator = true;
+    this.localRobotId = 0;
+    this.observedRobotId = 0;
+    this.pilotedRobotIds.clear();
+    this.authoritativeMatchTick = null;
+    this.ballistics.clear();
+    this.lastShotSpeedByRobot.clear();
+    this.clockIsolator.reset();
+    this.autoAimer.release();
+    this.lastAutoAim = null;
+    this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
+    this.lastArmorHits = [];
+    this.externalChassisEnergy = null;
+    this.fireCooldownSec = 0;
+    this.fireTriggerBufferSec = 0;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
+    this.pendingRuneMask = 0;
+    this.runeRetryClockSec = 0;
+    this.powerRuneKeyHeld = false;
+    this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: 3 };
+    this.lastExternalInputCameraMode = 3;
+    this.programmaticCameraLock = null;
+    this.camera.setOrbitMenuActive(true);
+    this.physics.dispose();
+    const fb = this.physics.getFallbackWorld();
+    for (const r of fb.getAllRobotStates()) {
+      fb.removeRobot(r.robotId);
+    }
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
   dispose(): void {
     this.disposed = true;
     if (this.rafHandle !== null && typeof cancelAnimationFrame === 'function') {
