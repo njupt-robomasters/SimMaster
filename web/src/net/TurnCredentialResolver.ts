@@ -26,6 +26,7 @@ const LEGACY_DEFAULT_STUN_URLS = new Set<string>([
 ]);
 
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
+export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
 
 export const DEFAULT_TURN_CONFIG: TurnConfig = {
   mode: 'none',
@@ -68,6 +69,7 @@ export interface ResolveIceOptions {
   nowMs?: number;
   subtle?: SubtleCrypto | null;
   forceRefresh?: boolean;
+  timeoutMs?: number;
 }
 
 function normalizeStunUrls(urls: string[] | undefined): string[] {
@@ -231,52 +233,93 @@ export async function resolveIceServers(
     };
   }
 
-  try {
-    const res = await fetchFn(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        playerId: sanitizePeerIdForTurn(peerId),
-        ...(options.turnstileToken ? { turnstileToken: options.turnstileToken } : {}),
-      }),
-    });
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TURN_FETCH_TIMEOUT_MS;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  const timeoutId =
+    controller !== null
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
 
-    const data = (await res.json().catch(() => ({}))) as CfTurnResponse;
-    if (!res.ok) {
+  try {
+    const doFetch = async (): Promise<ResolvedIceConfig> => {
+      const res = await fetchFn(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId: sanitizePeerIdForTurn(peerId),
+          ...(options.turnstileToken ? { turnstileToken: options.turnstileToken } : {}),
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as CfTurnResponse;
+      if (!res.ok) {
+        return {
+          iceServers: baseServers,
+          mode: 'cf-functions',
+          turnActive: false,
+          expiresAtUnixSec: null,
+          error: data.error || `HTTP_${res.status}`,
+        };
+      }
+
+      const remoteServers = Array.isArray(data.iceServers) ? data.iceServers : [];
+      const hasTurn = remoteServers.length > 0;
+      const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
+      const expiresAtUnixSec =
+        typeof data.expiresAtUnixSec === 'number'
+          ? data.expiresAtUnixSec
+          : typeof data.ttlSeconds === 'number'
+            ? nowSec + data.ttlSeconds
+            : nowSec + DEFAULT_TURN_TTL_SECONDS;
+
       return {
-        iceServers: baseServers,
+        iceServers: [...baseServers, ...remoteServers],
         mode: 'cf-functions',
-        turnActive: false,
-        expiresAtUnixSec: null,
-        error: data.error || `HTTP_${res.status}`,
+        turnActive: hasTurn,
+        expiresAtUnixSec: hasTurn ? expiresAtUnixSec : null,
+        error: hasTurn ? undefined : 'EMPTY_ICE_SERVERS',
       };
+    };
+
+    const fetchPromise = doFetch();
+    if (!controller) {
+      return await fetchPromise;
     }
 
-    const remoteServers = Array.isArray(data.iceServers) ? data.iceServers : [];
-    const hasTurn = remoteServers.length > 0;
-    const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
-    const expiresAtUnixSec =
-      typeof data.expiresAtUnixSec === 'number'
-        ? data.expiresAtUnixSec
-        : typeof data.ttlSeconds === 'number'
-          ? nowSec + data.ttlSeconds
-          : nowSec + DEFAULT_TURN_TTL_SECONDS;
-
-    return {
-      iceServers: [...baseServers, ...remoteServers],
-      mode: 'cf-functions',
-      turnActive: hasTurn,
-      expiresAtUnixSec: hasTurn ? expiresAtUnixSec : null,
-      error: hasTurn ? undefined : 'EMPTY_ICE_SERVERS',
-    };
+    // Prevent unhandled rejections if fetch rejects after timeout race settles.
+    void fetchPromise.catch(() => {});
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      if (controller.signal.aborted) {
+        reject(new Error('TURN_FETCH_TIMEOUT'));
+        return;
+      }
+      controller.signal.addEventListener(
+        'abort',
+        () => reject(new Error('TURN_FETCH_TIMEOUT')),
+        { once: true },
+      );
+    });
+    return await Promise.race([fetchPromise, abortPromise]);
   } catch (err) {
     return {
       iceServers: baseServers,
       mode: 'cf-functions',
       turnActive: false,
       expiresAtUnixSec: null,
-      error: err instanceof Error ? err.message : String(err),
+      error: timedOut ? 'TURN_FETCH_TIMEOUT' : err instanceof Error ? err.message : String(err),
     };
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 

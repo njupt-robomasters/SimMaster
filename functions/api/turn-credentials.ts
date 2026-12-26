@@ -52,26 +52,37 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
       return jsonResponse({ error: 'TURN_NOT_CONFIGURED' }, 503);
     }
 
-    let body: { playerId?: string; turnstileToken?: string } = {};
+    let body: Record<string, unknown> = {};
     try {
-      body = (await request.json()) as typeof body;
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
     } catch {
-      // allow empty JSON body
+      // allow empty or invalid JSON body
     }
 
+    const turnstileToken =
+      typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
+
     if (env.TURNSTILE_SECRET_KEY) {
-      if (!body.turnstileToken) {
+      if (!turnstileToken) {
         return jsonResponse({ error: 'TURNSTILE_REQUIRED' }, 403);
       }
       const form = new URLSearchParams();
       form.set('secret', env.TURNSTILE_SECRET_KEY);
-      form.set('response', body.turnstileToken);
+      form.set('response', turnstileToken);
+      const clientIp = request.headers.get('CF-Connecting-IP')?.trim();
+      if (clientIp) {
+        form.set('remoteip', clientIp);
+      }
 
       let verifyJson: { success?: boolean };
       try {
         const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
           method: 'POST',
           body: form,
+          signal: AbortSignal.timeout(4000),
         });
         if (!verifyRes.ok) {
           return jsonResponse({ error: 'TURNSTILE_VERIFY_ERROR' }, 502);
@@ -81,14 +92,15 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         return jsonResponse({ error: 'TURNSTILE_VERIFY_ERROR' }, 502);
       }
 
-      if (!verifyJson.success) {
+      if (!verifyJson || verifyJson.success !== true) {
         return jsonResponse({ error: 'TURNSTILE_FAILED' }, 403);
       }
     }
 
     const ttlSeconds = 3600;
     const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
-    const safeId = (body.playerId || 'guest').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+    const rawPlayerId = typeof body.playerId === 'string' ? body.playerId : '';
+    const safeId = rawPlayerId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'guest';
     const username = `${expiry}:${safeId}`;
 
     const enc = new TextEncoder();

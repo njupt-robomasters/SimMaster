@@ -26,6 +26,7 @@ const PRESENCE_REPLY_COOLDOWN_MS = 500;
 const MAX_PENDING_REMOTE_CANDIDATES = 128;
 const MAX_CACHED_LOCAL_CANDIDATES = 64;
 const MAX_SEEN_MSG_IDS_PER_PEER = 512;
+const MAX_UNRELIABLE_BUFFERED_BYTES = 64 * 1024;
 
 export interface DirectMqttSignalingDiagnostics {
   connectedBrokers: number;
@@ -70,6 +71,7 @@ type SignalingWireMessage =
   | { t: 'offer'; id: number; from: string; to: string; gen: number; sdp: string }
   | { t: 'answer'; id: number; from: string; to: string; gen: number; sdp: string }
   | { t: 'ice'; id: number; from: string; to: string; gen: number; candidate: RTCIceCandidateInit }
+  | { t: 'ice-restart-req'; id: number; from: string; to: string; gen: number }
   | { t: 'bye'; id: number; from: string; to?: string };
 
 interface PeerSession {
@@ -140,6 +142,7 @@ export class DirectMqttSignalingTransport {
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private networkWatcher: OnlineNetworkWatcher | null = null;
+  private pageHideListener: (() => void) | null = null;
   private nextMsgId = 1;
   private started = false;
   private closed = false;
@@ -294,6 +297,22 @@ export class DirectMqttSignalingTransport {
         this.triggerSelfHeal();
       },
     });
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this.pageHideListener = () => {
+        if (this.closed) return;
+        this.publishToAllBrokers(
+          this.presenceTopic,
+          JSON.stringify({
+            t: 'bye',
+            id: this.nextMsgId++,
+            from: this.selfId,
+          } satisfies SignalingWireMessage),
+          true,
+        );
+      };
+      window.addEventListener('pagehide', this.pageHideListener);
+    }
   }
 
   send(channel: DataChannelIndex, payload: Uint8Array, targetPeerId?: string): void {
@@ -312,6 +331,13 @@ export class DirectMqttSignalingTransport {
     if (!session || !session.joinedNotified) return;
     const dc = session.channels[channel];
     if (!dc || dc.readyState !== 'open') return;
+    if (
+      (channel === 0 || channel === 1) &&
+      typeof dc.bufferedAmount === 'number' &&
+      dc.bufferedAmount > MAX_UNRELIABLE_BUFFERED_BYTES
+    ) {
+      return;
+    }
     try {
       const copy = new Uint8Array(payload.byteLength);
       copy.set(payload);
@@ -319,6 +345,20 @@ export class DirectMqttSignalingTransport {
     } catch {
       // Peer DataChannel may have closed mid-send.
     }
+  }
+
+  /**
+   * Cleanly closes and removes a single peer session (e.g. on eviction/kick).
+   */
+  disconnectPeer(peerId: string): void {
+    if (this.closed || !peerId) return;
+    const session = this.sessions.get(peerId);
+    if (!session) return;
+    this.sendPeerSignal(peerId, { t: 'bye' });
+    this.discoveredPeers.delete(peerId);
+    this.failedIcePeers.delete(peerId);
+    this.lastPresenceReplyByPeer.delete(peerId);
+    this.teardownAndNotifyPeerLeave(peerId);
   }
 
   reannouncePresence(): void {
@@ -336,6 +376,7 @@ export class DirectMqttSignalingTransport {
       const session = this.sessions.get(peerId);
       if (!session) continue;
       if (!session.polite) {
+        session.lastOfferSentMs = this.nowFn();
         this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, true));
         restarted.push(peerId);
       } else {
@@ -346,6 +387,8 @@ export class DirectMqttSignalingTransport {
             // ignore
           }
         }
+        const activeGen = session.remoteGen || session.gen;
+        this.sendPeerSignal(peerId, { t: 'ice-restart-req', gen: activeGen });
         this.sendPresenceReply(peerId, true);
         restarted.push(peerId);
       }
@@ -406,6 +449,14 @@ export class DirectMqttSignalingTransport {
     }
     this.networkWatcher?.dispose();
     this.networkWatcher = null;
+    if (
+      this.pageHideListener &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('pagehide', this.pageHideListener);
+      this.pageHideListener = null;
+    }
 
     // Best-effort bye notification so remote peers close cleanly without waiting for timeout.
     this.publishToAllBrokers(
@@ -475,6 +526,7 @@ export class DirectMqttSignalingTransport {
       | { t: 'offer'; gen: number; sdp: string }
       | { t: 'answer'; gen: number; sdp: string }
       | { t: 'ice'; gen: number; candidate: RTCIceCandidateInit }
+      | { t: 'ice-restart-req'; gen: number }
       | { t: 'bye' },
   ): void {
     if (this.closed) return;
@@ -487,7 +539,9 @@ export class DirectMqttSignalingTransport {
             ? { t: 'answer', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen, sdp: body.sdp }
             : body.t === 'ice'
               ? { t: 'ice', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen, candidate: body.candidate }
-              : { t: 'bye', id: this.nextMsgId++, from: this.selfId, to: peerId };
+              : body.t === 'ice-restart-req'
+                ? { t: 'ice-restart-req', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen }
+                : { t: 'bye', id: this.nextMsgId++, from: this.selfId, to: peerId };
     this.publishToAllBrokers(this.peerInboxTopic(peerId), JSON.stringify(msg));
   }
 
@@ -568,15 +622,71 @@ export class DirectMqttSignalingTransport {
           }
         }
         return;
+      case 'ice-restart-req':
+        if (typeof parsed.gen === 'number') {
+          this.handleIceRestartRequest(from, parsed.gen);
+        }
+        return;
       case 'bye':
         this.handlePeerBye(from);
         return;
     }
   }
 
+  private isSessionTransportHealthy(session: PeerSession): boolean {
+    const pcState = session.pc.connectionState;
+    const iceState = session.pc.iceConnectionState;
+    const ch3Open = session.channels[3]?.readyState === 'open';
+    return (
+      session.joinedNotified &&
+      ch3Open &&
+      pcState !== 'disconnected' &&
+      pcState !== 'failed' &&
+      pcState !== 'closed' &&
+      iceState !== 'disconnected' &&
+      iceState !== 'failed' &&
+      iceState !== 'closed'
+    );
+  }
+
+  private handleIceRestartRequest(peerId: string, _requestedGen: number): void {
+    this.discoveredPeers.add(peerId);
+    const existing = this.sessions.get(peerId);
+    if (!existing) {
+      const session = this.ensurePeerSession(peerId);
+      if (session && !session.polite && !session.offerInitiated) {
+        session.offerInitiated = true;
+        session.lastOfferSentMs = this.nowFn();
+        this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, false));
+      }
+      return;
+    }
+    if (existing.polite) return;
+
+    const pcState = existing.pc.connectionState;
+    const iceState = existing.pc.iceConnectionState;
+    if (pcState === 'closed' || iceState === 'closed') {
+      this.teardownAndNotifyPeerLeave(peerId);
+      const rebuilt = this.ensurePeerSession(peerId);
+      if (rebuilt && !rebuilt.polite) {
+        rebuilt.offerInitiated = true;
+        rebuilt.lastOfferSentMs = this.nowFn();
+        this.enqueuePeerSignal(rebuilt, () => this.createAndSendOffer(rebuilt, false));
+      }
+      return;
+    }
+
+    const now = this.nowFn();
+    if (now - existing.lastOfferSentMs < OFFER_RESEND_COOLDOWN_MS) return;
+    existing.offerInitiated = true;
+    existing.lastOfferSentMs = now;
+    this.enqueuePeerSignal(existing, () => this.createAndSendOffer(existing, true));
+  }
+
   private handlePresence(peerId: string, isReply: boolean): void {
     this.discoveredPeers.add(peerId);
-    if (!isReply) {
+    const existingBeforeReply = this.sessions.get(peerId);
+    if (!isReply && (!existingBeforeReply || !this.isSessionTransportHealthy(existingBeforeReply))) {
       // Reply immediately to the remote peer's unicast inbox for 1-RTT discovery.
       this.sendPresenceReply(peerId);
     }
@@ -589,23 +699,24 @@ export class DirectMqttSignalingTransport {
         this.teardownAndNotifyPeerLeave(peerId);
       } else {
         const now = this.nowFn();
-        if (!existing.polite && !existing.joinedNotified) {
+        if (!existing.polite) {
           if (
-            !existing.offerInitiated ||
-            pcState === 'failed' ||
-            iceState === 'failed'
+            !existing.joinedNotified &&
+            (!existing.offerInitiated || pcState === 'failed' || iceState === 'failed')
           ) {
             existing.offerInitiated = true;
+            existing.lastOfferSentMs = now;
             this.enqueuePeerSignal(existing, () =>
               this.createAndSendOffer(existing, pcState === 'failed' || iceState === 'failed'),
             );
           } else if (
             existing.pc.signalingState === 'have-local-offer' &&
-            !existing.pc.remoteDescription &&
+            existing.remoteDescGen < existing.gen &&
             existing.pc.localDescription?.sdp &&
             now - existing.lastOfferSentMs >= OFFER_RESEND_COOLDOWN_MS
           ) {
-            // Re-transmit unacknowledged offer + cached ICE candidates to recover dropped signaling packets.
+            // Re-transmit unacknowledged offer + cached ICE candidates to recover dropped signaling packets
+            // (covers both initial handshake and post-join ICE restart offers awaiting answer).
             existing.lastOfferSentMs = now;
             this.sendPeerSignal(peerId, {
               t: 'offer',
@@ -615,16 +726,14 @@ export class DirectMqttSignalingTransport {
             for (const cand of existing.localCandidates) {
               this.sendPeerSignal(peerId, { t: 'ice', gen: existing.gen, candidate: cand });
             }
+          } else if (
+            existing.joinedNotified &&
+            now - existing.lastOfferSentMs >= OFFER_RESEND_COOLDOWN_MS &&
+            (isReply || pcState === 'failed' || iceState === 'failed')
+          ) {
+            existing.lastOfferSentMs = now;
+            this.enqueuePeerSignal(existing, () => this.createAndSendOffer(existing, true));
           }
-        } else if (
-          !existing.polite &&
-          existing.joinedNotified &&
-          now - existing.lastOfferSentMs >= OFFER_RESEND_COOLDOWN_MS &&
-          (pcState === 'failed' ||
-            iceState === 'failed' ||
-            (isReply && (pcState === 'disconnected' || iceState === 'disconnected')))
-        ) {
-          this.enqueuePeerSignal(existing, () => this.createAndSendOffer(existing, true));
         }
         return;
       }
@@ -634,6 +743,7 @@ export class DirectMqttSignalingTransport {
     if (!session) return;
     if (!session.polite && !session.offerInitiated) {
       session.offerInitiated = true;
+      session.lastOfferSentMs = this.nowFn();
       this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, false));
     }
   }
@@ -712,12 +822,7 @@ export class DirectMqttSignalingTransport {
         };
         dc.onclose = () => {
           if (this.closed || this.sessions.get(peerId) !== session) return;
-          const pcState = session.pc.connectionState;
-          const iceState = session.pc.iceConnectionState;
-          if (
-            session.joinedNotified &&
-            (pcState === 'closed' || pcState === 'failed' || iceState === 'closed' || iceState === 'failed')
-          ) {
+          if (session.joinedNotified) {
             this.teardownAndNotifyPeerLeave(peerId);
           }
         };
@@ -801,6 +906,7 @@ export class DirectMqttSignalingTransport {
             curIce === 'failed'
           ) {
             if (!session.polite) {
+              session.lastOfferSentMs = this.nowFn();
               this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, true));
             } else {
               if (typeof pc.restartIce === 'function') {
@@ -810,6 +916,8 @@ export class DirectMqttSignalingTransport {
                   // ignore
                 }
               }
+              const activeGen = session.remoteGen || session.gen;
+              this.sendPeerSignal(peerId, { t: 'ice-restart-req', gen: activeGen });
               this.sendPresenceReply(peerId, true);
             }
           }
@@ -954,6 +1062,7 @@ export class DirectMqttSignalingTransport {
     }
 
     if (offerCollision && session.polite && pc.signalingState !== 'stable') {
+      session.localCandidates.length = 0;
       await pc.setLocalDescription({ type: 'rollback' } as RTCSessionDescriptionInit);
       if (this.closed || this.sessions.get(session.peerId) !== session) return;
     }
@@ -974,8 +1083,8 @@ export class DirectMqttSignalingTransport {
     if (answerSdp) {
       this.sendPeerSignal(session.peerId, { t: 'answer', gen: msg.gen, sdp: answerSdp });
     }
-    // If local ICE candidates were already cached (e.g. answering a retried offer), replay them immediately.
-    if (session.localCandidates.length > 0 && pc.iceGatheringState === 'complete') {
+    // Replay cached local ICE candidates immediately on offer retry regardless of iceGatheringState.
+    if (session.localCandidates.length > 0) {
       for (const cand of session.localCandidates) {
         this.sendPeerSignal(session.peerId, { t: 'ice', gen: msg.gen, candidate: cand });
       }

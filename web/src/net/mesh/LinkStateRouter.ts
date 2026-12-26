@@ -18,6 +18,14 @@ interface RouterScratchBuffers {
 
 const INF = Number.POSITIVE_INFINITY;
 const TRANSPORT_INDEX: Readonly<Record<LinkTransportKind, number>> = { lan: 0, ipv6: 1, 'ipv4-direct': 2, turn: 3 };
+const ROUTE_HYSTERESIS_MIN_IMPROVEMENT_MS = 15;
+const ROUTE_HYSTERESIS_MIN_IMPROVEMENT_RATIO = 0.15;
+
+function pathsEqual(a: readonly MeshNodeId[], b: readonly MeshNodeId[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 function allocateScratchBuffers(capacity: number): RouterScratchBuffers {
   const cap = Math.max(4, capacity);
@@ -107,6 +115,7 @@ export class LinkStateRouter {
   public getBufferCapacity(): number { return this.buf.capacity; }
   public getTagDirectory(): ReadonlyMap<number, MeshNodeId> { return this.tagToNode; }
   public getDirectNeighbors(): ReadonlyMap<MeshNodeId, DirectNeighborLink> { return this.directNeighbors; }
+  public hasDirectNeighbor(neighborId: MeshNodeId): boolean { return this.directNeighbors.has(neighborId); }
   public getLocalLsa(): LinkStateAdvertisement { return this.lsdb.get(this.selfId)!.lsa; }
   public getRoute(targetId: MeshNodeId): RoutingTableEntry | undefined { return this.routes.get(targetId); }
   public getRoutingTable(): ReadonlyMap<MeshNodeId, RoutingTableEntry> { return this.routes; }
@@ -251,6 +260,7 @@ export class LinkStateRouter {
     for (let i = 0; i < n; i++) { idToIdx.set(nodeIds[i], i); lsaList[i] = this.lsdb.get(nodeIds[i])!.lsa; }
 
     const srcIdx = idToIdx.get(this.selfId);
+    const prevRoutes = new Map(this.routes);
     this.routes.clear();
     this.state.lastComputedAtMs = nowMs;
     this.state.revision++;
@@ -330,12 +340,84 @@ export class LinkStateRouter {
       }
       revPath.reverse();
       if (revPath[0] !== srcIdx || revPath.length < 2) continue;
-      const path = revPath.map((idx) => nodeIds[idx]);
-      const hops = path.length - 1, relayCount = hops - 1;
-      const directTransport = relayCount === 0 && b.adjTr[srcIdx * n + v] >= 0 ? TRANSPORT_KINDS[b.adjTr[srcIdx * n + v]] : null;
-      const base = { targetId: nodeIds[v], nextHopId: path[1], path, hops, relayCount, estimatedRttMs: b.rtt[v], totalCostMs: b.dist[v], directTransport, usesTurn };
-      this.routes.set(nodeIds[v], { ...base, pathLabel: formatPeerPathLabel(base, nameOf) });
+      const targetId = nodeIds[v];
+      let chosenPath = revPath.map((idx) => nodeIds[idx]);
+      let chosenCost = b.dist[v];
+      let chosenRtt = b.rtt[v];
+      let chosenUsesTurn = usesTurn;
+      let chosenDirectTransport: LinkTransportKind | null =
+        chosenPath.length === 2 && b.adjTr[srcIdx * n + v] >= 0 ? TRANSPORT_KINDS[b.adjTr[srcIdx * n + v]] : null;
+
+      // Route-switch hysteresis: retain a still-valid prior path unless the new candidate path
+      // improves total cost by at least 15 ms or 15%, preventing RTT jitter flapping.
+      const prevRoute = prevRoutes.get(targetId);
+      if (prevRoute && !pathsEqual(prevRoute.path, chosenPath)) {
+        const prevEval = this.evaluateExistingPath(prevRoute.path, targetId, srcIdx, n, idToIdx, lsaList);
+        if (prevEval !== null) {
+          const improvementMs = prevEval.totalCostMs - chosenCost;
+          const improvementRatio = prevEval.totalCostMs > 0 ? improvementMs / prevEval.totalCostMs : 0;
+          const shouldSwitch =
+            improvementMs >= ROUTE_HYSTERESIS_MIN_IMPROVEMENT_MS - 1e-4 ||
+            improvementRatio >= ROUTE_HYSTERESIS_MIN_IMPROVEMENT_RATIO - 1e-4;
+          if (!shouldSwitch) {
+            chosenPath = [...prevRoute.path];
+            chosenCost = prevEval.totalCostMs;
+            chosenRtt = prevEval.estimatedRttMs;
+            chosenUsesTurn = prevEval.usesTurn;
+            chosenDirectTransport = prevEval.directTransport;
+          }
+        }
+      }
+
+      const hops = chosenPath.length - 1, relayCount = hops - 1;
+      const base = {
+        targetId,
+        nextHopId: chosenPath[1],
+        path: chosenPath,
+        hops,
+        relayCount,
+        estimatedRttMs: chosenRtt,
+        totalCostMs: chosenCost,
+        directTransport: chosenDirectTransport,
+        usesTurn: chosenUsesTurn,
+      };
+      this.routes.set(targetId, { ...base, pathLabel: formatPeerPathLabel(base, nameOf) });
     }
+  }
+
+  private evaluateExistingPath(
+    prevPath: readonly MeshNodeId[],
+    targetId: MeshNodeId,
+    srcIdx: number,
+    n: number,
+    idToIdx: Map<MeshNodeId, number>,
+    lsaList: readonly LinkStateAdvertisement[],
+  ): { totalCostMs: number; estimatedRttMs: number; usesTurn: boolean; directTransport: LinkTransportKind | null } | null {
+    if (prevPath.length < 2 || prevPath.length - 1 > this.cfg.maxTtl) return null;
+    if (prevPath[0] !== this.selfId || prevPath[prevPath.length - 1] !== targetId) return null;
+    const b = this.buf;
+    let totalCostMs = 0;
+    let estimatedRttMs = 0;
+    let usesTurn = false;
+    let prevIdx = srcIdx;
+    for (let k = 1; k < prevPath.length; k++) {
+      const nextIdx = idToIdx.get(prevPath[k]);
+      if (nextIdx === undefined) return null;
+      if (k > 1 && !b.canRelay[prevIdx]) return null;
+      const slot = prevIdx * n + nextIdx;
+      const edgeCost = b.adjCost[slot];
+      if (edgeCost === INF) return null;
+      const tax = prevIdx === srcIdx ? 0 : computeTransitPenaltyMs(lsaList[prevIdx], this.cfg.weights);
+      totalCostMs += tax + edgeCost;
+      estimatedRttMs += b.adjRtt[slot];
+      if (b.adjTr[slot] === 3) usesTurn = true;
+      prevIdx = nextIdx;
+    }
+    const hops = prevPath.length - 1;
+    const firstIdx = idToIdx.get(prevPath[1])!;
+    const directTransport =
+      hops === 1 && b.adjTr[srcIdx * n + firstIdx] >= 0 ? TRANSPORT_KINDS[b.adjTr[srcIdx * n + firstIdx]] : null;
+    return { totalCostMs, estimatedRttMs, usesTurn, directTransport };
   }
 
   /** Exports full directed topology graph & per-peer path labels for zero-overhead UI diagnostics. */
