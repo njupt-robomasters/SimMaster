@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -9,6 +10,21 @@ using SimMaster.Mcu;
 using SimMaster.Sensors;
 
 namespace SimMaster.Engine.Services;
+
+internal interface IWslKeepaliveHandle : IDisposable
+{
+    string Distro { get; }
+    bool HasExited { get; }
+    event Action? Exited;
+}
+
+internal sealed record SensorsBridgeTestHooks(
+    bool? ForceAutoMountSupported = null,
+    bool? ForceWslSupported = null,
+    Func<string, CancellationToken, Task<SensorRoute>>? DetectRouteAsync = null,
+    Func<string, IWslKeepaliveHandle>? StartWslKeepalive = null,
+    Func<SensorCommandSpec, UsbIpServer, SensorRoute, CancellationToken, Task<(int ExitCode, string StdOut, string StdErr)>>? RunMountCommandAsync = null,
+    Func<SensorCommandSpec, int, CancellationToken, Task<(int ExitCode, string StdOut, string StdErr)>>? RunDetachCommandAsync = null);
 
 /// <summary>
 /// Coordinates headless algorithm peripheral bridges: USB/IP industrial camera + CDC serial
@@ -36,6 +52,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private readonly Action<string, string> _logInfo;
     private readonly Action<string, string> _logWarn;
     private readonly ControlLeaseManager? _lease;
+    private readonly SensorsBridgeTestHooks? _testHooks;
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _sensorGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
@@ -53,6 +70,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private IPAddress? _usbIpBoundHost;
     private SensorRoute _activeRoute = SensorRoute.Local;
     private string _activeRouteDistro = string.Empty;
+    private bool _hasCachedRoute;
+    private IWslKeepaliveHandle? _wslKeepalive;
+    private bool _wslKeepaliveLost;
     private CameraProtocol? _exportedCameraProtocol;
     private UvcIdentity? _exportedUvcIdentity;
     private U3vIdentity? _exportedU3vIdentity;
@@ -91,6 +111,19 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     internal UsbIpServer? ActiveUsbIpServer { get { lock (_stateGate) return _usbIpServer; } }
     internal IPAddress? ActiveUsbIpBoundHost { get { lock (_stateGate) return _usbIpBoundHost; } }
     internal SensorRoute ActiveRoute { get { lock (_stateGate) return _activeRoute; } }
+    internal string? ActiveWslKeepaliveDistro
+    {
+        get
+        {
+            lock (_stateGate)
+                return _wslKeepalive is { HasExited: false } ka ? ka.Distro : null;
+        }
+    }
+
+    private bool SupportsWsl => _testHooks?.ForceWslSupported ?? PlatformServices.Current.SupportsWsl;
+    private bool SupportsAutoMount => _testHooks?.ForceAutoMountSupported ?? SensorRoute.Supported;
+    private bool ShouldUseWslKeepalive(string? distro) =>
+        !_options.LoopbackOnly && SupportsWsl && !string.IsNullOrWhiteSpace(distro);
 
     public SensorsBridgeCoordinator(
         EngineCliOptions options,
@@ -98,6 +131,17 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         Action<string, string> logInfo,
         Action<string, string> logWarn,
         ControlLeaseManager? lease = null)
+        : this(options, assets, logInfo, logWarn, lease, testHooks: null)
+    {
+    }
+
+    internal SensorsBridgeCoordinator(
+        EngineCliOptions options,
+        AssetSlotPaths assets,
+        Action<string, string> logInfo,
+        Action<string, string> logWarn,
+        ControlLeaseManager? lease,
+        SensorsBridgeTestHooks? testHooks)
     {
         _options = options;
         _assets = assets;
@@ -105,6 +149,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         _logInfo = logInfo;
         _logWarn = logWarn;
         _lease = lease;
+        _testHooks = testHooks;
         _sensorSettings.Normalize();
         _cameraStream = new CameraStream { Settings = _sensorSettings.ToCameraSettings() };
         _cameraBridge = new IndustrialCameraBridge(_cameraStream);
@@ -150,19 +195,28 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var u3vId = U3vIdentity.FromSettings(_sensorSettings);
             var serialId = SerialIdentity.FromSettings(_sensorSettings, _firmwareSerialDescriptor);
             var isU3v = string.Equals(_cameraMode, "hikvision-u3v", StringComparison.OrdinalIgnoreCase);
+            var serialAttached = usbIp?.SerialAttached == true;
             var serialRates = _trafficMeter.UpdateSerial(usbIp is not null ? usbIp.SerialActivity : []);
-            var serialNodes = serialRates.Select((r, idx) => new SensorSerialNodeInfoDto(
-                BoardName: r.Board,
-                PeripheralName: r.Name,
-                DevicePath: idx < _serialMount.Symlinks.Count && !string.IsNullOrEmpty(_serialMount.Symlinks[idx])
-                    ? _serialMount.Symlinks[idx]
-                    : $"/dev/ttyACM{idx}",
-                Opened: r.Open,
-                TxBytesPerSec: Math.Round(r.FromBoardBytesPerSec, 1),
-                RxBytesPerSec: Math.Round(r.ToBoardBytesPerSec, 1))).ToArray();
-            var cameraNodes = _cameraMount.Symlinks.Count > 0
-                ? _cameraMount.Symlinks
-                : (_cameraMount.Mounted ? (IReadOnlyList<string>)[isU3v ? "usb3-vision" : "/dev/video0"] : []);
+            var serialNodesActive = _options.LoopbackOnly || serialAttached;
+            var serialNodes = serialNodesActive
+                ? serialRates.Select((r, idx) => new SensorSerialNodeInfoDto(
+                    BoardName: r.Board,
+                    PeripheralName: r.Name,
+                    DevicePath: idx < _serialMount.Symlinks.Count && !string.IsNullOrEmpty(_serialMount.Symlinks[idx])
+                        ? _serialMount.Symlinks[idx]
+                        : $"/dev/ttyACM{idx}",
+                    Opened: r.Open,
+                    TxBytesPerSec: Math.Round(r.FromBoardBytesPerSec, 1),
+                    RxBytesPerSec: Math.Round(r.ToBoardBytesPerSec, 1))).ToArray()
+                : [];
+            var cameraActive = _sensorsEnabled && (_options.LoopbackOnly
+                ? _cameraMount.Mounted
+                : (usbIp?.CameraAttached == true));
+            var cameraNodes = cameraActive
+                ? (_cameraMount.Symlinks.Count > 0
+                    ? _cameraMount.Symlinks
+                    : (IReadOnlyList<string>)[isU3v ? "usb3-vision" : "/dev/video0"])
+                : [];
 
             return new SensorsBridgeStatusDto(
                 Enabled: _sensorsEnabled,
@@ -174,7 +228,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 CameraFps: Math.Round(effectiveFps, 2),
                 CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
-                CdcSerialAttached: usbIp?.SerialAttached == true,
+                CdcSerialAttached: serialAttached,
                 Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null,
                 Mid360TargetHost: _mid360TargetHost,
                 Mid360TargetPort: _mid360TargetPort,
@@ -298,26 +352,32 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 requestedPort = _usbIpServer?.Port ?? (_options.LoopbackOnly ? 0 : UsbIpServer.PreferredPort);
             }
 
-            var (route, resolvedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
-            if (_disposed) return;
-
+            var wslKeepaliveLost = ConsumeWslKeepaliveLossUnlocked();
             var effectiveCdc = cdcEnabled ? next : [];
             if (!sensorsEnabled && effectiveCdc.Count == 0)
             {
-                await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
-                if (_usbIpServer is not null)
+                if (_usbIpServer is not null || HasAnyActiveMount())
                 {
                     await DisposeUsbIpServerUnlockedAsync().ConfigureAwait(false);
+                    await DetachActiveBusesParallelUnlockedAsync().ConfigureAwait(false);
                 }
+                SyncWslKeepaliveUnlocked(selectedDistro);
                 return;
             }
+
+            var (route, resolvedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
+            if (_disposed) return;
+
+            if (effectiveCdc.Count > 0)
+                EnsureWslKeepaliveStartedUnlocked(resolvedDistro);
 
             if (effectiveCdc.Count > 0 && _usbIpServer is null)
             {
                 await EnsureUsbIpServerUnlockedAsync(route, resolvedDistro, requestedPort, forceRecreate: false).ConfigureAwait(false);
             }
 
-            await SyncSerialExportUnlockedAsync(route, resolvedDistro, effectiveCdc, linkedCts.Token).ConfigureAwait(false);
+            await SyncSerialExportUnlockedAsync(route, resolvedDistro, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
+            SyncWslKeepaliveUnlocked(resolvedDistro);
         }
         catch (OperationCanceledException) when (_disposed) { }
         finally
@@ -588,9 +648,12 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             if (!enabled)
                 _cameraStream.SetStreaming(false);
 
+            var wslKeepaliveLost = ConsumeWslKeepaliveLossUnlocked();
             var distroChanged = !string.Equals(previousDistro, selectedDistro, StringComparison.Ordinal);
+            var effectiveCdc = cdcEnabled ? cdcChannels : [];
+            var anyWslWanted = enabled || effectiveCdc.Count > 0 || mid360Enabled;
             SensorRoute route;
-            if (enabled || (cdcEnabled && cdcChannels.Count > 0) || mid360Enabled)
+            if (anyWslWanted)
             {
                 (route, selectedDistro) = await ResolveSensorRouteUnlockedAsync(selectedDistro, linkedCts.Token).ConfigureAwait(false);
             }
@@ -601,7 +664,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
             if (_disposed) return;
 
-            var effectiveCdc = cdcEnabled ? cdcChannels : [];
+            if (anyWslWanted)
+                EnsureWslKeepaliveStartedUnlocked(selectedDistro);
+
             var needUsbIp = enabled || effectiveCdc.Count > 0;
 
             if (needUsbIp)
@@ -627,12 +692,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         fps,
                         route,
                         selectedDistro,
+                        wslKeepaliveLost,
                         linkedCts.Token).ConfigureAwait(false);
 
                     _cameraStream.SetStreaming(enabled);
 
                     if (_disposed) return;
-                    await SyncSerialExportUnlockedAsync(route, selectedDistro, effectiveCdc, linkedCts.Token).ConfigureAwait(false);
+                    await SyncSerialExportUnlockedAsync(route, selectedDistro, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (_disposed)
                 {
@@ -640,9 +706,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
-                    await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
-                    await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
                     await DisposeUsbIpServerUnlockedAsync().ConfigureAwait(false);
+                    await DetachActiveBusesParallelUnlockedAsync().ConfigureAwait(false);
                     lock (_stateGate)
                     {
                         _sensorsEnabled = false;
@@ -652,11 +717,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     _logWarn("SENSORS", $"USB/IP server start failed: {ex.Message}");
                 }
             }
-            else if (_usbIpServer is not null || _cameraMount.HasActiveMount || _serialMount.HasActiveMount)
+            else if (_usbIpServer is not null || HasAnyActiveMount())
             {
-                await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
-                await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
                 await DisposeUsbIpServerUnlockedAsync().ConfigureAwait(false);
+                await DetachActiveBusesParallelUnlockedAsync().ConfigureAwait(false);
                 _logInfo("SENSORS", "Sensor bridge disabled.");
             }
 
@@ -670,6 +734,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 selectedDistro,
                 route,
                 linkedCts.Token).ConfigureAwait(false);
+
+            if (_disposed) return;
+            SyncWslKeepaliveUnlocked(selectedDistro);
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -730,22 +797,24 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
     private async Task<(SensorRoute Route, string SelectedDistro)> ResolveSensorRouteUnlockedAsync(string selectedDistro, CancellationToken ct)
     {
-        if (_options.LoopbackOnly || !SensorRoute.Supported)
+        if (_options.LoopbackOnly || !SupportsAutoMount)
         {
             lock (_stateGate)
             {
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = selectedDistro;
+                _hasCachedRoute = false;
             }
             return (SensorRoute.Local, selectedDistro);
         }
 
-        if (!PlatformServices.Current.SupportsWsl)
+        if (!SupportsWsl)
         {
             lock (_stateGate)
             {
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = string.Empty;
+                _hasCachedRoute = false;
             }
             return (SensorRoute.Local, string.Empty);
         }
@@ -778,13 +847,16 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 _activeRoute = SensorRoute.Local;
                 _activeRouteDistro = string.Empty;
+                _hasCachedRoute = false;
             }
             return (SensorRoute.Local, string.Empty);
         }
 
         lock (_stateGate)
         {
-            if (string.Equals(_activeRouteDistro, selectedDistro, StringComparison.Ordinal) && _activeRoute != SensorRoute.Local)
+            if (_hasCachedRoute
+                && string.Equals(_activeRouteDistro, selectedDistro, StringComparison.Ordinal)
+                && _wslKeepalive is not { HasExited: true })
                 return (_activeRoute, selectedDistro);
         }
 
@@ -793,11 +865,14 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             try
             {
-                var detected = await SensorRoute.DetectAsync(selectedDistro, ct).ConfigureAwait(false);
+                var detected = _testHooks?.DetectRouteAsync is { } detect
+                    ? await detect(selectedDistro, ct).ConfigureAwait(false)
+                    : await SensorRoute.DetectAsync(selectedDistro, ct).ConfigureAwait(false);
                 lock (_stateGate)
                 {
                     _activeRoute = detected;
                     _activeRouteDistro = selectedDistro;
+                    _hasCachedRoute = true;
                 }
                 _logInfo("SENSORS", $"Resolved WSL2 sensor route for '{selectedDistro}': host={detected.Host}, client={detected.Client}");
                 return (detected, selectedDistro);
@@ -820,6 +895,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             _activeRoute = SensorRoute.Local;
             _activeRouteDistro = string.Empty;
+            _hasCachedRoute = false;
         }
         return (SensorRoute.Local, selectedDistro);
     }
@@ -828,9 +904,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     {
         if (forceRecreate && _usbIpServer is not null)
         {
-            await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
-            await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
             await DisposeUsbIpServerUnlockedAsync().ConfigureAwait(false);
+            await DetachActiveBusesParallelUnlockedAsync().ConfigureAwait(false);
         }
 
         if (_usbIpServer is not null)
@@ -853,7 +928,6 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             _usbIpServer = created;
             _usbIpBoundHost = bindHost;
-            _activeRouteDistro = selectedDistro;
         }
     }
 
@@ -891,6 +965,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         int fps,
         SensorRoute route,
         string selectedDistro,
+        bool wslKeepaliveLost,
         CancellationToken ct)
     {
         var server = _usbIpServer;
@@ -898,9 +973,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         if (!enabled)
         {
-            if (_exportedCameraProtocol.HasValue || _cameraMount.HasActiveMount)
+            if (_exportedCameraProtocol.HasValue || HasActiveMount(_cameraMount))
             {
-                await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
+                // Close server-side UsbDevice FIRST so vhci_hcd drops the socket immediately before --detach runs.
                 server.SetCamera(null, desiredProtocol);
                 lock (_stateGate)
                 {
@@ -910,6 +985,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     _exportedCameraSymlink = string.Empty;
                     _exportedUvcCustomSize = default;
                 }
+                await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
             }
             return;
         }
@@ -927,7 +1003,27 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             ? (width, height)
             : (0, 0);
 
-        var effectiveDistro = PlatformServices.Current.SupportsWsl ? selectedDistro : null;
+        var effectiveDistro = SupportsWsl ? selectedDistro : null;
+        var canAutoMount = !_options.LoopbackOnly
+            && SupportsAutoMount
+            && (!SupportsWsl || !string.IsNullOrWhiteSpace(effectiveDistro));
+
+        // If TCP attachment was dropped externally (e.g., WSL2 restart), clear stale mount state so we remount.
+        bool staleMountDropped = false;
+        if (canAutoMount)
+        {
+            lock (_stateGate)
+            {
+                if (_cameraMount.Mounted && !server.CameraAttached)
+                {
+                    ClearMountStateLocked(_cameraMount);
+                    staleMountDropped = true;
+                }
+            }
+            if (staleMountDropped)
+                _logWarn("SENSORS", $"USB/IP camera mount on bus {SensorRoute.CameraBus} lost TCP attachment; remounting.");
+        }
+
         var protocolChanged = _exportedCameraProtocol.HasValue && _exportedCameraProtocol.Value != desiredProtocol;
         var identityChanged = _exportedCameraProtocol.HasValue && (desiredProtocol == CameraProtocol.Usb3Vision
             ? _exportedU3vIdentity != u3vId
@@ -937,18 +1033,30 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         var customSizeChanged = _exportedCameraProtocol.HasValue
             && desiredProtocol == CameraProtocol.Uvc
             && _exportedUvcCustomSize != customSize;
-        var distroChanged = _cameraMount.HasActiveMount
-            && !string.Equals(_cameraMount.MountedDistro, effectiveDistro, StringComparison.Ordinal);
+        var distroChanged = HasActiveMountOnDifferentDistro(_cameraMount, effectiveDistro);
         var needsReexport = !_exportedCameraProtocol.HasValue
             || protocolChanged
             || identityChanged
             || symlinkChanged
-            || customSizeChanged;
+            || customSizeChanged
+            || (wslKeepaliveLost && _exportedCameraProtocol.HasValue);
 
         if (needsReexport || distroChanged)
         {
-            if (_cameraMount.HasActiveMount)
+            if (HasActiveMount(_cameraMount))
+            {
+                server.SetCamera(null, desiredProtocol);
+                lock (_stateGate)
+                {
+                    _exportedCameraProtocol = null;
+                    _exportedUvcIdentity = null;
+                    _exportedU3vIdentity = null;
+                    _exportedCameraSymlink = string.Empty;
+                    _exportedUvcCustomSize = default;
+                }
                 await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
+                needsReexport = true;
+            }
         }
 
         if (needsReexport)
@@ -971,11 +1079,17 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             if (wasStreaming) _cameraStream.SetStreaming(true);
         }
 
-        var boundHost = _usbIpBoundHost ?? IPAddress.Loopback;
-        var cameraModeLabel = desiredProtocol == CameraProtocol.Usb3Vision ? "hikvision-u3v" : "uvc-mjpeg";
-        _logInfo("SENSORS", $"Sensor bridge enabled: usbip={boundHost}:{server.Port}, mode={cameraModeLabel}, size={width}x{height}@{fps}fps");
+        bool isMounted;
+        lock (_stateGate) isMounted = _cameraMount.Mounted;
 
-        if (!_cameraMount.Mounted)
+        if (needsReexport || distroChanged || staleMountDropped || (canAutoMount && !isMounted))
+        {
+            var boundHost = _usbIpBoundHost ?? IPAddress.Loopback;
+            var cameraModeLabel = desiredProtocol == CameraProtocol.Usb3Vision ? "hikvision-u3v" : "uvc-mjpeg";
+            _logInfo("SENSORS", $"Sensor bridge enabled: usbip={boundHost}:{server.Port}, mode={cameraModeLabel}, size={width}x{height}@{fps}fps");
+        }
+
+        if (!isMounted)
         {
             var protocolName = desiredProtocol == CameraProtocol.Usb3Vision ? "u3v" : "uvc";
             await MountBusUnlockedAsync(
@@ -994,18 +1108,19 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         SensorRoute route,
         string selectedDistro,
         IReadOnlyList<CdcChannel> effectiveCdc,
+        bool wslKeepaliveLost,
         CancellationToken ct)
     {
         var server = _usbIpServer;
         if (server is null) return;
 
-        var effectiveDistro = PlatformServices.Current.SupportsWsl ? selectedDistro : null;
+        var effectiveDistro = SupportsWsl ? selectedDistro : null;
 
         if (effectiveCdc.Count == 0)
         {
-            if (_serialMount.HasActiveMount || _exportedSerialChannels.Count > 0)
+            if (HasActiveMount(_serialMount) || _exportedSerialChannels.Count > 0)
             {
-                await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
+                // Close server-side SerialDevice FIRST so vhci_hcd drops the socket immediately before --detach runs.
                 server.SetSerial([]);
                 lock (_stateGate)
                 {
@@ -1014,6 +1129,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     _exportedSerialSymlink = string.Empty;
                     _trafficMeter.UpdateSerial([]);
                 }
+                await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
             }
             return;
         }
@@ -1026,17 +1142,52 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             serialSymlink = _sensorSettings.SerialSymlink;
         }
 
+        var canAutoMount = !_options.LoopbackOnly
+            && SupportsAutoMount
+            && (!SupportsWsl || !string.IsNullOrWhiteSpace(effectiveDistro));
+
+        // If TCP attachment was dropped externally (e.g., WSL2 restart), clear stale mount state so we remount.
+        if (canAutoMount)
+        {
+            bool staleSerialDropped = false;
+            lock (_stateGate)
+            {
+                if (_serialMount.Mounted && !server.SerialAttached)
+                {
+                    ClearMountStateLocked(_serialMount);
+                    staleSerialDropped = true;
+                }
+            }
+            if (staleSerialDropped)
+                _logWarn("SENSORS", $"USB/IP serial mount on bus {SensorRoute.SerialBus} lost TCP attachment; remounting.");
+        }
+
         var channelsChanged = !_exportedSerialChannels.SequenceEqual(effectiveCdc);
         var identityChanged = _exportedSerialChannels.Count > 0 && _exportedSerialIdentity != serialId;
         var symlinkChanged = _exportedSerialChannels.Count > 0
             && !string.Equals(_exportedSerialSymlink, serialSymlink, StringComparison.Ordinal);
-        var distroChanged = _serialMount.HasActiveMount
-            && !string.Equals(_serialMount.MountedDistro, effectiveDistro, StringComparison.Ordinal);
+        var distroChanged = HasActiveMountOnDifferentDistro(_serialMount, effectiveDistro);
+        var needsReexport = channelsChanged
+            || identityChanged
+            || symlinkChanged
+            || distroChanged
+            || (wslKeepaliveLost && _exportedSerialChannels.Count > 0);
 
-        if (channelsChanged || identityChanged || symlinkChanged || distroChanged)
+        if (needsReexport)
         {
-            if (_serialMount.HasActiveMount)
-                await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
+            if (HasActiveMount(_serialMount) || wslKeepaliveLost)
+            {
+                server.SetSerial([]);
+                lock (_stateGate)
+                {
+                    _exportedSerialChannels = [];
+                    _exportedSerialIdentity = null;
+                    _exportedSerialSymlink = string.Empty;
+                    _trafficMeter.UpdateSerial([]);
+                }
+                if (HasActiveMount(_serialMount))
+                    await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
+            }
 
             server.SetSerial(effectiveCdc, serialId);
             lock (_stateGate)
@@ -1048,7 +1199,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             }
         }
 
-        if (!_serialMount.Mounted)
+        bool isMounted;
+        lock (_stateGate) isMounted = _serialMount.Mounted;
+
+        if (!isMounted)
         {
             await MountBusUnlockedAsync(
                 _serialMount,
@@ -1072,10 +1226,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         string? effectiveDistro,
         CancellationToken ct)
     {
-        if (_options.LoopbackOnly || !SensorRoute.Supported)
+        if (_options.LoopbackOnly || !SupportsAutoMount)
             return;
 
-        if (PlatformServices.Current.SupportsWsl && string.IsNullOrWhiteSpace(effectiveDistro))
+        if (SupportsWsl && string.IsNullOrWhiteSpace(effectiveDistro))
             return;
 
         var spec = route.BuildAutoMountCommand(
@@ -1098,24 +1252,29 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         try
         {
-            var (exit, stdout, stderr) = spec.IsReverse
-                ? await SensorRoute.RunReverseAttachAsync(
-                    spec,
-                    (listenPort, token) => server.ConnectReverseAsync(route.Client, listenPort, token),
-                    25000,
-                    ct).ConfigureAwait(false)
-                : await SensorRoute.RunCommandAsync(spec, 25000, ct).ConfigureAwait(false);
+            var (exit, stdout, stderr) = _testHooks?.RunMountCommandAsync is { } runMount
+                ? await runMount(spec, server, route, ct).ConfigureAwait(false)
+                : (spec.IsReverse
+                    ? await SensorRoute.RunReverseAttachAsync(
+                        spec,
+                        (listenPort, token) => server.ConnectReverseAsync(route.Client, listenPort, token),
+                        25000,
+                        ct).ConfigureAwait(false)
+                    : await SensorRoute.RunCommandAsync(spec, 25000, ct).ConfigureAwait(false));
 
             if (TryParseAttachJson(stdout, out var ok, out var rhPort, out var symlinks, out var errMsg))
             {
                 if (ok)
                 {
-                    state.Mounted = true;
-                    state.RhPort = rhPort;
-                    state.Symlinks = symlinks;
-                    state.MountedDistro = effectiveDistro;
-                    state.MountedRoute = route;
-                    state.ProtocolName = protocolName;
+                    lock (_stateGate)
+                    {
+                        state.Mounted = true;
+                        state.RhPort = rhPort;
+                        state.Symlinks = symlinks;
+                        state.MountedDistro = effectiveDistro;
+                        state.MountedRoute = route;
+                        state.ProtocolName = protocolName;
+                    }
                     _logInfo("SENSORS", $"USB/IP auto-mounted bus {bus} ({protocolName}) on rhport={rhPort?.ToString() ?? "?"} (distro={effectiveDistro ?? "linux-local"}).");
                     return;
                 }
@@ -1128,10 +1287,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
             if (exit == 0)
             {
-                state.Mounted = true;
-                state.MountedDistro = effectiveDistro;
-                state.MountedRoute = route;
-                state.ProtocolName = protocolName;
+                lock (_stateGate)
+                {
+                    state.Mounted = true;
+                    state.MountedDistro = effectiveDistro;
+                    state.MountedRoute = route;
+                    state.ProtocolName = protocolName;
+                }
                 _logInfo("SENSORS", $"USB/IP auto-mounted bus {bus} ({protocolName}).");
             }
             else
@@ -1153,25 +1315,32 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    private async Task DetachBusUnlockedAsync(BusMountState state, string bus)
+    private Task DetachActiveBusesParallelUnlockedAsync(int timeoutMs = 7500) =>
+        Task.WhenAll(
+            DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus, timeoutMs),
+            DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus, timeoutMs));
+
+    private async Task DetachBusUnlockedAsync(BusMountState state, string bus, int timeoutMs = 7500)
     {
-        var wasActive = state.HasActiveMount;
-        var rhPort = state.RhPort;
-        var symlinks = state.Symlinks;
-        var distro = state.MountedDistro;
-        var route = state.MountedRoute;
+        bool wasActive;
+        int? rhPort;
+        IReadOnlyList<string> symlinks;
+        string? distro;
+        SensorRoute? route;
+        lock (_stateGate)
+        {
+            wasActive = state.HasActiveMount;
+            rhPort = state.RhPort;
+            symlinks = state.Symlinks;
+            distro = state.MountedDistro;
+            route = state.MountedRoute;
+            ClearMountStateLocked(state);
+        }
 
-        state.Mounted = false;
-        state.RhPort = null;
-        state.Symlinks = [];
-        state.MountedDistro = null;
-        state.MountedRoute = null;
-        state.ProtocolName = null;
-
-        if (!wasActive || _options.LoopbackOnly || !SensorRoute.Supported || route is null)
+        if (!wasActive || _options.LoopbackOnly || !SupportsAutoMount || route is null)
             return;
 
-        if (PlatformServices.Current.SupportsWsl && string.IsNullOrWhiteSpace(distro))
+        if (SupportsWsl && string.IsNullOrWhiteSpace(distro))
             return;
 
         var spec = route.BuildAutoDetachCommand(
@@ -1189,8 +1358,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         try
         {
-            using var detachCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            var (exit, stdout, stderr) = await SensorRoute.RunCommandAsync(spec, 7500, detachCts.Token).ConfigureAwait(false);
+            using var detachCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs + 500));
+            var (exit, stdout, stderr) = _testHooks?.RunDetachCommandAsync is { } runDetach
+                ? await runDetach(spec, timeoutMs, detachCts.Token).ConfigureAwait(false)
+                : await SensorRoute.RunCommandAsync(spec, timeoutMs, detachCts.Token).ConfigureAwait(false);
             if (exit == 0)
             {
                 _logInfo("SENSORS", $"USB/IP auto-detached bus {bus} (distro={distro ?? "linux-local"}).");
@@ -1242,7 +1413,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         // Remove stale same-/24 alias if WSL distro or /24 host subnet changed.
-        var existingAlias = _activeWslLidarAlias;
+        WslSubnetAlias? existingAlias;
+        lock (_stateGate) existingAlias = _activeWslLidarAlias;
         if (existingAlias is not null
             && (!string.Equals(existingAlias.Distro, selectedDistro, StringComparison.Ordinal)
                 || !SensorRoute.IsSameSlash24(route.Host, existingAlias.Address)))
@@ -1253,7 +1425,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         IPAddress? effectiveWslTarget = null;
         if (!_options.LoopbackOnly
-            && PlatformServices.Current.SupportsWsl
+            && SupportsWsl
             && !string.IsNullOrWhiteSpace(selectedDistro)
             && !IPAddress.IsLoopback(route.Host))
         {
@@ -1273,7 +1445,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     effectiveWslTarget = hostIp;
                     if (createdAlias is not null)
                     {
-                        _activeWslLidarAlias = createdAlias;
+                        lock (_stateGate) _activeWslLidarAlias = createdAlias;
                         _logInfo("MID360", $"Added WSL2 same-/24 alias {createdAlias.Address}/{createdAlias.PrefixLength} on {createdAlias.Distro}:{createdAlias.InterfaceName}");
                     }
                 }
@@ -1375,14 +1547,19 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    private async Task CleanupWslLidarAliasUnlockedAsync()
+    private async Task CleanupWslLidarAliasUnlockedAsync(int timeoutMs = 5000)
     {
-        var alias = Interlocked.Exchange(ref _activeWslLidarAlias, null);
+        WslSubnetAlias? alias;
+        lock (_stateGate)
+        {
+            alias = _activeWslLidarAlias;
+            _activeWslLidarAlias = null;
+        }
         if (alias is null) return;
 
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
             if (await SensorRoute.RemoveWslSubnetAliasAsync(alias, cts.Token).ConfigureAwait(false))
             {
                 _logInfo("MID360", $"Removed WSL2 subnet alias {alias.Address}/{alias.PrefixLength} on {alias.Distro}:{alias.InterfaceName}");
@@ -1395,6 +1572,286 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         catch (Exception ex)
         {
             _logWarn("MID360", $"WSL2 subnet alias cleanup warning: {ex.Message}");
+        }
+    }
+
+    private bool HasActiveMount(BusMountState state)
+    {
+        lock (_stateGate) return state.HasActiveMount;
+    }
+
+    private bool HasAnyActiveMount()
+    {
+        lock (_stateGate) return _cameraMount.HasActiveMount || _serialMount.HasActiveMount;
+    }
+
+    private bool HasActiveMountOnDifferentDistro(BusMountState state, string? effectiveDistro)
+    {
+        lock (_stateGate)
+            return state.HasActiveMount && !string.Equals(state.MountedDistro, effectiveDistro, StringComparison.Ordinal);
+    }
+
+    private static void ClearMountStateLocked(BusMountState state)
+    {
+        state.Mounted = false;
+        state.RhPort = null;
+        state.Symlinks = [];
+        state.MountedDistro = null;
+        state.MountedRoute = null;
+        state.ProtocolName = null;
+    }
+
+    private bool ConsumeWslKeepaliveLossUnlocked()
+    {
+        IWslKeepaliveHandle? deadHandle = null;
+        lock (_stateGate)
+        {
+            if (_wslKeepalive is { HasExited: true } dead)
+                deadHandle = dead;
+        }
+        if (deadHandle is not null)
+            OnWslKeepaliveUnexpectedExit(deadHandle);
+
+        lock (_stateGate)
+        {
+            var lost = _wslKeepaliveLost;
+            _wslKeepaliveLost = false;
+            return lost;
+        }
+    }
+
+    private void EnsureWslKeepaliveStartedUnlocked(string distro)
+    {
+        if (_disposed || !ShouldUseWslKeepalive(distro))
+            return;
+
+        IWslKeepaliveHandle? existingDead = null;
+        lock (_stateGate)
+        {
+            if (_wslKeepalive is not null)
+            {
+                if (!_wslKeepalive.HasExited)
+                    return;
+                existingDead = _wslKeepalive;
+                _wslKeepalive = null;
+            }
+        }
+        DisposeKeepaliveSafe(existingDead);
+        StartWslKeepaliveUnlocked(distro);
+    }
+
+    private void SyncWslKeepaliveUnlocked(string selectedDistro)
+    {
+        bool anySensorActive;
+        lock (_stateGate)
+        {
+            anySensorActive = !_disposed && (
+                _sensorsEnabled
+                || _cameraMount.HasActiveMount
+                || _exportedSerialChannels.Count > 0
+                || _serialMount.HasActiveMount
+                || _mid360Bridge is not null
+                || _activeWslLidarAlias is not null);
+        }
+
+        if (!anySensorActive || !ShouldUseWslKeepalive(selectedDistro))
+        {
+            StopWslKeepaliveUnlocked();
+            return;
+        }
+
+        IWslKeepaliveHandle? toDispose = null;
+        lock (_stateGate)
+        {
+            if (_wslKeepalive is not null)
+            {
+                if (!_wslKeepalive.HasExited
+                    && string.Equals(_wslKeepalive.Distro, selectedDistro, StringComparison.Ordinal))
+                {
+                    return;
+                }
+                toDispose = _wslKeepalive;
+                _wslKeepalive = null;
+            }
+        }
+        DisposeKeepaliveSafe(toDispose);
+        StartWslKeepaliveUnlocked(selectedDistro);
+    }
+
+    private void StartWslKeepaliveUnlocked(string distro)
+    {
+        if (_disposed || !ShouldUseWslKeepalive(distro))
+            return;
+
+        try
+        {
+            var handle = _testHooks?.StartWslKeepalive is { } factory
+                ? factory(distro)
+                : new WslProcessKeepalive(distro);
+
+            handle.Exited += () => OnWslKeepaliveUnexpectedExit(handle);
+
+            lock (_stateGate)
+            {
+                if (_disposed)
+                {
+                    DisposeKeepaliveSafe(handle);
+                    return;
+                }
+                _wslKeepalive = handle;
+            }
+
+            if (handle.HasExited)
+            {
+                OnWslKeepaliveUnexpectedExit(handle);
+                return;
+            }
+
+            _logInfo("SENSORS", $"Started WSL2 keepalive for '{distro}'.");
+        }
+        catch (Exception ex)
+        {
+            _logWarn("SENSORS", $"Failed to start WSL2 keepalive for '{distro}': {ex.Message}");
+        }
+    }
+
+    private void StopWslKeepaliveUnlocked()
+    {
+        IWslKeepaliveHandle? handle;
+        lock (_stateGate)
+        {
+            handle = _wslKeepalive;
+            _wslKeepalive = null;
+        }
+        if (handle is not null)
+        {
+            DisposeKeepaliveSafe(handle);
+            _logInfo("SENSORS", $"Stopped WSL2 keepalive for '{handle.Distro}'.");
+        }
+    }
+
+    private void OnWslKeepaliveUnexpectedExit(IWslKeepaliveHandle handle)
+    {
+        bool logWarning;
+        lock (_stateGate)
+        {
+            if (!ReferenceEquals(_wslKeepalive, handle))
+                return;
+
+            _wslKeepalive = null;
+            logWarning = !_disposed;
+            if (logWarning)
+            {
+                _wslKeepaliveLost = true;
+                _activeRoute = SensorRoute.Local;
+                _activeRouteDistro = string.Empty;
+                _hasCachedRoute = false;
+
+                if (string.Equals(_cameraMount.MountedDistro, handle.Distro, StringComparison.Ordinal))
+                    ClearMountStateLocked(_cameraMount);
+                if (string.Equals(_serialMount.MountedDistro, handle.Distro, StringComparison.Ordinal))
+                    ClearMountStateLocked(_serialMount);
+                if (_activeWslLidarAlias is { } staleAlias
+                    && string.Equals(staleAlias.Distro, handle.Distro, StringComparison.Ordinal))
+                {
+                    _activeWslLidarAlias = null;
+                    _mid360ActiveDistro = string.Empty;
+                }
+            }
+        }
+
+        DisposeKeepaliveSafe(handle);
+        if (logWarning)
+            _logWarn("SENSORS", $"WSL2 keepalive for '{handle.Distro}' exited unexpectedly; cleared cached WSL route and mount state.");
+    }
+
+    private static void DisposeKeepaliveSafe(IWslKeepaliveHandle? handle)
+    {
+        if (handle is null) return;
+        try { handle.Dispose(); } catch { }
+    }
+
+    private sealed class WslProcessKeepalive : IWslKeepaliveHandle
+    {
+        private readonly Process _process;
+        private int _stopping;
+
+        public string Distro { get; }
+        public event Action? Exited;
+
+        public bool HasExited
+        {
+            get
+            {
+                if (Volatile.Read(ref _stopping) != 0) return true;
+                try { return _process.HasExited; }
+                catch { return true; }
+            }
+        }
+
+        public WslProcessKeepalive(string distro)
+        {
+            Distro = distro;
+            var psi = new ProcessStartInfo
+            {
+                FileName = "wsl.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.Environment["WSL_UTF8"] = "1";
+            psi.ArgumentList.Add("-d");
+            psi.ArgumentList.Add(distro);
+            psi.ArgumentList.Add("--exec");
+            psi.ArgumentList.Add("sh");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("exec cat");
+
+            _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            _process.OutputDataReceived += (_, _) => { };
+            _process.ErrorDataReceived += (_, _) => { };
+            _process.Exited += OnProcessExited;
+
+            try
+            {
+                if (!_process.Start())
+                    throw new InvalidOperationException($"Failed to start WSL2 keepalive process for '{distro}'.");
+                _process.BeginOutputReadLine();
+                _process.BeginErrorReadLine();
+            }
+            catch
+            {
+                _process.Dispose();
+                throw;
+            }
+        }
+
+        private void OnProcessExited(object? sender, EventArgs e)
+        {
+            if (Volatile.Read(ref _stopping) != 0)
+                return;
+            Exited?.Invoke();
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _stopping, 1) != 0)
+                return;
+
+            try { _process.Exited -= OnProcessExited; } catch { }
+            try { _process.StandardInput.Close(); } catch { }
+            try
+            {
+                if (!_process.HasExited && !_process.WaitForExit(1000))
+                {
+                    _process.Kill(entireProcessTree: true);
+                    _process.WaitForExit(500);
+                }
+            }
+            catch { }
+            try { _process.Dispose(); } catch { }
         }
     }
 
@@ -1480,8 +1937,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             _disposed = true;
 
-            await DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus).ConfigureAwait(false);
-            await DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus).ConfigureAwait(false);
+            // 1. Close USB/IP server & MID-360 FIRST so active TCP sockets drop immediately
+            //    and Linux vhci_hcd transitions ports to idle (004) before --detach runs.
             await DisposeUsbIpServerUnlockedAsync().ConfigureAwait(false);
 
             Mid360Bridge? mid360;
@@ -1498,9 +1955,26 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             }
             try { mid360?.Dispose(); }
             catch { }
-
-            await CleanupWslLidarAliasUnlockedAsync().ConfigureAwait(false);
             _cameraStream.SetStreaming(false);
+
+            // 2. Run bus detach + WSL2 eth0 alias cleanup in parallel with a tight budget
+            //    (inside EngineSessionHost's 3.2s shutdown budget) while WSL keepalive keeps the VM warm.
+            const int ShutdownCleanupBudgetMs = 2400;
+            var cleanupTask = Task.WhenAll(
+                DetachBusUnlockedAsync(_cameraMount, SensorRoute.CameraBus, ShutdownCleanupBudgetMs),
+                DetachBusUnlockedAsync(_serialMount, SensorRoute.SerialBus, ShutdownCleanupBudgetMs),
+                CleanupWslLidarAliasUnlockedAsync(ShutdownCleanupBudgetMs));
+            try
+            {
+                await cleanupTask.WaitAsync(TimeSpan.FromMilliseconds(ShutdownCleanupBudgetMs + 200)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _logWarn("SENSORS", "Sensor bridge shutdown cleanup exceeded 2.6s budget.");
+            }
+
+            // 3. Stop WSL2 keepalive LAST so stdin EOF terminates `cat` cleanly with zero orphan process.
+            StopWslKeepaliveUnlocked();
         }
         finally
         {
