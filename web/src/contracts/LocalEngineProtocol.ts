@@ -152,6 +152,8 @@ export interface RenderAdapterDetail {
   hwRtCapable: boolean;
 }
 
+export type RenderStartupStage = 'arenas' | 'shaders' | 'accel' | 'ready' | (string & {});
+
 export interface RenderStatus {
   available: boolean;
   running: boolean;
@@ -166,6 +168,18 @@ export interface RenderStatus {
   gpuUtilizationPct?: number | null;
   /** Optional real per-frame render work duration in ms reported by native render telemetry. */
   renderWorkMs?: number | null;
+  /** Optional startup stage reported by native render during initialization. */
+  startupStage?: RenderStartupStage | null;
+  /** Optional normalized startup progress in [0, 1]. */
+  startupProgress?: number | null;
+  /** Optional current item index within the active startup stage (e.g. shader 4 of 9). */
+  startupCurrent?: number | null;
+  /** Optional total item count within the active startup stage (e.g. 9 shaders). */
+  startupTotal?: number | null;
+  /** Whether native render is performing a cold shader compilation pass. */
+  startupColdCompile?: boolean | null;
+  /** Optional startup stage label reported by native render. */
+  startupMessage?: string | null;
 }
 
 export interface EngineWelcomePayload {

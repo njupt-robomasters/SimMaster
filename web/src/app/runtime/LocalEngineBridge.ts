@@ -2426,6 +2426,15 @@ export class LocalEngineBridge {
       const abortCtrl = new AbortController();
       this.renderAbortController = abortCtrl;
       this.renderSwitchInFlight = true;
+      store.setRenderStatus({
+        ...store.renderStatus,
+        startupStage: null,
+        startupProgress: null,
+        startupCurrent: null,
+        startupTotal: null,
+        startupColdCompile: null,
+        startupMessage: null,
+      });
       store.setRenderStarting(true);
 
       const isAborted = () =>
@@ -2463,15 +2472,6 @@ export class LocalEngineBridge {
 
         if (prevBackendId !== 'render-shm') {
           this.lastNonNativeRenderBackendId = prevBackendId;
-        }
-        const alreadyRunning = Boolean(store.renderStatus.running && store.renderStatus.shmName);
-        if (!alreadyRunning && this.shell.hasRenderShmBridge()) {
-          store.pushToast(
-            'info',
-            '正在启动光追渲染器，首次编译可能需要 10–25 秒…',
-            5000,
-            'render:native-status',
-          );
         }
 
         const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
@@ -2544,7 +2544,7 @@ export class LocalEngineBridge {
 
           // Keep Three.js rendering smoothly until native render publishes Frame 1 (zero black screen).
           try {
-            await this.waitForFirstRenderFrame(45_000, abortCtrl.signal);
+            await this.waitForFirstRenderFrame(90_000, abortCtrl.signal);
           } catch (frameErr) {
             if (isAborted()) return;
             this.openedShmKey = null;
@@ -2567,6 +2567,25 @@ export class LocalEngineBridge {
             throw frameErr;
           }
         }
+
+        if (isAborted()) return;
+        const latestStore = useAppStore.getState();
+        latestStore.setRenderStatus({
+          ...latestStore.renderStatus,
+          startupStage: 'ready',
+          startupProgress: 1,
+          startupCurrent: null,
+          startupTotal: null,
+        });
+        const resolved = defaultRenderBackendRegistry.selectBestBackend(
+          backendId,
+          latestStore.capabilities,
+        );
+        if (latestStore.activeRenderBackendId !== resolved) {
+          latestStore.setActiveRenderBackendId(resolved);
+        }
+        logUserAction('render.backend', { from: prevBackendId, to: resolved });
+        offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
       } catch (err) {
         if (!isAborted()) {
           useAppStore
@@ -2586,18 +2605,6 @@ export class LocalEngineBridge {
           useAppStore.getState().setRenderStarting(false);
         }
       }
-
-      if (isAborted()) return;
-      const latestStore = useAppStore.getState();
-      const resolved = defaultRenderBackendRegistry.selectBestBackend(
-        backendId,
-        latestStore.capabilities,
-      );
-      if (latestStore.activeRenderBackendId !== resolved) {
-        latestStore.setActiveRenderBackendId(resolved);
-      }
-      logUserAction('render.backend', { from: prevBackendId, to: resolved });
-      offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
       return;
     }
 

@@ -172,6 +172,17 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.network.turnTtlLabel': '有效期（秒）',
   'web.network.stunUrlsLabel': 'STUN 服务器（逗号分隔）',
 
+  // Ray Tracing Renderer Startup Progress
+  'web.render.rtStartup.title': '正在启动光线追踪渲染器',
+  'web.render.rtStartup.firstCompileHint': '首次编译着色器可能耗时约 30 秒，后续启动将复用缓存快速进入',
+  'web.render.rtStartup.stage.init': '正在初始化光追设备…',
+  'web.render.rtStartup.stage.shaders': '正在编译着色器…',
+  'web.render.rtStartup.stage.shadersCount': '正在编译着色器 ({0} / {1})',
+  'web.render.rtStartup.stage.arenas': '加载赛场资产…',
+  'web.render.rtStartup.stage.arenasCount': '加载赛场资产 ({0} / {1})…',
+  'web.render.rtStartup.stage.accel': '构建光追加速结构…',
+  'web.render.rtStartup.stage.ready': '渲染器已就绪',
+
   // Algorithm Peripherals Transition Badges & Toasts
   'web.sensors.mounting': '挂载中…',
   'web.sensors.unmounting': '卸载中…',
@@ -360,6 +371,17 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.network.turnSecretLabel': 'Static Shared Secret',
   'web.network.turnTtlLabel': 'TTL (seconds)',
   'web.network.stunUrlsLabel': 'STUN Servers (comma-separated)',
+
+  // Ray Tracing Renderer Startup Progress
+  'web.render.rtStartup.title': 'Starting Ray Tracing Renderer',
+  'web.render.rtStartup.firstCompileHint': 'First-time shader compilation may take about 30 seconds; subsequent launches reuse the cache',
+  'web.render.rtStartup.stage.init': 'Initializing ray tracing device…',
+  'web.render.rtStartup.stage.shaders': 'Compiling shaders…',
+  'web.render.rtStartup.stage.shadersCount': 'Compiling shaders ({0} / {1})',
+  'web.render.rtStartup.stage.arenas': 'Loading arena assets…',
+  'web.render.rtStartup.stage.arenasCount': 'Loading arena assets ({0} / {1})…',
+  'web.render.rtStartup.stage.accel': 'Building ray tracing acceleration structures…',
+  'web.render.rtStartup.stage.ready': 'Renderer ready',
 
   // Algorithm Peripherals Transition Badges & Toasts
   'web.sensors.mounting': 'Mounting…',

@@ -61,12 +61,16 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
     unsigned winH = std::clamp(paramsVal->find("height") ? static_cast<unsigned>(paramsVal->find("height")->asInt(720)) : cli.height, 64u, 4320u);
 
     PanelState state;
-    auto emitProgress = [&](const std::string &stage, const std::string &label, int percent, bool ready = false, size_t tris = 0) {
+    auto emitProgress = [&](const std::string &stage, const std::string &label, int percent, bool ready = false,
+                            size_t tris = 0, int current = 0, int total = 0, bool coldCompile = false) {
         json::Object p;
         p["stage"] = stage;
         p["label"] = schema.text(label.c_str(), state.useChinese);
         p["percent"] = percent;
         p["ready"] = ready;
+        if (current > 0) p["current"] = current;
+        if (total > 0) p["total"] = total;
+        p["coldCompile"] = coldCompile;
         if (tris > 0) p["triangleCount"] = static_cast<uint64_t>(tris);
         if (!rpc.sendNotification("load.progress", json::Value(std::move(p))))
             throw std::runtime_error("Lost control channel during scene load");
@@ -158,7 +162,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         }
     }
 
-    emitProgress("init_gpu", "renderHostClient.InitializingGraphics", 15);
+    emitProgress("arenas", "renderHostClient.InitializingGraphics", 5);
 
     std::string activeArenaId = cli.arenaId;
     if (auto *aid = paramsVal->find("arenaId"); aid && aid->isString() && !aid->asString().empty()) {
@@ -167,8 +171,9 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
     fs::path arenaFile = resolveArenaAssetPath(assetsRoot, activeArenaId, cli.assetPath);
     activeArenaId = arenaFile.parent_path().filename().u8string();
     const fs::path robotRoot = resolveRobotRoot(assetsRoot);
-    auto progressCb = [&](const std::string &stage, const std::string &label, int pct) {
-        emitProgress(stage, label, pct);
+    auto progressCb = [&](const Scene::ProgressInfo &info) {
+        emitProgress(info.stage, info.label, info.percent, false, 0,
+                     info.current, info.total, info.coldCompile);
     };
     auto scene = std::make_unique<Scene>(
         g.device, g.context, kSessionColorFormat, arenaFile, state.limits.effective(state.quality),
@@ -191,10 +196,10 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
     OffscreenTargets targets;
     targets.ensure(g, vpW, vpH, true);
     scene->rays(state.rt, progressCb);
-    emitProgress("preload_arenas", "splash.CompilingShadersAndLighting", 93);
+    emitProgress("arenas", "splash.LoadingArenaAndProps", 83, false, 0, 0, 0, scene->isColdShaderCompile());
     scene->preloadArenas(lightweightArenaPaths(assetsRoot));
 
-    emitProgress("first_frame", "splash.CompilingShadersAndLighting", 95);
+    emitProgress("shaders", "splash.CompilingShadersAndLighting", 86, false, 0, 0, 0, scene->isColdShaderCompile());
     Camera camera;
     applyArenaOverviewCamera(camera, activeArenaId, state.fovDeg);
     PropState props;
@@ -235,8 +240,9 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         logMsg(LogLevel::Info, "first_frame_ms=",
                std::chrono::duration<double, std::milli>(Clock::now() - firstFrameStart).count());
     }
+    scene->setStartupProgressCallback({});
     emitSurfaceReady();
-    emitProgress("ready", "splash.Ready", 100, true, scene->triangleCount());
+    emitProgress("ready", "splash.Ready", 100, true, scene->triangleCount(), 0, 0, scene->isColdShaderCompile());
     logMsg(LogLevel::Info, "Hosted Render ready (render=", vpW, "x", vpH, ", rt=", state.rt, ")");
 
     auto monitor = std::make_unique<platform::SystemMonitor>(activeAdapter.luid, 350);
