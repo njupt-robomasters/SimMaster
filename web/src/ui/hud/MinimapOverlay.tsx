@@ -28,7 +28,12 @@ export interface MinimapOverlayProps {
   spottedRobotIds?: ReadonlySet<number>;
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
+  /** Controlled collapsed state for the minimap canvas (does NOT hide rightDockSlot / bottomDockSlot). */
+  collapsed?: boolean;
+  /** Uncontrolled initial collapsed state when `collapsed` is omitted. */
   defaultCollapsed?: boolean;
+  /** Fired whenever the user clicks the minimap collapse (`▾`) or expand (`小地图 ▴`) button. */
+  onCollapsedChange?: (collapsed: boolean) => void;
   onPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onToggleBigMap?: () => void;
@@ -116,12 +121,21 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  */
 export function MinimapOverlay({
   snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose, pings = [],
-  defaultCollapsed = false, onPing, onTacticalMove, onToggleBigMap, embedded = false,
+  collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
+  onPing, onTacticalMove, onToggleBigMap, embedded = false,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
   rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale,
 }: MinimapOverlayProps) {
   const scale = useLocalHudScale(hudScale);
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
+  const isControlledCollapsed = controlledCollapsed !== undefined;
+  const collapsed = isControlledCollapsed ? controlledCollapsed : internalCollapsed;
+  const setCollapsed = (next: boolean) => {
+    if (!isControlledCollapsed) {
+      setInternalCollapsed(next);
+    }
+    onCollapsedChange?.(next);
+  };
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
   const [pingAnimTick, setPingAnimTick] = useState(0);
   const [imgTick, setImgTick] = useState(0);
@@ -338,8 +352,16 @@ export function MinimapOverlay({
     <div className="flex flex-col items-end gap-[6px]">
       {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
       {collapsed ? (
-        <button type="button" onClick={() => setCollapsed(false)} className="pointer-events-auto rounded-[3px] border border-[#454950] bg-[#141922]/85 px-2.5 py-1 text-[12px] font-medium text-[#DAE2EC] hover:border-[#00DBFF]/70 hover:text-white transition cursor-pointer" data-minimap-expand-btn>
-          小地图 ◂
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          title="展开小地图"
+          aria-label="展开小地图"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-[3px] border border-[#454950] bg-[#141922]/88 px-3 py-1 text-[12px] font-medium text-[#DAE2EC] shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-[#00DBFF]/70 hover:text-white transition cursor-pointer"
+          data-minimap-expand-btn
+        >
+          <span>小地图</span>
+          <span className="text-[#7CE6FC]">▴</span>
         </button>
       ) : (
         <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
@@ -360,6 +382,7 @@ export function MinimapOverlay({
               onClick={() => setCollapsed(true)}
               title="收起小地图"
               aria-label="收起小地图"
+              data-minimap-collapse-btn
               className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer"
             >
               ▾

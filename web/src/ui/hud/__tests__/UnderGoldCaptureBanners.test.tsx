@@ -193,12 +193,14 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     const retStart = evaluateTerritoryBanner(retreatingSnap, 103, 0);
     expect(retStart!.mode).toBe('retreat');
     expect(retStart!.value).toBeCloseTo(0.5, 4);
-    expect(retStart!.barColor).toBe(CAPTURE_BANNER_COLORS.blue);
-    expect(retStart!.barColor).toBe('#1FA4F5');
+    expect(retStart!.barColor).toBe(CAPTURE_BANNER_COLORS.amberBar);
+    expect(retStart!.barColor).toBe('#FFD376');
+    expect(retStart!.accentColor).toBe('#F4A261');
     expect(retStart!.text).toContain('前哨阵地占领回退中');
     expect(retStart!.text).toContain('0.5s / 5.0s');
 
-    // Red attacking Blue's outpost uses vivid official RoboMaster Red (#FF4655) and keeps it on retreat & recovery
+    // Red attacking Blue's outpost ALWAYS uses Theme Blue (#1FA4F5, NEVER Red!) for active capture/recovery,
+    // and Warning Yellow/Amber (#FFD376 / #F4A261) for retreat & contested states.
     const blueOutpostRfid = 1 << 9; // Blue Outpost point bit 9
     const redAttacker = makeRobot({ robotId: 3, team: 'red', rfidMask1: blueOutpostRfid });
     const redCapturingBlueSnap = makeSnapshot({
@@ -215,8 +217,9 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     });
     const redCap = evaluateTerritoryBanner(redCapturingBlueSnap, 3, 0);
     expect(redCap!.mode).toBe('capture');
-    expect(redCap!.barColor).toBe('#FF4655');
-    expect(redCap!.accentColor).toBe('#FF4655');
+    expect(redCap!.barColor).toBe('#1FA4F5');
+    expect(redCap!.accentColor).toBe('#1FA4F5');
+    expect(redCap!.barColor).not.toBe('#FF4655');
 
     const redRetreatSnap = makeSnapshot({
       robots: [makeRobot({ robotId: 3, team: 'red', rfidMask1: 0 }), makeRobot({ robotId: 103, team: 'blue' })],
@@ -232,8 +235,9 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     });
     const redRet = evaluateTerritoryBanner(redRetreatSnap, 3, 0);
     expect(redRet!.mode).toBe('retreat');
-    expect(redRet!.barColor).toBe('#FF4655');
-    expect(redRet!.accentColor).toBe('#FF4655');
+    expect(redRet!.barColor).toBe('#FFD376');
+    expect(redRet!.accentColor).toBe('#F4A261');
+    expect(redRet!.barColor).not.toBe('#FF4655');
 
     const retMid = evaluateTerritoryBanner(retreatingSnap, 103, 0.3);
     expect(retMid!.value).toBeCloseTo(0.2, 4);
@@ -291,6 +295,8 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     const rec0 = evaluateTerritoryBanner(recoverySnap, 3, 0);
     expect(rec0!.mode).toBe('recovery');
     expect(rec0!.value).toBeCloseTo(3.5, 4);
+    expect(rec0!.barColor).toBe('#1FA4F5');
+    expect(rec0!.accentColor).toBe('#1FA4F5');
     expect(rec0!.text).toContain('前哨阵地恢复完全控制');
     expect(rec0!.text).toContain('3.5s');
 
@@ -345,7 +351,34 @@ describe('UnderGoldCaptureBanners — Enemy Fortress 10s Capture + 3s Amber Rete
     expect(cap!.maximum).toBe(10);
     expect(cap!.value).toBeCloseTo(4.6, 4);
     expect(cap!.text).toBe('堡垒占领中 4.6s / 10s');
-    expect(cap!.barColor).toBe(CAPTURE_BANNER_COLORS.cyan);
+    expect(cap!.barColor).toBe(CAPTURE_BANNER_COLORS.blue);
+
+    // Red attacker capturing enemy fortress ALSO uses Theme Blue (#1FA4F5, NEVER Red!)
+    const redFortAttacker = makeRobot({
+      robotId: 3,
+      team: 'red',
+      captureSeconds: 3.2,
+      captureHoldSeconds: 3.0,
+      buffs: [
+        {
+          kind: RefereeBuffKind.Vulnerability,
+          value: 1.0,
+          remainingSeconds: 2.0,
+          totalSeconds: 2.0,
+          sourceCode: RefereeBuffSource.Fortress,
+          isSustainedActive: true,
+        },
+      ],
+    });
+    const redFortCap = evaluateFortressBanner(
+      makeSnapshot({ robots: [redFortAttacker, makeRobot({ robotId: 103, team: 'blue' })] }),
+      3,
+      0,
+    );
+    expect(redFortCap?.mode).toBe('capture');
+    expect(redFortCap?.barColor).toBe('#1FA4F5');
+    expect(redFortCap?.accentColor).toBe('#1FA4F5');
+    expect(redFortCap?.barColor).not.toBe('#FF4655');
 
     // Another player does NOT see attacker's fortress progress; Spectator DOES
     expect(evaluateFortressBanner(activeSnap, 3, 0)).toBeNull();

@@ -275,8 +275,26 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     );
     expect(bluePenaltyHtml).toContain('#26A8FF');
     expect(bluePenaltyHtml).toContain('data-offender-team="blue"');
+    expect(bluePenaltyHtml).toContain('5 秒后解除遮挡');
+    expect(bluePenaltyHtml).toContain('z-[8]');
 
-    const redPenaltyHtml = renderToStaticMarkup(
+    const redTeamYellowHtml = renderToStaticMarkup(
+      React.createElement(PenaltyScreen, {
+        penalty: {
+          kind: 'yellow',
+          offenderLabel: 'R3',
+          robotName: '红 3 步兵',
+          penaltyPercent: 15,
+          remainingSeconds: 3.1,
+        },
+      }),
+    );
+    expect(redTeamYellowHtml).toContain('#FF4236');
+    expect(redTeamYellowHtml).toContain('data-offender-team="red"');
+    expect(redTeamYellowHtml).toContain('4 秒后解除遮挡');
+
+    // Red card never mounts a vision-blocking shield
+    const redCardHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
         penalty: {
           kind: 'red',
@@ -287,8 +305,7 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
         },
       }),
     );
-    expect(redPenaltyHtml).toContain('#FF4236');
-    expect(redPenaltyHtml).toContain('data-offender-team="red"');
+    expect(redCardHtml).toBe('');
 
     // 1V1 Settlement MUST NOT read ammoReserve (999) when shotsFired/ammoFired is provided
     const red1v1 = Object.assign(makeRobot({ robotId: 3, team: 'red', ammoReserve: 999, ammoRemaining: 0 }), {

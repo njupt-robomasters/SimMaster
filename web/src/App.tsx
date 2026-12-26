@@ -530,8 +530,8 @@ function SimMasterShell() {
         />
       )}
 
-      {/* Global Toast Notifications */}
-      <ToastStack />
+      {/* Global Toast Notifications (in-arena gameplay toasts are hosted by ArenaHudRoot's unified under-gold stack) */}
+      <ToastStack hideInArena={!openOverlays.settings && !openOverlays.identityModal} />
 
       {/* Clean-Slate Version Update Confirmation Modal (root-mounted above all screens) */}
       <VersionUpdatedModal
