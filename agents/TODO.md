@@ -45,16 +45,27 @@
   - **执行建议**：
     - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
     - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或柔和暖橙），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
-- [⏳ 待完成] **【工单 MP-6】房间成员列表与联机大厅（连接页）展示 NAT 类型（NAT1~NAT4）与人数分布**：
-  - **需求**：① 房间内每位成员（含房主、代理房主、管理员、普通成员、观众及本机自己）在房间成员列表中展示自己的 NAT 类型（`NAT1` / `NAT2` / `NAT3` / `NAT4`），并且**房间内所有人互相可见**彼此的 NAT 类型；② 在联机大厅 / 加入比赛（连接页 `LobbyRoomBrowserView.tsx`）的每个房间卡片上，展示该房间现有成员的 NAT 类型人数分布（例如 `NAT1 1人 · NAT3 2人 · NAT4 1人`），方便加入前预判跨网连通性（同时可在连接页顶部展示本机探测到的 NAT 类型）。
+- [⏳ 待完成] **【工单 MP-6】NAT 类型（NAT1~NAT4）探测、系统设置 STUN 打洞诊断、连接页分布与房内全员可见**：
+  - **需求**：① 房间内每位成员（含房主、代理房主、管理员、普通成员、观众及本机自己）在房间成员列表中展示自己的 NAT 类型（`NAT1` / `NAT2` / `NAT3` / `NAT4`），并且**房间内所有人互相可见**彼此的 NAT 类型；② 在联机大厅 / 加入比赛（连接页 `LobbyRoomBrowserView.tsx`）展示本机 NAT 类型（可点击复测），并在每个房间卡片上展示该房间现有成员的 NAT 类型人数分布（例如 `NAT1 1人 · NAT3 2人 · NAT4 1人`）；③ 在系统设置「工具与网络」（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）新增**「STUN 打洞与 NAT 诊断」**模块，一键实测各 STUN 服务器可达性、映射公网端口一致性、是否支持 IPv6 直连、TURN `relay` 分配（若已配）以及本机 `NAT1~NAT4` 结论与打洞建议。
   - **执行建议**：
-    - **本地异步探测（非阻塞、不拖慢入房）**：新增 NAT 探测模块（如 `web/src/net/NatTypeDetector.ts`），利用已有 `DEFAULT_STUN_URLS` 中 ≥2 个独立 STUN 服务器发起轻量并发 WebRTC ICE 探测并缓存（网络切换 `online` 时刷新）：
+    - **单一权威异步探测模块（三处共享缓存，非阻塞、零防火墙弹窗）**：新增 `web/src/net/NatTypeDetector.ts`，利用 `DEFAULT_STUN_URLS`（及用户自定义 STUN）中 ≥2 个独立 STUN 服务器发起并发 WebRTC ICE 探测并缓存（网络切换 `online` 时刷新），同时输出结构化诊断报告（每个 STUN 的连通状态/耗时/`srflx` 反射 IP:Port、是否具备公网 IPv6、各 STUN 映射端口是否一致、`iceCandidateErrors` 与汇总 NAT 类型）：
       - 存在公网非保留 IPv4 `host`（或 `srflx` IPv4 与本地 `host` 一致）→ `NAT1`；
       - 同一本地端口（`rport`）访问不同 STUN 服务器返回不同外网映射端口/IP → `NAT4`（对称型，需 TURN 中继）；
-      - 同一本地端口映射一致（锥型 NAT）：若桌面端本地引擎能以**零 Windows 防火墙弹窗**的方式完成 RFC 3489/5780 过滤探测则精确区分 `NAT1` / `NAT2` / `NAT3`（务必先验证不会触发防火墙弹窗，否则禁止绑定外网监听端口）；纯浏览器受 WebRTC API 限制无法发 `CHANGE-REQUEST` 时，诚实展示锥型探测结论（如 `NAT1-3` 或明确标注说明，绝不瞎编错误等级），并在 Tooltip 给出简明中文含义与穿透建议；
+      - 同一本地端口映射一致（锥型 NAT）：若桌面端本地引擎能以**零 Windows 防火墙弹窗**的方式完成 RFC 3489/5780 过滤探测则精确区分 `NAT1` / `NAT2` / `NAT3`（务必先验证不会触发防火墙弹窗，否则禁止绑定外网监听端口）；纯浏览器受 WebRTC API 限制无法发 `CHANGE-REQUEST` 时，诚实展示锥型探测结论（如 `NAT1-3` 或明确标注说明，绝不瞎编错误等级），并在诊断详情/Tooltip 给出简明中文含义与穿透建议；
     - **协议与状态全员同步**：按 `AGENTS.md` 单源同更原则，在 `proto/room.proto`（`HelloReq` / `RoomMember` 及轻量成员属性更新消息）、`web/src/contracts/NetworkTypes.ts`（`RoomMemberView.natType` + `RoomDirectoryEntry.natSummary`）、`web/src/net/ProtoCodec.ts` 与 C# Proto 侧同步扩展字段（含契约单测）；各端入房时携带已测结果、探测异步完成后再增量上报房主，房主汇总写入权威 `RoomMeta.members` 广播全房（含房主迁移时随快照继承），确保**所有人互相可见**；
-    - **大厅信标与连接页聚合**：房主在 `buildHostedLobbyEntry()`（`web/src/net/multiplayer/multiplayerStateSync.ts`）汇总当前在线成员的各 NAT 类型人数写入 `RoomDirectoryEntry.natSummary`（同步经 `WebRtcLobbyDirectory` MQTT 信标与 `BroadcastChannelLobbyDirectory` 广播，做好旧版无该字段时的兼容）；`web/src/ui/panels/lobby/LobbyRoomBrowserView.tsx` 在每个房间卡片展示各 NAT 类型人数（仅显示人数 > 0 的项，如 `NAT1 1人 · NAT3 2人 · NAT4 1人`；待探测时简洁展示，不拥挤换行）；
+    - **大厅信标与连接页聚合**：房主在 `buildHostedLobbyEntry()`（`web/src/net/multiplayer/multiplayerStateSync.ts`）汇总当前在线成员的各 NAT 类型人数写入 `RoomDirectoryEntry.natSummary`（同步经 `WebRtcLobbyDirectory` MQTT 信标与 `BroadcastChannelLobbyDirectory` 广播，做好旧版无该字段时的兼容）；`web/src/ui/panels/lobby/LobbyRoomBrowserView.tsx` 在顶部展示本机 NAT 状态与一键重测按钮，在每个房间卡片展示各 NAT 类型人数（仅显示人数 > 0 的项，如 `NAT1 1人 · NAT3 2人 · NAT4 1人`；待探测时简洁展示，不拥挤换行）；
+    - **系统设置 STUN 打洞诊断（`web/src/ui/settings/SystemNetworkAndToolsTab.tsx`）**：新增紧凑可折叠/直显的「STUN 打洞与 NAT 诊断」卡片，点击「开始检测」展示本机 NAT 类型、逐条 STUN 反射 IP:端口/耗时、IPv6 公网状态、TURN `relay` 可用性（如已配）及一句直白的跨网联机结论；
     - **房内成员列表呈现（`web/src/ui/arena/room/RoomMembersAndAdminsSection.tsx`）**：在成员行展示紧凑等宽标签（如 `NAT1` / `NAT2` / `NAT3` / `NAT4` / `NAT1-3`），本机行也显示自己的 NAT 标签；配色克制（`NAT1`/`NAT2` 青绿、`NAT3`/`NAT1-3` 中性青蓝、`NAT4` 柔和暖橙，悬停 Tooltip 说明类型与联机穿透建议），零视觉拥挤或溢出换行。
+- [⏳ 待完成] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
+  - **实测现象**：用户实测同一局域网联机正常；但跨网测试时，两端网络经测均属于 **IP 和端口受限锥型（NAT3 / Port-Restricted Cone）**，无论哪一端开房，另一端加入均在发现房主后失败并提示 `JOIN_TIMEOUT_ICE_FAILED`（“已发现房主，但 P2P 连接穿透失败”）。理论上双端 NAT3 仅靠 STUN Trickle-ICE 即可直连打洞，双方向全失败高度提示存在信令/ICE 实现缺陷、STUN/候选收集问题或超时/诊断盲区。
+  - **重点排查与修复方向**：
+    1. **完整链路审计 `DirectMqttSignalingTransport.ts` + `UnifiedMultiplayerManager.ts`**：
+       - 检查 `offer` / `answer` / `ice`（尤其是晚于 `host` 50–600 ms 到达的 `srflx` 候选）在多 MQTT Broker（`emqx`/`hivemq`/`mosquitto`）上的投递、去重、顺序与重传：`signalingState === 'stable'` 后若 `srflx` 候选在 QoS 0 MQTT 丢包目前**不会被重传**，且 `ev.candidate === null`（end-of-candidates）被直接丢弃；建议补齐 `srflx`/关键候选可靠补发与 `end-of-candidates` 透传、必要时 SDP 携带或短窗口汇聚重放；
+       - 检查 `UnifiedMultiplayerManager.ts`（`joinTimeoutMs = 12_000`）与 `DirectMqttSignalingTransport.ts`（`handshakeTimeoutMs = 25_000`）超时倒挂问题：在跨网多 STUN（含国内可能被阻断的 `stun.l.google.com:19302`）与多网卡场景下，12s 看门狗会在第一次 ICE 重启生效前就提前判定 `JOIN_TIMEOUT_ICE_FAILED`；
+       - 检查 `DEFAULT_STUN_URLS`（剔除国内易超时拖慢收集的不可达项或优化顺序，保留国内低延迟可用 STUN 并确保 IPv4/IPv6 `srflx` 均能快速收集）以及双栈/虚拟网卡（WSL/代理 TUN）对打洞的影响；
+       - 检查 `pc.onicecandidateerror`、DTLS/SCTP 协商（4 路 `negotiated: true` DataChannel）与 Trickle-ICE 并发双端打洞时序（必要时在跨网连接失败前自动触发一次 ICE restart 并发出最新候选）。
+    2. **把黑盒错误变成可定位的结构化诊断**：扩展 `DirectMqttSignalingDiagnostics`（并在连接失败详情/展开区或日志面板中可查）：记录本端/对端收发的 `offer`/`answer` 状态、`host`/`srflx`/`relay` 候选数、`iceGatheringState` / `iceConnectionState` / `connectionState`、`iceCandidateErrors` 以及本端/对端探测到的 NAT 类型，彻底定位“是没拿到 `srflx`、还是候选没送达、还是 NAT/防火墙实际阻断了 UDP 打洞”。
+    3. **验证与 TURN 兜底**：先确保标准双端 NAT3 跨网直连打洞 100% 通畅（补齐模拟双 NAT3 仅允许 `srflx ↔ srflx` 连通的集成/回归测试）；同时核查 Cloudflare Pages `/api/turn-credentials`（`functions/api/turn-credentials.ts`）与 `DEFAULT_TURN_CONFIG` 在线上部署时的自动探测/启用策略，确保真正遇到对称 NAT / 运营商 CGNAT / 校园网 UDP 拦截时可无缝平滑降级到 TURN 中继。
 - [⏳ 待完成] **MCU 仿真模式跳上高地后 50% 防御增益进度条不掉**（根因已 100% 锁定；官方防御增益图标已核对 1:1 准确）：
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
