@@ -1,0 +1,6 @@
+# The asset manifest indexes exact bytes on Windows, Linux, and the static host.
+assets/** -text
+assets/**/*.json text eol=lf
+assets/**/*.xml text eol=lf
+assets/**/*.txt text eol=lf
+assets/**/*.svg text eol=lf
