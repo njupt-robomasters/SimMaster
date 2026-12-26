@@ -381,6 +381,12 @@ export class PeerAuthProtocol {
     if (authCtx.resumeRoomId && !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
+    if (envelope.sightState) {
+      if (channel !== 3) return;
+      if (ctx.isHost ? !isVerified : !this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      ctx.onEnvelope(peerId, channel, envelope);
+      return;
+    }
     if (envelope.memberNetworkUpdate) {
       const natType = envelope.memberNetworkUpdate.natType;
       if (ctx.isHost && channel === 3 && isVerified && natType) {

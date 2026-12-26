@@ -30,6 +30,7 @@ import {
 import type { AuthoritativeRoomCheckpoint } from './HostMigrationController';
 import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotSyncAdapter';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
+import { RoomSightSync } from './sync/RoomSightSync';
 
 const MAX_DEDUP_ENTRIES = 2048;
 const MAX_RESTING_SHOTS_PER_PACKET = 64;
@@ -323,6 +324,7 @@ function addBoundedKey(set: Set<string>, key: string): boolean {
 export class MultiplayerSessionBridge {
   private readonly mp: UnifiedMultiplayerManager;
   private readonly session: WebLocalSession;
+  private readonly sight: RoomSightSync;
   private readonly poseIntervalMs: number;
   private readonly matchTickIntervalMs: number;
   private readonly restingIntervalMs: number;
@@ -371,6 +373,7 @@ export class MultiplayerSessionBridge {
   ) {
     this.mp = multiplayer;
     this.session = session;
+    this.sight = new RoomSightSync(multiplayer, session);
     this.poseIntervalMs = Math.max(10, Math.round(1000 / Math.max(1, options.poseHz ?? 30)));
     this.matchTickIntervalMs = Math.max(25, Math.round(1000 / Math.max(1, options.matchTickHz ?? 10)));
     this.restingIntervalMs = Math.max(100, Math.round(1000 / Math.max(0.5, options.restingShotsHz ?? 2)));
@@ -412,6 +415,7 @@ export class MultiplayerSessionBridge {
       this.lastPoseSendMs = nowMs;
       this.reconcileRemoteMembers(snap);
       this.pumpPoseFrame(snap);
+      this.sight.publish(snap, nowMs);
     }
 
     if (snap.isHost && (force || nowMs - this.lastMatchTickSendMs >= this.matchTickIntervalMs)) {
@@ -426,6 +430,7 @@ export class MultiplayerSessionBridge {
   }
 
   private reconcileRoomLifecycle(snap: MultiplayerSnapshot): void {
+    this.sight.reconcile(snap, this.nowFn());
     const inRoom = Boolean(snap.roomId && snap.status !== 'idle');
     if (!inRoom) {
       if (this.activeRoomId !== null) this.unbindRoom();
@@ -505,6 +510,7 @@ export class MultiplayerSessionBridge {
     for (const unsub of this.roomUnsubs) unsub();
     this.roomUnsubs = [];
 
+    this.sight.clear();
     this.session.setRemoteMotionProvider(null);
     this.session.setAuthoritativeOnlineSeatsProvider(null);
     this.session.setArmorHitFilter(null);
@@ -1318,7 +1324,7 @@ export class MultiplayerSessionBridge {
 
   private handleInboundEnvelope(
     senderPeerId: string,
-    _channel: DataChannelIndex,
+    channel: DataChannelIndex,
     envelope: DecodedNetEnvelope,
   ): void {
     if (!this.activeRoomId) return;
@@ -1326,7 +1332,9 @@ export class MultiplayerSessionBridge {
     // Strict echo exclusion by senderPeerId!
     if (!senderPeerId || senderPeerId === selfPeerId || senderPeerId === 'local') return;
 
-    if (envelope.fireShot) {
+    if (envelope.sightState && channel === 3) {
+      this.sight.receive(senderPeerId, envelope.sightState, this.nowFn());
+    } else if (envelope.fireShot) {
       this.handleInboundFireShot(senderPeerId, envelope.fireShot);
     } else if (envelope.hitReport) {
       this.handleInboundHitReport(senderPeerId, envelope.hitReport);

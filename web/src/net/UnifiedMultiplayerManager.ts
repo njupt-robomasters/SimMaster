@@ -2253,6 +2253,10 @@ export class UnifiedMultiplayerManager {
         const verified = this.snapshot.members.find((m) => m.peerId === peerId && m.isVerifiedIdentity);
         if (verified?.publicPlayerId) {
           this.hostMigration.recordVerifiedMember(peerId, verified.publicPlayerId);
+          if (!verified.joinSeq) {
+            const joinSeq = this.stateSync.getAuthorityFence().metaRevision + 1;
+            this.updateSnapshot({ members: this.snapshot.members.map((m) => m === verified ? { ...m, joinSeq } : m) });
+          }
         }
         const committed = this.stateSync.commitHostMutation(this.snapshot, {
           authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,

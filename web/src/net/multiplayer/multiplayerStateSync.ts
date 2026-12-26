@@ -770,6 +770,7 @@ export class MultiplayerStateSync {
                 : undefined;
             return {
               peerId: m.peerId!,
+              joinSeq: m.joinSeq,
               publicPlayerId: typeof m.accountId === 'string' ? m.accountId : '',
               displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : m.peerId!,
               role,
@@ -1057,6 +1058,7 @@ export class MultiplayerStateSync {
       ...(this.latestRobotParameters ? { robotParameters: { ...this.latestRobotParameters } } : {}),
       members: snapshot.members.map((m) => ({
         peerId: m.peerId,
+        joinSeq: m.joinSeq,
         accountId: m.isVerifiedIdentity ? m.publicPlayerId : undefined,
         natType: m.isVerifiedIdentity ? m.natType : undefined,
         displayName: m.displayName,
