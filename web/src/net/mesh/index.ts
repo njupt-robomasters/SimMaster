@@ -49,6 +49,20 @@ export {
 export { LinkStateRouter } from './LinkStateRouter';
 
 export {
+  OverlayRelayPlane,
+  encodeOverlayLsaFrame,
+  encodeRelayUnicastFrame,
+  isOverlayRelayFrame,
+  mapPeerPathToOverlayTransport,
+  tryDecodeOverlayFrame,
+  type DecodedOverlayFrame,
+  type DecodedOverlayLsaFrame,
+  type DecodedRelayUnicastFrame,
+  type OverlayRelayPlaneCallbacks,
+  type OverlayRelayPlaneOptions,
+} from './OverlayRelayPlane';
+
+export {
   DEFAULT_ANCHOR_FANOUT_CAPACITY,
   DEFAULT_SPECTATOR_FANOUT_BY_DEVICE,
   DEFAULT_SPECTATOR_TIMEOUT_MS,

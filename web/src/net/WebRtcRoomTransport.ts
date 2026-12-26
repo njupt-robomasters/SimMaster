@@ -4,8 +4,20 @@ import type {
   PeerConnectionPath,
   RoomDirectoryEntry,
 } from '@/contracts';
-import { bytesToHex, bytesToUtf8, getRandomBytes, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { APP_VERSION } from './ProtoCodec';
+import {
+  DirectMqttLobbyClient,
+  type MqttLobbyWebSocketConstructorLike,
+  type MqttLobbyWebSocketLike,
+} from './transport/DirectMqttLobbyClient';
+import { ExponentialBackoffScheduler, OnlineNetworkWatcher } from './transport/ReconnectBackoff';
+
+export {
+  DirectMqttLobbyClient,
+  type MqttLobbyWebSocketConstructorLike,
+  type MqttLobbyWebSocketLike,
+} from './transport/DirectMqttLobbyClient';
 
 export function isWebCryptoSubtleAvailable(): boolean {
   return (
@@ -611,6 +623,12 @@ export interface WebRtcRoomTransportOptions {
   /** Strategies to activate in parallel for signaling redundancy. Default: ['mqtt', 'nostr']. */
   strategies?: SignalingStrategyKind[];
   statsPollIntervalMs?: number;
+  /** Base delay (ms) for automatic ICE restart exponential backoff on disconnected/failed peers. */
+  iceRestartBaseDelayMs?: number;
+  /** Max delay (ms) for automatic ICE restart exponential backoff. */
+  iceRestartMaxDelayMs?: number;
+  /** Max automatic ICE restart attempts per disconnect episode before awaiting signaling reconnect. */
+  maxIceRestartAttempts?: number;
   appId?: string;
   /** Optional custom strategy loader for tests. */
   strategyLoader?: (kind: SignalingStrategyKind) => Promise<LoadedStrategy | null>;
@@ -628,6 +646,8 @@ interface PeerChannelBundle {
   pc?: RTCPeerConnection;
   channels: Partial<Record<DataChannelIndex, RTCDataChannel>>;
   diagnosis: PeerPathDiagnosis;
+  iceRestartBackoff: ExponentialBackoffScheduler;
+  detachStateListeners: () => void;
 }
 
 export interface WebRtcRoomCallbacks {
@@ -636,6 +656,7 @@ export interface WebRtcRoomCallbacks {
   onPeerLeave?: (peerId: string) => void;
   onMessage?: (peerId: string, channel: DataChannelIndex, payload: Uint8Array) => void;
   onPeerPathUpdated?: (peerId: string, diagnosis: PeerPathDiagnosis) => void;
+  onIceRestartScheduled?: (peerId: string, attempt: number, delayMs: number) => void;
   onWarning?: (message: string) => void;
 }
 
@@ -653,6 +674,8 @@ export class WebRtcRoomTransport {
   private readonly callbacks: WebRtcRoomCallbacks;
   private readonly attachedRooms: AttachedStrategyRoom[] = [];
   private readonly peers = new Map<string, PeerChannelBundle>();
+  private readonly maxIceRestartAttempts: number;
+  private networkWatcher: OnlineNetworkWatcher | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private localSelfId = '';
   private closed = false;
@@ -660,6 +683,7 @@ export class WebRtcRoomTransport {
   constructor(options: WebRtcRoomTransportOptions, callbacks: WebRtcRoomCallbacks = {}) {
     this.options = options;
     this.callbacks = callbacks;
+    this.maxIceRestartAttempts = Math.max(1, options.maxIceRestartAttempts ?? 5);
   }
 
   get selfId(): string {
@@ -810,10 +834,42 @@ export class WebRtcRoomTransport {
       throw new Error('No WebRTC signaling strategy could be initialized');
     }
 
+    this.networkWatcher = new OnlineNetworkWatcher({
+      onOnline: () => {
+        this.triggerSelfHeal();
+      },
+    });
+
     const pollMs = Math.max(500, this.options.statsPollIntervalMs ?? 2000);
     this.statsTimer = setInterval(() => {
       void this.refreshAllPeerStats();
     }, pollMs);
+  }
+
+  /**
+   * Immediately triggers ICE restart recovery on all peers whose RTCPeerConnection is
+   * degraded (`disconnected` / `failed`), resetting their backoff schedules.
+   * Called automatically on browser `'online'` events and usable by higher layers.
+   */
+  triggerSelfHeal(): string[] {
+    if (this.closed) return [];
+    const degradedIds: string[] = [];
+    for (const [peerId, bundle] of this.peers.entries()) {
+      const pc = bundle.pc;
+      if (!pc) continue;
+      const connState = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+      if (
+        connState === 'disconnected' ||
+        connState === 'failed' ||
+        iceState === 'disconnected' ||
+        iceState === 'failed'
+      ) {
+        bundle.iceRestartBackoff.reset();
+        degradedIds.push(peerId);
+      }
+    }
+    return degradedIds.length > 0 ? this.requestIceRestart(degradedIds) : [];
   }
 
   /**
@@ -878,6 +934,8 @@ export class WebRtcRoomTransport {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
     }
+    this.networkWatcher?.dispose();
+    this.networkWatcher = null;
 
     // Mark every active RTCPeerConnection across all signaling strategies as intentionally
     // closing BEFORE closing channels or calling room.leave() so benign SCTP abort errors
@@ -896,6 +954,8 @@ export class WebRtcRoomTransport {
     }
 
     for (const bundle of this.peers.values()) {
+      bundle.iceRestartBackoff.cancel();
+      bundle.detachStateListeners();
       markPeerConnectionClosing(bundle.pc);
       for (const dc of Object.values(bundle.channels)) {
         silenceAndDetachDataChannel(dc, true);
@@ -936,18 +996,11 @@ export class WebRtcRoomTransport {
     return senders;
   }
 
-  private handlePeerJoin(
+  private createPeerBundle(
     peerId: string,
     strategy: SignalingStrategyKind,
-    room: TrysteroRoom
-  ): void {
-    if (this.closed) return;
-    // Deduplicate peers discovered simultaneously across MQTT and Nostr strategies.
-    if (this.peers.has(peerId)) {
-      return;
-    }
-
-    const pc = room.getPeers?.()[peerId];
+    pc: RTCPeerConnection | undefined,
+  ): PeerChannelBundle {
     const channels: Partial<Record<DataChannelIndex, RTCDataChannel>> = {};
 
     if (pc && typeof pc.createDataChannel === 'function') {
@@ -981,13 +1034,104 @@ export class WebRtcRoomTransport {
       }
     }
 
+    const iceRestartBackoff = new ExponentialBackoffScheduler({
+      baseDelayMs: this.options.iceRestartBaseDelayMs ?? 1000,
+      maxDelayMs: this.options.iceRestartMaxDelayMs ?? 8000,
+      jitterRatio: 0.2,
+    });
+
     const bundle: PeerChannelBundle = {
       peerId,
       strategy,
       pc,
       channels,
       diagnosis: { path: 'connecting', rttMs: -1, inspectedAtMs: Date.now() },
+      iceRestartBackoff,
+      detachStateListeners: () => {},
     };
+
+    if (pc && typeof pc.addEventListener === 'function') {
+      const handleStateChange = () => {
+        if (this.closed || this.peers.get(peerId) !== bundle) return;
+        const connState = pc.connectionState;
+        const iceState = pc.iceConnectionState;
+
+        if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
+          bundle.iceRestartBackoff.reset();
+          void inspectPeerConnectionPath(pc).then((diagnosis) => {
+            if (!this.closed && this.peers.get(peerId) === bundle) {
+              bundle.diagnosis = diagnosis;
+              this.callbacks.onPeerPathUpdated?.(peerId, diagnosis);
+            }
+          });
+          return;
+        }
+
+        if (connState === 'closed' || iceState === 'closed') {
+          bundle.iceRestartBackoff.cancel();
+          return;
+        }
+
+        if (
+          (connState === 'disconnected' ||
+            connState === 'failed' ||
+            iceState === 'disconnected' ||
+            iceState === 'failed') &&
+          !bundle.iceRestartBackoff.isScheduled() &&
+          bundle.iceRestartBackoff.getAttemptCount() < this.maxIceRestartAttempts
+        ) {
+          const attempt = bundle.iceRestartBackoff.getAttemptCount() + 1;
+          const delayMs = bundle.iceRestartBackoff.schedule(() => {
+            if (this.closed || this.peers.get(peerId) !== bundle) return;
+            const curConn = pc.connectionState;
+            const curIce = pc.iceConnectionState;
+            if (
+              curConn === 'disconnected' ||
+              curConn === 'failed' ||
+              curIce === 'disconnected' ||
+              curIce === 'failed'
+            ) {
+              if (typeof pc.restartIce === 'function') {
+                try {
+                  pc.restartIce();
+                } catch {
+                  // Ignore host restartIce errors; next backoff or signaling reconnect will handle it.
+                }
+              }
+            }
+          });
+          this.callbacks.onIceRestartScheduled?.(peerId, attempt, delayMs);
+        }
+      };
+
+      pc.addEventListener('iceconnectionstatechange', handleStateChange);
+      pc.addEventListener('connectionstatechange', handleStateChange);
+      bundle.detachStateListeners = () => {
+        try {
+          pc.removeEventListener('iceconnectionstatechange', handleStateChange);
+          pc.removeEventListener('connectionstatechange', handleStateChange);
+        } catch {
+          // Ignore detach errors on torn-down PeerConnections.
+        }
+      };
+    }
+
+    return bundle;
+  }
+
+  private handlePeerJoin(
+    peerId: string,
+    strategy: SignalingStrategyKind,
+    room: TrysteroRoom
+  ): void {
+    if (this.closed) return;
+    // Deduplicate peers discovered simultaneously across MQTT and Nostr strategies.
+    if (this.peers.has(peerId)) {
+      return;
+    }
+
+    const pc = room.getPeers?.()[peerId];
+    const bundle = this.createPeerBundle(peerId, strategy, pc);
     this.peers.set(peerId, bundle);
     this.callbacks.onPeerJoin?.(peerId);
 
@@ -1005,10 +1149,39 @@ export class WebRtcRoomTransport {
     const bundle = this.peers.get(peerId);
     if (!bundle || bundle.strategy !== strategy) return;
 
+    bundle.iceRestartBackoff.cancel();
+    bundle.detachStateListeners();
     markPeerConnectionClosing(bundle.pc);
     for (const dc of Object.values(bundle.channels)) {
       silenceAndDetachDataChannel(dc, true);
     }
+
+    // Failover seamlessly if another active signaling strategy still holds a healthy RTCPeerConnection
+    // for this peer (e.g. MQTT broker outage while Nostr P2P DataChannel remains open).
+    if (!this.closed) {
+      for (const alt of this.attachedRooms) {
+        if (alt.kind === strategy) continue;
+        const altPc = alt.room.getPeers?.()[peerId];
+        if (
+          altPc &&
+          altPc.connectionState !== 'closed' &&
+          altPc.connectionState !== 'failed' &&
+          altPc.iceConnectionState !== 'closed' &&
+          altPc.iceConnectionState !== 'failed'
+        ) {
+          const promoted = this.createPeerBundle(peerId, alt.kind, altPc);
+          this.peers.set(peerId, promoted);
+          void inspectPeerConnectionPath(altPc).then((diagnosis) => {
+            if (!this.closed && this.peers.get(peerId) === promoted) {
+              promoted.diagnosis = diagnosis;
+              this.callbacks.onPeerPathUpdated?.(peerId, diagnosis);
+            }
+          });
+          return;
+        }
+      }
+    }
+
     this.peers.delete(peerId);
     if (!this.closed) {
       this.callbacks.onPeerLeave?.(peerId);
@@ -1020,362 +1193,9 @@ export class WebRtcRoomTransport {
 // Public Lobby Directory Discovery (`simmaster-v1-lobby` + Direct MQTT WS)
 // ============================================================================
 
-export interface MqttLobbyWebSocketLike {
-  readonly readyState: number;
-  binaryType: string;
-  onopen: ((ev: unknown) => void) | null;
-  onmessage: ((ev: { data: unknown }) => void) | null;
-  onerror: ((ev: unknown) => void) | null;
-  onclose: ((ev: unknown) => void) | null;
-  send(data: Uint8Array | ArrayBuffer | string): void;
-  close(code?: number, reason?: string): void;
-}
-
-export type MqttLobbyWebSocketConstructorLike = new (
-  url: string,
-  protocols?: string | string[],
-) => MqttLobbyWebSocketLike;
-
 const MQTT_LOBBY_TOPIC_ROOT = `simmaster/v1/lobby/${APP_VERSION}`;
 const MQTT_LOBBY_ROOMS_WILDCARD = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/+`;
 const MQTT_LOBBY_QUERY_TOPIC = `${MQTT_LOBBY_TOPIC_ROOT}/query`;
-
-function encodeMqttRemainingLength(len: number): number[] {
-  const out: number[] = [];
-  let x = len;
-  do {
-    let digit = x % 128;
-    x = Math.floor(x / 128);
-    if (x > 0) digit |= 0x80;
-    out.push(digit);
-  } while (x > 0);
-  return out;
-}
-
-function encodeMqttUtf8String(text: string): Uint8Array {
-  const bytes = utf8ToBytes(text);
-  const out = new Uint8Array(2 + bytes.byteLength);
-  out[0] = (bytes.byteLength >> 8) & 0xff;
-  out[1] = bytes.byteLength & 0xff;
-  out.set(bytes, 2);
-  return out;
-}
-
-function buildMqttConnectPacket(clientId: string, keepAliveSec = 30): Uint8Array {
-  const protoName = encodeMqttUtf8String('MQTT');
-  const idBytes = encodeMqttUtf8String(clientId);
-  const bodyLen = protoName.byteLength + 4 + idBytes.byteLength;
-  const rem = encodeMqttRemainingLength(bodyLen);
-  const out = new Uint8Array(1 + rem.length + bodyLen);
-  let off = 0;
-  out[off++] = 0x10; // CONNECT
-  for (const b of rem) out[off++] = b;
-  out.set(protoName, off); off += protoName.byteLength;
-  out[off++] = 0x04; // Protocol level 4 (MQTT 3.1.1)
-  out[off++] = 0x02; // Clean session
-  out[off++] = (keepAliveSec >> 8) & 0xff;
-  out[off++] = keepAliveSec & 0xff;
-  out.set(idBytes, off);
-  return out;
-}
-
-function buildMqttSubscribePacket(packetId: number, topics: readonly string[]): Uint8Array {
-  const encodedTopics = topics.map((t) => encodeMqttUtf8String(t));
-  const bodyLen = 2 + encodedTopics.reduce((sum, b) => sum + b.byteLength + 1, 0);
-  const rem = encodeMqttRemainingLength(bodyLen);
-  const out = new Uint8Array(1 + rem.length + bodyLen);
-  let off = 0;
-  out[off++] = 0x82; // SUBSCRIBE (QoS 1 fixed flags)
-  for (const b of rem) out[off++] = b;
-  out[off++] = (packetId >> 8) & 0xff;
-  out[off++] = packetId & 0xff;
-  for (const tb of encodedTopics) {
-    out.set(tb, off); off += tb.byteLength;
-    out[off++] = 0x00; // Requested QoS 0
-  }
-  return out;
-}
-
-function buildMqttPublishPacket(topic: string, payloadUtf8: string): Uint8Array {
-  const topicBytes = encodeMqttUtf8String(topic);
-  const payloadBytes = utf8ToBytes(payloadUtf8);
-  const bodyLen = topicBytes.byteLength + payloadBytes.byteLength;
-  const rem = encodeMqttRemainingLength(bodyLen);
-  const out = new Uint8Array(1 + rem.length + bodyLen);
-  let off = 0;
-  out[off++] = 0x30; // PUBLISH QoS 0
-  for (const b of rem) out[off++] = b;
-  out.set(topicBytes, off); off += topicBytes.byteLength;
-  out.set(payloadBytes, off);
-  return out;
-}
-
-const MQTT_PINGREQ_PACKET = new Uint8Array([0xc0, 0x00]);
-const MQTT_DISCONNECT_PACKET = new Uint8Array([0xe0, 0x00]);
-
-/**
- * Lightweight zero-dependency MQTT 3.1.1-over-WebSocket pub/sub client for fast WAN room
- * directory discovery (<200ms) without requiring N×M WebRTC handshakes just to browse rooms.
- */
-class DirectMqttLobbyClient {
-  private readonly url: string;
-  private readonly wsCtor: MqttLobbyWebSocketConstructorLike;
-  private readonly clientId: string;
-  private readonly onPublish: (topic: string, payloadUtf8: string) => void;
-  private readonly onConnected: () => void;
-  private readonly subackFallbackMs: number;
-  private ws: MqttLobbyWebSocketLike | null = null;
-  private connected = false;
-  private subscribed = false;
-  private readyNotified = false;
-  private closed = false;
-  private lastConnectAttemptMs = 0;
-  private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private subackFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-  private rxBuf = new Uint8Array(0);
-
-  constructor(params: {
-    url: string;
-    wsCtor: MqttLobbyWebSocketConstructorLike;
-    clientId: string;
-    onPublish: (topic: string, payloadUtf8: string) => void;
-    onConnected: () => void;
-    subackFallbackMs?: number;
-  }) {
-    this.url = params.url;
-    this.wsCtor = params.wsCtor;
-    this.clientId = params.clientId;
-    this.onPublish = params.onPublish;
-    this.onConnected = params.onConnected;
-    this.subackFallbackMs = Math.max(50, params.subackFallbackMs ?? 250);
-  }
-
-  get isConnected(): boolean {
-    return !this.closed && this.connected && this.ws?.readyState === 1;
-  }
-
-  get isReady(): boolean {
-    return this.isConnected && this.subscribed;
-  }
-
-  start(): void {
-    if (this.closed || this.ws) return;
-    this.lastConnectAttemptMs = Date.now();
-    try {
-      const ws = new this.wsCtor(this.url, ['mqtt']);
-      ws.binaryType = 'arraybuffer';
-      this.ws = ws;
-      ws.onopen = () => {
-        if (this.closed || this.ws !== ws) return;
-        try {
-          ws.send(buildMqttConnectPacket(this.clientId, 30));
-        } catch {
-          // Ignore send failures on closing sockets.
-        }
-      };
-      ws.onmessage = (ev) => {
-        if (this.closed || this.ws !== ws) return;
-        const chunk = toUint8Array(ev.data);
-        if (chunk && chunk.byteLength > 0) {
-          this.ingestBytes(chunk);
-        }
-      };
-      ws.onerror = () => {
-        if (this.ws !== ws) return;
-        this.connected = false;
-        this.subscribed = false;
-        this.readyNotified = false;
-        this.clearSubackFallback();
-      };
-      ws.onclose = () => {
-        if (this.ws !== ws) return;
-        this.ws = null;
-        this.connected = false;
-        this.subscribed = false;
-        this.readyNotified = false;
-        this.rxBuf = new Uint8Array(0);
-        this.clearPing();
-        this.clearSubackFallback();
-      };
-    } catch {
-      this.ws = null;
-      this.connected = false;
-      this.subscribed = false;
-      this.readyNotified = false;
-    }
-  }
-
-  reconnectIfNeeded(minCooldownMs = 2000): void {
-    if (this.closed) return;
-    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
-    if (this.ws && this.ws.readyState > 1) {
-      this.ws = null;
-      this.connected = false;
-      this.subscribed = false;
-      this.readyNotified = false;
-      this.rxBuf = new Uint8Array(0);
-      this.clearPing();
-      this.clearSubackFallback();
-    }
-    if (Date.now() - this.lastConnectAttemptMs < minCooldownMs) return;
-    this.start();
-  }
-
-  publish(topic: string, payloadUtf8: string, options?: { allowBeforeSuback?: boolean }): boolean {
-    const canSend = options?.allowBeforeSuback ? this.isConnected : this.isReady;
-    if (!canSend || !this.ws) return false;
-    try {
-      this.ws.send(buildMqttPublishPacket(topic, payloadUtf8));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.clearPing();
-    this.clearSubackFallback();
-    const ws = this.ws;
-    this.ws = null;
-    if (ws) {
-      if (this.connected && ws.readyState === 1) {
-        try {
-          ws.send(MQTT_DISCONNECT_PACKET);
-        } catch {
-          // ignore
-        }
-      }
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        ws.close(1000, 'lobby-close');
-      } catch {
-        // ignore
-      }
-    }
-    this.connected = false;
-    this.subscribed = false;
-    this.readyNotified = false;
-    this.rxBuf = new Uint8Array(0);
-  }
-
-  private clearPing(): void {
-    if (this.pingTimer !== null) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
-  }
-
-  private clearSubackFallback(): void {
-    if (this.subackFallbackTimer !== null) {
-      clearTimeout(this.subackFallbackTimer);
-      this.subackFallbackTimer = null;
-    }
-  }
-
-  private markSubscribedAndReady(): void {
-    if (this.closed || !this.connected || this.readyNotified) return;
-    this.subscribed = true;
-    this.readyNotified = true;
-    this.onConnected();
-  }
-
-  private ingestBytes(chunk: Uint8Array): void {
-    const merged = new Uint8Array(this.rxBuf.byteLength + chunk.byteLength);
-    merged.set(this.rxBuf, 0);
-    merged.set(chunk, this.rxBuf.byteLength);
-    let offset = 0;
-
-    while (offset + 2 <= merged.byteLength) {
-      const header = merged[offset];
-      let multiplier = 1;
-      let remLen = 0;
-      let pos = offset + 1;
-      let lenComplete = false;
-      while (pos < merged.byteLength) {
-        const digit = merged[pos++];
-        remLen += (digit & 0x7f) * multiplier;
-        if ((digit & 0x80) === 0) {
-          lenComplete = true;
-          break;
-        }
-        multiplier *= 128;
-        if (multiplier > 128 * 128 * 128) {
-          this.rxBuf = new Uint8Array(0);
-          return;
-        }
-      }
-      if (!lenComplete || pos + remLen > merged.byteLength) break;
-
-      const body = merged.subarray(pos, pos + remLen);
-      this.handlePacket(header, body);
-      offset = pos + remLen;
-    }
-
-    this.rxBuf = offset < merged.byteLength ? merged.slice(offset) : new Uint8Array(0);
-  }
-
-  private handlePacket(header: number, body: Uint8Array): void {
-    const packetType = (header >> 4) & 0x0f;
-    if (packetType === 2) {
-      // CONNACK
-      if (body.byteLength >= 2 && body[1] === 0 && !this.connected) {
-        this.connected = true;
-        this.subscribed = false;
-        this.readyNotified = false;
-        try {
-          this.ws?.send(buildMqttSubscribePacket(1, [MQTT_LOBBY_ROOMS_WILDCARD, MQTT_LOBBY_QUERY_TOPIC]));
-        } catch {
-          // ignore
-        }
-        this.clearPing();
-        this.pingTimer = setInterval(() => {
-          if (this.isConnected) {
-            try {
-              this.ws?.send(MQTT_PINGREQ_PACKET);
-            } catch {
-              // ignore
-            }
-          }
-        }, 20_000);
-        // Wait for broker SUBACK before issuing initial query/announce so the broker
-        // does not drop host replies before our rooms/+ subscription is registered.
-        this.clearSubackFallback();
-        this.subackFallbackTimer = setTimeout(() => {
-          this.subackFallbackTimer = null;
-          this.markSubscribedAndReady();
-        }, this.subackFallbackMs);
-      }
-      return;
-    }
-
-    if (packetType === 9) {
-      // SUBACK — broker confirmed rooms/+ & query subscriptions are active.
-      if (this.connected && body.byteLength >= 2) {
-        this.clearSubackFallback();
-        this.markSubscribedAndReady();
-      }
-      return;
-    }
-
-    if (packetType === 3) {
-      // PUBLISH
-      if (body.byteLength < 2) return;
-      const topicLen = (body[0] << 8) | body[1];
-      if (2 + topicLen > body.byteLength) return;
-      const topic = bytesToUtf8(body.subarray(2, 2 + topicLen));
-      const qos = (header >> 1) & 0x03;
-      const payloadStart = 2 + topicLen + (qos > 0 ? 2 : 0);
-      if (payloadStart > body.byteLength) return;
-      const payloadText = bytesToUtf8(body.subarray(payloadStart));
-      this.onPublish(topic, payloadText);
-    }
-  }
-}
 
 interface LobbyBeaconMessage {
   kind: 'announce' | 'withdraw' | 'query';
@@ -1394,6 +1214,8 @@ export interface WebRtcLobbyDirectoryOptions {
   strategyLoader?: (kind: SignalingStrategyKind) => Promise<LoadedStrategy | null>;
   /** Optional WebSocket constructor override for direct MQTT pub/sub lobby discovery tests. */
   mqttWebSocketImpl?: MqttLobbyWebSocketConstructorLike;
+  /** Optional runtime health callback invoked when an MQTT lobby broker connects or drops. */
+  onMqttRelayHealthChange?: (url: string, healthy: boolean) => void;
 }
 
 export class WebRtcLobbyDirectory {
@@ -1405,8 +1227,11 @@ export class WebRtcLobbyDirectory {
     sendBeacon: ActionSender<string>;
   }> = [];
   private readonly mqttClients: DirectMqttLobbyClient[] = [];
+  private readonly standbyMqttUrls: string[] = [];
+  private readonly activeMqttUrlSet = new Set<string>();
   private readonly discovered = new Map<string, RoomDirectoryEntry>();
   private readonly listeners = new Set<(entries: RoomDirectoryEntry[]) => void>();
+  private networkWatcher: OnlineNetworkWatcher | null = null;
   private hostedEntry: RoomDirectoryEntry | null = null;
   private announceTimer: ReturnType<typeof setInterval> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
@@ -1427,6 +1252,10 @@ export class WebRtcLobbyDirectory {
     return Array.from(this.discovered.values());
   }
 
+  getActiveMqttUrls(): string[] {
+    return this.mqttClients.map((c) => c.url);
+  }
+
   async start(): Promise<void> {
     if (this.started) {
       this.queryNow();
@@ -1436,6 +1265,14 @@ export class WebRtcLobbyDirectory {
 
     // 1. Direct lightweight MQTT WebSocket pub/sub lobby channel (<200ms WAN discovery without WebRTC handshakes!)
     this.startDirectMqttLobbyClients();
+    this.networkWatcher = new OnlineNetworkWatcher({
+      onOnline: () => {
+        for (const c of this.mqttClients) {
+          c.triggerOnlineRecovery();
+        }
+        this.queryNow();
+      },
+    });
 
     // 2. Trystero public lobby room fallback (requires WebCrypto subtle)
     if (isWebCryptoSubtleAvailable()) {
@@ -1533,6 +1370,9 @@ export class WebRtcLobbyDirectory {
     if (!this.started) return;
     this.started = false;
 
+    this.networkWatcher?.dispose();
+    this.networkWatcher = null;
+
     if (this.hostedEntry) {
       this.broadcastMessage({ kind: 'withdraw', fromId: this.instanceId, roomId: this.hostedEntry.roomId });
       this.hostedEntry = null;
@@ -1551,6 +1391,8 @@ export class WebRtcLobbyDirectory {
       client.close();
     }
     this.mqttClients.length = 0;
+    this.standbyMqttUrls.length = 0;
+    this.activeMqttUrlSet.clear();
 
     const roomsToLeave = this.rooms.splice(0, this.rooms.length);
     for (const r of roomsToLeave) {
@@ -1577,39 +1419,74 @@ export class WebRtcLobbyDirectory {
     this.discovered.clear();
   }
 
-  private startDirectMqttLobbyClients(): void {
-    const wsCtor: MqttLobbyWebSocketConstructorLike | undefined =
+  private resolveMqttWsCtor(): MqttLobbyWebSocketConstructorLike | undefined {
+    return (
       this.options.mqttWebSocketImpl ??
       (this.options.strategyLoader === undefined &&
       typeof window !== 'undefined' &&
       typeof WebSocket !== 'undefined'
         ? (WebSocket as unknown as MqttLobbyWebSocketConstructorLike)
-        : undefined);
+        : undefined)
+    );
+  }
+
+  private startDirectMqttLobbyClients(): void {
+    const wsCtor = this.resolveMqttWsCtor();
     if (!wsCtor) return;
 
-    const urls = (this.options.mqttRelayUrls ?? [])
-      .filter((u) => typeof u === 'string' && (u.startsWith('wss://') || u.startsWith('ws://')))
-      .slice(0, 3);
-    for (const url of urls) {
-      const client = new DirectMqttLobbyClient({
-        url,
-        wsCtor,
-        clientId: `sm_${this.instanceId}_${bytesToHex(getRandomBytes(3))}`,
-        onPublish: (_topic, payloadUtf8) => {
-          this.handleBeacon(payloadUtf8);
-        },
-        onConnected: () => {
-          client.publish(
-            MQTT_LOBBY_QUERY_TOPIC,
-            JSON.stringify({ kind: 'query', fromId: this.instanceId } satisfies LobbyBeaconMessage),
-          );
-          if (this.hostedEntry) {
-            this.publishHostedToMqttClient(client, this.hostedEntry);
-          }
-        },
-      });
-      this.mqttClients.push(client);
-      client.start();
+    const allUrls = Array.from(
+      new Set(
+        (this.options.mqttRelayUrls ?? []).filter(
+          (u) => typeof u === 'string' && (u.startsWith('wss://') || u.startsWith('ws://')),
+        ),
+      ),
+    );
+    const initialUrls = allUrls.slice(0, 3);
+    this.standbyMqttUrls.length = 0;
+    this.standbyMqttUrls.push(...allUrls.slice(3));
+
+    for (const url of initialUrls) {
+      this.attachMqttLobbyClient(url, wsCtor);
+    }
+  }
+
+  private attachMqttLobbyClient(url: string, wsCtor: MqttLobbyWebSocketConstructorLike): void {
+    if (!this.started || this.activeMqttUrlSet.has(url)) return;
+    this.activeMqttUrlSet.add(url);
+    const client = new DirectMqttLobbyClient({
+      url,
+      wsCtor,
+      clientId: `sm_${this.instanceId}_${bytesToHex(getRandomBytes(3))}`,
+      subscribeTopics: [MQTT_LOBBY_ROOMS_WILDCARD, MQTT_LOBBY_QUERY_TOPIC],
+      onPublish: (_topic, payloadUtf8) => {
+        this.handleBeacon(payloadUtf8);
+      },
+      onConnected: () => {
+        this.options.onMqttRelayHealthChange?.(url, true);
+        client.publish(
+          MQTT_LOBBY_QUERY_TOPIC,
+          JSON.stringify({ kind: 'query', fromId: this.instanceId } satisfies LobbyBeaconMessage),
+        );
+        if (this.hostedEntry) {
+          this.publishHostedToMqttClient(client, this.hostedEntry);
+        }
+      },
+      onDisconnected: () => {
+        this.options.onMqttRelayHealthChange?.(url, false);
+        this.promoteStandbyMqttBrokerIfAvailable(wsCtor);
+      },
+    });
+    this.mqttClients.push(client);
+    client.start();
+  }
+
+  private promoteStandbyMqttBrokerIfAvailable(wsCtor: MqttLobbyWebSocketConstructorLike): void {
+    if (!this.started || this.standbyMqttUrls.length === 0) return;
+    const healthyCount = this.mqttClients.filter((c) => c.isConnected).length;
+    if (healthyCount >= 2) return;
+    const nextUrl = this.standbyMqttUrls.shift();
+    if (nextUrl) {
+      this.attachMqttLobbyClient(nextUrl, wsCtor);
     }
   }
 

@@ -9,6 +9,7 @@ import {
   type NetEnvelopePayload,
 } from './ProtoCodec';
 import type { EngineWebSocketConstructor, EngineWebSocketLike } from './LocalEngineClient';
+import { ExponentialBackoffScheduler, OnlineNetworkWatcher } from './transport/ReconnectBackoff';
 
 const WS_OPEN = 1;
 const LAN_FRAME_HEADER_BYTES = 2;
@@ -24,11 +25,18 @@ export interface LanWsClientOptions {
   wsPath?: string;
   connectTimeoutMs?: number;
   pingIntervalMs?: number;
+  /** Closes a silent half-open LAN socket if no frame/pong arrives within this window (ms). */
+  pongTimeoutMs?: number;
+  /** Enables bounded exponential-backoff auto-reconnect after unexpected transport drops. */
+  autoReconnect?: boolean;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
   WebSocketImpl?: EngineWebSocketConstructor;
 }
 
 export interface LanWsCallbacks {
   onStateChange?: (state: LanWsConnectionState, error?: string) => void;
+  onReconnected?: () => void;
   onChannelFrame?: (channel: DataChannelIndex, payload: Uint8Array, senderPeerId?: string) => void;
   onEnvelope?: (channel: DataChannelIndex, envelope: DecodedNetEnvelope, senderPeerId?: string) => void;
   onControlMessage?: (message: LanWsControlMessage) => void;
@@ -197,23 +205,38 @@ export class LanWsClient {
   private readonly wsPath: string;
   private readonly connectTimeoutMs: number;
   private readonly pingIntervalMs: number;
+  private readonly pongTimeoutMs: number;
+  private readonly autoReconnect: boolean;
   private readonly wsCtor?: EngineWebSocketConstructor;
   private readonly callbacks: LanWsCallbacks;
+  private readonly reconnectBackoff: ExponentialBackoffScheduler;
 
   private ws: EngineWebSocketLike | null = null;
   private state: LanWsConnectionState = 'disconnected';
   private activeUrl: string | null = null;
+  private intentionalDisconnect = false;
+  private everConnected = false;
+  private reconnecting = false;
+  private networkWatcher: OnlineNetworkWatcher | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pingSeq = 0;
   private pendingPings = new Map<number, number>();
+  private lastRxMs = 0;
   private latestRttMs = -1;
 
   constructor(options: LanWsClientOptions = {}, callbacks: LanWsCallbacks = {}) {
     this.wsPath = options.wsPath ?? '/ws';
     this.connectTimeoutMs = Math.max(500, options.connectTimeoutMs ?? 4000);
-    this.pingIntervalMs = Math.max(1000, options.pingIntervalMs ?? 3000);
+    this.pingIntervalMs = Math.max(200, options.pingIntervalMs ?? 3000);
+    this.pongTimeoutMs = Math.max(this.pingIntervalMs * 2, options.pongTimeoutMs ?? 9000);
+    this.autoReconnect = Boolean(options.autoReconnect);
     this.wsCtor = options.WebSocketImpl;
     this.callbacks = callbacks;
+    this.reconnectBackoff = new ExponentialBackoffScheduler({
+      baseDelayMs: options.reconnectBaseDelayMs ?? 1000,
+      maxDelayMs: options.reconnectMaxDelayMs ?? 12_000,
+      jitterRatio: 0.2,
+    });
   }
 
   getState(): LanWsConnectionState {
@@ -239,7 +262,21 @@ export class LanWsClient {
 
   async connectUrl(wsUrl: string): Promise<void> {
     this.disconnect();
+    this.intentionalDisconnect = false;
+    this.activeUrl = wsUrl;
+    await this.openSocketUrl(wsUrl, false);
+    if (this.autoReconnect) {
+      this.networkWatcher = new OnlineNetworkWatcher({
+        onOnline: () => {
+          if (this.intentionalDisconnect || !this.activeUrl || this.isConnected()) return;
+          this.reconnectBackoff.reset();
+          this.scheduleAutoReconnect(0);
+        },
+      });
+    }
+  }
 
+  private async openSocketUrl(wsUrl: string, isReconnectAttempt: boolean): Promise<void> {
     const WsCtor =
       this.wsCtor ??
       (typeof WebSocket !== 'undefined'
@@ -299,10 +336,24 @@ export class LanWsClient {
       };
     });
 
+    if (this.intentionalDisconnect) {
+      try {
+        socket.close(1000, 'disconnect');
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     this.ws = socket;
+    this.lastRxMs = Date.now();
+    this.reconnectBackoff.reset();
+    const wasEverConnected = this.everConnected;
+    this.everConnected = true;
     this.setState('connected');
 
     socket.onmessage = (ev) => {
+      this.lastRxMs = Date.now();
       this.handleMessage(ev.data);
     };
     socket.onerror = () => {
@@ -310,11 +361,14 @@ export class LanWsClient {
     };
     socket.onclose = () => {
       if (this.ws === socket) {
-        this.disconnect();
+        this.handleUnexpectedDrop('LAN_WS_CLOSED');
       }
     };
 
     this.startPingLoop();
+    if (isReconnectAttempt && wasEverConnected) {
+      this.callbacks.onReconnected?.();
+    }
   }
 
   sendChannel(channel: DataChannelIndex, payload: Uint8Array): boolean {
@@ -362,6 +416,19 @@ export class LanWsClient {
   }
 
   disconnect(): void {
+    this.intentionalDisconnect = true;
+    this.reconnecting = false;
+    this.reconnectBackoff.cancel();
+    this.networkWatcher?.dispose();
+    this.networkWatcher = null;
+    this.teardownSocketOnly();
+
+    if (this.state !== 'disconnected') {
+      this.setState('disconnected');
+    }
+  }
+
+  private teardownSocketOnly(): void {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -381,10 +448,38 @@ export class LanWsClient {
         // ignore
       }
     }
+  }
 
+  private handleUnexpectedDrop(reason: string): void {
+    this.teardownSocketOnly();
     if (this.state !== 'disconnected') {
-      this.setState('disconnected');
+      this.setState('disconnected', reason);
     }
+    if (this.autoReconnect && !this.intentionalDisconnect && this.activeUrl) {
+      this.scheduleAutoReconnect();
+    }
+  }
+
+  private scheduleAutoReconnect(overrideDelayMs?: number): void {
+    if (this.intentionalDisconnect || !this.activeUrl || this.reconnecting) return;
+    this.reconnectBackoff.schedule(() => {
+      if (this.intentionalDisconnect || !this.activeUrl || this.isConnected() || this.reconnecting) {
+        return;
+      }
+      this.reconnecting = true;
+      const targetUrl = this.activeUrl;
+      void this.openSocketUrl(targetUrl, true)
+        .catch(() => {
+          this.reconnecting = false;
+          if (!this.intentionalDisconnect) {
+            this.setState('disconnected', 'LAN_WS_RECONNECT_FAILED');
+            this.scheduleAutoReconnect();
+          }
+        })
+        .then(() => {
+          this.reconnecting = false;
+        });
+    }, overrideDelayMs);
   }
 
   private startPingLoop(): void {
@@ -393,9 +488,17 @@ export class LanWsClient {
     }
     const sendPing = () => {
       if (!this.isConnected()) return;
-      const seq = ++this.pingSeq;
       const now = Date.now();
+      if (this.pendingPings.size > 0 && now - this.lastRxMs >= this.pongTimeoutMs) {
+        this.handleUnexpectedDrop('LAN_WS_PONG_TIMEOUT');
+        return;
+      }
+      const seq = ++this.pingSeq;
       this.pendingPings.set(seq, now);
+      if (this.pendingPings.size > 16) {
+        const oldest = this.pendingPings.keys().next().value;
+        if (oldest !== undefined) this.pendingPings.delete(oldest);
+      }
       this.sendControl('lan.ping', { timestampMs: now });
       this.sendEnvelope(
         {
