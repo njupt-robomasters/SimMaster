@@ -13,7 +13,7 @@ namespace SimMaster.Core;
 /// </summary>
 public static class JsonRpcFraming
 {
-    public const int ProtocolVersion = 4;
+    public const int ProtocolVersion = 1;
     public const int MaxMessageBytes = 1 * 1024 * 1024; // 1 MB hard ceiling
 
     public static byte[] EncodeMessage(string jsonUtf8)

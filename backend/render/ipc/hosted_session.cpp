@@ -42,7 +42,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         return 1;
     }
     const int protoVer = paramsVal->find("protocolVersion") ? paramsVal->find("protocolVersion")->asInt(0) : 0;
-    constexpr int protocolVersion = 4;
+    constexpr int protocolVersion = 1;
     if (protoVer != protocolVersion) {
         logMsg(LogLevel::Error, "Protocol version mismatch: ", protoVer);
         rpc.sendError(*idVal, -32001, "Unsupported protocolVersion");
