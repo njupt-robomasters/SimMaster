@@ -55,21 +55,25 @@ export function stepDualYawFoldDriver(
   return { yawRad: yaw, pitchRad: pitch, folded };
 }
 
+function finiteOr(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
 export function applyDirectController(
   ctx: DirectControllerContext,
   dt: number,
   req: WorkerStepRequest,
   jumpJustPressed: boolean,
 ): void {
+  if (!Number.isFinite(dt) || dt <= 0) return;
   const { manifest, bindings, guard, state, data, energy } = ctx;
-  const { qpos, qvel, ctrl, xfrc_applied: xfrc } = data;
   const cfg = manifest.directDrive;
   const kin = manifest.kinematics;
   const followWheels = !kin.canStrafe;
 
   const manifestPower = cfg.powerLimit;
   const powerLimitEnabled = req.powerLimitEnabled ?? manifestPower?.enabled ?? false;
-  const powerLimitW = Math.max(1, req.powerLimitW ?? manifestPower?.maxPowerW ?? 80);
+  const powerLimitW = Math.max(1, finiteOr(req.powerLimitW, finiteOr(manifestPower?.maxPowerW, 80)));
   const superCapEnabled = req.superCapEnabled ?? true;
   const powerTripEnabled = req.powerTripEnabled ?? false;
   const drivePowered = (req.drivePowered ?? true) && !req.driveCutActive;
@@ -80,8 +84,8 @@ export function applyDirectController(
     tripEnabled: powerTripEnabled,
     maxPowerW: powerLimitW,
   };
-  const rawAccelScale = manifestPower?.maxAccelScale ?? 1.0;
-  const rawSpeedScale = manifestPower?.maxSpeedScale ?? 1.0;
+  const rawAccelScale = finiteOr(manifestPower?.maxAccelScale, 1.0);
+  const rawSpeedScale = finiteOr(manifestPower?.maxSpeedScale, 1.0);
   const effectiveAccelScale = powerLimitEnabled
     ? clamp(rawAccelScale, 0.1, 1.0)
     : clamp(rawAccelScale, 0.1, 2.0);
@@ -89,8 +93,8 @@ export function applyDirectController(
     ? clamp(rawSpeedScale, 0.1, 1.0)
     : clamp(rawSpeedScale, 0.1, 2.0);
 
-  const driveActive = drivePowered && energy.snapshot.cutSeconds <= 0;
-  const jumpHeightM = Math.max(0, req.jumpHeightM ?? 0.45);
+  const driveActive = drivePowered && finiteOr(energy.snapshot.cutSeconds, 0) <= 0;
+  const jumpHeightM = Math.max(0, finiteOr(req.jumpHeightM, 0.45));
   if (guard.jumpLockoutTimer > 0) guard.jumpLockoutTimer = Math.max(0, guard.jumpLockoutTimer - dt);
   if (jumpHeightM <= 0 || !driveActive) state.jumpBufferTimer = 0;
   else if (jumpJustPressed && kin.canJump) state.jumpBufferTimer = 0.09;
@@ -98,11 +102,11 @@ export function applyDirectController(
   if (guard.isGrounded) state.coyoteTimer = 0.08;
   else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
 
-  const effectiveSpinRate = req.spinRateRadS ?? cfg.spinTopRateRadS;
-  const effectiveMoveSpeed = req.maxSpeedMps ?? cfg.maxSpeedMps;
-  const effectiveSpinAccel = Math.max(5, req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2 ?? 100);
-  const maxFollowRate = Math.max(cfg.chassisFollowMaxRateRadS ?? 14, effectiveSpinRate, 12);
-  const mu = clamp(req.wheelFriction ?? DEFAULT_WHEEL_FRICTION, 0.1, 3.0);
+  const effectiveSpinRate = Math.max(0, finiteOr(req.spinRateRadS, finiteOr(cfg.spinTopRateRadS, 9.0)));
+  const effectiveMoveSpeed = Math.max(0, finiteOr(req.maxSpeedMps, finiteOr(cfg.maxSpeedMps, 3.4)));
+  const effectiveSpinAccel = Math.max(5, finiteOr(req.spinAccelRadS2, finiteOr(cfg.spinTopAccelRadS2, 100)));
+  const maxFollowRate = Math.max(finiteOr(cfg.chassisFollowMaxRateRadS, 14), effectiveSpinRate, 12);
+  const mu = clamp(finiteOr(req.wheelFriction, DEFAULT_WHEEL_FRICTION), 0.1, 3.0);
 
   const wasSpinning = state.isSpinning;
   const requestedDir: SpinDirection = !driveActive
@@ -118,9 +122,10 @@ export function applyDirectController(
     state.followYawRateRadS = 0;
   }
 
-  let inFwd = driveActive ? clamp(req.moveForward, -1, 1) : 0;
-  let inRight = driveActive ? clamp(req.moveRight, -1, 1) : 0;
-  let targetYaw = req.gimbalWorldYawRad;
+  let inFwd = driveActive ? clamp(finiteOr(req.moveForward, 0), -1, 1) : 0;
+  let inRight = driveActive ? clamp(finiteOr(req.moveRight, 0), -1, 1) : 0;
+  const gimbalWorldYawRad = finiteOr(req.gimbalWorldYawRad, 0);
+  let targetYaw = gimbalWorldYawRad;
   if (followWheels && !state.isSpinning && Math.abs(inRight) > 0.01) {
     targetYaw -= Math.sign(inRight) * (Math.PI * 0.5);
     inFwd = Math.abs(inRight);
@@ -133,14 +138,24 @@ export function applyDirectController(
     ? 0
     : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
 
+  // IMPORTANT: Fetch `qpos`, `qvel`, `ctrl`, `xfrc_applied` AFTER `followAim()`!
+  // `followAim()` invokes `mj_fwdPosition` and `isTurnBlocked` (`data.contact`), so any
+  // TypedArray views captured beforehand would become detached 0-length views if WASM
+  // linear memory ever grew during those calls.
+  const { qpos, qvel, ctrl, xfrc_applied: xfrc } = data;
   const qOff = bindings.rootQposAdr;
   const dOff = bindings.rootDofAdr;
-  const rm = quatToRotMat(qpos[qOff + 3], qpos[qOff + 4], qpos[qOff + 5], qpos[qOff + 6]);
+  const rm = quatToRotMat(
+    finiteOr(qpos[qOff + 3], 1),
+    finiteOr(qpos[qOff + 4], 0),
+    finiteOr(qpos[qOff + 5], 0),
+    finiteOr(qpos[qOff + 6], 0),
+  );
   const yaw = Math.atan2(rm[3], rm[0]);
   const pitchUp = Math.asin(clamp(rm[6], -1.0, 1.0));
   const rollRight = Math.atan2(rm[7], rm[8]);
 
-  const moveRefYaw = followWheels && !state.isSpinning ? yaw : req.gimbalWorldYawRad;
+  const moveRefYaw = followWheels && !state.isSpinning ? yaw : gimbalWorldYawRad;
   const yawAlignRem = Math.abs(ieeeRemainder(targetYaw - yaw, TWO_PI));
   const alignDriveScale =
     followWheels && !state.isSpinning && yawAlignRem > 0.05
@@ -170,14 +185,14 @@ export function applyDirectController(
     qvel[dOff + 1] = vy - brake * axisX;
   }
 
-  const curVx = qvel[dOff + 0];
-  const curVy = qvel[dOff + 1];
-  const curVz = qvel[dOff + 2];
-  const wxB = qvel[dOff + 3];
-  const wyB = qvel[dOff + 4];
-  const wzB = qvel[dOff + 5];
+  const curVx = finiteOr(qvel[dOff + 0], 0);
+  const curVy = finiteOr(qvel[dOff + 1], 0);
+  const curVz = finiteOr(qvel[dOff + 2], 0);
+  const wxB = finiteOr(qvel[dOff + 3], 0);
+  const wyB = finiteOr(qvel[dOff + 4], 0);
+  const wzB = finiteOr(qvel[dOff + 5], 0);
 
-  const liftN = bindings.legs.length > 0 ? applySuspension(ctx, req.legStance ?? 'middle', dt) : 0;
+  const liftN = bindings.legs.length > 0 ? finiteOr(applySuspension(ctx, req.legStance ?? 'middle', dt), 0) : 0;
   applyGimbalAndFold(ctx, req, dt, yaw, targetYaw, turn, wxB, wyB, wzB, rm);
 
   // Body-frame upright roly-poly PD stabilizer strictly for 2-wheel balance wheel-leg robots;
@@ -208,7 +223,7 @@ export function applyDirectController(
     fyW -= inward * n.y;
   }
 
-  const moveAccel = req.moveAccelMps2 ?? cfg.accelMps2;
+  const moveAccel = Math.max(0.5, finiteOr(req.moveAccelMps2, finiteOr(cfg.accelMps2, 24.0)));
   let rate = hasMove ? moveAccel : cfg.stopDecelMps2;
   const opposingSpeed = -(wishX * curVx + wishY * curVy);
   if (hasMove && opposingSpeed > 0) {
@@ -241,28 +256,29 @@ export function applyDirectController(
   const wheelCount = Math.max(1, bindings.wheels.length);
   const copperW = (0.001 * forceSquared + 0.03 * tauZBody * tauZBody) / wheelCount;
   const scrubTorque = normalLoad * radius * (0.012 + 0.012 * mu);
-  const scalePower = energy.stepDirect(
-    tractiveW,
+  const rawScalePower = energy.stepDirect(
+    finiteOr(tractiveW, 0),
     policy,
     dt,
-    rampW + copperW + Math.sqrt(forceSquared) * slip,
+    finiteOr(rampW + copperW + Math.sqrt(Math.max(0, forceSquared)) * slip, 0),
     5,
   );
+  const scalePower = clamp(finiteOr(rawScalePower, 0), 0, 1);
 
   const rollingCoeff = (bindings.hasRollerContacts ? 0 : 0.018) + 0.016 * mu;
   const rolling = guard.isGrounded ? (normalLoad * rollingCoeff) / Math.max(0.12, speed) + 2.15 : 0;
   const scrub = scrubTorque / Math.max(0.4, Math.abs(wzB)) + 0.19;
 
-  fxW = fxW * scalePower - rolling * curVx;
-  fyW = fyW * scalePower - rolling * curVy;
-  tauZBody = tauZBody * scalePower - scrub * wzB;
+  fxW = finiteOr(fxW * scalePower - rolling * curVx, 0);
+  fyW = finiteOr(fyW * scalePower - rolling * curVy, 0);
+  tauZBody = finiteOr(tauZBody * scalePower - scrub * wzB, 0);
 
-  tauYBody -= clamp((rm[0] * fxW + rm[3] * fyW) * 0.085, -55.0, 55.0);
-  tauXBody += clamp((rm[1] * fxW + rm[4] * fyW) * 0.085, -55.0, 55.0);
+  tauYBody = finiteOr(tauYBody - clamp((rm[0] * fxW + rm[3] * fyW) * 0.085, -55.0, 55.0), 0);
+  tauXBody = finiteOr(tauXBody + clamp((rm[1] * fxW + rm[4] * fyW) * 0.085, -55.0, 55.0), 0);
 
-  const tauXW = rm[0] * tauXBody + rm[1] * tauYBody + rm[2] * tauZBody;
-  const tauYW = rm[3] * tauXBody + rm[4] * tauYBody + rm[5] * tauZBody;
-  const tauZW = rm[6] * tauXBody + rm[7] * tauYBody + rm[8] * tauZBody;
+  const tauXW = finiteOr(rm[0] * tauXBody + rm[1] * tauYBody + rm[2] * tauZBody, 0);
+  const tauYW = finiteOr(rm[3] * tauXBody + rm[4] * tauYBody + rm[5] * tauZBody, 0);
+  const tauZW = finiteOr(rm[6] * tauXBody + rm[7] * tauYBody + rm[8] * tauZBody, 0);
 
   if (guard.isGrounded && !hasMove && speed < 0.08 && Math.abs(pitchUp) < 0.12 && Math.abs(rollRight) < 0.12) {
     qvel[dOff + 0] *= 0.65;
@@ -276,7 +292,8 @@ export function applyDirectController(
   const lateral = -treadX * rm[3] + treadY * rm[0];
   const wheelR = Math.max(0.03, manifest.standingPose.wheelRadiusM);
   for (const wheel of bindings.wheels) {
-    qvel[wheel.dofAdr] = (bodyFwdVel * wheel.x + lateral * wheel.y + wzB * wheel.rotation) / wheelR;
+    const wheelOmega = (bodyFwdVel * wheel.x + lateral * wheel.y + wzB * wheel.rotation) / wheelR;
+    qvel[wheel.dofAdr] = finiteOr(wheelOmega, 0);
     if (wheel.actId >= 0) ctrl[wheel.actId] = 0;
   }
 
@@ -328,17 +345,18 @@ function applyGimbalAndFold(
     );
   const minPitch = (manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
   const maxPitch = (manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
-  const targetPitchRad = inTunnel ? 0 : clamp(req.gimbalPitchRad, minPitch, maxPitch);
+  const targetPitchRad = inTunnel ? 0 : clamp(finiteOr(req.gimbalPitchRad, 0), minPitch, maxPitch);
+  const worldYawRad = finiteOr(req.gimbalWorldYawRad, yaw);
 
   const cosPitch = Math.cos(targetPitchRad);
   const sinPitch = Math.sin(targetPitchRad);
-  const sightX = Math.cos(req.gimbalWorldYawRad) * cosPitch;
-  const sightY = Math.sin(req.gimbalWorldYawRad) * cosPitch;
+  const sightX = Math.cos(worldYawRad) * cosPitch;
+  const sightY = Math.sin(worldYawRad) * cosPitch;
   const localX = rm[0] * sightX + rm[3] * sightY + rm[6] * sinPitch;
   const localY = rm[1] * sightX + rm[4] * sightY + rm[7] * sinPitch;
   const localZ = rm[2] * sightX + rm[5] * sightY + rm[8] * sinPitch;
-  const gimbalRelYawTarget = Math.atan2(localY, localX);
-  const gimbalPitchMjTarget = -Math.asin(clamp(localZ, -1, 1));
+  const gimbalRelYawTarget = finiteOr(Math.atan2(localY, localX), 0);
+  const gimbalPitchMjTarget = finiteOr(-Math.asin(clamp(localZ, -1, 1)), 0);
 
   if (bindings.foldBinding) {
     const fb = bindings.foldBinding;
@@ -400,25 +418,31 @@ function followAim(
   maxFollowRateRadS: number,
 ): number {
   const { mj, model, data, bindings, guard, state, playableBounds } = ctx;
-  const { qpos, qvel } = data;
+  if (!Number.isFinite(targetYaw) || !Number.isFinite(dt) || dt <= 0) return 0;
   const qOff = bindings.rootQposAdr + 3;
-  const w = qpos[qOff + 0];
-  const x = qpos[qOff + 1];
-  const y = qpos[qOff + 2];
-  const z = qpos[qOff + 3];
+  const initQpos = data.qpos;
+  const w = finiteOr(initQpos[qOff + 0], 1);
+  const x = finiteOr(initQpos[qOff + 1], 0);
+  const y = finiteOr(initQpos[qOff + 2], 0);
+  const z = finiteOr(initQpos[qOff + 3], 0);
   const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
   const delta = ieeeRemainder(targetYaw - yaw, TWO_PI);
-  qvel[bindings.rootDofAdr + 5] = 0;
+  data.qvel[bindings.rootDofAdr + 5] = 0;
 
-  const spinAccel = Math.max(5, spinAccelRadS2);
-  const dv = spinAccel * dt;
-
-  if (Math.abs(delta) < 1e-9) {
-    state.followYawRateRadS = moveToward(state.followYawRateRadS, 0, dv);
+  if (!Number.isFinite(delta)) {
+    state.followYawRateRadS = 0;
     return 0;
   }
 
-  const prevRate = state.followYawRateRadS;
+  const spinAccel = Math.max(5, finiteOr(spinAccelRadS2, 100));
+  const dv = spinAccel * dt;
+  const prevRate = finiteOr(state.followYawRateRadS, 0);
+
+  if (Math.abs(delta) < 1e-9) {
+    state.followYawRateRadS = moveToward(prevRate, 0, dv);
+    return 0;
+  }
+
   let stepDelta: number;
   if (Math.abs(delta) < 0.035 && Math.abs(prevRate) <= 0.05) {
     // Fine manual mouse tracking when already aligned: snap crisply without sluggishness
@@ -443,9 +467,11 @@ function followAim(
     }
   }
 
-  if (Math.abs(stepDelta) < 1e-9) return 0;
+  if (!Number.isFinite(stepDelta) || Math.abs(stepDelta) < 1e-9) return 0;
 
+  // Always fetch fresh `data.qpos` inside `rotateQuat` so WASM heap growth never detaches the view.
   const rotateQuat = (angle: number) => {
+    const qpos = data.qpos;
     const s = Math.sin(0.5 * angle);
     const c = Math.cos(0.5 * angle);
     qpos[qOff + 0] = c * w - s * z;
@@ -473,11 +499,12 @@ function followAim(
   }
 
   if (redirect && guard.isGrounded && guard.wallGraceSeconds <= 0 && Math.abs(appliedDelta) > 1e-9) {
+    const qvel = data.qvel;
     const s = Math.sin(appliedDelta);
     const c = Math.cos(appliedDelta);
     const grip = Math.min(1, mu / DEFAULT_WHEEL_FRICTION);
-    const vx = qvel[bindings.rootDofAdr + 0];
-    const vy = qvel[bindings.rootDofAdr + 1];
+    const vx = finiteOr(qvel[bindings.rootDofAdr + 0], 0);
+    const vy = finiteOr(qvel[bindings.rootDofAdr + 1], 0);
     qvel[bindings.rootDofAdr + 0] = vx + grip * (c * vx - s * vy - vx);
     qvel[bindings.rootDofAdr + 1] = vy + grip * (s * vx + c * vy - vy);
   }
@@ -495,8 +522,8 @@ function applySuspension(ctx: DirectControllerContext, stance: LegStance, dt: nu
   const thigh = motion.thighLengthM ?? 0.21;
   const calf = motion.calfLengthM ?? 0.248;
 
-  const previous = state.legLength;
-  const previousRate = state.legDriveRateMps;
+  const previous = clamp(finiteOr(state.legLength, lowLen), lowLen, highLen);
+  const previousRate = finiteOr(state.legDriveRateMps, 0);
   const target = stance === 'high' ? highLen : stance === 'low' ? lowLen : midLen;
 
   const acceleration = 40.0;

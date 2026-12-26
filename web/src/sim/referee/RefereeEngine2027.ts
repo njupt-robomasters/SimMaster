@@ -535,8 +535,12 @@ export class RefereeEngine2027 {
   ): void {
     const robot = this.state.robots.get(robotId);
     if (!robot) return;
-    robot.measuredPowerWatts = Math.max(robot.forcedLogin ? 5.0 : 0, Math.max(0, measuredPowerWatts));
-    robot.superCapEnergyRatio = clamp(superCapEnergyRatio, 0, 1);
+    if (Number.isFinite(measuredPowerWatts)) {
+      robot.measuredPowerWatts = Math.max(robot.forcedLogin ? 5.0 : 0, Math.max(0, measuredPowerWatts));
+    }
+    if (Number.isFinite(superCapEnergyRatio)) {
+      robot.superCapEnergyRatio = clamp(superCapEnergyRatio, 0, 1);
+    }
   }
 
   setBaseShield(team: 'red' | 'blue', enabled: boolean): void {

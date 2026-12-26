@@ -369,23 +369,31 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
       ? snapshotEnergyRaw
       : undefined;
 
-  const hpMax = Math.max(1, robot?.maxHp ?? 200);
-  const hpVal = Math.max(0, Math.min(hpMax, robot?.hp ?? 0));
+  const safeFinite = (v: number | undefined, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  const hpMax = Math.max(1, safeFinite(robot?.maxHp, 200));
+  const hpVal = Math.max(0, Math.min(hpMax, safeFinite(robot?.hp, 0)));
   const hpRatio = hpVal / hpMax;
   const resolvedLimitEnabled = powerLimitEnabled ?? localEnergy?.limitEnabled ?? true;
   const powerLimit = Math.max(
     1,
-    (localEnergy && localEnergy.limitW > 0 ? localEnergy.limitW : undefined) ??
-      robot?.chassisPowerLimitWatts ??
+    safeFinite(
+      localEnergy && Number.isFinite(localEnergy.limitW) && localEnergy.limitW > 0
+        ? localEnergy.limitW
+        : robot?.chassisPowerLimitWatts,
       45,
+    ),
   );
-  const powerVal = Math.max(0, localEnergy?.powerW ?? robot?.chassisPowerWatts ?? 0);
+  const powerVal = Math.max(
+    0,
+    safeFinite(localEnergy?.powerW, safeFinite(robot?.chassisPowerWatts, 0)),
+  );
   const isOverPower = resolvedLimitEnabled && powerLimit > 0 && powerVal > powerLimit + 0.01;
 
   const resolvedBufferJ =
-    bufferEnergyJ !== undefined
+    bufferEnergyJ !== undefined && Number.isFinite(bufferEnergyJ)
       ? Math.max(0, Math.min(CHASSIS_BUFFER_CAPACITY_J, bufferEnergyJ))
-      : localEnergy !== undefined
+      : localEnergy !== undefined && Number.isFinite(localEnergy.bufferJ)
         ? Math.max(0, Math.min(CHASSIS_BUFFER_CAPACITY_J, localEnergy.bufferJ))
         : robot
           ? Math.max(
@@ -393,7 +401,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
               Math.min(
                 CHASSIS_BUFFER_CAPACITY_J,
                 CHASSIS_BUFFER_CAPACITY_J *
-                  (robot.chassisCutSeconds > 0
+                  (safeFinite(robot.chassisCutSeconds, 0) > 0
                     ? 0
                     : isOverPower
                       ? Math.max(0.15, 1 - (powerVal - powerLimit) / Math.max(20, powerLimit))
@@ -409,22 +417,22 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
 
   const resolvedCapacityJ = Math.max(
     0,
-    superCapCapacityJ ?? localEnergy?.capacityJ ?? DEFAULT_SUPERCAP_CAPACITY_J,
+    safeFinite(superCapCapacityJ, safeFinite(localEnergy?.capacityJ, DEFAULT_SUPERCAP_CAPACITY_J)),
   );
   const resolvedSuperCapEnabled = superCapEnabled ?? localEnergy?.capacitorEnabled ?? true;
   const showSuperCap = resolvedSuperCapEnabled && resolvedCapacityJ > 0;
   const resolvedSuperCapJ =
-    localEnergy !== undefined
+    localEnergy !== undefined && Number.isFinite(localEnergy.capacitorJ)
       ? Math.max(0, Math.min(resolvedCapacityJ, localEnergy.capacitorJ))
-      : Math.max(0, Math.min(1, robot?.superCapEnergyRatio ?? 1)) * resolvedCapacityJ;
+      : Math.max(0, Math.min(1, safeFinite(robot?.superCapEnergyRatio, 1))) * resolvedCapacityJ;
   const superCapRatio =
     resolvedCapacityJ > 0 ? Math.max(0, Math.min(1, resolvedSuperCapJ / resolvedCapacityJ)) : 0;
   const superCapJ = Math.round(resolvedSuperCapJ);
   const activeCutSec = Math.max(
     0,
-    robot?.chassisCutSeconds ?? 0,
-    robot?.overpowerRemainingSeconds ?? 0,
-    localEnergy?.cutSeconds ?? 0,
+    safeFinite(robot?.chassisCutSeconds, 0),
+    safeFinite(robot?.overpowerRemainingSeconds, 0),
+    safeFinite(localEnergy?.cutSeconds, 0),
   );
 
   const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#00F68C' };

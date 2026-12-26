@@ -364,8 +364,12 @@ export class KinematicFallbackWorld {
     if (!b) return;
     const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
     const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
-    b.gimbalWorldYawRad = wrapAngleRad(worldYawRad);
-    b.gimbalPitchRad = clamp(pitchRad, minPitch, maxPitch);
+    if (Number.isFinite(worldYawRad)) {
+      b.gimbalWorldYawRad = wrapAngleRad(worldYawRad);
+    }
+    if (Number.isFinite(pitchRad)) {
+      b.gimbalPitchRad = clamp(pitchRad, minPitch, maxPitch);
+    }
     this.updateGimbalJoints(b, 0, b.wantFold);
   }
 
@@ -386,10 +390,14 @@ export class KinematicFallbackWorld {
     const ext = input as ExtendedDirectControlInput;
     const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
     if (isDrivingMode) {
-      b.gimbalWorldYawRad = wrapAngleRad(b.gimbalWorldYawRad - input.gimbalYawDeltaRad);
+      const yawDelta = Number.isFinite(input.gimbalYawDeltaRad) ? input.gimbalYawDeltaRad : 0;
+      const pitchDelta = Number.isFinite(input.gimbalPitchDeltaRad) ? input.gimbalPitchDeltaRad : 0;
+      const baseYaw = Number.isFinite(b.gimbalWorldYawRad) ? b.gimbalWorldYawRad : b.yawRad;
+      const basePitch = Number.isFinite(b.gimbalPitchRad) ? b.gimbalPitchRad : 0;
+      b.gimbalWorldYawRad = wrapAngleRad(baseYaw - yawDelta);
       const minPitch = (b.manifest.joints.gimbalPitch.minDeg ?? -30) * DEG_TO_RAD;
       const maxPitch = (b.manifest.joints.gimbalPitch.maxDeg ?? 30) * DEG_TO_RAD;
-      b.gimbalPitchRad = clamp(b.gimbalPitchRad + input.gimbalPitchDeltaRad, minPitch, maxPitch);
+      b.gimbalPitchRad = clamp(basePitch + pitchDelta, minPitch, maxPitch);
       if (ext.legStance) b.legStance = ext.legStance;
       if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
       else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
