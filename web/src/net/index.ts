@@ -9,3 +9,4 @@ export * from './LocalEngineClient';
 export * from './LanWsClient';
 export * from './UnifiedMultiplayerManager';
 export * from './MultiplayerSessionBridge';
+export { isRobotSeatAvailableInArena, isValidRobotSeatForArena } from './sync/ArenaMapCodec';

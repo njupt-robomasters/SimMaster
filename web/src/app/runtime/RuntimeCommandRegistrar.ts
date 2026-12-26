@@ -30,7 +30,7 @@ import {
   type TurnCredentialResolver,
   type UnifiedMultiplayerManager,
 } from '@/net';
-import { isValidRobotSeatForArena } from '@/net/sync/ArenaMapCodec';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   loadRobotZipPackage,
   type ArenaPropLocateTarget,
@@ -211,15 +211,24 @@ function buildSessionAndArenaCommands(
 
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
-    // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default
-    // until the player logs into a robot seat via the P-key Login & Settings modal.
-    startSoloSession: (params) =>
-      deps.startSoloSession({
+    // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default,
+    // while preserving an explicitly requested valid combat seat (e.g. in-arena map switch).
+    startSoloSession: (params) => {
+      const rules = useAppStore.getState().lobbyRules;
+      const keepSeat =
+        params.team !== 'spectator' &&
+        params.robotId > 0 &&
+        isRobotSeatAvailableInArena(params.arenaId, params.robotId, rules);
+      const nextCamMode: CameraMode = keepSeat
+        ? (params.initialCameraMode === undefined || params.initialCameraMode === 3 ? 1 : params.initialCameraMode)
+        : 3;
+      return deps.startSoloSession({
         ...params,
-        team: 'spectator',
-        robotId: 0,
-        initialCameraMode: 3,
-      }),
+        team: keepSeat ? params.team : 'spectator',
+        robotId: keepSeat ? params.robotId : 0,
+        initialCameraMode: nextCamMode,
+      });
+    },
     leaveToMenu: async () => {
       const st = useAppStore.getState();
       const mpSnap = deps.multiplayer.getSnapshot();
@@ -1458,16 +1467,33 @@ export function bindMultiplayerStoreSync(
         if (s.arenaId !== mpSnap.arenaId) s.setArenaId(mpSnap.arenaId);
         if (s.venueId !== mpSnap.venueId) s.setVenueId(mpSnap.venueId);
 
-        // Evict invalid local combat seat when authoritative arena no longer contains that robot slot.
-        if (
-          arenaChanged &&
-          s.selectedTeam !== 'spectator' &&
-          s.selectedRobotId > 0 &&
-          !isValidRobotSeatForArena(mpSnap.arenaId, s.selectedRobotId)
-        ) {
-          s.setSelectedTeam('spectator');
-          s.setSelectedRobotId(0);
-          s.setCameraMode(3);
+        const selfPeerId = multiplayer.getSelfPeerId?.();
+        const selfPublicId =
+          multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId;
+        const selfMember = mpSnap.members.find(
+          (m) =>
+            (selfPeerId && m.peerId === selfPeerId) ||
+            (selfPublicId && m.publicPlayerId === selfPublicId),
+        );
+
+        // Preserve valid local combat seat across arena switches; evict ONLY when invalid for
+        // the new arena/rules or explicitly evicted to spectator by authoritative Host.
+        if (arenaChanged && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0) {
+          const seatAvailable = isRobotSeatAvailableInArena(
+            mpSnap.arenaId,
+            s.selectedRobotId,
+            mpSnap.rules,
+          );
+          const evictedByHost = Boolean(
+            selfMember && (selfMember.role !== 0 || selfMember.robotId <= 0),
+          );
+          if (!seatAvailable || evictedByHost) {
+            s.setSelectedTeam('spectator');
+            s.setSelectedRobotId(0);
+            s.setCameraMode(3);
+          } else if (s.cameraMode === 3) {
+            s.setCameraMode(1);
+          }
         }
 
         if (arenaChanged && switchArenaPreview) {
@@ -1480,8 +1506,20 @@ export function bindMultiplayerStoreSync(
         );
         if (sessionNeedsSwitch && activeSession) {
           const stNow = useAppStore.getState();
-          const robotId = stNow.selectedTeam === 'spectator' ? 0 : stNow.selectedRobotId;
-          const camMode: CameraMode = robotId > 0 ? stNow.cameraMode : 3;
+          const canKeepSeat =
+            stNow.selectedTeam !== 'spectator' &&
+            stNow.selectedRobotId > 0 &&
+            isRobotSeatAvailableInArena(mpSnap.arenaId, stNow.selectedRobotId, mpSnap.rules);
+          const robotId = canKeepSeat ? stNow.selectedRobotId : 0;
+          const camMode: CameraMode =
+            robotId > 0 ? (stNow.cameraMode === 3 ? 1 : stNow.cameraMode) : 3;
+          if (!canKeepSeat && (stNow.selectedTeam !== 'spectator' || stNow.selectedRobotId > 0)) {
+            stNow.setSelectedTeam('spectator');
+            stNow.setSelectedRobotId(0);
+            stNow.setCameraMode(3);
+          } else if (canKeepSeat && stNow.cameraMode !== camMode) {
+            stNow.setCameraMode(camMode);
+          }
           void activeSession
             .startArena(mpSnap.arenaId, mpSnap.venueId, stNow.selectedProfileId, robotId, camMode, {
               minResetSequence: mpSnap.arenaEpoch,
@@ -1505,7 +1543,7 @@ export function bindMultiplayerStoreSync(
         activeSession.syncResetSequence(mpSnap.arenaEpoch);
       }
 
-      // Evict local combat seat if Host rejected the seat or disabled direct control mid-room.
+      // Evict local combat seat if Host rejected the seat, disabled direct control, or disallowed the seat mid-room.
       const stForSeat = useAppStore.getState();
       const freshSeatReject = Boolean(
         mpSnap.lastError &&
@@ -1519,7 +1557,12 @@ export function bindMultiplayerStoreSync(
           stForSeat.selectedTeam !== 'spectator' &&
           stForSeat.selectedRobotId > 0,
       );
-      if (freshSeatReject || directControlRevoked) {
+      const seatDisallowedInRoom = Boolean(
+        stForSeat.selectedTeam !== 'spectator' &&
+          stForSeat.selectedRobotId > 0 &&
+          !isRobotSeatAvailableInArena(mpSnap.arenaId, stForSeat.selectedRobotId, mpSnap.rules),
+      );
+      if (freshSeatReject || directControlRevoked || seatDisallowedInRoom) {
         const selfPeerId = multiplayer.getSelfPeerId?.();
         const selfPublicId =
           multiplayer.getActiveIdentity?.()?.publicPlayerId ?? stForSeat.identity?.publicPlayerId;

@@ -136,6 +136,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly enableWasmWorker: boolean;
   private readonly pilotedRobotIds = new Set<number>();
   private readonly formationListeners = new Set<(formations: MatchStartingFormations) => void>();
+  private readonly arenaStartedListeners = new Set<(arenaId: ArenaId) => void>();
   private readonly matchResetListeners = new Set<(resetSequence: number) => void>();
   private readonly propListeners = new Set<(snapshot: ArenaPropUiSnapshot) => void>();
   private readonly stepFrameListeners = new Set<(worldClockSec: number) => void>();
@@ -417,6 +418,13 @@ export class WebLocalSession implements ISimulationSession {
     this.applyFormationChangeToPhysics(prevSpawns);
     this.notifyFormationListeners();
     return this.getStartingFormations();
+  }
+
+  subscribeArenaStarted(listener: (arenaId: ArenaId) => void): () => void {
+    this.arenaStartedListeners.add(listener);
+    return () => {
+      this.arenaStartedListeners.delete(listener);
+    };
   }
 
   subscribeMatchReset(listener: (resetSequence: number) => void): () => void {
@@ -1455,6 +1463,9 @@ export class WebLocalSession implements ISimulationSession {
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
     this.notifyArenaPropListeners();
+    for (const listener of this.arenaStartedListeners) {
+      try { listener(arenaId); } catch { /* isolate */ }
+    }
   }
 
   /**

@@ -921,8 +921,9 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
     expect(startSoloSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         arenaId: 'rmul2027_3v3',
-        robotId: 0,
-        team: 'spectator',
+        robotId: 3,
+        team: 'red',
+        initialCameraMode: 1,
       }),
     );
     // Solo fairness matrix reset: minimap=Both(2), enemyInfo=true, upright/spawn=true, followHost=false
@@ -987,7 +988,23 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
       expect(session.getLatestMatchSnapshot().arenaId).toBe('rmul2027_1v1');
       expect(session.getLatestMatchSnapshot().redBaseHp).toBe(0);
       expect(useAppStore.getState().matchSnapshot?.arenaId).toBe('rmul2027_1v1');
+      // Default store seat is Red 3, which exists in 1V1 -> preserved in driver camera (not forced to spectator!)
+      expect(useAppStore.getState().selectedTeam).toBe('red');
+      expect(useAppStore.getState().selectedRobotId).toBe(3);
+      expect(useAppStore.getState().cameraMode).toBe(1);
+
+      // Switching from a seat absent in target arena (Red 4 on 7V7 -> 1V1) cleanly falls back to spectator
+      act(() => {
+        useAppStore.getState().setArenaId('rmuc2027_7v7');
+        useAppStore.getState().setSelectedTeam('red');
+        useAppStore.getState().setSelectedRobotId(4);
+      });
+      await act(async () => {
+        btn1v1.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 15));
+      });
       expect(useAppStore.getState().selectedTeam).toBe('spectator');
+      expect(useAppStore.getState().selectedRobotId).toBe(0);
       expect(useAppStore.getState().cameraMode).toBe(3);
     } finally {
       session.dispose();
