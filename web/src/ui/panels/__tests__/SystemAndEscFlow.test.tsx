@@ -1031,7 +1031,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       }),
     );
 
-    expect(drawnTexts).toContain('自瞄相机 · 海康低曝光 · 1.5 ms');
+    expect(drawnTexts.some((t) => t.includes('海康低曝光'))).toBe(false);
     expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
 
     // Derived fallback from aimbotExposureEv (-3.0 EV -> 2.0 ms)
@@ -1049,7 +1049,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
         </I18nProvider>,
       );
     });
-    expect(drawnTexts).toContain('自瞄相机 · 海康低曝光 · 2.0 ms');
+    expect(drawnTexts.some((t) => t.includes('海康低曝光'))).toBe(false);
     expect(drawnTexts.some((t) => t.includes('EV'))).toBe(false);
   });
 });

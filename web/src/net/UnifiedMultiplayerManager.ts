@@ -1495,7 +1495,6 @@ export class UnifiedMultiplayerManager {
     this.ch3ChunkReassembler.deletePeer(peerId);
     this.peerAuth.handlePeerLeave(peerId);
     this.overlayRelay?.onDirectPeerLeave(peerId);
-    (this.webrtcTransport as { disconnectPeer?: (id: string) => void } | null)?.disconnectPeer?.(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
     if (departed && departed.robotId > 0) {
       this.remoteSync.removeRobot(departed.robotId);
@@ -2141,6 +2140,23 @@ export class UnifiedMultiplayerManager {
   ): Promise<void> {
     this.recordPeerActivity(peerId);
     if (!fromOverlay) {
+      if (!this.activePeerIds.has(peerId) && !this.peerAuth.isRejectedPeer(peerId) && this.isDirectConnectedPeer(peerId)) {
+        this.activePeerIds.add(peerId);
+        const diag = this.webrtcTransport?.getPeerDiagnosis?.(peerId);
+        this.overlayRelay?.onDirectPeerJoin(
+          peerId,
+          diag && diag.rttMs >= 0 ? diag.rttMs : 15,
+          diag
+            ? diag.path === 'lan-direct'
+              ? 'lan'
+              : diag.path === 'ipv6-direct'
+                ? 'ipv6'
+                : diag.path === 'turn-relay'
+                  ? 'turn'
+                  : 'ipv4-direct'
+            : 'ipv4-direct',
+        );
+      }
       this.overlayRelay?.recordDirectActivity(peerId);
       if (this.overlayRelay?.handleInboundBytes(peerId, channel, bytes)) {
         return Promise.resolve();

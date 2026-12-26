@@ -669,23 +669,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
         ctx.lineTo(lx + fw, ly + fh);
         ctx.lineTo(lx + fw, ly + fh - tick);
         ctx.stroke();
-
-        const badgeText = isEn
-          ? `AIMBOT CAM · HIKVISION LOW-EXP · ${exposureText} ms`
-          : `自瞄相机 · 海康低曝光 · ${exposureText} ms`;
-        ctx.font = isEn
-          ? '700 16px "Consolas", "Cascadia Mono", monospace'
-          : '700 15px "Microsoft YaHei UI", "PingFang SC", "Consolas", sans-serif';
-        const tw = ctx.measureText(badgeText).width + 28;
-        ctx.fillStyle = 'rgba(9, 27, 45, 0.84)';
-        ctx.fillRect(cx - tw * 0.5, ly - 40, tw, 28);
-        ctx.strokeStyle = 'rgba(124, 230, 252, 0.72)';
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(cx - tw * 0.5, ly - 40, tw, 28);
-        ctx.fillStyle = '#ADF2FF';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeText, cx, ly - 26);
       }
 
       if (visible) {

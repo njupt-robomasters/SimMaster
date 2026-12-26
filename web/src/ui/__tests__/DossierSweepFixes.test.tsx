@@ -726,7 +726,7 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
       />,
       'zh-CN',
     );
-    expect(drawnTexts).toContain('自瞄相机 · 海康低曝光 · 1.5 ms');
+    expect(drawnTexts.some((t) => t.includes('海康低曝光'))).toBe(false);
 
     drawnTexts.length = 0;
     rerender(
@@ -739,7 +739,7 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
       />,
       'en-US',
     );
-    expect(drawnTexts).toContain('AIMBOT CAM · HIKVISION LOW-EXP · 1.5 ms');
+    expect(drawnTexts.some((t) => t.includes('HIKVISION LOW-EXP'))).toBe(false);
   });
 
   it('removes 房主与管理员 from RoomMembersAndAdminsSection tooltips, 您的私钥 from IdentityModal, English errors from pemCodec, and 分享码/算法外设 from fallbackDictionary', () => {
