@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CameraMode, LegStance, PlayerActionKind } from '@/contracts';
+import {
+  DEFAULT_KEY_BINDINGS,
+  NATIVE_KEY_BINDINGS,
+  type CameraMode,
+  type LegStance,
+  type PlayerActionKind,
+} from '@/contracts';
 import {
   DEFAULT_MOUSE_SENSITIVITY,
   DEFAULT_TOUCH_SENSITIVITY,
@@ -94,6 +100,101 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(idle.spinTop).toBe(false);
     expect(idle.spinDirection).toBe(0);
     expect(idle.jump).toBe(false);
+  });
+
+  it('honors Space rebind for Jump, custom spinTop rebind, and keyboard superCap -> boostCap', () => {
+    expect(DEFAULT_KEY_BINDINGS.jump).toBe('KeyE');
+    expect(DEFAULT_KEY_BINDINGS.spinTop).toBe('ShiftLeft');
+
+    // Rebinding Jump to Space must fire jump + jumpJustPressed (and NOT revert to KeyE)
+    const adapter = new InputAdapter({
+      robotCapabilities: { canJump: true, hasFold: false, hasLegs: true },
+      keyBindings: {
+        jump: 'Space',
+        spinTop: 'KeyQ',
+        superCap: 'KeyV',
+      },
+    });
+
+    adapter.injectKeyDown('KeyE', 0);
+    const oldKeyFrame = adapter.poll(1 / 60, 16);
+    expect(oldKeyFrame.jump).toBe(false);
+    expect(oldKeyFrame.jumpJustPressed).toBe(false);
+    adapter.injectKeyUp('KeyE');
+
+    adapter.injectKeyDown('Space', 20);
+    const spaceJumpFrame = adapter.poll(1 / 60, 32);
+    expect(spaceJumpFrame.jump).toBe(true);
+    expect(spaceJumpFrame.jumpJustPressed).toBe(true);
+    adapter.injectKeyUp('Space');
+
+    // Custom spinTop rebind (KeyQ) drives CCW spinTop
+    adapter.injectKeyDown('KeyQ', 40);
+    const spinFrame = adapter.poll(1 / 60, 48);
+    expect(spinFrame.spinTop).toBe(true);
+    expect(spinFrame.spinDirection).toBe(1);
+    adapter.injectKeyUp('KeyQ');
+
+    // Keyboard superCap rebind (KeyV) drives boostCap when driving, blocked in Mode 3
+    adapter.injectKeyDown('KeyV', 60);
+    const boostFrame = adapter.poll(1 / 60, 64);
+    expect(boostFrame.boostCap).toBe(true);
+
+    adapter.injectKeyDown('Digit3', 70);
+    const cam3Frame = adapter.poll(1 / 60, 80);
+    expect(cam3Frame.boostCap).toBe(false);
+
+    adapter.injectKeyDown('Digit1', 90);
+    adapter.injectKeyUp('KeyV');
+    const releasedFrame = adapter.poll(1 / 60, 96);
+    expect(releasedFrame.boostCap).toBe(false);
+  });
+
+  it('clears all 7 extended keybind overrides when setKeyBindings restores defaults or omits extended keys', () => {
+    const adapter = new InputAdapter({
+      robotCapabilities: { canJump: false, hasFold: true, hasLegs: false },
+    });
+
+    adapter.setKeyBindings({
+      spinTopCcw: 'KeyB',
+      spinTopCw: 'KeyV',
+      fold: 'KeyG',
+      unfold: 'KeyT',
+      legLow: 'Digit6',
+      legMiddle: 'Digit7',
+      legHigh: 'Digit8',
+    });
+
+    // Verify custom overrides work before reset
+    adapter.injectKeyDown('KeyV', 0);
+    expect(adapter.poll(1 / 60, 16).spinDirection).toBe(-1);
+    adapter.injectKeyUp('KeyV');
+    adapter.injectKeyDown('KeyG', 20);
+    expect(adapter.getWantFold()).toBe(true);
+    adapter.injectKeyUp('KeyG');
+
+    // Calling setKeyBindings with DEFAULT_KEY_BINDINGS (which omits extended keys) MUST clear all 7 overrides!
+    adapter.setKeyBindings({ ...DEFAULT_KEY_BINDINGS });
+    expect(adapter.getKeyBindings()).toMatchObject({
+      spinTopCcw: NATIVE_KEY_BINDINGS.spinTopCcw,
+      spinTopCw: NATIVE_KEY_BINDINGS.spinTopCw,
+      fold: NATIVE_KEY_BINDINGS.fold,
+      unfold: NATIVE_KEY_BINDINGS.unfold,
+      legLow: NATIVE_KEY_BINDINGS.legLow,
+      legMiddle: NATIVE_KEY_BINDINGS.legMiddle,
+      legHigh: NATIVE_KEY_BINDINGS.legHigh,
+    });
+
+    // Old custom keys no longer trigger; native keys (ControlLeft CW, KeyQ unfold) work again
+    adapter.injectKeyDown('KeyV', 40);
+    expect(adapter.poll(1 / 60, 56).spinDirection).toBe(0);
+    adapter.injectKeyUp('KeyV');
+    adapter.injectKeyDown('ControlLeft', 60);
+    expect(adapter.poll(1 / 60, 76).spinDirection).toBe(-1);
+    adapter.injectKeyUp('ControlLeft');
+    adapter.injectKeyDown('KeyQ', 80);
+    expect(adapter.getWantFold()).toBe(false);
+    adapter.injectKeyUp('KeyQ');
   });
 
   it('COMPLETELY blocks robot driving/firing/spin/jump in Camera Modes 3/4/5 and maps Shift/Ctrl to FreeFly Up/Down', () => {

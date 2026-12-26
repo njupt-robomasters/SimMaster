@@ -1,7 +1,18 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EngineWelcomePayload, PlayerIdentityRecord, RoomDirectoryEntry } from '@/contracts';
+import {
+  NATIVE_KEY_BINDINGS,
+  type EngineWelcomePayload,
+  type PlayerIdentityRecord,
+  type RoomDirectoryEntry,
+} from '@/contracts';
+import { InputAdapter } from '@/input';
 import { MAX_OSCILLOSCOPE_SAMPLES, useAppStore } from '@/store';
+import {
+  applyQualityPreset,
+  applyRayTracingMode,
+  getRayTracingMode,
+} from '@/ui/settings/graphicsPresetUtils';
 
 const MOCK_IDENTITY: PlayerIdentityRecord = {
   version: 1,
@@ -206,11 +217,74 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(applyRenderQuality).toHaveBeenCalledTimes(2);
   });
 
-  it('swaps conflicting keybindings cleanly', () => {
-    const res = useAppStore.getState().setKeyBinding('jump', 'KeyQ');
-    expect(res.swappedWith).toBe('spinTop');
-    expect(useAppStore.getState().keyBindings.jump).toBe('KeyQ');
-    expect(useAppStore.getState().keyBindings.spinTop).toBe('Space');
+  it('initializes native keybindings, swaps conflicting keybindings cleanly without undefined, and resets all 7 extended actions across store and InputAdapter', () => {
+    const adapter = new InputAdapter();
+    useAppStore.getState().registerCommands({
+      syncKeyBindings: (bindings) => adapter.setKeyBindings(bindings),
+    });
+
+    // Initial state includes all 7 extended native actions
+    expect(useAppStore.getState().keyBindings).toMatchObject({
+      spinTopCcw: NATIVE_KEY_BINDINGS.spinTopCcw,
+      spinTopCw: NATIVE_KEY_BINDINGS.spinTopCw,
+      fold: NATIVE_KEY_BINDINGS.fold,
+      unfold: NATIVE_KEY_BINDINGS.unfold,
+      legLow: NATIVE_KEY_BINDINGS.legLow,
+      legMiddle: NATIVE_KEY_BINDINGS.legMiddle,
+      legHigh: NATIVE_KEY_BINDINGS.legHigh,
+    });
+
+    // 1. Rebinding spinTopCcw -> KeyW swaps cleanly (moveForward becomes ShiftLeft, NOT undefined!)
+    const swapMove = useAppStore.getState().setKeyBinding('spinTopCcw', 'KeyW');
+    expect(swapMove.swappedWith).toBe('moveForward');
+    expect(useAppStore.getState().keyBindings.spinTopCcw).toBe('KeyW');
+    expect(useAppStore.getState().keyBindings.spinTop).toBe('KeyW');
+    expect(useAppStore.getState().keyBindings.moveForward).toBe('ShiftLeft');
+
+    // Reset and verify spinTopCcw -> ControlLeft swaps cleanly with spinTopCw (zero duplicate binding)
+    useAppStore.getState().resetKeyBindings();
+    const swapSpin = useAppStore.getState().setKeyBinding('spinTopCcw', 'ControlLeft');
+    expect(swapSpin.swappedWith).toBe('spinTopCw');
+    expect(useAppStore.getState().keyBindings.spinTopCcw).toBe('ControlLeft');
+    expect(useAppStore.getState().keyBindings.spinTop).toBe('ControlLeft');
+    expect(useAppStore.getState().keyBindings.spinTopCw).toBe('ShiftLeft');
+
+    // Rebinding fold -> KeyQ swaps cleanly with unfold and keeps crouchFold synced
+    const swapFold = useAppStore.getState().setKeyBinding('fold', 'KeyQ');
+    expect(swapFold.swappedWith).toBe('unfold');
+    expect(useAppStore.getState().keyBindings.fold).toBe('KeyQ');
+    expect(useAppStore.getState().keyBindings.crouchFold).toBe('KeyQ');
+    expect(useAppStore.getState().keyBindings.unfold).toBe('KeyE');
+
+    // Customize remaining extended bindings (legLow/legMiddle/legHigh)
+    useAppStore.getState().setKeyBinding('legLow', 'KeyI');
+    useAppStore.getState().setKeyBinding('legMiddle', 'KeyJ');
+    useAppStore.getState().setKeyBinding('legHigh', 'KeyK');
+    expect(adapter.getKeyBindings()).toMatchObject({
+      spinTopCcw: 'ControlLeft',
+      spinTopCw: 'ShiftLeft',
+      fold: 'KeyQ',
+      unfold: 'KeyE',
+      legLow: 'KeyI',
+      legMiddle: 'KeyJ',
+      legHigh: 'KeyK',
+    });
+
+    // 3. resetKeyBindings() restores all 7 extended bindings in BOTH useAppStore AND InputAdapter
+    useAppStore.getState().resetKeyBindings();
+    const expectedExtended = {
+      spinTop: 'ShiftLeft',
+      spinTopCcw: 'ShiftLeft',
+      spinTopCw: 'ControlLeft',
+      crouchFold: 'KeyE',
+      fold: 'KeyE',
+      unfold: 'KeyQ',
+      legLow: 'KeyZ',
+      legMiddle: 'KeyX',
+      legHigh: 'KeyC',
+    };
+    expect(useAppStore.getState().keyBindings).toMatchObject(expectedExtended);
+    expect(adapter.getKeyBindings()).toMatchObject(expectedExtended);
   });
 
   it('manages relays, probe latency, oscilloscope buffer cap, and toasts', () => {
@@ -255,5 +329,90 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().language).toBe('en-US');
     useAppStore.getState().setLanguage('auto');
     expect(useAppStore.getState().language).toBe('auto');
+  });
+
+  it('transitions 4-mode ray tracing (off | planar | sim | hw) and quality presets cleanly via renderQuality', () => {
+    const applyRenderQuality = vi.fn();
+    useAppStore.getState().registerCommands({ applyRenderQuality });
+
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
+    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(false);
+
+    applyRayTracingMode('sim', useAppStore.getState().patchRenderQuality);
+    expect(useAppStore.getState().renderQuality).toMatchObject({
+      rayTracing: false,
+      simulatedRayTracing: true,
+      planarReflections: true,
+    });
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
+
+    applyRayTracingMode('planar', useAppStore.getState().patchRenderQuality);
+    expect(useAppStore.getState().renderQuality).toMatchObject({
+      rayTracing: false,
+      simulatedRayTracing: false,
+      planarReflections: true,
+    });
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
+
+    applyRayTracingMode('off', useAppStore.getState().patchRenderQuality);
+    expect(useAppStore.getState().renderQuality).toMatchObject({
+      rayTracing: false,
+      simulatedRayTracing: false,
+      planarReflections: false,
+    });
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('off');
+
+    applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
+    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(true);
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
+
+    applyRayTracingMode('hw', useAppStore.getState().patchRenderQuality);
+    expect(useAppStore.getState().renderQuality).toMatchObject({
+      rayTracing: true,
+      simulatedRayTracing: true,
+      planarReflections: true,
+    });
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('hw');
+    expect(applyRenderQuality).toHaveBeenCalledTimes(5);
+  });
+
+  it('manages desktopUpdateState and desktopHandoffState slices and resets cleanly', () => {
+    const store = useAppStore.getState();
+    expect(store.desktopUpdateState).toBeNull();
+    expect(store.desktopHandoffState.status).toBe('idle');
+
+    store.setDesktopUpdateState({
+      mode: 'web-desktop-outdated',
+      status: 'update-available',
+      currentVersion: '0.13.0',
+      latestVersion: '0.14.0',
+      releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/latest',
+      stage: 'idle',
+    });
+    expect(useAppStore.getState().desktopUpdateState?.latestVersion).toBe('0.14.0');
+
+    useAppStore.getState().patchDesktopUpdateState({ stage: 'downloading', percent: 45 });
+    expect(useAppStore.getState().desktopUpdateState?.stage).toBe('downloading');
+    expect(useAppStore.getState().desktopUpdateState?.percent).toBe(45);
+
+    useAppStore.getState().dismissDesktopUpdateBanner();
+    expect(useAppStore.getState().desktopUpdateState?.dismissed).toBe(true);
+
+    useAppStore.getState().setDesktopHandoffState({
+      status: 'parked-in-desktop',
+      payload: null,
+      handoffUrl: 'simmaster://handoff?v=1',
+      startedAtMs: 1000,
+      parkedAtMs: 2000,
+      reason: null,
+    });
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+
+    useAppStore.getState().resetDesktopHandoff();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+
+    useAppStore.getState().resetStore();
+    expect(useAppStore.getState().desktopUpdateState).toBeNull();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
   });
 });

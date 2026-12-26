@@ -23,7 +23,9 @@ import {
   type NetEnvelopePayload,
   type PropPoseStateMsg,
   type RobotParametersStateMsg,
+  type RoomCommandMsg,
   type RoomMetaMsg,
+  type SeatRejectedMsg,
   type WorldFrameMsg,
 } from '../ProtoCodec';
 import type {
@@ -81,6 +83,7 @@ export interface InboundTransportDispatchContext {
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
@@ -91,12 +94,16 @@ export interface InboundTransportDispatchContext {
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
     members?: RoomMemberView[];
   }) => void;
   applyRobotParameters: (params: RobotParametersStateMsg) => void;
   applyLobbyRules: (rules: LobbyRules) => void;
+  onHandshakeAccepted?: (hostPeerId: string) => void;
+  onRoomCommand?: (senderPeerId: string, cmd: RoomCommandMsg) => void;
+  onSeatRejected?: (rejected: SeatRejectedMsg) => void;
   setHandshakeError: (reason: string) => void;
   onMembershipEnded?: (code: number) => void;
   onWorldFrame: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void;
@@ -172,6 +179,7 @@ export async function openWebRtcRoomTransport(params: {
   nostrRelayUrls: string[];
   strategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
   onAssign: (transport: WebRtcRoomTransport | null) => void;
+  onSelfIdReady?: (selfId: string) => void;
   onPeerJoin: (peerId: string) => void;
   onPeerLeave: (peerId: string) => void;
   onMessage: (peerId: string, ch: DataChannelIndex, bytes: Uint8Array) => void;
@@ -187,6 +195,7 @@ export async function openWebRtcRoomTransport(params: {
       strategyLoader: params.strategyLoader,
     },
     {
+      onSelfIdReady: params.onSelfIdReady,
       onPeerJoin: params.onPeerJoin,
       onPeerLeave: params.onPeerLeave,
       onMessage: params.onMessage,
@@ -206,6 +215,7 @@ export async function openWebRtcRoomTransport(params: {
 export async function openLanWsClient(params: {
   lanAddress: string;
   lanPort: number;
+  wsPath?: string;
   identity: LocalIdentityRecord;
   roomCode: string;
   localEngineConnected: boolean;
@@ -215,7 +225,7 @@ export async function openLanWsClient(params: {
   onDisconnected: (client: LanWsClient, err?: string) => void;
 }): Promise<LanWsClient> {
   const lanClient = new LanWsClient(
-    {},
+    { ...(params.wsPath ? { wsPath: params.wsPath } : {}) },
     {
       onChannelFrame: params.onChannelFrame,
       onRttUpdate: params.onRttUpdate,
@@ -225,6 +235,7 @@ export async function openLanWsClient(params: {
     },
   );
   await lanClient.connect(params.lanAddress, params.lanPort);
+  lanClient.sendControl('lan.join', { roomCode: params.roomCode });
   lanClient.sendEnvelope(
     buildHelloReqPayload(params.identity, params.roomCode, params.localEngineConnected, params.clientId),
     3,
@@ -314,7 +325,7 @@ export class PeerAuthProtocol {
         if (isRejected && !(ctx.isHost && authMsg.type === 'auth.response' && this.pendingChallenges.has(peerId))) {
           return;
         }
-        await this.handleAuthFrame(authCtx, peerId, authMsg);
+        await this.handleAuthFrame(() => ctx.getPeerAuthContext(), peerId, authMsg);
         return;
       }
     }
@@ -367,7 +378,12 @@ export class PeerAuthProtocol {
     } else if (envelope.helloResp) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const check = validateHelloResp(envelope.helloResp);
-      if (!check.ok) ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
+      if (!check.ok) {
+        ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
+      } else {
+        // Bind actingHostPeerId immediately on Ch3 BEFORE initial host_checkpoint / roomMeta arrive!
+        ctx.onHandshakeAccepted?.(peerId);
+      }
     } else if (envelope.joinRejected) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const code = envelope.joinRejected.code ?? JoinRejectCode.ROOM_LOCKED;
@@ -381,25 +397,36 @@ export class PeerAuthProtocol {
     } else if (envelope.membershipEnded) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       ctx.onMembershipEnded?.(envelope.membershipEnded.code ?? 0);
+    } else if (envelope.roomCommand) {
+      if (!ctx.isHost || !isVerified) return;
+      ctx.onRoomCommand?.(peerId, envelope.roomCommand);
+    } else if (envelope.seatRejected) {
+      if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      ctx.onSeatRejected?.(envelope.seatRejected);
     } else if (envelope.roomMeta) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const metaRes = ctx.acceptRoomMeta(envelope.roomMeta);
       if (!metaRes.accepted) return;
+      const mergedMembers = metaRes.members
+        ? mergeRoomMetaMembers(authCtx.members, metaRes.members, ctx.transportKind === 'lan-ws')
+        : undefined;
       if (
         metaRes.roomName ||
         metaRes.arenaId ||
         metaRes.format ||
+        metaRes.hasPassword !== undefined ||
         metaRes.allowJoin !== undefined ||
         metaRes.publicVisible !== undefined ||
-        (ctx.transportKind === 'lan-ws' && metaRes.members)
+        mergedMembers
       ) {
         ctx.applyRoomMeta?.({
           ...(metaRes.roomName ? { roomName: metaRes.roomName } : {}),
           ...(metaRes.arenaId ? { arenaId: metaRes.arenaId } : {}),
           ...(metaRes.format ? { format: metaRes.format } : {}),
+          ...(metaRes.hasPassword !== undefined ? { hasPassword: metaRes.hasPassword } : {}),
           ...(metaRes.allowJoin !== undefined ? { allowJoin: metaRes.allowJoin } : {}),
           ...(metaRes.publicVisible !== undefined ? { publicVisible: metaRes.publicVisible } : {}),
-          ...(ctx.transportKind === 'lan-ws' && metaRes.members ? { members: metaRes.members } : {}),
+          ...(mergedMembers ? { members: mergedMembers } : {}),
         });
       }
       if (metaRes.rules) ctx.applyLobbyRules(metaRes.rules);
@@ -507,20 +534,28 @@ export class PeerAuthProtocol {
         ];
     ctx.updateMembersAndError({ members: updatedMembers });
 
-    ctx.onHostPeerAccepted(peerId);
+    // Send Ch3 HelloResp FIRST so client binds actingHostPeerId immediately BEFORE host_checkpoint/roomMeta!
     ctx.sendCh3Bytes(
       encodeEnvelope({
         helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
       }),
       peerId,
     );
+    ctx.onHostPeerAccepted(peerId);
 
     const challenge = this.identity.createChallenge(ctx.roomId ?? 'room');
     this.pendingChallenges.set(peerId, challenge);
     ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge }), peerId);
   }
 
-  async handleAuthFrame(ctx: PeerAuthContext, peerId: string, msg: AuthFrameMessage): Promise<void> {
+  async handleAuthFrame(
+    ctxOrGetter: PeerAuthContext | (() => PeerAuthContext),
+    peerId: string,
+    msg: AuthFrameMessage,
+  ): Promise<void> {
+    const getCtx = typeof ctxOrGetter === 'function' ? ctxOrGetter : () => ctxOrGetter;
+    const ctx = getCtx();
+
     if (msg.type === 'auth.challenge' && !ctx.isHost) {
       if (
         !msg.challenge ||
@@ -534,7 +569,9 @@ export class PeerAuthProtocol {
       const id = this.identity.getIdentity();
       if (!id) return;
       const response = await this.identity.signChallenge(id, msg.challenge);
-      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response }), peerId);
+      const freshCtx = getCtx();
+      if (freshCtx.isHost) return;
+      freshCtx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response }), peerId);
       return;
     }
 
@@ -547,49 +584,53 @@ export class PeerAuthProtocol {
 
       if (Date.now() - expected.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
         this.rejectedPeers.add(peerId);
-        ctx.updateMembersAndError({
-          members: ctx.members.filter((m) => m.peerId !== peerId),
+        const freshCtx = getCtx();
+        freshCtx.updateMembersAndError({
+          members: freshCtx.members.filter((m) => m.peerId !== peerId),
           lastError: `Rejected peer ${peerId}: identity challenge expired`,
         });
         return;
       }
 
       const verification = await this.identity.verifyChallengeSignatureDetailed(msg.response, expected.nonce);
+      const freshCtx = getCtx();
+      if (!freshCtx.isHost) return;
+
       if (!verification.valid) {
         this.rejectedPeers.add(peerId);
-        ctx.updateMembersAndError({
-          members: ctx.members.filter((m) => m.peerId !== peerId),
+        freshCtx.updateMembersAndError({
+          members: freshCtx.members.filter((m) => m.peerId !== peerId),
           lastError: `Rejected peer ${peerId}: identity signature verification failed (${verification.reason ?? 'UNKNOWN'})`,
         });
         return;
       }
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
-      if (this.hasDuplicateLiveIdentity(ctx.members, peerId, verifiedPublicId)) {
-        this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
+      if (this.hasDuplicateLiveIdentity(freshCtx.members, peerId, verifiedPublicId)) {
+        this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
       }
 
       const wasRejected = this.rejectedPeers.delete(peerId);
-      const hasMember = ctx.members.some((m) => m.peerId === peerId);
+      const hasMember = freshCtx.members.some((m) => m.peerId === peerId);
       const verifiedDisplayName = msg.response.proof.displayName || reauthMeta?.displayName || `Peer ${peerId.slice(0, 6)}`;
       const hasLocalEngine = reauthMeta?.hasLocalEngine ?? false;
-      const allowCombat = ctx.allowDirectControl || hasLocalEngine;
+      const allowCombat = freshCtx.allowDirectControl || hasLocalEngine;
 
       const updatedMembers: RoomMemberView[] = hasMember
-        ? ctx.members.map((m) =>
+        ? freshCtx.members.map((m) =>
             m.peerId === peerId
               ? {
                   ...m,
                   publicPlayerId: verifiedPublicId,
                   displayName: msg.response.proof.displayName || m.displayName,
                   isVerifiedIdentity: true,
-                  isOriginalOwner: verifiedPublicId === ctx.originalHostPublicId,
+                  isOriginalOwner: verifiedPublicId === freshCtx.originalHostPublicId,
                 }
               : m,
           )
         : [
-            ...ctx.members,
+            ...freshCtx.members,
             {
               peerId,
               publicPlayerId: verifiedPublicId,
@@ -599,7 +640,7 @@ export class PeerAuthProtocol {
               profileId: 'wheel_leg',
               isReady: false,
               isOwner: false,
-              isOriginalOwner: verifiedPublicId === ctx.originalHostPublicId,
+              isOriginalOwner: verifiedPublicId === freshCtx.originalHostPublicId,
               isActingHost: false,
               isAdmin: false,
               isOnline: true,
@@ -610,17 +651,17 @@ export class PeerAuthProtocol {
             },
           ];
 
-      ctx.updateMembersAndError({ members: updatedMembers });
+      freshCtx.updateMembersAndError({ members: updatedMembers });
       if (wasRejected) {
-        ctx.onHostPeerAccepted(peerId);
-        ctx.sendCh3Bytes(
+        freshCtx.sendCh3Bytes(
           encodeEnvelope({
             helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
           }),
           peerId,
         );
+        freshCtx.onHostPeerAccepted(peerId);
       }
-      ctx.onHostPeerVerified(peerId);
+      freshCtx.onHostPeerVerified(peerId);
     }
   }
 
@@ -642,4 +683,25 @@ export class PeerAuthProtocol {
     ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.ROOM_LOCKED } }), peerId);
     ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
   }
+}
+
+function mergeRoomMetaMembers(
+  existing: readonly RoomMemberView[],
+  incoming: readonly RoomMemberView[],
+  isLanWs: boolean,
+): RoomMemberView[] {
+  const byPeer = new Map<string, RoomMemberView>();
+  for (const m of existing) byPeer.set(m.peerId, m);
+  return incoming.map((m) => {
+    const prev = byPeer.get(m.peerId);
+    if (!prev) return m;
+    return {
+      ...prev,
+      ...m,
+      connectionPath: isLanWs ? m.connectionPath : prev.connectionPath,
+      rttMs: prev.rttMs >= 0 ? prev.rttMs : m.rttMs,
+      isOriginalOwner: prev.isOriginalOwner ?? m.isOriginalOwner,
+      isActingHost: prev.isActingHost ?? m.isActingHost,
+    };
+  });
 }

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { ArenaPropCommand } from '@/sim';
+import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
   NativeSegmentedSelector,
   SM_THEME,
@@ -432,29 +433,26 @@ export function ArenaPropsDebugger({
                 {CORE_POSE_SLIDER_DEFS.map((sl) => {
                   const val = activeCoreMeta.pose[sl.index];
                   return (
-                    <div key={sl.index} className="grid grid-cols-[62px_1fr_54px] items-center gap-1.5">
-                      <span className="text-[10.8px] text-[#B4C6DA] truncate">{sl.label}</span>
-                      <input
-                        type="range"
-                        min={sl.min}
-                        max={sl.max}
-                        step={sl.step}
-                        value={val}
-                        onChange={(e) =>
-                          onPropCommand({
-                            type: 'setCorePose',
-                            team: teamSide,
-                            index: sl.index,
-                            value: Number(e.target.value),
-                          })
-                        }
-                        className="accent-[#00B4D8]"
-                      />
-                      <span className="text-right font-mono text-[10.5px] text-[#7CE6FC]">
-                        {val.toFixed(sl.decimals)}
-                        {sl.unit}
-                      </span>
-                    </div>
+                    <TacticalNumberSlider
+                      key={sl.index}
+                      label={sl.label}
+                      labelClassName="!w-[62px] !text-[10.8px]"
+                      valueBoxClassName="w-[84px]"
+                      min={sl.min}
+                      max={sl.max}
+                      step={sl.step}
+                      precision={sl.decimals}
+                      unit={sl.unit}
+                      value={val}
+                      onChange={(nextVal) =>
+                        onPropCommand({
+                          type: 'setCorePose',
+                          team: teamSide,
+                          index: sl.index,
+                          value: nextVal,
+                        })
+                      }
+                    />
                   );
                 })}
                 <PropRangeValueRow
@@ -484,45 +482,41 @@ export function ArenaPropsDebugger({
                 </button>
 
                 {coreRawJointsOpen && (
-                  <div className="space-y-0.5 pt-0.5">
+                  <div className="space-y-1 pt-0.5">
                     {CORE_SLIDER_DEFS.map((sl) => (
-                      <div key={sl.key} className="grid grid-cols-[80px_1fr_48px] items-center gap-1.5">
-                        <span className="text-[10.5px] text-[#B4C6DA] truncate">{sl.label}</span>
-                        <input
-                          type="range"
-                          min={sl.min}
-                          max={sl.max}
-                          step={1}
-                          value={activeCore[sl.key]}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (sl.key === 'turnDeg') {
-                              onPropCommand({ type: 'setCoreJoints', team: teamSide, turnDeg: v });
-                            } else {
-                              const jointKeyMap = {
-                                shoulderDeg: 'shoulder',
-                                elbowDeg: 'elbow',
-                                wristDeg: 'wrist',
-                                yawDeg: 'yaw',
-                                spinDeg: 'spin',
-                                rollDeg: 'roll',
-                                liftMm: 'lift',
-                                pitchDeg: 'pitch',
-                              } as const;
-                              onPropCommand({
-                                type: 'setCoreJoints',
-                                team: teamSide,
-                                joints: { [jointKeyMap[sl.key]]: v },
-                              });
-                            }
-                          }}
-                          className="accent-[#00B4D8]"
-                        />
-                        <span className="text-right font-mono text-[10.3px] text-[#7CE6FC]">
-                          {Math.round(activeCore[sl.key])}
-                          {sl.unit}
-                        </span>
-                      </div>
+                      <TacticalNumberSlider
+                        key={sl.key}
+                        label={sl.label}
+                        labelClassName="!w-[78px] !text-[10.5px]"
+                        valueBoxClassName="w-[82px]"
+                        min={sl.min}
+                        max={sl.max}
+                        step={1}
+                        precision={0}
+                        unit={sl.unit}
+                        value={activeCore[sl.key]}
+                        onChange={(v) => {
+                          if (sl.key === 'turnDeg') {
+                            onPropCommand({ type: 'setCoreJoints', team: teamSide, turnDeg: v });
+                          } else {
+                            const jointKeyMap = {
+                              shoulderDeg: 'shoulder',
+                              elbowDeg: 'elbow',
+                              wristDeg: 'wrist',
+                              yawDeg: 'yaw',
+                              spinDeg: 'spin',
+                              rollDeg: 'roll',
+                              liftMm: 'lift',
+                              pitchDeg: 'pitch',
+                            } as const;
+                            onPropCommand({
+                              type: 'setCoreJoints',
+                              team: teamSide,
+                              joints: { [jointKeyMap[sl.key]]: v },
+                            });
+                          }
+                        }}
+                      />
                     ))}
                   </div>
                 )}

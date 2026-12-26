@@ -17,6 +17,7 @@ import type { HostMigrationControllerOptions } from '../HostMigrationController'
 import type { ResolvedIceConfig, TurnCredentialResolver } from '../TurnCredentialResolver';
 import { normalizeRelayUrl, type RelayPool } from '../RelayPool';
 import type { WebRtcRoomTransportOptions } from '../WebRtcRoomTransport';
+import type { BroadcastChannelConstructorLike } from '../BroadcastChannelRoomTransport';
 import type { LocalEngineClient } from '../LocalEngineClient';
 
 export const ROOM_SHARE_CODE_PREFIX = 'SMROOM-';
@@ -55,6 +56,7 @@ export interface MultiplayerSnapshot {
   venueId: VenueId;
   format: string;
   maxMembers: number;
+  hasPassword: boolean;
   allowJoin: boolean;
   publicVisible: boolean;
   rules: LobbyRules;
@@ -92,6 +94,7 @@ export interface JoinRoomOptions {
     arenaId?: ArenaId;
     venueId?: VenueId;
     format?: string;
+    hasPassword?: boolean;
     rules?: LobbyRules;
   };
 }
@@ -102,6 +105,10 @@ export interface UnifiedMultiplayerOptions {
   turnResolver?: TurnCredentialResolver;
   localEngineClient?: LocalEngineClient;
   webrtcStrategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
+  /** Enables same-origin BroadcastChannel local transport. Defaults to `true` when `webrtcStrategyLoader` is omitted. */
+  enableBroadcastChannel?: boolean;
+  broadcastChannelName?: string;
+  BroadcastChannelImpl?: BroadcastChannelConstructorLike;
   hostMigrationConfig?: Partial<
     Pick<
       HostMigrationControllerOptions,
@@ -271,7 +278,7 @@ export function evaluateSeatEligibility(
     lockReason: 'DIRECT_CONTROL_DISABLED',
     guidanceAction: 'connect-local-engine-or-download-desktop',
     guidanceMessage:
-      '该房间已关闭游戏直控，仅允许连接本地引擎运行单片机控制参战；当前可观战，或连接本地 SimMaster 引擎 / 启动桌面版后加入参战席位。',
+      '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战；当前可观战，或启动桌面端后加入参战席位。',
   };
 }
 
@@ -364,6 +371,7 @@ export function createInitialMultiplayerSnapshot(
     venueId: 'default_studio',
     format: '3V3',
     maxMembers: 6,
+    hasPassword: false,
     allowJoin: true,
     publicVisible: false,
     rules,

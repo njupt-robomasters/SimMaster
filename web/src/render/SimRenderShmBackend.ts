@@ -1,12 +1,26 @@
 import {
   DEFAULT_RENDER_QUALITY,
+  type EngineStatePushPayload,
   type IIndustrialCameraSource,
   type IRenderBackend,
   type RenderBackendId,
   type RenderFrameState,
   type RenderQualityConfig,
   type RenderStats,
+  type SimRenderStatus,
 } from '@/contracts';
+import { localEngineClient } from '@/net';
+
+export interface SimRenderRayFallbackEvent {
+  reason: string;
+  hwRtCapable: boolean;
+  rayTracing: string;
+}
+
+export interface SimRenderStatusWithFallback extends SimRenderStatus {
+  event?: string;
+  rayFallback?: SimRenderRayFallbackEvent;
+}
 
 export interface SimRenderShmFrame {
   width: number;
@@ -30,6 +44,25 @@ export interface SimRenderShmFrame {
   triangles?: number;
 }
 
+export interface SimRenderConfigureRequest {
+  width: number;
+  height: number;
+  quality: RenderQualityConfig;
+  arenaId?: string;
+  venueId?: string;
+}
+
+export interface SimRenderEngineTransport {
+  isConnected(): boolean;
+  sendRequest<TReq, TResp>(type: string, payload: TReq, timeoutMs?: number): Promise<TResp>;
+  onStatePush(listener: (push: EngineStatePushPayload) => void): () => void;
+}
+
+export interface SimRenderShmBackendOptions {
+  engineClient?: SimRenderEngineTransport;
+  onRayFallback?: (event: SimRenderRayFallbackEvent) => void;
+}
+
 export interface SimMasterDesktopBridge {
   readonly isElectron?: boolean;
   readonly platform?: string;
@@ -47,18 +80,15 @@ export interface SimMasterDesktopBridge {
     shmName: string,
     width: number,
     height: number,
-    slotBytes: number
+    slotBytes: number,
+    options?: { convertToRgba?: boolean; targetFps?: number }
   ) => Promise<{ ok: boolean; error?: string }>;
   closeSimRenderShm?: () => Promise<{ ok: boolean }>;
   onSimRenderFrame?: (cb: (frame: SimRenderShmFrame) => void) => (() => void) | void;
   sendSimRenderFrameState?: (frame: RenderFrameState) => void;
-  configureSimRender?: (opts: {
-    width: number;
-    height: number;
-    quality: RenderQualityConfig;
-    arenaId?: string;
-    venueId?: string;
-  }) => void;
+  configureSimRender?: (opts: SimRenderConfigureRequest) => Promise<unknown> | void;
+  onSimRenderRayFallback?: (cb: (event: SimRenderRayFallbackEvent) => void) => (() => void) | void;
+  notifySimRenderRayFallback?: (event: SimRenderRayFallbackEvent) => void;
   toggleFullscreen?: () => Promise<{ fullscreen: boolean }>;
   registerProtocolStatus?: () => Promise<{ scheme: string; registered: boolean }>;
   onDeepLink?: (
@@ -110,14 +140,26 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
   return shader;
 }
 
+function cloneQuality(quality: RenderQualityConfig): RenderQualityConfig {
+  return {
+    ...quality,
+    mainImaging: { ...quality.mainImaging },
+    aimbotImaging: { ...quality.aimbotImaging },
+  };
+}
+
 /**
  * Native SimRender shared-memory client backend (`IRenderBackend`).
  * Zero Three.js dependency: draws incoming BGRA/RGBA frames pushed from the Electron
  * `window.simmasterDesktop.onSimRenderFrame` bridge directly onto the target `<canvas>`
- * via GPU-swizzled WebGL2 blit (with Canvas 2D fallback).
+ * via GPU-swizzled WebGL2 blit (with Canvas 2D fallback), and forwards live scene state
+ * & physical-pixel viewport/imaging settings to `SimMaster.Engine` -> `SimRender`.
  */
 export class SimRenderShmBackend implements IRenderBackend {
   readonly id: RenderBackendId = 'simrender-shm';
+
+  private readonly engineClient: SimRenderEngineTransport;
+  private readonly rayFallbackListeners = new Set<(event: SimRenderRayFallbackEvent) => void>();
 
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -133,7 +175,9 @@ export class SimRenderShmBackend implements IRenderBackend {
   private imageData2d: ImageData | null = null;
 
   private unsubscribeBridge: (() => void) | null = null;
-  private quality: RenderQualityConfig = { ...DEFAULT_RENDER_QUALITY };
+  private unsubscribeRayFallbackBridge: (() => void) | null = null;
+  private unsubscribeEnginePush: (() => void) | null = null;
+  private quality: RenderQualityConfig = cloneQuality(DEFAULT_RENDER_QUALITY);
   private activeArenaId = '';
   private activeVenueId = '';
   private viewportWidth = 1280;
@@ -147,25 +191,44 @@ export class SimRenderShmBackend implements IRenderBackend {
   private lastTriangles = 0;
   private lastFrameArrivalMs = 0;
   private receivedFrameCount = 0;
+  private lastRayFallback: SimRenderRayFallbackEvent | null = null;
+  private lastRayFallbackKey = '';
+
+  private frameSyncInFlight = false;
+  private queuedFrameState: RenderFrameState | null = null;
   private disposed = false;
+
+  constructor(options: SimRenderShmBackendOptions = {}) {
+    this.engineClient = options.engineClient ?? localEngineClient;
+    if (options.onRayFallback) {
+      this.rayFallbackListeners.add(options.onRayFallback);
+    }
+  }
 
   async init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void> {
     this.canvas = canvas;
-    this.quality = {
-      ...quality,
-      mainImaging: { ...quality.mainImaging },
-      aimbotImaging: { ...quality.aimbotImaging },
-    };
+    this.quality = cloneQuality(quality);
 
-    const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
-    this.viewportWidth = Math.max(1, Math.round(rect?.width || canvas.width || 1280));
-    this.viewportHeight = Math.max(1, Math.round(rect?.height || canvas.height || 720));
+    const dpr =
+      typeof window !== 'undefined' &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    const rect =
+      typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      this.viewportWidth = Math.max(1, Math.round(rect.width * dpr));
+      this.viewportHeight = Math.max(1, Math.round(rect.height * dpr));
+    } else {
+      this.viewportWidth = Math.max(1, Math.round(canvas.width || 1280));
+      this.viewportHeight = Math.max(1, Math.round(canvas.height || 720));
+    }
 
     if (!this.tryInitWebGl2Blit(canvas)) {
       this.ctx2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
     }
 
-    // Subscribe to Electron N-API shared-memory frame pushes when running in desktop shell
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
     if (bridge?.onSimRenderFrame) {
       const unsub = bridge.onSimRenderFrame((shmFrame) => {
@@ -176,21 +239,43 @@ export class SimRenderShmBackend implements IRenderBackend {
       }
     }
 
+    if (bridge?.onSimRenderRayFallback) {
+      const unsubRf = bridge.onSimRenderRayFallback((ev) => {
+        this.handleRayFallback(ev, /* fromDesktopIpc */ true);
+      });
+      if (typeof unsubRf === 'function') {
+        this.unsubscribeRayFallbackBridge = unsubRf;
+      }
+    }
+
+    if (typeof this.engineClient.onStatePush === 'function') {
+      this.unsubscribeEnginePush = this.engineClient.onStatePush((push) => {
+        const sr = push?.simRender as SimRenderStatusWithFallback | undefined;
+        if (!sr) return;
+        if (sr.backendName) this.backendBadge = sr.backendName;
+        if (sr.activeGpu) this.gpuName = sr.activeGpu;
+        if (sr.rayFallback) {
+          this.handleRayFallback(sr.rayFallback, /* fromDesktopIpc */ false);
+        }
+      });
+    }
+
     this.notifyDesktopConfigure();
   }
 
   private tryInitWebGl2Blit(canvas: HTMLCanvasElement): boolean {
     try {
-      const gl = typeof canvas.getContext === 'function'
-        ? (canvas.getContext('webgl2', {
-            alpha: false,
-            antialias: false,
-            depth: false,
-            stencil: false,
-            preserveDrawingBuffer: false,
-            powerPreference: 'high-performance',
-          }) as WebGL2RenderingContext | null)
-        : null;
+      const gl =
+        typeof canvas.getContext === 'function'
+          ? (canvas.getContext('webgl2', {
+              alpha: false,
+              antialias: false,
+              depth: false,
+              stencil: false,
+              preserveDrawingBuffer: false,
+              powerPreference: 'high-performance',
+            }) as WebGL2RenderingContext | null)
+          : null;
       if (!gl) return false;
 
       const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
@@ -362,23 +447,31 @@ export class SimRenderShmBackend implements IRenderBackend {
   }
 
   setQuality(quality: RenderQualityConfig): void {
-    this.quality = {
-      ...quality,
-      mainImaging: { ...quality.mainImaging },
-      aimbotImaging: { ...quality.aimbotImaging },
-    };
+    this.quality = cloneQuality(quality);
+    if (this.lastRayFallback && !this.lastRayFallback.hwRtCapable) {
+      this.quality.rayTracing = false;
+    }
     this.notifyDesktopConfigure();
   }
 
+  /**
+   * Enforces exact 1:1 physical pixels (`Math.round(width * dpr)`), bypassing any CSS or
+   * non-integer `renderScale` multipliers so `SimRender`'s own 1080p budget + EASU/RCAS owns scaling.
+   */
   resize(width: number, height: number, dpr: number): void {
-    const scale = Math.max(0.5, Math.min(1.5, this.quality.renderScale || 1.0));
-    this.viewportWidth = Math.max(1, Math.round(width * Math.min(2, dpr || 1) * scale));
-    this.viewportHeight = Math.max(1, Math.round(height * Math.min(2, dpr || 1) * scale));
+    const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+    const nextWidth = Math.max(1, Math.round(width * safeDpr));
+    const nextHeight = Math.max(1, Math.round(height * safeDpr));
+    const changed = nextWidth !== this.viewportWidth || nextHeight !== this.viewportHeight;
+    this.viewportWidth = nextWidth;
+    this.viewportHeight = nextHeight;
     if (this.canvas && this.receivedFrameCount === 0) {
       this.canvas.width = this.viewportWidth;
       this.canvas.height = this.viewportHeight;
     }
-    this.notifyDesktopConfigure();
+    if (changed) {
+      this.notifyDesktopConfigure();
+    }
   }
 
   render(frame: RenderFrameState): void {
@@ -388,6 +481,52 @@ export class SimRenderShmBackend implements IRenderBackend {
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
     bridge?.sendSimRenderFrameState?.(frame);
+
+    if (this.engineClient.isConnected()) {
+      this.enqueueEngineFrameSync(frame);
+    }
+  }
+
+  onRayFallback(listener: (event: SimRenderRayFallbackEvent) => void): () => void {
+    this.rayFallbackListeners.add(listener);
+    return () => {
+      this.rayFallbackListeners.delete(listener);
+    };
+  }
+
+  getLastRayFallback(): SimRenderRayFallbackEvent | null {
+    return this.lastRayFallback ? { ...this.lastRayFallback } : null;
+  }
+
+  handleRayFallback(event: SimRenderRayFallbackEvent, fromDesktopIpc = false): void {
+    if (this.disposed || !event) return;
+    const normalized: SimRenderRayFallbackEvent = {
+      reason: event.reason || 'Hardware ray tracing fallback triggered.',
+      hwRtCapable: Boolean(event.hwRtCapable),
+      rayTracing: event.rayTracing || 'off',
+    };
+    const key = `${normalized.reason}|${normalized.hwRtCapable}|${normalized.rayTracing}`;
+    if (key === this.lastRayFallbackKey) {
+      return;
+    }
+    this.lastRayFallbackKey = key;
+    this.lastRayFallback = normalized;
+    if (!normalized.hwRtCapable || normalized.rayTracing === 'off') {
+      this.quality = { ...this.quality, rayTracing: false };
+    }
+
+    if (!fromDesktopIpc) {
+      const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+      bridge?.notifySimRenderRayFallback?.(normalized);
+    }
+
+    for (const listener of this.rayFallbackListeners) {
+      try {
+        listener(normalized);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
   }
 
   /**
@@ -411,27 +550,100 @@ export class SimRenderShmBackend implements IRenderBackend {
     };
   }
 
+  getViewportPhysicalSize(): { width: number; height: number } {
+    return { width: this.viewportWidth, height: this.viewportHeight };
+  }
+
   getReceivedFrameCount(): number {
     return this.receivedFrameCount;
   }
 
-  private notifyDesktopConfigure(): void {
-    const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
-    bridge?.configureSimRender?.({
+  private enqueueEngineFrameSync(frame: RenderFrameState): void {
+    this.queuedFrameState = frame;
+    if (this.frameSyncInFlight) return;
+    this.flushQueuedFrameSync();
+  }
+
+  private flushQueuedFrameSync(): void {
+    if (this.disposed || !this.queuedFrameState || !this.engineClient.isConnected()) {
+      this.frameSyncInFlight = false;
+      this.queuedFrameState = null;
+      return;
+    }
+
+    const next = this.queuedFrameState;
+    this.queuedFrameState = null;
+    this.frameSyncInFlight = true;
+
+    const payload = {
+      enabled: true,
       width: this.viewportWidth,
       height: this.viewportHeight,
-      quality: this.quality,
+      arenaId: next.arenaId || this.activeArenaId || undefined,
+      venueId: next.venueId || this.activeVenueId || undefined,
+      frame: next,
+    };
+
+    void this.engineClient
+      .sendRequest('render.simRenderConfigure', payload, 1500)
+      .catch(() => {
+        // Ignore transient disconnect/timeout during rapid switching; latest frame wins next tick.
+      })
+      .finally(() => {
+        this.frameSyncInFlight = false;
+        if (!this.disposed && this.queuedFrameState) {
+          this.flushQueuedFrameSync();
+        }
+      });
+  }
+
+  private notifyDesktopConfigure(): void {
+    const cfg: SimRenderConfigureRequest = {
+      width: this.viewportWidth,
+      height: this.viewportHeight,
+      quality: cloneQuality(this.quality),
       arenaId: this.activeArenaId || undefined,
       venueId: this.activeVenueId || undefined,
-    });
+    };
+
+    const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+    try {
+      void bridge?.configureSimRender?.(cfg);
+    } catch {
+      // Ignore desktop IPC errors when bridge is torn down.
+    }
+
+    if (this.engineClient.isConnected()) {
+      const enginePayload = {
+        enabled: true,
+        width: this.viewportWidth,
+        height: this.viewportHeight,
+        adapterId: this.quality.selectedAdapterId,
+        arenaId: this.activeArenaId || undefined,
+        venueId: this.activeVenueId || undefined,
+        quality: cfg.quality,
+      };
+      void this.engineClient
+        .sendRequest('render.simRenderConfigure', enginePayload, 5000)
+        .catch(() => {
+          // Non-fatal if SimRender is not yet started or session is switching.
+        });
+    }
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.queuedFrameState = null;
+    this.frameSyncInFlight = false;
 
     this.unsubscribeBridge?.();
     this.unsubscribeBridge = null;
+    this.unsubscribeRayFallbackBridge?.();
+    this.unsubscribeRayFallbackBridge = null;
+    this.unsubscribeEnginePush?.();
+    this.unsubscribeEnginePush = null;
+    this.rayFallbackListeners.clear();
 
     if (this.gl) {
       if (this.glTexture) this.gl.deleteTexture(this.glTexture);

@@ -167,19 +167,24 @@ float4 OverheadBarPS(OverheadBarVertex i) : SV_Target {
     float trackU = saturate((p.x - (trackCenter.x - trackHalf.x)) / (2.0 * trackHalf.x));
     float segPos = trackU * segCount;
     float segFrac = frac(segPos);
+    float segFw = fwidth(segPos);
+    float segAa = max(segFw * 0.75, 0.035);
     float gapHalf = 0.055; // crisp dark vertical seam between adjacent HP blocks
-    float cellInterior = smoothstep(gapHalf, gapHalf + 0.035, segFrac) *
-                         (1.0 - smoothstep(1.0 - gapHalf - 0.035, 1.0 - gapHalf, segFrac));
+    float cellInterior = smoothstep(gapHalf, gapHalf + segAa, segFrac) *
+                         (1.0 - smoothstep(1.0 - gapHalf - segAa, 1.0 - gapHalf, segFrac));
     // Keep outer left/right ends flush without extra half-gap
-    if (segPos < 0.5) cellInterior = max(cellInterior, 1.0 - smoothstep(1.0 - gapHalf - 0.035, 1.0 - gapHalf, segFrac));
-    if (segPos > segCount - 0.5) cellInterior = max(cellInterior, smoothstep(gapHalf, gapHalf + 0.035, segFrac));
+    if (segPos < 0.5) cellInterior = max(cellInterior, 1.0 - smoothstep(1.0 - gapHalf - segAa, 1.0 - gapHalf, segFrac));
+    if (segPos > segCount - 0.5) cellInterior = max(cellInterior, smoothstep(gapHalf, gapHalf + segAa, segFrac));
+    // Smoothly attenuate divider contrast when individual segments drop below Nyquist at long range
+    cellInterior = lerp(cellInterior, 1.0, smoothstep(0.35, 0.85, segFw));
 
     // Subtle recessed empty cell blocks so remaining vs lost HP reads at a glance
     float3 emptyCellCol = float3(0.135, 0.170, 0.235);
     col = lerp(col, emptyCellCol, trackMask * cellInterior * 0.65);
 
     // Vivid segmented HP fill with subtle top-lit sheen
-    float fillEdge = 1.0 - smoothstep(hpRatio - 0.006, hpRatio + 0.006, trackU);
+    float fillAa = max(fwidth(trackU) * 0.75, 0.006);
+    float fillEdge = 1.0 - smoothstep(hpRatio - fillAa, hpRatio + fillAa, trackU);
     float fillMask = trackMask * cellInterior * fillEdge * step(0.001, hpRatio);
     float gradV = 1.0 - saturate((p.y + trackHalf.y) / (2.0 * trackHalf.y));
     float3 fillCol = lerp(teamPrimary, teamBright, gradV * 0.48);

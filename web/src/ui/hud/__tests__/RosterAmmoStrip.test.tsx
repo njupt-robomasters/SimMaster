@@ -109,15 +109,16 @@ describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_b
     expect(fillStops[0].getAttribute('offset')).toBe('0%');
     expect(fillStops[0].getAttribute('stop-opacity')).toBe('0');
     expect(fillStops[fillStops.length - 1].getAttribute('offset')).toBe('100%');
-    expect(fillStops[fillStops.length - 1].getAttribute('stop-color')).toBe('#10161E');
-    expect(fillStops[fillStops.length - 1].getAttribute('stop-opacity')).toBe('0.72');
+    expect(fillStops[fillStops.length - 1].getAttribute('stop-color')).toBe('#1E1418');
+    expect(fillStops[fillStops.length - 1].getAttribute('stop-opacity')).toBe('0.68');
 
-    // Single-side inner-right slanted fade bracket <path>: traces ONLY inner-right top -> right slant \ -> inner-right bottom
+    // Subtle official single-side inner-right slanted fade hairline bracket (0.9px, restrained non-glaring opacity)
     const bracketPath = ammoGroup.querySelector<SVGPathElement>('[data-ammo-bracket="red"]')!;
     expect(bracketPath).not.toBeNull();
     expect(bracketPath.getAttribute('fill')).toBe('none');
     expect(bracketPath.getAttribute('stroke')).toBe('url(#rc-ammo-stroke-3)');
-    expect(bracketPath.getAttribute('d')).toBe('M 56.5 63 L 87 63 L 92 81.2 L 56.5 81.2');
+    expect(bracketPath.getAttribute('stroke-width')).toBe('0.9');
+    expect(bracketPath.getAttribute('d')).toBe('M 56.4 63 L 87.5 63 L 91.8 80.5 L 56.4 80.5');
 
     const strokeGrad = dom.querySelector('#rc-ammo-stroke-3')!;
     expect(strokeGrad).not.toBeNull();
@@ -126,7 +127,8 @@ describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_b
     const strokeStops = Array.from(strokeGrad.querySelectorAll('stop'));
     expect(strokeStops[0].getAttribute('offset')).toBe('0%');
     expect(strokeStops[0].getAttribute('stop-opacity')).toBe('0');
-    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-color')).toBe('#C83A3A');
+    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-color')).toBe('#B83B40');
+    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-opacity')).toBe('0.62');
 
     // 17mm icon and ammo text stay intact
     expect(ammoGroup.querySelector('[data-ammo-icon="17mm"]')).not.toBeNull();
@@ -134,7 +136,7 @@ describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_b
     expect(ammoGroup.textContent).toContain('150');
   });
 
-  it('renders blue infantry as exact horizontal mirror with right-to-left fade fill and inner-left slanted fade bracket path', () => {
+  it('renders blue infantry as exact horizontal mirror with right-to-left fade fill and muted no-fire hairline bracket path', () => {
     const meta = makeMeta(103, 3, '步兵');
     const unit = makeRobot({ robotId: 103, team: 'blue', ammoRemaining: 0 });
     const dom = renderCardToDom({ meta, unit, mirrorRight: true });
@@ -149,7 +151,7 @@ describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_b
     expect(directLines).toHaveLength(0);
     expect(ammoGroup.querySelector('[data-ammo-nofire="true"]')).not.toBeNull();
 
-    // Right-to-left open fade fill (transparent at outer-right, solid slate at inner-left)
+    // Right-to-left open fade fill (transparent at outer-right, subtle dark slate at inner-left)
     const bgPoly = ammoGroup.querySelector<SVGPolygonElement>('[data-ammo-bg-fill="blue"]')!;
     expect(bgPoly.getAttribute('fill')).toBe('url(#rc-ammo-fill-103)');
     expect(bgPoly.getAttribute('stroke')).toBe('none');
@@ -159,20 +161,23 @@ describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_b
     expect(fillGrad.getAttribute('x2')).toBe('0');
     const fillStops = Array.from(fillGrad.querySelectorAll('stop'));
     expect(fillStops[0].getAttribute('stop-opacity')).toBe('0');
-    expect(fillStops[fillStops.length - 1].getAttribute('stop-opacity')).toBe('0.72');
+    expect(fillStops[fillStops.length - 1].getAttribute('stop-color')).toBe('#10161E');
+    expect(fillStops[fillStops.length - 1].getAttribute('stop-opacity')).toBe('0.68');
 
-    // Inner-left slanted fade bracket: exact mirror across x=48 (96 - 56.5 = 39.5, 96 - 87 = 9, 96 - 92 = 4)
+    // Inner-left slanted fade hairline bracket: exact mirror across x=48 (96 - 56.4 = 39.6, 96 - 87.5 = 8.5, 96 - 91.8 = 4.2)
     const bracketPath = ammoGroup.querySelector<SVGPathElement>('[data-ammo-bracket="blue"]')!;
     expect(bracketPath.getAttribute('fill')).toBe('none');
     expect(bracketPath.getAttribute('stroke')).toBe('url(#rc-ammo-stroke-103)');
-    expect(bracketPath.getAttribute('d')).toBe('M 39.5 63 L 9 63 L 4 81.2 L 39.5 81.2');
+    expect(bracketPath.getAttribute('stroke-width')).toBe('0.9');
+    expect(bracketPath.getAttribute('d')).toBe('M 39.6 63 L 8.5 63 L 4.2 80.5 L 39.6 80.5');
 
     const strokeGrad = dom.querySelector('#rc-ammo-stroke-103')!;
     expect(strokeGrad.getAttribute('x1')).toBe('1');
     expect(strokeGrad.getAttribute('x2')).toBe('0');
     const strokeStops = Array.from(strokeGrad.querySelectorAll('stop'));
     expect(strokeStops[0].getAttribute('stop-opacity')).toBe('0');
-    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-color')).toBe('#1C9AD8');
+    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-color')).toBe('#2596CC');
+    expect(strokeStops[strokeStops.length - 1].getAttribute('stop-opacity')).toBe('0.36');
 
     expect(ammoGroup.querySelector('[data-ammo-icon="17mm"]')).not.toBeNull();
     expect(ammoGroup.textContent).toContain('0');

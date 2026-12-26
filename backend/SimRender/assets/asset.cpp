@@ -76,12 +76,23 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     float fieldMaxZ = std::numeric_limits<float>::lowest();
 
     auto loadTexForFile = [&](const fs::path &file, const cgltf_texture_view &view, bool srgb) {
-        if (!view.texture || !view.texture->image || !view.texture->image->uri)
-            throw std::runtime_error("Missing external arena texture in " + file.u8string());
-        auto key = std::make_pair((file.parent_path() / simrender::pathFromUtf8(view.texture->image->uri)).lexically_normal().u8string(), srgb);
-        auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-        if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
-        return entry->second;
+        if (!view.texture || !view.texture->image)
+            throw std::runtime_error("Missing arena texture in " + file.u8string());
+        const auto *img = view.texture->image;
+        if (img->uri) {
+            auto key = std::make_pair((file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal().u8string(), srgb);
+            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+            if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
+            return entry->second;
+        }
+        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
+            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+            if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+            return entry->second;
+        }
+        throw std::runtime_error("Missing external or embedded arena texture in " + file.u8string());
     };
 
     auto append = [&](const fs::path &file, bool trackFieldBounds = false) {

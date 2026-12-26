@@ -29,6 +29,7 @@ const ENGINE_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.Engine', 'SimMaster.Engi
 const TESTS_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.Engine.Tests', 'SimMaster.Engine.Tests.csproj');
 const RENODE_PLUGINS_DIR = path.join(BACKEND_DIR, 'SimMaster.RenodePlugins');
 const RENODE_PLUGINS_CSPROJ = path.join(RENODE_PLUGINS_DIR, 'SimMaster.RenodePlugins.csproj');
+const SIMRENDER_SRC_DIR = path.join(BACKEND_DIR, 'SimRender');
 const USBIP_ATTACH_SRC = path.join(BACKEND_DIR, 'SimMaster.Sensors', 'runtime', 'usbip_attach.py');
 
 const RENODE_EXCLUDED_TOP_DIRS = new Set(['platforms', 'tests', 'tools', 'plugins', 'scripts']);
@@ -42,12 +43,12 @@ const RENODE_EXCLUDED_TOP_FILES = new Set([
 const RENODE_EXCLUDED_EXTS = new Set(['.pdb', '.pyc']);
 
 const RID_PLATFORMS = {
-  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', isPosix: false },
-  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', isPosix: false },
-  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', isPosix: true },
-  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', isPosix: true },
-  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', isPosix: true },
-  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', isPosix: true },
+  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
+  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
+  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
+  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', simRenderBin: 'SimRender', isPosix: true },
 };
 
 function detectHostRid() {
@@ -64,6 +65,7 @@ function parseArgs(argv) {
   let shouldPublish = true;
   let publishDir = null;
   let selfContained = true;
+  let buildSimRender = false;
   let showHelp = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -72,6 +74,8 @@ function parseArgs(argv) {
       showHelp = true;
     } else if (arg === '--test') {
       runTests = true;
+    } else if (arg === '--build-simrender') {
+      buildSimRender = true;
     } else if (arg === '--no-publish') {
       shouldPublish = false;
     } else if (arg === '--self-contained') {
@@ -114,6 +118,7 @@ function parseArgs(argv) {
     shouldPublish,
     publishDir: resolvedPublishDir,
     selfContained,
+    buildSimRender,
     showHelp,
   };
 }
@@ -280,6 +285,145 @@ function verifySelfContainedPublish(publishDir, platInfo) {
   }
 }
 
+function resolveSimRenderCacheRoot() {
+  if (process.env.SIMRENDER_CACHE_ROOT && fs.existsSync(process.env.SIMRENDER_CACHE_ROOT)) {
+    return process.env.SIMRENDER_CACHE_ROOT;
+  }
+  const candidates = [
+    path.join(REPO_ROOT, 'tools', 'cache'),
+    path.join(REF_SIMMASTER_ROOT, 'tools', 'cache'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'DiligentCore', 'CMakeLists.txt'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+function buildSimRenderNative(opts) {
+  const { rid, platInfo, configuration } = opts;
+  if (!fs.existsSync(path.join(SIMRENDER_SRC_DIR, 'CMakeLists.txt'))) {
+    throw new Error(`SimRender CMakeLists.txt not found under ${SIMRENDER_SRC_DIR}`);
+  }
+  const hostRid = detectHostRid();
+  if (rid !== hostRid) {
+    console.warn(`[build-engine] Skipping native SimRender build for cross-RID ${rid} on host ${hostRid}.`);
+    return null;
+  }
+
+  const buildDir = path.join(ARTIFACTS_ROOT, rid, 'simrender-cmake');
+  const outDir = path.join(ARTIFACTS_ROOT, 'render', rid);
+  fs.mkdirSync(buildDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const cmakeType = configuration.toLowerCase() === 'debug' ? 'Debug' : 'Release';
+  const cacheRoot = resolveSimRenderCacheRoot();
+  const cmakeArgs = [
+    '-S', SIMRENDER_SRC_DIR,
+    '-B', buildDir,
+    '-G', 'Ninja',
+    `-DCMAKE_BUILD_TYPE=${cmakeType}`,
+    ...(process.platform === 'win32' ? ['-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl'] : []),
+    ...(cacheRoot ? [`-DSIMRENDER_CACHE_ROOT=${cacheRoot.replace(/\\/g, '/')}`] : []),
+  ];
+
+  if (process.platform === 'win32') {
+    const vsRoots = [
+      process.env.VSINSTALLDIR,
+      'D:\\Microsoft Visual Studio\\2022\\BuildTools',
+      'C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools',
+      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community',
+      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Professional',
+      'C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise',
+    ].filter(Boolean);
+    const vsRoot = vsRoots.find((r) => fs.existsSync(path.join(r, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')));
+    const vcvars = process.env.VCVARS64_BAT && fs.existsSync(process.env.VCVARS64_BAT)
+      ? process.env.VCVARS64_BAT
+      : vsRoot
+        ? path.join(vsRoot, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
+        : null;
+    const extraPaths = [];
+    if (vsRoot) {
+      const cmakeBin = path.join(vsRoot, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'CMake', 'bin');
+      const ninjaBin = path.join(vsRoot, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'Ninja');
+      if (fs.existsSync(cmakeBin)) extraPaths.push(cmakeBin);
+      if (fs.existsSync(ninjaBin)) extraPaths.push(ninjaBin);
+    }
+    for (const sdkRoot of ['D:\\Windows Kits\\10\\bin', 'C:\\Program Files (x86)\\Windows Kits\\10\\bin']) {
+      if (!fs.existsSync(sdkRoot)) continue;
+      const vers = fs.readdirSync(sdkRoot).filter((v) => v.startsWith('10.')).sort().reverse();
+      for (const v of vers) {
+        const x64Dir = path.join(sdkRoot, v, 'x64');
+        if (fs.existsSync(path.join(x64Dir, 'dxcompiler.dll'))) {
+          extraPaths.push(x64Dir);
+          break;
+        }
+      }
+    }
+    const pathPrefix = extraPaths.length > 0 ? `set "PATH=${extraPaths.join(';')};!PATH!" && ` : '';
+    const cmdLine = vcvars
+      ? `call "${vcvars}" && ${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target SimRender`
+      : `${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target SimRender`;
+    console.log(`[build-engine] Building SimRender (${cmakeType}) -> ${outDir}`);
+    const res = spawnSync('cmd.exe', ['/v:on', '/d', '/s', '/c', cmdLine], { cwd: REPO_ROOT, stdio: 'inherit' });
+    if (res.status !== 0) {
+      throw new Error(`SimRender CMake/Ninja build failed (exit=${res.status}).`);
+    }
+  } else {
+    console.log(`[build-engine] Building SimRender (${cmakeType}) -> ${outDir}`);
+    const cfgRes = spawnSync('cmake', cmakeArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
+    if (cfgRes.status !== 0) {
+      throw new Error(`SimRender CMake configure failed (exit=${cfgRes.status}).`);
+    }
+    const bldRes = spawnSync('cmake', ['--build', buildDir, '--target', 'SimRender'], { cwd: REPO_ROOT, stdio: 'inherit' });
+    if (bldRes.status !== 0) {
+      throw new Error(`SimRender Ninja build failed (exit=${bldRes.status}).`);
+    }
+  }
+
+  const builtExe = path.join(buildDir, platInfo.simRenderBin);
+  if (!fs.existsSync(builtExe)) {
+    throw new Error(`SimRender build succeeded but binary not found at ${builtExe}`);
+  }
+  syncFile(builtExe, path.join(outDir, platInfo.simRenderBin));
+  if (process.platform === 'win32') {
+    for (const dll of ['dxcompiler.dll', 'dxil.dll']) {
+      const dllPath = path.join(buildDir, dll);
+      if (fs.existsSync(dllPath)) {
+        syncFile(dllPath, path.join(outDir, dll));
+      }
+    }
+  } else {
+    fs.chmodSync(path.join(outDir, platInfo.simRenderBin), 0o755);
+  }
+  console.log(`[build-engine] Staged native SimRender -> ${outDir}`);
+  return outDir;
+}
+
+function stageSimRenderRuntime(publishDir, opts) {
+  const { rid, platInfo } = opts;
+  const renderArtifactDir = path.join(ARTIFACTS_ROOT, 'render', rid);
+  const exeSrc = path.join(renderArtifactDir, platInfo.simRenderBin);
+  if (!fs.existsSync(exeSrc)) {
+    return false;
+  }
+  const renderDst = path.join(publishDir, 'runtime', 'render');
+  fs.mkdirSync(renderDst, { recursive: true });
+  syncFile(exeSrc, path.join(renderDst, platInfo.simRenderBin));
+  if (platInfo.isPosix && process.platform !== 'win32') {
+    fs.chmodSync(path.join(renderDst, platInfo.simRenderBin), 0o755);
+  }
+  for (const dll of ['dxcompiler.dll', 'dxil.dll']) {
+    const srcDll = path.join(renderArtifactDir, dll);
+    if (fs.existsSync(srcDll)) {
+      syncFile(srcDll, path.join(renderDst, dll));
+    }
+  }
+  console.log(`[build-engine] Staged runtime/render -> ${renderDst}`);
+  return true;
+}
+
 function stageSensorsRuntime(publishDir, platInfo) {
   if (!fs.existsSync(USBIP_ATTACH_SRC)) {
     throw new Error(`Missing sensor attach helper at ${USBIP_ATTACH_SRC}`);
@@ -411,6 +555,7 @@ if (opts.showHelp) {
       '  --no-publish                Build (and optionally test) without publishing',
       '  --self-contained            Bundle .NET 8 runtime into published output (default)',
       '  --framework-dependent       Dev-only publish requiring system .NET 8 ASP.NET Core runtime',
+      '  --build-simrender           Compile native SimRender C++17 binary into backend/.artifacts/render/<rid>/',
       '  --help, -h                  Show this help message',
     ].join('\n'),
   );
@@ -424,6 +569,10 @@ const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
 console.log(
   `[build-engine] RID=${opts.rid} Config=${opts.configuration} SelfContained=${opts.selfContained} Artifacts=${ridArtifactsDir}`,
 );
+
+if (opts.buildSimRender) {
+  buildSimRenderNative(opts);
+}
 
 runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, artifactsProp, '--nologo']);
 
@@ -464,6 +613,7 @@ if (opts.shouldPublish && opts.publishDir) {
 
   stageSensorsRuntime(opts.publishDir, opts.platInfo);
   stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
+  stageSimRenderRuntime(opts.publishDir, opts);
 
   console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);
 }

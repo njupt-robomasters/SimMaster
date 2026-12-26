@@ -11,7 +11,7 @@ export const PROP_GROUP_OUTPOST_RED_FOOT = 27;
 export const PROP_GROUP_OUTPOST_BLUE_FOOT = 28;
 
 export const BASE_MAX_HP_REF = 5000;
-export const OUTPOST_MAX_HP_REF = 1500;
+export const OUTPOST_MAX_HP_REF = 1000;
 export const BASE_CORE_Y_MIN = 0.7096;
 export const BASE_CORE_Y_SPAN = 0.299;
 

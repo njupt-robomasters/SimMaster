@@ -130,7 +130,7 @@ export function analyzeContactsAndClampDepenetration(
         guard.wallGraceSeconds = 0.035;
         guard.wallNormals.push({ x: wnx, y: wny });
         const otherBody = own1 ? b2 : b1;
-        if (otherBody === 0 && dist < -0.006) {
+        if ((otherBody === 0 || bindings.propBodyIds.has(otherBody)) && dist < -0.006) {
           const pen = -dist;
           if (pen * pen > guard.separation.x * guard.separation.x + guard.separation.y * guard.separation.y) {
             guard.separation.x = wnx * pen;

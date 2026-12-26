@@ -163,13 +163,13 @@ export function OfficialRobotRosterCardItem({
   const iconH = 29;
   const iconX = (bodyX0 + bodyX1 + slant) * 0.5 - iconW * 0.5;
 
-  // Official `red_bullet_bg` / `blue_bullet_bg` slanted ammo bar geometry inside 96-wide viewBox
+  // Official `red_bullet_bg` / `blue_bullet_bg` slanted ammo bar geometry aligned to card body slope
   const ammoY0 = 63.0;
-  const ammoY1 = 81.2;
+  const ammoY1 = 80.5;
   const ammoMidY = (ammoY0 + ammoY1) * 0.5;
-  const ammoSlant = 5.0;
-  const ammoX0 = !mirrorRight ? bodyX0 + 3.0 : 4.0;
-  const ammoX1 = ammoX0 + 66.0;
+  const ammoSlant = 4.3;
+  const ammoX0 = !mirrorRight ? 21.0 : 4.2;
+  const ammoX1 = !mirrorRight ? 87.5 : 70.7;
   const ammoInnerLeft = ammoX0 + ammoSlant * 0.5;
   const ammoMidX = (ammoX0 + ammoX1 + ammoSlant) * 0.5;
   const ammoFillGradId = `rc-ammo-fill-${meta.robotId}`;
@@ -177,7 +177,11 @@ export function OfficialRobotRosterCardItem({
   const ammoBracketPath = !mirrorRight
     ? `M ${ammoMidX} ${ammoY0} L ${ammoX1} ${ammoY0} L ${ammoX1 + ammoSlant} ${ammoY1} L ${ammoMidX} ${ammoY1}`
     : `M ${ammoMidX} ${ammoY0} L ${ammoX0 + ammoSlant} ${ammoY0} L ${ammoX0} ${ammoY1} L ${ammoMidX} ${ammoY1}`;
-  const ammoAccentColor = meta.team === 'red' ? '#C83A3A' : '#1C9AD8';
+  const ammoAccentColor = meta.team === 'red' ? '#B83B40' : '#2596CC';
+  const ammoFillTipColor = showNoFire ? '#10161E' : meta.team === 'red' ? '#1E1418' : '#101C26';
+  const ammoStrokeMaxOpacity = showNoFire ? '0.36' : '0.62';
+  const ammoStrokeMidOpacity = showNoFire ? '0.22' : '0.42';
+  const ammoStrokeLowOpacity = showNoFire ? '0.08' : '0.12';
   const ammoColor = ammoNum < 0 ? '#FF6B70' : showNoFire ? '#C6CFD9' : '#F2F6FA';
 
   const cardOpacity =
@@ -226,9 +230,9 @@ export function OfficialRobotRosterCardItem({
                 y2="0"
               >
                 <stop offset="0%" stopColor="#10161E" stopOpacity="0" />
-                <stop offset="28%" stopColor="#10161E" stopOpacity="0.34" />
-                <stop offset="68%" stopColor="#10161E" stopOpacity="0.62" />
-                <stop offset="100%" stopColor="#10161E" stopOpacity="0.72" />
+                <stop offset="30%" stopColor="#10161E" stopOpacity="0.30" />
+                <stop offset="72%" stopColor="#10161E" stopOpacity="0.56" />
+                <stop offset="100%" stopColor={ammoFillTipColor} stopOpacity="0.68" />
               </linearGradient>
               <linearGradient
                 id={ammoStrokeGradId}
@@ -238,10 +242,9 @@ export function OfficialRobotRosterCardItem({
                 y2="0"
               >
                 <stop offset="0%" stopColor={ammoAccentColor} stopOpacity="0" />
-                <stop offset="20%" stopColor={ammoAccentColor} stopOpacity="0.22" />
-                <stop offset="60%" stopColor={ammoAccentColor} stopOpacity="0.72" />
-                <stop offset="88%" stopColor={ammoAccentColor} stopOpacity="0.94" />
-                <stop offset="100%" stopColor={ammoAccentColor} stopOpacity="0.98" />
+                <stop offset="35%" stopColor={ammoAccentColor} stopOpacity={ammoStrokeLowOpacity} />
+                <stop offset="75%" stopColor={ammoAccentColor} stopOpacity={ammoStrokeMidOpacity} />
+                <stop offset="100%" stopColor={ammoAccentColor} stopOpacity={ammoStrokeMaxOpacity} />
               </linearGradient>
             </>
           )}
@@ -403,7 +406,7 @@ export function OfficialRobotRosterCardItem({
               d={ammoBracketPath}
               fill="none"
               stroke={`url(#${ammoStrokeGradId})`}
-              strokeWidth="1.25"
+              strokeWidth="0.9"
               strokeLinecap="round"
               strokeLinejoin="round"
               data-ammo-bracket={meta.team}

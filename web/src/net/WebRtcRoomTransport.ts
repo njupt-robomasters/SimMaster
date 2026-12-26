@@ -4,8 +4,16 @@ import type {
   PeerConnectionPath,
   RoomDirectoryEntry,
 } from '@/contracts';
-import { getRandomBytes } from '@/identity/cryptoPrimitives';
+import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { APP_VERSION } from './ProtoCodec';
+
+export function isWebCryptoSubtleAvailable(): boolean {
+  return (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.subtle !== 'undefined' &&
+    typeof globalThis.crypto.subtle.digest === 'function'
+  );
+}
 
 export const TRYSTERO_APP_ID = `simmaster-web-${APP_VERSION}`;
 export const ROOM_TOPIC_PREFIX = 'simmaster-v1-';
@@ -401,6 +409,7 @@ interface PeerChannelBundle {
 }
 
 export interface WebRtcRoomCallbacks {
+  onSelfIdReady?: (selfId: string) => void;
   onPeerJoin?: (peerId: string) => void;
   onPeerLeave?: (peerId: string) => void;
   onMessage?: (peerId: string, channel: DataChannelIndex, payload: Uint8Array) => void;
@@ -507,6 +516,17 @@ export class WebRtcRoomTransport {
       throw new Error('WebRtcRoomTransport has been closed');
     }
 
+    if (!isWebCryptoSubtleAvailable()) {
+      if (!this.localSelfId) {
+        this.localSelfId = `lan_${bytesToHex(getRandomBytes(8))}`;
+        this.callbacks.onSelfIdReady?.(this.localSelfId);
+      }
+      this.callbacks.onWarning?.(
+        'WebCrypto crypto.subtle unavailable (plain HTTP LAN context); skipping Trystero WebRTC signaling and falling back to BroadcastChannel / LanWsClient.'
+      );
+      return;
+    }
+
     const strategyKinds = this.options.strategies ?? ['mqtt', 'nostr'];
     const loader = this.options.strategyLoader ?? loadSignalingStrategy;
     const loaded = await Promise.all(strategyKinds.map((kind) => loader(kind)));
@@ -521,6 +541,7 @@ export class WebRtcRoomTransport {
       if (!strat) continue;
       if (!this.localSelfId) {
         this.localSelfId = strat.selfId;
+        this.callbacks.onSelfIdReady?.(this.localSelfId);
       }
 
       const relayUrls =
@@ -806,6 +827,10 @@ export class WebRtcLobbyDirectory {
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+
+    if (!isWebCryptoSubtleAvailable()) {
+      return;
+    }
 
     const strategyKinds = this.options.strategies ?? ['mqtt', 'nostr'];
     const loader = this.options.strategyLoader ?? loadSignalingStrategy;

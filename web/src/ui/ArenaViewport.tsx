@@ -9,11 +9,14 @@ import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { audioManager } from '@/audio';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
+import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
 import { useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
-  ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp, type HitMarkerState, type HudNoticeEntry,
-  type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState, type SupplyModalMode,
+  ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp,
+  type ArenaHudMemberInfo, type HitMarkerState, type HudNoticeEntry,
+  type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState,
+  type ScoreboardEditTarget, type SupplyModalMode,
 } from '@/ui/hud';
 import {
   formatMatchNoticeClock,
@@ -86,6 +89,18 @@ const REFEREE_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
   'trigger-rune': '触发能量机关',
   'set-base-shield': '切换基地无敌护盾',
   'destroy-outpost': '摧毁前哨站',
+  'set-red-base-hp': '调整红方基地血量',
+  'set-blue-base-hp': '调整蓝方基地血量',
+  'set-red-outpost-hp': '调整红方前哨站血量',
+  'set-blue-outpost-hp': '调整蓝方前哨站血量',
+  'set-red-gold': '调整红方金币',
+  'set-blue-gold': '调整蓝方金币',
+  'set-red-control': '调整红方控制度',
+  'set-blue-control': '调整蓝方控制度',
+  'set-red-score': '调整红方比分',
+  'set-blue-score': '调整蓝方比分',
+  'set-rounds': '调整比赛局数',
+  'set-match-time': '调整比赛倒计时',
 };
 
 function formatRefereeActionToastZh(action: string, targetRobotId?: number): string {
@@ -95,7 +110,11 @@ function formatRefereeActionToastZh(action: string, targetRobotId?: number): str
     targetRobotId > 0 &&
     action !== 'add-gold' &&
     action !== 'set-base-shield' &&
-    action !== 'destroy-outpost'
+    action !== 'destroy-outpost' &&
+    action !== 'set-rounds' &&
+    action !== 'set-match-time' &&
+    !action.startsWith('set-red-') &&
+    !action.startsWith('set-blue-')
   ) {
     return `裁判指令：${getRobotFullLabel(targetRobotId)} · ${label}`;
   }
@@ -221,6 +240,8 @@ export function ArenaViewport() {
     videoOrientation: 'normal',
   });
   const [customUiCleared, setCustomUiCleared] = useState(false);
+  const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
+  const freeFlyToastIdRef = useRef<string | null>(null);
 
   const pushNotice = useCallback(
     (message: string, tone: HudNoticeEntry['tone'] = 'info', includeClock = false) => {
@@ -296,6 +317,14 @@ export function ArenaViewport() {
         onToggleFullscreen: togglePlatformFullscreen,
         onMouseButtonsChange: setMouseInput,
         onPointerLockChange: setPointerCaptured,
+        onWheelZoom: (deltaNotches) => {
+          const st = useAppStore.getState();
+          if (st.screen !== 'arena' || inputRef.current?.getCameraMode() !== 5) return;
+          const nextSpeed = computeNextFreeFlySpeedMps(freeFlySpeedRef.current, deltaNotches);
+          freeFlySpeedRef.current = nextSpeed;
+          if (freeFlyToastIdRef.current) st.dismissToast(freeFlyToastIdRef.current);
+          freeFlyToastIdRef.current = st.pushToast('info', `自由视角速度：${nextSpeed} m/s`, 1600);
+        },
         onRuneHoldProgress: (p) => { setRuneHoldProgress(p); simMasterRuntime.session.setPowerRuneKeyHeld(p > 0.01); },
         onVt13KeysChange: (_keyMask, pressed) => {
           // Official binary parity: KeyF (bit 9 = 0x0200) & all 16 VT13 keys dual-dispatch cleanly
@@ -616,6 +645,96 @@ export function ArenaViewport() {
 
   const penaltyState = useMemo(() => derivePenaltyScreenState(localMatchRobot as ExtendedPenaltyRobotSnapshot | undefined), [localMatchRobot]);
   const hudHostMigration = useMemo(() => deriveHudHostMigration(hostMigration, roomMembers), [hostMigration, roomMembers]);
+  const membersByRobotId = useMemo(() => {
+    const map = new Map<number, ArenaHudMemberInfo>();
+    for (const m of roomMembers) {
+      if (m.role !== 0 || m.robotId <= 0) continue;
+      const existing = map.get(m.robotId);
+      if (existing && existing.isOnline && !m.isOnline) continue;
+      map.set(m.robotId, {
+        robotId: m.robotId,
+        displayName: m.displayName,
+        isOnline: m.isOnline,
+        isHost: Boolean(m.isActingHost || m.isOwner),
+        isAdmin: Boolean(m.isAdmin),
+        rttMs: Number.isFinite(m.rttMs) ? m.rttMs : undefined,
+      });
+    }
+    return map;
+  }, [roomMembers]);
+
+  const handleScoreEdit = useCallback(
+    (target: ScoreboardEditTarget, value: number, extra?: number) => {
+      const st = useAppStore.getState();
+      const cmds = st.commands as unknown as {
+        editScoreboardField?: (
+          target: ScoreboardEditTarget,
+          value: number,
+          extra?: number,
+        ) => void;
+      };
+      if (cmds.editScoreboardField) {
+        cmds.editScoreboardField(target, value, extra);
+      } else if (target === 'rounds') {
+        st.commands.applyRefereeCommand?.('set-rounds', value, extra);
+      } else if (target === 'red-gold') {
+        st.commands.applyRefereeCommand?.('add-gold', 1, value - (st.matchSnapshot?.redGold ?? 0));
+      } else if (target === 'blue-gold') {
+        st.commands.applyRefereeCommand?.('add-gold', 2, value - (st.matchSnapshot?.blueGold ?? 0));
+      } else {
+        st.commands.applyRefereeCommand?.(`set-${target}`, undefined, value);
+      }
+      st.pushToast('info', formatRefereeActionToastZh(`set-${target}`));
+    },
+    [],
+  );
+
+  const handleMemberAction = useCallback(
+    (action: 'toggle-admin' | 'set-admin' | 'revoke-admin' | 'kick', robotId: number) => {
+      const st = useAppStore.getState();
+      const member =
+        st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId && m.isOnline) ??
+        st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId);
+      if (!member) {
+        st.pushToast('warning', '该席位暂无在线联机成员');
+        return;
+      }
+      const cmds = st.commands as unknown as {
+        setRoomMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<boolean | void> | boolean | void;
+        kickRoomMember?: (peerId: string) => Promise<boolean | void> | boolean | void;
+        kickMember?: (peerId: string) => Promise<boolean | void> | boolean | void;
+      };
+      if (action === 'kick') {
+        if (cmds.kickRoomMember) {
+          void cmds.kickRoomMember(member.peerId);
+        } else if (cmds.kickMember) {
+          void cmds.kickMember(member.peerId);
+        } else {
+          simMasterRuntime.multiplayer.kickMember(member.peerId);
+        }
+        st.pushToast('warning', `已请求移出成员：${member.displayName}`);
+        return;
+      }
+      const nextAdmin =
+        action === 'set-admin'
+          ? true
+          : action === 'revoke-admin'
+            ? false
+            : !member.isAdmin;
+      if (cmds.setRoomMemberAdmin) {
+        void cmds.setRoomMemberAdmin(member.peerId, nextAdmin);
+      } else {
+        simMasterRuntime.multiplayer.setMemberAdmin(member.peerId, nextAdmin);
+      }
+      st.pushToast(
+        'info',
+        nextAdmin
+          ? `已设为管理员：${member.displayName}`
+          : `已撤销管理员：${member.displayName}`,
+      );
+    },
+    [],
+  );
   const activeControlText = useMemo(() => formatActiveControlText(activeKeys), [activeKeys]);
   const activeTriggerText = useMemo(() => {
     const raw = Object.keys(activeKeys).map((c) => c.replace(/^Key|^Digit/, ''));
@@ -628,7 +747,7 @@ export function ArenaViewport() {
       ? simMasterRuntime.session.getObservedRobotId() || null
       : null;
 
-  const latestRenderFrame = isArenaScreen && selected3dMarkers.size > 0
+  const latestRenderFrame = isArenaScreen && openOverlays.oscilloscope && selected3dMarkers.size > 0
     ? simMasterRuntime.session.getLatestRenderFrame()
     : null;
   const markerTargetRobot = useMemo(() => {
@@ -659,7 +778,7 @@ export function ArenaViewport() {
         data-pointer-captured={pointerCaptured ? 'true' : undefined}
         className={`block w-full h-full transition-opacity duration-300 ease-out ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
-        } ${isArenaScreen ? 'cursor-crosshair' : 'pointer-events-none'}`}
+        } ${isArenaScreen ? (pointerCaptured ? 'cursor-none' : 'cursor-default') : 'pointer-events-none'}`}
       />
       <canvas
         ref={freezeCanvasRef}
@@ -676,7 +795,7 @@ export function ArenaViewport() {
           {transitionHint}
         </div>
       )}
-      {isArenaScreen && latestRenderFrame && markerTargetRobot && selected3dMarkers.size > 0 && (
+      {isArenaScreen && openOverlays.oscilloscope && latestRenderFrame && markerTargetRobot && selected3dMarkers.size > 0 && (
         <Robot3dMarkerOverlay
           cameraPos={latestRenderFrame.mainCamera.position}
           cameraLookAt={latestRenderFrame.mainCamera.target}
@@ -719,16 +838,12 @@ export function ArenaViewport() {
             previewAimbotCamera={renderQuality.previewAimbotCamera}
             aimbotExposureEv={renderQuality.aimbotImaging.exposureEv}
             aimbotExposureMs={renderQuality.aimbotExposureMs ?? renderQuality.aimbotImaging.exposureMs}
-            autoAimLock={
-              autoAimLocked && autoAimTelemetry
-                ? { locked: true, targetRobotId: autoAimTelemetry.lockedTargetId ?? undefined, distanceM: autoAimTelemetry.distanceM ?? undefined }
-                : { locked: false }
-            }
             hitMarker={hitMarker}
             activeKeys={activeKeys}
             mouseInput={mouseInput}
             notices={notices}
             robotNotices={robotNotices}
+            membersByRobotId={membersByRobotId}
             powerRuneHoldProgress={canActivatePowerRune ? runeHoldProgress : 0}
             largeRuneDetails={largeRuneDetails}
             pendingDelivery={pendingDelivery}
@@ -750,6 +865,8 @@ export function ArenaViewport() {
                   }
                 : undefined
             }
+            onScoreEdit={canManageRoom ? handleScoreEdit : undefined}
+            onMemberAction={canManageRoom ? handleMemberAction : undefined}
             onSelectPracticeRune={(large) => { simMasterRuntime.session.selectPracticeRune(large); useAppStore.getState().pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`); }}
             onAttachRobot={
               isSpectator

@@ -11,7 +11,7 @@ import {
   type VenueId,
 } from '@/contracts';
 
-export type RayTracingMode = 'off' | 'sim' | 'hw';
+export type RayTracingMode = 'off' | 'planar' | 'sim' | 'hw';
 
 export const DESKTOP_CLIENT_REQUIRED_TIP = '需安装本地桌面客户端';
 export const DESKTOP_CLIENT_DOWNLOAD_TOAST = '桌面客户端安装包即将上线';
@@ -63,6 +63,7 @@ const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>
     bloom: false,
     msaa: false,
     planarReflections: false,
+    simulatedRayTracing: false,
   },
   medium: {
     preset: 'medium',
@@ -71,6 +72,7 @@ const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>
     bloom: true,
     msaa: false,
     planarReflections: false,
+    simulatedRayTracing: false,
   },
   high: {
     preset: 'high',
@@ -79,6 +81,7 @@ const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>
     bloom: true,
     msaa: true,
     planarReflections: true,
+    simulatedRayTracing: false,
   },
   ultra: {
     preset: 'ultra',
@@ -87,6 +90,7 @@ const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>
     bloom: true,
     msaa: true,
     planarReflections: true,
+    simulatedRayTracing: true,
   },
 };
 
@@ -349,7 +353,8 @@ export function getRayTracingOptions(
 ): Array<SegmentedCapabilityOption<RayTracingMode>> {
   return [
     { value: 'off', label: '关闭' },
-    { value: 'sim', label: '平面反射' },
+    { value: 'planar', label: '平面反射' },
+    { value: 'sim', label: '模拟光追' },
     {
       value: 'hw',
       label: '硬件光追',
@@ -361,7 +366,8 @@ export function getRayTracingOptions(
 
 export function getRayTracingMode(renderQuality: RenderQualityConfig): RayTracingMode {
   if (renderQuality.rayTracing) return 'hw';
-  if (renderQuality.planarReflections) return 'sim';
+  if (renderQuality.simulatedRayTracing) return 'sim';
+  if (renderQuality.planarReflections) return 'planar';
   return 'off';
 }
 
@@ -370,11 +376,29 @@ export function applyRayTracingMode(
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
 ): void {
   if (mode === 'off') {
-    patchRenderQuality({ rayTracing: false, planarReflections: false });
+    patchRenderQuality({
+      rayTracing: false,
+      simulatedRayTracing: false,
+      planarReflections: false,
+    });
+  } else if (mode === 'planar') {
+    patchRenderQuality({
+      rayTracing: false,
+      simulatedRayTracing: false,
+      planarReflections: true,
+    });
   } else if (mode === 'sim') {
-    patchRenderQuality({ rayTracing: false, planarReflections: true });
+    patchRenderQuality({
+      rayTracing: false,
+      simulatedRayTracing: true,
+      planarReflections: true,
+    });
   } else {
-    patchRenderQuality({ rayTracing: true, planarReflections: true });
+    patchRenderQuality({
+      rayTracing: true,
+      simulatedRayTracing: true,
+      planarReflections: true,
+    });
   }
 }
 

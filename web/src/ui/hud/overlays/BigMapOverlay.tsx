@@ -3,11 +3,10 @@ import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
   computeMinimapFieldRect, derive3v3ControlZones, filterVisibleRobotsForMinimap,
-  getArenaDimensions, getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
+  getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
   minimapPixelToWorld, RMUC_7V7_STRUCTURES, RMUL_3V3_CONTROL_ZONES, TACTICAL_COLORS,
   worldToMinimapPixel, worldYawToMinimapAngleRad,
 } from '../hudUtils';
-import { ControlZoneStrip } from '../ControlZoneStrip';
 
 export const BIG_MAP_WIDTH = 756;
 export const BIG_MAP_HEIGHT = 392;
@@ -80,7 +79,6 @@ export function BigMapOverlay({
   const arenaId = snapshot.arenaId;
   const arenaLabel = getBigMapArenaLabel(arenaId);
   const visibilityLabel = getBigMapVisibilityLabel(viewerTeam, minimapVisibility);
-  const dims = getArenaDimensions(arenaId);
   const imgUrl = getMinimapImageUrl(arenaId);
   const rect = computeMinimapFieldRect(BIG_MAP_WIDTH, BIG_MAP_HEIGHT, arenaId, 6);
   const zones3v3 = arenaId === 'rmul2027_3v3' ? derive3v3ControlZones(snapshot, controlZones) : [];
@@ -168,24 +166,18 @@ export function BigMapOverlay({
             </div>
 
             <div className="flex items-center gap-3">
-              {show7v7 ? (
+              {show7v7 && (
                 <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
                   <span className="text-[#FF6B66]">红基地 {Math.max(0, Math.round(snapshot.redBaseHp))}</span>
                   <span className="text-[#4B6178]">|</span>
                   <span className="text-[#58BEFF]">蓝基地 {Math.max(0, Math.round(snapshot.blueBaseHp))}</span>
                 </div>
-              ) : (
-                <span className="font-mono text-[11px] text-[#8DA3BC]">{dims.widthM}m × {dims.depthM}m</span>
               )}
               <button type="button" onClick={onClose} className="rounded-[3px] border border-[#3E536B] bg-[#162231] px-2 py-0.5 font-mono text-[11px] font-medium text-[#C8D8E8] transition hover:border-[#6D8CAE] hover:bg-[#1E2E42] hover:text-white cursor-pointer" data-bigmap-close aria-label="关闭战术大地图">
                 M / ESC 关闭
               </button>
             </div>
           </div>
-
-          {arenaId === 'rmul2027_3v3' && zones3v3.length > 0 && (
-            <div className="px-3 pt-2"><ControlZoneStrip zones={zones3v3} /></div>
-          )}
 
           <div className="flex justify-center px-3 py-2">
             <div className="relative overflow-hidden rounded-[2px] border border-[#34485E]/80 bg-[#0D131A]" style={{ width: BIG_MAP_WIDTH, height: BIG_MAP_HEIGHT }}>
@@ -314,7 +306,7 @@ export function BigMapOverlay({
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: TACTICAL_COLORS.red }} />红方</span>
               <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full" style={{ background: TACTICAL_COLORS.blue }} />蓝方</span>
               <span className="text-[#4E647C]">|</span>
-              <span>左键标点 · 右键 / Shift+左键 战术路径</span>
+              <span>{onTacticalMove ? '左键标点 · 右键 / Shift+左键 战术路径' : '左键标点'}</span>
             </div>
             <span className="font-mono text-[#B7C8DB]">短按 M 开关 · 长按 M 速览 · ESC 关闭</span>
           </div>

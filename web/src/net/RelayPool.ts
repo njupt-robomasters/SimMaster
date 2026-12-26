@@ -361,6 +361,30 @@ export class RelayPool {
     return this.getRelays();
   }
 
+  replaceRelays(relays: readonly RelayEndpointConfig[]): RelayEndpointConfig[] {
+    const valid: RelayEndpointConfig[] = [];
+    for (const item of relays) {
+      if (!item || typeof item.id !== 'string' || (item.kind !== 'mqtt' && item.kind !== 'nostr') || typeof item.url !== 'string') {
+        continue;
+      }
+      try {
+        valid.push({
+          id: item.id,
+          kind: item.kind,
+          url: normalizeRelayUrl(item.url),
+          enabled: Boolean(item.enabled),
+          latencyMs: typeof item.latencyMs === 'number' && Number.isFinite(item.latencyMs) ? item.latencyMs : null,
+          status: item.status === 'online' || item.status === 'offline' || item.status === 'checking' ? item.status : 'unknown',
+        });
+      } catch {
+        // Skip invalid relay URL entries
+      }
+    }
+    this.relays = valid.length > 0 ? valid : cloneEndpoints(DEFAULT_RELAY_ENDPOINTS);
+    this.notify();
+    return this.getRelays();
+  }
+
   async probeOne(id: string, options?: ProbeRelayOptions): Promise<RelayEndpointConfig | null> {
     const idx = this.relays.findIndex((r) => r.id === id);
     if (idx < 0) return null;

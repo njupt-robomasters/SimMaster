@@ -1,10 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MatchStage, type ControlSource, type SensorsBridgeStatus, type TeamSide } from '@/contracts';
+import {
+  DEFAULT_RENDER_QUALITY,
+  MatchStage,
+  type ControlSource,
+  type RenderQualityConfig,
+  type SensorsBridgeStatus,
+  type TeamSide,
+} from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
-import { useAppStore } from '@/store';
+import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
 import { useHudScale } from './arenaTheme';
+
+type RenderQualityWithVsync = RenderQualityConfig & { vsync?: boolean };
 
 export interface OfficialHudUiPrefs {
   showCrosshair: boolean;
@@ -253,7 +262,8 @@ export function PlayerSettingsPanelView({
   const [weaponPriority, setWeaponPriority] = useState<WeaponPriority>(lastAppliedPrefs.weaponPriority);
   const [videoDecodeMode, setVideoDecodeMode] = useState<'auto' | 'software'>(lastAppliedPrefs.videoDecodeMode);
   const [videoChannel, setVideoChannel] = useState<string>(lastAppliedPrefs.videoChannel);
-  const [vsync, setVsync] = useState<boolean>(lastAppliedPrefs.vsync);
+  const storeVsync = (renderQuality as RenderQualityWithVsync).vsync;
+  const [vsync, setVsync] = useState<boolean>(storeVsync ?? lastAppliedPrefs.vsync);
   const [localUiPrefs, setLocalUiPrefs] = useState<OfficialHudUiPrefs>(lastAppliedPrefs.uiPrefs);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
 
@@ -278,7 +288,7 @@ export function PlayerSettingsPanelView({
     setWeaponPriority(liveInternal?.weaponPriority ?? lastAppliedPrefs.weaponPriority);
     setVideoDecodeMode(lastAppliedPrefs.videoDecodeMode);
     setVideoChannel(lastAppliedPrefs.videoChannel);
-    setVsync(lastAppliedPrefs.vsync);
+    setVsync((useAppStore.getState().renderQuality as RenderQualityWithVsync).vsync ?? lastAppliedPrefs.vsync);
     setConflictMsg(null);
   }, [isOpen, loggedIn, selectedRobotId, redSeats]);
 
@@ -412,8 +422,13 @@ export function PlayerSettingsPanelView({
       vsync: false,
       uiPrefs: { ...DEFAULT_UI_PREFS },
     };
-    patchAudioConfig({ sfxVolume: 0.5, bgmVolume: 0.5 });
-    patchRenderQuality({ maxFps: 60 });
+    patchAudioConfig({ ...DEFAULT_AUDIO_CONFIG });
+    patchRenderQuality({
+      ...DEFAULT_RENDER_QUALITY,
+      mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
+      aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
+      vsync: false,
+    } as Partial<RenderQualityConfig>);
     updateUiPrefs({ ...DEFAULT_UI_PREFS });
     onClearCustomUi?.();
     setConflictMsg(null);
@@ -694,7 +709,7 @@ export function PlayerSettingsPanelView({
                   label="垂直同步"
                   tip="启用垂直同步可以显著减少屏幕撕裂现象，但可能会增加画面延迟"
                   widthClass="w-[110px]"
-                  value={vsync ? 'on' : 'off'}
+                  value={(storeVsync ?? vsync) ? 'on' : 'off'}
                   valueColor="#42C4DC"
                   options={[
                     ['off', '关闭'],
@@ -704,6 +719,7 @@ export function PlayerSettingsPanelView({
                     const next = v === 'on';
                     setVsync(next);
                     lastAppliedPrefs.vsync = next;
+                    patchRenderQuality({ vsync: next } as Partial<RenderQualityConfig>);
                   }}
                 />
                 <ComboRow

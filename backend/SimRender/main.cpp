@@ -55,7 +55,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         if (arg == "--help" || arg == "-h") {
             std::cout << "SimRender [--host-port PORT] [--session-token TOK] [--headless] [--list-adapters]\n"
                       << "          [--adapter auto|discrete|integrated|software|INDEX] [--allow-software-adapter] [--size WxH] [--config-dir DIR]\n"
-                      << "          [--log-dir DIR] [--log-level debug|info|warn|error] [--log-max-mb MB]\n"
+                      << "          [--log-dir DIR] [--assets-dir DIR] [--log-level debug|info|warn|error] [--log-max-mb MB]\n"
                       << "          [--asset PATH] [--arena ID] [--capture PATH.png] [--show-ui|--no-ui] [--detail-panel 1..3]\n"
                       << "          [--props-panel 0..4] [--rt off|simulated|balanced|full] [--tier low|medium|high]\n"
                       << "          [--rt-ao 0..4] [--camera 1..11] [--view 1..7] [--venue stadium|none]\n"
@@ -79,6 +79,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         else if (arg == "--config-dir") { o.configDir = pathFromUtf8(nextVal()); }
         else if (arg == "--log-dir") { o.logDir = pathFromUtf8(nextVal()); }
         else if (arg == "--cache-dir") { o.cacheDir = pathFromUtf8(nextVal()); }
+        else if (arg == "--assets-dir") { o.assetsDir = fs::absolute(pathFromUtf8(nextVal())); }
         else if (arg == "--log-level") {
             if (!parseLogLevel(nextVal(), o.logLevel)) throw std::runtime_error("Invalid --log-level");
             o.hasLogLevel = true;
@@ -486,7 +487,9 @@ int main(int argc, char **argv) {
         const fs::path topDir = ((parentDir.filename() == "runtime" || parentDir.filename() == "app") && parentDir.has_parent_path())
                                     ? parentDir.parent_path()
                                     : parentDir;
-        const fs::path assetsRoot = findAssetsRoot(exeDir);
+        const fs::path assetsRoot = !cli.assetsDir.empty() && fs::is_directory(cli.assetsDir)
+                                        ? cli.assetsDir
+                                        : findAssetsRoot(exeDir);
         if (cli.cacheDir.empty()) {
             cli.cacheDir = !cli.configDir.empty() ? (cli.configDir / "cache") : (topDir / "cache");
         }

@@ -165,7 +165,7 @@ export function DesktopClientHoverTip({
     const ext = commands as typeof commands & { launchLocalEngine?: () => Promise<void> | void };
     const fn = ext.launchLocalEngine ?? commands.wakeupLocalEngine;
     if (fn) void fn();
-    else pushToast('info', '正在尝试唤起本地桌面客户端…');
+    else pushToast('info', '正在切换至桌面端…');
   };
 
   const handleDownload = () => {
@@ -175,7 +175,7 @@ export function DesktopClientHoverTip({
 
   const resolvedDesc =
     description ??
-    (featureLabel ? `「${featureLabel}」需连接本地桌面客户端。` : '此功能需连接本地桌面客户端启用。');
+    (featureLabel ? `「${featureLabel}」需使用桌面端启用。` : '此功能需使用桌面端启用。');
 
   const tooltipNode = open ? (
     <div
@@ -204,7 +204,7 @@ export function DesktopClientHoverTip({
           className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#0E3548] hover:bg-[#144963] border border-[#3CA8BC]/80 text-[10.5px] font-semibold text-[#D6F6FF] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
         >
           <Zap className="w-2.5 h-2.5 shrink-0 text-[#52D6F5]" />
-          <span>唤起本地端</span>
+          <span>打开桌面端</span>
         </button>
         <button
           type="button"
@@ -213,7 +213,7 @@ export function DesktopClientHoverTip({
           className="flex-1 h-[24px] px-1.5 rounded-[3px] bg-[#142234] hover:bg-[#1C3048] border border-[#355375] text-[10.5px] font-semibold text-[#D6E6F5] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
         >
           <Download className="w-2.5 h-2.5 shrink-0 text-[#7CE6FC]" />
-          <span>下载客户端</span>
+          <span>下载桌面端</span>
         </button>
       </div>
     </div>

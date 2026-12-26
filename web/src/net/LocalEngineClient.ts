@@ -5,6 +5,8 @@ import {
   LOCAL_ENGINE_PROTOCOL_VERSION,
   SMIC_HEADER_BYTES,
   SMIC_MAGIC,
+  SMLD_HEADER_BYTES,
+  SMLD_MAGIC,
   type ClientKind,
   type ControlLeaseState,
   type DataChannelIndex,
@@ -20,12 +22,23 @@ import {
   type EngineStatePushPayload,
   type EngineWelcomePayload,
   type GpuAdapterInfo,
+  type LanHostRoomPayload,
   type LanWebServerStatus,
   type LocalEngineEnvelope,
+  type MatchSnapshot,
   type McuBoardTelemetry,
+  type McuLoadFirmwarePayload,
+  type McuOpenOcdTogglePayload,
+  type McuResetBoardPayload,
+  type McuStartHilPayload,
+  type McuTelemetryEventPayload,
+  type McuVt13Payload,
   type QuatTuple,
   type RoomDirectoryEntry,
   type SensorsBridgeStatus,
+  type SensorsWslListResponse,
+  type SimPropSyncPayload,
+  type SimRemotePosesPayload,
   type SimRenderStatus,
   type Vec3Tuple,
 } from '@/contracts';
@@ -43,6 +56,106 @@ export const SMIC_CODEC = {
   Rgba8: 3,
 } as const;
 export type SmicCodecValue = (typeof SMIC_CODEC)[keyof typeof SMIC_CODEC];
+
+export const MCU_LONG_REQUEST_TIMEOUT_MS = 20_000;
+
+export const SMLD_FLAGS = {
+  XyzFloat32: 0,
+  XyzReflectivityTag: 1,
+} as const;
+export type SmldFlagsValue = (typeof SMLD_FLAGS)[keyof typeof SMLD_FLAGS];
+
+export interface SmldFrameHeader {
+  magic: number;
+  flags: SmldFlagsValue;
+  sensorIndex: number;
+  pointCount: number;
+  timestampNs: bigint;
+  seq: number;
+  payloadLength: number;
+}
+
+export interface Mid360FramePoint {
+  x: number;
+  y: number;
+  z: number;
+  reflectivity?: number;
+  tag?: number;
+}
+
+export interface Mid360ImuSample {
+  angularVelocity: Vec3Tuple;
+  specificForce: Vec3Tuple;
+}
+
+export interface Mid360FrameBatch {
+  sensorIndex?: number;
+  timestampNs?: bigint | number;
+  seq?: number;
+  smldBase64?: string;
+  points?: readonly Mid360FramePoint[];
+  imu?: Mid360ImuSample;
+}
+
+/**
+ * Encodes a binary SMLD frame (`32-byte little-endian header + packed points`)
+ * matching `Mid360BinaryFrameParser` in `SimMaster.Sensors/Mid360Feed.cs`.
+ */
+export function encodeSmldFrame(
+  sensorIndex: number,
+  timestampNs: bigint,
+  seq: number,
+  points: readonly Mid360FramePoint[],
+  includeReflectivity = true
+): Uint8Array {
+  const flags: SmldFlagsValue = includeReflectivity
+    ? SMLD_FLAGS.XyzReflectivityTag
+    : SMLD_FLAGS.XyzFloat32;
+  const stride = includeReflectivity ? 16 : 12;
+  const pointCount = points.length >>> 0;
+  const payloadLength = pointCount * stride;
+  const frame = new Uint8Array(SMLD_HEADER_BYTES + payloadLength);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, SMLD_MAGIC, true);
+  view.setUint32(4, flags, true);
+  view.setUint32(8, sensorIndex >>> 0, true);
+  view.setUint32(12, pointCount, true);
+  view.setBigUint64(16, timestampNs >= 0n ? timestampNs : 0n, true);
+  view.setUint32(24, seq >>> 0, true);
+  view.setUint32(28, payloadLength >>> 0, true);
+
+  for (let i = 0; i < pointCount; i++) {
+    const pt = points[i];
+    const off = SMLD_HEADER_BYTES + i * stride;
+    view.setFloat32(off, Number.isFinite(pt.x) ? pt.x : 0, true);
+    view.setFloat32(off + 4, Number.isFinite(pt.y) ? pt.y : 0, true);
+    view.setFloat32(off + 8, Number.isFinite(pt.z) ? pt.z : 0, true);
+    if (includeReflectivity) {
+      const refl = pt.reflectivity ?? (pt.x === 0 && pt.y === 0 && pt.z === 0 ? 0 : 100);
+      frame[off + 12] = Math.max(0, Math.min(255, Math.round(refl)));
+      frame[off + 13] = Math.max(0, Math.min(255, Math.round(pt.tag ?? 0)));
+    }
+  }
+  return frame;
+}
+
+export function decodeSmldHeader(frame: Uint8Array): SmldFrameHeader | null {
+  if (frame.byteLength < SMLD_HEADER_BYTES) return null;
+  const view = new DataView(frame.buffer, frame.byteOffset, SMLD_HEADER_BYTES);
+  const magic = view.getUint32(0, true);
+  if (magic !== SMLD_MAGIC) return null;
+  const flags = view.getUint32(4, true);
+  if (flags !== 0 && flags !== 1) return null;
+  const sensorIndex = view.getUint32(8, true);
+  const pointCount = view.getUint32(12, true);
+  const timestampNs = view.getBigUint64(16, true);
+  const seq = view.getUint32(24, true);
+  const payloadLength = view.getUint32(28, true);
+  const stride = flags === 1 ? 16 : 12;
+  if (payloadLength < pointCount * stride) return null;
+  if (frame.byteLength < SMLD_HEADER_BYTES + payloadLength) return null;
+  return { magic, flags, sensorIndex, pointCount, timestampNs, seq, payloadLength };
+}
 
 export interface SmicFrameHeader {
   magic: number;
@@ -737,6 +850,145 @@ export class LocalEngineClient {
     return this.sendEnvelope({ type: 'net.relayFrame', payload });
   }
 
+  lanHostRoom(payload: LanHostRoomPayload): boolean {
+    return this.sendEnvelope({ type: 'lan.hostRoom', payload });
+  }
+
+  lanStopHost(): boolean {
+    return this.sendEnvelope({ type: 'lan.stopHost', payload: {} });
+  }
+
+  async sensorsWslList(): Promise<SensorsWslListResponse> {
+    return this.sendRequest<Record<string, never>, SensorsWslListResponse>('sensors.wslList', {});
+  }
+
+  async mcuStartHil(payload: McuStartHilPayload = {}): Promise<McuHilStatusPayload> {
+    return this.sendRequest<McuStartHilPayload, McuHilStatusPayload>(
+      'mcu.startHil',
+      payload,
+      MCU_LONG_REQUEST_TIMEOUT_MS
+    );
+  }
+
+  async mcuStopHil(reason?: string): Promise<McuHilStatusPayload> {
+    return this.sendRequest<{ reason?: string }, McuHilStatusPayload>(
+      'mcu.stopHil',
+      reason ? { reason } : {}
+    );
+  }
+
+  async mcuLoadFirmware(payload: McuLoadFirmwarePayload): Promise<McuTelemetryEventPayload> {
+    return this.sendRequest<McuLoadFirmwarePayload, McuTelemetryEventPayload>(
+      'mcu.loadFirmware',
+      payload,
+      MCU_LONG_REQUEST_TIMEOUT_MS
+    );
+  }
+
+  async mcuResetBoard(
+    boardId: string,
+    action: 'Restart' | 'Restore' | 'Clear' = 'Restart'
+  ): Promise<McuTelemetryEventPayload> {
+    return this.sendRequest<McuResetBoardPayload, McuTelemetryEventPayload>('mcu.resetBoard', {
+      boardId,
+      action,
+    });
+  }
+
+  async mcuRestoreDefaultFirmware(boardId: string): Promise<McuTelemetryEventPayload> {
+    return this.mcuResetBoard(boardId, 'Restore');
+  }
+
+  async mcuClearStorage(boardId: string): Promise<McuTelemetryEventPayload> {
+    return this.mcuResetBoard(boardId, 'Clear');
+  }
+
+  async mcuOpenOcdToggle(payload: McuOpenOcdTogglePayload): Promise<McuTelemetryEventPayload> {
+    return this.sendRequest<McuOpenOcdTogglePayload, McuTelemetryEventPayload>(
+      'mcu.openOcdToggle',
+      payload
+    );
+  }
+
+  /** Fire-and-forget VT13 remote/keyboard/mouse frame (no request ID or timeout timer). */
+  sendVt13(payload: McuVt13Payload): boolean {
+    return this.sendEnvelope({ type: 'mcu.vt13', payload });
+  }
+
+  /** Fire-and-forget dynamic arena prop sync for native MCU HIL physics. */
+  sendPropSync(payload: SimPropSyncPayload): boolean {
+    return this.sendEnvelope({ type: 'sim.propSync', payload });
+  }
+
+  /** Fire-and-forget authoritative referee state sync for native MCU HIL UART/CAN referee link. */
+  sendRefereeSync(snapshot: MatchSnapshot): boolean {
+    return this.sendEnvelope({ type: 'sim.refereeSync', payload: snapshot });
+  }
+
+  /** Fire-and-forget remote robot pose sync for native MCU HIL collision obstacles. */
+  sendRemotePoses(payload: SimRemotePosesPayload): boolean {
+    return this.sendEnvelope({ type: 'sim.remotePoses', payload });
+  }
+
+  /** Fire-and-forget player action forwarding (e.g. upright-robot / return-to-spawn in HIL). */
+  sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
+    return this.sendEnvelope({
+      type: 'sim.playerAction',
+      payload: {
+        action,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(robotId !== undefined ? { robotId } : {}),
+      },
+    });
+  }
+
+  /** Sends a raw binary 32-byte SMLD LiDAR frame to `SimMaster.Engine` / MID-360 bridge. */
+  sendSmldFrame(frame: Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
+    if (!decodeSmldHeader(frame)) {
+      throw new Error('Invalid SMLD binary frame header or length');
+    }
+    try {
+      this.ws.send(frame);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Fire-and-forget MID-360 point-cloud / IMU frame push.
+   * Accepts either raw SMLD binary bytes or a structured point/IMU batch (encoded into `smldBase64`).
+   */
+  sendMid360Frame(frame: Uint8Array | Mid360FrameBatch): boolean {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
+    if (frame instanceof Uint8Array) {
+      return this.sendSmldFrame(frame);
+    }
+    const sensorIndex = frame.sensorIndex ?? 0;
+    const seq = frame.seq ?? 0;
+    const tsBig =
+      typeof frame.timestampNs === 'bigint'
+        ? frame.timestampNs
+        : BigInt(Math.max(0, Math.round(frame.timestampNs ?? Date.now() * 1_000_000)));
+    const smldBase64 =
+      frame.smldBase64 ??
+      (frame.points && frame.points.length > 0
+        ? bytesToBase64(encodeSmldFrame(sensorIndex, tsBig, seq, frame.points, true))
+        : undefined);
+    if (!smldBase64 && !frame.imu) return false;
+    return this.sendEnvelope({
+      type: 'sensors.mid360Frame',
+      payload: {
+        sensorIndex,
+        timestampNs: Number(tsBig),
+        seq,
+        ...(smldBase64 ? { smldBase64 } : {}),
+        ...(frame.imu ? { imu: frame.imu } : {}),
+      },
+    });
+  }
+
   /**
    * Triggers user-level `simmaster://launch?returnUrl=...` wakeup on user click.
    */
@@ -747,18 +999,24 @@ export class LocalEngineClient {
   sendRequest<TReq, TResp>(
     type: string,
     payload: TReq,
-    timeoutMs = this.requestTimeoutMs
+    timeoutMs?: number
   ): Promise<TResp> {
     if (!this.ws || this.ws.readyState !== WS_OPEN) {
       return Promise.reject(new Error(`Cannot send "${type}": local engine not connected`));
     }
 
+    const effectiveTimeoutMs =
+      timeoutMs ??
+      (type === 'mcu.startHil' || type === 'mcu.loadFirmware'
+        ? MCU_LONG_REQUEST_TIMEOUT_MS
+        : this.requestTimeoutMs);
+
     const id = `req_${++this.seqCounter}`;
     return new Promise<TResp>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Local engine request "${type}" timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
+        reject(new Error(`Local engine request "${type}" timed out after ${effectiveTimeoutMs}ms`));
+      }, effectiveTimeoutMs);
 
       this.pending.set(id, {
         resolve: resolve as (v: unknown) => void,
@@ -775,7 +1033,7 @@ export class LocalEngineClient {
     });
   }
 
-  private sendEnvelope<T>(envelope: LocalEngineEnvelope<T>): boolean {
+  sendEnvelope<T>(envelope: LocalEngineEnvelope<T>): boolean {
     if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     try {
       this.ws.send(JSON.stringify(envelope));
@@ -866,6 +1124,23 @@ export class LocalEngineClient {
       case 'sensors.status': {
         if (payload && typeof payload === 'object') {
           this.applyStatePush({ sensors: payload as SensorsBridgeStatus });
+        }
+        break;
+      }
+      case 'sensors.wslList': {
+        const wsl = payload as SensorsWslListResponse | null;
+        if (wsl && Array.isArray(wsl.distros) && this.snapshot.sensors) {
+          const selectedDistro =
+            typeof wsl.selectedDistro === 'string' && wsl.selectedDistro.trim().length > 0
+              ? wsl.selectedDistro.trim()
+              : this.snapshot.sensors.selectedWslDistro || wsl.distros[0] || '';
+          this.applyStatePush({
+            sensors: {
+              ...this.snapshot.sensors,
+              availableWslDistros: [...wsl.distros],
+              selectedWslDistro: selectedDistro,
+            },
+          });
         }
         break;
       }

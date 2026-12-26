@@ -39,7 +39,7 @@ float3 transformVertexNormal(float3 n, float group, uint boneSlot) {
 }
 float3 materialEmission(float3 local, uint boneSlot) {
     uint robotIndex = boneSlot > 0u ? uint(BoneTransforms[boneSlot].meta.x) : 0u;
-    return surfaceEmission(emission, animation, local, robotIndex);
+    return surfaceEmission(emission, animation, local, robotIndex, fwidth(local));
 }
 float4 shadowClip(float3 p) {
     if (arenaBounds.z < -0.5) {
@@ -109,7 +109,8 @@ float surfaceGrain(float3 cell) {
     float3 footprint = fwidth(cell);
     float span = max(max(footprint.x, footprint.y), footprint.z);
     float value = SurfaceNoise.Sample(SurfaceNoise_sampler, cell / 64.).r;
-    return (2. * value - 1.) * (1. - smoothstep(.65, 2.4, span));
+    float fade = calibratedCamera() ? smoothstep(.65, 2.4, span) : smoothstep(.28, .55, span);
+    return (2. * value - 1.) * (1. - fade);
 }
 
 float carbonTwill(float3 local) {
@@ -239,8 +240,20 @@ void filterRobotFinish(float3 local, inout float4 base, inout float roughness) {
     roughness = lerp(roughness, meanRoughness, fade);
 }
 
-GBuffer sampleMaterial(Vertex v) {
+float sampleCutoutAlpha(float rawAlpha) {
+    if (tint.a >= .99) return 1.;
+    if (frameMeta.y > 1.5 && !calibratedCamera()) {
+        float sharpened = saturate((rawAlpha - .5) / max(fwidth(rawAlpha), 1e-4) + .5);
+        clip(sharpened - .002);
+        return sharpened;
+    }
+    clip(rawAlpha - .5);
+    return 1.;
+}
+
+GBuffer sampleMaterial(Vertex v, out float cutoutAlpha) {
     GBuffer o = (GBuffer)0;
+    cutoutAlpha = 1.;
     if (uint(animation.y) == 18u) {
         float gridRough = 0.60;
         float3 gridCol = infiniteLabGridAlbedo(v.p.xz, now.eye.xyz, gridRough);
@@ -263,7 +276,7 @@ GBuffer sampleMaterial(Vertex v) {
         return o;
     }
     float4 baseSample = BaseMap.Sample(BaseMap_sampler, robotUv(v.uv, v.boneSlot));
-    clip(tint.a < .99 ? baseSample.a - .5 : 1.);
+    cutoutAlpha = sampleCutoutAlpha(baseSample.a);
     float3 n=safeUnit(v.n,float3(0,1,0));
     if(factors.z>0) {
     float3 dp1=ddx(v.p),dp2=ddy(v.p); float2 du1=ddx(v.uv),du2=ddy(v.uv);
@@ -307,4 +320,9 @@ GBuffer sampleMaterial(Vertex v) {
     }
     o.base.rgb=diffuserColor(o.base.rgb,animation.y,light);
     o.emissive=float4(light.rgb*EmissionMap.Sample(EmissionMap_sampler,v.uv).rgb,factors.w); return o;
+}
+
+GBuffer sampleMaterial(Vertex v) {
+    float unusedCutoutAlpha;
+    return sampleMaterial(v, unusedCutoutAlpha);
 }

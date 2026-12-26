@@ -4,13 +4,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_RENDER_QUALITY, RobotLedState, type RenderRobotState } from '@/contracts';
 import {
   ArenaEnvironmentAndLighting,
+  COURT_SURFACE_PROFILES,
   DEFAULT_SCENE_ENV_INTENSITY,
+  SIMULATED_RT_SCENE_ENV_INTENSITY,
   bindMaterialEnvMap,
+  shadowMapSizeForPreset,
   type PmremGeneratorLike,
 } from '../ArenaEnvironmentAndLighting';
-import { ArenaSceneManager } from '../ArenaSceneManager';
+import {
+  ArenaSceneManager,
+  STATION_CHAMBER_LAMP_DECAY,
+  STATION_CHAMBER_LAMP_DISTANCE,
+  STATION_CHAMBER_LAMP_MAX_INTENSITY,
+  computeStationChamberLampIntensity,
+} from '../ArenaSceneManager';
 import type { AssetModelLoader } from '../AssetModelLoader';
 import { RobotVisualRigManager } from '../RobotVisualRig';
+import {
+  SIMULATED_REFLECTION_GLSL_FRAG,
+  SimulatedFloorReflector,
+  applyObliqueNearClipPlane,
+  computeSimulatedReflectionSize,
+  type ReflectorRendererLike,
+} from '../SimulatedFloorReflector';
 import { ThreeJsRenderBackend } from '../ThreeJsRenderBackend';
 
 const callTimeline: string[] = [];
@@ -34,6 +50,9 @@ vi.mock('three', async () => {
     private pixelRatio = 1;
     private width = 1280;
     private height = 720;
+    private clearColor = new actual.Color(0x000000);
+    private clearAlpha = 1;
+    autoClear = true;
 
     setPixelRatio = vi.fn((r: number) => {
       this.pixelRatio = r;
@@ -49,6 +68,15 @@ vi.mock('three', async () => {
     getDrawingBufferSize = vi.fn((target: THREE.Vector2) =>
       target.set(Math.floor(this.width * this.pixelRatio), Math.floor(this.height * this.pixelRatio)),
     );
+    getClearColor = vi.fn((target: THREE.Color) => target.copy(this.clearColor));
+    setClearColor = vi.fn((c: THREE.ColorRepresentation, alpha?: number) => {
+      this.clearColor.set(c);
+      if (alpha !== undefined) this.clearAlpha = alpha;
+    });
+    getClearAlpha = vi.fn(() => this.clearAlpha);
+    setClearAlpha = vi.fn((alpha: number) => {
+      this.clearAlpha = alpha;
+    });
     getRenderTarget = vi.fn(() => null);
     setRenderTarget = vi.fn();
     clear = vi.fn();
@@ -622,5 +650,472 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     proceduralTex.dispose();
     hdrTex.dispose();
     normalTex.dispose();
+  });
+
+  it('upgrades PBR court/prop reflections, shadow map/penumbra/frustum, and GI bounce under simulatedRayTracing and reverts bit-for-bit cleanly', () => {
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    globalThis.cancelAnimationFrame = vi.fn((id: number) => {
+      rafQueue.delete(id);
+    });
+    const flushOneRaf = () => {
+      const entries = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(performance.now());
+    };
+
+    const scene = new THREE.Scene();
+    const courtMat = new THREE.MeshStandardMaterial({
+      name: 'Matte PVC court',
+      roughness: COURT_SURFACE_PROFILES.planar.roughness,
+      envMapIntensity: COURT_SURFACE_PROFILES.planar.envMapIntensity,
+    });
+    const glossyProp = new THREE.MeshPhysicalMaterial({
+      name: 'Crystal sleeve',
+      roughness: 0.2,
+      envMapIntensity: 0.68,
+    });
+    const matteProp = new THREE.MeshStandardMaterial({
+      name: 'Industrial field concrete',
+      roughness: 0.94,
+      envMapIntensity: 0.24,
+    });
+    const netProp = new THREE.MeshStandardMaterial({
+      name: 'Perimeter filtered net',
+      transparent: true,
+      roughness: 0.9,
+      envMapIntensity: 0.1,
+    });
+
+    const mockLoader = { loadHdr: vi.fn(async () => null) } as unknown as AssetModelLoader;
+    const env = new ArenaEnvironmentAndLighting(scene, mockLoader, true, () => ({
+      venue: [],
+      court: [courtMat],
+      prop: [glossyProp, matteProp, netProp],
+    }));
+
+    const keyLight = scene.children.find(
+      (c): c is THREE.DirectionalLight => c instanceof THREE.DirectionalLight && c.castShadow,
+    )!;
+    const rimLights = scene.children.filter(
+      (c): c is THREE.DirectionalLight => c instanceof THREE.DirectionalLight && !c.castShadow,
+    );
+    const hemiLight = scene.children.find((c): c is THREE.HemisphereLight => c instanceof THREE.HemisphereLight)!;
+
+    // 1. Planar baseline ('high' preset)
+    env.applyQuality(
+      { ...DEFAULT_RENDER_QUALITY, preset: 'high', planarReflections: true, simulatedRayTracing: false },
+      false,
+      14,
+      7.5,
+    );
+    expect(shadowMapSizeForPreset('high', false)).toBe(2048);
+    expect(shadowMapSizeForPreset('high', true)).toBe(4096);
+    expect(shadowMapSizeForPreset('low', true)).toBe(2048);
+    expect(keyLight.shadow.mapSize.x).toBe(2048);
+    expect(keyLight.shadow.radius).toBeCloseTo(3.2, 3);
+    expect(keyLight.shadow.bias).toBeCloseTo(-0.00035, 6);
+    expect(keyLight.shadow.camera.right).toBeCloseTo(15.4, 3);
+    expect(courtMat.roughness).toBeCloseTo(COURT_SURFACE_PROFILES.planar.roughness, 3);
+    expect(courtMat.envMapIntensity).toBeCloseTo(COURT_SURFACE_PROFILES.planar.envMapIntensity, 3);
+    expect(glossyProp.envMapIntensity).toBeCloseTo(0.68, 4);
+    expect(glossyProp.roughness).toBeCloseTo(0.2, 4);
+    expect(hemiLight.intensity).toBeCloseTo(0.24, 3);
+    expect((scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity).toBeCloseTo(
+      DEFAULT_SCENE_ENV_INTENSITY,
+      3,
+    );
+
+    // Attach mock shadow map: on WebGPU, ShadowNode holds `this.shadowMap` internally and calls
+    // `shadowMap.setSize(...)` in-place; disposing `shadow.map` out from under it destroys live
+    // textures and triggers `Bindings._update: binding should be available: false`.
+    const oldShadowDispose = vi.fn();
+    const mockShadowMap = { dispose: oldShadowDispose } as unknown as THREE.WebGLRenderTarget;
+    keyLight.shadow.map = mockShadowMap;
+
+    // 2. Enable Simulated Ray Tracing ('sim')
+    env.applyQuality(
+      { ...DEFAULT_RENDER_QUALITY, preset: 'high', planarReflections: true, simulatedRayTracing: true },
+      false,
+      14,
+      7.5,
+    );
+    expect(env.simulatedRayTracingEnabled).toBe(true);
+    expect(keyLight.shadow.mapSize.x).toBe(4096);
+    flushOneRaf();
+    flushOneRaf();
+    expect(oldShadowDispose).toHaveBeenCalledTimes(0);
+    expect(keyLight.shadow.map).toBe(mockShadowMap);
+
+    expect(keyLight.shadow.radius).toBeCloseTo(4.4, 3);
+    expect(keyLight.shadow.bias).toBeCloseTo(-0.0002, 6);
+    expect(keyLight.shadow.normalBias).toBeCloseTo(0.015, 4);
+    expect(keyLight.shadow.camera.right).toBeCloseTo(14.6, 3);
+    expect(courtMat.roughness).toBeCloseTo(COURT_SURFACE_PROFILES.sim.roughness, 3);
+    expect(courtMat.envMapIntensity).toBeCloseTo(COURT_SURFACE_PROFILES.sim.envMapIntensity, 3);
+    expect(glossyProp.envMapIntensity).toBeGreaterThan(0.85);
+    expect(glossyProp.roughness).toBeLessThan(0.19);
+    expect(matteProp.envMapIntensity).toBeGreaterThan(0.27);
+    expect(matteProp.roughness).toBeCloseTo(0.94, 4);
+    // Transparent matte safety net must stay untouched
+    expect(netProp.envMapIntensity).toBeCloseTo(0.1, 4);
+    expect(netProp.roughness).toBeCloseTo(0.9, 4);
+    expect(hemiLight.intensity).toBeGreaterThan(0.3);
+    expect(rimLights[0].intensity).toBeGreaterThan(0.7);
+    expect((scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity).toBeCloseTo(
+      SIMULATED_RT_SCENE_ENV_INTENSITY,
+      3,
+    );
+
+    // 3. Revert back to Planar -> restores exact baseline values bit-for-bit
+    env.applyQuality(
+      { ...DEFAULT_RENDER_QUALITY, preset: 'high', planarReflections: true, simulatedRayTracing: false },
+      false,
+      14,
+      7.5,
+    );
+    expect(env.simulatedRayTracingEnabled).toBe(false);
+    expect(keyLight.shadow.mapSize.x).toBe(2048);
+    expect(keyLight.shadow.radius).toBeCloseTo(3.2, 3);
+    expect(keyLight.shadow.camera.right).toBeCloseTo(15.4, 3);
+    expect(courtMat.roughness).toBeCloseTo(COURT_SURFACE_PROFILES.planar.roughness, 3);
+    expect(courtMat.envMapIntensity).toBeCloseTo(COURT_SURFACE_PROFILES.planar.envMapIntensity, 3);
+    expect(glossyProp.envMapIntensity).toBeCloseTo(0.68, 4);
+    expect(glossyProp.roughness).toBeCloseTo(0.2, 4);
+    expect(matteProp.envMapIntensity).toBeCloseTo(0.24, 4);
+    expect(hemiLight.intensity).toBeCloseTo(0.24, 3);
+    expect((scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity).toBeCloseTo(
+      DEFAULT_SCENE_ENV_INTENSITY,
+      3,
+    );
+
+    // 4. Switch to Off -> matte court baseline
+    env.applyQuality(
+      { ...DEFAULT_RENDER_QUALITY, preset: 'high', planarReflections: false, simulatedRayTracing: false },
+      false,
+      14,
+      7.5,
+    );
+    expect(courtMat.roughness).toBeCloseTo(COURT_SURFACE_PROFILES.off.roughness, 3);
+    expect(courtMat.envMapIntensity).toBeCloseTo(COURT_SURFACE_PROFILES.off.envMapIntensity, 3);
+
+    env.dispose();
+    courtMat.dispose();
+    glossyProp.dispose();
+    matteProp.dispose();
+    netProp.dispose();
+  });
+
+  it('SimulatedFloorReflector computes WebGPU/WebGL2 oblique clip planes, runs zero-shadow-cost reflection pass, and disposes cleanly', () => {
+    // 1. Resolution bucket sizing (8px aligned, ultra > high cap)
+    const highSize = computeSimulatedReflectionSize(1920, 1080, 'high');
+    const ultraSize = computeSimulatedReflectionSize(1920, 1080, 'ultra');
+    expect(highSize.width % 8).toBe(0);
+    expect(highSize.height % 8).toBe(0);
+    expect(highSize.width).toBe(512);
+    expect(ultraSize.width).toBe(640);
+    expect(SIMULATED_REFLECTION_GLSL_FRAG).toContain('sampleKaris');
+    expect(SIMULATED_REFLECTION_GLSL_FRAG).toContain('fresnel');
+    // WebGL2 EffectComposer uses linear HDR HalfFloatType target -> OutputPass performs ACES + sRGB once
+    expect(SIMULATED_REFLECTION_GLSL_FRAG).not.toContain('#include <tonemapping_fragment>');
+    expect(SIMULATED_REFLECTION_GLSL_FRAG).not.toContain('#include <colorspace_fragment>');
+
+    // 2. Oblique clip plane maps floor plane point to exact near NDC Z: -1 (WebGL) vs 0 (WebGPU)
+    for (const isWebGpu of [false, true]) {
+      const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 240);
+      cam.coordinateSystem = isWebGpu ? THREE.WebGPUCoordinateSystem : THREE.WebGLCoordinateSystem;
+      cam.position.set(0, -3, 10);
+      cam.up.set(0, -1, 0);
+      cam.lookAt(0, 0, 0);
+      cam.updateMatrixWorld();
+      cam.updateProjectionMatrix();
+
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0).applyMatrix4(cam.matrixWorldInverse);
+      applyObliqueNearClipPlane(cam.projectionMatrix, plane, isWebGpu, 0);
+
+      // A point strictly on y=0 in world space must map to NDC z = 0 (WebGPU) or -1 (WebGL)
+      const worldPt = new THREE.Vector4(1.5, 0, 2.0, 1);
+      const viewPt = worldPt.clone().applyMatrix4(cam.matrixWorldInverse);
+      const clipPt = viewPt.clone().applyMatrix4(cam.projectionMatrix);
+      const ndcZ = clipPt.z / clipPt.w;
+      expect(ndcZ).toBeCloseTo(isWebGpu ? 0.0 : -1.0, 4);
+    }
+
+    // 3. WebGL2 reflector renders with shadowMap.autoUpdate paused & restored, and disposes cleanly
+    const scene = new THREE.Scene();
+    const arenaRoot = new THREE.Group();
+    arenaRoot.name = 'ArenaRoot';
+    const courtMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 0.02, 15),
+      new THREE.MeshStandardMaterial({ name: 'Matte PVC court' }),
+    );
+    arenaRoot.add(courtMesh);
+    scene.add(arenaRoot);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2);
+    keyLight.castShadow = true;
+    keyLight.shadow.autoUpdate = true;
+    scene.add(keyLight);
+
+    const reflector = new SimulatedFloorReflector(scene, false);
+    reflector.syncArenaBounds('rmuc2027_7v7');
+
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 240);
+    cam.position.set(0, 4, 12);
+    cam.lookAt(0, 0, 0);
+    cam.updateMatrixWorld();
+
+    let shadowAutoDuringRender: boolean | undefined;
+    let lightAutoDuringRender: boolean | undefined;
+    let currentTarget: THREE.RenderTarget | null = null;
+    const mockRenderer: ReflectorRendererLike = {
+      autoClear: true,
+      shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+      getRenderTarget: () => currentTarget,
+      setRenderTarget: vi.fn((t) => {
+        currentTarget = t;
+      }),
+      render: vi.fn(() => {
+        shadowAutoDuringRender = mockRenderer.shadowMap.autoUpdate;
+        lightAutoDuringRender = keyLight.shadow.autoUpdate;
+      }),
+    };
+
+    const ok = reflector.updateAndRender(mockRenderer, cam, {
+      isLabFlat: false,
+      isWebGpu: false,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      preset: 'high',
+      previewAimbot: false,
+    });
+    expect(ok).toBe(true);
+    expect(shadowAutoDuringRender).toBe(false);
+    expect(lightAutoDuringRender).toBe(false);
+    expect(mockRenderer.shadowMap.autoUpdate).toBe(true);
+    expect(keyLight.shadow.autoUpdate).toBe(true);
+    expect(currentTarget).toBeNull();
+    expect(reflector.mesh?.visible).toBe(true);
+    const webglReflMat = reflector.mesh?.material as THREE.ShaderMaterial;
+    expect(webglReflMat.blending).toBe(THREE.AdditiveBlending);
+    expect(webglReflMat.toneMapped).toBe(false);
+
+    // Disabling hides overlay immediately with 0 extra draws
+    reflector.setEnabled(false);
+    expect(reflector.mesh?.visible).toBe(false);
+
+    // Disposal frees RenderTarget, geometry & material cleanly
+    const rt = reflector.activeRenderTarget!;
+    const geo = reflector.mesh!.geometry;
+    const mat = reflector.mesh!.material as THREE.Material;
+    let rtDisposed = false;
+    let geoDisposed = false;
+    let matDisposed = false;
+    rt.addEventListener('dispose', () => { rtDisposed = true; });
+    geo.addEventListener('dispose', () => { geoDisposed = true; });
+    mat.addEventListener('dispose', () => { matDisposed = true; });
+
+    reflector.dispose();
+    expect(rtDisposed).toBe(true);
+    expect(geoDisposed).toBe(true);
+    expect(matDisposed).toBe(true);
+    expect(scene.getObjectByName('SimulatedFloorReflector')).toBeUndefined();
+
+    courtMesh.geometry.dispose();
+    (courtMesh.material as THREE.Material).dispose();
+  });
+
+  it('ThreeJsRenderBackend runs zero floor-reflection passes in off/planar modes and activates SimulatedFloorReflector cleanly in sim mode', async () => {
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    await backend.init(createMockCanvas(), {
+      ...DEFAULT_RENDER_QUALITY,
+      planarReflections: true,
+      simulatedRayTracing: false,
+    });
+
+    const baseFrame = {
+      timestampMs: 1000,
+      arenaId: '',
+      venueId: 'default_studio',
+      cameraMode: 3 as const,
+      mainCamera: {
+        position: { x: 0, y: -12, z: 5 },
+        target: { x: 0, y: 0, z: 0.5 },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 58,
+        nearM: 0.04,
+        farM: 240,
+      },
+      robots: [],
+      projectiles: [],
+      props: {
+        redBaseOpening: 0,
+        blueBaseOpening: 0,
+        redBaseHp: 5000,
+        blueBaseHp: 5000,
+        redOutpostAngleRad: 0,
+        blueOutpostAngleRad: 0,
+        redOutpostHp: 1000,
+        blueOutpostHp: 1000,
+        redOutpostOwner: 'red' as const,
+        blueOutpostOwner: 'blue' as const,
+        powerRuneAngleRad: 0,
+        powerRuneLitMask: 0,
+        powerRuneLockedMask: 0,
+        powerRuneTeam: 'none' as const,
+        stationDoorOpenRed: 0,
+        stationDoorOpenBlue: 0,
+      },
+      quality: {
+        ...DEFAULT_RENDER_QUALITY,
+        planarReflections: true,
+        simulatedRayTracing: false,
+      },
+    };
+
+    const internalScene = (backend as unknown as { scene: THREE.Scene }).scene;
+    // In lightweight planar mode: SimulatedFloorReflector is never allocated
+    backend.render(baseFrame);
+    expect(internalScene.getObjectByName('SimulatedFloorReflector')).toBeUndefined();
+
+    // Switching to simulatedRayTracing allocates and activates the reflector mesh
+    const simQuality = {
+      ...DEFAULT_RENDER_QUALITY,
+      planarReflections: true,
+      simulatedRayTracing: true,
+    };
+    backend.setQuality(simQuality);
+    backend.render({ ...baseFrame, quality: simQuality });
+    const reflMesh = internalScene.getObjectByName('SimulatedFloorReflector') as THREE.Mesh | undefined;
+    expect(reflMesh).toBeDefined();
+    expect(reflMesh!.visible).toBe(true);
+
+    // Reverting to planar hides the overlay immediately with zero extra reflection passes
+    const planarQuality = {
+      ...DEFAULT_RENDER_QUALITY,
+      planarReflections: true,
+      simulatedRayTracing: false,
+    };
+    backend.setQuality(planarQuality);
+    expect(reflMesh!.visible).toBe(false);
+
+    backend.dispose();
+    expect(internalScene.getObjectByName('SimulatedFloorReflector')).toBeUndefined();
+  });
+
+  it('gates dart station interior chamber PointLights smoothly by door opening with tight <= 1.35m cutoff so closed doors emit zero bleed', async () => {
+    expect(STATION_CHAMBER_LAMP_DISTANCE).toBeLessThanOrEqual(1.35);
+    expect(STATION_CHAMBER_LAMP_DECAY).toBeGreaterThanOrEqual(2.0);
+    expect(computeStationChamberLampIntensity(0)).toBe(0);
+    expect(computeStationChamberLampIntensity(0.02)).toBe(0);
+    const midIntensity = computeStationChamberLampIntensity(0.25);
+    expect(midIntensity).toBeGreaterThan(0);
+    expect(midIntensity).toBeLessThan(STATION_CHAMBER_LAMP_MAX_INTENSITY);
+    expect(computeStationChamberLampIntensity(1.0)).toBeCloseTo(STATION_CHAMBER_LAMP_MAX_INTENSITY, 5);
+
+    const fieldScene = new THREE.Group();
+    fieldScene.add(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(28, 0.1, 15),
+        new THREE.MeshStandardMaterial({ name: 'Matte PVC court', color: 0x202428 }),
+      ),
+    );
+    const stationScene = new THREE.Group();
+    const joint0 = new THREE.Group();
+    joint0.name = 'joint_0';
+    joint0.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial()));
+    stationScene.add(joint0);
+
+    const mockLoader = {
+      loadJson: vi.fn(async (relPath: string) => {
+        if (relPath === 'arenas/manifest.json') {
+          return {
+            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+            venues: [],
+          };
+        }
+        return {
+          files: [
+            { path: 'arenas/rmuc2027_7v7/field.glb' },
+            { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
+            { path: 'arenas/rmuc2027_7v7/props/station.glb' },
+          ],
+        };
+      }),
+      loadText: vi.fn(async () => '<mujoco model="props"><worldbody/></mujoco>'),
+      loadGlb: vi.fn(async (relPath: string) => {
+        if (relPath.endsWith('station.glb')) return { scene: stationScene } as unknown as GLTF;
+        return { scene: fieldScene } as unknown as GLTF;
+      }),
+      loadTexture: vi.fn(async () => new THREE.Texture()),
+      loadHdr: vi.fn(async () => null),
+      resolveUrl: vi.fn(async (relPath: string) => relPath),
+      dispose: vi.fn(),
+    } as unknown as AssetModelLoader;
+
+    const scene = new THREE.Scene();
+    const arenaMgr = new ArenaSceneManager(scene, mockLoader, false, 16);
+    await arenaMgr.loadArena('rmuc2027_7v7', 'none');
+
+    const redLamp = scene.getObjectByName('StationChamberLamp_Red') as THREE.PointLight | undefined;
+    const blueLamp = scene.getObjectByName('StationChamberLamp_Blue') as THREE.PointLight | undefined;
+    expect(redLamp).toBeInstanceOf(THREE.PointLight);
+    expect(blueLamp).toBeInstanceOf(THREE.PointLight);
+    expect(redLamp!.castShadow).toBe(false);
+    expect(blueLamp!.castShadow).toBe(false);
+    expect(redLamp!.distance).toBeLessThanOrEqual(1.35);
+    expect(blueLamp!.distance).toBeLessThanOrEqual(1.35);
+    expect(redLamp!.decay).toBeGreaterThanOrEqual(2.0);
+    expect(blueLamp!.decay).toBeGreaterThanOrEqual(2.0);
+    expect(redLamp!.position.x).toBeGreaterThan(0);
+    expect(blueLamp!.position.x).toBeLessThan(0);
+    // Initial intensity MUST be 0 so zero warm light bleeds through solid closed doors
+    expect(redLamp!.intensity).toBe(0);
+    expect(blueLamp!.intensity).toBe(0);
+
+    const baseProps = {
+      redBaseOpening: 0,
+      blueBaseOpening: 0,
+      redBaseHp: 5000,
+      blueBaseHp: 5000,
+      redOutpostAngleRad: 0,
+      blueOutpostAngleRad: 0,
+      redOutpostHp: 1000,
+      blueOutpostHp: 1000,
+      redOutpostOwner: 'red' as const,
+      blueOutpostOwner: 'blue' as const,
+      powerRuneAngleRad: 0,
+      powerRuneLitMask: 0,
+      powerRuneLockedMask: 0,
+      powerRuneTeam: 'none' as const,
+      stationDoorOpenRed: 0,
+      stationDoorOpenBlue: 0,
+    };
+    const camPos = new THREE.Vector3(0, 5, 10);
+
+    // Closed doors -> strictly 0 intensity on both lamps
+    arenaMgr.updateFrame(camPos, baseProps, [], 1000);
+    expect(redLamp!.intensity).toBe(0);
+    expect(blueLamp!.intensity).toBe(0);
+
+    // Opening Red door illuminates only Red chamber while Blue stays strictly 0
+    arenaMgr.updateFrame(camPos, { ...baseProps, stationDoorOpenRed: 1.0, stationDoorOpenBlue: 0 }, [], 1100);
+    expect(redLamp!.intensity).toBeCloseTo(STATION_CHAMBER_LAMP_MAX_INTENSITY, 5);
+    expect(blueLamp!.intensity).toBe(0);
+
+    // Closing Red door and partially opening Blue door smoothly ramps only Blue
+    arenaMgr.updateFrame(camPos, { ...baseProps, stationDoorOpenRed: 0, stationDoorOpenBlue: 0.25 }, [], 1200);
+    expect(redLamp!.intensity).toBe(0);
+    expect(blueLamp!.intensity).toBeGreaterThan(0);
+    expect(blueLamp!.intensity).toBeLessThan(STATION_CHAMBER_LAMP_MAX_INTENSITY);
+
+    arenaMgr.dispose();
+    expect(scene.getObjectByName('StationChamberLamp_Red')).toBeUndefined();
+    expect(scene.getObjectByName('StationChamberLamp_Blue')).toBeUndefined();
   });
 });

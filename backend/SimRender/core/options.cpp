@@ -449,15 +449,21 @@ ReadOnlyHostSettings readHostSettingsReadOnly(const fs::path &configDir, const f
 
 fs::path findAssetsRoot(const fs::path &exeDir) {
     std::error_code ec;
+    auto isValidAssets = [&](const fs::path &candidate) {
+        return fs::is_regular_file(candidate / "i18n" / "zh-CN.json", ec) ||
+               fs::is_regular_file(candidate / "arenas" / "manifest.json", ec);
+    };
+    const auto cwd = fs::current_path(ec);
+    if (!cwd.empty()) {
+        if (isValidAssets(cwd / "assets-native")) return cwd / "assets-native";
+        if (isValidAssets(cwd / "assets")) return cwd / "assets";
+    }
     for (auto dir = exeDir; !dir.empty(); dir = dir.parent_path()) {
-        const auto candidate = dir / "assets";
-        if (fs::is_regular_file(candidate / "i18n" / "zh-CN.json", ec) ||
-            fs::is_regular_file(candidate / "arenas" / "manifest.json", ec)) {
-            return candidate;
-        }
+        if (isValidAssets(dir / "assets-native")) return dir / "assets-native";
+        if (isValidAssets(dir / "assets")) return dir / "assets";
         if (dir == dir.root_path()) break;
     }
-    const auto cwdAssets = fs::current_path(ec) / "assets";
+    const auto cwdAssets = cwd / "assets";
     if (fs::is_directory(cwdAssets, ec)) return cwdAssets;
     return exeDir / "assets";
 }

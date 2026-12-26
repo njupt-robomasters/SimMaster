@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net.WebSockets;
+using System.Numerics;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
@@ -139,9 +141,32 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _renodeDir, _logger, _renodeLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger);
+        _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
+    }
+
+    private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
+    {
+        if (_disposed) return;
+        var snapshot = channels is { Count: > 0 } ? channels.ToArray() : [];
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (_disposed) return;
+                await _sensors.AttachCdcSerialAsync(snapshot).ConfigureAwait(false);
+                if (!_disposed && _messenger is { } messenger)
+                    await messenger.BroadcastAsync("sensors.status", GetSensorsStatus()).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+            catch (Exception ex)
+            {
+                LogWarn("SENSORS", $"MCU CDC serial USB/IP sync failed: {ex.Message}");
+            }
+        });
     }
 
     public void AttachTransport(
@@ -311,13 +336,194 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await _sensors.HandleBinaryFrameAsync(clientId, payload, _messenger, ct).ConfigureAwait(false);
     }
 
-    public Task HandleTextEnvelopeAsync(
+    public async Task HandleTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
         Func<string, ClientIdBindResult> tryBindClientId,
         string rawJson,
-        CancellationToken ct = default) =>
-        _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, rawJson, ct);
+        CancellationToken ct = default)
+    {
+        if (await TryHandleMid360TextEnvelopeAsync(connectionClientId, rawJson, ct).ConfigureAwait(false))
+            return;
+
+        await _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, rawJson, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryHandleMid360TextEnvelopeAsync(string clientId, string rawJson, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(rawJson) || !rawJson.Contains("sensors.mid360Frame", StringComparison.Ordinal))
+            return false;
+
+        IncomingEngineEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(rawJson, EngineJson.Options);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (envelope is null || !string.Equals(envelope.Type?.Trim(), "sensors.mid360Frame", StringComparison.Ordinal))
+            return false;
+
+        if (!_lease.IsActiveController(clientId))
+        {
+            var lease = _lease.GetStateForClient(clientId);
+            await SendReplyAsync(
+                clientId,
+                "control.rejected",
+                new ControlRejectedPayload(
+                    RequestType: "sensors.mid360Frame",
+                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
+                    ActiveControllerClientId: lease.ActiveControllerClientId,
+                    LeaseEpoch: lease.LeaseEpoch),
+                reqId: envelope.Id,
+                ct).ConfigureAwait(false);
+            return true;
+        }
+
+        var feed = _sensors.Mid360Feed;
+        if (feed is null || _disposed || envelope.Payload.ValueKind != JsonValueKind.Object)
+            return true;
+
+        var payload = envelope.Payload;
+        uint sensorIndex = ReadUInt32Property(payload, "sensorIndex", 0u);
+        uint seq = ReadUInt32Property(payload, "seq", 0u);
+        ulong timestampNs = ReadUInt64Property(
+            payload,
+            "timestampNs",
+            (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000UL);
+
+        try
+        {
+            if (payload.TryGetProperty("smldBase64", out var b64Prop) && b64Prop.ValueKind == JsonValueKind.String)
+            {
+                var b64 = b64Prop.GetString();
+                if (!string.IsNullOrWhiteSpace(b64))
+                {
+                    var smldBytes = Convert.FromBase64String(b64);
+                    _ = feed.TryPublishBinaryFrame(smldBytes, out _, out _);
+                }
+            }
+            else if (payload.TryGetProperty("points", out var ptsProp) && ptsProp.ValueKind == JsonValueKind.Array)
+            {
+                var count = ptsProp.GetArrayLength();
+                if (count > 0 && count <= Mid360BinaryFrameParser.MaxPointsPerFrame)
+                {
+                    var pts = new Mid360Point[count];
+                    int idx = 0;
+                    foreach (var item in ptsProp.EnumerateArray())
+                    {
+                        if (TryReadMid360Point(item, out var pt))
+                            pts[idx++] = pt;
+                    }
+                    if (idx > 0)
+                    {
+                        var smldFrame = Mid360BinaryFrameParser.Encode(sensorIndex, timestampNs, seq, pts.AsSpan(0, idx), includeReflectivity: true);
+                        _ = feed.TryPublishBinaryFrame(smldFrame, out _, out _);
+                    }
+                }
+            }
+
+            if (payload.TryGetProperty("imu", out var imuProp))
+            {
+                long tsLong = timestampNs > long.MaxValue ? long.MaxValue : (long)timestampNs;
+                if (imuProp.ValueKind == JsonValueKind.Object)
+                {
+                    PublishImuElement(feed, (int)sensorIndex, tsLong, imuProp);
+                }
+                else if (imuProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var sample in imuProp.EnumerateArray())
+                    {
+                        if (sample.ValueKind == JsonValueKind.Object)
+                            PublishImuElement(feed, (int)sensorIndex, tsLong, sample);
+                    }
+                }
+            }
+        }
+        catch (FormatException) { }
+        catch (ObjectDisposedException) { }
+
+        return true;
+    }
+
+    private static void PublishImuElement(Mid360Feed feed, int sensorIndex, long defaultTimestampNs, JsonElement imuEl)
+    {
+        if (!TryReadVector3Property(imuEl, "angularVelocity", out var angVel))
+            angVel = Vector3.Zero;
+        if (!TryReadVector3Property(imuEl, "specificForce", out var specForce))
+            specForce = new Vector3(0f, 0f, 9.81f);
+        long tsNs = defaultTimestampNs;
+        if (imuEl.TryGetProperty("timestampNs", out var tsEl))
+        {
+            if (tsEl.TryGetInt64(out var parsed)) tsNs = parsed;
+            else if (tsEl.TryGetDouble(out var parsedD) && double.IsFinite(parsedD) && parsedD >= 0)
+                tsNs = (long)Math.Min(parsedD, long.MaxValue);
+        }
+        _ = feed.TryPublishImu(sensorIndex, tsNs, angVel, specForce);
+    }
+
+    private static bool TryReadMid360Point(JsonElement el, out Mid360Point pt)
+    {
+        pt = default;
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            float x = ReadSingleProperty(el, "x", 0f);
+            float y = ReadSingleProperty(el, "y", 0f);
+            float z = ReadSingleProperty(el, "z", 0f);
+            byte refl = (byte)Math.Clamp(ReadInt32Property(el, "reflectivity", (x == 0f && y == 0f && z == 0f) ? 0 : 100), 0, 255);
+            byte tag = (byte)Math.Clamp(ReadInt32Property(el, "tag", 0), 0, 255);
+            pt = new Mid360Point(x, y, z, refl, tag);
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3)
+        {
+            float x = el[0].TryGetSingle(out var vx) ? vx : 0f;
+            float y = el[1].TryGetSingle(out var vy) ? vy : 0f;
+            float z = el[2].TryGetSingle(out var vz) ? vz : 0f;
+            byte refl = el.GetArrayLength() >= 4 && el[3].TryGetInt32(out var vr)
+                ? (byte)Math.Clamp(vr, 0, 255)
+                : (byte)((x == 0f && y == 0f && z == 0f) ? 0 : 100);
+            byte tag = el.GetArrayLength() >= 5 && el[4].TryGetInt32(out var vt)
+                ? (byte)Math.Clamp(vt, 0, 255)
+                : (byte)0;
+            pt = new Mid360Point(x, y, z, refl, tag);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryReadVector3Property(JsonElement obj, string propName, out Vector3 value)
+    {
+        value = Vector3.Zero;
+        if (!obj.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
+            return false;
+        value = new Vector3(
+            ReadSingleProperty(el, "x", 0f),
+            ReadSingleProperty(el, "y", 0f),
+            ReadSingleProperty(el, "z", 0f));
+        return true;
+    }
+
+    private static float ReadSingleProperty(JsonElement obj, string name, float fallback) =>
+        obj.TryGetProperty(name, out var el) && el.TryGetSingle(out var v) && float.IsFinite(v) ? v : fallback;
+
+    private static int ReadInt32Property(JsonElement obj, string name, int fallback) =>
+        obj.TryGetProperty(name, out var el) && el.TryGetInt32(out var v) ? v : fallback;
+
+    private static uint ReadUInt32Property(JsonElement obj, string name, uint fallback) =>
+        obj.TryGetProperty(name, out var el) && el.TryGetUInt32(out var v) ? v : fallback;
+
+    private static ulong ReadUInt64Property(JsonElement obj, string name, ulong fallback)
+    {
+        if (!obj.TryGetProperty(name, out var el)) return fallback;
+        if (el.TryGetUInt64(out var u)) return u;
+        if (el.TryGetInt64(out var i) && i >= 0) return (ulong)i;
+        if (el.TryGetDouble(out var d) && double.IsFinite(d) && d >= 0) return (ulong)Math.Min(d, ulong.MaxValue);
+        return fallback;
+    }
 
     internal SessionContextSnapshot GetSessionContext()
     {
@@ -452,12 +658,55 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         _hostedBeacon = packet;
         _lanDiscovery.StartBroadcasting(() => _hostedBeacon, lanVisible: req.LanVisible && !_options.LoopbackOnly);
+        _lanWebServer?.SetHostedRoomInfo(BuildHostedLanRoomInfo(packet, req));
     }
 
     internal void HandleLanStopHost()
     {
         _hostedBeacon = null;
         _lanDiscovery.StopBroadcasting();
+        _lanWebServer?.SetHostedRoomInfo(null);
+    }
+
+    private LanRoomInfoPayload BuildHostedLanRoomInfo(LanBeaconPacket packet, LanHostRoomPayload req)
+    {
+        string venueId;
+        lock (_stateGate) venueId = _venueId;
+        var formatLabel = !string.IsNullOrWhiteSpace(req.Format)
+            ? req.Format.Trim()
+            : packet.Format switch
+            {
+                MatchFormat.Rmuc7v7 => "7V7",
+                MatchFormat.Rmul3v3 => "3V3",
+                MatchFormat.Rmul1v1 => "1V1",
+                _ => "LAB"
+            };
+        var maxMembers = packet.Format switch
+        {
+            MatchFormat.Rmuc7v7 => 14,
+            MatchFormat.Rmul3v3 => 6,
+            MatchFormat.Rmul1v1 => 2,
+            _ => 14
+        };
+        var activeClientId = _lease.GetStateForClient(string.Empty).ActiveControllerClientId;
+        return new LanRoomInfoPayload(
+            RoomId: packet.RoomId,
+            RoomCode: string.IsNullOrWhiteSpace(packet.RoomCode) ? "000000" : packet.RoomCode.Trim(),
+            RoomName: packet.RoomName,
+            HostName: ResolveSystemUserName() ?? "SimMaster Host",
+            HostPeerId: string.IsNullOrWhiteSpace(activeClientId) ? "lan-host" : activeClientId,
+            ArenaId: ArenaMapMetadata.GetArenaIdString(packet.MapId),
+            VenueId: venueId,
+            Format: formatLabel,
+            MemberCount: packet.MemberCount,
+            PlayerCount: packet.MemberCount,
+            MaxMembers: maxMembers,
+            HasPassword: packet.HasPassword,
+            AllowDirectControl: _lobbyRules.AllowDirectControl,
+            Source: "lan-ws",
+            LanPort: packet.Port,
+            AppVersion: EngineProtocolConstants.EngineVersion,
+            LastSeenMs: packet.SentUnixMs);
     }
 
     internal async Task HandleNetRelayFrameAsync(string senderClientId, EngineNetRelayPayload? relay, CancellationToken ct)
@@ -546,6 +795,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return;
 
         _disposed = true;
+        _mcu.CdcChannelsChanged -= OnMcuCdcChannelsChanged;
         CancelDisconnectGraceTimer();
 
         var shutdownTasks = new List<Task>(4)

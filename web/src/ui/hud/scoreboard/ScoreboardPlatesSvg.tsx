@@ -237,7 +237,7 @@ export function OfficialOutpostRing({
   );
 }
 
-/** Three-compartment brushed-metal scoreboard plate (`316×86`, score wings flush at y=84, clock bottom at y=86). */
+/** Three-compartment brushed-metal scoreboard plate (`296×70`, wings centered at y=40, clock bottom at y=68.5). */
 export function OfficialScoreboardPlateSvg({
   redScore,
   blueScore,
@@ -261,10 +261,10 @@ export function OfficialScoreboardPlateSvg({
 
   return (
     <svg
-      width="316"
-      height="86"
-      viewBox="0 0 316 86"
-      className={`pointer-events-auto relative z-10 -mb-[2px] block shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
+      width="296"
+      height="70"
+      viewBox="0 0 296 70"
+      className={`pointer-events-auto relative z-10 block shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={handleContextMenu}
       data-scoreboard-plate="true"
       aria-label={`比分 ${redScore} 比 ${blueScore} · ${clockText}`}
@@ -281,41 +281,41 @@ export function OfficialScoreboardPlateSvg({
         </linearGradient>
       </defs>
 
-      {/* Top round trapezoid (y = 0..22) */}
+      {/* Top round crown trapezoid (y = 0..16, centered cleanly over clock & inner wing shoulders — matches Official p03/p07, clears Emblems) */}
       <polygon
-        points="0,0 316,0 299,22 17,22"
+        points="48,0 248,0 236,16 60,16"
         fill="url(#sb-top-metal)"
-        stroke="rgba(139,151,166,0.36)"
-        strokeWidth="1.1"
+        stroke="rgba(139,151,166,0.38)"
+        strokeWidth="1.0"
       />
       <text
-        x="158"
-        y="11.2"
+        x="148"
+        y="8.4"
         textAnchor="middle"
         dominantBaseline="central"
         fill="#C8D2DE"
-        fontSize="12.5"
+        fontSize="11.2"
         fontWeight="600"
         fontFamily='"Microsoft YaHei UI", sans-serif'
       >
         {roundText}
       </text>
 
-      {/* Left wing (red score, bottom flush at y = 84) */}
+      {/* Left wing (red score, y = 16..64, centerY = 40 aligned with Emblems/Base/Outpost) */}
       <polygon
-        points="11,21.5 65,21.5 83,83.2 29,83.2"
+        points="10,16 64,16 79,64 25,64"
         fill="url(#sb-dark-bezel)"
         stroke="#9AA8B8"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         data-score-wing="red"
       />
       <text
-        x="47"
-        y="53"
+        x="44.5"
+        y="40.2"
         textAnchor="middle"
         dominantBaseline="central"
         fill="#F4F7FA"
-        fontSize="26"
+        fontSize="23.5"
         fontWeight="900"
         fontStyle="italic"
         fontFamily='"Consolas", "Cascadia Mono", monospace'
@@ -323,21 +323,21 @@ export function OfficialScoreboardPlateSvg({
         {redScore}
       </text>
 
-      {/* Right wing (blue score, bottom flush at y = 84) */}
+      {/* Right wing (blue score, y = 16..64, centerY = 40 aligned with Emblems/Base/Outpost) */}
       <polygon
-        points="251,21.5 305,21.5 287,83.2 233,83.2"
+        points="232,16 286,16 271,64 217,64"
         fill="url(#sb-dark-bezel)"
         stroke="#9AA8B8"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         data-score-wing="blue"
       />
       <text
-        x="269"
-        y="53"
+        x="251.5"
+        y="40.2"
         textAnchor="middle"
         dominantBaseline="central"
         fill="#F4F7FA"
-        fontSize="26"
+        fontSize="23.5"
         fontWeight="900"
         fontStyle="italic"
         fontFamily='"Consolas", "Cascadia Mono", monospace'
@@ -345,28 +345,28 @@ export function OfficialScoreboardPlateSvg({
         {blueScore}
       </text>
 
-      {/* Center clock trapezoid (extends cleanly 2px below baseline to y = 86) */}
+      {/* Center clock trapezoid (y = 16..68.5, sleek official 4.5px hero notch below wings) */}
       <polygon
-        points="72,21.5 244,21.5 227,84.4 89,84.4"
+        points="70,16 226,16 211,68.5 85,68.5"
         fill="url(#sb-dark-bezel)"
         stroke={isUrgent ? 'rgba(255,88,83,0.40)' : 'rgba(207,250,244,0.34)'}
-        strokeWidth="3.2"
+        strokeWidth="3.0"
         data-score-clock-plate="true"
       />
       <polygon
-        points="72,21.5 244,21.5 227,84.4 89,84.4"
+        points="70,16 226,16 211,68.5 85,68.5"
         fill="none"
         stroke={isUrgent ? '#FF5853' : '#B9D6E2'}
-        strokeWidth="1.6"
+        strokeWidth="1.5"
       />
       <text
-        x="158"
-        y="46"
+        x="148"
+        y="36.5"
         textAnchor="middle"
         dominantBaseline="central"
         fill={isUrgent ? '#FF5853' : '#CFFAF4'}
         className={isUrgent ? 'animate-pulse' : undefined}
-        fontSize="28"
+        fontSize="25.5"
         fontWeight="800"
         fontFamily='"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif'
         style={{ fontVariantNumeric: 'tabular-nums' }}
@@ -374,12 +374,12 @@ export function OfficialScoreboardPlateSvg({
         {clockText}
       </text>
       <text
-        x="158"
-        y="71.5"
+        x="148"
+        y="57.2"
         textAnchor="middle"
         dominantBaseline="central"
         fill={phaseSubColor}
-        fontSize="12"
+        fontSize="11"
         fontWeight="600"
         fontFamily='"Microsoft YaHei UI", sans-serif'
       >

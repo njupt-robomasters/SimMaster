@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SimMaster.Core.Platform;
 namespace SimMaster.Core;
 
@@ -123,6 +124,11 @@ public sealed record UserDataPaths(
         if (!string.IsNullOrWhiteSpace(repoRoot))
         {
             var plat = PlatformServices.Name;
+            var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            var ridPrefix = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+            var rid = $"{ridPrefix}-{arch}";
+            candidates.Add(Path.Combine(repoRoot, "backend", ".artifacts", "render", rid, exeName));
+            candidates.Add(Path.Combine(repoRoot, "backend", "SimRender", "build", "out", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "runtime", "render", exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "SimRender", exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "intermediate", "cmake", exeName));

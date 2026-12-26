@@ -5,7 +5,7 @@ import {
   DEFAULT_GOSSIP_INTERVAL_MS, DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HOST_TIMEOUT_MS, DEFAULT_OWNER_CHALLENGE_TTL_MS,
   buildCheckpointSnapshot, cloneCheckpoint, createInitialMigrationState,
-  encodeMigrationFrame, isValidEpoch, snapshotFromState,
+  encodeMigrationFrame, isValidEpoch, rewriteMembersForAuthority, snapshotFromState,
   type AuthoritativeRoomCheckpoint, type HostCheckpointMessage,
   type HostMigrationControllerCallbacks, type HostMigrationControllerOptions,
   type MeshReachabilityMessage, type MigrationControlMessage, type MigrationRuntimeState,
@@ -163,6 +163,117 @@ export class HostMigrationController {
     if (seq > this.state.lastWorldSeq) this.state.lastWorldSeq = seq;
   }
 
+  /**
+   * Updates `selfPeerId` (and matching host peer references if locally acting host) once the
+   * underlying transport assigns its final peer identifier prior to any `onPeerJoin` delivery.
+   */
+  updateSelfPeerId(nextSelfPeerId: string): void {
+    const s = this.state;
+    if (!s.active || !nextSelfPeerId || s.selfPeerId === nextSelfPeerId) return;
+    const prevSelfPeerId = s.selfPeerId;
+    s.selfPeerId = nextSelfPeerId;
+    if (s.actingHostPeerId === prevSelfPeerId) s.actingHostPeerId = nextSelfPeerId;
+    if (s.originalHostPeerId === prevSelfPeerId) s.originalHostPeerId = nextSelfPeerId;
+    if (s.latestCheckpoint) {
+      s.latestCheckpoint.members = s.latestCheckpoint.members.map((m) =>
+        m.peerId === prevSelfPeerId ? { ...m, peerId: nextSelfPeerId } : m,
+      );
+    }
+  }
+
+  /**
+   * Immediately binds the responding host peer as the initial acting host upon Ch3 `HelloResp`
+   * acceptance so ordered Ch3 `host_checkpoint` and `roomMeta` packets are never dropped if Ch1
+   * `host_heartbeat` is delayed or lost. Strictly a no-op once an acting host or epoch is established.
+   */
+  bindInitialActingHostFromHandshake(
+    hostPeerId: string,
+    options?: { authorityEpoch?: number; hostPublicId?: string | null; originalHostPublicId?: string | null },
+  ): boolean {
+    const s = this.state;
+    if (!s.active || this.isLocalActingHost() || !hostPeerId) return false;
+    if (s.actingHostPeerId !== null || s.authorityEpoch > 0) return false;
+
+    const now = this.nowFn();
+    s.actingHostPeerId = hostPeerId;
+    s.authorityEpoch = Math.max(1, options?.authorityEpoch ?? 1);
+    if (options?.hostPublicId) s.actingHostPublicId = options.hostPublicId;
+    if (!s.originalHostPublicId && options?.originalHostPublicId) {
+      s.originalHostPublicId = options.originalHostPublicId;
+    }
+    s.lastHostHeartbeatMs = now;
+    s.lastTransitionAtMs = now;
+    this.callbacks.onAuthorityChanged?.(this.getSnapshot(), false);
+    return true;
+  }
+
+  /**
+   * Voluntarily transfers authoritative room ownership from the current acting host to a verified
+   * online peer using an ordered Ch3 `host_handover_snapshot` with monotonic epoch increment.
+   */
+  transferAuthorityToPeer(
+    targetPeerId: string,
+    targetPublicId: string,
+    targetDisplayName?: string,
+  ): boolean {
+    const s = this.state;
+    if (!s.active || !this.isLocalActingHost() || s.mutationFrozen) return false;
+    if (!targetPeerId || targetPeerId === s.selfPeerId || !targetPublicId) return false;
+
+    const now = this.nowFn();
+    const nextEpoch = s.authorityEpoch + 1;
+    s.checkpointSeq += 1;
+    const handoverCheckpoint = buildCheckpointSnapshot(
+      s,
+      nextEpoch,
+      now,
+      this.callbacks.captureCheckpointState(),
+    );
+    handoverCheckpoint.originalHostPublicId = targetPublicId;
+    handoverCheckpoint.members = rewriteMembersForAuthority({
+      members: handoverCheckpoint.members,
+      originalHostPublicId: targetPublicId,
+      selfPeerId: s.selfPeerId,
+      localHasEngine: this.callbacks.getLocalHasEngine(),
+      newActingHostPeerId: targetPeerId,
+      newActingHostPublicId: targetPublicId,
+      newActingHostDisplayName: targetDisplayName,
+    });
+    s.latestCheckpoint = cloneCheckpoint(handoverCheckpoint);
+
+    Object.assign(s, {
+      authorityEpoch: nextEpoch,
+      originalHostPublicId: targetPublicId,
+      originalHostPeerId: targetPeerId,
+      actingHostPeerId: targetPeerId,
+      actingHostPublicId: targetPublicId,
+      status: 'normal',
+      unreachablePeerIds: [],
+      lastHostHeartbeatMs: now,
+      lastTransitionAtMs: now,
+    });
+
+    this.sendControl(
+      3,
+      {
+        type: 'host_handover_snapshot',
+        authorityEpoch: nextEpoch,
+        targetOwnerPeerId: targetPeerId,
+        targetOwnerPublicId: targetPublicId,
+        fromActingHostPeerId: s.selfPeerId,
+        checkpoint: handoverCheckpoint,
+      },
+      targetPeerId,
+    );
+    this.callbacks.applyCheckpointState(cloneCheckpoint(handoverCheckpoint));
+    this.emitEvent(
+      'host-migrated',
+      `Host authority transferred to ${targetDisplayName || targetPublicId} (epoch ${nextEpoch}).`,
+    );
+    this.callbacks.onAuthorityChanged?.(this.getSnapshot(), false);
+    return true;
+  }
+
   broadcastCheckpoint(targetPeerId?: string): AuthoritativeRoomCheckpoint | null {
     const s = this.state;
     if (!s.active || !this.isLocalActingHost() || s.mutationFrozen) return null;
@@ -173,11 +284,11 @@ export class HostMigrationController {
     return cloneCheckpoint(cp);
   }
 
-  broadcastHostHeartbeat(targetPeerId?: string): void {
+  broadcastHostHeartbeat(targetPeerId?: string, channel: DataChannelIndex = 1): void {
     const s = this.state;
     if (!s.active || !this.isLocalActingHost()) return;
     this.sendControl(
-      1,
+      channel,
       {
         type: 'host_heartbeat',
         hostPeerId: s.selfPeerId,
@@ -227,7 +338,8 @@ export class HostMigrationController {
           this.callbacks.onAuthorityChanged?.(this.getSnapshot(), true);
         }
       }
-      this.broadcastHostHeartbeat(peerId);
+      // Send initial attach heartbeat on ordered Ch3 BEFORE checkpoint to eliminate Ch1 vs Ch3 race.
+      this.broadcastHostHeartbeat(peerId, 3);
       this.broadcastCheckpoint(peerId);
     } else if (s.originalHostPublicId && s.originalHostPublicId === s.selfPublicId && s.actingHostPeerId === peerId) {
       this.requestOriginalHostReturn(peerId);

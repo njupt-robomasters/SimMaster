@@ -34,7 +34,7 @@ import {
 
 /** Official 4:3 Auto-Aim default horizontal FOV (`AppSettings.DefaultAutoAimFovDeg = 45°`). */
 export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = 45.0;
-export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 12.0;
+export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 32.0;
 export const WEB_AUTO_AIM_17MM_SPEED_MPS = 25.0;
 export const WEB_AUTO_AIM_42MM_SPEED_MPS = 15.0;
 const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
@@ -405,7 +405,7 @@ interface CandidateEntry {
 /**
  * Web Simple Auto-Aim for Web Direct Control mode (RMB hold or Auto-Aim toggle):
  * 1. Scans alive enemy robots, enemy outposts/bases, and active lit power rune blades inside the
- *    robot's industrial/FPV camera frustum (default `56°` FOV, `<= 12 m` range).
+ *    robot's industrial/FPV camera frustum (default `45°` FOV, `<= 32 m` range matching 28m RMUC + 4s flight).
  * 2. Preserves lock on the currently tracked target (including during Power Rune blanking windows)
  *    matching native `IdealAutoAimer.Acquire`.
  * 3. Solves ballistic lead + gravity drop compensation (`25 m/s` 17mm or `15 m/s` 42mm, gravity +

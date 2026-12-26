@@ -1189,6 +1189,8 @@ export class RobotVisualRigManager {
         this.rebuildInstanceVisual(inst, r, wantPlaceholder ? null : profile ?? null);
       }
 
+      inst.root.userData.robotId = r.robotId;
+      inst.root.userData.isLocalPlayer = Boolean(r.isLocalPlayer);
       mujocoPosToThree(r.position, inst.root.position);
       mujocoQuatToThree(r.orientation, inst.root.quaternion);
 
@@ -1276,6 +1278,8 @@ export class RobotVisualRigManager {
   ): RobotInstance {
     const root = new THREE.Group();
     root.name = `Robot_${robot.robotId}`;
+    root.userData.robotId = robot.robotId;
+    root.userData.isLocalPlayer = Boolean(robot.isLocalPlayer);
     const visualContainer = new THREE.Group();
     root.add(visualContainer);
 

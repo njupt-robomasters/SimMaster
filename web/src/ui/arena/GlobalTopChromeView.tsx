@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import type { RenderBackendId } from '@/contracts';
+import type {
+  ControlSource,
+  McuBoardTelemetry,
+  RenderBackendId,
+  SimPerformanceStats,
+} from '@/contracts';
 import type { RobotParameters } from '@/sim/types';
 import { useAppStore } from '@/store';
 import { SM_THEME, useHudScale } from './arenaTheme';
 import { QuickAudioPopover } from './QuickAudioPopover';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
-import { QuickSimPopover } from './QuickSimPopover';
+import { getMcuRtfColor, QuickSimPopover } from './QuickSimPopover';
 
 export type TopChromePopoverId = 'none' | 'sim' | 'graphics' | 'audio';
 
@@ -20,6 +25,9 @@ export interface GlobalTopChromeViewProps {
   onRobotAction?: (action: 'upright-robot' | 'return-to-spawn') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
   onToggleAimbotPreview?: () => void;
+  controlSourceOverride?: ControlSource;
+  mcuBoardsOverride?: McuBoardTelemetry[];
+  perfStatsOverride?: SimPerformanceStats;
   /** Disable fixed top-right anchor when embedded inside a custom container */
   inline?: boolean;
   className?: string;
@@ -49,6 +57,9 @@ export function GlobalTopChromeView({
   onRobotAction,
   onDirectParamsChange,
   onToggleAimbotPreview,
+  controlSourceOverride,
+  mcuBoardsOverride,
+  perfStatsOverride,
   inline = false,
   className = '',
 }: GlobalTopChromeViewProps) {
@@ -78,8 +89,12 @@ export function GlobalTopChromeView({
 
   const renderStats = useAppStore((s) => s.renderStats);
   const renderQuality = useAppStore((s) => s.renderQuality);
-  const controlSource = useAppStore((s) => s.controlSource);
-  const mcuBoards = useAppStore((s) => s.mcuBoards);
+  const storePerfStats = useAppStore((s) => s.perfStats);
+  const perfStats = perfStatsOverride ?? storePerfStats;
+  const storeControlSource = useAppStore((s) => s.controlSource);
+  const controlSource = controlSourceOverride ?? storeControlSource;
+  const storeMcuBoards = useAppStore((s) => s.mcuBoards);
+  const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
   const audioConfig = useAppStore((s) => s.audioConfig);
   const blockingModalOpen = useAppStore(
     (s) =>
@@ -154,10 +169,16 @@ export function GlobalTopChromeView({
   const isHikvisionMode =
     renderQuality.previewAimbotCamera ||
     renderQuality.mainImaging.ispProfile === 'hikvision-low-exp';
-  const mcuRate =
-    controlSource === 'mcu' && mcuBoards.length > 0
-      ? `${mcuBoards[0].simSpeedRatio.toFixed(2)}×`
+  const mcuRtfValue =
+    controlSource === 'mcu'
+      ? perfStats.engineBackend === 'local-dotnet-mujoco'
+        ? perfStats.localRobotTimeScale
+        : mcuBoards.length > 0
+          ? (mcuBoards.find((b) => b.running) ?? mcuBoards[0]).simSpeedRatio
+          : null
       : null;
+  const mcuRate = mcuRtfValue !== null ? `${mcuRtfValue.toFixed(2)}×` : null;
+  const mcuRateColor = mcuRtfValue !== null ? getMcuRtfColor(mcuRtfValue) : SM_THEME.greenBright;
 
   const audioTooltip = audioConfig.enabled
     ? `音频设置 · 音效 ${Math.round(audioConfig.sfxVolume * 100)}% · 背景音乐 ${Math.round(
@@ -207,7 +228,11 @@ export function GlobalTopChromeView({
             />
             <span>战车与操控</span>
             {mcuRate && (
-              <span className="font-mono text-[10.8px] font-bold text-[#36D97C]">
+              <span
+                className="font-mono text-[10.8px] font-bold"
+                style={{ color: mcuRateColor }}
+                data-mcu-rtf-badge
+              >
                 {mcuRate}
               </span>
             )}

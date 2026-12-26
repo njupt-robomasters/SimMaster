@@ -75,7 +75,7 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
         return float4(display(saturate((.04 + .72 * gridCol) * max(v.light, 0.78))), 1);
     }
     float4 baseSample=BaseMap.Sample(BaseMap_sampler,robotUv(v.uv, v.boneSlot));
-    clip(tint.a<.99 ? baseSample.a-.5 : 1.);
+    float cutoutAlpha=sampleCutoutAlpha(baseSample.a);
     float3 textureColor=baseSample.rgb;
     // Keep high-contrast artwork on white materials while previewing solid swatches
     // without the darkening caused by the scene's PBR texture maps.
@@ -97,9 +97,9 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
         // Exposure uses the same shutter and analogue gain as the PBR camera. Keep
         // emitter radiance linear until after integration, including the armour LEDs.
         float3 radiance = base * v.light + glow;
-        return float4(display(aces(radiance * 100. * optics.x)), 1);
+        return float4(display(aces(radiance * 100. * optics.x)), cutoutAlpha);
     }
     if (v.boneSlot > 0u) glow /= max(emission.a, 1.);
     float3 solid=.032+.63*saturate(base)+.12*sqrt(saturate(base));
-    return float4(display(saturate(solid*v.light+glow)),1);
+    return float4(display(saturate(solid*v.light+glow)), cutoutAlpha);
 }

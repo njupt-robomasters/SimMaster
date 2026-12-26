@@ -100,7 +100,28 @@ float3 robotLedColor(float4 robot, bool auxiliary) {
     }
     return teamColor(uint(robot.x)) * robot.y;
 }
-float3 healthBarColor(float4 robot, float lateral, bool areaLight) {
+float aaLess(float value, float threshold, float fp) {
+    if (fp <= 0.) return value < threshold ? 1. : 0.;
+    float w = max(fp * .75, 1e-4);
+    return 1. - smoothstep(threshold - w, threshold + w, value);
+}
+float aaBand(float dist, float halfWidth, float fp) {
+    if (fp <= 0.) return dist < halfWidth ? 1. : 0.;
+    float w = max(fp * .75, 1e-4);
+    float coverage = saturate(halfWidth / max(w, 1e-4));
+    float edge = 1. - smoothstep(max(halfWidth - w, 0.), halfWidth + w, dist);
+    return edge * coverage;
+}
+float aaPulse(float phase, float duty, float fp) {
+    if (fp <= 0.) return step(frac(phase), duty);
+    float w = max(fp * .75, 1e-4);
+    float f = frac(phase);
+    float rise = smoothstep(0., w, f);
+    float fall = 1. - smoothstep(duty - w, duty + w, f);
+    float nyquist = smoothstep(.30, .60, fp);
+    return lerp(rise * fall, duty, nyquist);
+}
+float3 healthBarColor(float4 robot, float lateral, bool areaLight, float lateralFp = 0.) {
     uint state = uint(robot.w);
     if (state == 3u || state == 8u) return rearYellow;
     if (state == 4u || robot.z <= 0.) return 0.;
@@ -113,7 +134,9 @@ float3 healthBarColor(float4 robot, float lateral, bool areaLight) {
         float sweep = frac(renderClockSec.x / 1.1 - position / robot.z);
         color *= .58 + 1.25 * (1. - smoothstep(.02, .39, sweep));
     }
-    return color * (1. - smoothstep(robot.z - .004, robot.z + .004, position));
+    float posFp = green ? .5 * lateralFp : lateralFp;
+    float halfBand = (posFp > 0. && !calibratedCamera()) ? max(posFp * .75, .004) : .004;
+    return color * (1. - smoothstep(robot.z - halfBand, robot.z + halfBand, position));
 }
 // The GGX slope parameter is roughness squared. Add the widest projected
 // normal variance to its second moment, including unresolved hard edges.
@@ -180,7 +203,7 @@ float3 coreLight(uint team, uint role, uint slot, float3 p) {
     }
     return color*step(frac(temporal.w*hz),.49999);
 }
-float rotorLight(uint team, float arm, float3 p) {
+float rotorLight(uint team, float arm, float3 p, float3 localFp = 0.) {
     float4 state=energyState[team];
     float2 delta=float2((p.x-p.z)*.70710678,p.y-2.597);
     uint armIndex=min(uint(arm),5u);
@@ -196,39 +219,90 @@ float rotorLight(uint team, float arm, float3 p) {
     }
     if(!manual && state.x==0) return 0;
     float2 radial=float2(sin(arm*1.256637),cos(arm*1.256637));
-    float along=dot(delta,radial), across=abs(dot(delta,float2(radial.y,-radial.x)));
-    float radius=length(delta-.698*radial);
+    float2 tangent=float2(radial.y,-radial.x);
+    float along=dot(delta,radial), across=abs(dot(delta,tangent));
+    float2 rVec=delta-.698*radial;
+    float radius=length(rVec);
+    bool useAA = !calibratedCamera() && any(localFp > 0.);
+    float2 deltaFp = useAA ? float2((localFp.x + localFp.z) * .70710678, localFp.y) : float2(0., 0.);
+    float alongFp = useAA ? dot(abs(radial), deltaFp) : 0.;
+    float acrossFp = useAA ? dot(abs(tangent), deltaFp) : 0.;
+    float2 rDir = radius > 1e-5 ? abs(rVec) / radius : float2(.70710678, .70710678);
+    float radiusFp = useAA ? dot(rDir, deltaFp) : 0.;
     if(manual) {
         if(!stage) return 0;
         if(stage==4) return 1.;
-        if(stage==3) return radius>.132 || radius<.032 ? 1. : 0.;
-        if(radius<.155) return radius<.026 || abs(radius-.136)<.012 ||
-            (stage==2 && (abs(radius-.074)<.012 || min(across,abs(along-.698))<.008)) ? 1. : 0.;
-        return step(frac((along+across*.8)*7.),.42);
+        if(stage==3) {
+            if(!useAA) return radius>.132 || radius<.032 ? 1. : 0.;
+            float inner = aaLess(radius, .032, radiusFp);
+            float outer = 1. - aaLess(radius, .132, radiusFp);
+            return max(inner, outer);
+        }
+        float inDisk = useAA ? aaLess(radius, .155, radiusFp) : (radius < .155 ? 1. : 0.);
+        float diskVal = 0.;
+        if(inDisk > 0.) {
+            float m = max(aaLess(radius, .026, radiusFp), aaBand(abs(radius - .136), .012, radiusFp));
+            if(stage==2) {
+                float ring2 = aaBand(abs(radius - .074), .012, radiusFp);
+                float crossX = aaBand(across, .008, acrossFp);
+                float crossY = aaBand(abs(along - .698), .008, alongFp);
+                m = max(m, max(ring2, max(crossX, crossY)));
+            }
+            diskVal = m;
+        }
+        float stripeVal = aaPulse((along + across * .8) * 7., .42, (alongFp + acrossFp * .8) * 7.);
+        return lerp(stripeVal, diskVal, inDisk);
     }
     bool large=bladeState[team].y>0;
     if(stage==3) return 1.25;
-    if(large && along>.205 && along<.525 && across<.028) {
-        float segment=(along-.205)/.064;
-        return floor(segment)<state.w && frac(segment)<.83 ? 1.3 : .015;
+    if(large && along>.205-alongFp && along<.525+alongFp && across<.028+acrossFp) {
+        float boxMask = useAA
+            ? (1. - aaLess(along, .205, alongFp)) * aaLess(along, .525, alongFp) * aaLess(across, .028, acrossFp)
+            : (along > .205 && along < .525 && across < .028 ? 1. : 0.);
+        if(boxMask > .001) {
+            float segment = (along - .205) / .064;
+            float segFp = alongFp / .064;
+            float litBar = (floor(segment) < state.w) ? aaPulse(segment, .83, segFp) : 0.;
+            float segVal = lerp(.015, 1.3, litBar);
+            if(!useAA || boxMask >= .999) return segVal;
+            float bg = stage == 2 ? .85 : (stage == 0 ? 0. : .025 + 1.2 * (1. - smoothstep(.24, .42, frac((along + across * .92) * 8. - temporal.w * 3.2))));
+            return lerp(bg, segVal, boxMask);
+        }
     }
     if(!stage) return 0;
     if(stage==2) return .85;
-    if(radius<.155) {
-        bool crosshair=large && (abs(radius-.074)<.007 || min(across,abs(along-.698))<.005);
-        return radius<.019 || abs(radius-.138)<.009 || crosshair ? 1.4 : .015;
+    float inDisk = useAA ? aaLess(radius, .155, radiusFp) : (radius < .155 ? 1. : 0.);
+    float flow = frac((along + across * .92) * 8. - temporal.w * 3.2);
+    float bladeVal = .025 + 1.2 * (1. - smoothstep(.24, .42, flow));
+    if(inDisk <= .001) return bladeVal;
+    float m = max(aaLess(radius, .019, radiusFp), aaBand(abs(radius - .138), .009, radiusFp));
+    if(large) {
+        float ring2 = aaBand(abs(radius - .074), .007, radiusFp);
+        float crossX = aaBand(across, .005, acrossFp);
+        float crossY = aaBand(abs(along - .698), .005, alongFp);
+        m = max(m, max(ring2, max(crossX, crossY)));
     }
-    float flow=frac((along+across*.92)*8.-temporal.w*3.2);
-    return .025+1.2*(1.-smoothstep(.24,.42,flow));
+    float diskVal = lerp(.015, 1.4, m);
+    return lerp(bladeVal, diskVal, inDisk);
 }
-float3 propEmission(float4 source, float4 binding, float3 p) {
+float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.) {
     uint role=uint(binding.y), team=min(uint(binding.z),1u);
     if(role==0) return source.rgb*source.a;
     float4 tower=towerState[team];
+    bool useAA = !calibratedCamera() && any(localFp > 0.);
     if(role==14) {
         float2 offset=float2((p.x-p.z)*.70710678,p.y-2.597)-.698*float2(sin(binding.w*1.256637),cos(binding.w*1.256637));
-        if(length(offset)>.151) return 0;
-        return source.rgb*source.a*rotorLight(team,binding.w,p);
+        float dist=length(offset);
+        float mask = 1.;
+        if(useAA) {
+            float2 deltaFp=float2((localFp.x+localFp.z)*.70710678,localFp.y);
+            float2 dir=dist>1e-5 ? abs(offset)/dist : float2(.70710678,.70710678);
+            mask = aaLess(dist, .151, dot(dir, deltaFp));
+            if(mask<=.001) return 0;
+        } else if(dist>.151) {
+            return 0;
+        }
+        return source.rgb*source.a*rotorLight(team,binding.w,p,localFp)*mask;
     }
     if(role==11) return source.rgb*source.a;
     if(role==12) return 0;
@@ -236,33 +310,46 @@ float3 propEmission(float4 source, float4 binding, float3 p) {
     if(role==10) return 0;
     if(role==5 || role==6) return source.rgb*source.a;
     if(role>=7 && role<=9) return 18.*coreLight(team,role,uint(binding.w),p);
-    if(role==1) return source.rgb*source.a*rotorLight(team,binding.w,p);
+    if(role==1) return source.rgb*source.a*rotorLight(team,binding.w,p,localFp);
     bool post=role==4 || role==16;
     float fraction=post ? tower.y : tower.x;
     float2 span=role==16 ? float2(.441,1.022) : role==3 ? float2(.7096,1.0086) : float2(.614,1.03);
     float height=saturate((p.y-span.x)/(span.y-span.x));
+    float heightFp=useAA ? localFp.y/max(span.y-span.x,1e-4) : 0.;
     if(role==3) {
         if(fraction<=0) return 0;
-        float lit=1.-smoothstep(fraction-.018,fraction+.012,height);
+        float halfLo=max(.018,heightFp*.75);
+        float halfHi=max(.012,heightFp*.75);
+        float lit=1.-smoothstep(fraction-halfLo,fraction+halfHi,height);
         float bleed=exp2(-28.*max(0.,height-fraction))*.24;
         float3 baseCol=teamColor(team);
         float3 hotCore=team==0 ? float3(.15,.08,.05) : float3(.05,.12,.15);
         return (baseCol*(lit+bleed)+hotCore*lit)*source.a;
     }
-    if(fraction<=0 || (role!=4 && role!=15 && height>fraction)) return 0;
-    return teamColor(post ? uint(propClock[team+1] + 0.5) : team)*source.a;
+    if(fraction<=0) return 0;
+    float stripCov=1.;
+    if(role!=4 && role!=15) {
+        if(useAA) {
+            stripCov=aaLess(height, fraction, heightFp);
+            if(stripCov<=.001) return 0;
+        } else if(height>fraction) {
+            return 0;
+        }
+    }
+    return teamColor(post ? uint(propClock[team+1] + 0.5) : team)*source.a*stripCov;
 }
 
-float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIndex) {
+float3 surfaceEmission(float4 source, float4 binding, float3 local, uint robotIndex, float3 localFp = 0.) {
     if (printedDeck(binding)) return 0;
     uint role = uint(binding.y);
     float3 light = 0;
     if (role == 17u || role == 19u || role == 20u) {
         float4 robot = robotLeds[robotIndex];
         float lateral = (local.z - binding.z) * binding.w;
-        light = source.a * (role == 19u ? healthBarColor(robot, lateral, false) : robotLedColor(robot, role == 20u));
+        float lateralFp = localFp.z * abs(binding.w);
+        light = source.a * (role == 19u ? healthBarColor(robot, lateral, false, lateralFp) : robotLedColor(robot, role == 20u));
     } else {
-        light = propEmission(source, binding, local);
+        light = propEmission(source, binding, local, localFp);
     }
     return light;
 }

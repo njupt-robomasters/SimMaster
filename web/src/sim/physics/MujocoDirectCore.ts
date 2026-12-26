@@ -40,6 +40,11 @@ import {
   queryGroundZ,
 } from './mujocoContactGuard';
 import { applyDirectController, stepDualYawFoldDriver } from './mujocoDirectController';
+import {
+  extractArenaColliderFromMujoco,
+  packDynamicPropTransforms,
+  type SerializedArenaColliderSnapshot,
+} from './ArenaBallisticsCollider';
 
 export {
   MAX_ANGULAR_SPEED_RAD_S,
@@ -76,6 +81,8 @@ export class MujocoDirectEngine {
   private guard: ContactGuardState = createInitialContactGuardState();
   private controller: DirectControllerState = createInitialDirectControllerState();
   private energy: ChassisEnergy2027 = new ChassisEnergy2027();
+  private dynamicPropGeomIds: number[] = [];
+  private lastDynamicPropTransforms: Float32Array | null = null;
 
   async ensureLoaded(): Promise<MainModule> {
     if (this.mujoco) return this.mujoco;
@@ -155,6 +162,8 @@ export class MujocoDirectEngine {
     this.model = null;
     this.activeManifest = null;
     this.bindings = createEmptyModelBindings();
+    this.dynamicPropGeomIds = [];
+    this.lastDynamicPropTransforms = null;
     this.energy.reset();
     this.guard.safeQposSnapshot = [];
     this.guard.hasSafeSnapshot = false;
@@ -213,11 +222,33 @@ export class MujocoDirectEngine {
       );
       captureSafeSnapshot(loadedData.qpos, this.bindings, this.guard);
 
+      const propJointBodyIds = new Set<number>();
+      for (let j = 0; j < loadedModel.njnt; j++) {
+        const jBody = loadedModel.jnt_bodyid[j];
+        if (!this.bindings.ownedBodyIds.has(jBody)) {
+          propJointBodyIds.add(jBody);
+        }
+      }
+      const extracted = extractArenaColliderFromMujoco(
+        mj,
+        loadedModel,
+        loadedData,
+        this.activeArenaId,
+        this.bindings.ownedBodyIds,
+        propJointBodyIds,
+      );
+      this.dynamicPropGeomIds = extracted.dynamicPropGeomIds;
+      this.lastDynamicPropTransforms =
+        this.dynamicPropGeomIds.length > 0
+          ? packDynamicPropTransforms(loadedData, this.dynamicPropGeomIds)
+          : null;
+
       return {
         type: 'scene-loaded',
         requestId: req.requestId,
         ok: true,
         mujocoVersion: typeof mj.mj_versionString === 'function' ? mj.mj_versionString() : 'wasm',
+        arenaCollider: extracted.snapshot,
       };
     } catch (err) {
       this.dispose();
@@ -294,6 +325,79 @@ export class MujocoDirectEngine {
     return this.buildStateResponse(0);
   }
 
+  /**
+   * Direct MuJoCo `mj_ray` query matching Native `MujocoArenaPhysicsWorld.Scene.cs:126-133`
+   * (`projectileQuery: true`: groups 0,1,3,4 enabled; driving hulls 2,5 excluded; shooter excluded).
+   * Used for automated headless 1:1 parity tests against `ArenaBallisticsCollider`.
+   */
+  castAuthoritativeProjectileRay(
+    origin: Vec3Tuple,
+    direction: Vec3Tuple,
+  ): { hit: boolean; distance: number; geomId: number } {
+    if (!this.mujoco || !this.model || !this.data || typeof this.mujoco.mj_ray !== 'function') {
+      return { hit: false, distance: -1, geomId: -1 };
+    }
+    const len = Math.hypot(direction.x, direction.y, direction.z);
+    if (len < 1e-8) return { hit: false, distance: -1, geomId: -1 };
+    const dx = direction.x / len;
+    const dy = direction.y / len;
+    const dz = direction.z / len;
+    const geomIdOut = new Int32Array(1);
+    const geomGroup = [1, 1, 0, 1, 1, 0];
+    let ox = origin.x;
+    let oy = origin.y;
+    let oz = origin.z;
+    let totalDist = 0;
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      geomIdOut[0] = -1;
+      const dist = this.mujoco.mj_ray(
+        this.model,
+        this.data,
+        [ox, oy, oz],
+        [dx, dy, dz],
+        geomGroup,
+        1,
+        this.bindings.baseBodyId,
+        geomIdOut,
+      );
+      if (!Number.isFinite(dist) || dist < 0) {
+        return { hit: false, distance: -1, geomId: -1 };
+      }
+      totalDist += dist;
+      const gid = geomIdOut[0];
+      if (gid >= 0 && this.bindings.ownedBodyIds.has(this.model.geom_bodyid[gid])) {
+        totalDist += 0.002;
+        ox = origin.x + dx * totalDist;
+        oy = origin.y + dy * totalDist;
+        oz = origin.z + dz * totalDist;
+        continue;
+      }
+      return { hit: true, distance: totalDist, geomId: gid };
+    }
+    return { hit: false, distance: -1, geomId: -1 };
+  }
+
+  /** Extracts current arena + prop collider snapshot directly from the live MuJoCo model. */
+  extractArenaColliderSnapshot(): SerializedArenaColliderSnapshot | null {
+    if (!this.mujoco || !this.model || !this.data) return null;
+    const propJointBodyIds = new Set<number>();
+    for (let j = 0; j < this.model.njnt; j++) {
+      const jBody = this.model.jnt_bodyid[j];
+      if (!this.bindings.ownedBodyIds.has(jBody)) {
+        propJointBodyIds.add(jBody);
+      }
+    }
+    return extractArenaColliderFromMujoco(
+      this.mujoco,
+      this.model,
+      this.data,
+      this.activeArenaId,
+      this.bindings.ownedBodyIds,
+      propJointBodyIds,
+    ).snapshot;
+  }
+
   private applyPoseAndSeedJoints(
     mj: MainModule,
     model: MjModel,
@@ -338,6 +442,7 @@ export class MujocoDirectEngine {
     this.controller.wantFold = false;
     this.controller.isSpinning = false;
     this.controller.spinDirection = 0;
+    this.controller.followYawRateRadS = 0;
     this.controller.coyoteTimer = 0.08;
     this.controller.jumpBufferTimer = 0;
 
@@ -440,6 +545,25 @@ export class MujocoDirectEngine {
       };
     }
 
+    let dynamicPropTransforms: Float32Array | undefined;
+    if (this.dynamicPropGeomIds.length > 0) {
+      const current = packDynamicPropTransforms(data, this.dynamicPropGeomIds);
+      const prev = this.lastDynamicPropTransforms;
+      let changed = !prev || prev.length !== current.length;
+      if (!changed && prev) {
+        for (let i = 0; i < current.length; i++) {
+          if (Math.abs(current[i] - prev[i]) > 1e-5) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        this.lastDynamicPropTransforms = new Float32Array(current);
+        dynamicPropTransforms = current;
+      }
+    }
+
     return {
       type: 'state',
       position: {
@@ -463,6 +587,7 @@ export class MujocoDirectEngine {
       isFolded: this.controller.foldState.folded,
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
+      dynamicPropTransforms,
       chassisPowerWatts: energySnap.powerW,
       bufferEnergyJ: energySnap.bufferJ,
       superCapEnergyJ: energySnap.capacitorJ,

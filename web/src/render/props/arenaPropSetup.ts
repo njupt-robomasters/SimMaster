@@ -137,7 +137,7 @@ export function createOpticalCrystalSleeveMaterial(
     normalScale: src.normalScale.clone(),
     transparent: true,
     depthWrite: false,
-    opacity: 0.44,
+    opacity: 0.30,
     roughness: 0.05,
     metalness: 0.02,
     clearcoat: 1.0,
@@ -146,7 +146,7 @@ export function createOpticalCrystalSleeveMaterial(
     envMapIntensity: 0.68,
     color: CRYSTAL_GLASS_TINT.clone(),
     emissive: (team === 0 ? TEAM_RED : TEAM_BLUE).clone(),
-    emissiveIntensity: 1.50,
+    emissiveIntensity: 0.72,
     emissiveMap: strip ? strip.emissiveTextures[strip.activeSlot] : null,
     alphaMap: strip ? strip.alphaTextures[strip.activeSlot] : null,
     side: THREE.FrontSide,
@@ -187,16 +187,16 @@ export function calibrateStructuralPropMaterial(mat: THREE.MeshStandardMaterial)
         mat.normalScale.set(0.12, 0.12);
         mat.envMapIntensity = 0.46;
       } else {
-        // Satin powder-coated dark steel skirt (`Base frame`): eff roughness ≈ 0.46
+        // Matte-satin powder-coated dark steel skirt (`Base frame`): eff roughness ≈ 0.51
         mat.color.setRGB(
-          Math.max(mat.color.r * 0.88, 0.015),
-          Math.max(mat.color.g * 0.88, 0.018),
-          Math.max(mat.color.b * 0.88, 0.024),
+          Math.max(mat.color.r * 0.84, 0.013),
+          Math.max(mat.color.g * 0.84, 0.016),
+          Math.max(mat.color.b * 0.84, 0.021),
         );
-        mat.roughness = THREE.MathUtils.clamp(Math.max(0.86, mat.roughness), 0.84, 0.90);
-        mat.metalness = 0.22;
+        mat.roughness = THREE.MathUtils.clamp(Math.max(0.94, mat.roughness), 0.92, 0.98);
+        mat.metalness = 0.16;
         mat.normalScale.set(0.11, 0.11);
-        mat.envMapIntensity = 0.38;
+        mat.envMapIntensity = 0.30;
       }
     } else if (mat.metalness <= 0.08) {
       // Matte-satin architectural team trim (`Station paint`): avoid ACES neon saturation blowout
@@ -232,6 +232,7 @@ export function calibrateStructuralPropMaterial(mat: THREE.MeshStandardMaterial)
   if (maxChan < 0.045) {
     const isMachinedFrame = name === 'Revised frame' || mat.metalness >= 0.30;
     const isTechCoreArm = name === 'Tech core housing';
+    const isBaseSupportCharcoal = name === 'Base support charcoal';
     const isSecondaryCharcoal = maxChan >= 0.022;
     if (isMachinedFrame) {
       // Anodized gunmetal machined framing & petal hinges (`Revised frame`)
@@ -253,6 +254,17 @@ export function calibrateStructuralPropMaterial(mat: THREE.MeshStandardMaterial)
       mat.roughness = 0.44;
       mat.metalness = 0.34;
       mat.envMapIntensity = 0.44;
+    } else if (isBaseSupportCharcoal) {
+      // Matte dark charcoal inner Base column collar & lower armor mount (`Base support charcoal`):
+      // keeps lower Base chassis crisp dark matte black without specular light wash from the inner core.
+      mat.color.setRGB(
+        Math.max(mat.color.r * 0.95, 0.008),
+        Math.max(mat.color.g * 0.95, 0.010),
+        Math.max(mat.color.b * 0.95, 0.014),
+      );
+      mat.roughness = 0.72;
+      mat.metalness = 0.10;
+      mat.envMapIntensity = 0.24;
     } else if (isSecondaryCharcoal) {
       // Secondary dark anodized charcoal panels & structural trim
       mat.color.setRGB(
@@ -330,13 +342,13 @@ export function prepareInteractivePropLightTarget(
     }
     cloned.transparent = true;
     cloned.depthWrite = false;
-    cloned.opacity = 0.44;
+    cloned.opacity = 0.30;
     cloned.roughness = 0.05;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = 0.68;
     cloned.color.copy(CRYSTAL_GLASS_TINT);
     cloned.emissive.copy(team === 0 ? TEAM_RED : TEAM_BLUE);
-    cloned.emissiveIntensity = 1.50;
+    cloned.emissiveIntensity = 0.72;
     cloned.side = THREE.FrontSide;
     cloned.polygonOffset = true;
     cloned.polygonOffsetFactor = 1;

@@ -8,7 +8,7 @@
 4. **发布前实图自检 + 交互态必测 + 举一反三（全程后台静默无弹窗）**：任何更新推送到预览服或桌面包前，必须用后台无头浏览器按改动面截关键页目检（无黑屏、无错位、零报错）；**凡涉及悬停提示（Hover Tooltip）、下拉框或浮层，必须真实模拟悬停/点击截交互态图核对锚点与边界防溢出**，发现一处错位须举一反三横扫全站同类浮层；若某路线连改两次仍达不到质感立即停手换方案。
 5. **沟通与活清单纪律**：收到您的每条消息先简短回一句确认收到；持续维护本五态活清单，大项目彻底完工并经您明确告知前**绝不归档清空**；研发期不打预发布版本标签，统一用提交短哈希。
 6. **防打断遗漏与归档核对**：用户可能随时反复打断插入新内容；每次被打断后先简短回复确认收到，并核对前序未完事项与新要求均已落盘归档，**严禁因打断而忽略或丢弃之前交代的任何事项**。
-7. **定死项与真链路独立 AI 闭环复查（防遗忘与偷工减料门禁）**：绝不轻信施工者自报和 mock 单测假绿！每轮合流发版前，须派独立复查子智能体对照原版 `SimMaster\src\`、所有已定死需求、真实端到端接线代码与实拍截图逐条核验（逐项给出 `已验实 / 缺漏 / 空壳` 结论），彻底杜绝“说过但漏改、按钮是空壳、偷工减料”。
+7. **定死项、历史 Bug 样本库「举一反三」与真链路独立 AI 闭环复查（防遗忘与偷工减料门禁）**：绝不轻信施工者自报和 mock 单测假绿！每轮合流发版前，须把**全部历史实测 Bug 与工单样本喂给独立审查子智能体**，对照原版 `SimMaster\src\`、所有已定死需求、真实端到端接线代码与实拍截图逐条核验并**举一反三横扫全站同类隐患**（逐项给出 `已验实 / 缺漏 / 空壳 / 新发现同类隐患` 结论），彻底杜绝“改一处漏一排、按钮是空壳、用户随便一测就暴雷”。
 8. **提速优先、高频小步上线（宁可多几轮合并与代码清理，也要保速度）**：时间非常宝贵，宁可走一点弯路、多做几轮并发合流与后续代码清理，也要优先提升开发与发版速度，高频把最新成果推上 `:8080` 让您实时体验与纠偏（仍守住基础无黑屏/零报错实图门禁）。
 9. **精准测试并行流水线 + 子智能体 ~10 分钟可控粒度**：拒绝无意义批量全测浪费时间，按改动面构造高价值精准测试并随反馈动态调整强度，测试期间并行推进其他任务（控制渲染并发不抢 GPU）；除明确长线攻坚外，子智能体任务拆至 ~10 分钟可交付粒度，防 50 分钟黑盒长跑。
 10. **主动举一反三 + 空闲态自驱代码优化**：有要事时先保手头主线；每次修完缺陷或有空档时主动举一反三横扫同类项，并趁空闲主动清理死代码、拆分超大文件与规整目录结构，持续提升 AI 可维护性。
@@ -18,7 +18,7 @@
 
 ## 一、当前发布快照
 
-- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs`，新会话若端口未起需重启常驻服务）→ **Wave 5 全量精修版（含 WebGPU 连发弹丸修复、WebGPU/WebGL2 IBL 对齐、五大道具+飞镖门+机器人高对比材质、道具 1:1 控制与定位、成像预设折叠对齐、官方顶部/FPV/小地图/系统日志/准备色号对齐、房间三页签全包裹、去缺角与开始比赛页精修、赛场内实时切图与 6 项 UI 交互修复、F5 丝滑加载与 3 目录发布规范）**
+- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs`，新会话若端口未起需重启常驻服务）→ **Wave 6 全栈收口版（含联机 4 通道同步/纯 JS Ed25519/双向版本门禁、MCU HIL/VT13/WSL 传感器桥全接线、工业相机 HDR 零污染、4 档光线追踪与 WebGPU 模拟光追修复、基地零溢色、顶部计分板中心线共线、游戏直控三分组、弹道防穿墙凸包 BVH、A/D 旋转加速度平滑过渡、自由视角滚轮 1-10m/s 调速、示波器两级报文与 3D 位置指示 FOV/MID-360、Magpie 自动更新与桌面权限平滑移交、铁律 #7 独立审查全量闭环）**
 - **本地免安装桌面端**：`release/unpacked/SimMaster-<ver>-win-x64/SimMaster.exe`（与 `release/dist/SimMaster-<ver>-win-x64.zip` 一一对应，不自动删除历史版本；`release/dist/` 保持 100% 纯净仅放当次 `.zip` + `SHA256SUMS.txt`；根目录 `SimMaster.ps1`/`SimMaster.sh` 按修改时间自动挑最新目录启动）
 - **E 盘空间**：已彻底清空旧仓 `SimMaster\tmp`（释放 `41.1 GB`，当前可用约 `42.9 GB`）
 - **五态图例**：`✅ 已上线`（`:8080` 已可验）｜`📦 已编码待上线`（已改好待发版）｜`🔄 正在进行`（施工/实测中）｜`❓ 待确认`（需您拍板）｜`⏳ 未完成`（待排期/远期项）
@@ -27,7 +27,17 @@
 
 ## 二、当前最关切：正在进行 · 待上线 · 待确认
 
-### ✅ Wave 5 刚刚推上 `http://localhost:8080`（已过无头 Chrome 12 图实检 + 0 报错）
+### ✅ Wave 6 全面上线 `http://localhost:8080`（真 Chrome 11 项视觉门禁 0 报错 + 独立铁律 #7 审查 8/8 修复闭环）
+- **[✅ 已上线] 联机前端与纯 HTTP 局域网全量收口**：同源 `BroadcastChannel` 本地直连、纯 JS RFC 8032 Ed25519（废除旧伪造签名）、接通 `hostRoom -> lan.hostRoom`、4 通道实时对战同步（`WorldFrame`/`MatchTick` 整数字段防浮点溢出/`FireShot`/`HitReport`/`RestingShots`）、修 Ch1/Ch3 竞态与踢人/管理员/移交房主/分享码同步地图/远端切图重载/退出清幽灵房、双向 `VERSION_LOCAL_OUTDATED` vs `VERSION_REMOTE_OUTDATED` 拦截（90/90 + 9/9 绿灯）
+- **[✅ 已上线] MCU HIL / VT13 / 传感器桥全栈接线 + 「游戏直控」三分组重做**：接通 `mcu.startHil`/`stopHil`/`onMcuHilPose` 与直控隔离、修复 `mcu.vt13` 结构体与 fire-and-forget 防 120 Hz 泄漏、补齐烧录/恢复/清存储/供电电压 UI 与 RTF 配色、`EngineSessionHost` CDC→USB/IP + `sensors.wslList` + 10 Hz MID-360 SMLD 扫描；「战车与操控」更名「游戏直控」、直控态隐藏算法外设、删 `(可跳跃)/(可折叠)` 后缀、全站 `TacticalNumberSlider` 数值列对齐、修复 Space 跳跃与 7 项扩展键位换绑/恢复默认全同步（.NET 37/37 + Web 80+ 绿灯）
+- **[✅ 已上线] `IndustrialCameraStreamer` 独立 HDR 曝光与零污染修复**：`HalfFloatType` 离屏 HDR 独立曝光/ACES/Linear→sRGB 后处理（WebGL2 + WebGPU 双端），彻底隐藏头顶血条与自车模型，未预览自瞄时零主画布污染（19/19 绿灯）
+- **[✅ 已上线] 4 档光线追踪（`关闭 | 平面反射 | 模拟光追 | 硬件光追`）+ 基地零溢色 + WebGPU `ShadowNode` 修复**：补齐 `SimulatedFloorReflector` 实时模拟光追反射与接触增强，修复 WebGPU 升级 4096 阴影图时误销毁 `ShadowNode` 活动阴影图导致的 `Bindings._update` 报错与红方基地内芯发白，实拍验证零溢色与 WebGPU/WebGL2 一致（49/49 绿灯）
+- **[✅ 已上线] 顶部计分板中心线精确共线 + 弹道防穿墙凸包 BVH + `A/D` 旋转加速度平滑过渡 + 自由视角滚轮调速 + 示波器两级报文与 3D 位置指示**：顶部 Row 1 10 元素共线 `centerY=40px`；真实 XML 凸包 BVH 弹道防穿墙（`< 2 mm` 对齐原生 `mj_ray`）；`A/D` 接入 `旋转加速度` 时间最优过渡；自由视角 `1-10 m/s` 滚轮调速（默认 `5 m/s`）；示波器精简为两级下拉+报文列表+左侧通道管理，Tab 2 按 3 大类展示、`机器人原点` 开关、勾选显 6-DOF 与 3D FOV/MID-360 扫描锥、关窗自动隐藏重开记忆（160+ 绿灯）
+- **[✅ 已上线] 桌面端权限平滑移交 + 全站去「本地引擎」文案 + Magpie 风格 GitHub Releases 自动更新**：废除 `--background-engine` 静默后台模式；唤起桌面端成功自动让席移交权限；全站统一「桌面端」客观文案；桌面端支持每次启动自动检查更新、SHA-256 强制失败闭环校验 + 中断防误删回滚 + Win32 带空格参数重启（Desktop 25/25 + Web 42/42 绿灯）
+- **[🔄 正在进行] 本地渲染器 `SimRender.exe` 独立打包与免安装桌面版 5/5 离线验收**：C++17 Release 0 警告已编出 `SimRender.exe` 并完成 5 项安全抗锯齿升级及 RTX 3060 D3D12 硬件光追实测，正在重新打包 `release/` 3 目录布局并执行 5/5 离线验收
+- **[❓ 待确认] 左下角「系统」非比赛阶段时间前缀**：是否统一在非比赛阶段显示 `00:00` 前缀并按官方风格扩展 2027 新规则播报话术（待您确认后即改）
+
+### ✅ Wave 5 已上线回顾（基线 `c06683b`）
 - **[✅ 已上线] P0 WebGPU 连发弹丸隐身根治 + 练习负弹与近距首帧拖影**：修复 `three@0.175.0` WebGPU `InstancedMeshNode` 首发射击 UBO 锁死长度 `1` 导致连发只见远处 1 颗弹的 P0 Bug（全仓横扫无同类），同步校准 `LIVE` 荧光绿辉光、`CAMERA_NEAR_MARGIN_M = 0.055`、非比赛负弹递减与 `skipToStage` 清残留枪锁（38/38 绿灯）
 - **[✅ 已上线] FPV 射击初速度/允许发弹量框体与居中对齐 + 小地图右缘对齐 + 去直控自瞄多余准星**：[HeatReticleCanvas.tsx](web/src/ui/hud/HeatReticleCanvas.tsx) 改为官方 `94×146` 凹弧左缘、去左竖线、`0.08` 极轻透底色、无 `+N` 时 4 行对称居中、移除直控自瞄多余青色菱形/`LOCK` 叠加；[MinimapOverlay.tsx](web/src/ui/hud/MinimapOverlay.tsx) 右边距调回 `18 px`（62/62 绿灯）
 - **[✅ 已上线] 顶部计分板横条齐平 + 方案 B 前哨 2027 占领进度圈 + 控制度/金币中栏重排 + 保留金币下方进度条 + 提示条零干涉 + 卡片不半透明 + 发弹量去通长横线**：全 Row 1 齐平底边基线 `y=84`、删除 `剩余重建次数:N`、保留外环改 2027 5 秒占领进度弧；突出规划 `控制度` 并恢复全尺寸 `金币`；Toast(`204px`)/占领条(`188px`)/送达条(`244px`)/引擎切换提示(`bottom-14`) 彻底零干涉；`未参战` 100% 实色不半透明；步兵发弹量改官方单侧斜角渐隐描边（77/77 绿灯）
@@ -37,48 +47,11 @@
 - **[✅ 已上线] 6 项实机交互 P0/P1 修复**：赛场内实时切 `7V7/3V3/1V1/平地` 全量重置会话/裁判/小地图（实测 `5:00` 切换生效）、`P` 面板改灵敏度/性能/换席不冲毁对局、顶栏全部右键内联编辑恢复、三段式 `ESC` + `M` 键大地图释鼠暂停操控、`O`/`I` 补给与红牌单车复活（120/120 绿灯）
 - **[✅ 已上线] 五大场地道具+飞镖门材质治理 + 机器人高对比 PBR 恢复 + 1:1 道具控制与「定位」视角 + 成像预设折叠对齐 + WebGPU/WebGL2 IBL 对齐**：恢复碳纤维/CNC 深邃高对比与五大道具/飞镖门质感；`核心 IK` + 10 路 `kCameraPresets` 定位按钮实测生效；`直播/图传/海康/自定义` 折叠态零额外曝光滑块（展开 `▸ 成像细节`，海康 `ms`+`dB`）；WebGPU vs WebGL2 同机位实拍一致（139/139 绿灯）
 - **[✅ 已上线] Batch 2 缓存/CDN/自愈/离线日志/手游防覆写/双语 0 差集 + MID-360 905 nm 单测拆分 + `WebLocalSession` AI 可维护性拆分 + `release/` 三目录规范**：全部绿灯落地（142/142 绿灯）
-- **[📦 已编码待打包] 桌面壳 Electron P1 清零 + `.NET 8` 后端 MCU/OpenOCD & 局域网 `/lan-room` + 传感器桥 P0 修复**：Electron 12/12 + `.NET 8` Release 54/54 零警告绿灯，待 Wave 6 前端联机/MCU/工业相机/`SimRender` 接线收口后统一出新桌面免安装包
-
-### 🔄 Wave 6 即将并行推进（零冲突 4 路全栈收口 + 待您拍板 3 项）
-- **[🔄 即将启动] 联机前端与纯 HTTP 局域网 P0/P1 清零**：同源 `BroadcastChannel` 本地直连、纯 JS Ed25519 兜底纯 HTTP 局域网、接通 `hostRoom -> lan.hostRoom`、4 通道实时对战同步（`WorldFrame`/`MatchTick`/`FireShot`/`HitReport`/`RestingShots`）、修 Ch1/Ch3 竞态与踢人/管理员/移交房主/分享码同步地图
-- **[🔄 即将启动] 前端 MCU HIL / VT13 / 传感器桥接线 P0/P1 清零**：接通 `mcu.startHil`/`stopHil`/`onMcuHilPose` 与直控隔离、修复 `mcu.vt13` 结构体与 fire-and-forget 防 120 Hz 泄漏、补齐烧录/恢复/清存储 UI 与 RTF 配色、补齐 `EngineSessionHost` CDC 转发 + `sensors.wslList` + MID-360 扫描生产者
-- **[🔄 即将启动] `IndustrialCameraStreamer` 离屏自瞄曝光与零血条污染 P0 修复**：`HalfFloatType` 离屏独立曝光/ACES/sRGB + 隐藏头顶血条与自车炮塔 + WebGPU 回退门禁
-- **[🔄 即将启动] 本地渲染器 `SimRender` 实时同步接线、独立编译打包与 5 项安全抗锯齿升级**（基于已完成体检报告）
-- **[❓ 待确认] 3 项 Wave 6 产品拍板**：① 网页 Three.js `平面反射` 是否升级并改回「模拟光追」；② 是否取消「后台静默无窗引擎」统一直接唤起/聚焦完整 `SimMaster.exe`；③ 联机双向版本对比拒连提示（本机旧 vs 对方旧）+ 网页自动检测本地 exe 版本偏低建议更新
-
-### 🚨 预检排雷重大发现（待 Wave 5 上 `:8080` 后立刻并行清零）
-- **联机专项排雷（单测 91/91 绿灯但实码深审揪出 3 个 P0 + 4 个 P1，绝不能靠 mock 蒙混）**：
-  1. `[P0-1]` 外网受限时本机 `127.0.0.1` 双标签无 `BroadcastChannel` 本地通路，且 `LanWsClient` 与 `LanWebServerHost` `/ws` 协议未对接 + `hostRoom()` 未发 `lan.hostRoom`；
-  2. `[P0-2]` 纯 HTTP 局域网（`crypto.subtle` 为空）会导致 Trystero 报错、`HMAC-SHA256-LAN` 伪造漏洞且与 `localhost` Ed25519 互验死锁（须接入纯 JS Ed25519 兜底 + 局域网走 LAN WS 跳过 Trystero）；
-  3. `[P0-3]` 实时 4 通道对战同步（`WorldFrame`/`MatchTick`/`FireShot`/`HitReport`）尚未接到 `ArenaViewportController` ↔ `WebLocalSession`；
-  4. `[P1]` Ch1/Ch3 进房竞态丢首包 `roomMeta`、UI `kick`/`admin`/`transferHost`/`saveRelays` 未接通传输层、分享码入房 `arenaId` 未同步、mDNS 虚拟网卡后发覆写真实物理 IP。
-
-- **单片机仿真（MCU HIL / OpenOCD / VT13）专项排雷（揪出 5 个 P0 + 2 个 P1 真实阻塞）**：
-  1. `[P0-1]` 切换「单片机仿真」仅改了前端 Zustand `controlSource`，从未发 `mcu.startHil`/`mcu.stopHil` 也未订阅 `mcu.hilPose` 覆盖本地车位姿，且直控未按模式隔离；
-  2. `[P0-2]` `mcu.vt13` 发送结构与后端 `McuVt13Payload` 完全不匹配（`C/N/S`、电源、`F` 键 bit 9 与鼠标均未送达固件）且误用 `sendRequest` 导致 120 Hz 泄漏 5 秒超时定时器；
-  3. `[P0-3]` `McuHilSessionCoordinator.cs:272` 把 `gdbPort` 覆盖成了 `sim.DebugPort`（内部 SWD 端口），导致 `SimMaster.OpenOcd` 启动即报 `AddressAlreadyInUse` 端口自撞；
-  4. `[P0-4]` `_boardOverrides` 覆写 `FactoryElf` 导致「恢复默认固件」失效且跨车污染，离线恢复/清存储空转，前端缺少烧录/恢复/清存储入口；
-  5. `[P0-5]` 运行 HIL 期间切换赛场/车型或断开最后一个 WS 时未停掉旧 Renode/OpenOCD 进程；
-  6. `[P1]` 冷启 4s/5s 超时竞态 + RTF 变色与慢机横幅未接 `mcu.hilPose.localRobotTimeScale` + `GDB:0` 错显。
-
-- **本地桌面端 + 算法接入（WSL USB/IP / MID-360 / 工业相机）专项排雷（桌面 SHM 9/9 绿灯，揪出 3 个 P0 + 2 个 P1）**：
-  1. `[P0-1]` `SensorsBridgeCoordinator` 未接线 `SensorRoute`/WSL2 自动挂载卸载、未将 `McuSimulation.Cdc` 接给 `UsbIpServer.SetSerial`、未调用 MID-360 `/24` 副地址增删且无扫描点云/IMU 生产者；前端从未请求 `sensors.wslList` 导致 WSL 发行版下拉常空；
-  2. `[P0-2]` `IndustrialCameraStreamer` 离屏 `UnsignedByteType` RenderTarget 在 WebGL2/WebGPU 均跳过独立自瞄曝光、ACES 与 sRGB 转换；
-  3. `[P0-3]` `IndustrialCameraStreamer` 离屏渲染未隐藏头顶血条（`excludeFromIndustrialCamera`）与自车炮塔，且 WebGPU 回退误把带 Bloom 的主画布推给自瞄；
-  4. `[P1]` Electron `app.relaunch()` 泄漏 `high-performance` 显卡环境变量 + 无 `SimRender` 时「当前显卡」下拉被灰锁 + 适配器 ID 双端不统一；退出仅给 800ms 强杀引擎截断 WSL 清理 + `--background-engine` 唤醒后关窗成隐形僵尸进程。
-
-- **Web UI + 2027 裁判交互专项排雷（核心裁判规则验证干净，揪出 4 个高影响 UI P0 + 5 个 P1）**：
-  1. `[P0-1]` `P` 面板调灵敏度/底盘/发射机构或登出换席会秒关面板并重建 `RefereeEngine2027` 冲掉当前对局与重载 MuJoCo；
-  2. `[P0-2]` 赛场内房间设置切图（7V7/3V3/1V1/平地）仅换 3D 模型未重置 `WebLocalSession`/裁判/物理；
-  3. `[P0-3]` 顶栏全部右键内联数值编辑（血量/金币/比分/局数/控制度）因 `ArenaViewport` 传了 `edit-*` 命令全部静默失效；
-  4. `[P0-4]` 切换 `WebGPU↔WebGL2` 后 `ESC` 三段式与右键弹窗/`M` 键大地图冲突，且 `M` 键开大地图未释鼠/暂停操控；
-  5. `[P1]` `P` 面板点下拉/滑块后 `P`/`ESC` 无法关闭、`战车与操控` 切车未生效、平地 `O`/`I` 补给被 1000 上限锁死且 7V7 拦基地/前哨本地补给、红牌罚下无法右键单车复活、输入框按 `ESC` 直接关整窗。
 
 ### ⏳ 紧接下一步推进队列
-1. **推送 Wave 5 上 `:8080` + 无头 Chrome 全量实图门禁（含同构建 WebGPU vs WebGL2 金属/水晶底座对比图）**
-2. **根据 4 路预检排雷报告秒修所有确认 P0/P1 隐患 + 独立复查子智能体逐条闭环核对（铁律 #7）**
-3. **按最新 `release/` 三目录布局刷新打包桌面免安装包（`release/unpacked/SimMaster-<ver>-win-x64/` + 纯净 `release/dist/*.zip`）并跑通 5/5 离线验收**
-4. **远期演进（见 `agents/review/FUTURE-ROADMAP.md`）**：多跳覆盖网二期合入联机主线、万弹按需同步与平滑滚动收敛、车轮碾压踢弹与踩弹真实打滑、正式发布签名（GitHub Releases Cosign/GPG `.sig`）与桌面端正式下载外链
+1. **完成含最新 `SimRender.exe` + `.NET 8` Engine + Magpie 自动更新的免安装桌面版打包（`release/` 3 目录规范）与 5/5 离线验收**
+2. **确认后落地左下角「系统」非比赛阶段 `00:00` 时间前缀与 2027 新规则播报话术扩展**
+3. **远期演进（见 `agents/review/FUTURE-ROADMAP.md`）**：多跳覆盖网二期合入联机主线、万弹按需同步与平滑滚动收敛、车轮碾压踢弹与踩弹真实打滑、正式发布签名（GitHub Releases Cosign/GPG `.sig`）与桌面端正式下载外链
 
 ### ✅ 本轮最新落地（26 项潜伏 Bug 预检清零 + D13 二期 `M` 键战术大地图）
 - **桌面端、`.NET 8` 引擎与 Renode/WSL 桥提前清零 11 项真实 Bug**（30/30 `.NET` Release 零警告 + 9/9 桌面 + 6/6 WS）：修复默认端口占满不自动回退 `18740..18744`、Electron 冷启竞态永不重连、`simmaster://` 深度链接抢跑丢包、桌面显卡下拉切换与重启、OpenOCD 孤儿进程与管道死锁、LAN 共享服过滤虚拟网卡与关服立即断 WS、打包目录 `resources/runtime/engine/` 含中文空格路径解析、`control.rejected` 误判成功污染快照、`sensors.status` 发起方漏收

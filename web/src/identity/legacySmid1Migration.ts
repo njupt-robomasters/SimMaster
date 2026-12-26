@@ -7,17 +7,20 @@ import {
 } from './cryptoPrimitives';
 import { isPkcs8Pem } from './pemCodec';
 import {
-  deriveLanFallbackPublicBytes,
   derivePublicPlayerId,
   derivePublicPlayerIdSync,
   detectIdentityCryptoKind,
   encodeIdentityPem,
   isValidPublicPlayerId,
-  unwrapLanFallbackSecret,
   verifyAsymmetricKeypairIntegrity,
   type IdentityCryptoKind,
   type LocalIdentityRecord,
 } from './identityCrypto';
+import {
+  ed25519GetPublicKey,
+  unwrapEd25519PublicKeyFromSpkiDer,
+  unwrapEd25519SeedFromPkcs8Der,
+} from './ed25519Pure';
 
 export interface LegacySmid1Payload {
   v: 1;
@@ -123,12 +126,14 @@ export async function importLegacySmid1Record(
   let publicKeyBytes = base64UrlToBytes(decoded.p);
 
   if (cryptoKind === 'HMAC-SHA256-LAN') {
-    const secret32 = unwrapLanFallbackSecret(privateKeyBytes);
-    const derivedPublic = deriveLanFallbackPublicBytes(secret32);
-    if (publicKeyBytes.length > 0 && !timingSafeEqual(publicKeyBytes, derivedPublic)) {
+    throw new Error('不支持该身份码格式，请重新创建标准 Ed25519 身份');
+  } else if (cryptoKind === 'Ed25519' && !subtle) {
+    const seed32 = unwrapEd25519SeedFromPkcs8Der(privateKeyBytes);
+    const derivedPub32 = ed25519GetPublicKey(seed32);
+    const providedPub32 = unwrapEd25519PublicKeyFromSpkiDer(publicKeyBytes);
+    if (!timingSafeEqual(derivedPub32, providedPub32)) {
       throw new Error('Identity code public key does not match private key');
     }
-    publicKeyBytes = derivedPublic;
   } else {
     if (!subtle) {
       throw new Error(`Importing ${cryptoKind} identity requires WebCrypto (HTTPS or localhost)`);
@@ -142,7 +147,7 @@ export async function importLegacySmid1Record(
     version: 1,
     algorithm,
     cryptoKind,
-    isNonSecureLanFallback: cryptoKind === 'HMAC-SHA256-LAN',
+    isNonSecureLanFallback: false,
     publicPlayerId,
     displayName: cleanName,
     publicKeyB64: bytesToBase64Url(publicKeyBytes),

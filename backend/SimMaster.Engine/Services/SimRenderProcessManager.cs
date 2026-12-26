@@ -11,9 +11,15 @@ using SimMaster.Engine.Protocol;
 
 namespace SimMaster.Engine.Services;
 
+public sealed record SimRenderRayFallbackEvent(
+    string Reason,
+    bool HwRtCapable,
+    string RayTracing);
+
 /// <summary>
 /// Manages the optional native SimRender C++17 child process using the 4-byte LE length-prefixed
-/// JSON-RPC 2.0 protocol (SimRenderProtocol.cs) and publishes its shared memory surface metadata.
+/// JSON-RPC 2.0 protocol (SimRenderProtocol.cs), forwards live Web scene frames (camera, robots,
+/// projectiles, props, arena switches, imaging/quality), and publishes shared memory surface metadata.
 /// </summary>
 public sealed class SimRenderProcessManager : IAsyncDisposable
 {
@@ -26,7 +32,9 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _syncJointsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _stateGate = new();
+    private readonly object _frameGate = new();
 
     private CancellationTokenSource? _sessionCts;
     private TcpListener? _listener;
@@ -44,8 +52,20 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     private string _activeGpu = string.Empty;
     private int _activeAdapterIndex;
     private List<GpuAdapterDetail> _adapterDetails = [];
+    private string _activeArenaId = "rmuc2027_7v7";
+    private string _activeVenueId = "default_studio";
+    private bool _hwRtCapable = true;
+    private bool _rayFallbackTriggered;
+    private string? _lastRayFallbackReason;
+
+    private JsonElement? _queuedFrame;
+    private bool _framePumpActive;
+    private string _lastProjectilesSignature = string.Empty;
+    private string _lastPropsSignature = string.Empty;
+    private int _lastRestingCount;
 
     public event Action<SimRenderStatusDto>? StatusChanged;
+    public event Action<SimRenderRayFallbackEvent>? RayFallback;
 
     public SimRenderProcessManager(
         UserDataPaths paths,
@@ -66,6 +86,16 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     }
 
     public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
+
+    public bool HwRtCapable
+    {
+        get { lock (_stateGate) return _hwRtCapable; }
+    }
+
+    public string? LastRayFallbackReason
+    {
+        get { lock (_stateGate) return _lastRayFallbackReason; }
+    }
 
     public IReadOnlyList<GpuAdapterDetail> AdapterDetails
     {
@@ -92,16 +122,51 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         }
     }
 
-    public async Task<SimRenderStatusDto> ConfigureAsync(
+    public Task<SimRenderStatusDto> ConfigureAsync(
         EngineSimRenderConfigurePayload request,
         string arenaId,
+        CancellationToken ct = default) =>
+        ConfigureInternalAsync(request, rawQuality: null, arenaId, venueId: null, ct);
+
+    public async Task<SimRenderStatusDto> ConfigureFromJsonAsync(
+        JsonElement rawPayload,
+        string fallbackArenaId,
         CancellationToken ct = default)
+    {
+        var request = rawPayload.Deserialize<EngineSimRenderConfigurePayload>(EngineJson.Options);
+        if (request is null)
+            return GetStatus();
+
+        var arenaId = rawPayload.TryGetProperty("arenaId", out var aProp) && aProp.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(aProp.GetString())
+            ? aProp.GetString()!.Trim()
+            : fallbackArenaId;
+
+        string? venueId = rawPayload.TryGetProperty("venueId", out var vProp) && vProp.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(vProp.GetString())
+            ? vProp.GetString()!.Trim()
+            : null;
+
+        JsonElement? rawQuality = rawPayload.TryGetProperty("quality", out var qProp) && qProp.ValueKind == JsonValueKind.Object
+            ? qProp.Clone()
+            : null;
+
+        return await ConfigureInternalAsync(request, rawQuality, arenaId, venueId, ct).ConfigureAwait(false);
+    }
+
+    private async Task<SimRenderStatusDto> ConfigureInternalAsync(
+        EngineSimRenderConfigurePayload request,
+        JsonElement? rawQuality,
+        string arenaId,
+        string? venueId,
+        CancellationToken ct)
     {
         await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             int width = Math.Clamp(request.Width <= 0 ? 1280 : request.Width, 64, 7680);
             int height = Math.Clamp(request.Height <= 0 ? 720 : request.Height, 64, 4320);
+            var effectiveVenue = !string.IsNullOrWhiteSpace(venueId) ? venueId : _activeVenueId;
 
             if (!request.Enabled)
             {
@@ -122,14 +187,19 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (_running && _process is { HasExited: false } && _stream is not null)
             {
-                await SendResizeAndQualityUnlockedAsync(width, height, request.Quality, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(arenaId)
+                    && !string.Equals(arenaId, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+                {
+                    await SendArenaLoadUnlockedAsync(arenaId, ct).ConfigureAwait(false);
+                }
+                await SendResizeAndQualityUnlockedAsync(width, height, request.AdapterId, request.Quality, rawQuality, effectiveVenue, ct).ConfigureAwait(false);
                 var updated = GetStatus();
                 StatusChanged?.Invoke(updated);
                 return updated;
             }
 
             await StopUnlockedAsync().ConfigureAwait(false);
-            await StartAndHandshakeUnlockedAsync(width, height, arenaId, request.AdapterId, request.Quality, ct).ConfigureAwait(false);
+            await StartAndHandshakeUnlockedAsync(width, height, arenaId, effectiveVenue, request.AdapterId, request.Quality, rawQuality, ct).ConfigureAwait(false);
             var started = GetStatus();
             StatusChanged?.Invoke(started);
             return started;
@@ -149,12 +219,540 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Coalesced latest-frame-wins ingress for live Web RenderFrameState updates.
+    /// Non-blocking so WebSocket frame pumps never back up.
+    /// </summary>
+    public void QueueFrameState(JsonElement frameJson)
+    {
+        if (!_running || _stream is null || frameJson.ValueKind != JsonValueKind.Object)
+            return;
+
+        var cloned = frameJson.Clone();
+        bool startPump;
+        lock (_frameGate)
+        {
+            _queuedFrame = cloned;
+            startPump = !_framePumpActive;
+            if (startPump) _framePumpActive = true;
+        }
+
+        if (startPump)
+        {
+            var loopCt = _sessionCts?.Token ?? CancellationToken.None;
+            _ = Task.Run(() => DrainFrameQueueAsync(loopCt), CancellationToken.None);
+        }
+    }
+
+    public async Task NotifyArenaChangedAsync(string? arenaId, string? venueId = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(arenaId)) return;
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_running || _process is not { HasExited: false } || _stream is null)
+                return;
+
+            var normalizedArena = arenaId.Trim();
+            if (!string.Equals(normalizedArena, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+            {
+                await SendArenaLoadUnlockedAsync(normalizedArena, ct).ConfigureAwait(false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(venueId)
+                && !string.Equals(venueId.Trim(), _activeVenueId, StringComparison.OrdinalIgnoreCase))
+            {
+                _activeVenueId = venueId.Trim();
+                var venuePatch = new JsonObject
+                {
+                    ["venue"] = string.Equals(_activeVenueId, "none", StringComparison.OrdinalIgnoreCase) ? "none" : "default_studio"
+                };
+                await SendNotificationUnlockedAsync("render.applySettings", venuePatch, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("SIMRENDER", $"Arena hot-swap notification failed: {ex.Message}");
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public async Task NotifyPropSyncAsync(SimPropSyncPayload? props, CancellationToken ct = default)
+    {
+        if (props is null || !_running || _stream is null)
+            return;
+
+        try
+        {
+            var obj = new JsonObject
+            {
+                ["redBaseOpening"] = Math.Clamp(props.RedBaseOpening, 0.0, 1.0),
+                ["blueBaseOpening"] = Math.Clamp(props.BlueBaseOpening, 0.0, 1.0),
+                ["redBaseOffsetMm"] = Math.Clamp(props.RedBaseCrownOffsetMm, -280.0, 280.0),
+                ["blueBaseOffsetMm"] = Math.Clamp(props.BlueBaseCrownOffsetMm, -280.0, 280.0),
+                ["redOutpostAngle"] = props.RedOutpostAngleRad,
+                ["blueOutpostAngle"] = props.BlueOutpostAngleRad,
+                ["runeAngle"] = props.PowerRuneAngleRad,
+                ["redStationDoor"] = Math.Clamp(props.StationDoorOpenRed, 0.0, 1.0),
+                ["blueStationDoor"] = Math.Clamp(props.StationDoorOpenBlue, 0.0, 1.0),
+            };
+            await SendNotificationUnlockedAsync("props.setState", obj, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("SIMRENDER", $"Prop sync notification failed: {ex.Message}");
+        }
+    }
+
+    private async Task DrainFrameQueueAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            JsonElement frame;
+            lock (_frameGate)
+            {
+                if (_queuedFrame is null)
+                {
+                    _framePumpActive = false;
+                    return;
+                }
+                frame = _queuedFrame.Value;
+                _queuedFrame = null;
+            }
+
+            if (!_running || _stream is null)
+            {
+                lock (_frameGate)
+                {
+                    _queuedFrame = null;
+                    _framePumpActive = false;
+                }
+                return;
+            }
+
+            try
+            {
+                await DispatchFrameToSimRenderAsync(frame, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                lock (_frameGate) _framePumpActive = false;
+                return;
+            }
+            catch (Exception ex)
+            {
+                _simRenderLogs.AppendFormatted("WARN", "SimRender", $"Live frame sync error: {ex.Message}");
+            }
+        }
+
+        lock (_frameGate) _framePumpActive = false;
+    }
+
+    private async Task DispatchFrameToSimRenderAsync(JsonElement frame, CancellationToken ct)
+    {
+        // 1. Arena hot-swap if arenaId changed
+        if (frame.TryGetProperty("arenaId", out var arenaEl) && arenaEl.ValueKind == JsonValueKind.String)
+        {
+            var nextArena = arenaEl.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(nextArena)
+                && !string.Equals(nextArena, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+            {
+                await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (_running && _stream is not null
+                        && !string.Equals(nextArena, _activeArenaId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await SendArenaLoadUnlockedAsync(nextArena, ct).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    _lifecycleGate.Release();
+                }
+            }
+        }
+
+        var previewAimbot = frame.TryGetProperty("quality", out var qEl)
+            && qEl.ValueKind == JsonValueKind.Object
+            && qEl.TryGetProperty("previewAimbotCamera", out var paEl)
+            && paEl.ValueKind == JsonValueKind.True;
+
+        var showOverheadBars = !frame.TryGetProperty("quality", out var qEl2)
+            || qEl2.ValueKind != JsonValueKind.Object
+            || !qEl2.TryGetProperty("showOverheadHealthBars", out var shbEl)
+            || shbEl.ValueKind != JsonValueKind.False;
+
+        int cameraMode = frame.TryGetProperty("cameraMode", out var cmEl) && cmEl.TryGetInt32(out var cm) ? cm : 3;
+
+        // 2. Camera pose (MuJoCo Z-up -> SimRender glTF Y-up)
+        JsonElement? camEl = null;
+        if (previewAimbot && frame.TryGetProperty("industrialCamera", out var indCam) && indCam.ValueKind == JsonValueKind.Object)
+            camEl = indCam;
+        else if (frame.TryGetProperty("mainCamera", out var mainCam) && mainCam.ValueKind == JsonValueKind.Object)
+            camEl = mainCam;
+
+        if (camEl.HasValue && TryBuildCameraSetJson(camEl.Value, out var camParams))
+        {
+            await SendNotificationUnlockedAsync("camera.set", camParams, ct).ConfigureAwait(false);
+        }
+
+        // 3. Robots state (MuJoCo Z-up -> SimRender glTF Y-up)
+        if (frame.TryGetProperty("robots", out var robotsEl) && robotsEl.ValueKind == JsonValueKind.Array)
+        {
+            var robotsParams = BuildRobotsSetStatesJson(robotsEl, cameraMode, showOverheadBars);
+            await SendNotificationUnlockedAsync("robots.setStates", robotsParams, ct).ConfigureAwait(false);
+        }
+
+        // 4. Projectiles state (active + resting)
+        if (frame.TryGetProperty("projectiles", out var projEl) && projEl.ValueKind == JsonValueKind.Array)
+        {
+            var (projParams, sig, restingCount) = BuildProjectilesSetStatesJson(projEl, _lastRestingCount);
+            if (!string.Equals(sig, _lastProjectilesSignature, StringComparison.Ordinal))
+            {
+                _lastProjectilesSignature = sig;
+                _lastRestingCount = restingCount;
+                await SendNotificationUnlockedAsync("projectiles.setStates", projParams, ct).ConfigureAwait(false);
+            }
+        }
+
+        // 5. Arena props state (base, outpost, power rune, dart station)
+        if (frame.TryGetProperty("props", out var propsEl) && propsEl.ValueKind == JsonValueKind.Object)
+        {
+            var propsParams = BuildPropsSetStateJson(propsEl);
+            var sig = propsParams.ToJsonString();
+            if (!string.Equals(sig, _lastPropsSignature, StringComparison.Ordinal))
+            {
+                _lastPropsSignature = sig;
+                await SendNotificationUnlockedAsync("props.setState", propsParams, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static bool TryBuildCameraSetJson(JsonElement cam, out JsonObject result)
+    {
+        result = new JsonObject();
+        if (!TryReadVec3(cam, "position", out var eyeMj) || !TryReadVec3(cam, "target", out var targetMj))
+            return false;
+
+        // MuJoCo Z-up -> glTF/SimRender Y-up: (x, y, z)_mj -> (x, z, -y)_sr
+        double ex = eyeMj.X, ey = eyeMj.Z, ez = -eyeMj.Y;
+        double tx = targetMj.X, ty = targetMj.Z, tz = -targetMj.Y;
+        double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+        double horiz = Math.Sqrt(dx * dx + dz * dz);
+        double yaw = horiz > 1e-7 ? Math.Atan2(dx, dz) : 0.0;
+        double pitch = (horiz > 1e-7 || Math.Abs(dy) > 1e-7)
+            ? Math.Clamp(Math.Atan2(dy, horiz), -1.56, 1.56)
+            : 0.0;
+
+        double fovDeg = cam.TryGetProperty("fovDeg", out var fovEl) && fovEl.TryGetDouble(out var fv) && double.IsFinite(fv)
+            ? Math.Clamp(fv, 45.0, 105.0)
+            : 68.0;
+
+        result["eye"] = new JsonArray(ex, ey, ez);
+        result["yaw"] = yaw;
+        result["pitch"] = pitch;
+        result["fovDeg"] = fovDeg;
+        return true;
+    }
+
+    private JsonObject BuildRobotsSetStatesJson(JsonElement robotsArray, int cameraMode, bool showOverheadBars)
+    {
+        var outArr = new JsonArray();
+        foreach (var r in robotsArray.EnumerateArray())
+        {
+            if (r.ValueKind != JsonValueKind.Object) continue;
+            var robotId = r.TryGetProperty("robotId", out var idEl) && idEl.TryGetInt32(out var rid) ? rid : 3;
+            var teamStr = r.TryGetProperty("team", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : "red";
+            int team = string.Equals(teamStr, "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            var profileId = r.TryGetProperty("profileId", out var pEl) && pEl.ValueKind == JsonValueKind.String
+                ? (pEl.GetString() ?? "wheel_leg")
+                : "wheel_leg";
+            int unitNumber = r.TryGetProperty("stickerNumber", out var uEl) && uEl.TryGetInt32(out var un)
+                ? Math.Clamp(un, 0, 9)
+                : (robotId % 100);
+            double hp = r.TryGetProperty("hp", out var hpEl) && hpEl.TryGetDouble(out var hv) ? Math.Max(0.0, hv) : 200.0;
+            double maxHp = r.TryGetProperty("maxHp", out var mhpEl) && mhpEl.TryGetDouble(out var mhv) ? Math.Max(1.0, mhv) : 200.0;
+            double hpRatio = r.TryGetProperty("hpRatio", out var hrEl) && hrEl.TryGetDouble(out var hrv)
+                ? Math.Clamp(hrv, 0.0, 1.0)
+                : Math.Clamp(hp / maxHp, 0.0, 1.0);
+            double respawn = r.TryGetProperty("respawnProgress", out var rpEl) && rpEl.TryGetDouble(out var rpv)
+                ? Math.Clamp(rpv, 0.0, 1.0)
+                : 0.0;
+            int ledState = r.TryGetProperty("ledState", out var lsEl) && lsEl.TryGetInt32(out var lsv) ? lsv : 0;
+            bool isLocal = r.TryGetProperty("isLocalPlayer", out var lpEl) && lpEl.ValueKind == JsonValueKind.True;
+            bool isAlive = !r.TryGetProperty("isAlive", out var alEl) || alEl.ValueKind != JsonValueKind.False;
+
+            TryReadVec3(r, "position", out var posMj);
+            TryReadQuat(r, "orientation", out var qMj);
+
+            // Convert MuJoCo Z-up pose to SimRender glTF Y-up (Ry(yaw) * Rz(pitch) * Rx(roll))
+            double sx = posMj.X, sy = posMj.Z, sz = -posMj.Y;
+            var (yaw, pitch, roll) = MujocoQuatToSimRenderYzx(qMj);
+
+            double gimbalYaw = r.TryGetProperty("gimbalYawRad", out var gyEl) && gyEl.TryGetDouble(out var gyv) ? gyv : 0.0;
+            double gimbalPitch = r.TryGetProperty("gimbalPitchRad", out var gpEl) && gpEl.TryGetDouble(out var gpv) ? gpv : 0.0;
+
+            var jointsArr = BuildOrderedJointPositions(profileId, r, gimbalYaw, gimbalPitch);
+
+            var item = new JsonObject
+            {
+                ["id"] = $"{(team == 0 ? "r" : "b")}{robotId}",
+                ["profileId"] = profileId,
+                ["team"] = team,
+                ["visible"] = true,
+                ["lightsOn"] = isAlive && hp > 0.0,
+                ["hidePitchInFpv"] = isLocal && cameraMode == 1,
+                ["showHealthBar"] = showOverheadBars && !(isLocal && cameraMode == 1),
+                ["unitNumber"] = unitNumber,
+                ["hp"] = hp,
+                ["maxHp"] = maxHp,
+                ["hpRatio"] = hpRatio,
+                ["respawnProgress"] = respawn,
+                ["ledState"] = ledState,
+                ["chassisPos"] = new JsonArray(sx, sy, sz),
+                ["chassisYaw"] = yaw,
+                ["chassisPitch"] = pitch,
+                ["chassisRoll"] = roll,
+                ["jointPositions"] = jointsArr
+            };
+            outArr.Add(item);
+        }
+
+        return new JsonObject { ["robots"] = outArr };
+    }
+
+    private JsonArray BuildOrderedJointPositions(
+        string profileId,
+        JsonElement robotObj,
+        double gimbalYaw,
+        double gimbalPitch)
+    {
+        var arr = new JsonArray();
+        var syncJoints = _syncJointsCache.GetOrAdd(profileId, pid =>
+        {
+            try
+            {
+                var desc = EngineAssetLocator.ResolveRobotDescriptor(_assets, pid);
+                return desc.SyncJoints is { Count: > 0 } ? desc.SyncJoints : [];
+            }
+            catch
+            {
+                return [];
+            }
+        });
+
+        var hasJointsObj = robotObj.TryGetProperty("joints", out var jointsObj) && jointsObj.ValueKind == JsonValueKind.Object;
+        if (syncJoints.Count > 0)
+        {
+            foreach (var jointName in syncJoints)
+            {
+                double val = 0.0;
+                if (hasJointsObj && jointsObj.TryGetProperty(jointName, out var jVal) && jVal.TryGetDouble(out var d) && double.IsFinite(d))
+                {
+                    val = d;
+                }
+                else if (jointName.Contains("yaw", StringComparison.OrdinalIgnoreCase))
+                {
+                    val = gimbalYaw;
+                }
+                else if (jointName.Contains("pitch", StringComparison.OrdinalIgnoreCase))
+                {
+                    val = gimbalPitch;
+                }
+                arr.Add(val);
+            }
+        }
+        else if (hasJointsObj)
+        {
+            foreach (var prop in jointsObj.EnumerateObject())
+            {
+                if (prop.Value.TryGetDouble(out var d) && double.IsFinite(d))
+                    arr.Add(d);
+            }
+        }
+        return arr;
+    }
+
+    internal static (double Yaw, double Pitch, double Roll) MujocoQuatToSimRenderYzx((double X, double Y, double Z, double W) qMj)
+    {
+        // Similarity conjugation M = Rx(-pi/2): q_sr = (qx, qz, -qy, qw)
+        double x = qMj.X, y = qMj.Z, z = -qMj.Y, w = qMj.W;
+        double len = Math.Sqrt(x * x + y * y + z * z + w * w);
+        if (len < 1e-12) return (0.0, 0.0, 0.0);
+        x /= len; y /= len; z /= len; w /= len;
+
+        // Rotation matrix R = Ry(yaw) * Rz(pitch) * Rx(roll)
+        double r00 = 1.0 - 2.0 * (y * y + z * z);
+        double r10 = 2.0 * (x * y + z * w);
+        double r11 = 1.0 - 2.0 * (x * x + z * z);
+        double r12 = 2.0 * (y * z - x * w);
+        double r20 = 2.0 * (x * z - y * w);
+
+        double pitch = Math.Asin(Math.Clamp(r10, -1.0, 1.0));
+        double yaw = Math.Atan2(-r20, r00);
+        double roll = Math.Atan2(-r12, r11);
+        return (yaw, pitch, roll);
+    }
+
+    private static (JsonObject Payload, string Signature, int RestingCount) BuildProjectilesSetStatesJson(
+        JsonElement projectilesArray,
+        int prevRestingCount)
+    {
+        var active = new JsonArray();
+        var resting = new JsonArray();
+        int restingSlot = 0;
+
+        foreach (var p in projectilesArray.EnumerateArray())
+        {
+            if (p.ValueKind != JsonValueKind.Object) continue;
+            if (!TryReadVec3(p, "position", out var posMj)) continue;
+            bool isResting = p.TryGetProperty("isResting", out var rEl) && rEl.ValueKind == JsonValueKind.True;
+
+            double px = posMj.X, py = posMj.Z, pz = -posMj.Y;
+            if (isResting)
+            {
+                resting.Add(restingSlot++);
+                resting.Add(px);
+                resting.Add(py);
+                resting.Add(pz);
+                resting.Add(0.5);
+            }
+            else
+            {
+                TryReadVec3(p, "velocity", out var velMj);
+                active.Add(px);
+                active.Add(py);
+                active.Add(pz);
+                active.Add(velMj.X);
+                active.Add(velMj.Z);
+                active.Add(-velMj.Y);
+                active.Add(0.05);
+                active.Add(-1.0);
+            }
+        }
+
+        var obj = new JsonObject { ["active"] = active };
+        if (restingSlot > 0 || prevRestingCount > 0)
+        {
+            obj["reset"] = true;
+            obj["resting"] = resting;
+        }
+        return (obj, obj.ToJsonString(), restingSlot);
+    }
+
+    private static JsonObject BuildPropsSetStateJson(JsonElement props)
+    {
+        var obj = new JsonObject();
+        if (props.TryGetProperty("redBaseHp", out var v) && v.TryGetInt32(out var iv)) obj["redBaseHp"] = Math.Clamp(iv, 0, 10000);
+        if (props.TryGetProperty("blueBaseHp", out v) && v.TryGetInt32(out iv)) obj["blueBaseHp"] = Math.Clamp(iv, 0, 10000);
+        if (props.TryGetProperty("redBaseOpening", out v) && v.TryGetDouble(out var dv) && double.IsFinite(dv)) obj["redBaseOpening"] = Math.Clamp(dv, 0.0, 1.0);
+        if (props.TryGetProperty("blueBaseOpening", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueBaseOpening"] = Math.Clamp(dv, 0.0, 1.0);
+        if (props.TryGetProperty("redBaseCrownOffsetMm", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["redBaseOffsetMm"] = Math.Clamp(dv, -280.0, 280.0);
+        if (props.TryGetProperty("blueBaseCrownOffsetMm", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueBaseOffsetMm"] = Math.Clamp(dv, -280.0, 280.0);
+        if (props.TryGetProperty("redOutpostHp", out v) && v.TryGetInt32(out iv)) obj["redOutpostHp"] = Math.Clamp(iv, 0, 1000);
+        if (props.TryGetProperty("blueOutpostHp", out v) && v.TryGetInt32(out iv)) obj["blueOutpostHp"] = Math.Clamp(iv, 0, 1000);
+        if (props.TryGetProperty("redOutpostAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["redOutpostAngle"] = dv;
+        if (props.TryGetProperty("blueOutpostAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueOutpostAngle"] = dv;
+        if (props.TryGetProperty("redOutpostOwner", out v) && v.ValueKind == JsonValueKind.String)
+            obj["redOutpostColor"] = string.Equals(v.GetString(), "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        if (props.TryGetProperty("blueOutpostOwner", out v) && v.ValueKind == JsonValueKind.String)
+            obj["blueOutpostColor"] = string.Equals(v.GetString(), "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        if (props.TryGetProperty("stationDoorOpenRed", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
+            obj["redStationDoor"] = Math.Clamp(dv, 0.0, 1.0);
+        if (props.TryGetProperty("stationDoorOpenBlue", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
+            obj["blueStationDoor"] = Math.Clamp(dv, 0.0, 1.0);
+
+        if (props.TryGetProperty("powerRuneAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
+        {
+            obj["runeAngle"] = dv;
+            obj["runeDirection"] = 0;
+            var runeTeam = props.TryGetProperty("powerRuneTeam", out var rtEl) && rtEl.ValueKind == JsonValueKind.String
+                ? rtEl.GetString()
+                : "none";
+            int litMask = props.TryGetProperty("powerRuneLitMask", out var lmEl) && lmEl.TryGetInt32(out var lmv) ? lmv : 0;
+            int lockedMask = props.TryGetProperty("powerRuneLockedMask", out var lkmEl) && lkmEl.TryGetInt32(out var lkmv) ? lkmv : 0;
+            bool largeMode = props.TryGetProperty("powerRuneLargeMode", out var lgEl) && lgEl.ValueKind == JsonValueKind.True;
+            int progress = props.TryGetProperty("powerRuneProgress", out var pgEl) && pgEl.TryGetInt32(out var pgv) ? pgv : 0;
+
+            bool isRed = string.Equals(runeTeam, "red", StringComparison.OrdinalIgnoreCase);
+            bool isBlue = string.Equals(runeTeam, "blue", StringComparison.OrdinalIgnoreCase);
+            obj["redRuneStage"] = isRed ? (lockedMask == 31 ? 2 : (litMask != 0 || lockedMask != 0 ? 1 : 0)) : 0;
+            obj["blueRuneStage"] = isBlue ? (lockedMask == 31 ? 2 : (litMask != 0 || lockedMask != 0 ? 1 : 0)) : 0;
+            obj["redRuneMask"] = isRed ? litMask : 0;
+            obj["blueRuneMask"] = isBlue ? litMask : 0;
+            obj["redRuneCompleted"] = isRed ? lockedMask : 0;
+            obj["blueRuneCompleted"] = isBlue ? lockedMask : 0;
+            obj["redRuneGroups"] = isRed ? progress : 0;
+            obj["blueRuneGroups"] = isBlue ? progress : 0;
+            obj["redRuneLarge"] = isRed && largeMode;
+            obj["blueRuneLarge"] = isBlue && largeMode;
+        }
+        return obj;
+    }
+
+    private static bool TryReadVec3(JsonElement parent, string propName, out (double X, double Y, double Z) vec)
+    {
+        vec = (0.0, 0.0, 0.0);
+        if (!parent.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
+            return false;
+        double x = el.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) && double.IsFinite(xv) ? xv : 0.0;
+        double y = el.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) && double.IsFinite(yv) ? yv : 0.0;
+        double z = el.TryGetProperty("z", out var ze) && ze.TryGetDouble(out var zv) && double.IsFinite(zv) ? zv : 0.0;
+        vec = (x, y, z);
+        return true;
+    }
+
+    private static bool TryReadQuat(JsonElement parent, string propName, out (double X, double Y, double Z, double W) quat)
+    {
+        quat = (0.0, 0.0, 0.0, 1.0);
+        if (!parent.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
+            return false;
+        double x = el.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) && double.IsFinite(xv) ? xv : 0.0;
+        double y = el.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) && double.IsFinite(yv) ? yv : 0.0;
+        double z = el.TryGetProperty("z", out var ze) && ze.TryGetDouble(out var zv) && double.IsFinite(zv) ? zv : 0.0;
+        double w = el.TryGetProperty("w", out var we) && we.TryGetDouble(out var wv) && double.IsFinite(wv) ? wv : 1.0;
+        quat = (x, y, z, w);
+        return true;
+    }
+
+    private async Task SendArenaLoadUnlockedAsync(string arenaId, CancellationToken ct)
+    {
+        var loadParams = new JsonObject
+        {
+            ["arenaId"] = arenaId
+        };
+        if (ArenaMapMetadata.TryParseArenaId(arenaId, out var mapId))
+        {
+            var fieldGlb = _assets.GetArenaFieldGlbPath(mapId);
+            if (!string.IsNullOrWhiteSpace(fieldGlb) && File.Exists(fieldGlb))
+            {
+                loadParams["assetPath"] = fieldGlb;
+            }
+        }
+
+        await SendRequestUnlockedAsync("arena.load", loadParams, TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        lock (_stateGate)
+        {
+            _activeArenaId = arenaId;
+            _lastProjectilesSignature = string.Empty;
+            _lastPropsSignature = string.Empty;
+            _lastRestingCount = 0;
+        }
+        _logger.Info("SIMRENDER", $"Hot-swapped SimRender arena -> {arenaId}");
+    }
+
     private async Task StartAndHandshakeUnlockedAsync(
         int width,
         int height,
         string arenaId,
+        string? venueId,
         string? adapterId,
         RenderQualityConfigDto? quality,
+        JsonElement? rawQuality,
         CancellationToken ct)
     {
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -193,6 +791,11 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         {
             psi.ArgumentList.Add("--cache-dir");
             psi.ArgumentList.Add(_paths.CacheDir);
+        }
+        if (!string.IsNullOrWhiteSpace(_assets.AssetsRootDir) && Directory.Exists(_assets.AssetsRootDir))
+        {
+            psi.ArgumentList.Add("--assets-dir");
+            psi.ArgumentList.Add(_assets.AssetsRootDir);
         }
         psi.ArgumentList.Add("--size");
         psi.ArgumentList.Add($"{width}x{height}");
@@ -238,7 +841,15 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         var loopToken = _sessionCts.Token;
         _readLoopTask = Task.Run(() => ReadLoopAsync(stream, loopToken), CancellationToken.None);
 
-        var renderSettings = BuildRenderSettings(adapterId, quality);
+        lock (_stateGate)
+        {
+            _rayFallbackTriggered = false;
+            _lastRayFallbackReason = null;
+            _activeArenaId = arenaId;
+            if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
+        }
+
+        var renderSettings = BuildRenderSettings(adapterId, quality, rawQuality, venueId, rayFallbackTriggered: false);
         var helloParams = new JsonObject
         {
             ["protocolVersion"] = JsonRpcFraming.ProtocolVersion,
@@ -266,6 +877,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                     ? raw
                     : $"SimRender · {raw}";
             }
+            if (res.TryGetProperty("hwRtCapable", out var rtCap))
+                _hwRtCapable = rtCap.ValueKind == JsonValueKind.True;
             if (res.TryGetProperty("activeAdapterIndex", out var ai) && ai.TryGetInt32(out var aIdx))
                 _activeAdapterIndex = aIdx;
 
@@ -283,31 +896,77 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     private async Task SendResizeAndQualityUnlockedAsync(
         int width,
         int height,
+        string? adapterId,
         RenderQualityConfigDto? quality,
+        JsonElement? rawQuality,
+        string? venueId,
         CancellationToken ct)
     {
-        var resizeParams = new JsonObject
-        {
-            ["width"] = width,
-            ["height"] = height
-        };
-        var resizeResp = await SendRequestUnlockedAsync("viewport.resize", resizeParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        bool sizeChanged;
+        lock (_stateGate) sizeChanged = _width != width || _height != height;
 
-        lock (_stateGate)
+        if (sizeChanged)
         {
-            _width = width;
-            _height = height;
-            if (resizeResp.ValueKind == JsonValueKind.Object && resizeResp.TryGetProperty("sharedMemory", out var shmObj))
+            var resizeParams = new JsonObject
             {
-                ApplyShmMetadataUnlocked(shmObj);
+                ["width"] = width,
+                ["height"] = height
+            };
+            var resizeResp = await SendRequestUnlockedAsync("viewport.resize", resizeParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+
+            lock (_stateGate)
+            {
+                _width = width;
+                _height = height;
+                if (resizeResp.ValueKind == JsonValueKind.Object && resizeResp.TryGetProperty("sharedMemory", out var shmObj))
+                {
+                    ApplyShmMetadataUnlocked(shmObj);
+                }
             }
         }
 
-        if (quality is not null)
+        if (quality is not null || rawQuality.HasValue || !string.IsNullOrWhiteSpace(venueId))
         {
-            var settings = BuildRenderSettings(quality.SelectedAdapterId, quality);
+            bool rayFallback;
+            lock (_stateGate)
+            {
+                rayFallback = _rayFallbackTriggered;
+                if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
+            }
+            var settings = BuildRenderSettings(adapterId ?? quality?.SelectedAdapterId, quality, rawQuality, venueId ?? _activeVenueId, rayFallback);
             var applyParams = settings.ToRpcJson(settings.FovDeg, settings.TargetFps);
-            await SendRequestUnlockedAsync("render.applySettings", applyParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            var applyResp = await SendRequestUnlockedAsync("render.applySettings", applyParams, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            lock (_stateGate)
+            {
+                if (applyResp.ValueKind == JsonValueKind.Object && applyResp.TryGetProperty("sharedMemory", out var shmObj))
+                {
+                    ApplyShmMetadataUnlocked(shmObj);
+                }
+            }
+        }
+    }
+
+    private async Task SendNotificationUnlockedAsync(string method, JsonObject parameters, CancellationToken ct)
+    {
+        var stream = _stream;
+        if (stream is null) return;
+
+        var payload = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = method,
+            ["params"] = parameters
+        };
+
+        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_stream is null) return;
+            await JsonRpcFraming.WriteMessageAsync(_stream, payload.ToJsonString(), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
         }
     }
 
@@ -391,9 +1050,41 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                     {
                         lock (_stateGate)
                         {
+                            // Unpack nested `sharedMemory` object sent by hosted_session.cpp as well as flat fields.
+                            if (prm.TryGetProperty("sharedMemory", out var nestedShm) && nestedShm.ValueKind == JsonValueKind.Object)
+                            {
+                                ApplyShmMetadataUnlocked(nestedShm);
+                            }
                             ApplyShmMetadataUnlocked(prm);
+                            if (prm.TryGetProperty("renderWidth", out var rw) && rw.TryGetInt32(out var rwi) && rwi > 0)
+                                _width = rwi;
+                            if (prm.TryGetProperty("renderHeight", out var rh) && rh.TryGetInt32(out var rhi) && rhi > 0)
+                                _height = rhi;
                         }
                         StatusChanged?.Invoke(GetStatus());
+                    }
+                    else if (string.Equals(method, "render.rayFallback", StringComparison.Ordinal)
+                        && root.TryGetProperty("params", out var rfPrm)
+                        && rfPrm.ValueKind == JsonValueKind.Object)
+                    {
+                        var reason = rfPrm.TryGetProperty("reason", out var reasonProp) && reasonProp.ValueKind == JsonValueKind.String
+                            ? (reasonProp.GetString() ?? "Hardware ray tracing fallback triggered.")
+                            : "Hardware ray tracing fallback triggered.";
+                        var hwCap = rfPrm.TryGetProperty("hwRtCapable", out var capProp) && capProp.ValueKind == JsonValueKind.True;
+                        var rtMode = rfPrm.TryGetProperty("rayTracing", out var rtProp) && rtProp.ValueKind == JsonValueKind.String
+                            ? (rtProp.GetString() ?? "off")
+                            : "off";
+
+                        lock (_stateGate)
+                        {
+                            _hwRtCapable = hwCap;
+                            _rayFallbackTriggered = !hwCap;
+                            _lastRayFallbackReason = reason;
+                        }
+
+                        _logger.Warn("SIMRENDER", $"SimRender hardware ray tracing fallback -> {rtMode}: {reason}");
+                        _simRenderLogs.AppendFormatted("WARN", "SimRender", $"Ray tracing fallback -> {rtMode}: {reason}");
+                        RayFallback?.Invoke(new SimRenderRayFallbackEvent(reason, hwCap, rtMode));
                     }
                 }
             }
@@ -443,7 +1134,12 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         return list;
     }
 
-    private static RenderSettings BuildRenderSettings(string? adapterId, RenderQualityConfigDto? quality)
+    internal static RenderSettings BuildRenderSettings(
+        string? adapterId,
+        RenderQualityConfigDto? quality,
+        JsonElement? rawQuality = null,
+        string? venueId = null,
+        bool rayFallbackTriggered = false)
     {
         var settings = new RenderSettings();
         if (!string.IsNullOrWhiteSpace(adapterId) && adapterId.StartsWith("adapter-", StringComparison.OrdinalIgnoreCase)
@@ -451,9 +1147,16 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         {
             settings.Device = devIdx;
         }
+        if (!string.IsNullOrWhiteSpace(venueId))
+        {
+            settings.Venue = string.Equals(venueId.Trim(), "none", StringComparison.OrdinalIgnoreCase)
+                ? "none"
+                : "default_studio";
+        }
         if (quality is not null)
         {
-            var mappedPreset = quality.Preset.ToLowerInvariant() switch
+            var presetLower = (quality.Preset ?? "medium").Trim().ToLowerInvariant();
+            var mappedPreset = presetLower switch
             {
                 "low" => "basic",
                 "medium" => "medium",
@@ -462,11 +1165,144 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             };
             settings.ApplyQualityPreset(mappedPreset);
             settings.ShadowQuality = quality.Shadows ? (mappedPreset == "high" ? "fine" : "standard") : "off";
-            settings.Msaa = quality.Msaa ? "2" : "off";
+
+            // Honor preset MSAA tier (4x on High/Ultra, 2x on Medium) without hard-capping to 2x.
+            if (!quality.Msaa)
+            {
+                settings.Msaa = "off";
+            }
+            else if (string.Equals(settings.Msaa, "off", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.Msaa = "2";
+            }
+
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("msaaSamples", out var msProp))
+            {
+                var msStr = msProp.ValueKind == JsonValueKind.Number
+                    ? msProp.GetInt32().ToString()
+                    : msProp.ValueKind == JsonValueKind.String ? msProp.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(msStr))
+                    settings.Msaa = RenderSettings.NormalizeAntiAliasing(msStr);
+            }
+
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("edgeSmoothing", out var esProp)
+                && (esProp.ValueKind == JsonValueKind.True || esProp.ValueKind == JsonValueKind.False))
+            {
+                settings.EdgeSmoothing = esProp.GetBoolean();
+            }
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("ambientOcclusion", out var aoProp)
+                && (aoProp.ValueKind == JsonValueKind.True || aoProp.ValueKind == JsonValueKind.False))
+            {
+                settings.AmbientOcclusion = aoProp.GetBoolean();
+            }
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("anisotropy", out var anisoProp))
+            {
+                var afStr = anisoProp.ValueKind == JsonValueKind.Number
+                    ? anisoProp.GetInt32().ToString()
+                    : anisoProp.ValueKind == JsonValueKind.String ? anisoProp.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(afStr))
+                    settings.Anisotropy = afStr;
+            }
+
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("plateFinish", out var pfProp) && pfProp.ValueKind == JsonValueKind.String)
+            {
+                settings.PlateMaterial = pfProp.GetString()?.Trim().ToLowerInvariant() switch
+                {
+                    "matte" => PlateMaterial.BlackGlass,
+                    "green" => PlateMaterial.GreenFR4,
+                    "amber" => PlateMaterial.Yellow3240,
+                    _ => PlateMaterial.Carbon3K
+                };
+            }
+            if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("cncFinish", out var cfProp) && cfProp.ValueKind == JsonValueKind.String)
+            {
+                settings.CncMaterial = string.Equals(cfProp.GetString()?.Trim(), "raw", StringComparison.OrdinalIgnoreCase)
+                    ? CncMaterial.BrushedAluminum
+                    : CncMaterial.BlackAnodized;
+            }
+
+            // Ray tracing mode: honor fallback, explicit mode override, or preset tier (full on Ultra, balanced on High/Medium)
+            if (rayFallbackTriggered)
+            {
+                settings.ApplyRayTracingPreset("off");
+            }
+            else if (rawQuality.HasValue && rawQuality.Value.TryGetProperty("rayTracingMode", out var rtmProp)
+                && rtmProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(rtmProp.GetString()))
+            {
+                settings.ApplyRayTracingPreset(rtmProp.GetString()!.Trim().ToLowerInvariant());
+            }
+            else if (quality.RayTracing)
+            {
+                settings.ApplyRayTracingPreset(presetLower == "ultra" ? "full" : "balanced");
+            }
+            else
+            {
+                settings.ApplyRayTracingPreset("off");
+            }
+
+            // Forward active MainImaging / AimbotImaging preset & fine grading parameters
+            var activeImaging = quality.PreviewAimbotCamera
+                ? (quality.AimbotImaging ?? quality.MainImaging)
+                : (quality.MainImaging ?? quality.AimbotImaging);
+
+            JsonElement? activeRawImaging = null;
+            if (rawQuality.HasValue)
+            {
+                var imgKey = quality.PreviewAimbotCamera ? "aimbotImaging" : "mainImaging";
+                if (rawQuality.Value.TryGetProperty(imgKey, out var riEl) && riEl.ValueKind == JsonValueKind.Object)
+                    activeRawImaging = riEl;
+            }
+
+            if (activeImaging is not null)
+            {
+                var mappedImgPreset = (activeImaging.IspProfile ?? "clean").Trim().ToLowerInvariant() switch
+                {
+                    "hikvision-low-exp" or "hikvision" => "hikvision",
+                    "fpv-link" or "fpv" => "fpv",
+                    "custom" => "custom",
+                    _ => "broadcast"
+                };
+                if (mappedImgPreset == "custom")
+                    settings.ImagingPreset = "custom";
+                else
+                    settings.ApplyImagingPreset(mappedImgPreset);
+
+                if (double.IsFinite(activeImaging.ExposureEv)) settings.ExposureEv = (float)activeImaging.ExposureEv;
+                if (double.IsFinite(activeImaging.Contrast)) settings.Contrast = (float)activeImaging.Contrast;
+                if (double.IsFinite(activeImaging.Saturation)) settings.Saturation = (float)activeImaging.Saturation;
+                if (double.IsFinite(activeImaging.Gamma)) settings.Gamma = (float)activeImaging.Gamma;
+                if (double.IsFinite(activeImaging.BloomStrength)) settings.BloomStrength = (float)activeImaging.BloomStrength;
+            }
+
+            if (activeRawImaging.HasValue)
+            {
+                var ri = activeRawImaging.Value;
+                if (ri.TryGetProperty("autoExposure", out var aeEl)
+                    && (aeEl.ValueKind == JsonValueKind.True || aeEl.ValueKind == JsonValueKind.False))
+                    settings.AutoExposure = aeEl.GetBoolean();
+                if (ri.TryGetProperty("exposureMs", out var emEl) && emEl.TryGetDouble(out var emv) && double.IsFinite(emv))
+                    settings.ExposureMs = (float)emv;
+                if (ri.TryGetProperty("gainDb", out var gdEl) && gdEl.TryGetDouble(out var gdv) && double.IsFinite(gdv))
+                    settings.GainDb = (float)gdv;
+                if (ri.TryGetProperty("temperature", out var tEl) && tEl.TryGetDouble(out var tv) && double.IsFinite(tv))
+                    settings.Temperature = (float)tv;
+                if (ri.TryGetProperty("tint", out var tiEl) && tiEl.TryGetDouble(out var tiv) && double.IsFinite(tiv))
+                    settings.Tint = (float)tiv;
+                if (ri.TryGetProperty("bloomThreshold", out var btEl) && btEl.TryGetDouble(out var btv) && double.IsFinite(btv))
+                    settings.BloomThreshold = (float)btv;
+            }
+
+            if (quality.PreviewAimbotCamera && rawQuality.HasValue
+                && rawQuality.Value.TryGetProperty("aimbotExposureMs", out var aemEl)
+                && aemEl.TryGetDouble(out var aemv) && double.IsFinite(aemv))
+            {
+                settings.ExposureMs = (float)aemv;
+            }
+
             settings.Bloom = quality.Bloom;
-            settings.RayTracing = quality.RayTracing ? "balanced" : "off";
             settings.TargetFps = RenderSettings.NormalizeOfficialTargetFps(quality.MaxFps);
         }
+
         settings.Normalize();
         return settings;
     }
@@ -489,6 +1325,12 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         try { _sessionCts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         _listener = null;
+
+        lock (_frameGate)
+        {
+            _queuedFrame = null;
+            _framePumpActive = false;
+        }
 
         try { _stream?.Dispose(); } catch { }
         _stream = null;
@@ -527,6 +1369,9 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         {
             _running = false;
             _shmName = string.Empty;
+            _lastProjectilesSignature = string.Empty;
+            _lastPropsSignature = string.Empty;
+            _lastRestingCount = 0;
         }
     }
 

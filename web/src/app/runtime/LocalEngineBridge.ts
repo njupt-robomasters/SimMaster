@@ -1,31 +1,229 @@
+import { audioManager } from '@/audio';
 import {
   DEFAULT_WEB_CAPABILITIES,
   type EngineCapabilities,
   type GpuPreference,
+  type MatchSnapshot,
+  type McuBoardTelemetry,
+  type McuVt13Payload,
   type RenderBackendId,
+  type RenderPropState,
   type RenderQualityConfig,
   type SensorsBridgeStatus,
+  type SensorsWslListResponse,
+  type SimPropSyncPayload,
 } from '@/contracts';
+import { VT13_KEY_BITMASK_MAP } from '@/input';
 import { offlineLogger } from '@/logging';
-import type { LocalEngineClient } from '@/net';
+import type { LocalEngineClient, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
 import { useAppStore } from '@/store';
-import type { Vt13ControlState } from '@/store/types';
+import type { DesktopUpdateState, Vt13ControlState } from '@/store/types';
+import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
+import {
+  beginDesktopHandoff,
+  cancelOrResumeWebHandoff,
+  compareProtocolOrAppVersion,
+  createDesktopHandoffId,
+  DEFAULT_DESKTOP_RELEASES_URL,
+  markDesktopHandoffNotInstalled,
+  markDesktopHandoffParked,
+  parseDesktopHandoffUrl,
+  type DesktopHandoffPayload,
+  type DesktopHandoffTargetFeature,
+} from '../desktopHandoff';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+
+const VT13_SHORT_KEY_ALIASES: Readonly<Record<string, number>> = {
+  W: 1 << 0,
+  S: 1 << 1,
+  A: 1 << 2,
+  D: 1 << 3,
+  Shift: 1 << 4,
+  SHIFT: 1 << 4,
+  Ctrl: 1 << 5,
+  CTRL: 1 << 5,
+  Control: 1 << 5,
+  Q: 1 << 6,
+  E: 1 << 7,
+  R: 1 << 8,
+  F: 1 << 9, // 0x0200
+  G: 1 << 10,
+  Z: 1 << 11,
+  X: 1 << 12,
+  C: 1 << 13,
+  V: 1 << 14,
+  B: 1 << 15,
+};
+
+export interface Vt13MouseInputOverride {
+  mouseX?: number;
+  mouseY?: number;
+  mouseZ?: number;
+  mouseLeft?: boolean;
+  mouseRight?: boolean;
+  mouseMiddle?: boolean;
+  /** Optional precomputed 16-bit VT13 keyboard bitmask ORed with `pressedKeys`. */
+  keysMask?: number;
+}
+
+function clampUnitAxis(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(-1, Math.min(1, value));
+}
+
+function clampInt16(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 0;
+  return Math.max(-32768, Math.min(32767, Math.trunc(value)));
+}
+
+/**
+ * Computes the exact 16-bit RoboMaster VT13 / 0x0304 keyboard bitmask from a pressed-key record,
+ * preserving KeyF -> bit 9 (`0x0200`).
+ */
+export function computeVt13KeyBitmaskFromRecord(
+  pressedKeys: Readonly<Record<string, boolean>> | undefined,
+): number {
+  if (!pressedKeys) return 0;
+  let mask = 0;
+  for (const [code, pressed] of Object.entries(pressedKeys)) {
+    if (!pressed) continue;
+    const bit = VT13_KEY_BITMASK_MAP[code] ?? VT13_SHORT_KEY_ALIASES[code];
+    if (bit !== undefined) mask |= bit;
+  }
+  return mask & 0xffff;
+}
+
+/**
+ * Maps UI `Vt13ControlState` plus live viewport mouse/keyboard capture state 1:1
+ * onto C# `SimMaster.Engine.Protocol.McuVt13Payload`.
+ */
+export function mapVt13ControlStateToPayload(
+  vt: Vt13ControlState,
+  mouse?: Vt13MouseInputOverride,
+): McuVt13Payload {
+  const mode = vt.modeSwitch === 'C' ? 0 : vt.modeSwitch === 'N' ? 1 : 2;
+  const recordKeys = computeVt13KeyBitmaskFromRecord(vt.pressedKeys);
+  const combinedKeys = (recordKeys | ((mouse?.keysMask ?? 0) & 0xffff)) & 0xffff;
+  return {
+    mode,
+    leftX: clampUnitAxis(vt.leftX),
+    leftY: clampUnitAxis(vt.leftY),
+    rightX: clampUnitAxis(vt.rightX),
+    rightY: clampUnitAxis(vt.rightY),
+    wheel: clampUnitAxis(vt.wheel),
+    pause: Boolean(vt.pause),
+    fn1: Boolean(vt.fn1),
+    fn2: Boolean(vt.fn2),
+    trigger: Boolean(vt.trigger),
+    mouseX: clampInt16(mouse?.mouseX),
+    mouseY: clampInt16(mouse?.mouseY),
+    mouseZ: clampInt16(mouse?.mouseZ),
+    mouseLeft: Boolean(mouse?.mouseLeft),
+    mouseRight: Boolean(mouse?.mouseRight),
+    mouseMiddle: Boolean(mouse?.mouseMiddle),
+    keys: combinedKeys,
+    disconnected: !vt.power,
+  };
+}
+
+/** Converts frontend `RenderPropState` to backend `SimPropSyncPayload` for native HIL physics. */
+export function renderPropStateToSimPropSync(props: RenderPropState): SimPropSyncPayload {
+  const toCoreAngles = (
+    turnDeg: number | undefined,
+    joints: RenderPropState['redCoreJoints'],
+  ): number[] | undefined => {
+    if (turnDeg === undefined && !joints) return undefined;
+    return [
+      turnDeg ?? 0,
+      joints?.shoulder ?? 0,
+      joints?.elbow ?? 0,
+      joints?.wrist ?? 0,
+      joints?.yaw ?? 0,
+      joints?.spin ?? 0,
+    ];
+  };
+  const toCoreTracks = (joints: RenderPropState['redCoreJoints']): number[] | undefined => {
+    if (!joints) return undefined;
+    return [joints.lift ?? 0, joints.pitch ?? 0, joints.roll ?? 0];
+  };
+  return {
+    redBaseOpening: props.redBaseOpening,
+    blueBaseOpening: props.blueBaseOpening,
+    redBaseCrownOffsetMm: props.redBaseCrownOffsetMm ?? 0,
+    blueBaseCrownOffsetMm: props.blueBaseCrownOffsetMm ?? 0,
+    redOutpostAngleRad: props.redOutpostAngleRad,
+    blueOutpostAngleRad: props.blueOutpostAngleRad,
+    powerRuneAngleRad: props.powerRuneAngleRad,
+    stationDoorOpenRed: props.stationDoorOpenRed,
+    stationDoorOpenBlue: props.stationDoorOpenBlue,
+    redCoreJointDegrees: toCoreAngles(props.redCoreTurnDeg, props.redCoreJoints) ?? null,
+    blueCoreJointDegrees: toCoreAngles(props.blueCoreTurnDeg, props.blueCoreJoints) ?? null,
+    redCoreTracks: toCoreTracks(props.redCoreJoints) ?? null,
+    blueCoreTracks: toCoreTracks(props.blueCoreJoints) ?? null,
+  };
+}
+
+const PROP_SYNC_MIN_INTERVAL_MS = 50; // 20 Hz max
+const REFEREE_SYNC_MIN_INTERVAL_MS = 100; // 10 Hz max
+const HANDOFF_DETECT_TIMEOUT_MS = 6000;
+const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
+const MCU_ELECTRICAL_DEBOUNCE_MS = 250;
+
+type IncomingHandoffIpcPayload =
+  | string
+  | {
+      url?: string;
+      params?: Record<string, string>;
+      receivedAtMs?: number;
+    };
 
 type ExtendedDesktopBridge = {
   notifyRendererReady?: () => void;
   getEngineEndpoint?: () => Promise<{ port?: number; ready?: boolean; running?: boolean }>;
   onEngineEndpoint?: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => () => void;
+  getUpdateState?: () => Promise<DesktopUpdateState | null>;
+  checkForUpdates?: () => Promise<DesktopUpdateState | null>;
+  downloadAndInstallUpdate?: () => Promise<{ ok: boolean; error?: string; state?: DesktopUpdateState }>;
+  openManualDownload?: (url?: string) => Promise<{ ok: boolean; url?: string }>;
+  onUpdateState?: (cb: (state: DesktopUpdateState) => void) => () => void;
+  sendHandoffAck?: (handoffId: string) => void;
+  onIncomingHandoff?: (cb: (payload: IncomingHandoffIpcPayload) => void) => () => void;
 };
 
 const ELECTRON_BOOT_RETRY_DELAYS_MS = [250, 500, 1000, 1500, 2000, 2500] as const;
-const WAKEUP_RETRY_DELAYS_MS = [1500, 2000, 2500] as const;
+const WAKEUP_RETRY_DELAYS_MS = [1200, 1400, 1600, 1600] as const;
+
+function resolveComparableWebVersion(appVersionOverride?: string): string {
+  const candidate = (appVersionOverride ?? APP_BUILD_VERSION).trim();
+  if (/^v?\d+\.\d+/i.test(candidate)) {
+    return candidate;
+  }
+  return FALLBACK_PACKAGE_VERSION;
+}
+
+function defaultTriggerProtocolUri(uri: string): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/jsdom/i.test(ua)) return;
+  const anchor = document.createElement('a');
+  anchor.href = uri;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
 
 export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
   shell?: PlatformShellAdapter;
   onDeepLinkJoinCode?: (roomCode: string) => void;
+  /** Optional version override for testing low-version detection. */
+  appVersion?: string;
+  /** Optional handoff detection timeout override (defaults to 6000ms). */
+  handoffTimeoutMs?: number;
+  /** Optional custom protocol launcher hook for deterministic testing. */
+  triggerProtocolUri?: (uri: string) => void;
 }
 
 /**
@@ -36,11 +234,28 @@ export class LocalEngineBridge {
   private readonly localEngine: LocalEngineClient;
   private readonly shell: PlatformShellAdapter;
   private readonly onDeepLinkJoinCode?: (roomCode: string) => void;
+  private readonly appVersionOverride?: string;
+  private readonly handoffTimeoutMs: number;
+  private readonly triggerProtocolUriFn: (uri: string) => void;
   private cleanupFns: Array<() => void> = [];
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private handoffTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private handledHandoffIds = new Set<string>();
+  private parkedAudioByHandoff = false;
   private gpuInfoSynced = false;
   private appliedElectronGpuPref: GpuPreference | null = null;
   private appliedElectronAdapterId: string | null = null;
+  private wasEngineConnected = false;
+  private wslListFetchedForConnection = false;
+  private activeHilKey: string | null = null;
+  private hilSyncSeq = 0;
+  private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
+  private mcuWheelFriction: number | null = null;
+  private mcuConfigDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPropSyncMs = 0;
+  private lastRefereeSyncMs = 0;
+  private lastSyncedRefereeStage: number | null = null;
+  private lastSyncedRefereeResetSeq: number | null = null;
   private bound = false;
   private disposed = false;
 
@@ -48,6 +263,9 @@ export class LocalEngineBridge {
     this.localEngine = options.localEngine;
     this.shell = options.shell ?? platformShellAdapter;
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
+    this.appVersionOverride = options.appVersion;
+    this.handoffTimeoutMs = options.handoffTimeoutMs ?? HANDOFF_DETECT_TIMEOUT_MS;
+    this.triggerProtocolUriFn = options.triggerProtocolUri ?? defaultTriggerProtocolUri;
   }
 
   async initLoggerEnvironment(appVersion: string): Promise<void> {
@@ -75,8 +293,16 @@ export class LocalEngineBridge {
     this.disposed = false;
 
     const store = useAppStore.getState();
+    store.registerCommands({
+      launchLocalEngine: (targetFeature) => this.launchLocalEngine(targetFeature),
+      reclaimFromDesktop: () => this.reclaimFromDesktop(),
+      cancelDesktopHandoff: () => this.cancelDesktopHandoff(),
+      checkDesktopUpdates: () => this.checkDesktopUpdates(),
+      downloadAndInstallDesktopUpdate: () => this.downloadAndInstallDesktopUpdate(),
+      openDesktopManualDownload: (url) => this.openManualDownload(url),
+    });
 
-    // 1. Desktop shell capability detection, GPU list enumeration & deep links
+    // 1. Desktop shell capability detection, GPU list enumeration, updater & deep links/handoff
     if (this.shell.isElectron()) {
       store.setCapabilities({
         ...DEFAULT_WEB_CAPABILITIES,
@@ -89,6 +315,10 @@ export class LocalEngineBridge {
       const unsubDeepLink = this.shell.subscribeDeepLinks((dl) => {
         const rawUrl = dl.url ?? (dl as unknown as { raw?: string }).raw ?? '';
         offlineLogger.info('DESKTOP', `Deep link received: ${rawUrl}`);
+        if (dl.action === 'handoff' && rawUrl) {
+          this.handleIncomingDesktopHandoff(rawUrl);
+          return;
+        }
         const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
         const normalizedCode = rawCode.trim().toUpperCase();
         if (dl.action === 'join' && normalizedCode) {
@@ -99,6 +329,29 @@ export class LocalEngineBridge {
       if (unsubDeepLink) this.cleanupFns.push(unsubDeepLink);
 
       const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+      if (rawBridge?.onIncomingHandoff) {
+        const unsubHandoff = rawBridge.onIncomingHandoff((incoming) => {
+          if (this.disposed) return;
+          this.handleIncomingDesktopHandoff(incoming);
+        });
+        this.cleanupFns.push(unsubHandoff);
+      }
+      if (rawBridge?.onUpdateState) {
+        const unsubUpdate = rawBridge.onUpdateState((nextState) => {
+          if (this.disposed || !nextState) return;
+          this.applyDesktopUpdateStateFromShell(nextState);
+        });
+        this.cleanupFns.push(unsubUpdate);
+      }
+      if (rawBridge?.getUpdateState) {
+        void rawBridge
+          .getUpdateState()
+          .then((initialState) => {
+            if (this.disposed || !initialState) return;
+            this.applyDesktopUpdateStateFromShell(initialState);
+          })
+          .catch(() => {});
+      }
       if (rawBridge?.onEngineEndpoint) {
         const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
           if (this.disposed || this.localEngine.isConnected()) return;
@@ -109,7 +362,7 @@ export class LocalEngineBridge {
         });
         this.cleanupFns.push(unsubEndpoint);
       }
-      // Flush any cold-start deep links only AFTER our listener is registered.
+      // Flush any cold-start deep links, handoffs, and update state only AFTER listeners are registered.
       rawBridge?.notifyRendererReady?.();
     }
 
@@ -141,43 +394,74 @@ export class LocalEngineBridge {
       const s = useAppStore.getState();
       if (snap.status === 'connected') {
         this.clearRetryTimer();
-        const mergedCaps: EngineCapabilities = {
-          ...snap.capabilities,
-          isElectronShell: this.shell.isElectron() || snap.capabilities.isElectronShell,
-          hasWebGpu: this.shell.hasWebGpu(),
-          isSecureContext: this.shell.isSecureContext(),
-        };
-        s.applyEngineWelcome({
-          protocolVersion: 1,
-          engineVersion: snap.engineVersion ?? '0.13.0',
-          enginePid: snap.enginePid ?? 0,
-          osPlatform: snap.osPlatform ?? 'windows',
-          ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
-          capabilities: mergedCaps,
-          lease: snap.lease,
-          gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
-          lanWebServer: snap.lanWebServer ?? {
-            enabled: false,
-            port: 18088,
-            urls: [],
-            connectedClients: 0,
-          },
-          simRender: snap.simRender ?? {
-            available: false,
-            running: false,
-            shmName: '',
-            width: 0,
-            height: 0,
-            backendName: 'SimRender',
-            activeGpu: '',
-          },
-          sensors: snap.sensors ?? s.sensorsStatus,
-          mcuBoards: snap.mcuBoards,
-        });
-        offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
-      } else if (snap.status === 'disconnected' && s.capabilities.localEngineConnected) {
-        s.clearLocalEngineConnection();
-        offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
+        if (!this.wasEngineConnected) {
+          this.wasEngineConnected = true;
+          const mergedCaps: EngineCapabilities = {
+            ...snap.capabilities,
+            isElectronShell: this.shell.isElectron() || snap.capabilities.isElectronShell,
+            hasWebGpu: this.shell.hasWebGpu(),
+            isSecureContext: this.shell.isSecureContext(),
+          };
+          s.applyEngineWelcome({
+            protocolVersion: 1,
+            engineVersion: snap.engineVersion ?? '0.13.0',
+            enginePid: snap.enginePid ?? 0,
+            osPlatform: snap.osPlatform ?? 'windows',
+            ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
+            capabilities: mergedCaps,
+            lease: snap.lease,
+            gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
+            lanWebServer: snap.lanWebServer ?? {
+              enabled: false,
+              port: 18088,
+              urls: [],
+              connectedClients: 0,
+            },
+            simRender: snap.simRender ?? {
+              available: false,
+              running: false,
+              shmName: '',
+              width: 0,
+              height: 0,
+              backendName: 'SimRender',
+              activeGpu: '',
+            },
+            sensors: snap.sensors ?? s.sensorsStatus,
+            mcuBoards: snap.mcuBoards,
+          });
+          offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
+          if (!this.shell.isElectron() && !mergedCaps.isElectronShell) {
+            this.evaluateWebDesktopVersion(snap.engineVersion ?? '0.13.0');
+            if (useAppStore.getState().desktopHandoffState.status === 'requesting') {
+              this.parkWebSessionForDesktop();
+            }
+          }
+          if (!this.wslListFetchedForConnection) {
+            this.wslListFetchedForConnection = true;
+            void this.refreshWslDistros();
+          }
+          this.reconcileMcuHilLifecycle();
+        } else if (
+          snap.lease.leaseEpoch !== s.lease.leaseEpoch ||
+          snap.lease.activeControllerClientId !== s.lease.activeControllerClientId ||
+          snap.lease.isSelfActiveController !== s.lease.isSelfActiveController ||
+          snap.lease.connectedClientsCount !== s.lease.connectedClientsCount
+        ) {
+          s.setLease(snap.lease);
+        }
+      } else if (snap.status === 'disconnected') {
+        this.wasEngineConnected = false;
+        this.wslListFetchedForConnection = false;
+        this.activeHilKey = null;
+        this.clearMcuConfigDebounceTimer();
+        this.lastPropSyncMs = 0;
+        this.lastRefereeSyncMs = 0;
+        this.lastSyncedRefereeStage = null;
+        this.lastSyncedRefereeResetSeq = null;
+        if (s.capabilities.localEngineConnected) {
+          s.clearLocalEngineConnection();
+          offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
+        }
       }
     });
     this.cleanupFns.push(unsubEngine);
@@ -201,6 +485,249 @@ export class LocalEngineBridge {
       }
     });
     this.cleanupFns.push(unsubPush);
+
+    // 4. Live MCU HIL status notifications
+    const unsubHilStatus = this.localEngine.onMcuHilStatus((status) => {
+      if (Array.isArray(status.boards)) {
+        useAppStore.getState().setMcuBoards(status.boards);
+      }
+    });
+    this.cleanupFns.push(unsubHilStatus);
+
+    // 5. Subscribe to store controlSource / robot / profile / arena / connection / referee state
+    const unsubStore = useAppStore.subscribe((state, prevState) => {
+      if (this.disposed) return;
+      const hilInputsChanged =
+        state.controlSource !== prevState.controlSource ||
+        state.screen !== prevState.screen ||
+        state.selectedTeam !== prevState.selectedTeam ||
+        state.selectedRobotId !== prevState.selectedRobotId ||
+        state.selectedProfileId !== prevState.selectedProfileId ||
+        state.arenaId !== prevState.arenaId ||
+        state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected ||
+        state.capabilities.canRunRenodeMcu !== prevState.capabilities.canRunRenodeMcu ||
+        state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController;
+
+      if (hilInputsChanged) {
+        this.reconcileMcuHilLifecycle();
+      }
+
+      if (
+        this.isMcuHilActive() &&
+        state.matchSnapshot &&
+        state.matchSnapshot !== prevState.matchSnapshot
+      ) {
+        const forceSync =
+          state.matchSnapshot.stage !== this.lastSyncedRefereeStage ||
+          state.matchSnapshot.resetSequence !== this.lastSyncedRefereeResetSeq;
+        this.syncRefereeSnapshot(state.matchSnapshot, forceSync);
+      }
+    });
+    this.cleanupFns.push(unsubStore);
+  }
+
+  isMcuHilActive(): boolean {
+    return this.activeHilKey !== null && this.localEngine.isConnected();
+  }
+
+  getMcuSupplyVoltage(): number {
+    return this.mcuSupplyVoltageV;
+  }
+
+  setMcuSupplyVoltage(voltageV: number, options?: { debounceMs?: number }): void {
+    this.setMcuElectricalConfig({ supplyVoltageV: voltageV }, options);
+  }
+
+  setMcuElectricalConfig(
+    patch: { supplyVoltageV?: number; wheelFriction?: number },
+    options?: { debounceMs?: number },
+  ): void {
+    let changed = false;
+    if (patch.supplyVoltageV !== undefined && Number.isFinite(patch.supplyVoltageV)) {
+      const clamped = Math.max(18, Math.min(26, Math.round(patch.supplyVoltageV * 10) / 10));
+      if (clamped !== this.mcuSupplyVoltageV) {
+        this.mcuSupplyVoltageV = clamped;
+        changed = true;
+      }
+    }
+    if (patch.wheelFriction !== undefined && Number.isFinite(patch.wheelFriction)) {
+      const clamped = Math.max(0.01, Math.min(3.0, Math.round(patch.wheelFriction * 100) / 100));
+      if (clamped !== this.mcuWheelFriction) {
+        this.mcuWheelFriction = clamped;
+        changed = true;
+      }
+    }
+    if (!changed || this.disposed || !this.isMcuHilActive()) return;
+    if (!useAppStore.getState().lease.isSelfActiveController) return;
+
+    const delayMs = options?.debounceMs ?? MCU_ELECTRICAL_DEBOUNCE_MS;
+    this.clearMcuConfigDebounceTimer();
+    const applyNow = () => {
+      this.mcuConfigDebounceTimer = null;
+      if (this.disposed || !this.isMcuHilActive()) return;
+      const st = useAppStore.getState();
+      if (!st.lease.isSelfActiveController) return;
+      this.dispatchMcuStartHil(this.activeHilKey ?? `${st.arenaId}|${st.selectedProfileId}|${st.selectedRobotId}`);
+    };
+    if (delayMs <= 0) {
+      applyNow();
+    } else {
+      this.mcuConfigDebounceTimer = setTimeout(applyNow, delayMs);
+    }
+  }
+
+  private clearMcuConfigDebounceTimer(): void {
+    if (this.mcuConfigDebounceTimer !== null) {
+      clearTimeout(this.mcuConfigDebounceTimer);
+      this.mcuConfigDebounceTimer = null;
+    }
+  }
+
+  private dispatchMcuStartHil(desiredKey: string): void {
+    const s = useAppStore.getState();
+    const seq = ++this.hilSyncSeq;
+    this.lastPropSyncMs = 0;
+    this.lastRefereeSyncMs = 0;
+    this.lastSyncedRefereeStage = null;
+    this.lastSyncedRefereeResetSeq = null;
+
+    offlineLogger.info(
+      'MCU',
+      `Starting MCU HIL: arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
+    );
+    void this.localEngine
+      .mcuStartHil({
+        arenaId: s.arenaId,
+        profileId: s.selectedProfileId,
+        robotId: s.selectedRobotId,
+        supplyVoltage: this.mcuSupplyVoltageV,
+        ...(this.mcuWheelFriction !== null ? { wheelFriction: this.mcuWheelFriction } : {}),
+        publishHz: 60,
+      })
+      .then((status) => {
+        if (this.disposed || seq !== this.hilSyncSeq) return;
+        if (Array.isArray(status?.boards)) {
+          useAppStore.getState().setMcuBoards(status.boards);
+        }
+        if (status?.running && useAppStore.getState().matchSnapshot) {
+          this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
+        } else if (status?.error) {
+          offlineLogger.warn('MCU', `MCU HIL start reported error: ${status.error}`);
+          useAppStore.getState().pushToast('warning', `单片机仿真启动异常: ${status.error}`);
+        }
+      })
+      .catch((err) => {
+        if (this.disposed || seq !== this.hilSyncSeq) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        offlineLogger.warn('MCU', `mcu.startHil failed: ${msg}`);
+        if (this.activeHilKey === desiredKey) {
+          this.activeHilKey = null;
+        }
+        useAppStore.getState().pushToast('error', `单片机仿真启动失败: ${msg}`);
+      });
+  }
+
+  /**
+   * Reconciles `mcu.startHil` / `mcu.stopHil` against the live store selection
+   * (`screen`, `controlSource`, `arenaId`, `selectedProfileId`, `selectedRobotId`, `localEngineConnected`).
+   */
+  reconcileMcuHilLifecycle(): void {
+    if (this.disposed) return;
+    const s = useAppStore.getState();
+    const canRunHil =
+      s.screen === 'arena' &&
+      s.controlSource === 'mcu' &&
+      s.selectedTeam !== 'spectator' &&
+      s.selectedRobotId > 0 &&
+      s.capabilities.localEngineConnected &&
+      s.capabilities.canRunRenodeMcu &&
+      s.lease.isSelfActiveController &&
+      this.localEngine.isConnected();
+
+    if (canRunHil) {
+      const desiredKey = `${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}`;
+      if (this.activeHilKey === desiredKey) return;
+
+      this.clearMcuConfigDebounceTimer();
+      this.activeHilKey = desiredKey;
+      this.dispatchMcuStartHil(desiredKey);
+      return;
+    }
+
+    if (this.activeHilKey !== null) {
+      this.clearMcuConfigDebounceTimer();
+      this.activeHilKey = null;
+      ++this.hilSyncSeq;
+      this.lastPropSyncMs = 0;
+      this.lastRefereeSyncMs = 0;
+      this.lastSyncedRefereeStage = null;
+      this.lastSyncedRefereeResetSeq = null;
+
+      if (this.localEngine.isConnected() && s.lease.isSelfActiveController) {
+        const reason =
+          s.screen !== 'arena'
+            ? 'left-arena'
+            : s.controlSource !== 'mcu'
+              ? 'switched-to-direct'
+              : 'robot-unassigned';
+        offlineLogger.info('MCU', `Stopping MCU HIL (${reason})`);
+        void this.localEngine
+          .mcuStopHil(reason)
+          .then((status) => {
+            if (!this.disposed && Array.isArray(status?.boards)) {
+              useAppStore.getState().setMcuBoards(status.boards);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  /** Throttled fire-and-forget `sim.propSync` while MCU HIL is active. */
+  syncPropState(props: RenderPropState | SimPropSyncPayload, force = false): boolean {
+    if (!this.isMcuHilActive()) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - this.lastPropSyncMs < PROP_SYNC_MIN_INTERVAL_MS) return false;
+    this.lastPropSyncMs = now;
+    const payload: SimPropSyncPayload =
+      'redBaseHp' in props ? renderPropStateToSimPropSync(props) : props;
+    return this.localEngine.sendPropSync(payload);
+  }
+
+  /** Throttled fire-and-forget `sim.refereeSync` while MCU HIL is active. */
+  syncRefereeSnapshot(snapshot: MatchSnapshot, force = false): boolean {
+    if (!this.isMcuHilActive()) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - this.lastRefereeSyncMs < REFEREE_SYNC_MIN_INTERVAL_MS) return false;
+    this.lastRefereeSyncMs = now;
+    this.lastSyncedRefereeStage = snapshot.stage;
+    this.lastSyncedRefereeResetSeq = snapshot.resetSequence;
+    return this.localEngine.sendRefereeSync(snapshot);
+  }
+
+  /** Fetches available WSL2 distros from local engine and populates `sensorsStatus`. */
+  async refreshWslDistros(): Promise<SensorsWslListResponse | null> {
+    if (!this.localEngine.isConnected()) return null;
+    try {
+      const res = await this.localEngine.sensorsWslList();
+      if (this.disposed) return res;
+      const distros = Array.isArray(res?.distros) ? res.distros : [];
+      const st = useAppStore.getState();
+      const selected =
+        (typeof res?.selectedDistro === 'string' && res.selectedDistro.trim().length > 0
+          ? res.selectedDistro.trim()
+          : '') ||
+        st.sensorsStatus.selectedWslDistro ||
+        distros[0] ||
+        '';
+      st.patchSensorsStatus({
+        availableWslDistros: distros,
+        ...(selected ? { selectedWslDistro: selected } : {}),
+      });
+      return res;
+    } catch {
+      return null;
+    }
   }
 
   probeSilently(): void {
@@ -246,6 +773,177 @@ export class LocalEngineBridge {
     }
   }
 
+  private applyDesktopUpdateStateFromShell(nextState: DesktopUpdateState): void {
+    const st = useAppStore.getState();
+    const prev = st.desktopUpdateState;
+    const isActiveProgress =
+      nextState.stage === 'downloading' ||
+      nextState.stage === 'verifying' ||
+      nextState.stage === 'extracting' ||
+      nextState.stage === 'restarting' ||
+      nextState.stage === 'readonly-fallback' ||
+      nextState.stage === 'error';
+    const keepDismissed =
+      !isActiveProgress &&
+      prev?.mode === 'desktop-release' &&
+      prev.dismissed === true &&
+      prev.latestVersion === nextState.latestVersion;
+    st.setDesktopUpdateState({
+      ...nextState,
+      mode: 'desktop-release',
+      dismissed: keepDismissed,
+    });
+  }
+
+  private evaluateWebDesktopVersion(engineVersion: string): void {
+    const webVersion = resolveComparableWebVersion(this.appVersionOverride);
+    const desktopVersion = String(engineVersion || '').trim();
+    if (!desktopVersion || !/^v?\d+\.\d+/i.test(desktopVersion)) return;
+
+    const cmp = compareProtocolOrAppVersion(webVersion, desktopVersion);
+    const st = useAppStore.getState();
+    if (cmp === 'remote-outdated') {
+      const prev = st.desktopUpdateState;
+      const alreadyDismissedSame =
+        prev?.mode === 'web-desktop-outdated' &&
+        prev.dismissed === true &&
+        prev.currentVersion === desktopVersion &&
+        prev.latestVersion === webVersion;
+      st.setDesktopUpdateState({
+        mode: 'web-desktop-outdated',
+        status: 'update-available',
+        currentVersion: desktopVersion,
+        latestVersion: webVersion,
+        releaseUrl: DEFAULT_DESKTOP_RELEASES_URL,
+        stage: 'idle',
+        dismissed: alreadyDismissedSame,
+      });
+    } else if (st.desktopUpdateState?.mode === 'web-desktop-outdated') {
+      st.setDesktopUpdateState(null);
+    }
+  }
+
+  private handleIncomingDesktopHandoff(incoming: IncomingHandoffIpcPayload): void {
+    const rawUrl = typeof incoming === 'string' ? incoming : incoming?.url;
+    const payload = parseDesktopHandoffUrl(rawUrl);
+    if (!payload) {
+      offlineLogger.warn('DESKTOP', `Ignored invalid incoming handoff payload: ${String(rawUrl ?? '')}`);
+      return;
+    }
+    if (this.handledHandoffIds.has(payload.handoffId)) {
+      return;
+    }
+    this.handledHandoffIds.add(payload.handoffId);
+    if (this.handledHandoffIds.size > 32) {
+      const oldest = this.handledHandoffIds.values().next().value;
+      if (oldest) this.handledHandoffIds.delete(oldest);
+    }
+
+    const st = useAppStore.getState();
+    st.setArenaId(payload.arenaId);
+    st.setVenueId(payload.venueId);
+    st.setSelectedProfileId(payload.selectedProfileId);
+    st.setSelectedTeam(payload.selectedTeam);
+    st.setSelectedRobotId(payload.selectedTeam === 'spectator' ? 0 : payload.selectedRobotId);
+
+    const latest = useAppStore.getState();
+    if (payload.roomCode) {
+      if (latest.commands.joinRoomByCode) {
+        void latest.commands.joinRoomByCode(payload.roomCode, payload.roomPassword);
+      } else if (this.onDeepLinkJoinCode) {
+        this.onDeepLinkJoinCode(payload.roomCode);
+      } else {
+        latest.setScreen(payload.screen);
+      }
+    } else {
+      latest.setScreen(payload.screen);
+      if (payload.screen === 'arena' && latest.commands.switchPlayerRobot) {
+        void latest.commands.switchPlayerRobot({
+          team: payload.selectedTeam,
+          robotId: payload.selectedTeam === 'spectator' ? 0 : payload.selectedRobotId,
+          profileId: payload.selectedProfileId,
+          controlSource: latest.controlSource,
+        });
+      } else if (latest.commands.previewArena) {
+        void latest.commands.previewArena(payload.arenaId, payload.venueId);
+      }
+    }
+
+    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    rawBridge?.sendHandoffAck?.(payload.handoffId);
+    useAppStore.getState().pushToast('success', '已从网页端接管会话');
+    offlineLogger.info(
+      'DESKTOP',
+      `Hydrated incoming handoff ${payload.handoffId} (arena=${payload.arenaId}, screen=${payload.screen}, seat=${payload.selectedTeam}#${payload.selectedRobotId})`,
+    );
+  }
+
+  private buildHandoffPayload(targetFeature: DesktopHandoffTargetFeature = 'arena'): DesktopHandoffPayload {
+    const s = useAppStore.getState();
+    return {
+      handoffId: createDesktopHandoffId(),
+      arenaId: s.arenaId,
+      venueId: s.venueId,
+      screen: s.screen,
+      selectedTeam: s.selectedTeam,
+      selectedRobotId: s.selectedTeam === 'spectator' ? 0 : s.selectedRobotId,
+      selectedProfileId: s.selectedProfileId || 'wheel_leg',
+      ...(s.currentRoom?.roomCode ? { roomCode: s.currentRoom.roomCode } : {}),
+      ...(s.identity?.displayName ? { displayName: s.identity.displayName } : {}),
+      targetFeature,
+      createdAtMs: Date.now(),
+    };
+  }
+
+  private parkWebSessionForDesktop(): void {
+    this.clearRetryTimer();
+    this.clearHandoffTimeoutTimer();
+    this.clearMcuConfigDebounceTimer();
+
+    const s = useAppStore.getState();
+    if (s.desktopHandoffState.status === 'requesting') {
+      s.setDesktopHandoffState(markDesktopHandoffParked(s.desktopHandoffState));
+    }
+
+    // Automatically log Web out to spectator so desktop never hits double-login / dual-driver conflict.
+    if (s.selectedTeam !== 'spectator' || s.selectedRobotId !== 0) {
+      if (s.commands.selectSeat) {
+        void s.commands.selectSeat(0, 1);
+      } else {
+        s.setSelectedTeam('spectator');
+        s.setSelectedRobotId(0);
+      }
+    }
+
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // Ignore pointer-lock exit errors in headless environments
+      }
+    }
+
+    // Pause Web audio cleanly while parked in Desktop.
+    audioManager.stopBgm();
+    audioManager.setMuted(true);
+    this.parkedAudioByHandoff = true;
+  }
+
+  private startHandoffFallbackTimer(): void {
+    this.clearHandoffTimeoutTimer();
+    this.handoffTimeoutTimer = setTimeout(() => {
+      this.handoffTimeoutTimer = null;
+      if (this.disposed) return;
+      const st = useAppStore.getState();
+      if (st.desktopHandoffState.status === 'requesting') {
+        this.clearRetryTimer();
+        st.setDesktopHandoffState(
+          markDesktopHandoffNotInstalled(st.desktopHandoffState, 'desktop-not-detected'),
+        );
+      }
+    }, this.handoffTimeoutMs);
+  }
+
   private scheduleWakeupFollowup(attempt: number): void {
     if (this.disposed || this.localEngine.isConnected()) return;
     if (attempt >= WAKEUP_RETRY_DELAYS_MS.length) return;
@@ -253,13 +951,21 @@ export class LocalEngineBridge {
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       if (this.disposed || this.localEngine.isConnected()) return;
+      if (!this.shell.isElectron() && useAppStore.getState().desktopHandoffState.status !== 'requesting') {
+        return;
+      }
       void this.localEngine
         .probeAndConnect({ mode: 'manual-full' })
         .then((welcome) => {
+          if (this.disposed) return;
           if (welcome) {
+            if (!this.shell.isElectron()) {
+              this.evaluateWebDesktopVersion(welcome.engineVersion);
+              this.parkWebSessionForDesktop();
+            }
             useAppStore
               .getState()
-              .pushToast('success', `已连接本地引擎 v${welcome.engineVersion}`);
+              .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
           } else {
             this.scheduleWakeupFollowup(attempt + 1);
           }
@@ -277,28 +983,114 @@ export class LocalEngineBridge {
     }
   }
 
-  async wakeupLocalEngine(): Promise<void> {
-    offlineLogger.info('ENGINE', 'Attempting local engine probe / desktop client wakeup');
-    const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' });
-    if (welcome) {
-      useAppStore
-        .getState()
-        .pushToast('success', `已连接本地引擎 v${welcome.engineVersion}`);
+  private clearHandoffTimeoutTimer(): void {
+    if (this.handoffTimeoutTimer !== null) {
+      clearTimeout(this.handoffTimeoutTimer);
+      this.handoffTimeoutTimer = null;
+    }
+  }
+
+  async launchLocalEngine(targetFeature: DesktopHandoffTargetFeature = 'arena'): Promise<void> {
+    offlineLogger.info('ENGINE', `Attempting desktop handoff / connection (feature=${targetFeature})`);
+
+    if (this.shell.isElectron()) {
+      const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
+      if (welcome) {
+        useAppStore.getState().pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
+        return;
+      }
+      void this.probeElectronEngineWithBackoff(0);
       return;
     }
-    this.localEngine.launchDesktopEngine(window.location.href);
+
+    const payload = this.buildHandoffPayload(targetFeature);
+    const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState, payload);
+    useAppStore.getState().setDesktopHandoffState(nextState);
+
+    if (nextState.handoffUrl) {
+      this.triggerProtocolUriFn(nextState.handoffUrl);
+    }
+
+    const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
+    if (this.disposed) return;
+    if (useAppStore.getState().desktopHandoffState.status !== 'requesting') {
+      return;
+    }
+
+    if (welcome) {
+      this.evaluateWebDesktopVersion(welcome.engineVersion);
+      useAppStore.getState().pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
+      this.parkWebSessionForDesktop();
+      return;
+    }
+
+    this.startHandoffFallbackTimer();
     this.scheduleWakeupFollowup(0);
-    useAppStore
-      .getState()
-      .pushToast('info', '正在尝试启动本地桌面客户端；若尚未安装，请下载并运行 SimMaster 桌面版。');
+  }
+
+  async wakeupLocalEngine(targetFeature: DesktopHandoffTargetFeature = 'arena'): Promise<void> {
+    return this.launchLocalEngine(targetFeature);
+  }
+
+  reclaimFromDesktop(): void {
+    this.clearRetryTimer();
+    this.clearHandoffTimeoutTimer();
+    this.clearMcuConfigDebounceTimer();
+    const st = useAppStore.getState();
+    st.setDesktopHandoffState(cancelOrResumeWebHandoff(st.desktopHandoffState));
+    if (this.parkedAudioByHandoff) {
+      this.parkedAudioByHandoff = false;
+      audioManager.setMuted(!st.audioConfig.enabled);
+    }
+  }
+
+  cancelDesktopHandoff(): void {
+    this.reclaimFromDesktop();
+  }
+
+  async checkDesktopUpdates(): Promise<void> {
+    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    if (!this.shell.isElectron() || !rawBridge?.checkForUpdates) return;
+    const state = await rawBridge.checkForUpdates().catch(() => null);
+    if (!this.disposed && state) {
+      this.applyDesktopUpdateStateFromShell(state);
+    }
+  }
+
+  async downloadAndInstallDesktopUpdate(): Promise<void> {
+    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    if (!this.shell.isElectron() || !rawBridge?.downloadAndInstallUpdate) return;
+    const res = await rawBridge.downloadAndInstallUpdate().catch((err) => ({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    if (!this.disposed && res && 'state' in res && res.state) {
+      this.applyDesktopUpdateStateFromShell(res.state);
+    }
+  }
+
+  openManualDownload(url?: string): void {
+    const targetUrl =
+      typeof url === 'string' && /^https?:\/\//i.test(url.trim())
+        ? url.trim()
+        : DEFAULT_DESKTOP_RELEASES_URL;
+    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    if (this.shell.isElectron() && rawBridge?.openManualDownload) {
+      void rawBridge.openManualDownload(targetUrl).catch(() => {});
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
   }
 
   openDesktopDownload(): void {
+    this.openManualDownload(DEFAULT_DESKTOP_RELEASES_URL);
     useAppStore
       .getState()
       .pushToast(
         'info',
-        '请启动或下载安装 SimMaster 桌面版（本地桌面客户端），以启用本地硬件加速与真机固件仿真。',
+        '已打开 SimMaster 桌面端下载页，安装后即可使用硬件电控、传感器接入与本地渲染器。',
       );
   }
 
@@ -307,7 +1099,7 @@ export class LocalEngineBridge {
       await this.localEngine.requestTakeover('User requested seamless takeover');
       useAppStore
         .getState()
-        .pushToast('success', '已无缝接管本地引擎操作权（单片机/WSL/联机不断开）');
+        .pushToast('success', '已接管桌面端会话（单片机/WSL/联机不断开）');
     } catch (err) {
       useAppStore
         .getState()
@@ -353,14 +1145,17 @@ export class LocalEngineBridge {
 
     if (backendId === 'simrender-shm') {
       if (!store.capabilities.canUseNativeSimRender) {
-        store.pushToast('warning', '本地渲染器热切需要本地桌面客户端并连接本地引擎');
+        store.pushToast('warning', '本地渲染器需使用桌面端');
         return;
       }
       try {
+        const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
+        const cssWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const cssHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
         const res = await this.localEngine.configureSimRender({
           enabled: true,
-          width: Math.max(640, window.innerWidth),
-          height: Math.max(360, window.innerHeight),
+          width: Math.max(640, Math.round(cssWidth * dpr)),
+          height: Math.max(360, Math.round(cssHeight * dpr)),
           adapterId: store.renderQuality.selectedAdapterId,
           quality: store.renderQuality,
         });
@@ -414,11 +1209,95 @@ export class LocalEngineBridge {
   }
 
   async toggleMcuGdb(boardId: string, enabled: boolean): Promise<void> {
-    await this.localEngine.sendRequest('mcu.openOcdToggle', { boardId, enabled }).catch(() => {});
+    try {
+      const resp = await this.localEngine.mcuOpenOcdToggle({ boardId, enabled });
+      if (Array.isArray(resp?.boards)) {
+        useAppStore.getState().setMcuBoards(resp.boards);
+      }
+    } catch {
+      // Errors surfaced via telemetry/faultText or ignored if disconnected.
+    }
   }
 
   async restartMcuBoard(boardId: string): Promise<void> {
-    await this.localEngine.sendRequest('mcu.resetBoard', { boardId }).catch(() => {});
+    try {
+      const resp = await this.localEngine.mcuResetBoard(boardId, 'Restart');
+      if (Array.isArray(resp?.boards)) {
+        useAppStore.getState().setMcuBoards(resp.boards);
+      }
+    } catch {
+      // ignore if disconnected
+    }
+  }
+
+  async loadMcuFirmware(
+    profileId: string,
+    boardId: string,
+    firmwarePath: string,
+    mips?: number,
+  ): Promise<McuBoardTelemetry[] | null> {
+    const trimmedPath = firmwarePath.trim();
+    if (!trimmedPath || !this.localEngine.isConnected()) return null;
+    try {
+      const resp = await this.localEngine.mcuLoadFirmware({
+        profileId,
+        boardId,
+        firmwarePath: trimmedPath,
+        ...(mips !== undefined ? { mips } : {}),
+      });
+      const boards = Array.isArray(resp?.boards) ? resp.boards : null;
+      if (boards) {
+        useAppStore.getState().setMcuBoards(boards);
+        const updated = boards.find((b) => b.boardId === boardId);
+        if (updated?.faultText) {
+          useAppStore.getState().pushToast('error', `固件校验失败 (${boardId}): ${updated.faultText}`);
+        } else {
+          useAppStore.getState().pushToast('success', `已刷入固件 (${boardId})`);
+        }
+      }
+      return boards;
+    } catch (err) {
+      useAppStore
+        .getState()
+        .pushToast('error', `刷入固件失败: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  async restoreDefaultMcuFirmware(boardId: string): Promise<McuBoardTelemetry[] | null> {
+    if (!this.localEngine.isConnected()) return null;
+    try {
+      const resp = await this.localEngine.mcuRestoreDefaultFirmware(boardId);
+      const boards = Array.isArray(resp?.boards) ? resp.boards : null;
+      if (boards) {
+        useAppStore.getState().setMcuBoards(boards);
+        useAppStore.getState().pushToast('success', `已恢复默认固件 (${boardId})`);
+      }
+      return boards;
+    } catch (err) {
+      useAppStore
+        .getState()
+        .pushToast('error', `恢复默认固件失败: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  async clearMcuBoardStorage(boardId: string): Promise<McuBoardTelemetry[] | null> {
+    if (!this.localEngine.isConnected()) return null;
+    try {
+      const resp = await this.localEngine.mcuClearStorage(boardId);
+      const boards = Array.isArray(resp?.boards) ? resp.boards : null;
+      if (boards) {
+        useAppStore.getState().setMcuBoards(boards);
+        useAppStore.getState().pushToast('info', `已清除板载存储 (${boardId})`);
+      }
+      return boards;
+    } catch (err) {
+      useAppStore
+        .getState()
+        .pushToast('error', `清除板载存储失败: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
   }
 
   async updateSensorsConfig(patch: Partial<SensorsBridgeStatus>): Promise<void> {
@@ -427,10 +1306,23 @@ export class LocalEngineBridge {
     }
   }
 
-  sendVt13Input(vt: Vt13ControlState): void {
-    if (this.localEngine.isConnected()) {
-      void this.localEngine.sendRequest('mcu.vt13', vt).catch(() => {});
-    }
+  /**
+   * Fire-and-forget VT13 control push (`mcu.vt13`) with exact C# `McuVt13Payload` mapping.
+   * Uses `sendEnvelope` (no request ID or 5s timer allocation at 60-120 Hz).
+   */
+  sendVt13Input(vt: Vt13ControlState, mouse?: Vt13MouseInputOverride): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    return this.localEngine.sendVt13(mapVt13ControlStateToPayload(vt, mouse));
+  }
+
+  sendMid360Frame(frame: Uint8Array | Mid360FrameBatch): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    return this.localEngine.sendMid360Frame(frame);
+  }
+
+  sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    return this.localEngine.sendPlayerAction(action, amount, robotId);
   }
 
   async refreshLogStats(): Promise<void> {
@@ -479,7 +1371,13 @@ export class LocalEngineBridge {
 
   dispose(): void {
     this.disposed = true;
+    this.wasEngineConnected = false;
+    this.activeHilKey = null;
+    this.wslListFetchedForConnection = false;
+    this.parkedAudioByHandoff = false;
     this.clearRetryTimer();
+    this.clearHandoffTimeoutTimer();
+    this.clearMcuConfigDebounceTimer();
     const fns = this.cleanupFns.splice(0);
     for (const fn of fns) {
       try {

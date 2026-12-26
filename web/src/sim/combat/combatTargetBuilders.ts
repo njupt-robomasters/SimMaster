@@ -5,8 +5,10 @@ import {
   addVec3,
   clamp,
   crossVec3,
+  DEG_TO_RAD,
   lengthSqVec3,
   lengthVec3,
+  mulQuat,
   normalizeVec3,
   quatFromAxisAngle,
   rotateVec3ByQuat,
@@ -124,15 +126,20 @@ export function buildOutpostTarget(
     },
   ];
   const baseYaw = isRed ? Math.PI : 0;
+  // Exact 1:1 native CombatTargets.Outpost mount: yaw(baseYaw) * pitchX(+1.5°)
+  const mount = mulQuat(
+    quatFromAxisAngle(vec3(0, 0, 1), baseYaw),
+    quatFromAxisAngle(vec3(1, 0, 0), 1.5 * DEG_TO_RAD),
+  );
 
   return {
     targetId: isRed ? 11 : 111,
     kind: 'outpost-armor',
     team: ownerTeam,
     position: isRed ? vec3(3.10003, 3.86414, 0.35027) : vec3(-3.10002, -3.86445, 0.35027),
-    orientation: quatFromAxisAngle(vec3(0, 0, 1), baseYaw + angleRad),
+    orientation: mulQuat(mount, quatFromAxisAngle(vec3(0, 0, 1), angleRad)),
     linearVelocity: vec3(0, 0, 0),
-    angularVelocity: vec3(0, 0, angularSpeedRadS),
+    angularVelocity: rotateVec3ByQuat(vec3(0, 0, angularSpeedRadS), mount),
     hullRadiusM: 0.28,
     hullHeightM: 1.5,
     armorPlates: plates,

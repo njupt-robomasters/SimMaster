@@ -317,6 +317,7 @@ export function HudRoomPanel({
     const target = effectiveMembers.find((m) => m.peerId === peerId);
     if (!target || target.isOwner || target.peerId === selfPeerId) return;
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === peerId ? { ...m, isAdmin: nextAdmin } : m)));
+    simMasterRuntime?.multiplayer?.setMemberAdmin?.(peerId, nextAdmin);
     onToggleAdmin?.(peerId, nextAdmin);
     syncRulesToCommands({ ...lobbyRules });
     pushToast('info', nextAdmin ? `已将 ${target.displayName} 设为管理员` : `已撤销 ${target.displayName} 管理员权限`);
@@ -334,6 +335,7 @@ export function HudRoomPanel({
       ));
     }
     if (currentRoom) setCurrentRoom({ ...currentRoom, hostName: target.displayName });
+    simMasterRuntime?.multiplayer?.transferHost?.(peerId);
     onTransferHost?.(peerId);
     syncRulesToCommands({ ...lobbyRules });
     pushToast('success', `已将房主权限移交至 ${target.displayName}`);
@@ -368,6 +370,7 @@ export function HudRoomPanel({
     const admins = effectiveMembers.filter((m) => m.isAdmin && !isProtected(m));
     if (admins.length === 0) return;
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (isProtected(m) ? m : { ...m, isAdmin: false })));
+    simMasterRuntime?.multiplayer?.revokeAllAdmins?.();
     for (const adm of admins) onToggleAdmin?.(adm.peerId, false);
     syncRulesToCommands({ ...lobbyRules });
     pushToast('info', `已撤销 ${admins.length} 名管理员权限`);

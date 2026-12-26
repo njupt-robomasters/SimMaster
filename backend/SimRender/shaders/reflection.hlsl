@@ -59,7 +59,7 @@ float4 MirrorPS(MirrorVertex v):SV_Target {
         float unused;
         albedo=robotFinish(uint(v.binding.z),unused).rgb;
     }
-    float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex);
+    float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex,fwidth(v.local));
     float3 body=albedo*(.36+.76*saturate(v.normal.y));
     float peak=max(light.r,max(light.g,light.b));
     float3 radiance=body+light/(1.+peak*.035);

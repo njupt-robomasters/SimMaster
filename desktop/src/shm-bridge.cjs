@@ -433,7 +433,10 @@ class NativeSharedFramebufferReader {
       this.slotBytes = hdr.slotBytes;
       this.lastFrameSeq = 0n;
       this._slotBuf = new Uint8Array(hdr.stride * hdr.height);
-      this._frameBuf = new Uint8Array(hdr.width * hdr.height * 4);
+      const tightBytes = hdr.width * hdr.height * 4;
+      // Only allocate secondary conversion buffer when CPU swizzle or row-unpack is needed.
+      this._frameBuf =
+        this._convertToRgba || hdr.stride !== hdr.width * 4 ? new Uint8Array(tightBytes) : null;
       this.isOpen = true;
       return true;
     } catch (err) {
@@ -444,7 +447,7 @@ class NativeSharedFramebufferReader {
   }
 
   tryReadLatestFrame() {
-    if (!this.isOpen || !this._ptr || !this._slotBuf || !this._frameBuf) return null;
+    if (!this.isOpen || !this._ptr || !this._slotBuf) return null;
 
     const neededBytes = this.stride * this.height;
     const rowBytes = this.width * 4;
@@ -472,29 +475,37 @@ class NativeSharedFramebufferReader {
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
       const seqAfter = this._hdrDv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
       if (seqAfter === seqBefore && Number(seqAfter & 1n) === slot) {
-        if (this._convertToRgba) {
-          if (this.stride === rowBytes) {
-            convertBgraToRgba(this._slotBuf, 0, this._frameBuf, 0, this.width * this.height);
+        let pixels;
+        if (!this._convertToRgba && this.stride === rowBytes) {
+          // Fast zero-swizzle path: single typed-array slice directly from SHM staging buffer
+          pixels = this._slotBuf.slice(0, neededBytes);
+        } else {
+          if (!this._frameBuf) {
+            this._frameBuf = new Uint8Array(rowBytes * this.height);
+          }
+          if (this._convertToRgba) {
+            if (this.stride === rowBytes) {
+              convertBgraToRgba(this._slotBuf, 0, this._frameBuf, 0, this.width * this.height);
+            } else {
+              for (let y = 0; y < this.height; y++) {
+                convertBgraToRgba(
+                  this._slotBuf,
+                  y * this.stride,
+                  this._frameBuf,
+                  y * rowBytes,
+                  this.width,
+                );
+              }
+            }
           } else {
             for (let y = 0; y < this.height; y++) {
-              convertBgraToRgba(
-                this._slotBuf,
-                y * this.stride,
-                this._frameBuf,
+              this._frameBuf.set(
+                this._slotBuf.subarray(y * this.stride, y * this.stride + rowBytes),
                 y * rowBytes,
-                this.width,
               );
             }
           }
-        } else if (this.stride === rowBytes) {
-          this._frameBuf.set(this._slotBuf);
-        } else {
-          for (let y = 0; y < this.height; y++) {
-            this._frameBuf.set(
-              this._slotBuf.subarray(y * this.stride, y * this.stride + rowBytes),
-              y * rowBytes,
-            );
-          }
+          pixels = this._frameBuf.slice();
         }
 
         this.lastFrameSeq = seqAfter;
@@ -502,8 +513,6 @@ class NativeSharedFramebufferReader {
         this._stats.tearRetries += attempt;
         this._stats.lastTimestampNs = timestampNs;
 
-        const copy = new Uint8Array(this._frameBuf.byteLength);
-        copy.set(this._frameBuf);
         return {
           seq: seqAfter.toString(),
           width: this.width,
@@ -511,7 +520,7 @@ class NativeSharedFramebufferReader {
           stride: rowBytes,
           format: this._convertToRgba ? 'rgba8' : 'bgra8',
           timestampNs: timestampNs.toString(),
-          pixels: copy,
+          pixels,
         };
       }
     }

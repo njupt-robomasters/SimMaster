@@ -109,13 +109,14 @@ RefCntAutoPtr<IShader> Scene::Impl::shader(SHADER_TYPE stage, const char *entry)
 }
 
 Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, const TEXTURE_FORMAT *fmt, unsigned count,
-                                    bool depth, bool mesh, bool blend, unsigned samples, bool depthEqual) {
+                                    bool depth, bool mesh, bool blend, unsigned samples, bool depthEqual,
+                                    bool alphaToCoverage) {
     const std::string passName = psName ? psName : vsName;
     const bool tiled = passName == "GeometryPS" || passName == "StudioPS" ||
                        passName == "TransparentPS" || passName == "ForwardPS" ||
                        passName == "CutoutDepthPS";
     auto key = std::make_tuple(passName, passName == "ResolvePS" ? quality.samples : samples,
-                               tiled ? quality.filter : 0u, count ? int(*fmt) : 0, depthEqual);
+                               tiled ? quality.filter : 0u, count ? int(*fmt) : 0, depthEqual, alphaToCoverage);
     if (auto found = pipelines.find(key); found != pipelines.end()) return {found->second, {}};
     auto vs = shader(SHADER_TYPE_VERTEX, vsName);
     RefCntAutoPtr<IShader> ps;
@@ -123,7 +124,8 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
     const std::string psoUniqueName = passName + "_s" + std::to_string(samples) +
                                       "_f" + std::to_string(tiled ? quality.filter : 0u) +
                                       "_r" + std::to_string(count ? int(*fmt) : 0) +
-                                      (depthEqual ? "_deq" : "");
+                                      (depthEqual ? "_deq" : "") +
+                                      (alphaToCoverage ? "_a2c" : "");
     GraphicsPipelineStateCreateInfo ci{};
     ci.PSODesc.Name = psoUniqueName.c_str();
     ci.pPSOCache = shaderCache ? shaderCache->psoCache() : nullptr;
@@ -141,6 +143,9 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
         g.DepthStencilDesc.DepthFunc = isShadow   ? COMPARISON_FUNC_LESS
                                      : depthEqual ? COMPARISON_FUNC_EQUAL
                                                   : COMPARISON_FUNC_GREATER_EQUAL;
+    if (alphaToCoverage && samples > 1) {
+        g.BlendDesc.AlphaToCoverageEnable = True;
+    }
     if (blend) {
         auto &rtBlend = g.BlendDesc.RenderTargets[0];
         rtBlend.BlendEnable = True;
@@ -214,7 +219,7 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
     dev->CreateGraphicsPipelineState(ci, &result.pipeline);
     if (!result.pipeline && shaderCache && shaderCache->retryCold(dev)) {
         shaders.clear();
-        return make(vsName, psName, fmt, count, depth, mesh, blend, samples, depthEqual);
+        return make(vsName, psName, fmt, count, depth, mesh, blend, samples, depthEqual, alphaToCoverage);
     }
     if (!result.pipeline) throw std::runtime_error(pipelineFailure(dev, name, "default SM=default"));
     if (shaderCache) shaderCache->markPsoUpdated();

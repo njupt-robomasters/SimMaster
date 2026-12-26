@@ -18,7 +18,13 @@ void Scene::Impl::select(Quality next) {
     studioFloor.pipeline.Release();
     studioFloor.resources.Release();
     light.pipeline.Release();
+    lightCutout.pipeline.Release();
     forward.pipeline.Release();
+    forwardCutout.pipeline.Release();
+    projectilePass.pipeline.Release();
+    projectilePass.resources.Release();
+    restingPass.pipeline.Release();
+    restingPass.resources.Release();
     depthPreCutout.pipeline.Release();
     clearAllMaterialPassBindings(false);
     if (depthPreSamples != samples) {

@@ -23,11 +23,15 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
   const bgmPct = Math.round(audioConfig.bgmVolume * 100);
 
   const handleTestSfx = () => {
+    audioManager.setSfxVolume(audioConfig.sfxVolume);
+    audioManager.setMuted(!audioConfig.enabled);
     audioManager.playSfx('ui-confirm');
   };
 
   const handleTestBgm = () => {
-    audioManager.playSfx('countdown-tick');
+    audioManager.setBgmVolume(audioConfig.bgmVolume);
+    audioManager.setMuted(!audioConfig.enabled);
+    audioManager.previewBgm();
   };
 
   return (

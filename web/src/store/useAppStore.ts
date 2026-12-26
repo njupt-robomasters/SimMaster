@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 import {
-  DEFAULT_KEY_BINDINGS,
   DEFAULT_LOBBY_RULES,
   DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
+  NATIVE_KEY_BINDINGS,
   exposureEvToMs,
   exposureMsToEv,
   type ArenaId,
@@ -16,13 +16,13 @@ import {
   type EngineWelcomePayload,
   type GpuAdapterInfo,
   type HostMigrationSnapshot,
-  type KeyBindingsConfig,
   type LanWebServerStatus,
   type LobbyRules,
   type LogLevel,
   type LogStorageStats,
   type MatchSnapshot,
   type McuBoardTelemetry,
+  type NativeKeyBindingsConfig,
   type OscilloscopeSample,
   type PlayerIdentityRecord,
   type RelayEndpointConfig,
@@ -38,6 +38,9 @@ import {
   type TurnConfig,
   type VenueId,
 } from '@/contracts';
+import {
+  createInitialDesktopHandoffState,
+} from '@/app/desktopHandoff';
 import {
   fromPersistedScreen,
   loadFreshPersistedSession,
@@ -70,6 +73,8 @@ import type {
   AppScreen,
   ArenaCatalogEntry,
   AudioConfig,
+  DesktopHandoffState,
+  DesktopUpdateState,
   OverlayId,
   RobotCatalogEntry,
   SettingsOverlayMode,
@@ -169,6 +174,8 @@ export interface AppStoreState {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   isEngineConnecting: boolean;
+  desktopUpdateState: DesktopUpdateState | null;
+  desktopHandoffState: DesktopHandoffState;
 
   // Render Pipeline
   renderQuality: RenderQualityConfig;
@@ -207,7 +214,7 @@ export interface AppStoreState {
   turnConfig: TurnConfig;
 
   // Controls, Audio & Diagnostics
-  keyBindings: KeyBindingsConfig;
+  keyBindings: NativeKeyBindingsConfig;
   audioConfig: AudioConfig;
   logLevel: LogLevel;
   logStats: LogStorageStats | null;
@@ -248,6 +255,11 @@ export interface AppStoreState {
   patchCapabilities: (patch: Partial<EngineCapabilities>) => void;
   setLease: (lease: ControlLeaseState) => void;
   setEngineConnecting: (connecting: boolean) => void;
+  setDesktopUpdateState: (state: DesktopUpdateState | null) => void;
+  patchDesktopUpdateState: (patch: Partial<DesktopUpdateState>) => void;
+  dismissDesktopUpdateBanner: () => void;
+  setDesktopHandoffState: (state: DesktopHandoffState) => void;
+  resetDesktopHandoff: () => void;
   applyEngineWelcome: (welcome: EngineWelcomePayload) => void;
   clearLocalEngineConnection: () => void;
 
@@ -307,7 +319,10 @@ export interface AppStoreState {
   patchTurnConfig: (patch: Partial<TurnConfig>) => void;
 
   // Actions — Controls, Audio, System & VT13
-  setKeyBinding: (action: keyof KeyBindingsConfig, code: string) => { swappedWith: keyof KeyBindingsConfig | null };
+  setKeyBinding: (
+    action: keyof NativeKeyBindingsConfig,
+    code: string
+  ) => { swappedWith: keyof NativeKeyBindingsConfig | null };
   resetKeyBindings: () => void;
   patchAudioConfig: (patch: Partial<AudioConfig>) => void;
   setLogLevel: (level: LogLevel) => void;
@@ -328,6 +343,15 @@ export interface AppStoreState {
   // Utility
   resetStore: () => void;
 }
+
+const KEYBIND_ALIAS_MAP: Partial<
+  Record<keyof NativeKeyBindingsConfig, keyof NativeKeyBindingsConfig>
+> = {
+  spinTop: 'spinTopCcw',
+  spinTopCcw: 'spinTop',
+  crouchFold: 'fold',
+  fold: 'crouchFold',
+};
 
 let toastSeq = 0;
 
@@ -377,6 +401,8 @@ function createInitialDataState(hydrateFromStorage = false) {
     },
     lease: { ...INITIAL_LEASE },
     isEngineConnecting: false,
+    desktopUpdateState: null as DesktopUpdateState | null,
+    desktopHandoffState: createInitialDesktopHandoffState(),
     renderQuality: cloneDefaultRenderQuality(),
     activeRenderBackendId: 'three-webgpu' as RenderBackendId,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
@@ -409,7 +435,7 @@ function createInitialDataState(hydrateFromStorage = false) {
       turnUrls: [...DEFAULT_TURN_CONFIG.turnUrls],
       stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
     },
-    keyBindings: { ...DEFAULT_KEY_BINDINGS },
+    keyBindings: { ...NATIVE_KEY_BINDINGS },
     audioConfig: { ...DEFAULT_AUDIO_CONFIG },
     logLevel: 'Info' as LogLevel,
     logStats: null as LogStorageStats | null,
@@ -583,6 +609,27 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
 
   setEngineConnecting: (isEngineConnecting) => set({ isEngineConnecting }),
+
+  setDesktopUpdateState: (desktopUpdateState) => set({ desktopUpdateState }),
+
+  patchDesktopUpdateState: (patch) =>
+    set((s) => ({
+      desktopUpdateState: s.desktopUpdateState
+        ? { ...s.desktopUpdateState, ...patch }
+        : null,
+    })),
+
+  dismissDesktopUpdateBanner: () =>
+    set((s) => ({
+      desktopUpdateState: s.desktopUpdateState
+        ? { ...s.desktopUpdateState, dismissed: true }
+        : null,
+    })),
+
+  setDesktopHandoffState: (desktopHandoffState) => set({ desktopHandoffState }),
+
+  resetDesktopHandoff: () =>
+    set({ desktopHandoffState: createInitialDesktopHandoffState() }),
 
   applyEngineWelcome: (welcome) =>
     set((s) => {
@@ -869,24 +916,38 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setKeyBinding: (action, code) => {
-    const current = get().keyBindings;
-    let swappedWith: keyof KeyBindingsConfig | null = null;
-    const prevCode = current[action];
-    const next: KeyBindingsConfig = { ...current, [action]: code };
-    for (const key of Object.keys(current) as Array<keyof KeyBindingsConfig>) {
-      if (key !== action && current[key] === code) {
-        (next as unknown as Record<string, string | undefined>)[key] = prevCode;
-        swappedWith = key;
-        break;
+    const current: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...get().keyBindings };
+    const prevCode = current[action] ?? NATIVE_KEY_BINDINGS[action];
+    const actionAlias = KEYBIND_ALIAS_MAP[action];
+    const next: NativeKeyBindingsConfig = { ...current, [action]: code };
+    if (actionAlias) {
+      next[actionAlias] = code;
+    }
+
+    let swappedWith: keyof NativeKeyBindingsConfig | null = null;
+    if (prevCode !== code) {
+      for (const key of Object.keys(NATIVE_KEY_BINDINGS) as Array<keyof NativeKeyBindingsConfig>) {
+        if (key === action || key === actionAlias) continue;
+        const keyCode = current[key] ?? NATIVE_KEY_BINDINGS[key];
+        if (keyCode === code) {
+          next[key] = prevCode;
+          const conflictAlias = KEYBIND_ALIAS_MAP[key];
+          if (conflictAlias && conflictAlias !== action) {
+            next[conflictAlias] = prevCode;
+          }
+          swappedWith = key;
+          break;
+        }
       }
     }
+
     set({ keyBindings: next });
     get().commands.syncKeyBindings?.(next);
     return { swappedWith };
   },
 
   resetKeyBindings: () => {
-    const next = { ...DEFAULT_KEY_BINDINGS };
+    const next: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS };
     set({ keyBindings: next });
     get().commands.syncKeyBindings?.(next);
   },

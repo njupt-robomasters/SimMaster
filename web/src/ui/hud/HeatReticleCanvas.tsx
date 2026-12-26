@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
-import type { AutoAimLockState, HitMarkerState } from './hudTypes';
 import {
   computeVirtualViewportTransform,
   HUD_VIRTUAL_HEIGHT,
@@ -13,8 +12,6 @@ export interface HeatReticleCanvasProps {
   muzzleSpeedMps: number;
   visible: boolean;
   showOuterArcs?: boolean;
-  autoAimLock?: AutoAimLockState;
-  hitMarker?: HitMarkerState | null;
   previewAimbotCamera?: boolean;
   aimbotExposureEv?: number;
   aimbotExposureMs?: number;
@@ -237,7 +234,6 @@ export function HeatReticleCanvas({
   muzzleSpeedMps,
   visible,
   showOuterArcs = true,
-  hitMarker,
   previewAimbotCamera = false,
   aimbotExposureEv = -3.0,
   aimbotExposureMs,
@@ -494,30 +490,6 @@ export function HeatReticleCanvas({
           ctx.arc(cx, cy, 2, 0, Math.PI * 2);
           ctx.fill();
         }
-
-        // Outgoing Hitmarker X-flash (Incoming directional arc handled by OfficialHitFeedbackOverlay)
-        if (hitMarker && hitMarker.relativeAngleRad === undefined) {
-          const ageMs = nowMs - hitMarker.timestampMs;
-          const durationMs = hitMarker.isKill ? 420 : 280;
-          if (ageMs >= 0 && ageMs < durationMs) {
-            const alpha = Math.max(0, 1 - ageMs / durationMs);
-            const spread = 10 + (1 - alpha) * 8;
-            const len = hitMarker.isKill ? 18 : 13;
-            ctx.strokeStyle = hitMarker.isKill
-              ? `rgba(255, 78, 80, ${alpha.toFixed(3)})`
-              : `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = hitMarker.isKill ? 3.5 : 2.6;
-            ctx.beginPath();
-            for (const sx of [-1, 1]) {
-              for (const sy of [-1, 1]) {
-                ctx.moveTo(cx + sx * spread, cy + sy * spread);
-                ctx.lineTo(cx + sx * (spread + len), cy + sy * (spread + len));
-              }
-            }
-            ctx.stroke();
-            needNextFrame = true;
-          }
-        }
       }
 
       ctx.restore();
@@ -544,7 +516,6 @@ export function HeatReticleCanvas({
     muzzleSpeedMps,
     visible,
     showOuterArcs,
-    hitMarker,
     previewAimbotCamera,
     aimbotExposureEv,
     aimbotExposureMs,

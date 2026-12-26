@@ -181,18 +181,22 @@ export function OutpostCluster({
 
   const bar = (
     <div
-      className={`${isRed ? 'ml-[6px] mr-[6px]' : 'ml-[6px] mr-[6px]'} flex w-[126px] flex-col gap-[3px]`}
+      className={`relative ${isRed ? 'ml-[5px] mr-0' : 'ml-0 mr-[5px]'} w-[108px] shrink-0`}
       data-outpost-bar={team}
     >
-      <div className={`${isRed ? 'mr-[6px] justify-end' : 'ml-[6px] justify-start'} flex items-center gap-1`}>
-        {isRed && <span className="text-[12.5px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
+      {/* Floating outpost label sits cleanly above the bar so Outpost HP and Base HP share exact y=24..56 */}
+      <div
+        className={`pointer-events-none absolute bottom-[calc(100%+4px)] inset-x-0 flex items-center gap-1 ${isRed ? 'justify-end pr-[14px]' : 'justify-start pl-[14px]'}`}
+        data-outpost-label={team}
+      >
+        {isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
         <span
-          className="rounded-[2px] px-1.5 py-[1px] font-mono text-[11px] font-black leading-none"
+          className="rounded-[2px] px-1.5 py-[1px] font-mono text-[10.5px] font-black leading-none"
           style={{ background: badgeBg, color: badgeColor }}
         >
           {tempOwner ? '临控' : 'A'}
         </span>
-        {!isRed && <span className="text-[12.5px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
+        {!isRed && <span className="text-[12px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
       </div>
       <div
         className={`pointer-events-auto ${canEdit ? 'cursor-pointer' : ''}`}
@@ -206,14 +210,14 @@ export function OutpostCluster({
         <SlantedGlossBar
           ratio={hp / 1000}
           barColor={barColor}
-          trackColor="rgba(26, 31, 40, 0.60)"
+          trackColor="rgba(26, 31, 40, 0.62)"
           fillFromRight={isRed}
-          slantOffset={isRed ? -8 : 8}
-          height={24}
-          widthPx={126}
+          slantOffset={isRed ? -11 : 11}
+          height={32}
+          widthPx={108}
         >
           <span
-            className="w-full text-center text-[14.5px] font-bold text-white drop-shadow"
+            className="w-full text-center text-[15.5px] font-bold text-white drop-shadow"
             style={{
               fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
               fontVariantNumeric: 'tabular-nums',
@@ -227,7 +231,7 @@ export function OutpostCluster({
   );
 
   return (
-    <div className="flex items-end" data-outpost-cluster={team}>
+    <div className="flex items-center" data-outpost-cluster={team}>
       {isRed ? (
         <>
           {ring}
@@ -262,7 +266,7 @@ export function BaseMetricBar({
 
   return (
     <div
-      className={`pointer-events-auto relative z-0 ${isRed ? '-mr-[7px]' : '-ml-[7px]'} w-[340px] ${canEdit ? 'cursor-pointer' : ''}`}
+      className={`pointer-events-auto relative z-0 ${isRed ? '-mr-[9px]' : '-ml-[9px]'} w-[252px] shrink-0 ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={(e) => {
         if (!canEdit) return;
         e.preventDefault();
@@ -278,17 +282,17 @@ export function BaseMetricBar({
         barColor={isRed ? '#E23A42' : '#18A6E8'}
         trackColor="rgba(25, 30, 38, 0.71)"
         fillFromRight={isRed}
-        slantOffset={isRed ? -13 : 13}
-        height={36}
-        widthPx={340}
+        slantOffset={isRed ? -11 : 11}
+        height={32}
+        widthPx={252}
         invincible={showInvincible}
         lowHpPulse={isLowHp}
       >
         <span
           className={
             isRed
-              ? 'pl-[22px] text-[20px] font-black text-white drop-shadow'
-              : 'w-full pr-[22px] text-right text-[20px] font-black text-white drop-shadow'
+              ? 'pl-[18px] text-[19px] font-black text-white drop-shadow'
+              : 'w-full pr-[18px] text-right text-[19px] font-black text-white drop-shadow'
           }
           style={{
             fontFamily: '"DIN Alternate", "Bahnschrift", "Segoe UI", sans-serif',
@@ -314,11 +318,11 @@ export function TeamEmblem({
   const isRed = team === 'red';
   return (
     <div
-      className={`relative z-10 ${isRed ? '-mr-[8px]' : '-ml-[8px]'} flex h-[66px] w-[66px] shrink-0 items-center justify-center`}
+      className={`relative z-10 ${isRed ? '-mr-[9px]' : '-ml-[9px]'} flex h-[56px] w-[56px] shrink-0 items-center justify-center`}
       data-team-emblem={team}
     >
       <div
-        className={`flex h-[66px] w-[66px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
+        className={`flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
         style={{
           background: isRed
             ? 'radial-gradient(circle at 38% 35%, #F44952 0%, #C9222C 72%, #7E131B 100%)'
@@ -330,10 +334,10 @@ export function TeamEmblem({
             src="./assets/images/brand/emblem.png"
             alt={isRed ? 'Red Emblem' : 'Blue Emblem'}
             onError={onImgError}
-            className="h-[38px] w-[38px] object-contain"
+            className="h-[32px] w-[32px] object-contain"
           />
         ) : (
-          <span className="font-mono text-[28px] font-black text-white">R</span>
+          <span className="font-mono text-[24px] font-black text-white">R</span>
         )}
       </div>
     </div>

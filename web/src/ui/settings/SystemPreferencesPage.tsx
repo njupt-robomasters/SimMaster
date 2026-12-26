@@ -235,7 +235,7 @@ export function SystemPreferencesPage({ onClose }: SystemPreferencesPageProps) {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#F1F6FC]">
                       <Wifi className="w-3.5 h-3.5 text-[#36D97C]" />
-                      <span>本地引擎已连接</span>
+                      <span>{capabilities.isElectronShell ? '桌面端已就绪' : '桌面端已连接'}</span>
                     </div>
                     <span className="px-1.5 py-0.5 rounded bg-[#14382A] border border-[#2ECC71]/50 font-mono text-[10px] text-[#7FE8AE]">ONLINE</span>
                   </div>
@@ -252,7 +252,7 @@ export function SystemPreferencesPage({ onClose }: SystemPreferencesPageProps) {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[12px] text-[#95ABC6]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#59728E] shrink-0" />
-                    <span>本地桌面引擎未连接</span>
+                    <span>桌面端未启动</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -260,7 +260,7 @@ export function SystemPreferencesPage({ onClose }: SystemPreferencesPageProps) {
                       onClick={() => invokeLocalClientWakeup(commands, pushToast)}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#14273C] hover:bg-[#1B3450] border border-[#325275] text-[11px] font-semibold text-[#7CE6FC] cursor-pointer"
                     >
-                      <Zap className="w-3 h-3" />唤起
+                      <Zap className="w-3 h-3" />打开桌面端
                     </button>
                     <button
                       type="button"

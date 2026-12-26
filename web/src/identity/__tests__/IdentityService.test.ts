@@ -12,9 +12,11 @@ import {
 } from '../cryptoPrimitives';
 import {
   decodePkcs8Pem,
+  encodePkcs8Pem,
   isPkcs8Pem,
   PEM_PRIVATE_KEY_FOOTER,
   PEM_PRIVATE_KEY_HEADER,
+  wrapLanSecretAsPkcs8Der,
 } from '../pemCodec';
 import {
   IDENTITY_STORAGE_KEY,
@@ -190,12 +192,13 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(await serviceA.verifyChallengeSignature(signed, 'wrong_nonce')).toBe(false);
   });
 
-  it('falls back cleanly to pure-JS HMAC-SHA256-LAN with standard PKCS#8 PEM & 12-digit UID when crypto.subtle is unavailable', async () => {
+  it('uses pure-JS RFC 8032 Ed25519 with standard 48-byte PKCS#8 PEM & 12-digit UID when crypto.subtle is unavailable, interoperable bit-for-bit with WebCrypto', async () => {
     const lanServiceA = new IdentityService({ storage: new MockStorage(), subtle: null });
     const created = await lanServiceA.createIdentity('LAN Pilot');
 
-    expect(created.cryptoKind).toBe('HMAC-SHA256-LAN');
-    expect(created.isNonSecureLanFallback).toBe(true);
+    expect(created.algorithm).toBe('Ed25519');
+    expect(created.cryptoKind).toBe('Ed25519');
+    expect(created.isNonSecureLanFallback).toBe(false);
     expect(created.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
     expect(isPkcs8Pem(created.identityCode)).toBe(true);
     expect(created.identityCode.startsWith(IDENTITY_CODE_PREFIX)).toBe(false);
@@ -205,17 +208,19 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     const imported = await lanServiceB.importIdentityPem(created.identityCode);
     expect(imported.publicPlayerId).toBe(created.publicPlayerId);
     expect(imported.publicKeyB64).toBe(created.publicKeyB64);
-    expect(imported.cryptoKind).toBe('HMAC-SHA256-LAN');
-    expect(imported.isNonSecureLanFallback).toBe(true);
+    expect(imported.cryptoKind).toBe('Ed25519');
+    expect(imported.isNonSecureLanFallback).toBe(false);
 
-    // Challenge verification works and rejects tampering
+    // Challenge verification works and cross-verifies with WebCrypto (localhost <-> plain HTTP LAN)
+    const subtleService = new IdentityService({ storage: new MockStorage() });
     const challenge = lanServiceA.createChallenge('room_lan_1');
-    const signed = await lanServiceB.signChallenge(imported, challenge);
-    const result = await lanServiceA.verifyChallengeSignatureDetailed(signed, challenge.nonce);
-    expect(result.valid).toBe(true);
-    expect(result.isNonSecureLanFallback).toBe(true);
+    const signedByPureJs = await lanServiceB.signChallenge(imported, challenge);
+    const resultPure = await lanServiceA.verifyChallengeSignatureDetailed(signedByPureJs, challenge.nonce);
+    expect(resultPure.valid).toBe(true);
+    expect(resultPure.isNonSecureLanFallback).toBe(false);
+    expect(await subtleService.verifyChallengeSignature(signedByPureJs, challenge.nonce)).toBe(true);
 
-    const tampered = { ...signed, signatureB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
+    const tampered = { ...signedByPureJs, signatureB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
     expect(await lanServiceA.verifyChallengeSignature(tampered, challenge.nonce)).toBe(false);
   });
 
@@ -272,14 +277,14 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(migratedModal.displayName).toBe('Legacy Modal Pilot');
     expect(isPkcs8Pem(migratedModal.identityCode)).toBe(true);
 
-    // Also verify legacy LAN SMID-1 (`a: 'h'`) lossless migration
+    // Also verify plain-HTTP (`subtle: null`) Ed25519 SMID-1 lossless migration
     const lanSrc = new IdentityService({ storage: new MockStorage(), subtle: null });
     const lanRec = await lanSrc.createIdentity('Legacy LAN');
     const legacyLanCode = `${IDENTITY_CODE_PREFIX}${bytesToBase64Url(
       utf8ToBytes(
         JSON.stringify({
           v: 1,
-          a: 'h',
+          a: 'e',
           n: 'Legacy LAN Pilot',
           k: lanRec.privateKeyB64,
           p: lanRec.publicKeyB64,
@@ -358,6 +363,11 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     await expect(
       service.importIdentityPem(`${PEM_PRIVATE_KEY_HEADER}\nAAAA\n${PEM_PRIVATE_KEY_FOOTER}`)
     ).rejects.toThrow();
+
+    const unsupportedHmacPem = encodePkcs8Pem(wrapLanSecretAsPkcs8Der(new Uint8Array(32).fill(7)));
+    await expect(service.importIdentityPem(unsupportedHmacPem)).rejects.toThrow(
+      '不支持该密钥格式，请重新生成标准 Ed25519 身份密钥'
+    );
   });
 
   it('persists and recovers last room session cleanly', () => {

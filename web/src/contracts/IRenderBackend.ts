@@ -76,8 +76,10 @@ export interface RenderQualityConfig {
   shadows: boolean;
   msaa: boolean;
   planarReflections: boolean;
+  /** Software simulated ray-tracing upgrade on Three.js (WebGPU & WebGL2): roughness-aware soft floor reflections, grazing Fresnel sheen, higher-res soft contact shadows & GI bounce */
+  simulatedRayTracing?: boolean;
   bloom: boolean;
-  rayTracing: boolean; // Honored by SimRender / future wgpu; Three.js uses deterministic PBR + soft shadows
+  rayTracing: boolean; // Honored by SimRender / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
   gpuPreference: GpuPreference;
   selectedAdapterId: string | null;
@@ -102,6 +104,7 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   shadows: true,
   msaa: true,
   planarReflections: true,
+  simulatedRayTracing: false,
   bloom: true,
   rayTracing: false,
   maxFps: 60,

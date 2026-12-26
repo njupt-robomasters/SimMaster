@@ -1,187 +1,306 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Check, Plus, Trash2, X } from 'lucide-react';
 import type { OscilloscopeSample } from '@/contracts';
-import type { RefereeSignalCategoryId, ResolvedScopeChannel } from './oscilloscopeTypes';
+import type { ResolvedScopeChannel, ScopeCategoryId } from './oscilloscopeTypes';
 import {
-  getSignalsForSubgroup,
-  getSubgroupsForCategory,
-  REFEREE_SIGNAL_CATEGORIES,
+  formatSignalValue,
+  getPacketById,
+  getPacketsForCategory,
+  getSignalsForPacket,
   resolveSampleSignalValue,
+  SCOPE_CATEGORIES,
 } from './refereeSignalCatalog';
 
 export interface OscilloscopeChannelSidebarProps {
   channels: readonly ResolvedScopeChannel[];
   cursorSample: OscilloscopeSample | null;
+  livePreviewSample: OscilloscopeSample | null;
   onAddChannel: (signalId: string) => void;
   onToggleChannel: (signalId: string, visible: boolean) => void;
+  onCycleChannelColor: (signalId: string) => void;
   onRemoveChannel: (signalId: string) => void;
+  onClearChannels: () => void;
 }
 
 /**
  * Left column of the Oscilloscope `实时波形` tab:
- * 3-level cascading 2027 Referee / Motor signal adder + active channel list.
+ * - Top: Strictly 2-level cascading selector (`裁判系统` default + `中文名 (0xXXXX 英文名)` packets)
+ *        with a live scrollable list of all fields in the selected packet and one-click `+ 添加`.
+ * - Bottom: Active Channels Manager with distinct color swatches, independent enable checkboxes,
+ *           live numeric readouts, per-channel removal, and `清空`.
  */
 export function OscilloscopeChannelSidebar({
   channels,
   cursorSample,
+  livePreviewSample,
   onAddChannel,
   onToggleChannel,
+  onCycleChannelColor,
   onRemoveChannel,
+  onClearChannels,
 }: OscilloscopeChannelSidebarProps) {
-  const [categoryId, setCategoryId] = useState<RefereeSignalCategoryId>('power_heat');
-  const subgroups = useMemo(() => getSubgroupsForCategory(categoryId), [categoryId]);
-  const [subgroupId, setSubgroupId] = useState<string>(
-    () => getSubgroupsForCategory('power_heat')[0]?.id ?? '',
-  );
-  const fieldsInSubgroup = useMemo(
-    () => getSignalsForSubgroup(categoryId, subgroupId),
-    [categoryId, subgroupId],
-  );
-  const [selectedFieldId, setSelectedFieldId] = useState<string>(
-    () =>
-      getSignalsForSubgroup('power_heat', getSubgroupsForCategory('power_heat')[0]?.id ?? '')[0]
-        ?.id ?? '',
+  const [categoryId, setCategoryId] = useState<ScopeCategoryId>('referee');
+  const packets = useMemo(() => getPacketsForCategory(categoryId), [categoryId]);
+  const [packetId, setPacketId] = useState<string>(
+    () => getPacketsForCategory('referee')[0]?.id ?? '0x0001',
   );
 
-  const handleCategoryChange = (nextCategory: RefereeSignalCategoryId) => {
+  const selectedPacket = useMemo(() => getPacketById(packetId), [packetId]);
+  const fieldsInPacket = useMemo(() => getSignalsForPacket(packetId), [packetId]);
+
+  const channelBySignalId = useMemo(
+    () => new Map(channels.map((ch) => [ch.signalId, ch])),
+    [channels],
+  );
+
+  const activeCount = useMemo(
+    () => channels.filter((ch) => ch.visible).length,
+    [channels],
+  );
+
+  const readoutSample = cursorSample ?? livePreviewSample;
+
+  const handleCategoryChange = (nextCategory: ScopeCategoryId) => {
     setCategoryId(nextCategory);
-    const nextGroups = getSubgroupsForCategory(nextCategory);
-    const nextGroupId = nextGroups[0]?.id ?? '';
-    setSubgroupId(nextGroupId);
-    const nextFields = getSignalsForSubgroup(nextCategory, nextGroupId);
-    setSelectedFieldId(nextFields[0]?.id ?? '');
-  };
-
-  const handleSubgroupChange = (nextSubgroup: string) => {
-    setSubgroupId(nextSubgroup);
-    const nextFields = getSignalsForSubgroup(categoryId, nextSubgroup);
-    setSelectedFieldId(nextFields[0]?.id ?? '');
+    const nextPackets = getPacketsForCategory(nextCategory);
+    setPacketId(nextPackets[0]?.id ?? '');
   };
 
   return (
-    <aside className="w-full md:w-[292px] shrink-0 rounded-[4px] bg-[#091625] border border-[#243C54] p-2 flex flex-col gap-2 min-h-0">
-      <div className="space-y-1.5 pb-2 border-b border-[#1E344B]" data-scope-adder>
-        <div className="text-[10.5px] font-semibold tracking-wider text-[#7CE6FC]">
-          添加裁判协议 / 电机信号
-        </div>
+    <aside
+      className="w-full md:w-[300px] shrink-0 rounded-[6px] bg-[#081422] border border-[#233C55] flex flex-col min-h-0 overflow-hidden"
+      data-scope-sidebar
+    >
+      {/* Top Section: Strictly 2-Level Selector + Live Packet Field Browser */}
+      <div
+        className="flex flex-col min-h-0 basis-[52%] border-b border-[#1E354D]"
+        data-scope-adder
+      >
+        <div className="p-2 pb-1.5 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-semibold tracking-wide text-[#7CE6FC]">
+              信号浏览与添加
+            </span>
+            {selectedPacket && (
+              <span
+                className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium border ${
+                  selectedPacket.triggered
+                    ? 'bg-[#2B2214]/80 border-[#F4A261]/40 text-[#F6C88F]'
+                    : 'bg-[#0F2A36]/80 border-[#36D97C]/35 text-[#85EFC0]'
+                }`}
+              >
+                {selectedPacket.cadenceLabel}
+              </span>
+            )}
+          </div>
 
-        <select
-          value={categoryId}
-          onChange={(e) => handleCategoryChange(e.target.value as RefereeSignalCategoryId)}
-          aria-label="一级分类"
-          data-scope-select="category"
-          className="w-full h-[25px] px-2 rounded-[3px] bg-[#0E1E30] border border-[#2C4663] text-[11px] text-[#E9F3FC] focus:outline-none focus:border-[#00D4FF]"
-        >
-          {REFEREE_SIGNAL_CATEGORIES.map((cat) => (
-            <option key={cat.id} value={cat.id}>
-              {cat.label} ({cat.packetTag})
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={subgroupId}
-          onChange={(e) => handleSubgroupChange(e.target.value)}
-          aria-label="二级子项"
-          data-scope-select="subgroup"
-          className="w-full h-[25px] px-2 rounded-[3px] bg-[#0E1E30] border border-[#2C4663] text-[11px] text-[#E9F3FC] focus:outline-none focus:border-[#00D4FF]"
-        >
-          {subgroups.map((grp) => (
-            <option key={grp.id} value={grp.id}>
-              {grp.label}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-1.5">
+          {/* Dropdown 1: Category (default: 裁判系统) */}
           <select
-            value={selectedFieldId}
-            onChange={(e) => setSelectedFieldId(e.target.value)}
-            aria-label="三级字段"
-            data-scope-select="field"
-            className="flex-1 min-w-0 h-[25px] px-2 rounded-[3px] bg-[#0E1E30] border border-[#2C4663] font-mono text-[10.5px] text-[#E9F3FC] focus:outline-none focus:border-[#00D4FF]"
+            value={categoryId}
+            onChange={(e) => handleCategoryChange(e.target.value as ScopeCategoryId)}
+            aria-label="信号分类"
+            data-scope-select="category"
+            className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.5px] font-medium text-[#ECF5FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
           >
-            {fieldsInSubgroup.map((sig) => (
-              <option key={sig.id} value={sig.id}>
-                {sig.fieldName} {sig.zhLabel}
+            {SCOPE_CATEGORIES.map((cat) => (
+              <option key={cat.id} value={cat.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
+                {cat.label}
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={() => onAddChannel(selectedFieldId)}
-            data-scope-add-channel
-            className="shrink-0 h-[25px] px-2 rounded-[3px] bg-[#0F3F57] hover:bg-[#155474] border border-[#00D4FF]/70 text-[11px] font-semibold text-[#CCF6FF] inline-flex items-center gap-1 cursor-pointer transition-colors"
+
+          {/* Dropdown 2: Packet / Group (`中文名 (0xXXXX 英文名)`) */}
+          <select
+            value={packetId}
+            onChange={(e) => setPacketId(e.target.value)}
+            aria-label="报文选择"
+            data-scope-select="packet"
+            className="w-full h-[27px] px-2 rounded-[5px] bg-[#0F2033] border border-[#2C4866] text-[11.2px] text-[#E6F3FF] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
           >
-            <Plus className="w-3 h-3" />
-            <span>添加</span>
-          </button>
+            {packets.map((pkt) => (
+              <option key={pkt.id} value={pkt.id} className="bg-[#0D1B2A] text-[#ECF5FF]">
+                {pkt.displayLabel}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Scrollable list of ALL fields in the selected packet */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-1.5 space-y-0.5"
+          data-scope-field-list
+        >
+          {fieldsInPacket.map((sig) => {
+            const addedChannel = channelBySignalId.get(sig.id);
+            const isAdded = Boolean(addedChannel);
+            const liveVal = resolveSampleSignalValue(livePreviewSample ?? cursorSample, sig);
+
+            return (
+              <div
+                key={sig.id}
+                data-scope-field={sig.fieldName}
+                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-[4px] border transition-colors ${
+                  isAdded
+                    ? 'bg-[#0D2333]/85 border-[#21455F]'
+                    : 'bg-[#0A1828]/50 border-transparent hover:bg-[#0F2236] hover:border-[#233E5A]'
+                }`}
+              >
+                <div className="min-w-0 flex-1 leading-tight" title={`${sig.zhLabel} (${sig.fieldName})`}>
+                  <div className="text-[11px] font-medium text-[#E8F3FE] truncate">
+                    {sig.zhLabel}
+                  </div>
+                  <div className="font-mono text-[9.5px] text-[#7A9AB8] truncate">
+                    {sig.fieldName}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className="font-mono text-[10.5px] text-[#7CE6FC] sm-tabular text-right min-w-[44px]"
+                    data-scope-field-value={sig.fieldName}
+                  >
+                    {formatSignalValue(liveVal, sig)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => (isAdded ? onRemoveChannel(sig.id) : onAddChannel(sig.id))}
+                    data-scope-add-field={sig.fieldName}
+                    data-scope-field-added={isAdded ? 'true' : 'false'}
+                    title={isAdded ? `点击移出示波器 (${sig.zhLabel})` : `添加到示波器 (${sig.zhLabel})`}
+                    className={`h-[21px] px-1.5 rounded-[4px] border text-[10.2px] font-medium inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
+                      isAdded
+                        ? 'bg-[#10342A] border-[#36D97C]/50 text-[#86F2B8] hover:bg-[#3A2230] hover:border-[#FF7A90]/60 hover:text-[#FFB3BF]'
+                        : 'bg-[#0F3C54] border-[#00D4FF]/55 text-[#CCF6FF] hover:bg-[#165170] hover:border-[#00D4FF]'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <>
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: addedChannel?.color }}
+                        />
+                        <Check className="w-2.5 h-2.5 shrink-0" />
+                        <span>已添加</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-2.5 h-2.5 shrink-0" />
+                        <span>添加</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-[10.5px] text-[#7D9BB8]">
-        <span className="font-semibold">已添加波形</span>
-        <span className="font-mono">{channels.length} 通道</span>
-      </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5" data-scope-channel-list>
-        {channels.length === 0 ? (
-          <div className="py-6 text-center text-[11px] text-[#6D8AA8]">
-            暂无已添加波形，请使用上方选择器添加
+      {/* Bottom Section: Left-Side Added Channels Manager */}
+      <div className="flex-1 min-h-0 flex flex-col bg-[#07111E]" data-scope-channel-manager>
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 bg-[#0B192A] border-b border-[#1A3046] shrink-0">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10.8px] font-semibold text-[#DCEBF8]">已添加信号</span>
+            <span
+              className="px-1.5 py-0.5 rounded-[3px] bg-[#122940] font-mono text-[9.8px] text-[#7CE6FC] sm-tabular"
+              data-scope-channel-count
+            >
+              {activeCount}/{channels.length}
+            </span>
           </div>
-        ) : (
-          channels.map((ch) => {
-            const val = resolveSampleSignalValue(cursorSample, ch.signal);
-            return (
-              <div
-                key={ch.signalId}
-                data-scope-channel={ch.signal.fieldName}
-                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-[3px] border transition-colors ${
-                  ch.visible
-                    ? 'bg-[#0F2134] border-[#26425E]'
-                    : 'bg-[#0B1726]/70 border-[#1A2E42] opacity-65'
-                }`}
-              >
-                <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+
+          <button
+            type="button"
+            onClick={onClearChannels}
+            disabled={channels.length === 0}
+            data-scope-clear-channels
+            className="h-[20px] px-1.5 rounded-[4px] text-[10px] text-[#9BB6CE] hover:bg-[#2F1F2C] hover:text-[#FFA3B1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer inline-flex items-center gap-1 transition-colors"
+            title="清空所有已添加信号"
+          >
+            <Trash2 className="w-2.5 h-2.5" />
+            <span>清空</span>
+          </button>
+        </div>
+
+        <div
+          className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1"
+          data-scope-channel-list
+        >
+          {channels.length === 0 ? (
+            <div className="py-6 px-2 text-center text-[11px] text-[#6E8BA8]">
+              暂无已添加信号，请在上方报文列表点击「+ 添加」
+            </div>
+          ) : (
+            channels.map((ch) => {
+              const val = resolveSampleSignalValue(readoutSample, ch.signal);
+              return (
+                <div
+                  key={ch.signalId}
+                  data-scope-channel={ch.signal.fieldName}
+                  data-channel-enabled={ch.visible ? 'true' : 'false'}
+                  data-channel-color={ch.color}
+                  className={`flex items-center gap-1.5 px-1.5 py-1 rounded-[5px] border transition-colors ${
+                    ch.visible
+                      ? 'bg-[#0E2135] border-[#274461]'
+                      : 'bg-[#0A1624]/70 border-[#182B3F] opacity-65'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={ch.visible}
                     onChange={(e) => onToggleChannel(ch.signalId, e.target.checked)}
-                    className="accent-[#00D4FF] shrink-0"
+                    data-channel-checkbox={ch.signal.fieldName}
+                    aria-label={`显示波形 ${ch.signal.zhLabel}`}
+                    title={ch.visible ? '取消勾选以隐藏波形' : '勾选以显示波形'}
+                    className="accent-[#00D4FF] shrink-0 cursor-pointer"
                   />
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
+
+                  <button
+                    type="button"
+                    onClick={() => onCycleChannelColor(ch.signalId)}
+                    data-channel-color-swatch={ch.signal.fieldName}
+                    aria-label={`切换 ${ch.signal.zhLabel} 波形颜色`}
+                    title="点击切换波形颜色"
+                    className="w-[7px] h-[18px] rounded-[2px] shrink-0 cursor-pointer ring-1 ring-white/20 hover:scale-110 transition-transform"
                     style={{ backgroundColor: ch.color }}
                   />
-                  <div className="min-w-0 leading-tight">
-                    <div className="font-mono text-[10.4px] text-[#EAF5FF] truncate">
-                      {ch.signal.fieldName}
-                    </div>
-                    <div className="text-[10px] text-[#89A8C6] truncate">
+
+                  <div
+                    className="min-w-0 flex-1 leading-tight cursor-pointer"
+                    onClick={() => onToggleChannel(ch.signalId, !ch.visible)}
+                    title={`${ch.signal.zhLabel} (${ch.signal.packetCode} · ${ch.signal.fieldName})`}
+                  >
+                    <div className="text-[11px] font-medium text-[#EEF6FF] truncate">
                       {ch.signal.zhLabel}
                     </div>
+                    <div className="font-mono text-[9.3px] text-[#7F9DBA] truncate">
+                      {ch.signal.packetCode} · {ch.signal.fieldName}
+                    </div>
                   </div>
-                </label>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="font-mono text-[10.2px] text-[#7CE6FC] sm-tabular">
-                    {val !== undefined ? val.toFixed(ch.signal.precision) : '--'}
-                    {ch.signal.unit ? ` ${ch.signal.unit}` : ''}
+                  <span
+                    className="font-mono text-[10.8px] font-semibold sm-tabular text-right shrink-0"
+                    style={{ color: ch.visible ? ch.color : '#8AA6C2' }}
+                    data-channel-value={ch.signal.fieldName}
+                  >
+                    {formatSignalValue(val, ch.signal)}
                   </span>
+
                   <button
                     type="button"
                     onClick={() => onRemoveChannel(ch.signalId)}
                     data-scope-remove={ch.signal.fieldName}
                     aria-label={`移除通道 ${ch.signal.fieldName}`}
-                    className="w-4 h-4 rounded flex items-center justify-center text-[#7A94B0] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer"
+                    className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[#7B96B2] hover:bg-[#3A2230] hover:text-[#FF9DAD] cursor-pointer shrink-0 transition-colors"
                   >
                     <X className="w-3 h-3" />
                   </button>
                 </div>
-              </div>
-            );
-          })
-        )}
+              );
+            })
+          )}
+        </div>
       </div>
     </aside>
   );

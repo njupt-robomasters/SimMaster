@@ -52,9 +52,13 @@ function isTechCoreDeployed(props: RenderPropState, team: 0 | 1): boolean {
   return false;
 }
 
-function applyDartGuideLed(material: THREE.MeshStandardMaterial, alive: boolean): void {
+function applyDartGuideLed(
+  material: THREE.MeshStandardMaterial,
+  alive: boolean,
+  intensity = 6.4,
+): void {
   material.emissive.copy(alive ? DART_GREEN : OFF);
-  material.emissiveIntensity = alive ? 6.4 : 0;
+  material.emissiveIntensity = alive ? intensity : 0;
   material.color.copy(alive ? DART_GREEN : DIFFUSER_DARK).multiplyScalar(alive ? 0.14 : 1.0);
 }
 
@@ -196,14 +200,20 @@ function updateBaseCoreTarget(
 
   if (target.hpDataStrip) {
     const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
-    if (nextTex) {
+    if (nextTex && material.emissiveMap !== nextTex) {
       material.emissiveMap = nextTex;
+      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 3
+      material.needsUpdate = true;
     }
   }
   if (hpFrac > 0 && openGain > 0.001) {
-    material.emissive.copy(target.hasVerticalHpStrip ? WHITE : teamCol);
+    // Always tint with saturated team primary (`TEAM_RED` / `TEAM_BLUE`), matching role 2 & 16
+    // so Base inner core can never wash out to white under WebGPU multi-pass texture rebinding.
+    material.emissive.copy(teamCol);
+    // Keep Base inner core vivid & saturated (hits full emitter chroma preservation at 4.2)
+    // while keeping bloom excess ~3.3x lower than prior 8.0 so zero haze bleeds onto the lower armor plate.
     material.emissiveIntensity =
-      (target.hasVerticalHpStrip ? 8.0 : 8.0 * (0.15 + 0.85 * hpFrac)) * openGain;
+      (target.hasVerticalHpStrip ? 4.2 : 4.2 * (0.15 + 0.85 * hpFrac)) * openGain;
     material.color.copy(DIFFUSER_DARK);
   } else {
     material.emissive.copy(OFF);
@@ -233,7 +243,9 @@ function updateBasePetalTarget(
   }
   if (alive) {
     material.emissive.copy(teamCol);
-    material.emissiveIntensity = lightRole === 2 ? 6.6 : 5.6;
+    // Role 2 (exterior petal HP strip) hits crisp vivid red/blue with minimal rib halo; role 15 (small armor-plate
+    // LED lenses flanking the white Base stickers) stays saturated yet tightly contained with zero sticker bleed.
+    material.emissiveIntensity = lightRole === 2 ? 4.2 : 3.35;
     material.color.copy(lightRole === 2 && target.hasVerticalHpStrip ? DIFFUSER_DARK : teamCol);
     if (!(lightRole === 2 && target.hasVerticalHpStrip)) {
       material.color.multiplyScalar(0.14);
@@ -260,20 +272,27 @@ function updateCrystalSleeveTarget(
   if (target.crystalStrip) {
     const maps = updateCrystalSleeveStrip(target.crystalStrip, hpFrac, opening);
     if (maps) {
+      const changed =
+        material.emissiveMap !== maps.emissiveTexture ||
+        material.alphaMap !== maps.alphaTexture;
       material.emissiveMap = maps.emissiveTexture;
       material.alphaMap = maps.alphaTexture;
+      if (changed) {
+        // Preserve WebGPU bind-group refresh when swapping crystal sleeve DataTextures on role 10
+        material.needsUpdate = true;
+      }
     }
   }
   material.color.copy(CRYSTAL_GLASS_TINT);
   if (hpFrac > 0 && openGain > 0.001) {
     material.emissive.copy(teamCol);
     material.emissiveIntensity =
-      (target.crystalStrip ? 1.50 : 0.45 + 1.05 * hpFrac) * openGain;
-    material.opacity = target.crystalStrip ? 0.44 : 0.20 + 0.16 * hpFrac;
+      (target.crystalStrip ? 0.72 : 0.28 + 0.44 * hpFrac) * openGain;
+    material.opacity = target.crystalStrip ? 0.30 : 0.18 + 0.12 * hpFrac;
   } else {
     material.emissive.copy(OFF);
     material.emissiveIntensity = 0;
-    material.opacity = 0.22;
+    material.opacity = 0.20;
   }
 }
 
@@ -381,7 +400,7 @@ export function updateArenaPropEmissiveMaterials(
     }
 
     if (lightRole === 5) {
-      applyDartGuideLed(material, (team === 0 ? props.redBaseHp : props.blueBaseHp) > 0);
+      applyDartGuideLed(material, (team === 0 ? props.redBaseHp : props.blueBaseHp) > 0, 4.2);
       continue;
     }
 

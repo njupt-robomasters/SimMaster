@@ -3,7 +3,10 @@ import { assetManager, type AssetManager, type BundleLoadResult } from '@/assets
 import { audioManager } from '@/audio';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
-import { LocalEngineClient, RelayPool, TurnCredentialResolver, UnifiedMultiplayerManager } from '@/net';
+import {
+  LocalEngineClient, MultiplayerSessionBridge, RelayPool, TurnCredentialResolver,
+  UnifiedMultiplayerManager,
+} from '@/net';
 import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
 import { useAppStore } from '@/store';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
@@ -47,6 +50,7 @@ export class SimMasterRuntime {
   readonly turnResolver = new TurnCredentialResolver();
   readonly localEngine: LocalEngineClient;
   readonly multiplayer: UnifiedMultiplayerManager;
+  readonly sessionBridge: MultiplayerSessionBridge;
   readonly engineBridge: LocalEngineBridge;
 
   private readonly assets: AssetManager;
@@ -139,6 +143,13 @@ export class SimMasterRuntime {
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
     this.multiplayer = new UnifiedMultiplayerManager({
       identityService, relayPool: this.relayPool, turnResolver: this.turnResolver, localEngineClient: this.localEngine,
+    });
+    this.sessionBridge = new MultiplayerSessionBridge(this.multiplayer, this.session, {
+      onMatchSnapshotUpdated: (snap) => {
+        if (useAppStore.getState().screen === 'arena') {
+          useAppStore.getState().setMatchSnapshot(snap);
+        }
+      },
     });
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
@@ -280,11 +291,12 @@ export class SimMasterRuntime {
     audioManager.setMuted(!store.audioConfig.enabled);
 
     this.engineBridge.bind();
-    bindMultiplayerStoreSync(this.multiplayer);
+    this.sessionBridge.start();
+    bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v));
     this.enableBgmContextSync();
     registerRuntimeCommands({
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
-      turnResolver: this.turnResolver, engineBridge: this.engineBridge,
+      relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
       registerCustomPackage: (pkg) => { this.customPackages.set(pkg.profileId, pkg); this.session.registerCustomRobotPackage(pkg); },
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),

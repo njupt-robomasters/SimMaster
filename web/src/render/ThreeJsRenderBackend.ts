@@ -27,6 +27,10 @@ import {
 } from './IndustrialCameraStreamer';
 import { RobotVisualRigManager } from './RobotVisualRig';
 import {
+  SimulatedFloorReflector,
+  type ReflectorRendererLike,
+} from './SimulatedFloorReflector';
+import {
   createWebGpuPostSharpPipeline,
   type WebGpuPostSharpPipelineHandle,
 } from './WebGpuNodeMaterials';
@@ -52,8 +56,11 @@ interface UnifiedRenderer {
     needsUpdate?: boolean;
   };
   info?: { render?: { calls?: number; drawCalls?: number; triangles?: number } };
+  autoClear?: boolean;
   getRenderTarget?: () => THREE.RenderTarget | null;
   setRenderTarget?: (target: THREE.RenderTarget | null) => void;
+  getMRT?: () => unknown;
+  setMRT?: (mrt: unknown) => void;
   compileAsync?: (
     scene: THREE.Object3D,
     camera: THREE.Camera,
@@ -437,6 +444,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private mainCamera = new THREE.PerspectiveCamera(60, 16 / 9, 0.04, 240);
   private arenaManager: ArenaSceneManager | null = null;
   private robotManager: RobotVisualRigManager | null = null;
+  private floorReflector: SimulatedFloorReflector | null = null;
   private industrialStreamer = new IndustrialCameraStreamer();
 
   private quality: RenderQualityConfig = { ...DEFAULT_RENDER_QUALITY };
@@ -530,6 +538,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.isWebGpuActive,
       this.maxAnisotropy,
     );
+    this.floorReflector = new SimulatedFloorReflector(this.scene, this.isWebGpuActive);
     this.arenaManager.setEnvironmentListener((envMap) => {
       this.robotManager?.setEnvironment(envMap);
     });
@@ -814,6 +823,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.pendingArenaKey = `${arenaId}|${venueId}`;
     await this.arenaManager.loadArena(arenaId, venueId);
     if (this.disposed) return;
+    this.floorReflector?.syncArenaBounds(arenaId);
     this.lastArenaQualityKey = '';
     this.applyQualityInternal();
   }
@@ -937,12 +947,16 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
     }
 
-    const arenaQualityKey = `${this.quality.preset}|${this.quality.planarReflections ? 1 : 0}`;
+    const simRtEnabled = Boolean(this.quality.simulatedRayTracing);
+    const arenaQualityKey = `${this.quality.preset}|${this.quality.planarReflections ? 1 : 0}|${simRtEnabled ? 1 : 0}`;
     if (this.arenaManager && arenaQualityKey !== this.lastArenaQualityKey) {
       this.lastArenaQualityKey = arenaQualityKey;
       // Pass `shadows: true` so ArenaSceneManager never toggles `keyLight.castShadow` (which would
       // invalidate AnalyticLightNode.customCacheKey and recompile all scene materials).
       this.arenaManager.applyQuality({ ...this.quality, shadows: true });
+    }
+    if (!simRtEnabled) {
+      this.floorReflector?.setEnabled(false);
     }
 
     this.applyZeroLagShadowToggle(shadowsEnabled);
@@ -1028,6 +1042,18 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.lastRenderPerfMs = perfStart;
 
     const q = frame.quality ?? this.quality;
+    const simRtEnabled = Boolean(q.simulatedRayTracing);
+    const liveArenaQualityKey = `${q.preset}|${q.planarReflections ? 1 : 0}|${simRtEnabled ? 1 : 0}`;
+    if (this.arenaManager && liveArenaQualityKey !== this.lastArenaQualityKey) {
+      this.quality = {
+        ...q,
+        mainImaging: { ...q.mainImaging },
+        aimbotImaging: { ...q.aimbotImaging },
+      };
+      this.lastArenaQualityKey = liveArenaQualityKey;
+      this.arenaManager.applyQuality({ ...this.quality, shadows: true });
+      this.applyZeroLagShadowToggle(Boolean(this.quality.shadows));
+    }
     const previewAimbot = Boolean(q.previewAimbotCamera && frame.industrialCamera);
     const activeImaging = previewAimbot ? q.aimbotImaging : q.mainImaging;
     const isHikvision =
@@ -1086,6 +1112,28 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       frame.cameraMode,
       previewAimbot,
     );
+
+    // Simulated ray-tracing soft planar floor reflection pass (0 cost when disabled / in planar mode)
+    let floorReflectorActive = false;
+    if (this.floorReflector) {
+      if (simRtEnabled) {
+        const activeArenaId = frame.arenaId || this.arenaManager?.getActiveArenaId() || '';
+        floorReflectorActive = this.floorReflector.updateAndRender(
+          this.renderer as ReflectorRendererLike,
+          this.mainCamera,
+          {
+            isLabFlat: activeArenaId === 'lab_flat',
+            isWebGpu: this.isWebGpuActive,
+            viewportWidth: this.viewportWidth,
+            viewportHeight: this.viewportHeight,
+            preset: q.preset,
+            previewAimbot,
+          },
+        );
+      } else {
+        this.floorReflector.setEnabled(false);
+      }
+    }
 
     // Compute calibrated studio/FPV/Hikvision bloom & unified GPU ISP grading parameters
     // Keep post-processing ACTIVE for ALL presets including Hikvision (subtle 0.023 bloom, RCAS OFF)
@@ -1212,6 +1260,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
     // Secondary offscreen industrial camera capture & compressed stream (MJPEG / WebCodecs H.264)
     if (frame.industrialCamera) {
+      const localRobot = frame.robots.find((r) => r.isLocalPlayer);
+      const localRobotId = localRobot ? localRobot.robotId : null;
+      const effectiveAimbotImaging: CameraImagingPreset =
+        Number.isFinite(q.aimbotImaging.exposureMs) || !Number.isFinite(q.aimbotExposureMs)
+          ? q.aimbotImaging
+          : { ...q.aimbotImaging, exposureMs: q.aimbotExposureMs };
+
       const webGpuHandle: WebGpuOffscreenCaptureHandle | null =
         this.isWebGpuActive && this.canvas && this.renderer
           ? {
@@ -1221,14 +1276,24 @@ export class ThreeJsRenderBackend implements IRenderBackend {
             }
           : null;
 
-      this.industrialStreamer.captureIfDue(
-        this.scene,
-        frame.industrialCamera,
-        q.aimbotImaging,
-        this.webglRenderer,
-        perfStart,
-        webGpuHandle,
-      );
+      if (floorReflectorActive) {
+        this.floorReflector?.setOverlayVisible(false);
+      }
+      try {
+        this.industrialStreamer.captureIfDue(
+          this.scene,
+          frame.industrialCamera,
+          effectiveAimbotImaging,
+          this.webglRenderer,
+          perfStart,
+          webGpuHandle,
+          localRobotId,
+        );
+      } finally {
+        if (floorReflectorActive) {
+          this.floorReflector?.setOverlayVisible(true);
+        }
+      }
     }
   }
 
@@ -1335,6 +1400,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.webglRcasPass?.dispose();
     this.webGpuBloom?.disposeResources();
     this.retiredWebGpuBloom?.disposeResources();
+    this.floorReflector?.dispose();
     this.robotManager?.dispose();
     this.arenaManager?.dispose();
     this.pmremGenerator?.dispose();
@@ -1377,6 +1443,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.renderedInCurrentTick = false;
     this.lastArenaQualityKey = '';
     this.isWebGpuActive = false;
+    this.floorReflector = null;
     this.robotManager = null;
     this.arenaManager = null;
     this.pmremGenerator = null;

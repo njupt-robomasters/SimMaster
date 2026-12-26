@@ -179,7 +179,9 @@ void Scene::setRestingSlot(unsigned slot, const ProjectileRenderState &shot) {
 void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting) {
     if (!pass.pipeline) {
         const auto format = activeSurfaceFormat();
-        pass = make("ProjectileVS", resting ? "RestingPS" : "ProjectilePS", &format, 1, true, false, !resting, quality.samples);
+        const bool useBlend = !resting || quality.samples == 1;
+        const bool useA2c = resting && quality.samples > 1;
+        pass = make("ProjectileVS", resting ? "RestingPS" : "ProjectilePS", &format, 1, true, false, useBlend, quality.samples, false, useA2c);
     }
     if (!pass.resources) {
         bind(pass);

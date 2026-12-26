@@ -1,5 +1,4 @@
 import {
-  DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
   type CameraMode,
   type ExtendedDirectControlInput,
@@ -95,13 +94,11 @@ export function isMatchingKeyCode(eventCode: string, bindingCode: string | undef
 }
 
 export function resolveSpinCcwCode(kb: NativeKeyBindingsConfig): string {
-  if (kb.spinTopCcw) return kb.spinTopCcw;
-  if (kb.spinTop && kb.spinTop !== DEFAULT_KEY_BINDINGS.spinTop) return kb.spinTop;
-  return NATIVE_KEY_BINDINGS.spinTopCcw;
+  return kb.spinTopCcw || kb.spinTop || NATIVE_KEY_BINDINGS.spinTopCcw;
 }
 
 export function resolveJumpCode(kb: NativeKeyBindingsConfig): string {
-  return kb.jump && kb.jump !== DEFAULT_KEY_BINDINGS.jump ? kb.jump : NATIVE_KEY_BINDINGS.jump;
+  return kb.jump || NATIVE_KEY_BINDINGS.jump;
 }
 
 export function isBoundKeyCode(code: string, kb: NativeKeyBindingsConfig): boolean {

@@ -116,10 +116,11 @@ export function updateHpDataStrip(
   const h = strip.height;
 
   const base = team === 0 ? TEAM_RED : TEAM_BLUE;
-  // Luminous inner-tube core tint matching physical optical column scatter without desaturating hue
-  const hotR = team === 0 ? 0.15 : 0.045;
-  const hotG = team === 0 ? 0.058 : 0.16;
-  const hotB = team === 0 ? 0.024 : 0.24;
+  // Crisp physical inner-tube luminance tint (keeps sRGB chroma pure vivid crimson-red & electric cobalt-blue
+  // instead of shifting toward coral/periwinkle under ACES + emitter chroma preservation)
+  const hotR = team === 0 ? 0.0 : 0.004;
+  const hotG = team === 0 ? 0.012 : 0.075;
+  const hotB = team === 0 ? 0.004 : 0.0;
 
   for (let y = 0; y < h; y++) {
     const heightNorm = (y + 0.5) / h;
@@ -130,7 +131,7 @@ export function updateHpDataStrip(
       const smooth = t * t * (3 - 2 * t);
       lit = 1 - smooth;
       bleed = withHotCore
-        ? Math.pow(2, -26 * Math.max(0, heightNorm - clamped)) * 0.22
+        ? Math.pow(2, -28 * Math.max(0, heightNorm - clamped)) * 0.18
         : Math.pow(2, -40 * Math.max(0, heightNorm - clamped)) * 0.08;
     }
 
@@ -138,12 +139,12 @@ export function updateHpDataStrip(
     let gByte: number;
     let bByte: number;
     if (withHotCore) {
-      const r = THREE.MathUtils.clamp(base.r * (lit + bleed) + hotR * lit, 0, 1);
-      const g = THREE.MathUtils.clamp(base.g * (lit + bleed) + hotG * lit, 0, 1);
-      const b = THREE.MathUtils.clamp(base.b * (lit + bleed) + hotB * lit, 0, 1);
-      rByte = Math.round(r * 255);
-      gByte = Math.round(g * 255);
-      bByte = Math.round(b * 255);
+      // Grayscale vertical fill + gentle waterline bleed (tinted cleanly by `material.emissive = teamCol`)
+      const lvl = THREE.MathUtils.clamp(lit + bleed, 0, 1);
+      const byte = Math.round(lvl * 255);
+      rByte = byte;
+      gByte = byte;
+      bByte = byte;
     } else {
       const lvl = THREE.MathUtils.clamp(lit + bleed, 0, 1);
       const byte = Math.round(lvl * 255);
@@ -228,19 +229,20 @@ export function updateCrystalSleeveStrip(
       const t = THREE.MathUtils.clamp((heightNorm - (level - 0.015)) / 0.04, 0, 1);
       const smooth = t * t * (3 - 2 * t);
       lit = 1 - smooth;
-      bleed = Math.pow(2, -4.5 * Math.max(0, heightNorm - level));
+      bleed = Math.pow(2, -5.5 * Math.max(0, heightNorm - level));
+      // Restrained collar coupling keeps the bottom polycarbonate edge clean above the lower armor plate
       endCouple =
-        Math.pow(2, -12 * heightNorm) * 0.55 +
-        (level > 0.94 ? Math.pow(2, -12 * (1 - heightNorm)) * 0.38 : 0);
+        Math.pow(2, -16 * heightNorm) * 0.22 +
+        (level > 0.94 ? Math.pow(2, -16 * (1 - heightNorm)) * 0.18 : 0);
     }
 
-    const scatter = THREE.MathUtils.clamp((0.26 * lit + 0.22 * bleed + endCouple) * visScale, 0, 1);
+    const scatter = THREE.MathUtils.clamp((0.18 * lit + 0.14 * bleed + endCouple) * visScale, 0, 1);
     const eByte = Math.round(scatter * 255);
 
     const alphaNorm = THREE.MathUtils.clamp(
-      0.26 + 0.20 * lit + 0.14 * bleed + 0.36 * endCouple,
-      0.24,
-      0.90,
+      0.24 + 0.14 * lit + 0.08 * bleed + 0.22 * endCouple,
+      0.22,
+      0.72,
     );
     const aByte = Math.round(alphaNorm * 255);
 

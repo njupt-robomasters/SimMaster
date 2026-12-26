@@ -693,8 +693,8 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     await bridge.switchRenderBackend('simrender-shm');
 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
-    expect(toasts.some((m) => m.includes('已连接本地引擎 v0.13.0'))).toBe(true);
-    expect(toasts.some((m) => m.includes('本地渲染器热切需要本地桌面客户端并连接本地引擎'))).toBe(true);
+    expect(toasts.some((m) => m.includes('已连接桌面端 v0.13.0'))).toBe(true);
+    expect(toasts.some((m) => m.includes('本地渲染器需使用桌面端'))).toBe(true);
     expect(toasts.some((m) => m.includes('SimRender') || m.includes('SimMaster.Engine'))).toBe(false);
 
     // Verify createRoom auto-enters arena as spectator and emits aligned toast
@@ -1043,7 +1043,9 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
 
     // 3. QuickSimPopover 算法外设 rows do NOT double-dim toggles with stacked opacity-65
     useAppStore.getState().patchCapabilities({ canBridgeWslSensors: false });
-    const simContainer = mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
+    const simContainer = mount(
+      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'mcu' }),
+    );
     const switches = Array.from(simContainer.querySelectorAll('button[role="switch"]'));
     const disabledSwitches = switches.filter((sw) => (sw as HTMLButtonElement).disabled);
     expect(disabledSwitches.length).toBeGreaterThanOrEqual(2);
@@ -1392,5 +1394,213 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       ],
     };
     expect(canRobotUseLocalSupplyZone(capturedOutpostSnap, redOutpostRobot)).toBe(false);
+  });
+
+  it('Wave 6B: mounts DesktopUpdateBanner & DesktopHandoffOverlay in App and wires zero-conflict Web <-> Desktop handoff + low-version detection', async () => {
+    // 1. Web low-version detection on engine.welcome + auto-parking + reclaim
+    const subscribers: Array<(snap: unknown) => void> = [];
+    const triggeredUris: string[] = [];
+    const selectSeatSpy = vi.fn().mockImplementation(async (robotId: number, role: 0 | 1) => {
+      if (role === 1 || robotId === 0) {
+        useAppStore.getState().setSelectedTeam('spectator');
+        useAppStore.getState().setSelectedRobotId(0);
+      }
+    });
+    useAppStore.getState().registerCommands({ selectSeat: selectSeatSpy });
+    useAppStore.getState().setArenaId('rmul2027_3v3');
+    useAppStore.getState().setVenueId('none');
+    useAppStore.getState().setSelectedTeam('red');
+    useAppStore.getState().setSelectedRobotId(3);
+    useAppStore.getState().setSelectedProfileId('wheel_leg');
+    useAppStore.getState().setScreen('arena');
+
+    const fakeEngine = {
+      subscribe: vi.fn((cb: (snap: unknown) => void) => {
+        subscribers.push(cb);
+        return () => {};
+      }),
+      onStatePush: vi.fn(() => () => {}),
+      onMcuHilStatus: vi.fn(() => () => {}),
+      probeAndConnect: vi.fn().mockResolvedValue(null),
+      sensorsWslList: vi.fn().mockResolvedValue({ distros: [], selectedDistro: '' }),
+      isConnected: vi.fn().mockReturnValue(false),
+    };
+
+    const bridge = new LocalEngineBridge({
+      localEngine: fakeEngine as never,
+      appVersion: 'v0.14.0',
+      handoffTimeoutMs: 6000,
+      triggerProtocolUri: (uri) => triggeredUris.push(uri),
+    });
+    bridge.bind();
+
+    // Launch handoff from Web -> requests simmaster://handoff?... and shows overlay
+    const container = mount(React.createElement(App));
+    await act(async () => {
+      await bridge.wakeupLocalEngine('mcu');
+    });
+
+    expect(triggeredUris).toHaveLength(1);
+    expect(triggeredUris[0]).toContain('simmaster://handoff?');
+    expect(triggeredUris[0]).toContain('a=rmul2027_3v3');
+    expect(triggeredUris[0]).toContain('feat=mcu');
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
+    expect(container.querySelector('[data-desktop-handoff-overlay="requesting"]')).not.toBeNull();
+
+    // Simulate older Desktop engine v0.13.0 coming online -> parks Web into spectator + populates outdated Desktop notice
+    act(() => {
+      subscribers[0]?.({
+        status: 'connected',
+        engineVersion: '0.13.0',
+        enginePid: 9001,
+        osPlatform: 'windows',
+        capabilities: {
+          ...useAppStore.getState().capabilities,
+          localEngineConnected: true,
+          isElectronShell: false,
+        },
+        lease: useAppStore.getState().lease,
+        gpus: [],
+        mcuBoards: [],
+      });
+    });
+
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+    expect(selectSeatSpy).toHaveBeenCalledWith(0, 1);
+    expect(useAppStore.getState().selectedTeam).toBe('spectator');
+    expect(useAppStore.getState().selectedRobotId).toBe(0);
+    expect(audioManager.getState().muted).toBe(true);
+    expect(container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]')).not.toBeNull();
+
+    // Web detected Desktop v0.13.0 < Web v0.14.0 -> desktopUpdateState populated
+    expect(useAppStore.getState().desktopUpdateState).toMatchObject({
+      mode: 'web-desktop-outdated',
+      currentVersion: '0.13.0',
+      latestVersion: 'v0.14.0',
+    });
+
+    // Click 「切回网页端继续」 -> reclaims session to idle and restores audio mute state
+    click(container.querySelector('[data-handoff-action="resume-web"]'));
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(audioManager.getState().muted).toBe(false);
+    expect(container.querySelector('[data-desktop-handoff-overlay]')).toBeNull();
+
+    // Switch back to Main Menu -> DesktopUpdateBanner mounts cleanly and supports 「稍后再说」
+    act(() => {
+      useAppStore.getState().setScreen('menu');
+    });
+    const banner = container.querySelector('[data-desktop-update-banner]');
+    expect(banner).not.toBeNull();
+    expect(banner!.textContent).toContain('发现新版本 v0.14.0');
+    expect(banner!.textContent).toContain('当前 v0.13.0');
+    click(container.querySelector('[data-update-action="dismiss"]'));
+    expect(container.querySelector('[data-desktop-update-banner]')).toBeNull();
+    expect(useAppStore.getState().desktopUpdateState?.dismissed).toBe(true);
+
+    // 2. Desktop incoming handoff & release update banner wiring
+    bridge.dispose();
+    useAppStore.getState().resetStore();
+
+    let incomingHandoffCb: ((payload: { url: string }) => void) | null = null;
+    let updateStateCb: ((state: unknown) => void) | null = null;
+    const sendHandoffAck = vi.fn();
+    const downloadAndInstallUpdate = vi.fn().mockResolvedValue({ ok: true, restarting: true });
+    const fakeDesktopShell = {
+      isElectron: () => true,
+      hasWebGpu: () => true,
+      isSecureContext: () => true,
+      getPlatformLabel: () => 'electron-win32',
+      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      subscribeDeepLinks: () => () => {},
+      hasSimRenderShmBridge: () => false,
+      getBridge: () => ({
+        isElectron: true,
+        onIncomingHandoff: (cb: (payload: { url: string }) => void) => {
+          incomingHandoffCb = cb;
+          return () => {};
+        },
+        sendHandoffAck,
+        onUpdateState: (cb: (state: unknown) => void) => {
+          updateStateCb = cb;
+          return () => {};
+        },
+        getUpdateState: () => Promise.resolve(null),
+        downloadAndInstallUpdate,
+        openManualDownload: vi.fn().mockResolvedValue({ ok: true }),
+        notifyRendererReady: vi.fn(),
+      }),
+    };
+
+    const desktopBridge = new LocalEngineBridge({
+      localEngine: fakeEngine as never,
+      shell: fakeDesktopShell as never,
+    });
+    desktopBridge.bind();
+
+    // Simulate Electron startup release check reporting v0.14.0
+    act(() => {
+      updateStateCb?.({
+        mode: 'desktop-release',
+        status: 'update-available',
+        currentVersion: '0.13.0',
+        latestVersion: '0.14.0',
+        tagName: 'v0.14.0',
+        releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
+        assetName: 'SimMaster-v0.14.0-win-x64.zip',
+        assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+        stage: 'idle',
+      });
+    });
+
+    const autoBtn = container.querySelector('[data-update-action="auto-update"]');
+    expect(autoBtn).not.toBeNull();
+    click(autoBtn);
+    expect(downloadAndInstallUpdate).toHaveBeenCalledTimes(1);
+
+    // Simulate incoming simmaster://handoff?... from Web browser
+    act(() => {
+      incomingHandoffCb?.({ url: triggeredUris[0] });
+    });
+
+    const hydrated = useAppStore.getState();
+    expect(hydrated.arenaId).toBe('rmul2027_3v3');
+    expect(hydrated.venueId).toBe('none');
+    expect(hydrated.selectedTeam).toBe('red');
+    expect(hydrated.selectedRobotId).toBe(3);
+    expect(hydrated.selectedProfileId).toBe('wheel_leg');
+    expect(hydrated.screen).toBe('arena');
+    expect(sendHandoffAck).toHaveBeenCalledTimes(1);
+    expect(
+      hydrated.toastNotifications.some((t) => t.message === '已从网页端接管会话'),
+    ).toBe(true);
+
+    desktopBridge.dispose();
+  });
+
+  it('Wave 6B: transitions handoff to not-installed-fallback cleanly when Desktop does not respond within timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const fakeEngine = {
+        probeAndConnect: vi.fn().mockResolvedValue(null),
+        isConnected: vi.fn().mockReturnValue(false),
+      };
+      const bridge = new LocalEngineBridge({
+        localEngine: fakeEngine as never,
+        handoffTimeoutMs: 6000,
+        triggerProtocolUri: () => {},
+      });
+
+      await bridge.wakeupLocalEngine('sensors');
+      expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
+
+      vi.advanceTimersByTime(6000);
+      expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
+
+      bridge.reclaimFromDesktop();
+      expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+      bridge.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

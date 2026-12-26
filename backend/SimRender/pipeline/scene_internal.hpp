@@ -234,8 +234,8 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotOpaqueDraws;
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
-    Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, transparent, meterPass, bloomPass, output;
-    Pass sensorPass, forward, debug, displayPass, resolvePass, studioFloor, overheadBarPass, debugLinePass, projectilePass, restingPass;
+    Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
+    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor, overheadBarPass, debugLinePass, projectilePass, restingPass;
     struct BloomMip {
         Pass reduce, reconstruct;
         Diligent::RefCntAutoPtr<Diligent::ITexture> highlights, filtered;
@@ -251,7 +251,7 @@ struct Scene::Impl {
     Diligent::RefCntAutoPtr<Diligent::ITexture> ssaoRaw, ssaoBlurTmp, ssaoFiltered, smaaEdges, smaaBlend;
     Diligent::RefCntAutoPtr<Diligent::ITexture> gbuf[5], hdr, meter, bloom, shadow, fixedShadow;
     std::map<std::string, Diligent::RefCntAutoPtr<Diligent::IShader>> shaders;
-    std::map<std::tuple<std::string, unsigned, unsigned, int, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> pipelines;
+    std::map<std::tuple<std::string, unsigned, unsigned, int, bool, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> pipelines;
     std::map<std::pair<bool, unsigned>, SampleTargets> targets;
     std::array<Vec, 6> planes{};
     static constexpr unsigned kProfPasses = 7;
@@ -282,7 +282,8 @@ struct Scene::Impl {
                                                         unsigned samples = 1);
     Diligent::RefCntAutoPtr<Diligent::IShader> shader(Diligent::SHADER_TYPE stage, const char *entry);
     Pass make(const char *vsName, const char *psName, const Diligent::TEXTURE_FORMAT *fmt, unsigned count,
-              bool depth, bool mesh, bool blend = false, unsigned samples = 1, bool depthEqual = false);
+              bool depth, bool mesh, bool blend = false, unsigned samples = 1, bool depthEqual = false,
+              bool alphaToCoverage = false);
     Pass compute(const char *entry, bool ray = false);
     void bind(Pass &p);
     void createMaterialConstantBuffers(const std::vector<Material> &srcMats, MaterialBindings &dst);

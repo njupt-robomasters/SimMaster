@@ -1,13 +1,20 @@
 import {
   MatchStage,
-  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
-  type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView, type TeamSide, type VenueId,
+  type ArenaId, type CameraMode, type ControlSource, type DirectControlInput, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
+  type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
+  type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import { audioManager } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
+import type { McuHilPosePayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
 import { createRenderBackend, packSmicFrame } from '@/render';
-import { computeMenuOrbitPose, type AutoAimMode, type ChassisPriority, type WeaponPriority } from '@/sim';
+import {
+  computeMenuOrbitPose, getArenaPlayableBounds, RobotManifestRegistry, sampleArenaFloorZ,
+  yawFromQuat as yawFromQuatZUp,
+  type AutoAimMode, type ChassisPriority, type PhysicsRobotState, type WeaponPriority,
+} from '@/sim';
+import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
 import { useAppStore, type RobotCatalogEntry } from '@/store';
 import { getArenaDisplayLabel } from './runtime/bundleCatalogResolver';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
@@ -115,8 +122,11 @@ export function deriveCanManageRoom(params: {
   if (!params.currentRoom) return true;
   const selfId = params.localPublicPlayerId?.trim();
   if (!selfId) return false;
-  if (params.hostMigration?.actingHostPublicId) return params.hostMigration.actingHostPublicId === selfId;
   const selfMember = params.roomMembers.find((m) => m.publicPlayerId === selfId);
+  if (selfMember?.isAdmin) return true;
+  if (params.hostMigration?.actingHostPublicId) {
+    return params.hostMigration.actingHostPublicId === selfId;
+  }
   return Boolean(selfMember?.isActingHost || selfMember?.isOwner);
 }
 
@@ -242,9 +252,222 @@ export function buildMenuOrbitFrame(
     props: {
       redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 5000, blueBaseHp: 5000,
       redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
-      redOutpostHp: 1500, blueOutpostHp: 1500, redOutpostOwner: 'red', blueOutpostOwner: 'blue',
+      redOutpostHp: 1000, blueOutpostHp: 1000, redOutpostOwner: 'red', blueOutpostOwner: 'blue',
       powerRuneAngleRad: 0, powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'red',
       stationDoorOpenRed: 0, stationDoorOpenBlue: 0,
+    },
+  };
+}
+
+const MID360_SCAN_INTERVAL_MS = 100; // 10 Hz lightweight scan+IMU feed
+const MID360_RAYS_PER_SCAN = 96; // Exact Livox single-UDP-packet point batch
+const MID360_MOUNT_HEIGHT_M = 0.28;
+
+function rotateVecByQuat(v: Vec3Tuple, q: QuatTuple): Vec3Tuple {
+  const tx = 2 * (q.y * v.z - q.z * v.y);
+  const ty = 2 * (q.z * v.x - q.x * v.z);
+  const tz = 2 * (q.x * v.y - q.y * v.x);
+  return {
+    x: v.x + q.w * tx + (q.y * tz - q.z * ty),
+    y: v.y + q.w * ty + (q.z * tx - q.x * tz),
+    z: v.z + q.w * tz + (q.x * ty - q.y * tx),
+  };
+}
+
+function invertUnitQuat(q: QuatTuple): QuatTuple {
+  const normSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+  if (!Number.isFinite(normSq) || normSq < 1e-8) return { x: 0, y: 0, z: 0, w: 1 };
+  const inv = 1 / normSq;
+  return { x: -q.x * inv, y: -q.y * inv, z: -q.z * inv, w: q.w * inv };
+}
+
+/**
+ * Computes incoming hit azimuth relative to the local robot's gimbal heading in
+ * `OfficialHitFeedbackOverlay` convention (`0 = front/top`, `+pi/2 = right`, `pi = back`, `-pi/2 = left`),
+ * using MuJoCo right-handed Z-up world coordinates (`yaw = 0` faces `+X`, CCW toward `+Y`).
+ */
+export function computeIncomingHitRelativeAngleRad(params: {
+  selfPosition: Vec3Tuple;
+  selfGimbalWorldYawRad: number;
+  attackerPosition?: Vec3Tuple | null;
+  hitWorldPosition?: Vec3Tuple | null;
+}): number {
+  const { selfPosition, selfGimbalWorldYawRad, attackerPosition, hitWorldPosition } = params;
+  const sourcePos = attackerPosition ?? hitWorldPosition;
+  if (!sourcePos) return 0;
+  let dx = sourcePos.x - selfPosition.x;
+  let dy = sourcePos.y - selfPosition.y;
+  if (Math.hypot(dx, dy) <= 1e-4 && attackerPosition && hitWorldPosition) {
+    dx = hitWorldPosition.x - selfPosition.x;
+    dy = hitWorldPosition.y - selfPosition.y;
+  }
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) <= 1e-4) {
+    return 0;
+  }
+  const yaw = Number.isFinite(selfGimbalWorldYawRad) ? selfGimbalWorldYawRad : 0;
+  const forwardDot = dx * Math.cos(yaw) + dy * Math.sin(yaw);
+  const rightDot = dx * Math.sin(yaw) - dy * Math.cos(yaw);
+  return Math.atan2(rightDot, forwardDot);
+}
+
+/**
+ * Generates a lightweight Livox MID-360 96-ray sensor-local point cloud + IMU batch
+ * using `Mid360ReflectivityModel` (905 nm reflectivity + Livox tag bits).
+ */
+export function generateMid360ScanBatch(params: {
+  arenaId: ArenaId;
+  robotId: number;
+  sensorOriginWorld: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  prevLinearVelocity: Vec3Tuple | null;
+  dtSec: number;
+  otherRobots: ReadonlyArray<{ robotId: number; position: Vec3Tuple }>;
+  seq: number;
+  timestampNs: bigint;
+  model: Mid360ReflectivityModel;
+}): Mid360FrameBatch {
+  const { arenaId, sensorOriginWorld: o, orientation, otherRobots, seq, timestampNs, model } = params;
+  const bounds = getArenaPlayableBounds(arenaId);
+  const floorZ = sampleArenaFloorZ(arenaId, o.x, o.y);
+  const qInv = invertUnitQuat(orientation);
+  const points: Mid360FramePoint[] = [];
+
+  const azOffset = (seq * 0.37) % (Math.PI * 2);
+  const minElevRad = (-7 * Math.PI) / 180;
+  const maxElevRad = (52 * Math.PI) / 180;
+
+  for (let i = 0; i < MID360_RAYS_PER_SCAN; i++) {
+    const frac = i / MID360_RAYS_PER_SCAN;
+    const az = azOffset + frac * Math.PI * 2;
+    // Non-repetitive rose-like elevation modulation across -7°..+52° MID-360 vertical FoV
+    const elevT = 0.5 + 0.5 * Math.sin(frac * Math.PI * 6 + seq * 0.53);
+    const elev = minElevRad + elevT * (maxElevRad - minElevRad);
+    const cosE = Math.cos(elev);
+    const dx = cosE * Math.cos(az);
+    const dy = cosE * Math.sin(az);
+    const dz = Math.sin(elev);
+
+    let bestDist = Infinity;
+    let bestNormal: Vec3Tuple = { x: 0, y: 0, z: 1 };
+    let bestMaterial: 'arena_pvc_floor' | 'concrete_wall' | 'acrylic_fence' | 'anodized_black_aluminum' = 'concrete_wall';
+
+    // 1. Arena floor plane
+    if (dz < -1e-4) {
+      const t = (floorZ - o.z) / dz;
+      if (t >= 0.15 && t < bestDist) {
+        const hx = o.x + dx * t;
+        const hy = o.y + dy * t;
+        if (
+          bounds.isInfinite ||
+          (hx >= bounds.minX - 0.05 &&
+            hx <= bounds.maxX + 0.05 &&
+            hy >= bounds.minY - 0.05 &&
+            hy <= bounds.maxY + 0.05)
+        ) {
+          bestDist = t;
+          bestNormal = { x: 0, y: 0, z: 1 };
+          bestMaterial = 'arena_pvc_floor';
+        }
+      }
+    }
+
+    // 2. Arena perimeter walls (minX/maxX, minY/maxY up to 1.8m wall/fence height on bounded arenas)
+    if (!bounds.isInfinite && Math.abs(dx) > 1e-4) {
+      const targetX = dx > 0 ? bounds.maxX : bounds.minX;
+      const t = (targetX - o.x) / dx;
+      if (t >= 0.15 && t < bestDist) {
+        const hy = o.y + dy * t;
+        const hz = o.z + dz * t;
+        if (hy >= bounds.minY - 0.05 && hy <= bounds.maxY + 0.05 && hz >= floorZ - 0.05 && hz <= floorZ + 1.8) {
+          bestDist = t;
+          bestNormal = { x: dx > 0 ? -1 : 1, y: 0, z: 0 };
+          bestMaterial = hz > floorZ + 0.8 ? 'acrylic_fence' : 'concrete_wall';
+        }
+      }
+    }
+    if (!bounds.isInfinite && Math.abs(dy) > 1e-4) {
+      const targetY = dy > 0 ? bounds.maxY : bounds.minY;
+      const t = (targetY - o.y) / dy;
+      if (t >= 0.15 && t < bestDist) {
+        const hx = o.x + dx * t;
+        const hz = o.z + dz * t;
+        if (hx >= bounds.minX - 0.05 && hx <= bounds.maxX + 0.05 && hz >= floorZ - 0.05 && hz <= floorZ + 1.8) {
+          bestDist = t;
+          bestNormal = { x: 0, y: dy > 0 ? -1 : 1, z: 0 };
+          bestMaterial = hz > floorZ + 0.8 ? 'acrylic_fence' : 'concrete_wall';
+        }
+      }
+    }
+
+    // 3. Other robots as bounding spheres (radius 0.36m)
+    for (const other of otherRobots) {
+      if (other.robotId === params.robotId) continue;
+      const cx = other.position.x - o.x;
+      const cy = other.position.y - o.y;
+      const cz = other.position.z + 0.22 - o.z;
+      const proj = cx * dx + cy * dy + cz * dz;
+      if (proj <= 0.1) continue;
+      const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
+      const rSq = 0.36 * 0.36;
+      if (perpSq >= rSq) continue;
+      const t = proj - Math.sqrt(rSq - perpSq);
+      if (t >= 0.15 && t < bestDist) {
+        bestDist = t;
+        const nx = o.x + dx * t - other.position.x;
+        const ny = o.y + dy * t - other.position.y;
+        const nz = o.z + dz * t - (other.position.z + 0.22);
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        bestNormal = { x: nx / nLen, y: ny / nLen, z: nz / nLen };
+        bestMaterial = 'anodized_black_aluminum';
+      }
+    }
+
+    if (!Number.isFinite(bestDist) || bestDist > 45) continue;
+
+    const cosTheta = Math.max(0, -(dx * bestNormal.x + dy * bestNormal.y + dz * bestNormal.z));
+    const evalRes = model.evaluate({
+      material: bestMaterial,
+      rangeM: bestDist,
+      cosTheta,
+    });
+    if (!evalRes.hit) continue;
+
+    const localPt = rotateVecByQuat({ x: dx * bestDist, y: dy * bestDist, z: dz * bestDist }, qInv);
+    points.push({
+      x: localPt.x,
+      y: localPt.y,
+      z: localPt.z,
+      reflectivity: evalRes.intensity,
+      tag: evalRes.tag,
+    });
+  }
+
+  const dt = params.dtSec > 0.005 ? params.dtSec : 0;
+  const accelWorld: Vec3Tuple =
+    dt > 0 && params.prevLinearVelocity
+      ? {
+          x: (params.linearVelocity.x - params.prevLinearVelocity.x) / dt,
+          y: (params.linearVelocity.y - params.prevLinearVelocity.y) / dt,
+          z: (params.linearVelocity.z - params.prevLinearVelocity.z) / dt,
+        }
+      : { x: 0, y: 0, z: 0 };
+
+  const specificForceLocal = rotateVecByQuat(
+    { x: accelWorld.x, y: accelWorld.y, z: accelWorld.z + 9.81 },
+    qInv,
+  );
+  const angularVelocityLocal = rotateVecByQuat(params.angularVelocity, qInv);
+
+  return {
+    sensorIndex: 0,
+    timestampNs,
+    seq,
+    points,
+    imu: {
+      angularVelocity: angularVelocityLocal,
+      specificForce: specificForceLocal,
     },
   };
 }
@@ -281,9 +504,21 @@ export class ArenaViewportController {
   private unsubIndustrial: (() => void) | null = null;
   private unsubArenaReady: (() => void) | null = null;
   private unsubViewportDriver: (() => void) | null = null;
+  private unsubMcuHilPose: (() => void) | null = null;
+  private unsubMcuCaptureGuard: (() => void) | null = null;
   private onVisibilityChange: (() => void) | null = null;
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
+  private latestMcuHilPose: McuHilPosePayload | null = null;
+  private readonly manifestRegistry = new RobotManifestRegistry();
+  private readonly mid360Model = new Mid360ReflectivityModel({ seed: 0x360905 });
+  private lastMid360PushMs = 0;
+  private mid360Seq = 0;
+  private prevMid360LinVel: Vec3Tuple | null = null;
+  private prevMid360TimeSec = 0;
+  private lastVt13SendMs = 0;
+  private lastVt13Signature = '';
+  private mcuCaptureOverrideActive = false;
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
@@ -307,6 +542,13 @@ export class ArenaViewportController {
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
+    this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
+    const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
+    if (existingPose?.running) {
+      this.latestMcuHilPose = existingPose;
+    }
+    this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
+    this.syncMcuInputCapturePolicy();
     if (typeof document !== 'undefined') {
       this.onVisibilityChange = () => {
         if (!document.hidden && !this.disposed) {
@@ -339,6 +581,12 @@ export class ArenaViewportController {
     this.unsubIndustrial?.(); this.unsubIndustrial = null;
     this.unsubArenaReady?.(); this.unsubArenaReady = null;
     this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
+    this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
+    this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    this.latestMcuHilPose = null;
+    this.prevMid360LinVel = null;
+    this.lastVt13Signature = '';
+    this.mcuCaptureOverrideActive = false;
     if (this.onVisibilityChange && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
@@ -450,8 +698,35 @@ export class ArenaViewportController {
         this.callbacks.onArmorHit?.({ timestampMs: this.nowFn(), isKill: false });
         audioManager.playSfx('hitmarker');
       } else if (hit.targetId === selectedRobotId) {
+        const physics = this.runtime.session.getPhysicsBridge?.();
+        const frame = this.runtime.session.getLatestRenderFrame?.();
+        const selfPhys = physics?.getRobotState(selectedRobotId);
+        const selfFrame = frame?.robots.find((r) => r.robotId === selectedRobotId);
+        const selfPosition = selfPhys?.position ?? selfFrame?.position;
+        const selfGimbalWorldYawRad =
+          selfPhys?.gimbalWorldYawRad ?? selfFrame?.gimbalYawRad ?? 0;
+
+        const attackerPhys =
+          hit.shooterId > 0 ? physics?.getRobotState(hit.shooterId) : null;
+        const attackerFrame =
+          hit.shooterId > 0
+            ? frame?.robots.find((r) => r.robotId === hit.shooterId)
+            : undefined;
+        const attackerPosition = attackerPhys?.position ?? attackerFrame?.position ?? null;
+
+        const relativeAngleRad = selfPosition
+          ? computeIncomingHitRelativeAngleRad({
+              selfPosition,
+              selfGimbalWorldYawRad,
+              attackerPosition,
+              hitWorldPosition: hit.worldPosition,
+            })
+          : 0;
+
         this.callbacks.onArmorHit?.({
-          timestampMs: this.nowFn(), isKill: false, relativeAngleRad: Math.atan2(hit.hitPosYMm, hit.hitPosXMm),
+          timestampMs: this.nowFn(),
+          isKill: false,
+          relativeAngleRad,
         });
       }
     };
@@ -573,16 +848,70 @@ export class ArenaViewportController {
       return;
     }
 
+    const isMcuControl =
+      st.controlSource === 'mcu' &&
+      st.selectedTeam !== 'spectator' &&
+      st.selectedRobotId > 0;
+    if (isMcuControl) {
+      this.syncMcuInputCapturePolicy();
+    }
+
     const input = this.inputAdapter?.poll(dtSec, nowMs);
     if (input) {
-      this.runtime.session.pushInput(input);
-      if (this.runtime.localEngine.isConnected() && st.lease.isSelfActiveController) {
-        this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
+      if (isMcuControl) {
+        const isDrivingCam = input.cameraMode === 1 || input.cameraMode === 2;
+        const isolatedInput: DirectControlInput = isDrivingCam
+          ? {
+              moveForward: 0,
+              moveRight: 0,
+              gimbalYawDeltaRad: 0,
+              gimbalPitchDeltaRad: 0,
+              firePrimary: false,
+              fireSecondary: false,
+              spinTop: false,
+              jump: false,
+              crouchOrFold: false,
+              boostCap: false,
+              cameraMode: input.cameraMode,
+              freeFlyUp: 0,
+              freeFlyFast: false,
+            }
+          : input;
+        this.runtime.session.pushInput(isolatedInput);
+        this.forwardMcuVt13Frame(nowMs, input, isDrivingCam);
+      } else {
+        this.runtime.session.pushInput(input);
+        if (this.runtime.localEngine.isConnected() && st.lease.isSelfActiveController) {
+          this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
+        }
       }
     }
+
+    const activeHilPose = this.getActiveMcuHilPose(st);
+    if (activeHilPose) {
+      this.applyHilPoseToFallbackWorld(activeHilPose);
+    }
+
     this.runtime.session.stepFrame(dtSec, this.runtime.isTestSlowdownEnabled() ? { measuredStepMs: 55 } : undefined);
 
-    const frame = this.runtime.session.getLatestRenderFrame();
+    let frame = this.runtime.session.getLatestRenderFrame();
+    if (activeHilPose) {
+      this.applyHilPoseToFallbackWorld(activeHilPose);
+      frame = this.applyAuthoritativeHilPoseToFrame(frame, activeHilPose, input?.cameraMode ?? frame.cameraMode);
+    }
+
+    if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
+      this.runtime.engineBridge.syncPropState(frame.props);
+    }
+
+    if (
+      st.capabilities.localEngineConnected &&
+      st.lease.isSelfActiveController &&
+      (st.sensorsStatus.enabled || st.sensorsStatus.mid360UdpEnabled)
+    ) {
+      this.maybePushMid360Frame(nowMs, frame, activeHilPose);
+    }
+
     if (shouldRender) {
       const frameToRender = applyVideoOrientationToFrame(
         { ...frame, quality: st.renderQuality },
@@ -602,22 +931,257 @@ export class ArenaViewportController {
     }
   }
 
+  private syncMcuInputCapturePolicy(): void {
+    if (!this.inputAdapter) return;
+    const st = useAppStore.getState();
+    const isMcuDriver =
+      st.screen === 'arena' &&
+      st.controlSource === 'mcu' &&
+      st.selectedTeam !== 'spectator' &&
+      st.selectedRobotId > 0;
+    if (isMcuDriver) {
+      this.mcuCaptureOverrideActive = true;
+      this.inputAdapter.setDriverContext({ allowDirectDrive: true });
+    } else if (this.mcuCaptureOverrideActive) {
+      this.mcuCaptureOverrideActive = false;
+      this.inputAdapter.setDriverContext({ allowDirectDrive: st.lobbyRules.allowDirectControl });
+    }
+  }
+
+  private handleMcuHilPose(pose: McuHilPosePayload): void {
+    this.latestMcuHilPose = pose;
+    if (!pose.running) return;
+
+    this.applyHilPoseToFallbackWorld(pose);
+
+    if (Array.isArray(pose.shots) && pose.shots.length > 0) {
+      const ballistics = this.runtime.session.getBallisticsEngine();
+      const ammoType = pose.robotId % 100 === 1 ? '42mm' : '17mm';
+      for (const shot of pose.shots) {
+        const vx = shot.velocity?.x ?? 0;
+        const vy = shot.velocity?.y ?? 0;
+        const vz = shot.velocity?.z ?? 0;
+        const speed = Math.hypot(vx, vy, vz);
+        if (!Number.isFinite(speed) || speed <= 0.1) continue;
+        ballistics.spawnProjectile(
+          pose.robotId,
+          { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z },
+          { x: vx / speed, y: vy / speed, z: vz / speed },
+          speed,
+          ammoType,
+        );
+      }
+    }
+  }
+
+  private getActiveMcuHilPose(st: ReturnType<typeof useAppStore.getState>): McuHilPosePayload | null {
+    if (st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
+      return null;
+    }
+    const pose = this.latestMcuHilPose ?? this.runtime.localEngine.getLatestMcuHilPose();
+    if (!pose || !pose.running) return null;
+    if (pose.robotId > 0 && pose.robotId !== st.selectedRobotId) return null;
+    return pose;
+  }
+
+  private applyHilPoseToFallbackWorld(pose: McuHilPosePayload): void {
+    const fallback = this.runtime.session.getPhysicsBridge().getFallbackWorld();
+    if (!fallback.hasRobot(pose.robotId)) return;
+    // Apply gimbal angles first, then overwrite with authoritative HIL joints so MCU joint states are preserved 1:1.
+    fallback.setGimbalAngles(pose.robotId, pose.gimbalYawRad, pose.gimbalPitchRad);
+    fallback.setRobotPoseDirect(
+      pose.robotId,
+      pose.position,
+      pose.orientation,
+      pose.joints,
+      pose.linearVelocity,
+      pose.angularVelocity,
+      { isGrounded: pose.isGrounded },
+    );
+  }
+
+  private applyAuthoritativeHilPoseToFrame(
+    frame: RenderFrameState,
+    pose: McuHilPosePayload,
+    cameraMode: CameraMode,
+  ): RenderFrameState {
+    const robots = frame.robots.map((r) =>
+      r.robotId === pose.robotId
+        ? {
+            ...r,
+            position: { ...pose.position },
+            orientation: { ...pose.orientation },
+            joints: { ...r.joints, ...pose.joints },
+            gimbalYawRad: pose.gimbalYawRad,
+            gimbalPitchRad: pose.gimbalPitchRad,
+          }
+        : r,
+    );
+
+    const posMap = new Map<number, Vec3Tuple>();
+    for (const r of robots) {
+      posMap.set(r.robotId, r.position);
+    }
+    this.runtime.session.getRefereeEngine().updateField(posMap);
+
+    let mainCamera = frame.mainCamera;
+    let industrialCamera = frame.industrialCamera;
+    if (cameraMode === 1 || cameraMode === 2) {
+      const physState: PhysicsRobotState =
+        this.runtime.session.getPhysicsBridge().getRobotState(pose.robotId) ?? {
+          robotId: pose.robotId,
+          team: pose.robotId < 100 ? 'red' : 'blue',
+          profileId: pose.profileId,
+          position: { ...pose.position },
+          orientation: { ...pose.orientation },
+          linearVelocity: { ...pose.linearVelocity },
+          angularVelocity: { ...pose.angularVelocity },
+          gimbalWorldYawRad: pose.gimbalYawRad,
+          gimbalPitchRad: pose.gimbalPitchRad,
+          joints: { ...pose.joints },
+          isGrounded: pose.isGrounded,
+          isFolded: false,
+          legHeightM: 0.14,
+          chassisPowerWatts: 0,
+          superCapEnergyRatio: 1,
+          bufferEnergyJ: 60,
+          chassisCutSeconds: 0,
+        };
+      const manifest = this.manifestRegistry.getSync(pose.profileId);
+      const neutralCamInput: DirectControlInput = {
+        moveForward: 0, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
+        firePrimary: false, fireSecondary: false, spinTop: false, jump: false,
+        crouchOrFold: false, boostCap: false, cameraMode, freeFlyUp: 0, freeFlyFast: false,
+      };
+      const camOut = this.runtime.session
+        .getCameraStateMachine()
+        .update(0, neutralCamInput, physState, manifest, { isSpectator: false });
+      mainCamera = camOut.mainCamera;
+      industrialCamera = camOut.industrialCamera ?? industrialCamera;
+    }
+
+    return {
+      ...frame,
+      robots,
+      mainCamera,
+      ...(industrialCamera ? { industrialCamera } : {}),
+    };
+  }
+
+  private forwardMcuVt13Frame(
+    nowMs: number,
+    input: ReturnType<InputAdapter['poll']>,
+    isDrivingCam: boolean,
+  ): void {
+    const st = useAppStore.getState();
+    if (!this.runtime.localEngine.isConnected() || !st.lease.isSelfActiveController) return;
+    const adapter = this.inputAdapter;
+    const sens = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
+    const mouseX = isDrivingCam ? Math.round(input.gimbalYawDeltaRad / sens) : 0;
+    const mouseY = isDrivingCam ? Math.round(-input.gimbalPitchDeltaRad / sens) : 0;
+    const mouseZ = isDrivingCam ? Math.round((input.wheelDelta ?? 0) * 10) : 0;
+    const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
+    const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
+
+    const hasMotion = mouseX !== 0 || mouseY !== 0 || mouseZ !== 0;
+    const vt = st.vt13State;
+    const sig = `${vt.modeSwitch}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${buttons.left ? 1 : 0}${buttons.right ? 1 : 0}${buttons.middle ? 1 : 0}|${keysMask}`;
+
+    if (!hasMotion && sig === this.lastVt13Signature && nowMs - this.lastVt13SendMs < 33) {
+      return;
+    }
+    this.lastVt13Signature = sig;
+    this.lastVt13SendMs = nowMs;
+    this.runtime.engineBridge.sendVt13Input(vt, {
+      mouseX,
+      mouseY,
+      mouseZ,
+      mouseLeft: buttons.left,
+      mouseRight: buttons.right,
+      mouseMiddle: buttons.middle,
+      keysMask,
+    });
+  }
+
+  private maybePushMid360Frame(
+    nowMs: number,
+    frame: RenderFrameState,
+    activeHilPose: McuHilPosePayload | null,
+  ): void {
+    if (nowMs - this.lastMid360PushMs < MID360_SCAN_INTERVAL_MS) return;
+    if (frame.robots.length === 0) return;
+
+    const st = useAppStore.getState();
+    const localRobot =
+      frame.robots.find((r) => r.robotId === st.selectedRobotId) ??
+      frame.robots.find((r) => r.isLocalPlayer) ??
+      frame.robots[0];
+    if (!localRobot) return;
+
+    this.lastMid360PushMs = nowMs;
+    const nowSec = nowMs / 1000;
+    const dtSec = this.prevMid360TimeSec > 0 ? Math.max(0.01, nowSec - this.prevMid360TimeSec) : 0;
+    this.prevMid360TimeSec = nowSec;
+
+    const phys = this.runtime.session.getPhysicsBridge().getRobotState(localRobot.robotId);
+    const linearVelocity = activeHilPose?.linearVelocity ?? phys?.linearVelocity ?? { x: 0, y: 0, z: 0 };
+    const angularVelocity = activeHilPose?.angularVelocity ?? phys?.angularVelocity ?? { x: 0, y: 0, z: 0 };
+
+    const batch = generateMid360ScanBatch({
+      arenaId: frame.arenaId as ArenaId,
+      robotId: localRobot.robotId,
+      sensorOriginWorld: {
+        x: localRobot.position.x,
+        y: localRobot.position.y,
+        z: localRobot.position.z + MID360_MOUNT_HEIGHT_M,
+      },
+      orientation: localRobot.orientation,
+      linearVelocity,
+      angularVelocity,
+      prevLinearVelocity: this.prevMid360LinVel,
+      dtSec,
+      otherRobots: frame.robots,
+      seq: ++this.mid360Seq,
+      timestampNs: BigInt(Math.max(0, Math.round(nowMs * 1_000_000))),
+      model: this.mid360Model,
+    });
+    this.prevMid360LinVel = { ...linearVelocity };
+    this.runtime.engineBridge.sendMid360Frame(batch);
+  }
+
   private syncArenaHudAndScope(nowMs: number, frame: RenderFrameState, backend: IRenderBackend): void {
     const st = useAppStore.getState();
     const snap = this.runtime.session.getLatestMatchSnapshot();
     const perf = this.runtime.session.getPerformanceStats();
+    const activeHilPose = this.getActiveMcuHilPose(st);
+    const effectivePerf: SimPerformanceStats = activeHilPose
+      ? {
+          ...perf,
+          localRobotTimeScale: Number.isFinite(activeHilPose.localRobotTimeScale)
+            ? Math.max(0, activeHilPose.localRobotTimeScale)
+            : perf.localRobotTimeScale,
+          physicsStepMs: Number.isFinite(activeHilPose.physicsStepMs)
+            ? activeHilPose.physicsStepMs
+            : perf.physicsStepMs,
+          physicsHz: 1000,
+          isLocalSlowdownActive:
+            Number.isFinite(activeHilPose.localRobotTimeScale) &&
+            activeHilPose.localRobotTimeScale < 0.95,
+          engineBackend: 'local-dotnet-mujoco',
+        }
+      : perf;
     st.setMatchSnapshot(snap);
-    st.setPerfStats(perf);
+    st.setPerfStats(effectivePerf);
     st.setRenderStats(backend.getStats());
 
     const poses: ViewportMinimapRobotPose[] = frame.robots.map((r) => ({
       robotId: r.robotId, team: r.team, x: r.position.x, y: r.position.y,
-      yawRad: r.gimbalYawRad, gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
+      yawRad: yawFromQuatZUp(r.orientation), gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
     }));
     const selfPose = poses.find((p) => p.robotId === st.selectedRobotId) ?? poses[0];
     this.callbacks.onHudFrameSync?.({
       minimapRobots: poses,
-      observerPose: selfPose ? { x: selfPose.x, y: selfPose.y, yawRad: selfPose.yawRad } : undefined,
+      observerPose: selfPose ? { x: selfPose.x, y: selfPose.y, yawRad: selfPose.gimbalYawRad ?? selfPose.yawRad } : undefined,
     });
 
     const selfMatch = snap.robots.find((r) => r.robotId === st.selectedRobotId);
@@ -627,7 +1191,7 @@ export class ArenaViewportController {
         values: {
           'power.chassis_w': selfMatch.chassisPowerWatts, 'power.supercap_pct': selfMatch.superCapEnergyRatio * 100,
           'referee.heat': selfMatch.currentHeat, 'referee.hp': selfMatch.hp,
-          'motor.gimbal_yaw': (selfPose?.yawRad ?? 0) * (180 / Math.PI), 'sim.local_scale': perf.localRobotTimeScale * 100,
+          'motor.gimbal_yaw': (selfPose?.gimbalYawRad ?? selfPose?.yawRad ?? 0) * (180 / Math.PI), 'sim.local_scale': effectivePerf.localRobotTimeScale * 100,
         },
       });
     }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
-import { resolveSampleSignalValue } from './refereeSignalCatalog';
+import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
 
 export interface OscilloscopeCanvasProps {
   visibleSamples: readonly OscilloscopeSample[];
@@ -38,12 +38,13 @@ function drawScopeCanvas(
   ctx.fillStyle = '#06101B';
   ctx.fillRect(0, 0, width, height);
 
-  const padLeft = 46;
+  const padLeft = 48;
   const padTop = 14;
-  const plotW = Math.max(40, width - padLeft - 12);
-  const plotH = Math.max(40, height - padTop - 22);
+  const plotW = Math.max(40, width - padLeft - 14);
+  const plotH = Math.max(40, height - padTop - 24);
 
-  ctx.strokeStyle = 'rgba(130, 165, 200, 0.14)';
+  // Subtle tactical background grid
+  ctx.strokeStyle = 'rgba(130, 168, 206, 0.13)';
   ctx.lineWidth = 1;
   for (let i = 0; i <= 5; i += 1) {
     const y = padTop + (plotH * i) / 5;
@@ -66,7 +67,7 @@ function drawScopeCanvas(
     ctx.textAlign = 'center';
     const msg =
       activeChannels.length === 0
-        ? '请在左侧勾选或添加至少一条波形通道'
+        ? '请在左侧勾选开启至少一条波形通道'
         : '暂无波形采样 · 进入赛场或开启「演示波形」';
     ctx.fillText(msg, padLeft + plotW / 2, padTop + plotH / 2);
     return;
@@ -150,9 +151,14 @@ function drawScopeCanvas(
     }
 
     ctx.strokeStyle = ch.color;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.9;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.beginPath();
     let started = false;
+    let lastX = 0;
+    let lastY = 0;
+
     for (const s of visibleSamples) {
       const v = resolveSampleSignalValue(s, ch.signal);
       if (v === undefined) continue;
@@ -165,13 +171,22 @@ function drawScopeCanvas(
       } else {
         ctx.lineTo(x, y);
       }
+      lastX = x;
+      lastY = y;
     }
-    ctx.stroke();
+
+    if (started) {
+      ctx.stroke();
+      ctx.fillStyle = ch.color;
+      ctx.beginPath();
+      ctx.arc(lastX, lastY, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   if (cursorRatio !== null) {
     const cx = padLeft + cursorRatio * plotW;
-    ctx.strokeStyle = 'rgba(0, 212, 255, 0.55)';
+    ctx.strokeStyle = 'rgba(0, 212, 255, 0.58)';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
@@ -209,33 +224,42 @@ export function OscilloscopeCanvas({
   }, [visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio]);
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col rounded-[4px] border border-[#243C54] overflow-hidden bg-[#06101B]">
+    <div
+      className="flex-1 min-w-0 flex flex-col rounded-[6px] border border-[#233C55] overflow-hidden bg-[#06101B]"
+      data-scope-plot-panel
+      data-active-channels={activeChannels.map((c) => c.signal.fieldName).join(',')}
+    >
       <canvas
         ref={canvasRef}
         data-scope-canvas
         className="flex-1 w-full h-full cursor-crosshair"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left - 46) / Math.max(1, rect.width - 58);
+          const ratio = (e.clientX - rect.left - 48) / Math.max(1, rect.width - 62);
           onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
         }}
         onMouseLeave={() => onCursorRatioChange(null)}
       />
       {cursorSample && activeChannels.length > 0 && (
         <div
-          className="px-2.5 py-1 bg-[#091625] border-t border-[#1F354D] flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-[#C5D8EC]"
+          className="px-2.5 py-1.5 bg-[#091625] border-t border-[#1D354D] flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.2px] text-[#C5D8EC]"
           data-scope-cursor-bar
         >
-          <span className="text-[#7A94B0]">游标 {cursorSample.timestampS.toFixed(2)}s</span>
+          <span className="text-[#7A94B0] sm-tabular">
+            游标 {cursorSample.timestampS.toFixed(2)}s
+          </span>
           {activeChannels.map((ch) => {
             const val = resolveSampleSignalValue(cursorSample, ch.signal);
             return (
-              <span key={ch.signalId} className="inline-flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: ch.color }} />
-                <span className="text-[#9EC4DF]">{ch.signal.fieldName}</span>
-                <strong className="text-white">
-                  {val !== undefined ? val.toFixed(ch.signal.precision) : '--'}
-                  {ch.signal.unit ? ` ${ch.signal.unit}` : ''}
+              <span
+                key={ch.signalId}
+                data-cursor-channel={ch.signal.fieldName}
+                className="inline-flex items-center gap-1"
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ch.color }} />
+                <span className="text-[#9EC4DF]">{ch.signal.zhLabel}</span>
+                <strong className="text-white sm-tabular">
+                  {formatSignalValue(val, ch.signal)}
                 </strong>
               </span>
             );

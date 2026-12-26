@@ -28,7 +28,6 @@ function parseCliArgs(argv) {
     enginePath: null,
     enginePort: null,
     noEngine: false,
-    backgroundEngine: false,
     headlessCheck: false,
     deepLinks: [],
   };
@@ -41,10 +40,6 @@ function parseCliArgs(argv) {
     }
     if (arg === '--no-engine') {
       result.noEngine = true;
-      continue;
-    }
-    if (arg === '--background-engine') {
-      result.backgroundEngine = true;
       continue;
     }
     if (arg === '--headless-check') {
@@ -129,7 +124,6 @@ function parseDeepLinkUrl(rawUrl) {
       arena: params.arena || null,
       host: params.host || null,
       params,
-      backgroundEngine: params.bg === '1' || params.background === '1',
     };
   }
 
@@ -142,7 +136,6 @@ function parseDeepLinkUrl(rawUrl) {
       arena: params.arena || null,
       host: params.host || null,
       params,
-      backgroundEngine: params.bg === '1' || params.background === '1',
     };
   }
 
@@ -154,12 +147,11 @@ function parseDeepLinkUrl(rawUrl) {
     arena: params.arena || null,
     host: params.host || null,
     params,
-    backgroundEngine: params.bg === '1' || params.background === '1',
   };
 }
 
 /**
- * Strips one-shot deep-link URIs and background-only flags when relaunching Electron
+ * Strips one-shot deep-link URIs when relaunching Electron
  * (e.g., after changing GPU preference) so old actions do not replay.
  */
 function buildRelaunchArgs(argv) {
@@ -168,7 +160,6 @@ function buildRelaunchArgs(argv) {
     const arg = String(raw || '').trim();
     if (!arg) return false;
     if (arg.toLowerCase().startsWith('simmaster://')) return false;
-    if (arg === '--background-engine') return false;
     return true;
   });
 }

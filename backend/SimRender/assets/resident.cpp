@@ -100,21 +100,34 @@ void RobotReader::add(const fs::path &folder) {
     constexpr int defaultWhiteTex = 0, defaultFlatNormalTex = 1, defaultNeutralMrTex = 2;
 
     auto loadTexForFile = [&](const cgltf_texture_view &view, bool srgb, int fallbackTexIdx) {
-        if (!view.texture || !view.texture->image || !view.texture->image->uri)
+        if (!view.texture || !view.texture->image)
             return fallbackTexIdx;
-        const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(view.texture->image->uri)).lexically_normal();
-        // Shared stickers live alongside complete profiles in robots/common.
-        if (!isInside(folder, resolvedPath) && !isInside(folder.parent_path() / "common", resolvedPath))
-            throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
-        std::error_code ec;
-        if (!fs::is_regular_file(resolvedPath, ec))
-            return fallbackTexIdx;
-        auto key = std::make_pair(resolvedPath.u8string(), srgb);
-        if (auto found = cache.find(key); found != cache.end()) return found->second;
-        const auto index = static_cast<int>(textures.size());
-        textures.push_back(loadImage(device, context, resolvedPath, srgb));
-        cache.emplace(key, index);
-        return index;
+        const auto *img = view.texture->image;
+        if (img->uri) {
+            const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal();
+            // Shared stickers live alongside complete profiles in robots/common.
+            if (!isInside(folder, resolvedPath) && !isInside(folder.parent_path() / "common", resolvedPath))
+                throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
+            std::error_code ec;
+            if (!fs::is_regular_file(resolvedPath, ec))
+                return fallbackTexIdx;
+            auto key = std::make_pair(resolvedPath.u8string(), srgb);
+            if (auto found = cache.find(key); found != cache.end()) return found->second;
+            const auto index = static_cast<int>(textures.size());
+            textures.push_back(loadImage(device, context, resolvedPath, srgb));
+            cache.emplace(key, index);
+            return index;
+        }
+        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
+            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+            if (auto found = cache.find(key); found != cache.end()) return found->second;
+            const auto index = static_cast<int>(textures.size());
+            textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+            cache.emplace(key, index);
+            return index;
+        }
+        return fallbackTexIdx;
     };
 
     cgltf_options options{};
@@ -355,16 +368,27 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     textures.push_back(createSolidTexture(device, "Venue default neutral mr", 255, 255, 255, 255));
 
     auto loadTexForFile = [&](const cgltf_texture_view &view, bool srgb, int fallbackTexIdx) {
-        if (!view.texture || !view.texture->image || !view.texture->image->uri)
+        if (!view.texture || !view.texture->image)
             return fallbackTexIdx;
-        const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(view.texture->image->uri)).lexically_normal();
-        std::error_code ec;
-        if (!fs::is_regular_file(resolvedPath, ec))
-            return fallbackTexIdx;
-        auto key = std::make_pair(resolvedPath.u8string(), srgb);
-        auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-        if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
-        return entry->second;
+        const auto *img = view.texture->image;
+        if (img->uri) {
+            const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal();
+            std::error_code ec;
+            if (!fs::is_regular_file(resolvedPath, ec))
+                return fallbackTexIdx;
+            auto key = std::make_pair(resolvedPath.u8string(), srgb);
+            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+            if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
+            return entry->second;
+        }
+        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
+            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+            if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+            return entry->second;
+        }
+        return fallbackTexIdx;
     };
 
     cgltf_options options{};

@@ -44,11 +44,17 @@ export function JoinedRoomRosterView({
   const isEn = language === 'en-US';
 
   const roomMembers = useAppStore((s) => s.roomMembers);
+  const identity = useAppStore((s) => s.identity);
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
   const commands = useAppStore((s) => s.commands);
   const setScreen = useAppStore((s) => s.setScreen);
 
-  const [selfReady, setSelfReady] = useState(false);
+  const selfMember = identity
+    ? roomMembers.find((m) => m.publicPlayerId === identity.publicPlayerId)
+    : undefined;
+  const [selfReadyLocal, setSelfReadyLocal] = useState(false);
+  const selfReady = selfMember ? selfMember.isReady : selfReadyLocal;
+  const canKickOthers = Boolean(selfMember?.isOwner || selfMember?.isActingHost || selfMember?.isAdmin);
 
   const arenaMeta = arenaCatalog.find((a) => a.id === room.arenaId) ?? arenaCatalog[0];
   const redSeats = arenaMeta?.redSeatIds ?? [1, 3, 7];
@@ -182,7 +188,7 @@ export function JoinedRoomRosterView({
                 size="sm"
                 onClick={() => {
                   const next = !selfReady;
-                  setSelfReady(next);
+                  setSelfReadyLocal(next);
                   void commands.setReady?.(next);
                 }}
               >
@@ -281,9 +287,14 @@ export function JoinedRoomRosterView({
                         {isEn ? 'Original Host' : '原房主'}
                       </span>
                     )}
-                    {member.isAdmin && !member.isOwner && (
-                      <span className="px-1.5 py-[1px] text-[9.5px] bg-[#00B4D8]/20 text-[#7EE7FC] border border-[#00B4D8]/45 shrink-0">
+                    {member.isActingHost && !member.isOwner && (
+                      <span className="px-1.5 py-[1px] text-[9.5px] bg-[#F4A261]/18 text-[#FFE0B5] border border-[#F4A261]/50 shrink-0">
                         {isEn ? 'Acting Host' : '代理房主'}
+                      </span>
+                    )}
+                    {member.isAdmin && !member.isOwner && !member.isActingHost && (
+                      <span className="px-1.5 py-[1px] text-[9.5px] bg-[#8B5CF6]/20 text-[#C4B5FD] border border-[#8B5CF6]/55 shrink-0">
+                        {isEn ? 'Admin' : '管理员'}
                       </span>
                     )}
                     {member.hasLocalEngine && (
@@ -303,7 +314,12 @@ export function JoinedRoomRosterView({
                       {member.publicPlayerId}
                     </span>
                   </div>
-                  {!member.isOwner && commands.kickMember && (
+                  {canKickOthers &&
+                    !member.isOwner &&
+                    !member.isActingHost &&
+                    member.peerId !== selfMember?.peerId &&
+                    (selfMember?.isOwner || selfMember?.isActingHost || !member.isAdmin) &&
+                    commands.kickMember && (
                     <button
                       type="button"
                       onClick={() => void commands.kickMember?.(member.peerId)}

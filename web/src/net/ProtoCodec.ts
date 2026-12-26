@@ -782,6 +782,46 @@ export interface EncodeEnvelopeOptions {
   enforceVersionGate?: boolean;
 }
 
+export type VersionMismatchErrorCode =
+  | 'VERSION_LOCAL_OUTDATED'
+  | 'VERSION_REMOTE_OUTDATED'
+  | 'APP_VERSION_MISMATCH';
+
+/**
+ * Compares two semantic version strings (`major.minor.patch`).
+ * Returns `-1` if `localVersion < remoteVersion`, `1` if `localVersion > remoteVersion`,
+ * `0` if numerically equal, or `null` if either string cannot be parsed.
+ */
+export function compareSemver(localVersion: string, remoteVersion: string): -1 | 0 | 1 | null {
+  const parse = (raw: string): [number, number, number] | null => {
+    const clean = raw.trim().replace(/^v/i, '').split(/[-+]/)[0] ?? '';
+    const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(clean);
+    if (!m) return null;
+    return [Number(m[1]), Number(m[2]), m[3] !== undefined ? Number(m[3]) : 0];
+  };
+  const a = parse(localVersion);
+  const b = parse(remoteVersion);
+  if (!a || !b) return null;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
+
+export function classifyVersionMismatch(
+  localVersion: string,
+  remoteVersion: string | undefined | null,
+): VersionMismatchErrorCode {
+  if (!remoteVersion || typeof remoteVersion !== 'string') {
+    return 'VERSION_REMOTE_OUTDATED';
+  }
+  const cmp = compareSemver(localVersion, remoteVersion);
+  if (cmp === -1) return 'VERSION_LOCAL_OUTDATED';
+  if (cmp === 1) return 'VERSION_REMOTE_OUTDATED';
+  return 'APP_VERSION_MISMATCH';
+}
+
 export function validateAppVersion(version: string | undefined | null): boolean {
   return typeof version === 'string' && version === APP_VERSION;
 }
@@ -789,16 +829,24 @@ export function validateAppVersion(version: string | undefined | null): boolean 
 export function validateHelloReq(req: HelloReqMsg | undefined): {
   ok: boolean;
   rejectCode: HelloRejectCodeValue;
+  errorCode?: VersionMismatchErrorCode;
   reason?: string;
 } {
   if (!req) {
-    return { ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH, reason: 'MISSING_HELLO_REQ' };
-  }
-  if (!validateAppVersion(req.appVersion)) {
     return {
       ok: false,
       rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
-      reason: `Expected version ${APP_VERSION}, received ${req.appVersion ?? ''}`,
+      errorCode: 'VERSION_REMOTE_OUTDATED',
+      reason: 'MISSING_HELLO_REQ',
+    };
+  }
+  if (!validateAppVersion(req.appVersion)) {
+    const errorCode = classifyVersionMismatch(APP_VERSION, req.appVersion);
+    return {
+      ok: false,
+      rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
+      errorCode,
+      reason: `${errorCode}: local=${APP_VERSION}, remote=${req.appVersion ?? ''}`,
     };
   }
   return { ok: true, rejectCode: HelloRejectCode.NONE };
@@ -806,18 +854,29 @@ export function validateHelloReq(req: HelloReqMsg | undefined): {
 
 export function validateHelloResp(resp: HelloRespMsg | undefined): {
   ok: boolean;
+  errorCode?: VersionMismatchErrorCode;
   reason?: string;
 } {
   if (!resp) {
     return { ok: false, reason: 'MISSING_HELLO_RESP' };
   }
   if (!validateAppVersion(resp.serverAppVersion)) {
+    const errorCode = classifyVersionMismatch(APP_VERSION, resp.serverAppVersion);
     return {
       ok: false,
-      reason: `Host version mismatch: expected ${APP_VERSION}, got ${resp.serverAppVersion ?? ''}`,
+      errorCode,
+      reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
     };
   }
   if (!resp.accepted) {
+    if (resp.rejectCode === HelloRejectCode.APP_VERSION_MISMATCH) {
+      const errorCode = classifyVersionMismatch(APP_VERSION, resp.serverAppVersion);
+      return {
+        ok: false,
+        errorCode,
+        reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
+      };
+    }
     return {
       ok: false,
       reason: `Handshake rejected (code=${resp.rejectCode ?? 0})`,

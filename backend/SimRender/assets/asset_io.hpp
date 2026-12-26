@@ -11,6 +11,8 @@ struct Vertex {
 
 RefCntAutoPtr<ITexture> loadImage(IRenderDevice *device, IDeviceContext *context, const fs::path &path,
                                   bool srgb, bool hdr = false);
+RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContext *context, const std::string &name,
+                                            const void *encodedBytes, size_t encodedSize, bool srgb, bool hdr = false);
 RefCntAutoPtr<ITexture> createSolidTexture(IRenderDevice *device, const char *name,
                                            Uint8 r, Uint8 g, Uint8 b, Uint8 a);
 void uploadGeometryBuffers(IRenderDevice *device, const std::vector<Vertex> &vertexData,

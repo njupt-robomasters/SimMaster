@@ -1,5 +1,6 @@
-import type { QuatTuple, Vec3Tuple } from '@/contracts';
+import type { ArenaId, QuatTuple, Vec3Tuple } from '@/contracts';
 import type { RobotParameters, RuneMotionState } from '../types';
+import type { IArenaBallisticsCollider } from '../physics/ArenaBallisticsCollider';
 import {
   addVec3,
   clamp,
@@ -17,6 +18,7 @@ export type ProjectileAmmoType = '17mm' | '42mm';
 
 export type BallisticSurfaceKind =
   | 'arena'
+  | 'dynamic-prop'
   | 'robot-hull'
   | 'robot-armor'
   | 'outpost-armor'
@@ -125,6 +127,10 @@ export interface ArenaBounds {
   halfWidthX: number;
   halfDepthY: number;
   floorZAt?: (x: number, y: number) => number;
+  /** Optional arena ID used to auto-resolve a registered MuJoCo arena collider. */
+  arenaId?: ArenaId;
+  /** Optional explicit 1:1 MuJoCo arena + props ballistics collider (overrides box fallback). */
+  collider?: IArenaBallisticsCollider | null;
 }
 
 export const FIXED_BALLISTIC_STEP_SEC = 0.001; // 1 ms sub-stepping

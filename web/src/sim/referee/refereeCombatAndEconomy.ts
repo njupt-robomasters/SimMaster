@@ -52,6 +52,119 @@ import {
   type ZoneFieldCallbacks,
 } from './refereeTerritoriesAndFortress';
 
+export interface RobotDamageBreakdownSnapshot {
+  /** Official Tilde diagnostics modal 5 rows */
+  projectile17mm: number;
+  projectile42mm: number;
+  collision: number;
+  moduleOffline: number;
+  penalty: number;
+  /** Per-source referee attribution counters */
+  armorHit: number;
+  overspeed: number;
+  overheat: number;
+  overpower: number;
+  offline: number;
+}
+
+export type RobotDamageSourceKind =
+  | 'projectile17mm'
+  | 'projectile42mm'
+  | 'collision'
+  | 'overspeed'
+  | 'overheat'
+  | 'overpower'
+  | 'offline'
+  | 'penalty';
+
+const robotDamageCounters = new WeakMap<RobotInternalState, RobotDamageBreakdownSnapshot>();
+
+function getOrCreateDamageCounters(robot: RobotInternalState): RobotDamageBreakdownSnapshot {
+  let entry = robotDamageCounters.get(robot);
+  if (!entry) {
+    entry = {
+      projectile17mm: 0,
+      projectile42mm: 0,
+      collision: 0,
+      moduleOffline: 0,
+      penalty: 0,
+      armorHit: 0,
+      overspeed: 0,
+      overheat: 0,
+      overpower: 0,
+      offline: 0,
+    };
+    robotDamageCounters.set(robot, entry);
+  }
+  return entry;
+}
+
+export function recordRobotDamageSource(
+  robot: RobotInternalState,
+  source: RobotDamageSourceKind,
+  amount: number,
+): void {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  const delta = Math.round(amount);
+  if (delta <= 0) return;
+  const c = getOrCreateDamageCounters(robot);
+  switch (source) {
+    case 'projectile17mm':
+      c.projectile17mm += delta;
+      c.armorHit += delta;
+      break;
+    case 'projectile42mm':
+      c.projectile42mm += delta;
+      c.armorHit += delta;
+      break;
+    case 'collision':
+      c.collision += delta;
+      break;
+    case 'overspeed':
+      c.overspeed += delta;
+      c.penalty += delta;
+      break;
+    case 'overheat':
+      c.overheat += delta;
+      c.penalty += delta;
+      break;
+    case 'overpower':
+      c.overpower += delta;
+      c.penalty += delta;
+      break;
+    case 'offline':
+      c.offline += delta;
+      c.moduleOffline += delta;
+      break;
+    case 'penalty':
+      c.penalty += delta;
+      break;
+  }
+}
+
+export function getRobotDamageBreakdown(robot: RobotInternalState): RobotDamageBreakdownSnapshot {
+  const c = robotDamageCounters.get(robot);
+  if (!c) {
+    return {
+      projectile17mm: 0,
+      projectile42mm: 0,
+      collision: 0,
+      moduleOffline: 0,
+      penalty: 0,
+      armorHit: 0,
+      overspeed: 0,
+      overheat: 0,
+      overpower: 0,
+      offline: 0,
+    };
+  }
+  return { ...c };
+}
+
+export function resetRobotDamageBreakdown(robot: RobotInternalState): void {
+  robotDamageCounters.delete(robot);
+}
+
 export function createCombatCallbacks(state: RefereeRuntimeState): ZoneFieldCallbacks {
   return {
     addBuff: (robotId, buff) => addBuffState(state, robotId, buff),
@@ -271,6 +384,7 @@ export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: 
   }
   if (state.stage === MATCH_STAGE.InProgress && robot.hp > 1) {
     robot.hp--;
+    recordRobotDamageSource(robot, 'overpower', 1);
     enterCombatState(state, robot);
   }
   robot.chassisCutSeconds = 5.0;
@@ -304,7 +418,10 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
   }
   if (robot.hp > 1) {
     const deduct = Math.round((robot.maxHp * percent) / 100);
+    const prevHp = robot.hp;
     robot.hp = Math.max(1, robot.hp - deduct);
+    const actualDeduct = prevHp - robot.hp;
+    if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
   }
   const cardMsg =
     robot.yellowCards === 1
@@ -327,7 +444,9 @@ export function issueRedCardState(state: RefereeRuntimeState, robotId: number): 
   robot.ejected = true;
   robot.yellowWindowSeconds = 0;
   robot.screenBlockSeconds = 0;
+  const prevHp = robot.hp;
   robot.hp = 0;
+  if (prevHp > 0) recordRobotDamageSource(robot, 'penalty', prevHp);
   robot.respawnRemaining = 0;
   robot.respawnTotal = 0;
   robot.heat = 0;
@@ -546,6 +665,13 @@ export function applyRobotDamageState(
   enterCombatState(state, attacker);
   damage = Math.min(damage, victim.hp);
   victim.hp -= damage;
+  if (damage > 0) {
+    recordRobotDamageSource(
+      victim,
+      isHeavyId(attackerId) ? 'projectile42mm' : 'projectile17mm',
+      damage,
+    );
+  }
 
   if (state.stage === MATCH_STAGE.InProgress) {
     const victimTeam = getTeamState(state, victim.team);

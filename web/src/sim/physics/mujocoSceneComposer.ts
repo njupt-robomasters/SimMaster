@@ -1,7 +1,7 @@
 import type { MainModule, MjModel } from 'mujoco-js';
 import type { RenderPropState, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
-import { clamp } from '../math3d';
+import { clamp, DEG_TO_RAD } from '../math3d';
 import {
   MJ_OBJ_ACTUATOR,
   MJ_OBJ_BODY,
@@ -141,6 +141,21 @@ export function bindRobotModelMetadata(
       ownedBodyIds.add(bid);
       if (bodyMass) massSum += bodyMass[bid] ?? 0;
     }
+  }
+
+  const freeJointRootBodies = new Set<number>();
+  for (let j = 0; j < model.njnt; j++) {
+    if (model.jnt_type && model.jnt_type[j] === 0) {
+      const jb = model.jnt_bodyid[j];
+      freeJointRootBodies.add(bodyRoot ? (bodyRoot[jb] ?? jb) : jb);
+    }
+  }
+  const propBodyIds = new Set<number>();
+  for (let bid = 1; bid < model.nbody; bid++) {
+    if (ownedBodyIds.has(bid)) continue;
+    const rootBid = bodyRoot ? (bodyRoot[bid] ?? bid) : bid;
+    if (freeJointRootBodies.has(rootBid)) continue;
+    propBodyIds.add(bid);
   }
   const totalMassKg = Math.max(10.0, massSum);
   const yawInertiaKgM2 = Math.max(0.15, model.dof_M0?.[rootDofAdr + 5] || 0.65);
@@ -299,6 +314,7 @@ export function bindRobotModelMetadata(
     totalMassKg,
     yawInertiaKgM2,
     ownedBodyIds,
+    propBodyIds,
     robotJointSlices,
     robotQposIndices,
     robotDofIndices,
@@ -321,21 +337,60 @@ export function bindRobotModelMetadata(
 export function updatePropTargets(propJoints: PropJointBinding[], props: RenderPropState): void {
   for (const pj of propJoints) {
     let val = 0;
-    if (pj.channel === 'energy') {
-      val = props.powerRuneAngleRad;
-    } else if (pj.channel === 'outpost') {
-      val = pj.side === 0 ? props.redOutpostAngleRad : props.blueOutpostAngleRad;
-    } else if (pj.channel === 'base') {
-      val = clamp(pj.side === 0 ? props.redBaseOpening : props.blueBaseOpening, 0, 1);
-    } else if (pj.channel === 'door') {
-      val = clamp(pj.side === 0 ? props.stationDoorOpenRed : props.stationDoorOpenBlue, 0, 1);
-    } else if (pj.channel === 'crown') {
-      val = 0;
-    } else {
-      continue;
+    const coreJoints = pj.side === 0 ? props.redCoreJoints : props.blueCoreJoints;
+    switch (pj.channel) {
+      case 'energy':
+        val = props.powerRuneAngleRad;
+        break;
+      case 'outpost':
+        val = pj.side === 0 ? props.redOutpostAngleRad : props.blueOutpostAngleRad;
+        break;
+      case 'base':
+        val = clamp(pj.side === 0 ? props.redBaseOpening : props.blueBaseOpening, 0, 1);
+        break;
+      case 'door':
+        val = clamp(pj.side === 0 ? props.stationDoorOpenRed : props.stationDoorOpenBlue, 0, 1);
+        break;
+      case 'crown':
+        val =
+          ((pj.side === 0 ? props.redBaseCrownOffsetMm : props.blueBaseCrownOffsetMm) ?? 0) * 0.001;
+        break;
+      case 'core_turn':
+        val = ((pj.side === 0 ? props.redCoreTurnDeg : props.blueCoreTurnDeg) ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_shoulder':
+        val = (coreJoints?.shoulder ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_elbow':
+        val = (coreJoints?.elbow ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_wrist':
+        val = (coreJoints?.wrist ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_yaw':
+        val = (coreJoints?.yaw ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_spin':
+        val = (coreJoints?.spin ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_roll':
+        val = (coreJoints?.roll ?? 0) * DEG_TO_RAD;
+        break;
+      case 'core_lift':
+        val = (coreJoints?.lift ?? 0) * 0.001;
+        break;
+      case 'core_pitch':
+        val = -(coreJoints?.pitch ?? 0) * DEG_TO_RAD;
+        break;
+      default:
+        continue;
     }
     if (Number.isFinite(val)) {
-      pj.target = pj.offset + pj.scale * val;
+      let target = pj.offset + pj.scale * val;
+      if (pj.minTarget !== undefined && pj.maxTarget !== undefined) {
+        target = clamp(target, pj.minTarget, pj.maxTarget);
+      }
+      pj.target = target;
     }
   }
 }
@@ -456,7 +511,47 @@ function classifyPropJoint(
     };
   }
   if (name === 'base_red_crown' || name === 'base_blue_crown') {
-    return { name, qposAdr, dofAdr, channel: 'crown', side, offset: 0, scale: 1, target: 0 };
+    const hasRange = rangeHigh > rangeLow;
+    return {
+      name,
+      qposAdr,
+      dofAdr,
+      channel: 'crown',
+      side,
+      offset: 0,
+      scale: 1,
+      target: 0,
+      minTarget: hasRange ? rangeLow : -0.28,
+      maxTarget: hasRange ? rangeHigh : 0.28,
+    };
+  }
+  const coreMatch = /^core_(red|blue)_(turn|shoulder|elbow|wrist|yaw|spin|roll|lift|pitch)$/.exec(
+    name,
+  );
+  if (coreMatch) {
+    const suffix = coreMatch[2] as
+      | 'turn'
+      | 'shoulder'
+      | 'elbow'
+      | 'wrist'
+      | 'yaw'
+      | 'spin'
+      | 'roll'
+      | 'lift'
+      | 'pitch';
+    const hasRange = rangeHigh > rangeLow;
+    return {
+      name,
+      qposAdr,
+      dofAdr,
+      channel: `core_${suffix}`,
+      side: coreMatch[1] === 'blue' ? 1 : 0,
+      offset: 0,
+      scale: 1,
+      target: 0,
+      minTarget: hasRange ? rangeLow : suffix === 'lift' ? -0.25 : undefined,
+      maxTarget: hasRange ? rangeHigh : suffix === 'lift' ? 0.25 : undefined,
+    };
   }
   const q0 = model.qpos0?.[qposAdr] ?? 0;
   return { name, qposAdr, dofAdr, channel: 'static', side, offset: q0, scale: 0, target: q0 };

@@ -3,8 +3,10 @@ import type { RobotParameters } from '../types';
 import {
   addVec3,
   clamp,
+  crossVec3,
   distanceSqVec3,
   dotVec3,
+  lengthSqVec3,
   lengthVec3,
   lerpVec3,
   normalizeVec3,
@@ -12,6 +14,10 @@ import {
   subVec3,
   vec3,
 } from '../math3d';
+import {
+  getRegisteredArenaBallisticsCollider,
+  type IArenaBallisticsCollider,
+} from '../physics/ArenaBallisticsCollider';
 import {
   DEFAULT_BALLISTICS_SETTINGS,
   FIXED_BALLISTIC_STEP_SEC,
@@ -94,6 +100,7 @@ export class BallisticsEngine {
   private readonly settings: BallisticsSettings;
   private readonly projectiles: ProjectileInstance[] = [];
   private readonly lastArmorHitTime = new Map<string, number>();
+  private arenaCollider: IArenaBallisticsCollider | null = null;
   private nextShotId = 1;
   private simClockSec = 0;
 
@@ -107,6 +114,14 @@ export class BallisticsEngine {
 
   get activeProjectiles(): readonly ProjectileInstance[] {
     return this.projectiles;
+  }
+
+  setArenaCollider(collider: IArenaBallisticsCollider | null): void {
+    this.arenaCollider = collider;
+  }
+
+  getArenaCollider(): IArenaBallisticsCollider | null {
+    return this.arenaCollider;
   }
 
   clear(): void {
@@ -267,7 +282,20 @@ export class BallisticsEngine {
           p.velocity = vec3(0, 0, 0);
           p.restingAgeSeconds = 0;
         } else {
-          p.velocity = outgoing;
+          // Match Native `ProjectileSimulation.cs:264-274`: prevent pellets resting atop dynamic props/hulls
+          let resolvedVel = outgoing;
+          if (hit.kind !== 'arena' && normal.z >= 0.7 && outgoingSpeed < 0.6) {
+            const rebound = scaleVec3(normal, dotVec3(outgoing, normal));
+            let tangent = subVec3(outgoing, rebound);
+            if (lengthSqVec3(tangent) < 1e-6) {
+              tangent = subVec3(scaleVec3(normal, normal.z), vec3(0, 0, 1));
+            }
+            if (lengthSqVec3(tangent) < 1e-6) {
+              tangent = crossVec3(vec3(0, 1, 0), normal);
+            }
+            resolvedVel = addVec3(rebound, scaleVec3(normalizeVec3(tangent), 0.8));
+          }
+          p.velocity = resolvedVel;
         }
       }
 
@@ -382,6 +410,29 @@ export class BallisticsEngine {
           };
         }
       }
+    }
+
+    const arenaCollider =
+      bounds.collider ??
+      this.arenaCollider ??
+      (bounds.arenaId ? getRegisteredArenaBallisticsCollider(bounds.arenaId) : null);
+
+    if (arenaCollider && arenaCollider.geomCount > 0) {
+      const worldHit = arenaCollider.sweepSegment(start, end, radius);
+      if (worldHit && (!best || worldHit.fraction < best.fraction)) {
+        best = {
+          fraction: worldHit.fraction,
+          position: worldHit.position,
+          normal: worldHit.normal,
+          material: worldHit.material,
+          kind: worldHit.isDynamicProp ? 'dynamic-prop' : 'arena',
+          targetId: 0,
+          armorId: 0,
+          localXMm: 0,
+          localYMm: 0,
+        };
+      }
+      return best;
     }
 
     const floorZ = bounds.floorZAt ? bounds.floorZAt(end.x, end.y) : 0;

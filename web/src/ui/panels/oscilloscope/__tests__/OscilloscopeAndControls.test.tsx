@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatchStage, type MatchSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
@@ -10,21 +11,28 @@ import {
 } from '@/ui/common/DesktopClientHoverTip';
 import {
   Robot3dMarkerOverlay,
+  projectRobotMarkerWireframesTo2D,
   projectRobotMarkersTo2D,
 } from '@/ui/hud/Robot3dMarkerOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import {
+  ROBOT_ORIGIN_MARKER_ID,
   clearMarkers,
   getSelectedMarkerIds,
+  getShowRobotOrigin,
   resolveManifestMarkers,
   toggleMarker,
+  toggleRobotOrigin,
 } from '@/ui/panels/oscilloscope/markerSelectionStore';
 import {
   DEFAULT_SCOPE_SIGNAL_IDS,
-  REFEREE_SIGNAL_CATEGORIES,
+  SCOPE_CATEGORIES,
+  SCOPE_CHANNEL_PALETTE,
+  SCOPE_PACKETS,
+  allocateChannelColor,
+  getPacketsForCategory,
   getRefereeSignalById,
-  getSignalsForSubgroup,
-  getSubgroupsForCategory,
+  getSignalsForPacket,
   resolveSampleSignalValue,
 } from '@/ui/panels/oscilloscope/refereeSignalCatalog';
 
@@ -43,6 +51,122 @@ function setNativeInputValue(
   setter?.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function createMockCanvas2dContext() {
+  const strokedColors: string[] = [];
+  let currentStrokeStyle = '';
+  const ctx = {
+    get strokeStyle() {
+      return currentStrokeStyle;
+    },
+    set strokeStyle(v: string) {
+      currentStrokeStyle = v;
+    },
+    fillStyle: '',
+    lineWidth: 1,
+    lineJoin: 'miter',
+    lineCap: 'butt',
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    setTransform: vi.fn(),
+    fillRect: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    fillText: vi.fn(),
+    setLineDash: vi.fn(),
+    stroke: vi.fn(() => {
+      strokedColors.push(currentStrokeStyle);
+    }),
+  };
+  return { ctx, strokedColors };
+}
+
+function createSampleMatchSnapshot(): MatchSnapshot {
+  return {
+    sequence: 42,
+    resetSequence: 1,
+    arenaId: 'rmuc2027_7v7',
+    stage: MatchStage.InProgress,
+    phaseRemainingSeconds: 315.5,
+    elapsedSeconds: 104.5,
+    redGold: 420,
+    blueGold: 310,
+    redBaseHp: 4920,
+    blueBaseHp: 4680,
+    redOutpostHp: 1450,
+    blueOutpostHp: 1200,
+    redScore: 12,
+    blueScore: 9,
+    redControl: 68,
+    blueControl: 32,
+    winnerTeam: 0,
+    winReasonCode: 0,
+    currentRound: 1,
+    totalRounds: 1,
+    robots: [
+      {
+        robotId: 3,
+        team: 'red',
+        profileId: 'wheel_leg',
+        hp: 188,
+        maxHp: 200,
+        level: 2,
+        experience: 140,
+        ammoRemaining: 84,
+        ammoReserve: 160,
+        currentHeat: 38.5,
+        heatLimit: 120,
+        coolingRate: 24,
+        chassisPowerWatts: 62.4,
+        chassisPowerLimitWatts: 80,
+        superCapEnergyRatio: 0.75,
+        chassisCutSeconds: 0,
+        overpowerRemainingSeconds: 0,
+        respawnRemainingSeconds: 0,
+        respawnTotalSeconds: 0,
+        invulnerableSeconds: 0,
+        weaknessRemainingSeconds: 0,
+        fireLockRemainingSeconds: 0,
+        isAlive: true,
+        isOnline: true,
+        isDisabled: false,
+        isHeatLocked: false,
+        isRedCardEjected: false,
+        yellowCards: 0,
+        inSupplyZone: false,
+        damageDealt: 340,
+        kills: 1,
+        rfidMask1: 1,
+        rfidMask2: 0,
+        outOfCombatSeconds: 0,
+        buffs: [{ kind: 5, value: 50, remainingSeconds: 12, totalSeconds: 30 }],
+      },
+    ],
+    territories: [],
+    rune: {
+      angleRad: 0.4,
+      direction: 1,
+      redStage: 1,
+      blueStage: 0,
+      redLitMask: 0,
+      blueLitMask: 0,
+      redRemainingSec: 0,
+      blueRemainingSec: 0,
+      isLarge: false,
+      isStopped: false,
+    },
+    customUiGraphics: [],
+    muzzleSpeedMps: 24.8,
+  };
 }
 
 describe('TacticalNumberSlider', () => {
@@ -196,8 +320,8 @@ describe('DesktopClientHoverTip', () => {
     const popover = container.querySelector('[data-desktop-hover-popover]')!;
     expect(popover).toBeTruthy();
     expect(popover.textContent).toContain('真单片机仿真');
-    expect(popover.textContent).toContain('唤起本地端');
-    expect(popover.textContent).toContain('下载客户端');
+    expect(popover.textContent).toContain('打开桌面端');
+    expect(popover.textContent).toContain('下载桌面端');
 
     // Mouse leaves trigger, enters popover within grace delay -> stays open
     act(() => {
@@ -208,7 +332,7 @@ describe('DesktopClientHoverTip', () => {
     });
     expect(container.querySelector('[data-desktop-hover-popover]')).toBeTruthy();
 
-    // Click「唤起本地端」-> calls wakeupLocalEngine
+    // Click「打开桌面端」-> calls wakeupLocalEngine
     act(() => {
       container
         .querySelector('[data-desktop-action="wakeup"]')!
@@ -216,7 +340,7 @@ describe('DesktopClientHoverTip', () => {
     });
     expect(wakeupSpy).toHaveBeenCalledTimes(1);
 
-    // Click「下载客户端」-> shows friendly coming-soon toast, NEVER calls broken external window.open
+    // Click「下载桌面端」-> shows friendly coming-soon toast, NEVER calls broken external window.open
     act(() => {
       container
         .querySelector('[data-desktop-action="download"]')!
@@ -250,7 +374,7 @@ describe('DesktopClientHoverTip', () => {
   });
 });
 
-describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selection', () => {
+describe('OscilloscopeOverlay — 2-Level Referee Selector, Left Channel Manager & Live Plotting', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -272,50 +396,76 @@ describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selecti
     vi.restoreAllMocks();
   });
 
-  it('covers all 5 required referee/motor categories with official 2027 English field names & legacy key resolution', () => {
-    expect(REFEREE_SIGNAL_CATEGORIES.map((c) => c.id)).toEqual([
-      'robot_status',
-      'power_heat',
-      'projectile_economy',
-      'match_buff',
-      'motor_chassis',
+  it('organizes categories with 裁判系统 first and formats every 2027 referee packet as 中文 (0xXXXX 英文)', () => {
+    expect(SCOPE_CATEGORIES[0]).toEqual({ id: 'referee', label: '裁判系统' });
+    expect(SCOPE_CATEGORIES.map((c) => c.id)).toEqual([
+      'referee',
+      'motor',
+      'battery',
+      'capacitor',
     ]);
+
+    const refPackets = getPacketsForCategory('referee');
+    expect(refPackets.length).toBeGreaterThanOrEqual(15);
+    expect(refPackets[0].displayLabel).toBe('比赛状态数据 (0x0001 game_status)');
+
+    const packetPattern = /^.+ \(0x[0-9A-F]{4} [A-Za-z0-9_]+\)$/;
+    for (const pkt of refPackets) {
+      expect(pkt.displayLabel).toMatch(packetPattern);
+      expect(getSignalsForPacket(pkt.id).length).toBeGreaterThan(0);
+    }
+
+    for (const pkt of SCOPE_PACKETS) {
+      expect(getSignalsForPacket(pkt.id).length).toBeGreaterThan(0);
+    }
+
     expect(DEFAULT_SCOPE_SIGNAL_IDS).toEqual([
       'ref.0x0201.current_HP',
       'ref.0x0202.chassis_power',
       'ref.0x0202.buffer_energy',
     ]);
 
-    for (const cat of REFEREE_SIGNAL_CATEGORIES) {
-      const subgroups = getSubgroupsForCategory(cat.id);
-      expect(subgroups.length).toBeGreaterThan(0);
-      for (const grp of subgroups) {
-        expect(getSignalsForSubgroup(cat.id, grp.id).length).toBeGreaterThan(0);
-      }
+    // Color allocator assigns distinct high-contrast colors without collision
+    const assigned: string[] = [];
+    for (let i = 0; i < SCOPE_CHANNEL_PALETTE.length; i += 1) {
+      const next = allocateChannelColor(assigned);
+      expect(assigned).not.toContain(next);
+      assigned.push(next);
     }
 
+    // Legacy sample key resolution still works transparently
     const hpSig = getRefereeSignalById('ref.0x0201.current_HP')!;
     const bufSig = getRefereeSignalById('ref.0x0202.buffer_energy')!;
-    expect(
-      resolveSampleSignalValue({ timestampS: 1, values: { current_HP: 185 } }, hpSig),
-    ).toBe(185);
-    expect(
-      resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig),
-    ).toBe(170);
+    const heatSig = getRefereeSignalById('ref.0x0202.shooter_17mm_barrel_heat')!;
+    expect(resolveSampleSignalValue({ timestampS: 1, values: { current_HP: 185 } }, hpSig)).toBe(185);
+    expect(resolveSampleSignalValue({ timestampS: 1, values: { 'referee.hp': 170 } }, hpSig)).toBe(170);
     expect(
       resolveSampleSignalValue({ timestampS: 1, values: { 'power.supercap_pct': 50 } }, bufSig),
     ).toBeCloseTo(30, 5);
+    expect(
+      resolveSampleSignalValue({ timestampS: 1, values: { 'referee.heat': 42 } }, heatSig),
+    ).toBe(42);
   });
 
-  it('renders strictly 2 tabs, clean sampling header without control-mode badge, 3 default channels, cascading adder, and channel toggle/remove', () => {
+  it('renders strictly 2 <select> dropdowns (NO 3rd dropdown), defaults to 裁判系统 + 0x0001, shows all packet fields with + 添加, and uses clean rounded glass with zero chamfer clipPath', () => {
+    useAppStore.getState().setSelectedRobotId(3);
+    useAppStore.getState().setMatchSnapshot(createSampleMatchSnapshot());
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 12.0,
+      values: {
+        current_HP: 188,
+        chassis_power: 62.4,
+        buffer_energy: 45.0,
+        stage_remain_time: 315.5,
+      },
+    });
     useAppStore.getState().pushOscilloscopeSample({
       timestampS: 12.34,
       values: {
-        current_HP: 195,
-        chassis_power: 54.2,
-        buffer_energy: 48.5,
-        shooter_17mm_1_barrel_heat: 32.0,
-        wheel_left_rpm: 245.5,
+        current_HP: 186,
+        chassis_power: 64.0,
+        buffer_energy: 44.2,
+        stage_remain_time: 315.2,
       },
     });
 
@@ -323,20 +473,19 @@ describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selecti
       root.render(<OscilloscopeOverlay isOpen />);
     });
 
+    // Zero chamfer clip-path polygon anywhere inside OscilloscopeOverlay
+    expect(container.innerHTML).not.toContain('polygon(');
+
     // Strictly 2 tabs — zero peripheral tab
     const tabs = Array.from(container.querySelectorAll('[data-scope-tab]')).map((el) =>
       el.textContent?.trim(),
     );
     expect(tabs).toEqual(['实时波形', '3D 位置指示']);
     expect(container.textContent).not.toContain('外设与链路');
-    expect(container.textContent).not.toContain('外设与电路');
 
-    // Clean top-right header: NO `键鼠直控`, shows green `采样中` + `t = 12.34s`, switches to `已暂停`
-    expect(container.textContent).not.toContain('键鼠直控');
-    expect(container.textContent).not.toContain('单片机仿真');
+    // Top-right sampling status + clock
     expect(container.querySelector('[data-scope-status="sampling"]')?.textContent).toContain('采样中');
     expect(container.querySelector('[data-scope-clock]')?.textContent).toContain('t = 12.34s');
-
     act(() => {
       container
         .querySelector('[data-scope-toggle-pause]')!
@@ -344,98 +493,293 @@ describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selecti
     });
     expect(container.querySelector('[data-scope-status="paused"]')?.textContent).toContain('已暂停');
 
-    // Pre-populated with ONLY 3 clean default channels
-    const initialChannels = Array.from(container.querySelectorAll('[data-scope-channel]')).map(
-      (el) => el.getAttribute('data-scope-channel'),
-    );
-    expect(initialChannels).toEqual(['current_HP', 'chassis_power', 'buffer_energy']);
-    expect(container.textContent).toContain('当前血量');
-    expect(container.textContent).toContain('底盘实时功率');
-    expect(container.textContent).toContain('缓冲能量');
+    // STRICTLY 2 <select> dropdowns (NO 3rd <select>!)
+    const allSelects = Array.from(container.querySelectorAll('select'));
+    expect(allSelects).toHaveLength(2);
 
-    // Cascading dropdown selection: Category -> Subgroup -> Field -> "+ 添加"
     const catSel = container.querySelector('[data-scope-select="category"]') as HTMLSelectElement;
-    const subSel = container.querySelector('[data-scope-select="subgroup"]') as HTMLSelectElement;
-    const fldSel = container.querySelector('[data-scope-select="field"]') as HTMLSelectElement;
-    const addBtn = container.querySelector('[data-scope-add-channel]') as HTMLButtonElement;
+    const pktSel = container.querySelector('[data-scope-select="packet"]') as HTMLSelectElement;
+    expect(catSel).toBeTruthy();
+    expect(pktSel).toBeTruthy();
+    expect(catSel.value).toBe('referee');
+    expect(catSel.options[0].textContent?.trim()).toBe('裁判系统');
+    expect(pktSel.value).toBe('0x0001');
+    expect(pktSel.options[0].textContent?.trim()).toBe('比赛状态数据 (0x0001 game_status)');
 
-    act(() => {
-      setNativeInputValue(catSel, 'power_heat');
-    });
-    act(() => {
-      setNativeInputValue(subSel, 'barrel_heat');
-    });
-    expect(fldSel.textContent).toContain('shooter_17mm_1_barrel_heat 17mm枪口热量');
-
-    act(() => {
-      setNativeInputValue(fldSel, 'ref.0x0202.shooter_17mm_1_barrel_heat');
-    });
-    act(() => {
-      addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    // Also add a motor telemetry channel from `motor_chassis`
-    act(() => {
-      setNativeInputValue(catSel, 'motor_chassis');
-    });
-    act(() => {
-      setNativeInputValue(subSel, 'chassis_wheels');
-    });
-    expect(fldSel.textContent).toContain('wheel_left_rpm 左轮转速');
-    act(() => {
-      addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const afterAdd = Array.from(container.querySelectorAll('[data-scope-channel]')).map((el) =>
-      el.getAttribute('data-scope-channel'),
+    // All fields of 0x0001 render directly below with live values & + 添加 buttons
+    const initialFields = Array.from(container.querySelectorAll('[data-scope-field]')).map((el) =>
+      el.getAttribute('data-scope-field'),
     );
-    expect(afterAdd).toEqual([
+    expect(initialFields).toEqual([
+      'game_type',
+      'game_progress',
+      'stage_remain_time',
+      'SyncTimeStamp',
+    ]);
+    expect(
+      container.querySelector('[data-scope-field-value="stage_remain_time"]')?.textContent,
+    ).toContain('315.2 s');
+    expect(
+      container.querySelector('[data-scope-add-field="stage_remain_time"]')?.textContent,
+    ).toContain('添加');
+
+    // Switch Dropdown 2 to 0x0202 power_heat_data -> shows all 0x0202 fields directly below
+    act(() => {
+      setNativeInputValue(pktSel, '0x0202');
+    });
+    const powerHeatFields = Array.from(container.querySelectorAll('[data-scope-field]')).map(
+      (el) => el.getAttribute('data-scope-field'),
+    );
+    expect(powerHeatFields).toEqual([
+      'chassis_power',
+      'buffer_energy',
+      'chassis_voltage',
+      'chassis_current',
+      'shooter_17mm_barrel_heat',
+      'shooter_42mm_barrel_heat',
+    ]);
+    // Already-added fields display 已添加 pill; unadded field displays 添加
+    expect(
+      container.querySelector('[data-scope-add-field="chassis_power"]')?.getAttribute(
+        'data-scope-field-added',
+      ),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-scope-add-field="shooter_17mm_barrel_heat"]')?.getAttribute(
+        'data-scope-field-added',
+      ),
+    ).toBe('false');
+  });
+
+  it('assigns distinct colors in the left channel manager, displays live values, and independently toggles plotted Canvas2D traces via checkboxes', () => {
+    const mock2d = createMockCanvas2dContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      mock2d.ctx as never,
+    );
+
+    useAppStore.getState().setSelectedRobotId(3);
+    useAppStore.getState().setMatchSnapshot(createSampleMatchSnapshot());
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 10.0,
+      values: {
+        current_HP: 195,
+        chassis_power: 52.0,
+        buffer_energy: 48.0,
+        shooter_17mm_barrel_heat: 25.0,
+        stage_remain_time: 320.0,
+      },
+    });
+    useAppStore.getState().pushOscilloscopeSample({
+      timestampS: 10.5,
+      values: {
+        current_HP: 188,
+        chassis_power: 62.4,
+        buffer_energy: 45.0,
+        shooter_17mm_barrel_heat: 38.5,
+        stage_remain_time: 319.5,
+      },
+    });
+
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen />);
+    });
+
+    // Add `stage_remain_time` from 0x0001 and `shooter_17mm_barrel_heat` from 0x0202
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="stage_remain_time"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const pktSel = container.querySelector('[data-scope-select="packet"]') as HTMLSelectElement;
+    act(() => {
+      setNativeInputValue(pktSel, '0x0202');
+    });
+    act(() => {
+      container
+        .querySelector('[data-scope-add-field="shooter_17mm_barrel_heat"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    // Verify all 5 channels live in the left channel manager with STRICTLY DISTINCT colors
+    const channelEls = Array.from(container.querySelectorAll('[data-scope-channel]'));
+    expect(channelEls.map((el) => el.getAttribute('data-scope-channel'))).toEqual([
       'current_HP',
       'chassis_power',
       'buffer_energy',
-      'shooter_17mm_1_barrel_heat',
-      'wheel_left_rpm',
+      'stage_remain_time',
+      'shooter_17mm_barrel_heat',
     ]);
+    const colors = channelEls.map((el) => el.getAttribute('data-channel-color'));
+    expect(new Set(colors).size).toBe(5);
+    expect(container.querySelector('[data-channel-value="shooter_17mm_barrel_heat"]')?.textContent).toContain(
+      '38.5',
+    );
 
-    // Remove a channel via × button
+    // Every enabled channel's distinct color was genuinely stroked on Canvas2D
+    const heatColor = container
+      .querySelector('[data-scope-channel="shooter_17mm_barrel_heat"]')!
+      .getAttribute('data-channel-color')!;
+    const hpColor = container
+      .querySelector('[data-scope-channel="current_HP"]')!
+      .getAttribute('data-channel-color')!;
+    expect(mock2d.strokedColors).toContain(heatColor);
+    expect(mock2d.strokedColors).toContain(hpColor);
+    expect(
+      container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
+    ).toBe('current_HP,chassis_power,buffer_energy,stage_remain_time,shooter_17mm_barrel_heat');
+
+    // Uncheck `current_HP` checkbox -> stays in left list with live value, disappears from canvas plot!
+    mock2d.strokedColors.length = 0;
+    const hpCheckbox = container.querySelector(
+      '[data-channel-checkbox="current_HP"]',
+    ) as HTMLInputElement;
+    expect(hpCheckbox.checked).toBe(true);
+    act(() => {
+      hpCheckbox.click();
+    });
+    expect(hpCheckbox.checked).toBe(false);
+    expect(container.querySelector('[data-scope-channel="current_HP"]')).toBeTruthy();
+    expect(container.querySelector('[data-channel-value="current_HP"]')?.textContent).toContain('188 HP');
+    expect(
+      container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
+    ).toBe('chassis_power,buffer_energy,stage_remain_time,shooter_17mm_barrel_heat');
+    expect(mock2d.strokedColors).not.toContain(hpColor);
+    expect(mock2d.strokedColors).toContain(heatColor);
+
+    // Re-check `current_HP` -> trace immediately resumes plotting on Canvas2D
+    mock2d.strokedColors.length = 0;
+    act(() => {
+      hpCheckbox.click();
+    });
+    expect(hpCheckbox.checked).toBe(true);
+    expect(mock2d.strokedColors).toContain(hpColor);
+
+    // Clicking color swatch cycles channel color cleanly
+    act(() => {
+      container
+        .querySelector('[data-channel-color-swatch="current_HP"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const cycledColor = container
+      .querySelector('[data-scope-channel="current_HP"]')!
+      .getAttribute('data-channel-color')!;
+    expect(cycledColor).not.toBe(hpColor);
+
+    // Remove single channel via × button
     act(() => {
       container
         .querySelector('[data-scope-remove="buffer_energy"]')!
         .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    const afterRemove = Array.from(container.querySelectorAll('[data-scope-channel]')).map((el) =>
-      el.getAttribute('data-scope-channel'),
-    );
-    expect(afterRemove).not.toContain('buffer_energy');
-    expect(afterRemove).toHaveLength(4);
+    expect(container.querySelector('[data-scope-channel="buffer_energy"]')).toBeNull();
+    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(4);
+
+    // Clear all channels via header 清空 button
+    act(() => {
+      container
+        .querySelector('[data-scope-clear-channels]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('[data-scope-channel]')).toHaveLength(0);
+    expect(
+      container.querySelector('[data-scope-plot-panel]')?.getAttribute('data-active-channels'),
+    ).toBe('');
   });
 
-  it('switches to Tab 2 (3D 位置指示), lists manifest-driven mounts & joints, and syncs select/all/clear to markerSelectionStore', () => {
+  it('switches to Tab 2 (3D 位置指示), organizes 3 clean categories (裁判系统/电机与机构/电控与传感), keeps unchecked rows compact, expands 6-DOF pose when checked, and remembers selection across close/reopen', () => {
     act(() => {
       root.render(<OscilloscopeOverlay isOpen defaultTab="indicators" />);
     });
 
     expect(container.querySelector('[data-scope-3d-marker-tab]')).toBeTruthy();
+
+    // Verify 3 clean categories in order
+    const categoryKeys = Array.from(container.querySelectorAll('[data-marker-category]')).map(
+      (el) => el.getAttribute('data-marker-category'),
+    );
+    expect(categoryKeys).toEqual(['referee', 'actuators', 'electronics']);
+    expect(container.querySelector('[data-marker-category="referee"]')?.textContent).toContain('裁判系统');
+    expect(container.querySelector('[data-marker-category="actuators"]')?.textContent).toContain('电机与机构');
+    expect(container.querySelector('[data-marker-category="electronics"]')?.textContent).toContain('电控与传感');
+
+    // Verify manifest-driven components for wheel_leg
     const expectedMarkers = resolveManifestMarkers('wheel_leg');
-    expect(expectedMarkers.some((m) => m.id === 'imu_base')).toBe(true);
-    expect(expectedMarkers.some((m) => m.id === 'sensor_fpv')).toBe(true);
-    expect(expectedMarkers.some((m) => m.id.startsWith('sensor_lidar_'))).toBe(true);
-    expect(expectedMarkers.some((m) => m.id === 'sensor_uwb')).toBe(true);
-    expect(expectedMarkers.some((m) => m.id === 'weapon_muzzle')).toBe(true);
+    expect(expectedMarkers.filter((m) => m.category === 'referee').some((m) => m.shape === 'armor')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'referee_rfid' && m.link === 'rfid_link')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'referee_uwb')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'referee_muzzle_detector')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'motor_left_wheel_joint')).toBe(true);
     expect(expectedMarkers.some((m) => m.id === 'motor_right_wheel_joint')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'actuator_left_hip_joint')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'actuator_launcher')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'mcu_board_lower')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'mcu_board_upper')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'sensor_fpv' && m.link === 'fpv_cam_link' && m.shape === 'camera-fov')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'sensor_cam_aim' && m.link === 'industrial_cam_link' && m.shape === 'camera-fov')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'sensor_lidar_lidar' && m.link === 'mid360_link' && m.shape === 'lidar-360')).toBe(true);
+    expect(expectedMarkers.some((m) => m.id === 'imu_base' && m.link === 'imu_link')).toBe(true);
 
-    // Check one marker via checkbox
-    const muzzleCheckbox = container.querySelector(
-      '[data-marker-item="weapon_muzzle"] input[type="checkbox"]',
-    ) as HTMLInputElement;
-    expect(muzzleCheckbox).toBeTruthy();
+    // Unchecked row must be ultra-clean: Chinese name + English link only, ZERO 6-DOF coordinate block!
+    const camRow = container.querySelector('[data-marker-item="sensor_cam_aim"]')!;
+    expect(camRow).toBeTruthy();
+    expect(camRow.getAttribute('data-marker-checked')).toBe('false');
+    expect(camRow.textContent).toContain('工业相机');
+    expect(camRow.textContent).toContain('industrial_cam_link');
+    expect(camRow.querySelector('[data-marker-pose-6dof]')).toBeNull();
+    expect(camRow.textContent).not.toContain('Roll');
+    expect(camRow.textContent).not.toContain('Pitch');
+
+    // Dedicated robot center origin toggle defaults to OFF
+    const originToggle = container.querySelector('[data-marker-origin-toggle]') as HTMLButtonElement;
+    expect(originToggle).toBeTruthy();
+    expect(originToggle.getAttribute('aria-checked')).toBe('false');
+    expect(originToggle.textContent).toContain('机器人原点');
+    expect(originToggle.textContent).toContain('base_link');
+    expect(getShowRobotOrigin()).toBe(false);
+
+    // Toggle robot origin ON -> adds ROBOT_ORIGIN_MARKER_ID to selectedMarkerIds
     act(() => {
-      muzzleCheckbox.click();
+      originToggle.click();
     });
-    expect(getSelectedMarkerIds().has('weapon_muzzle')).toBe(true);
+    expect(originToggle.getAttribute('aria-checked')).toBe('true');
+    expect(getShowRobotOrigin()).toBe(true);
+    expect(getSelectedMarkerIds().has(ROBOT_ORIGIN_MARKER_ID)).toBe(true);
 
-    // Click「全选」
+    // Check industrial camera -> smoothly expands live 6-DOF pose (X/Y/Z m + Roll/Pitch/Yaw °)
+    const camCheckbox = camRow.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    act(() => {
+      camCheckbox.click();
+    });
+    expect(getSelectedMarkerIds().has('sensor_cam_aim')).toBe(true);
+    const poseBlock = container.querySelector('[data-marker-pose-6dof="sensor_cam_aim"]')!;
+    expect(poseBlock).toBeTruthy();
+    expect(poseBlock.textContent).toContain('X');
+    expect(poseBlock.textContent).toContain('Y');
+    expect(poseBlock.textContent).toContain('Z');
+    expect(poseBlock.textContent).toContain('Roll');
+    expect(poseBlock.textContent).toContain('Pitch');
+    expect(poseBlock.textContent).toContain('Yaw');
+
+    // Close & reopen Oscilloscope -> remembers checked camera AND robot origin toggle!
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen={false} defaultTab="indicators" />);
+    });
+    expect(container.querySelector('[data-scope-3d-marker-tab]')).toBeNull();
+
+    act(() => {
+      root.render(<OscilloscopeOverlay isOpen defaultTab="indicators" />);
+    });
+    expect(
+      container.querySelector('[data-marker-origin-toggle]')?.getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(container.querySelector('[data-marker-pose-6dof="sensor_cam_aim"]')).toBeTruthy();
+
+    // Turn off origin, test Select All & Clear All
+    act(() => {
+      (container.querySelector('[data-marker-origin-toggle]') as HTMLButtonElement).click();
+    });
+    expect(getShowRobotOrigin()).toBe(false);
+
     act(() => {
       container
         .querySelector('[data-marker-action="select-all"]')!
@@ -443,7 +787,6 @@ describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selecti
     });
     expect(getSelectedMarkerIds().size).toBe(expectedMarkers.length);
 
-    // Click「清空」
     act(() => {
       container
         .querySelector('[data-marker-action="clear-all"]')!
@@ -451,9 +794,14 @@ describe('OscilloscopeOverlay — 2-Tab Referee Packet Scope & 3D Marker Selecti
     });
     expect(getSelectedMarkerIds().size).toBe(0);
 
-    // Manifest-driven adaptation for 4-wheel tunnel_sentry
+    // Manifest-driven adaptation for 4-wheel folding tunnel_sentry (single MCU + 4 wheels + fold actuators)
     const sentryMarkers = resolveManifestMarkers('tunnel_sentry');
-    expect(sentryMarkers.filter((m) => m.category === 'motor')).toHaveLength(4);
+    expect(sentryMarkers.filter((m) => m.id.startsWith('motor_wheel_'))).toHaveLength(4);
+    expect(sentryMarkers.some((m) => m.id === 'actuator_pitch1_joint')).toBe(true);
+    expect(sentryMarkers.some((m) => m.id === 'actuator_yaw2_joint')).toBe(true);
+    expect(sentryMarkers.filter((m) => m.id.startsWith('mcu_board_'))).toHaveLength(1);
+    const sentryLidar = sentryMarkers.find((m) => m.shape === 'lidar-360')!;
+    expect(sentryLidar.localRpyDeg?.[0]).toBeCloseTo(15, 2);
   });
 });
 
@@ -480,27 +828,27 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
     const markers = [
       {
         id: 'center',
-        category: 'sensor' as const,
+        category: 'electronics' as const,
+        shape: 'module' as const,
         label: '中心',
-        subtitle: 'base',
         link: 'base_link',
         localXyz: [0, 0, 0] as [number, number, number],
         color: '#00D4FF',
       },
       {
         id: 'front',
-        category: 'weapon' as const,
-        label: '枪口',
-        subtitle: 'muzzle',
-        link: 'gimbal_pitch_link',
+        category: 'referee' as const,
+        shape: 'module' as const,
+        label: '测速与热量检测',
+        link: 'muzzle_detector_link',
         localXyz: [0.5, 0, 0.2] as [number, number, number],
         color: '#FB7185',
       },
       {
         id: 'behind',
-        category: 'motor' as const,
+        category: 'actuators' as const,
+        shape: 'motor' as const,
         label: '相机后方点',
-        subtitle: 'test',
         link: 'base_link',
         localXyz: [0, -10, 0] as [number, number, number],
         color: '#60A5FA',
@@ -548,12 +896,62 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
     expect(projRotated[0].depthM).toBeCloseTo(4.5, 4);
   });
 
-  it('returns null when nothing is selected and reactively renders reticles & callout pills when markers are toggled', () => {
+  it('builds true 3D wireframe geometry for camera FOV frustums (4:3 & 16:9), Livox MID-360 (+52°/-7° cone), armor plates, motors, modules, and robot origin triad', () => {
+    const markers = resolveManifestMarkers('wheel_leg');
+    const fpv = markers.find((m) => m.id === 'sensor_fpv')!;
+    const indCam = markers.find((m) => m.id === 'sensor_cam_aim')!;
+    const lidar = markers.find((m) => m.id === 'sensor_lidar_lidar')!;
+    const armor = markers.find((m) => m.shape === 'armor')!;
+    const motor = markers.find((m) => m.shape === 'motor')!;
+
+    expect(fpv.aspectRatio).toBeCloseTo(16 / 9, 4);
+    expect(indCam.aspectRatio).toBeCloseTo(4 / 3, 4);
+    expect(lidar.lidarElevDeg).toEqual([-7, 52]);
+
+    const wireframes = projectRobotMarkerWireframesTo2D({
+      cameraPos: { x: 1.8, y: -2.4, z: 1.1 },
+      cameraLookAt: { x: 0, y: 0, z: 0.35 },
+      fovDeg: 60,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      robotWorldPos: { x: 0, y: 0, z: 0.2 },
+      robotYaw: 0,
+      profileId: 'wheel_leg',
+      markers: [fpv, indCam, lidar, armor, motor],
+    });
+
+    expect(wireframes).toHaveLength(5);
+    const fpvWf = wireframes.find((w) => w.marker.id === 'sensor_fpv')!;
+    const indWf = wireframes.find((w) => w.marker.id === 'sensor_cam_aim')!;
+    const lidarWf = wireframes.find((w) => w.marker.id === 'sensor_lidar_lidar')!;
+    const armorWf = wireframes.find((w) => w.marker.id === armor.id)!;
+    const motorWf = wireframes.find((w) => w.marker.id === motor.id)!;
+
+    // Camera frustums: 4 pyramid edges + 4 far rect + 4 near rect + 2 notch + 1 optical axis + 4 barbs = 19 lines + 1 shaded far plane
+    expect(fpvWf.lines.length).toBeGreaterThanOrEqual(15);
+    expect(fpvWf.polygons).toHaveLength(1);
+    expect(indWf.lines.length).toBeGreaterThanOrEqual(15);
+    expect(indWf.polygons).toHaveLength(1);
+
+    // Livox MID-360: 360° scan ring (36 segs) + +52° ring (28) + -7° ring (28) + 8*2 ribs + dome/azimuth arrows
+    expect(lidarWf.lines.length).toBeGreaterThan(100);
+    expect(lidarWf.lines.some((l) => l.dashed)).toBe(true);
+
+    // Armor plate: oriented quad + 4 border + 2 light bars + normal shaft & barbs
+    expect(armorWf.polygons).toHaveLength(1);
+    expect(armorWf.lines.length).toBeGreaterThanOrEqual(10);
+
+    // Motor: rotation shaft + barbs + dashed circle
+    expect(motorWf.lines.length).toBeGreaterThanOrEqual(24);
+    expect(motorWf.lines.some((l) => l.dashed)).toBe(true);
+  });
+
+  it('returns null when nothing is selected, renders bold RGB XYZ triad when ONLY robot origin is toggled, and reactively renders 3D shapes for checked sensors', () => {
     act(() => {
       root.render(
         <Robot3dMarkerOverlay
-          cameraPos={{ x: 0, y: -3, z: 0.8 }}
-          cameraLookAt={{ x: 0, y: 0, z: 0.4 }}
+          cameraPos={{ x: 1.5, y: -2.8, z: 1.0 }}
+          cameraLookAt={{ x: 0, y: 0, z: 0.35 }}
           fovDeg={60}
           viewportWidth={1280}
           viewportHeight={720}
@@ -566,19 +964,40 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
 
     expect(container.querySelector('[data-robot-3d-marker-overlay]')).toBeNull();
 
-    // Toggle two markers in shared markerSelectionStore -> overlay updates immediately
+    // Toggle ONLY robot origin -> overlay mounts and renders RGB XYZ triad with X/Y/Z axis tips
     act(() => {
-      toggleMarker('weapon_muzzle');
+      toggleRobotOrigin();
+    });
+    expect(container.querySelector('[data-robot-3d-marker-overlay]')).toBeTruthy();
+    expect(container.querySelector('[data-marker-shape="origin"]')).toBeTruthy();
+    expect(container.querySelector('[data-origin-axis-tip="X"]')).toBeTruthy();
+    expect(container.querySelector('[data-origin-axis-tip="Y"]')).toBeTruthy();
+    expect(container.querySelector('[data-origin-axis-tip="Z"]')).toBeTruthy();
+    expect(
+      container.querySelector(`[data-marker-callout="${ROBOT_ORIGIN_MARKER_ID}"]`)?.textContent,
+    ).toContain('base_link');
+
+    // Toggle industrial camera + MID-360 lidar + wheel motor -> renders all 3D shapes & sleek callouts
+    act(() => {
+      toggleMarker('sensor_cam_aim');
+      toggleMarker('sensor_lidar_lidar');
       toggleMarker('motor_left_wheel_joint');
     });
 
-    const overlay = container.querySelector('[data-robot-3d-marker-overlay]');
-    expect(overlay).toBeTruthy();
-    expect(container.querySelector('[data-marker-callout="weapon_muzzle"]')?.textContent).toContain(
-      '[发射机构枪口]',
-    );
+    const camGroup = container.querySelector('[data-marker-id="sensor_cam_aim"]');
+    expect(camGroup?.getAttribute('data-marker-shape')).toBe('camera-fov');
+    expect(camGroup?.getAttribute('data-camera-aspect')).toBe('1.333');
+    expect(camGroup?.querySelectorAll('line').length).toBeGreaterThanOrEqual(15);
+
+    const lidarGroup = container.querySelector('[data-marker-id="sensor_lidar_lidar"]');
+    expect(lidarGroup?.getAttribute('data-marker-shape')).toBe('lidar-360');
+    expect(lidarGroup?.querySelectorAll('line').length).toBeGreaterThan(100);
+
+    expect(
+      container.querySelector('[data-marker-callout="sensor_cam_aim"]')?.textContent,
+    ).toContain('工业相机');
     expect(
       container.querySelector('[data-marker-callout="motor_left_wheel_joint"]')?.textContent,
-    ).toContain('[底盘左轮电机]');
+    ).toContain('底盘左轮电机');
   });
 });

@@ -21,6 +21,7 @@ import {
   issueRedCardState,
   issueYellowCardState,
   onRobotDeathState,
+  resetRobotDamageBreakdown,
 } from './refereeCombatAndEconomy';
 import { triggerPowerRuneState } from './refereePowerRune';
 import { checkImmediateWinnerState } from './refereeSnapshots';
@@ -232,6 +233,7 @@ export function forceLoginRobotState(
   robot.offlineDamageAccumulator = 0;
   robot.hp = robot.maxHp;
   robot.measuredPowerWatts = Math.max(robot.measuredPowerWatts, 5.0);
+  resetRobotDamageBreakdown(robot);
 
   emitRefereeEvent(state, 'force_login_robot', `Robot ${robotId} force-logged in at spawn.`, 'success');
   state.sequence++;
@@ -419,6 +421,28 @@ export function executeRefereeCommandState(
           : Math.min(state.currentRound, nextTotal);
       state.totalRounds = nextTotal;
       state.currentRound = nextCurrent;
+      state.sequence++;
+      break;
+    }
+    case 'set-match-time':
+    case 'set_match_time': {
+      const raw = Number(value ?? 0);
+      if (!Number.isFinite(raw)) break;
+      const nextSec = Math.max(0, raw);
+      const effectiveStage =
+        state.stage === MATCH_STAGE.Paused ? state.pausedFrom : state.stage;
+      if (effectiveStage === MATCH_STAGE.InProgress) {
+        state.matchRemaining = nextSec;
+        state.phaseRemaining = nextSec;
+        state.matchElapsed = Math.max(0, state.rules.matchSeconds - nextSec);
+      } else if (
+        effectiveStage === MATCH_STAGE.Preparation ||
+        effectiveStage === MATCH_STAGE.SelfCheck ||
+        effectiveStage === MATCH_STAGE.Countdown5s ||
+        effectiveStage === MATCH_STAGE.NotStarted
+      ) {
+        state.phaseRemaining = nextSec;
+      }
       state.sequence++;
       break;
     }

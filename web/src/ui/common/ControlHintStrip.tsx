@@ -228,7 +228,10 @@ export function ControlHintStrip({
         { keyCap: 'P', label: isEn ? 'Settings' : '选手设置' },
         { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
         { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
-        { keyCap: isEn ? 'Wheel' : '滚轮', label: isEn ? 'Zoom' : '缩放' },
+        {
+          keyCap: isEn ? 'Wheel' : '滚轮',
+          label: cameraMode === 5 ? (isEn ? 'Speed' : '调速') : isEn ? 'Zoom' : '缩放',
+        },
       ];
     }
 
@@ -236,7 +239,10 @@ export function ControlHintStrip({
       { keyCap: 'Tab', label: isEn ? 'Next Target' : '切换目标' },
       { keyCap: 'WASD', label: isEn ? 'Move Camera' : '移动视角', startGroup: true },
       { keyCap: 'Shift/Ctrl', label: isEn ? 'Up / Down' : '升降' },
-      { keyCap: isEn ? 'Wheel' : '滚轮', label: isEn ? 'Zoom' : '缩放' },
+      {
+        keyCap: isEn ? 'Wheel' : '滚轮',
+        label: cameraMode === 5 ? (isEn ? 'Speed' : '调速') : isEn ? 'Zoom' : '缩放',
+      },
       { keyCap: 'P', label: isEn ? 'Login Robot' : '登录战车', startGroup: true },
     ];
   }, [leftHints, context, isEn, isSpectator, cameraMode, canJump, hasFold, hasLegs]);

@@ -6,6 +6,7 @@ import type {
   Vec3Tuple,
 } from '@/contracts';
 import type { RobotFoldKinematicsJson, RobotManifest } from '../types';
+import type { SerializedArenaColliderSnapshot } from './ArenaBallisticsCollider';
 
 export interface WorkerLoadSceneRequest {
   type: 'load-scene';
@@ -72,6 +73,7 @@ export interface WorkerSceneLoadedResponse {
   ok: boolean;
   error?: string;
   mujocoVersion?: string;
+  arenaCollider?: SerializedArenaColliderSnapshot;
 }
 
 export interface WorkerStateResponse {
@@ -85,6 +87,8 @@ export interface WorkerStateResponse {
   isFolded: boolean;
   legHeightM: number;
   pitchPivotWorld?: Vec3Tuple;
+  /** Packed `[geomId, px, py, pz, r0..r8]` (13 floats/geom) when dynamic prop poses change. */
+  dynamicPropTransforms?: Float32Array;
   chassisPowerWatts: number;
   bufferEnergyJ: number;
   superCapEnergyJ: number;
@@ -156,7 +160,22 @@ export interface GimbalFoldState {
   folded: boolean;
 }
 
-export type PropChannel = 'energy' | 'outpost' | 'door' | 'base' | 'crown' | 'static';
+export type PropChannel =
+  | 'energy'
+  | 'outpost'
+  | 'door'
+  | 'base'
+  | 'crown'
+  | 'core_turn'
+  | 'core_shoulder'
+  | 'core_elbow'
+  | 'core_wrist'
+  | 'core_yaw'
+  | 'core_spin'
+  | 'core_roll'
+  | 'core_lift'
+  | 'core_pitch'
+  | 'static';
 
 export interface PropJointBinding {
   name: string;
@@ -167,6 +186,8 @@ export interface PropJointBinding {
   offset: number;
   scale: number;
   target: number;
+  minTarget?: number;
+  maxTarget?: number;
 }
 
 export interface RobotJointSlice {
@@ -184,6 +205,7 @@ export interface RobotModelBindings {
   totalMassKg: number;
   yawInertiaKgM2: number;
   ownedBodyIds: Set<number>;
+  propBodyIds: Set<number>;
   robotJointSlices: RobotJointSlice[];
   robotQposIndices: number[];
   robotDofIndices: number[];
@@ -221,6 +243,7 @@ export interface DirectControllerState {
   legDriveRateMps: number;
   isSpinning: boolean;
   spinDirection: SpinDirection;
+  followYawRateRadS: number;
   coyoteTimer: number;
   jumpBufferTimer: number;
   prevJumpHeld: boolean;
@@ -235,6 +258,7 @@ export function createEmptyModelBindings(): RobotModelBindings {
     totalMassKg: 18.0,
     yawInertiaKgM2: 0.65,
     ownedBodyIds: new Set<number>(),
+    propBodyIds: new Set<number>(),
     robotJointSlices: [],
     robotQposIndices: [],
     robotDofIndices: [],
@@ -276,6 +300,7 @@ export function createInitialDirectControllerState(): DirectControllerState {
     legDriveRateMps: 0,
     isSpinning: false,
     spinDirection: 0,
+    followYawRateRadS: 0,
     coyoteTimer: 0.08,
     jumpBufferTimer: 0,
     prevJumpHeld: false,

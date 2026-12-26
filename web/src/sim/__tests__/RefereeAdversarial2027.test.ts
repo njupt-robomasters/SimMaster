@@ -1,4 +1,26 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  buildArenaColliderFromXml,
+  buildBaseTarget,
+  buildOutpostTarget,
+  computeAutoAimSolution,
+  DEG_TO_RAD,
+  normalizeVec3,
+  predictArmorPlateFrame,
+  registerArenaBallisticsCollider,
+  subVec3,
+  unregisterArenaBallisticsCollider,
+  vec3,
+  WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M,
+  WebLocalSession,
+  WebSimpleAutoAim,
+  type CombatTarget,
+} from '../index';
+import { buildAutoAimUpdateParams } from '../sessionFrameAssembler';
+import { computeDamageBreakdownRows } from '@/ui/hud/overlays/TildeDiagnosticsModal';
 import {
   ChassisEnergy2027,
   computeRuneRing,
@@ -803,5 +825,264 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(editSnap.blueOutpostHp).toBe(0);
     expect(editSnap.redControl).toBe(123);
     expect(editSnap.blueGold).toBe(blueGoldBefore + 300);
+  });
+
+  it('supports set-match-time across match stages and emits live per-source damageBreakdown for TildeDiagnosticsModal', () => {
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+
+    // 1. set-match-time in Preparation / SelfCheck / Countdown5s updates phaseRemaining & sequence
+    ref.startMatch();
+    const seq0 = ref.getSnapshot().sequence;
+    ref.executeRefereeCommand('set-match-time', undefined, 45);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(45, 6);
+    expect(ref.getSnapshot().sequence).toBe(seq0 + 1);
+
+    ref.executeRefereeCommand('self-check');
+    ref.executeRefereeCommand('set-match-time', undefined, 8);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(8, 6);
+
+    ref.executeRefereeCommand('countdown-5s');
+    ref.executeRefereeCommand('set-match-time', undefined, 2);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(2, 6);
+
+    // 2. set-match-time in InProgress updates matchRemaining + phaseRemaining (clamped >= 0) without premature settlement
+    ref.skipToStage(MATCH_STAGE.InProgress);
+    ref.executeRefereeCommand('set-match-time', undefined, 95);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(95, 6);
+    ref.advance(10);
+    expect(ref.currentStage).toBe(MATCH_STAGE.InProgress);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(85, 6);
+    // Extending matchRemaining above previous remaining also advances phaseRemaining cleanly
+    ref.executeRefereeCommand('set-match-time', undefined, 300);
+    ref.advance(100);
+    expect(ref.currentStage).toBe(MATCH_STAGE.InProgress);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBeCloseTo(200, 6);
+    // Negative value clamps cleanly to 0
+    ref.executeRefereeCommand('set-match-time', undefined, -15);
+    expect(ref.getSnapshot().phaseRemainingSeconds).toBe(0);
+
+    // 3. Live per-source damageBreakdown attribution: 17mm, 42mm, overpower, yellow card penalty, offline decay
+    const refDmg = new RefereeEngine2027('rmuc2027_7v7');
+    refDmg.skipToStage(MATCH_STAGE.InProgress);
+    refDmg.executeRefereeCommand('set-max-hp', 3, 500);
+    refDmg.executeRefereeCommand('set-hp', 3, 500);
+
+    refDmg.applyRobotDamage(103, 3, 20); // 17mm armor hit -> 20
+    refDmg.applyRobotDamage(101, 3, 100); // 42mm hero armor hit -> 100
+    refDmg.applyChassisOverpower(3); // overpower -> 1
+    refDmg.issueYellowCard(3); // 15% of 500 = 75 penalty
+
+    // Offline decay: set Blue 103 offline and advance 2s (5%/s of 200 HP = 20 HP)
+    refDmg.setRobotOnline(103, false);
+    refDmg.advance(2.0);
+
+    const r3Snap = getRobot(refDmg, 3) as ReturnType<typeof getRobot> & {
+      damageBreakdown?: Record<string, number>;
+    };
+    expect(r3Snap.damageBreakdown).toMatchObject({
+      projectile17mm: 20,
+      projectile42mm: 100,
+      armorHit: 120,
+      overpower: 1,
+      penalty: 76,
+      offline: 0,
+      moduleOffline: 0,
+    });
+
+    // Verify direct integration with TildeDiagnosticsModal's computeDamageBreakdownRows
+    const rows = computeDamageBreakdownRows(r3Snap);
+    expect(rows.find((r) => r.key === 'projectile17mm')?.amount).toBe(20);
+    expect(rows.find((r) => r.key === 'projectile42mm')?.amount).toBe(100);
+    expect(rows.find((r) => r.key === 'penalty')?.amount).toBe(76);
+    expect(rows.reduce((sum, r) => sum + r.percent, 0)).toBeGreaterThanOrEqual(99);
+
+    const b103Snap = getRobot(refDmg, 103) as ReturnType<typeof getRobot> & {
+      damageBreakdown?: Record<string, number>;
+    };
+    expect(b103Snap.damageBreakdown?.offline).toBe(20);
+    expect(b103Snap.damageBreakdown?.moduleOffline).toBe(20);
+
+    // Cleared on resetMatch()
+    refDmg.resetMatch();
+    const resetR3 = getRobot(refDmg, 3) as ReturnType<typeof getRobot> & {
+      damageBreakdown?: Record<string, number>;
+    };
+    expect(resetR3.damageBreakdown).toMatchObject({
+      projectile17mm: 0,
+      projectile42mm: 0,
+      armorHit: 0,
+      overpower: 0,
+      penalty: 0,
+      offline: 0,
+      moduleOffline: 0,
+    });
+  });
+
+  it('enforces Auto-Aim LOS (rejecting enemies behind walls & back-facing Base plates), 32m range, 1.5° Outpost tilt, and mid-match WebLocalSession.setLocalPlayerSeat', async () => {
+    // 1. Outpost 1.5° X-axis mount tilt matches native CombatTargets.Outpost
+    const redOutpost = buildOutpostTarget('red', 0, 0, true);
+    expect(redOutpost.angularVelocity.y).toBeCloseTo(0, 6);
+    const spinningOutpost = buildOutpostTarget('blue', 0, 1.0, true);
+    // Rotating UnitZ by +1.5° around X yields (0, -sin(1.5°), cos(1.5°))
+    expect(spinningOutpost.angularVelocity.y).toBeCloseTo(-Math.sin(1.5 * DEG_TO_RAD), 5);
+    expect(spinningOutpost.angularVelocity.z).toBeCloseTo(Math.cos(1.5 * DEG_TO_RAD), 5);
+    const p0Frame = predictArmorPlateFrame(redOutpost, redOutpost.armorPlates[0], 0);
+    expect(Math.abs(p0Frame.center.y - redOutpost.position.y)).toBeGreaterThan(0.02);
+
+    // 2. WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M raised to 32.0m (full 28m RMUC field)
+    expect(WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M).toBe(32.0);
+    const longRangeEnemy: CombatTarget = {
+      targetId: 103,
+      kind: 'robot-armor',
+      team: 'blue',
+      position: vec3(20.0, 0, 0.35),
+      orientation: { x: 0, y: 0, z: 1, w: 0 },
+      linearVelocity: vec3(0, 0, 0),
+      angularVelocity: vec3(0, 0, 0),
+      hullRadiusM: 0.25,
+      hullHeightM: 0.5,
+      isAlive: true,
+      isEnemy: true,
+      armorPlates: [
+        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), widthM: 0.14, heightM: 0.125 },
+      ],
+    };
+    const longRangeAim = new WebSimpleAutoAim();
+    const longRangeRes = longRangeAim.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      projectileSpeedMps: 25.0,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      targets: [longRangeEnemy],
+    });
+    expect(longRangeRes.telemetry.locked).toBe(true);
+    expect(longRangeRes.telemetry.lockedTargetId).toBe(103);
+
+    // 3. Real 7V7 ArenaBallisticsCollider wired into buildAutoAimUpdateParams blocks enemies behind walls
+    //    AND blocks back-facing Base top armor plates (id=1,2) through Base housing!
+    const thisDir = path.dirname(fileURLToPath(import.meta.url));
+    const assetsRoot = path.resolve(thisDir, '../../../../assets');
+    const arenaDir = path.join(assetsRoot, 'arenas', 'rmuc2027_7v7', 'physics');
+    const arenaXml = fs.readFileSync(path.join(arenaDir, 'arena.xml'), 'utf8');
+    const propsXml = fs.readFileSync(path.join(arenaDir, 'props.xml'), 'utf8');
+    const collider = buildArenaColliderFromXml('rmuc2027_7v7', arenaXml, propsXml);
+    registerArenaBallisticsCollider('rmuc2027_7v7', collider);
+    try {
+      // Enemy behind concrete_20_0_0 wall (x in [-10.37, -10.30])
+      const occludedEnemy: CombatTarget = {
+        ...longRangeEnemy,
+        position: vec3(-11.2, -5.5, 0.55),
+        orientation: { x: 0, y: 0, z: 0, w: 1 },
+      };
+      const shooterOrigin = vec3(-9.2, -5.5, 0.55);
+      const blockedSol = computeAutoAimSolution({
+        shooterId: 3,
+        muzzlePosition: shooterOrigin,
+        cameraPosition: shooterOrigin,
+        cameraForward: vec3(-1, 0, 0),
+        projectileSpeedMps: 25.0,
+        targets: [occludedEnemy],
+        mode: 'enemy',
+        hasClearLineOfSight: (from, to, targetId) => collider.hasClearLineOfSight(from, to, targetId),
+      });
+      expect(blockedSol).toBeNull();
+
+      // Back-facing Red Base top armor plates (id=1,2) ONLY, viewed from front (-X side, elevated so facing > -0.25)
+      const fullRedBase = buildBaseTarget('red', 0, true);
+      const backPlatesOnlyBase: CombatTarget = {
+        ...fullRedBase,
+        armorPlates: fullRedBase.armorPlates.filter((p) => p.armorId === 1 || p.armorId === 2),
+      };
+      const frontElevated = vec3(6.5, 0, 1.45);
+      const toBase = normalizeVec3(subVec3(vec3(11.611, 0, 1.08), frontElevated));
+      const baseBackSol = computeAutoAimSolution({
+        shooterId: 103,
+        muzzlePosition: frontElevated,
+        cameraPosition: frontElevated,
+        cameraForward: toBase,
+        projectileSpeedMps: 25.0,
+        targets: [backPlatesOnlyBase],
+        mode: 'enemy',
+        hasClearLineOfSight: (from, to, targetId) => collider.hasClearLineOfSight(from, to, targetId),
+      });
+      expect(baseBackSol).toBeNull();
+
+      // Verify buildAutoAimUpdateParams automatically attaches registered collider LOS query
+      const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      const localState = session.getPhysicsBridge().getRobotState(3)!;
+      const mounts = {
+        gimbalPivot: localState.position,
+        muzzlePosition: localState.position,
+        muzzleForward: vec3(1, 0, 0),
+        barrelLengthM: 0.3,
+        fpvCamera: { position: localState.position, target: vec3(localState.position.x + 1, localState.position.y, localState.position.z), up: vec3(0, 0, 1), fovDeg: 60, nearM: 0.05, farM: 200 },
+      };
+      const params = buildAutoAimUpdateParams(
+        0.016,
+        3,
+        localState,
+        session.getPhysicsBridge().getFallbackWorld().getRobotState(3) ? ({ joints: { gimbalPitch: { minDeg: -30, maxDeg: 30 } } } as never) : ({} as never),
+        mounts,
+        {
+          directControlMoveSpeedMps: 3.4,
+          directControlSpinRateRadS: 9,
+          directControlMoveAccelMps2: 24,
+          directControlSpinAccelRadS2: 100,
+          jumpHeightM: 0.45,
+          wheelFriction: 1,
+          superCapEnabled: true,
+          chassisUnlimitedPower: false,
+          projectileMuzzleSpeedMps: 24,
+          directControlFireRateHz: 10,
+          projectileSpeedRangeMps: 1,
+          dispersionDistanceM: 10,
+          directControlHeatProtectionEnabled: true,
+          autoAimMode: 'enemy',
+          autoAimFovDeg: 45,
+        },
+        [],
+        'rmuc2027_7v7',
+      );
+      expect(typeof params.hasClearLineOfSight).toBe('function');
+      expect(params.hasClearLineOfSight!(vec3(-9.2, -5.5, 0.55), vec3(-10.95, -5.5, 0.55), 103, 0)).toBe(false);
+
+      // 4. Mid-match WebLocalSession.setLocalPlayerSeat reloads robot profile & seat WITHOUT wiping RefereeEngine2027
+      session.getRefereeEngine().startMatch();
+      session.getRefereeEngine().executeRefereeCommand('set-match-time', undefined, 123);
+      session.getRefereeEngine().executeRefereeCommand('set-red-score', undefined, 2);
+      const refInstanceBefore = session.getRefereeEngine();
+
+      await session.setLocalPlayerSeat(3, 'tunnel_sentry', 1);
+      expect(session.getRefereeEngine()).toBe(refInstanceBefore);
+      expect(session.getRefereeEngine().currentStage).toBe(MATCH_STAGE.Preparation);
+      expect(session.getLatestMatchSnapshot().phaseRemainingSeconds).toBeCloseTo(123, 3);
+      expect(session.getLatestMatchSnapshot().redScore).toBe(2);
+      expect(session.getLocalProfileId()).toBe('tunnel_sentry');
+      expect(session.getPhysicsBridge().getRobotState(3)?.profileId).toBe('tunnel_sentry');
+      expect(
+        session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)?.profileId,
+      ).toBe('tunnel_sentry');
+
+      // Switch to spectator seat (0) preserving referee stage & score
+      await session.setLocalPlayerSeat(0, 'tunnel_sentry', 3);
+      expect(session.isSpectatorMode()).toBe(true);
+      expect(session.getLocalRobotId()).toBe(0);
+      expect(session.getRefereeEngine().currentStage).toBe(MATCH_STAGE.Preparation);
+      expect(session.getLatestMatchSnapshot().redScore).toBe(2);
+
+      session.dispose();
+    } finally {
+      unregisterArenaBallisticsCollider('rmuc2027_7v7', collider);
+    }
   });
 });

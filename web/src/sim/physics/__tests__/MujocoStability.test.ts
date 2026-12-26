@@ -12,7 +12,7 @@ import {
 import { getDefaultSpawnPose, sampleArenaFloorZ } from '../KinematicFallbackWorld';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-// web/src/sim/physics/__tests__ -> repo root (E:\rm\code\potential\SimMaster-Web)
+// web/src/sim/physics/__tests__ -> repository root
 const REPO_ROOT = path.resolve(THIS_DIR, '../../../../..');
 const ASSETS_ROOT = path.join(REPO_ROOT, 'assets');
 

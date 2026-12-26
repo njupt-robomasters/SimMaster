@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
 
 const {
   parseCliArgs,
@@ -21,6 +21,16 @@ const {
   saveDesktopConfig,
 } = require('./config.cjs');
 const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
+const {
+  DEFAULT_GITHUB_REPO,
+  checkForReleaseUpdate,
+  downloadAndStageUpdate,
+  launchDetachedSwapUpdater,
+  parseUpdatedFromArg,
+  cleanupUpdateBackup,
+} = require('./updater.cjs');
+
+const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest`;
 
 const PROTOCOL_SCHEME = 'simmaster';
 const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
@@ -91,7 +101,11 @@ const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 1874
 let engineEndpoint = makeEngineEndpoint(initialEnginePort);
 let rendererReady = false;
 const pendingDeepLinks = [];
+const pendingIncomingHandoffs = [];
 const shmReader = new NativeSharedFramebufferReader();
+let lastSimRenderConfig = null;
+let lastSimRenderFrameState = null;
+let shmTargetFps = 60;
 let protocolStatus = {
   scheme: PROTOCOL_SCHEME,
   registered: false,
@@ -101,13 +115,288 @@ let protocolStatus = {
 };
 let isShuttingDown = false;
 let isQuitting = false;
-let launchedSilentBg = false;
 let shutdownPromise = null;
+const updatedFromVersion = parseUpdatedFromArg(process.argv.slice(1));
+let startupUpdateCheckStarted = false;
+let updateInstallInFlight = false;
+
+function getCurrentAppVersion() {
+  try {
+    const v = typeof app.getVersion === 'function' ? app.getVersion() : '';
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  } catch {
+    // Fall back to package.json
+  }
+  try {
+    const pkg = require('../package.json');
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fall back to default version
+  }
+  return '0.13.0';
+}
+
+function resolveInstallDir() {
+  if (app.isPackaged) {
+    return path.dirname(process.execPath);
+  }
+  return path.resolve(__dirname, '..');
+}
+
+function stripUpdatedFromArgs(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = String(argv[i] || '');
+    if (arg.startsWith('--updated-from=')) continue;
+    if (arg === '--updated-from') {
+      i += 1;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+let desktopUpdateState = {
+  mode: 'desktop-release',
+  status: 'idle',
+  currentVersion: getCurrentAppVersion(),
+  stage: 'idle',
+  releaseUrl: DEFAULT_RELEASES_URL,
+  updatedFromVersion,
+};
+
+function broadcastUpdateState(nextState) {
+  desktopUpdateState = {
+    ...desktopUpdateState,
+    ...nextState,
+    mode: 'desktop-release',
+    currentVersion: nextState.currentVersion || getCurrentAppVersion(),
+    updatedFromVersion,
+  };
+  if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('simmaster:update-state', desktopUpdateState);
+  }
+  return desktopUpdateState;
+}
+
+async function runCheckForUpdates() {
+  if (updateInstallInFlight) {
+    return desktopUpdateState;
+  }
+  const currentVersion = getCurrentAppVersion();
+  broadcastUpdateState({
+    status: 'checking',
+    currentVersion,
+    stage: 'idle',
+    errorMessage: null,
+  });
+  try {
+    const result = await checkForReleaseUpdate({
+      currentVersion,
+      platform: process.platform,
+      arch: process.arch,
+    });
+    return broadcastUpdateState({
+      status: result.status,
+      currentVersion: result.currentVersion || currentVersion,
+      latestVersion: result.latestVersion,
+      tagName: result.tagName,
+      releaseUrl: result.releaseUrl || DEFAULT_RELEASES_URL,
+      releaseNotes: result.releaseNotes,
+      assetName: result.assetName ?? null,
+      assetUrl: result.assetUrl ?? null,
+      assetSizeBytes: result.assetSizeBytes ?? null,
+      sha256Url: result.sha256Url ?? null,
+      stage: 'idle',
+      downloadedBytes: 0,
+      totalBytes: result.assetSizeBytes ?? null,
+      percent: null,
+      bytesPerSec: null,
+      errorMessage: null,
+      fallbackManualPath: null,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendLog('WARN', `Release update check failed safely: ${msg}`);
+    return broadcastUpdateState({
+      status: 'offline',
+      currentVersion,
+      stage: 'idle',
+      errorMessage: null,
+    });
+  }
+}
+
+function triggerStartupUpdateCheckOnce() {
+  if (startupUpdateCheckStarted || cli.headlessCheck) return;
+  startupUpdateCheckStarted = true;
+  void runCheckForUpdates().catch(() => {});
+}
+
+async function runDownloadAndInstallUpdate() {
+  if (updateInstallInFlight) {
+    return { ok: false, error: 'Update already in progress', state: desktopUpdateState };
+  }
+  updateInstallInFlight = true;
+  try {
+    if (desktopUpdateState.status !== 'update-available' || !desktopUpdateState.assetUrl) {
+      await runCheckForUpdates();
+    }
+    if (desktopUpdateState.status !== 'update-available' || !desktopUpdateState.assetUrl) {
+      updateInstallInFlight = false;
+      return {
+        ok: false,
+        error: 'No downloadable release archive available for this platform.',
+        state: desktopUpdateState,
+      };
+    }
+
+    const installDir = resolveInstallDir();
+    const currentVersion = getCurrentAppVersion();
+    let lastEmitMs = 0;
+    let lastPhase = '';
+
+    broadcastUpdateState({
+      stage: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: desktopUpdateState.assetSizeBytes ?? null,
+      percent: 0,
+      bytesPerSec: 0,
+      errorMessage: null,
+      fallbackManualPath: null,
+    });
+
+    const staged = await downloadAndStageUpdate({
+      assetUrl: desktopUpdateState.assetUrl,
+      sha256Url: desktopUpdateState.sha256Url,
+      assetName: desktopUpdateState.assetName,
+      releaseUrl: desktopUpdateState.releaseUrl,
+      installDir,
+      onProgress: (ev) => {
+        const now = Date.now();
+        const phase = ev.phase || 'downloading';
+        const phaseChanged = phase !== lastPhase;
+        const completed = ev.percent === 100;
+        if (!phaseChanged && !completed && now - lastEmitMs < 80) {
+          return;
+        }
+        lastEmitMs = now;
+        lastPhase = phase;
+        broadcastUpdateState({
+          stage: phase,
+          downloadedBytes: ev.downloadedBytes,
+          totalBytes: ev.totalBytes,
+          percent: ev.percent,
+          bytesPerSec: ev.bytesPerSec,
+        });
+      },
+    });
+
+    if (!staged.ok && !staged.writable) {
+      updateInstallInFlight = false;
+      const state = broadcastUpdateState({
+        stage: 'readonly-fallback',
+        fallbackManualPath: staged.fallbackManualPath || null,
+        releaseUrl:
+          staged.manualDownloadUrl || desktopUpdateState.releaseUrl || DEFAULT_RELEASES_URL,
+        errorMessage: staged.error || 'Install directory is not writable.',
+      });
+      return {
+        ok: false,
+        writable: false,
+        fallbackManualPath: staged.fallbackManualPath || null,
+        state,
+      };
+    }
+
+    if (!staged.ok) {
+      updateInstallInFlight = false;
+      const fallbackUrl =
+        staged.fallbackManualUrl ||
+        staged.manualDownloadUrl ||
+        desktopUpdateState.releaseUrl ||
+        DEFAULT_RELEASES_URL;
+      const errMsg = staged.error || 'Update verification failed; please download manually.';
+      appendLog('WARN', `Auto-update refused (fail-closed): ${errMsg}`);
+      const state = broadcastUpdateState({
+        stage: 'error',
+        releaseUrl: fallbackUrl,
+        errorMessage: errMsg,
+      });
+      return {
+        ok: false,
+        sha256Verified: Boolean(staged.sha256Verified),
+        fallbackManualUrl: fallbackUrl,
+        error: errMsg,
+        state,
+      };
+    }
+
+    broadcastUpdateState({
+      stage: 'restarting',
+      percent: 100,
+      bytesPerSec: 0,
+      errorMessage: null,
+    });
+
+    const relaunchArgs = stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1)));
+    const swap = launchDetachedSwapUpdater({
+      installDir: staged.installDir,
+      stagedDir: staged.stagedDir,
+      exePath: process.execPath,
+      parentPid: process.pid,
+      platform: process.platform,
+      currentVersion,
+      relaunchArgs,
+    });
+    appendLog(
+      'INFO',
+      `Spawned detached swap updater (pid=${swap.pid ?? 'unknown'}): ${swap.scriptPath}`,
+    );
+
+    setTimeout(() => {
+      saveDesktopConfig(configDir, desktopConfig);
+      isQuitting = true;
+      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+        app.quit();
+      });
+    }, 150);
+
+    return {
+      ok: true,
+      restarting: true,
+      swapPid: swap.pid,
+      state: desktopUpdateState,
+    };
+  } catch (err) {
+    updateInstallInFlight = false;
+    const msg = err instanceof Error ? err.message : String(err);
+    appendLog('ERROR', `Auto-update failed: ${msg}`);
+    const state = broadcastUpdateState({
+      stage: 'error',
+      errorMessage: msg,
+    });
+    return { ok: false, error: msg, state };
+  }
+}
 
 // Collect initial deep links passed via CLI
 for (const rawLink of cli.deepLinks) {
   const parsed = parseDeepLinkUrl(rawLink);
-  if (parsed) pendingDeepLinks.push(parsed);
+  if (parsed) {
+    if (parsed.action === 'handoff') {
+      pendingIncomingHandoffs.push({
+        url: parsed.url,
+        params: parsed.params,
+        receivedAtMs: Date.now(),
+      });
+    } else {
+      pendingDeepLinks.push(parsed);
+    }
+  }
 }
 
 // Single-instance lock
@@ -117,18 +406,13 @@ if (!hasInstanceLock) {
 } else {
   app.on('second-instance', (_event, commandLine) => {
     const args = parseCliArgs(commandLine);
-    let silentBg = args.backgroundEngine;
     for (const raw of args.deepLinks) {
       const parsed = parseDeepLinkUrl(raw);
       if (parsed) {
-        if (parsed.backgroundEngine) silentBg = true;
         enqueueDeepLink(parsed);
       }
     }
     startEmbeddedEngineIfAvailable();
-    if (silentBg) {
-      return;
-    }
     focusMainWindow();
   });
 }
@@ -187,6 +471,19 @@ function registerProtocolClient() {
 }
 
 function enqueueDeepLink(parsed) {
+  if (parsed.action === 'handoff') {
+    const handoffEvent = {
+      url: parsed.url,
+      params: parsed.params,
+      receivedAtMs: Date.now(),
+    };
+    if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('simmaster:incoming-handoff', handoffEvent);
+    } else {
+      pendingIncomingHandoffs.push(handoffEvent);
+    }
+    return;
+  }
   if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('simmaster:deep-link', parsed);
   } else {
@@ -200,10 +497,13 @@ function flushPendingDeepLinks() {
     const next = pendingDeepLinks.shift();
     mainWindow.webContents.send('simmaster:deep-link', next);
   }
+  while (pendingIncomingHandoffs.length > 0) {
+    const nextHandoff = pendingIncomingHandoffs.shift();
+    mainWindow.webContents.send('simmaster:incoming-handoff', nextHandoff);
+  }
 }
 
 function focusMainWindow() {
-  launchedSilentBg = false;
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
     return;
@@ -211,6 +511,9 @@ function focusMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  if (typeof mainWindow.moveTop === 'function') {
+    mainWindow.moveTop();
+  }
 }
 
 function resolveBundledRoots() {
@@ -532,9 +835,6 @@ function getTargetRefreshRate() {
 }
 
 function createMainWindow() {
-  if (!cli.headlessCheck) {
-    launchedSilentBg = false;
-  }
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
 
   const windowIcon = resolveWindowIconPath();
@@ -622,7 +922,9 @@ function createMainWindow() {
           app.exit(0);
         });
       }, 250);
+      return;
     }
+    triggerStartupUpdateCheckOnce();
   });
 
   const entryUrl = resolveWebEntryUrl();
@@ -731,11 +1033,15 @@ function registerIpcHandlers() {
 
   ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
     const { shmName, width, height, slotBytes, options = {} } = payload;
-    const ok = shmReader.open(shmName, Number(width), Number(height), Number(slotBytes), options);
+    // Skip redundant main-process CPU BGRA->RGBA swizzle by default: SimRenderShmBackend
+    // swizzles BGRA8 on the GPU via WebGL2 (`uSwapBR`) at zero CPU cost.
+    const resolvedOptions = { convertToRgba: false, ...options };
+    const ok = shmReader.open(shmName, Number(width), Number(height), Number(slotBytes), resolvedOptions);
     if (!ok) {
       return { ok: false, error: shmReader.lastError, status: shmReader.getStatus() };
     }
-    const fps = Number(options.targetFps) || getTargetRefreshRate();
+    const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
+    shmTargetFps = fps;
     shmReader.startFrameLoop((frame) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('simmaster:shm-frame', frame);
@@ -750,6 +1056,57 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
+
+  ipcMain.on('simmaster:simrender-frame-state', (_event, frame) => {
+    if (!frame || typeof frame !== 'object') return;
+    lastSimRenderFrameState = frame;
+  });
+
+  ipcMain.handle('simmaster:simrender-configure', async (_event, cfg = {}) => {
+    if (!cfg || typeof cfg !== 'object') {
+      return { ok: false, error: 'Invalid SimRender configuration payload.' };
+    }
+    lastSimRenderConfig = {
+      width: Number(cfg.width) || 1280,
+      height: Number(cfg.height) || 720,
+      arenaId: typeof cfg.arenaId === 'string' ? cfg.arenaId : undefined,
+      venueId: typeof cfg.venueId === 'string' ? cfg.venueId : undefined,
+      quality: cfg.quality && typeof cfg.quality === 'object' ? cfg.quality : undefined,
+    };
+
+    const requestedMaxFps = Number(lastSimRenderConfig.quality?.maxFps);
+    const desiredFps =
+      Number.isFinite(requestedMaxFps) && requestedMaxFps >= 24
+        ? Math.max(24, Math.min(144, Math.round(requestedMaxFps)))
+        : getTargetRefreshRate();
+
+    if (shmReader.isOpen && desiredFps !== shmTargetFps) {
+      shmTargetFps = desiredFps;
+      shmReader.startFrameLoop((frame) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('simmaster:shm-frame', frame);
+        }
+      }, desiredFps);
+    }
+
+    return {
+      ok: true,
+      engineWsUrl: engineEndpoint.wsUrl,
+      engineRunning: engineEndpoint.running,
+      shmOpen: shmReader.isOpen,
+      targetFps: desiredFps,
+      hasFrameState: lastSimRenderFrameState !== null,
+      config: lastSimRenderConfig,
+    };
+  });
+
+  ipcMain.on('simmaster:simrender-ray-fallback-notify', (_event, fallbackEvent) => {
+    if (!fallbackEvent || typeof fallbackEvent !== 'object') return;
+    appendLog('WARN', `[SimRender] Hardware ray tracing fallback: ${fallbackEvent.reason || 'unknown'}`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('simmaster:simrender-ray-fallback', fallbackEvent);
+    }
+  });
 
   ipcMain.handle('simmaster:toggle-fullscreen', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return { fullscreen: false };
@@ -768,9 +1125,42 @@ function registerIpcHandlers() {
     event.returnValue = resolveSystemUsername();
   });
 
+  ipcMain.handle('simmaster:get-update-state', async () => desktopUpdateState);
+
+  ipcMain.handle('simmaster:check-for-updates', async () => runCheckForUpdates());
+
+  ipcMain.handle('simmaster:download-and-install-update', async () =>
+    runDownloadAndInstallUpdate(),
+  );
+
+  ipcMain.handle('simmaster:open-manual-download', async (_event, rawUrl) => {
+    const candidate =
+      typeof rawUrl === 'string' && rawUrl.trim()
+        ? rawUrl.trim()
+        : desktopUpdateState.releaseUrl || DEFAULT_RELEASES_URL;
+    const safeUrl = /^https?:\/\//i.test(candidate) ? candidate : DEFAULT_RELEASES_URL;
+    try {
+      await shell.openExternal(safeUrl);
+      return { ok: true, url: safeUrl };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog('WARN', `Failed to open manual download URL (${safeUrl}): ${msg}`);
+      return { ok: false, url: safeUrl, error: msg };
+    }
+  });
+
+  ipcMain.on('simmaster:handoff-ack', (_event, handoffId) => {
+    appendLog('INFO', `Incoming handoff acknowledged by renderer: ${String(handoffId || '')}`);
+    focusMainWindow();
+  });
+
   ipcMain.on('simmaster:renderer-ready', () => {
     rendererReady = true;
     flushPendingDeepLinks();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('simmaster:update-state', desktopUpdateState);
+    }
+    triggerStartupUpdateCheckOnce();
   });
 }
 
@@ -782,14 +1172,22 @@ if (hasInstanceLock) {
     registerIpcHandlers();
     startEmbeddedEngineIfAvailable();
 
-    const triggeredSilent =
-      cli.backgroundEngine || pendingDeepLinks.some((d) => d.backgroundEngine);
-    launchedSilentBg = triggeredSilent;
-    if (!triggeredSilent || cli.headlessCheck) {
-      createMainWindow();
-    } else {
-      appendLog('INFO', 'Launched in silent --background-engine mode.');
-    }
+    const installDir = resolveInstallDir();
+    void cleanupUpdateBackup(installDir)
+      .then((res) => {
+        if (updatedFromVersion || res.cleanedBackup || res.cleanedStaging) {
+          appendLog(
+            'INFO',
+            `Startup update cleanup (updatedFrom=${updatedFromVersion || 'none'}): backup=${res.cleanedBackup}, staging=${res.cleanedStaging}`,
+          );
+        }
+        if (res.errors.length > 0) {
+          appendLog('WARN', `Startup update cleanup warnings: ${res.errors.join('; ')}`);
+        }
+      })
+      .catch(() => {});
+
+    createMainWindow();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -812,7 +1210,7 @@ if (hasInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (!isMac && !launchedSilentBg) {
+    if (!isMac) {
       app.quit();
     }
   });

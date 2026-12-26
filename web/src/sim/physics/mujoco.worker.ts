@@ -11,6 +11,7 @@ import {
   type WorkerStateResponse,
   type WorkerStepRequest,
 } from './MujocoDirectCore';
+import { collectColliderTransferables } from './ArenaBallisticsCollider';
 
 export type {
   MujocoWorkerInbound,
@@ -30,12 +31,23 @@ self.onmessage = (ev: MessageEvent<MujocoWorkerInbound>) => {
   switch (msg.type) {
     case 'load-scene':
       void engine.loadScene(msg).then((resp) => {
-        self.postMessage(resp);
+        const transferables = collectColliderTransferables(resp.arenaCollider);
+        if (transferables.length > 0) {
+          self.postMessage(resp, transferables);
+        } else {
+          self.postMessage(resp);
+        }
       });
       break;
     case 'step': {
       const resp = engine.step(msg);
-      if (resp) self.postMessage(resp);
+      if (resp) {
+        if (resp.dynamicPropTransforms?.buffer instanceof ArrayBuffer) {
+          self.postMessage(resp, [resp.dynamicPropTransforms.buffer]);
+        } else {
+          self.postMessage(resp);
+        }
+      }
       break;
     }
     case 'set-pose':

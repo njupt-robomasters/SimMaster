@@ -50,12 +50,16 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     return output;
 }
 float4 RestingPS(ProjectileVertex input) : SV_Target {
-    float r2 = dot(input.uv, input.uv);
-    clip(1.0 - r2);
+    float r = length(input.uv);
+    float edge = max(fwidth(r), 0.015);
+    float coverage = saturate((1.0 - r) / edge + 0.5);
+    clip(coverage - 0.002);
+    float2 clampedUv = r > 1.0 ? input.uv / r : input.uv;
+    float r2 = saturate(dot(clampedUv, clampedUv));
     float z = sqrt(saturate(1.0 - r2));
-    float3 n = now.right.xyz * input.uv.x + now.up.xyz * input.uv.y - now.forward.xyz * z;
+    float3 n = now.right.xyz * clampedUv.x + now.up.xyz * clampedUv.y - now.forward.xyz * z;
     float diffuse = 0.22 + 0.78 * saturate(dot(n, normalize(float3(-0.25, 1, -0.18))) * 0.8 + 0.2);
-    return float4(float3(73, 78, 41) * diffuse + input.colorAndIntensity.rgb * input.state.y, 1);
+    return float4(float3(73, 78, 41) * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
 }
 
 float4 ProjectilePS(ProjectileVertex input) : SV_Target {

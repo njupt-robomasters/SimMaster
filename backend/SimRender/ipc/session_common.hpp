@@ -58,6 +58,7 @@ struct CliArgs {
     std::filesystem::path configDir;
     std::filesystem::path logDir;
     std::filesystem::path cacheDir;
+    std::filesystem::path assetsDir;
     bool hasLogLevel = false;
     LogLevel logLevel = LogLevel::Info;
     int logMaxMb = -1;

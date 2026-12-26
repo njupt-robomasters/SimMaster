@@ -591,6 +591,22 @@ void PropState::applyJson(const simrender::json::Value &params) {
         const double d = v->asDouble(base[1].opening);
         if (std::isfinite(d)) { base[1].opening = std::clamp(d, 0.0, 1.0); base[1].direction = 0; base[1].preset = -1; }
     }
+    if (auto *v = params.find("redBaseOffsetMm")) {
+        const double d = v->asDouble(base[0].offsetMm);
+        if (std::isfinite(d)) { base[0].offsetMm = std::clamp(d, -280.0, 280.0); base[0].preset = -1; }
+    }
+    if (auto *v = params.find("blueBaseOffsetMm")) {
+        const double d = v->asDouble(base[1].offsetMm);
+        if (std::isfinite(d)) { base[1].offsetMm = std::clamp(d, -280.0, 280.0); base[1].preset = -1; }
+    }
+    if (auto *v = params.find("redStationDoor")) {
+        const double d = v->asDouble(station[0].door);
+        if (std::isfinite(d)) { station[0].door = std::clamp(d, 0.0, 1.0); station[0].direction = 0; station[0].preset = -1; }
+    }
+    if (auto *v = params.find("blueStationDoor")) {
+        const double d = v->asDouble(station[1].door);
+        if (std::isfinite(d)) { station[1].door = std::clamp(d, 0.0, 1.0); station[1].direction = 0; station[1].preset = -1; }
+    }
 
     auto finiteClamp = [](const simrender::json::Value *val, double fallback, double lo, double hi) -> double {
         if (!val) return fallback;

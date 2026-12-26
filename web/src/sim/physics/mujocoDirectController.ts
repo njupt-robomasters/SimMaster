@@ -100,6 +100,8 @@ export function applyDirectController(
 
   const effectiveSpinRate = req.spinRateRadS ?? cfg.spinTopRateRadS;
   const effectiveMoveSpeed = req.maxSpeedMps ?? cfg.maxSpeedMps;
+  const effectiveSpinAccel = Math.max(5, req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2 ?? 100);
+  const maxFollowRate = Math.max(cfg.chassisFollowMaxRateRadS ?? 14, effectiveSpinRate, 12);
   const mu = clamp(req.wheelFriction ?? DEFAULT_WHEEL_FRICTION, 0.1, 3.0);
 
   const wasSpinning = state.isSpinning;
@@ -112,6 +114,9 @@ export function applyDirectController(
         : 0;
   state.isSpinning = effectiveSpinRate > 0 && requestedDir !== 0;
   state.spinDirection = state.isSpinning ? requestedDir : 0;
+  if (state.isSpinning) {
+    state.followYawRateRadS = 0;
+  }
 
   let inFwd = driveActive ? clamp(req.moveForward, -1, 1) : 0;
   let inRight = driveActive ? clamp(req.moveRight, -1, 1) : 0;
@@ -124,7 +129,9 @@ export function applyDirectController(
 
   const wishLen = Math.hypot(inFwd, inRight);
   const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
-  const turn = state.isSpinning ? 0 : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu);
+  const turn = state.isSpinning
+    ? 0
+    : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
 
   const qOff = bindings.rootQposAdr;
   const dOff = bindings.rootDofAdr;
@@ -134,11 +141,16 @@ export function applyDirectController(
   const rollRight = Math.atan2(rm[7], rm[8]);
 
   const moveRefYaw = followWheels && !state.isSpinning ? yaw : req.gimbalWorldYawRad;
+  const yawAlignRem = Math.abs(ieeeRemainder(targetYaw - yaw, TWO_PI));
+  const alignDriveScale =
+    followWheels && !state.isSpinning && yawAlignRem > 0.05
+      ? clamp(Math.cos(yawAlignRem), 0, 1)
+      : 1;
   const fwdX = Math.cos(moveRefYaw);
   const fwdY = Math.sin(moveRefYaw);
   const normDenom = Math.max(1, wishLen);
-  const wishX = (fwdX * inFwd + fwdY * inRight) / normDenom;
-  const wishY = (fwdY * inFwd - fwdX * inRight) / normDenom;
+  const wishX = ((fwdX * inFwd + fwdY * inRight) / normDenom) * alignDriveScale;
+  const wishY = ((fwdY * inFwd - fwdX * inRight) / normDenom) * alignDriveScale;
 
   // Passive lateral tire constraint / transverse slip brake
   if (!state.isSpinning && guard.isGrounded && guard.wallGraceSeconds <= 0 && (hasMove || followWheels)) {
@@ -168,12 +180,14 @@ export function applyDirectController(
   const liftN = bindings.legs.length > 0 ? applySuspension(ctx, req.legStance ?? 'middle', dt) : 0;
   applyGimbalAndFold(ctx, req, dt, yaw, targetYaw, turn, wxB, wyB, wzB, rm);
 
-  // Body-frame upright roly-poly PD stabilizer + yaw servo
-  let tauXBody = clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0);
-  let tauYBody = clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0);
+  // Body-frame upright roly-poly PD stabilizer strictly for 2-wheel balance wheel-leg robots;
+  // rigid multi-wheel chassis rest naturally on steep arena slopes without artificial wheel lift.
+  const isBalanceWheelLeg = bindings.legs.length > 0 && bindings.wheels.length <= 2;
+  let tauXBody = isBalanceWheelLeg ? clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0) : 0;
+  let tauYBody = isBalanceWheelLeg ? clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0) : 0;
   const targetWz = state.spinDirection * effectiveSpinRate;
   const maxYawTorque =
-    bindings.yawInertiaKgM2 * (req.spinAccelRadS2 ?? cfg.spinTopAccelRadS2) * effectiveAccelScale;
+    bindings.yawInertiaKgM2 * effectiveSpinAccel * effectiveAccelScale;
   let tauZBody = clamp(
     (bindings.yawInertiaKgM2 * (targetWz - wzB)) / 0.012,
     -maxYawTorque,
@@ -372,14 +386,20 @@ function applyGimbalAndFold(
   }
 }
 
-/** 1:1 port of native `FollowAim` (`WheelLeg.cs`). */
+/**
+ * Smooth chassis yaw alignment governed by `spinAccelRadS2` (time-optimal brake curve,
+ * zero overshoot, with crisp fine-aim snap when already aligned).
+ */
 function followAim(
   ctx: DirectControllerContext,
   targetYaw: number,
   redirect: boolean,
   mu: number,
+  dt: number,
+  spinAccelRadS2: number,
+  maxFollowRateRadS: number,
 ): number {
-  const { mj, model, data, bindings, guard, playableBounds } = ctx;
+  const { mj, model, data, bindings, guard, state, playableBounds } = ctx;
   const { qpos, qvel } = data;
   const qOff = bindings.rootQposAdr + 3;
   const w = qpos[qOff + 0];
@@ -387,9 +407,43 @@ function followAim(
   const y = qpos[qOff + 2];
   const z = qpos[qOff + 3];
   const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
-  let delta = ieeeRemainder(targetYaw - yaw, TWO_PI);
+  const delta = ieeeRemainder(targetYaw - yaw, TWO_PI);
   qvel[bindings.rootDofAdr + 5] = 0;
-  if (Math.abs(delta) < 1e-9) return 0;
+
+  const spinAccel = Math.max(5, spinAccelRadS2);
+  const dv = spinAccel * dt;
+
+  if (Math.abs(delta) < 1e-9) {
+    state.followYawRateRadS = moveToward(state.followYawRateRadS, 0, dv);
+    return 0;
+  }
+
+  const prevRate = state.followYawRateRadS;
+  let stepDelta: number;
+  if (Math.abs(delta) < 0.035 && Math.abs(prevRate) <= 0.05) {
+    // Fine manual mouse tracking when already aligned: snap crisply without sluggishness
+    stepDelta = delta;
+    state.followYawRateRadS = moveToward(prevRate, 0, dv);
+  } else {
+    const brakeRate =
+      Math.sqrt(2 * spinAccel * Math.abs(delta) + (dv * dv) / 4) - dv / 2;
+    const desiredRate =
+      Math.sign(delta) * Math.min(maxFollowRateRadS, Math.max(0, brakeRate));
+    const rate = clamp(desiredRate, prevRate - dv, prevRate + dv);
+    const rawStep = rate * dt;
+    if (Math.sign(rate) === Math.sign(delta) && Math.abs(rawStep) >= Math.abs(delta)) {
+      stepDelta = delta;
+      state.followYawRateRadS = 0;
+    } else if (Math.abs(delta) < 0.002 && Math.abs(rate) <= dv * 1.5) {
+      stepDelta = delta;
+      state.followYawRateRadS = 0;
+    } else {
+      stepDelta = clamp(rawStep, -Math.abs(delta), Math.abs(delta));
+      state.followYawRateRadS = rate;
+    }
+  }
+
+  if (Math.abs(stepDelta) < 1e-9) return 0;
 
   const rotateQuat = (angle: number) => {
     const s = Math.sin(0.5 * angle);
@@ -400,32 +454,34 @@ function followAim(
     qpos[qOff + 3] = c * z + s * w;
   };
 
-  if (Math.abs(delta) < 0.002) {
-    rotateQuat(delta);
+  let appliedDelta = stepDelta;
+  if (Math.abs(appliedDelta) < 0.002) {
+    rotateQuat(appliedDelta);
     mj.mj_fwdPosition(model, data);
   } else {
-    const steps = playableBounds.isInfinite ? 1 : Math.ceil(Math.abs(delta) / 0.08);
+    const steps = playableBounds.isInfinite ? 1 : Math.ceil(Math.abs(appliedDelta) / 0.08);
     for (let i = 1; i <= steps; i++) {
-      rotateQuat((delta * i) / steps);
+      rotateQuat((appliedDelta * i) / steps);
       mj.mj_fwdPosition(model, data);
       if (!isTurnBlocked(model, data, bindings.ownedBodyIds)) continue;
-      delta = (delta * (i - 1)) / steps;
-      rotateQuat(delta);
+      appliedDelta = (appliedDelta * (i - 1)) / steps;
+      rotateQuat(appliedDelta);
       mj.mj_fwdPosition(model, data);
+      state.followYawRateRadS = 0;
       break;
     }
   }
 
-  if (redirect && guard.isGrounded && guard.wallGraceSeconds <= 0) {
-    const s = Math.sin(delta);
-    const c = Math.cos(delta);
+  if (redirect && guard.isGrounded && guard.wallGraceSeconds <= 0 && Math.abs(appliedDelta) > 1e-9) {
+    const s = Math.sin(appliedDelta);
+    const c = Math.cos(appliedDelta);
     const grip = Math.min(1, mu / DEFAULT_WHEEL_FRICTION);
     const vx = qvel[bindings.rootDofAdr + 0];
     const vy = qvel[bindings.rootDofAdr + 1];
     qvel[bindings.rootDofAdr + 0] = vx + grip * (c * vx - s * vy - vx);
     qvel[bindings.rootDofAdr + 1] = vy + grip * (s * vx + c * vy - vy);
   }
-  return delta;
+  return appliedDelta;
 }
 
 /** 1:1 port of native `ApplySuspension` (`WheelLeg.cs`). */

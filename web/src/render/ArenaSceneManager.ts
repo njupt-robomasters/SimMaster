@@ -208,6 +208,20 @@ const OUTPOST_ARMOR_STICKERS: StickerPlacement[] = [
 const HIDDEN_VENUE_MATERIALS = new Set(['Venue lamp housings', 'Broadcast ceiling panels']);
 const DEVICE_PROP_JOINT_RE = /^joint_(\d+)$/;
 
+export const STATION_CHAMBER_LAMP_MAX_INTENSITY = 0.95;
+export const STATION_CHAMBER_LAMP_DISTANCE = 1.25;
+export const STATION_CHAMBER_LAMP_DECAY = 2.0;
+
+/**
+ * Smoothly gate unshadowed dart-station chamber PointLights by door opening so closed doors
+ * emit strictly 0 intensity (zero warm light bleed through solid doors/walls) while open
+ * chambers receive tightly confined interior warmth (`distance <= 1.35 m`).
+ */
+export function computeStationChamberLampIntensity(doorOpen: number): number {
+  const clamped = THREE.MathUtils.clamp(Number.isFinite(doorOpen) ? doorOpen : 0, 0, 1);
+  return STATION_CHAMBER_LAMP_MAX_INTENSITY * THREE.MathUtils.smoothstep(clamped, 0.04, 0.45);
+}
+
 export interface DetachedDevicePropJoint {
   node: THREE.Object3D;
   wrapper: THREE.Group;
@@ -740,10 +754,12 @@ export class ArenaSceneManager {
     () => new THREE.Matrix4(),
   );
   private propLightTargets: ArenaPropLightTarget[] = [];
+  private stationChamberLamps: { red: THREE.PointLight | null; blue: THREE.PointLight | null } = {
+    red: null,
+    blue: null,
+  };
   private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
   private energyRunePatterns: EnergyRunePatternTextures | null = null;
-  private redBaseCoreLight: THREE.PointLight | null = null;
-  private blueBaseCoreLight: THREE.PointLight | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
 
   private courtMaterials: EnvMapBindableMaterial[] = [];
@@ -1187,29 +1203,37 @@ export class ArenaSceneManager {
       }
     }
 
-    // Mount subtle local non-shadow-casting LED bounce & chamber interior lights
-    // matching SimRender/shaders/lighting.hlsli:289-292 & real venue Base crystal inner-petal illumination.
-    if (baseGltf) {
-      const redBounce = new THREE.PointLight(0xff2214, 0.4, 2.0, 2.2);
-      redBounce.position.set(11.611, 0.88, 0);
-      redBounce.castShadow = false;
-      this.propsGroup.add(redBounce);
-      this.redBaseCoreLight = redBounce;
-
-      const blueBounce = new THREE.PointLight(0x1455ff, 0.4, 2.0, 2.2);
-      blueBounce.position.set(-11.611, 0.88, 0);
-      blueBounce.castShadow = false;
-      this.propsGroup.add(blueBounce);
-      this.blueBaseCoreLight = blueBounce;
-    }
-
+    // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
+    // an unshadowed PointLight so light never bleeds through solid housings onto lower armor plates,
+    // white Base stickers, dart crown underside, or concrete plinth — matching SimRender/assets/asset.cpp:271
+    // and real RMUC Base photography). Both chamber lamps start at intensity 0 and open smoothly with
+    // `stationDoorOpenRed` / `stationDoorOpenBlue` inside a tight <= 1.35 m chamber cutoff so zero
+    // warm light bleeds through closed dart doors or solid exterior walls.
     if (stationGltf) {
-      for (const sign of [1, -1] as const) {
-        const chamberLamp = new THREE.PointLight(0xfff0dd, 1.05, 2.8, 1.9);
-        chamberLamp.position.set(sign * 12.96, 0.94, sign * 6.71);
-        chamberLamp.castShadow = false;
-        this.propsGroup.add(chamberLamp);
-      }
+      const redLamp = new THREE.PointLight(
+        0xfff0dd,
+        0,
+        STATION_CHAMBER_LAMP_DISTANCE,
+        STATION_CHAMBER_LAMP_DECAY,
+      );
+      redLamp.name = 'StationChamberLamp_Red';
+      redLamp.position.set(12.96, 0.94, 6.71);
+      redLamp.castShadow = false;
+
+      const blueLamp = new THREE.PointLight(
+        0xfff0dd,
+        0,
+        STATION_CHAMBER_LAMP_DISTANCE,
+        STATION_CHAMBER_LAMP_DECAY,
+      );
+      blueLamp.name = 'StationChamberLamp_Blue';
+      blueLamp.position.set(-12.96, 0.94, -6.71);
+      blueLamp.castShadow = false;
+
+      this.stationChamberLamps.red = redLamp;
+      this.stationChamberLamps.blue = blueLamp;
+      this.propsGroup.add(redLamp, blueLamp);
+      this.disposableArenaResources.push(redLamp, blueLamp);
     }
 
     await this.mountArenaStickers(arenaDir, epoch);
@@ -1741,16 +1765,15 @@ export class ArenaSceneManager {
         this.energyRunePatterns,
       );
     }
-    const baseMaxHp = Math.max(1, this.propHpTracker.baseMaxHp);
-    if (this.redBaseCoreLight) {
-      const frac = THREE.MathUtils.clamp(props.redBaseHp / baseMaxHp, 0, 1);
-      const open = THREE.MathUtils.clamp(props.redBaseOpening, 0, 1);
-      this.redBaseCoreLight.intensity = frac > 0 ? (0.04 + 2.4 * open) * frac : 0;
+    if (this.stationChamberLamps.red) {
+      this.stationChamberLamps.red.intensity = computeStationChamberLampIntensity(
+        props.stationDoorOpenRed,
+      );
     }
-    if (this.blueBaseCoreLight) {
-      const frac = THREE.MathUtils.clamp(props.blueBaseHp / baseMaxHp, 0, 1);
-      const open = THREE.MathUtils.clamp(props.blueBaseOpening, 0, 1);
-      this.blueBaseCoreLight.intensity = frac > 0 ? (0.04 + 2.4 * open) * frac : 0;
+    if (this.stationChamberLamps.blue) {
+      this.stationChamberLamps.blue.intensity = computeStationChamberLampIntensity(
+        props.stationDoorOpenBlue,
+      );
     }
 
     // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
@@ -1787,10 +1810,10 @@ export class ArenaSceneManager {
 
     this.propAssembly = null;
     this.propLightTargets = [];
+    this.stationChamberLamps.red = null;
+    this.stationChamberLamps.blue = null;
     this.propHpTracker = { baseMaxHp: 5000, outpostMaxHp: 1000 };
     this.energyRunePatterns = null;
-    this.redBaseCoreLight = null;
-    this.blueBaseCoreLight = null;
     this.courtMaterials = [];
     this.venueMaterials = [];
     this.propMaterials = [];

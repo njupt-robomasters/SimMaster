@@ -106,8 +106,8 @@ function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   };
 }
 
-describe('TopScoreboardBar Row 1 Unified Bottom Baseline & Row 2 Control/Gold Hierarchy', () => {
-  it('aligns Row 1 to a unified bottom baseline (h-[84px] items-end) with zero descending staircase offsets', () => {
+describe('TopScoreboardBar Row 1 Unified Horizontal Axis & Row 2 Control/Gold Hierarchy', () => {
+  it('aligns Row 1 to a unified horizontal centerline (centerY=40, collinear 32px Base & Outpost HP bars) with zero descending staircase offsets', () => {
     const html = renderToStaticMarkup(
       React.createElement(TopScoreboardBar, {
         snapshot: makeSnapshot(),
@@ -120,31 +120,36 @@ describe('TopScoreboardBar Row 1 Unified Bottom Baseline & Row 2 Control/Gold Hi
       }),
     );
 
-    // Row 1 unified baseline container & 12px vertical gap to Row 2
+    // Row 1 compact 70px container with centered 60px wings (centerY=40) & 10px gap to Row 2
     expect(html).toContain('data-scoreboard-row1="true"');
-    expect(html).toContain('h-[84px] items-end justify-center');
-    expect(html).toContain('gap-[12px]');
+    expect(html).toContain('h-[70px] items-end justify-center');
+    expect(html).toContain('data-scoreboard-wing="red"');
+    expect(html).toContain('data-scoreboard-wing="blue"');
+    expect(html).toContain('h-[60px] items-center');
+    expect(html).toContain('gap-[10px]');
 
     // Legacy descending staircase top-margins completely eliminated
     expect(html).not.toContain('mt-[16px]');
     expect(html).not.toContain('mt-[40px]');
     expect(html).not.toContain('mt-[46px]');
 
-    // Outpost cluster bottom-aligned, 46x46 compact ring, zero obsolete 2026 rebuild copy
+    // Outpost cluster centered on horizontal axis with floating label above bar, 46x46 compact ring, zero obsolete 2026 rebuild copy
     expect(html).toContain('data-outpost-cluster="red"');
     expect(html).toContain('data-outpost-cluster="blue"');
+    expect(html).toContain('data-outpost-label="red"');
+    expect(html).toContain('data-outpost-label="blue"');
     expect(html).not.toContain('剩余重建次数');
 
-    // Emblems 66x66 bottom-aligned & Base HP 36px with golden invincible shimmer intact and -7px emblem overlap
+    // Emblems 56x56 centered on axis, Base HP (252x32) & Outpost HP (108x32) strictly collinear at height:32px with golden invincible shimmer intact
     expect(html).toContain('data-team-emblem="red"');
-    expect(html).toContain('h-[66px] w-[66px]');
-    expect(html).toContain('-mr-[7px]');
-    expect(html).toContain('-ml-[7px]');
+    expect(html).toContain('h-[56px] w-[56px]');
+    expect(html).toContain('-mr-[9px]');
+    expect(html).toContain('-ml-[9px]');
     expect(html).toContain('data-base-invincible="true"');
-    expect(html).toContain('height:36px');
+    expect(html.match(/height:32px/g)?.length).toBe(4);
   });
 
-  it('renders OfficialScoreboardPlateSvg flush at y=84 wings and y=86 clock with zero dead SVG vertical padding', () => {
+  it('renders OfficialScoreboardPlateSvg at sleek 296x70 with narrow crown cap clearing emblems and wings centered at y=40', () => {
     const html = renderToStaticMarkup(
       React.createElement(OfficialScoreboardPlateSvg, {
         redScore: 2,
@@ -158,10 +163,10 @@ describe('TopScoreboardBar Row 1 Unified Bottom Baseline & Row 2 Control/Gold Hi
       }),
     );
 
-    expect(html).toContain('width="316"');
-    expect(html).toContain('height="86"');
-    expect(html).toContain('viewBox="0 0 316 86"');
-    expect(html).toContain('-mb-[2px]');
+    expect(html).toContain('width="296"');
+    expect(html).toContain('height="70"');
+    expect(html).toContain('viewBox="0 0 296 70"');
+    expect(html).toContain('points="48,0 248,0 236,16 60,16"');
     expect(html).toContain('data-score-wing="red"');
     expect(html).toContain('data-score-wing="blue"');
     expect(html).toContain('data-score-clock-plate="true"');

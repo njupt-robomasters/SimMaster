@@ -122,7 +122,9 @@ float sampleRasterAo(int3 px, float viewZ, float3 N) {
 float4 shadeSurface(Vertex v,GBuffer surface) {
     int3 px=int3(v.pos.xy,0);
     float2 uv=v.pos.xy*lens.zw;
-    float3 N=surface.normal.xyz, V=safeUnit(now.eye.xyz-v.p,N);
+    float3 Nraw=surface.normal.xyz;
+    float3 dNdxRaw=ddx(Nraw), dNdyRaw=ddy(Nraw);
+    float3 N=Nraw, V=safeUnit(now.eye.xyz-v.p,N);
     // The CAD asset includes two-sided plates. Shade the visible side of
     // each plate consistently with the normal used by the ray pass.
     if (dot(N,V)<0) N=-N;
@@ -131,7 +133,9 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         float variance=dot(ddx(N),ddx(N))+dot(ddy(N),ddy(N));
         rough=sqrt(min(1.,rough*rough+min(.14,.25*variance)));
     } else {
-        rough=filteredRoughness(rough,ddx(N),ddy(N));
+        // Evaluate normal variance BEFORE the two-sided flip so thin double-sided
+        // CAD silhouettes never spike ddx(N) to 2.0 across a 2x2 pixel quad.
+        rough=filteredRoughness(rough,dNdxRaw,dNdyRaw);
     }
     float3 base=surface.base.rgb, R=reflect(-V,N);
     float nv=saturate(dot(N,V));

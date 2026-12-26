@@ -264,7 +264,7 @@ export function TopScoreboardBar({
       <div
         className="pointer-events-none absolute inset-x-0 top-0"
         style={{
-          height: Math.round(196 * hudScale),
+          height: Math.round(184 * hudScale),
           background:
             'linear-gradient(180deg, rgba(10,15,22,0.77) 0%, rgba(14,20,30,0.40) 58%, rgba(14,20,30,0) 100%)',
         }}
@@ -283,34 +283,36 @@ export function TopScoreboardBar({
         hudScale={hudScale}
       />
 
-      {/* Main 2027 official top scoreboard (Row 1 unified bottom baseline y=84 @ 1080p) */}
+      {/* Main 2027 official top scoreboard (Row 1 unified horizontal axis centerY=40, total width ~1194px @ 1080p) */}
       {!collapsed && (
         <div
-          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[12px]"
+          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[10px]"
           style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
           data-official-scoreboard
         >
           {/* Row A: Outpost | Base HP | Emblem | Scoreboard Plate | Emblem | Base HP | Outpost */}
-          <div className="flex h-[84px] items-end justify-center" data-scoreboard-row1="true">
-            {is7v7 && (
-              <OutpostCluster
+          <div className="flex h-[70px] items-end justify-center" data-scoreboard-row1="true">
+            <div className="flex h-[60px] items-center" data-scoreboard-wing="red">
+              {is7v7 && (
+                <OutpostCluster
+                  team="red"
+                  hp={snapshot.redOutpostHp}
+                  territory={redOutpostTerritory}
+                  canEdit={canManageRoom}
+                  onEdit={(rect) => openValueEditorAt('red-outpost-hp', rect)}
+                />
+              )}
+
+              <BaseMetricBar
                 team="red"
-                hp={snapshot.redOutpostHp}
-                territory={redOutpostTerritory}
+                metric={redMetric}
+                showInvincible={(is7v7 || isFreeRoam) && (snapshot.redOutpostHp > 0 || isFreeRoam) && !redOutpostTemp}
                 canEdit={canManageRoom}
-                onEdit={(rect) => openValueEditorAt('red-outpost-hp', rect)}
+                onEdit={(rect) => openValueEditorAt('red-base-hp', rect)}
               />
-            )}
 
-            <BaseMetricBar
-              team="red"
-              metric={redMetric}
-              showInvincible={(is7v7 || isFreeRoam) && (snapshot.redOutpostHp > 0 || isFreeRoam) && !redOutpostTemp}
-              canEdit={canManageRoom}
-              onEdit={(rect) => openValueEditorAt('red-base-hp', rect)}
-            />
-
-            <TeamEmblem team="red" imgError={redEmblemErr} onImgError={() => setRedEmblemErr(true)} />
+              <TeamEmblem team="red" imgError={redEmblemErr} onImgError={() => setRedEmblemErr(true)} />
+            </div>
 
             <OfficialScoreboardPlateSvg
               redScore={snapshot.redScore}
@@ -324,25 +326,27 @@ export function TopScoreboardBar({
               onRightClickRegion={(region, rect) => openValueEditorAt(region, rect)}
             />
 
-            <TeamEmblem team="blue" imgError={blueEmblemErr} onImgError={() => setBlueEmblemErr(true)} />
+            <div className="flex h-[60px] items-center" data-scoreboard-wing="blue">
+              <TeamEmblem team="blue" imgError={blueEmblemErr} onImgError={() => setBlueEmblemErr(true)} />
 
-            <BaseMetricBar
-              team="blue"
-              metric={blueMetric}
-              showInvincible={(is7v7 || isFreeRoam) && (snapshot.blueOutpostHp > 0 || isFreeRoam) && !blueOutpostTemp}
-              canEdit={canManageRoom}
-              onEdit={(rect) => openValueEditorAt('blue-base-hp', rect)}
-            />
-
-            {is7v7 && (
-              <OutpostCluster
+              <BaseMetricBar
                 team="blue"
-                hp={snapshot.blueOutpostHp}
-                territory={blueOutpostTerritory}
+                metric={blueMetric}
+                showInvincible={(is7v7 || isFreeRoam) && (snapshot.blueOutpostHp > 0 || isFreeRoam) && !blueOutpostTemp}
                 canEdit={canManageRoom}
-                onEdit={(rect) => openValueEditorAt('blue-outpost-hp', rect)}
+                onEdit={(rect) => openValueEditorAt('blue-base-hp', rect)}
               />
-            )}
+
+              {is7v7 && (
+                <OutpostCluster
+                  team="blue"
+                  hp={snapshot.blueOutpostHp}
+                  territory={blueOutpostTerritory}
+                  canEdit={canManageRoom}
+                  onEdit={(rect) => openValueEditorAt('blue-outpost-hp', rect)}
+                />
+              )}
+            </div>
           </div>
 
           {/* Row B: Red Roster | 2027 Control (Top Tier) + Full-Size Gold (Bottom Tier) | Blue Roster */}

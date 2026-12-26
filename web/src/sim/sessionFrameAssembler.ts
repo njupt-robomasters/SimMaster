@@ -18,6 +18,10 @@ import {
   type ArmorHitEvent0x0206, type ArmorPlateDef, type CombatTarget,
 } from './combat/BallisticsEngine';
 import { getDefaultSpawnPose, sampleArenaFloorZ, type RobotSpawnPose } from './physics/KinematicFallbackWorld';
+import {
+  getRegisteredArenaBallisticsCollider,
+  type IArenaBallisticsCollider,
+} from './physics/ArenaBallisticsCollider';
 import type { LocalChassisEnergySnapshot } from './physics/PhysicsBridge';
 import type { RobotLinkMountsWorld } from './CameraStateMachine';
 import type { ArenaPropController } from './ArenaPropController';
@@ -361,9 +365,13 @@ export function buildAutoAimUpdateParams(
   mounts: RobotLinkMountsWorld,
   parameters: RobotParameters,
   targets: readonly CombatTarget[],
+  arenaId?: ArenaId,
+  colliderOverride?: IArenaBallisticsCollider | null,
 ): WebAutoAimUpdateParams {
   const isHeavy = shooterId % 100 === 1;
   const aimCam = mounts.industrialCamera ?? mounts.fpvCamera;
+  const collider =
+    colliderOverride ?? (arenaId ? getRegisteredArenaBallisticsCollider(arenaId) : null);
   return {
     dtSec,
     active: true,
@@ -388,15 +396,20 @@ export function buildAutoAimUpdateParams(
     maxRangeM: WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M,
     mode: parameters.autoAimMode,
     targets,
+    hasClearLineOfSight: collider
+      ? (from, to, targetId) => collider.hasClearLineOfSight(from, to, targetId)
+      : undefined,
   };
 }
 
 export function computeBallisticsWorldBounds(arenaId: ArenaId) {
   const dims = getArenaDimensions(arenaId);
   return {
+    arenaId,
     halfWidthX: arenaId === 'lab_flat' ? 200 : dims.widthX * 0.5,
     halfDepthY: arenaId === 'lab_flat' ? 200 : dims.depthY * 0.5,
     floorZAt: (x: number, y: number) => sampleArenaFloorZ(arenaId, x, y),
+    collider: getRegisteredArenaBallisticsCollider(arenaId),
   };
 }
 

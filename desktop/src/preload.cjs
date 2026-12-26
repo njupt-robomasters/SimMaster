@@ -63,6 +63,18 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   onSimRenderFrame: (cb) => subscribe('simmaster:shm-frame', cb),
 
+  sendSimRenderFrameState: (frame) => {
+    ipcRenderer.send('simmaster:simrender-frame-state', frame);
+  },
+
+  configureSimRender: (cfg) => ipcRenderer.invoke('simmaster:simrender-configure', cfg),
+
+  onSimRenderRayFallback: (cb) => subscribe('simmaster:simrender-ray-fallback', cb),
+
+  notifySimRenderRayFallback: (event) => {
+    ipcRenderer.send('simmaster:simrender-ray-fallback-notify', event);
+  },
+
   toggleFullscreen: () => ipcRenderer.invoke('simmaster:toggle-fullscreen'),
 
   registerProtocolStatus: () => ipcRenderer.invoke('simmaster:protocol-status'),
@@ -74,6 +86,20 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
   getEngineEndpoint: () => ipcRenderer.invoke('simmaster:get-engine-endpoint'),
 
   onEngineEndpoint: (cb) => subscribe('simmaster:engine-endpoint', cb),
+
+  getUpdateState: () => ipcRenderer.invoke('simmaster:get-update-state'),
+
+  checkForUpdates: () => ipcRenderer.invoke('simmaster:check-for-updates'),
+
+  downloadAndInstallUpdate: () => ipcRenderer.invoke('simmaster:download-and-install-update'),
+
+  openManualDownload: (url) => ipcRenderer.invoke('simmaster:open-manual-download', url),
+
+  onUpdateState: (cb) => subscribe('simmaster:update-state', cb),
+
+  sendHandoffAck: (handoffId) => ipcRenderer.send('simmaster:handoff-ack', handoffId),
+
+  onIncomingHandoff: (cb) => subscribe('simmaster:incoming-handoff', cb),
 
   notifyRendererReady: () => ipcRenderer.send('simmaster:renderer-ready'),
 });

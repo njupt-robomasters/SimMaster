@@ -589,37 +589,66 @@ export class KinematicFallbackWorld {
             : 0;
     const spinning = spinDir !== 0;
 
-    let targetWz = 0;
+    const effectiveSpinRate = this.parameters.directControlSpinRateRadS || cfg.spinTopRateRadS;
+    const spinAccel = Math.max(
+      5,
+      this.parameters.directControlSpinAccelRadS2 || cfg.spinTopAccelRadS2 || 100,
+    );
+    const maxFollowRate = Math.max(cfg.chassisFollowMaxRateRadS ?? 14, effectiveSpinRate, 12);
+    const dvYaw = spinAccel * dt;
+
+    let followTargetYaw = b.gimbalWorldYawRad;
+    let yawStep = 0;
     if (spinning) {
-      targetWz = spinDir * (this.parameters.directControlSpinRateRadS || cfg.spinTopRateRadS);
+      const targetWz = spinDir * effectiveSpinRate;
+      b.angularVelocity.z += clamp(targetWz - b.angularVelocity.z, -dvYaw, dvYaw);
+      yawStep = b.angularVelocity.z * dt;
     } else if (!driveCutActive && isDrivingMode) {
-      let followYaw = b.gimbalWorldYawRad;
-      if (!kin.canStrafe && Math.abs(inRight) > 0.05 && Math.abs(inFwd) < 0.05) {
-        followYaw = wrapAngleRad(b.gimbalWorldYawRad - Math.sign(inRight) * (Math.PI * 0.5));
+      if (!kin.canStrafe && Math.abs(inRight) > 0.01) {
+        followTargetYaw = wrapAngleRad(b.gimbalWorldYawRad - Math.sign(inRight) * (Math.PI * 0.5));
       }
-      let yawErr = wrapAngleRad(followYaw - b.yawRad);
-      if (!kin.canStrafe && Math.abs(yawErr) > Math.PI * 0.52) {
-        yawErr = wrapAngleRad(yawErr + Math.PI);
+      const delta = wrapAngleRad(followTargetYaw - b.yawRad);
+      const prevRate = b.angularVelocity.z;
+      if (Math.abs(delta) < 1e-9) {
+        b.angularVelocity.z = prevRate + clamp(-prevRate, -dvYaw, dvYaw);
+        yawStep = 0;
+      } else if (Math.abs(delta) < 0.035 && Math.abs(prevRate) <= 0.05) {
+        yawStep = delta;
+        b.angularVelocity.z = prevRate + clamp(-prevRate, -dvYaw, dvYaw);
+      } else {
+        const brakeRate =
+          Math.sqrt(2 * spinAccel * Math.abs(delta) + (dvYaw * dvYaw) / 4) - dvYaw / 2;
+        const desiredRate = Math.sign(delta) * Math.min(maxFollowRate, Math.max(0, brakeRate));
+        const rate = clamp(desiredRate, prevRate - dvYaw, prevRate + dvYaw);
+        const rawStep = rate * dt;
+        if (Math.sign(rate) === Math.sign(delta) && Math.abs(rawStep) >= Math.abs(delta)) {
+          yawStep = delta;
+          b.angularVelocity.z = 0;
+        } else if (Math.abs(delta) < 0.002 && Math.abs(rate) <= dvYaw * 1.5) {
+          yawStep = delta;
+          b.angularVelocity.z = 0;
+        } else {
+          yawStep = clamp(rawStep, -Math.abs(delta), Math.abs(delta));
+          b.angularVelocity.z = rate;
+        }
       }
-      targetWz = clamp(
-        yawErr * cfg.chassisFollowGain,
-        -cfg.chassisFollowMaxRateRadS,
-        cfg.chassisFollowMaxRateRadS,
-      );
+    } else {
+      b.angularVelocity.z += clamp(-b.angularVelocity.z, -dvYaw, dvYaw);
+      yawStep = b.angularVelocity.z * dt;
     }
 
-    const spinAccel = cfg.spinTopAccelRadS2;
-    b.angularVelocity.z += clamp(
-      targetWz - b.angularVelocity.z,
-      -spinAccel * dt,
-      spinAccel * dt,
-    );
+    const nextYaw = wrapAngleRad(b.yawRad + yawStep);
+    const yawAlignRem = Math.abs(wrapAngleRad(followTargetYaw - nextYaw));
+    const alignDriveScale =
+      !kin.canStrafe && !spinning && yawAlignRem > 0.05
+        ? clamp(Math.cos(yawAlignRem), 0, 1)
+        : 1;
 
     let wishVx = 0;
     let wishVy = 0;
     const wishMag = Math.hypot(inFwd, inRight);
     if (wishMag > 0.01) {
-      const refYaw = !kin.canStrafe && !spinning ? b.yawRad : b.gimbalWorldYawRad;
+      const refYaw = !kin.canStrafe && !spinning ? nextYaw : b.gimbalWorldYawRad;
       const cosY = Math.cos(refYaw);
       const sinY = Math.sin(refYaw);
       const normFwd = inFwd / Math.max(1, wishMag);
@@ -628,8 +657,8 @@ export class KinematicFallbackWorld {
         !kin.canStrafe && !spinning
           ? Math.sign(inFwd || Math.abs(inRight)) * Math.min(1, wishMag)
           : normFwd;
-      wishVx = (cosY * moveFwd + sinY * normRight) * maxSpeed;
-      wishVy = (sinY * moveFwd - cosY * normRight) * maxSpeed;
+      wishVx = (cosY * moveFwd + sinY * normRight) * maxSpeed * alignDriveScale;
+      wishVy = (sinY * moveFwd - cosY * normRight) * maxSpeed * alignDriveScale;
     }
 
     // Power model via ChassisEnergy2027
@@ -650,9 +679,10 @@ export class KinematicFallbackWorld {
     const effectiveWishVx = wishVx * thrustScale;
     const effectiveWishVy = wishVy * thrustScale;
 
+    const moveAccel = Math.max(1, this.parameters.directControlMoveAccelMps2 || cfg.accelMps2);
     const accel = b.isGrounded
       ? wishMag > 0.01
-        ? cfg.accelMps2
+        ? moveAccel
         : cfg.stopDecelMps2
       : cfg.airAccelMps2;
     const dvx = effectiveWishVx - b.linearVelocity.x;
@@ -691,7 +721,7 @@ export class KinematicFallbackWorld {
     // 6. Integrate position, yaw & vertical gravity
     b.position.x += b.linearVelocity.x * dt;
     b.position.y += b.linearVelocity.y * dt;
-    b.yawRad = wrapAngleRad(b.yawRad + b.angularVelocity.z * dt);
+    b.yawRad = nextYaw;
 
     const floorZ = sampleArenaFloorZ(this.arenaId, b.position.x, b.position.y);
     const wheelR = b.manifest.standingPose.wheelRadiusM;

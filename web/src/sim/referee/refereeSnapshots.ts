@@ -7,6 +7,10 @@ import type {
 } from '@/contracts';
 import { MatchWinReasonCode, splitRfidMask } from './RuleSet2027';
 import {
+  getRobotDamageBreakdown,
+  type RobotDamageBreakdownSnapshot,
+} from './refereeCombatAndEconomy';
+import {
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
   isFireLocked,
@@ -167,7 +171,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         r.weaknessRemaining <= 0
           ? r.ammoReserve
           : 0;
-      return {
+      const robotSnap: MatchRobotSnapshot & { damageBreakdown: RobotDamageBreakdownSnapshot } = {
         robotId: r.id,
         team: r.team,
         profileId: r.profileId,
@@ -210,6 +214,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         pendingHealDelaySeconds: r.pendingHealDelay,
         pendingHealAmount: r.pendingHealAmount,
         deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
+        damageBreakdown: getRobotDamageBreakdown(r),
         buffs: r.buffs.map((b) => ({
           kind: b.kind,
           value: b.value,
@@ -219,6 +224,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
           isSustainedActive: b.isSustainedActive,
         })),
       };
+      return robotSnap;
     });
 
   const territories: MatchTerritorySnapshot[] = state.territories.map((t) => ({

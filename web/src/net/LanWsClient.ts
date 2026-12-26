@@ -31,6 +31,7 @@ export interface LanWsCallbacks {
   onChannelFrame?: (channel: DataChannelIndex, payload: Uint8Array) => void;
   onEnvelope?: (channel: DataChannelIndex, envelope: DecodedNetEnvelope) => void;
   onControlMessage?: (message: LanWsControlMessage) => void;
+  onRoomInfo?: (entry: RoomDirectoryEntry) => void;
   onRttUpdate?: (rttMs: number) => void;
 }
 
@@ -147,7 +148,7 @@ export async function probeLanServer(
           // ignore
         }
         // Wait briefly for optional room metadata before returning reachable status.
-        setTimeout(() => finish(true, rtt), 120);
+        setTimeout(() => finish(true, rtt), 300);
       };
       ws.onmessage = (ev) => {
         if (typeof ev.data === 'string') {
@@ -375,6 +376,7 @@ export class LanWsClient {
       const seq = ++this.pingSeq;
       const now = Date.now();
       this.pendingPings.set(seq, now);
+      this.sendControl('lan.ping', { timestampMs: now });
       this.sendEnvelope(
         {
           roomPing: {
@@ -400,6 +402,13 @@ export class LanWsClient {
             this.recordRtt(Math.max(0.5, Date.now() - ts));
           }
           return;
+        }
+        if (msg.type === 'lan.roomInfo' && msg.payload && typeof msg.payload === 'object') {
+          this.callbacks.onRoomInfo?.({
+            ...(msg.payload as RoomDirectoryEntry),
+            source: 'lan-ws',
+            lastSeenMs: Date.now(),
+          });
         }
         this.callbacks.onControlMessage?.(msg);
       } catch {

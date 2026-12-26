@@ -20,7 +20,7 @@ export function PropRangeNumberRow({
   onCommit?: (value: number) => void;
 }) {
   return (
-    <div className="grid grid-cols-[62px_1fr_58px] items-center gap-1.5">
+    <div className="grid grid-cols-[62px_1fr_64px] items-center gap-1.5">
       <span className="text-[11px] text-[#B4C6DA]">{label}</span>
       <input
         type="range"
@@ -53,7 +53,7 @@ export function PropRangeNumberRow({
           const clamped = Math.max(min, Math.min(max, Number(e.target.value) || 0));
           onCommit?.(clamped);
         }}
-        className="h-[22px] px-1.5 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-right font-mono text-[11px] text-[#F1F6FC]"
+        className="h-[22px] px-1.5 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-right font-mono text-[11px] text-[#F1F6FC] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
     </div>
   );

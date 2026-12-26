@@ -12,6 +12,8 @@ export interface TacticalNumberSliderProps {
   onChange: (next: number) => void;
   className?: string;
   labelClassName?: string;
+  /** Optional fixed width class for the numeric input + unit box (defaults to uniform `w-[96px]`). */
+  valueBoxClassName?: string;
   id?: string;
 }
 
@@ -26,12 +28,12 @@ function inferPrecision(step: number): number {
 
 /**
  * Single-row tactical numeric slider with uniform cyan accent (`#00D4FF`)
- * and manual numeric input (Enter/blur clamps & commits, Escape cancels,
- * key propagation stopped so game hotkeys never fire while typing).
+ * and fixed-width right-aligned manual numeric input (Enter/blur clamps & commits,
+ * Escape cancels, key propagation stopped so game hotkeys never fire while typing).
  */
 export function TacticalNumberSlider({
   label, value, min, max, step = 0.1, unit, precision, disabled = false,
-  onChange, className = '', labelClassName = '', id,
+  onChange, className = '', labelClassName = '', valueBoxClassName = 'w-[96px]', id,
 }: TacticalNumberSliderProps) {
   const digits = precision ?? inferPrecision(step);
   const safeVal = clampVal(Number.isFinite(value) ? value : min, min, max);
@@ -86,7 +88,7 @@ export function TacticalNumberSlider({
         style={{ background: `linear-gradient(to right, #00D4FF 0%, #00D4FF ${pct}%, #1B2E45 ${pct}%, #1B2E45 100%)` }}
       />
 
-      <div className="shrink-0 inline-flex items-center gap-1 h-[24px] px-1.5 rounded-[3px] bg-[#08121E] border border-[#2A4462] focus-within:border-[#00D4FF] transition-colors">
+      <div className={`shrink-0 inline-flex items-center justify-end gap-1 h-[24px] px-2 rounded-[3px] bg-[#08121E] border border-[#2A4462] focus-within:border-[#00D4FF] transition-colors ${valueBoxClassName}`}>
         <input
           type="text"
           inputMode="decimal"
@@ -105,9 +107,9 @@ export function TacticalNumberSlider({
             else if (e.key === 'Escape') { e.preventDefault(); cancelDraft(e.currentTarget); }
           }}
           onKeyUp={(e) => e.stopPropagation()}
-          className="w-[46px] bg-transparent text-right font-mono text-[11px] text-[#E6F8FF] sm-tabular focus:outline-none"
+          className="flex-1 min-w-0 bg-transparent text-right font-mono text-[11px] text-[#E6F8FF] sm-tabular focus:outline-none"
         />
-        {unit && <span className="font-mono text-[10px] text-[#5CE1FF] whitespace-nowrap select-none">{unit}</span>}
+        {unit && <span className="shrink-0 w-[30px] text-left font-mono text-[10px] text-[#5CE1FF] whitespace-nowrap select-none">{unit}</span>}
       </div>
     </div>
   );

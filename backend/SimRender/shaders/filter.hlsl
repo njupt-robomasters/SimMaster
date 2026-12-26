@@ -71,23 +71,49 @@ int2 gbufCoord(int2 rtPx, int2 rtSize, int2 gSize) {
         vaWeight+=w;
     }
     float2 motion=Velocity[gp];
-    int2 old=int2(floor((gUv+motion)*float2(size)));
+    float2 oldPos=(gUv+motion)*float2(size)-.5;
+    int2 oldBase=int2(floor(oldPos));
+    float2 oldFrac=frac(oldPos);
     float len=1;
-    if(temporal.z>0 && z>0 && all(old>=0) && all(old<size)) {
-        float4 other=OldGuide[old]; float expected=dot(world-previous.eye.xyz,previous.forward.xyz);
-        if(dot(other.xyz,nr.xyz)>.96 && abs(other.w-expected)<max(.004,.0025*z)) {
-            float4 prior=OldSpec[old]; float travel=length(motion*float2(size));
+    if(temporal.z>0 && z>0 && all(oldBase>=-1) && all(oldBase<size)) {
+        float expected=dot(world-previous.eye.xyz,previous.forward.xyz);
+        float zTol=max(.004,.0025*z);
+        float2 histVa=0; float4 histSpec=0; float3 histGi=0;
+        float wSum=0;
+        [unroll] for(int oy=0; oy<=1; ++oy) [unroll] for(int ox=0; ox<=1; ++ox) {
+            int2 tp=oldBase+int2(ox,oy);
+            if(any(tp<0) || any(tp>=size)) continue;
+            float4 other=OldGuide[tp];
+            float nd=dot(other.xyz,nr.xyz);
+            float zd=abs(other.w-expected);
+            if(other.w<=0. || nd<=.94 || zd>=zTol*1.5) continue;
+            float bw=(ox==0 ? 1.-oldFrac.x : oldFrac.x)*(oy==0 ? 1.-oldFrac.y : oldFrac.y);
+            float nw=saturate((nd-.94)/.06);
+            float zw=exp2(-zd/max(zTol,1e-5));
+            float w=bw*nw*zw;
+            if(w<=1e-5) continue;
+            histVa+=w*OldVA[tp];
+            histSpec+=w*OldSpec[tp];
+            if(temporal.y>1.5) histGi+=w*OldGI[tp].rgb;
+            wSum+=w;
+        }
+        if(wSum>1e-4) {
+            float invW=1./wSum;
+            histVa*=invW;
+            histSpec*=invW;
+            histGi*=invW;
+            float travel=length(motion*float2(size));
             float staticness=1.-saturate(travel/1.5);
-            len=min(prior.a+1.,lerp(2.,20.,staticness));
+            len=min(histSpec.a+1.,lerp(2.,20.,staticness));
             float maxBlend=rayMix.w>.5 ? lerp(rayMix.w,max(rayMix.w,.93),staticness) : rayMix.w;
             float blend=min(maxBlend,1.-1./len);
             float2 vaPad=.08*staticness;
-            va=lerp(va,clamp(OldVA[old],saturate(vaLo-vaPad),saturate(vaHi+vaPad)),blend);
+            va=lerp(va,clamp(histVa,saturate(vaLo-vaPad),saturate(vaHi+vaPad)),blend);
             float3 specPad=max(specHi-specLo,.015)*(.25*staticness);
-            spec=lerp(spec,clamp(prior.rgb,max(specLo-specPad,0.),specHi+specPad),blend*lerp(.28,1,nr.w));
+            spec=lerp(spec,clamp(histSpec.rgb,max(specLo-specPad,0.),specHi+specPad),blend*lerp(.28,1,nr.w));
             if(temporal.y>1.5) {
                 float3 giPad=max(giHi-giLo,.015)*(.25*staticness);
-                gi=lerp(gi,clamp(OldGI[old].rgb,max(giLo-giPad,0.),giHi+giPad),blend);
+                gi=lerp(gi,clamp(histGi,max(giLo-giPad,0.),giHi+giPad),blend);
             }
         }
     }

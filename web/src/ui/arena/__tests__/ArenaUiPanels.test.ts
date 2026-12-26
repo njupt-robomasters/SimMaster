@@ -1,7 +1,12 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import {
+  bindMultiplayerStoreSync,
+  registerRuntimeCommands,
+} from '@/app/runtime/RuntimeCommandRegistrar';
+import { ArenaPropsDebugger } from '../console/ArenaPropsDebugger';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import {
@@ -26,6 +31,7 @@ import {
   deriveHostMigrationStatus,
   formatBackendShortLabel,
   formatConnectionPath,
+  getMcuRtfColor,
   trBlChamferClipPath,
 } from '../index';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
@@ -61,6 +67,10 @@ import {
   applyImagingDetailPatch,
   applyImagingPreset,
   applyManualExposure,
+  applyQualityPreset,
+  applyRayTracingMode,
+  getRayTracingMode,
+  getRayTracingOptions,
 } from '@/ui/settings/graphicsPresetUtils';
 
 function renderWithI18n(node: React.ReactElement): string {
@@ -300,7 +310,17 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const simHtml = renderWithI18n(
       React.createElement(QuickSimPopover, { onClose: () => {} })
     );
-    expect(simHtml).toContain('算法外设');
+    // Direct control mode: 算法外设 is strictly hidden, parameters categorized into 3 cards,
+    // and robot selector omits parenthetical capability tags (可跳跃 / 可折叠).
+    expect(simHtml).not.toContain('算法外设');
+    expect(simHtml).not.toContain('(可跳跃)');
+    expect(simHtml).not.toContain('(可折叠)');
+    expect(simHtml).toContain('data-sim-card="drive"');
+    expect(simHtml).toContain('直控运动');
+    expect(simHtml).toContain('data-sim-card="launcher"');
+    expect(simHtml).toContain('发射机构');
+    expect(simHtml).toContain('data-sim-card="aim"');
+    expect(simHtml).toContain('瞄准设置');
     expect(simHtml).toContain('单片机仿真');
     expect(simHtml).toContain('一键扶正');
     expect(simHtml).not.toContain('simmaster://');
@@ -936,15 +956,22 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
   });
 
   it('fixes P0-2/P0-3/P0-4/P0-6: data-driven fold capability, room management gating, real camera rate fallback, and adaptive hints', () => {
-    // 1. P0-2: QuickSimPopover & PlayerSettingsPanelView detect hasFold for tunnel_sentry
+    // 1. P0-2: QuickSimPopover renders native "游戏直控", spinTopCw, separate fold/unfold for tunnel_sentry, and leg stances for wheel_leg
     const tunnelPopoverHtml = renderWithI18n(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
         profileIdOverride: 'tunnel_sentry',
       }),
     );
-    expect(tunnelPopoverHtml).toContain('折叠/展开');
+    expect(tunnelPopoverHtml).toContain('游戏直控');
+    expect(tunnelPopoverHtml).not.toContain('键鼠直控');
+    expect(tunnelPopoverHtml).toContain('逆时针小陀螺');
+    expect(tunnelPopoverHtml).toContain('顺时针小陀螺');
+    expect(tunnelPopoverHtml).toContain('data-keybind-cap="spinTopCw"');
+    expect(tunnelPopoverHtml).toContain('data-keybind-cap="fold"');
+    expect(tunnelPopoverHtml).toContain('data-keybind-cap="unfold"');
     expect(tunnelPopoverHtml).not.toContain('>跳跃<');
+    expect(tunnelPopoverHtml).not.toContain('低腿姿');
 
     const wheelPopoverHtml = renderWithI18n(
       React.createElement(QuickSimPopover, {
@@ -953,7 +980,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(wheelPopoverHtml).toContain('>跳跃<');
-    expect(wheelPopoverHtml).not.toContain('折叠/展开');
+    expect(wheelPopoverHtml).toContain('低腿姿');
+    expect(wheelPopoverHtml).toContain('中腿姿');
+    expect(wheelPopoverHtml).toContain('高腿姿');
+    expect(wheelPopoverHtml).toContain('data-keybind-cap="legLow"');
+    expect(wheelPopoverHtml).toContain('data-keybind-cap="legMiddle"');
+    expect(wheelPopoverHtml).toContain('data-keybind-cap="legHigh"');
+    expect(wheelPopoverHtml).not.toContain('data-keybind-cap="fold"');
 
     // PlayerSettingsPanelView matches native 1:1 (no misplaced vehicle-type cards) and NO fake 24.0 Mbps when idle
     const pPanelIdleHtml = renderWithI18n(
@@ -1108,5 +1141,284 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(tunnelStripHtml).toContain('展开');
     expect(tunnelStripHtml).not.toContain('跳跃');
     expect(tunnelStripHtml).not.toContain('腿高');
+  });
+
+  it('renders MCU QuickSimPopover sensors/firmware/faults/online-count/GDB and GlobalTopChromeView RTF color thresholds accurately', () => {
+    expect(getMcuRtfColor(1.0)).toBe(SM_THEME.greenBright);
+    expect(getMcuRtfColor(0.95)).toBe(SM_THEME.greenBright);
+    expect(getMcuRtfColor(0.94)).toBe(SM_THEME.amber);
+    expect(getMcuRtfColor(0.6)).toBe(SM_THEME.amber);
+    expect(getMcuRtfColor(0.59)).toBe(SM_THEME.red);
+    expect(getMcuRtfColor(0)).toBe(SM_THEME.red);
+
+    const mcuCaps = {
+      localEngineConnected: true,
+      canRunRenodeMcu: true,
+      canBridgeWslSensors: true,
+    };
+    const boards = [
+      {
+        boardId: 'up',
+        boardName: '云台 C 板',
+        role: 'stm32f407',
+        firmwarePath: 'C:\\robots\\wheel_leg\\up.elf',
+        running: true,
+        simSpeedRatio: 0.78, // amber (0.60..0.95)
+        mips: 45,
+        gdbPort: 0, // disabled -> MUST hide ":0"
+        gdbConnected: false,
+        canTxRateHz: 500,
+        canRxRateHz: 500,
+        uartTxBytes: 0,
+        uartRxBytes: 0,
+        faultText: null,
+      },
+      {
+        boardId: 'down',
+        boardName: '底盘 C 板',
+        role: 'stm32f407',
+        firmwarePath: 'C:\\robots\\wheel_leg\\down.elf',
+        running: false,
+        simSpeedRatio: 0.42, // red (< 0.60)
+        mips: 45,
+        gdbPort: 3333, // enabled -> shows GDB:3333
+        gdbConnected: true,
+        canTxRateHz: 0,
+        canRxRateHz: 0,
+        uartTxBytes: 0,
+        uartRxBytes: 0,
+        faultText: 'Invalid ELF32 header',
+      },
+    ];
+
+    const mcuPopoverHtml = renderWithI18n(
+      React.createElement(QuickSimPopover, {
+        onClose: () => {},
+        controlSourceOverride: 'mcu',
+        capabilitiesOverride: mcuCaps,
+        mcuBoardsOverride: boards,
+      }),
+    );
+    // 算法外设 visible ONLY in MCU mode + categorized MCU parameter cards with protocol-backed Supply Voltage (no fake battery resistance slider)
+    expect(mcuPopoverHtml).toContain('算法外设');
+    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-energy"');
+    expect(mcuPopoverHtml).toContain('底盘与能源');
+    expect(mcuPopoverHtml).toContain('供电电压');
+    expect(mcuPopoverHtml).not.toContain('电池内阻');
+    expect(mcuPopoverHtml).toContain('data-sim-card="mcu-spread"');
+    expect(mcuPopoverHtml).toContain('弹道散布');
+    // Online boards counted via boards.filter(b => b.running).length (1 of 2 running)
+    expect(mcuPopoverHtml).toContain('1 板在线');
+    expect(mcuPopoverHtml).not.toContain('2 板在线');
+    // GDB hides ":0" when port <= 0, shows GDB:3333 when active
+    expect(mcuPopoverHtml).not.toContain('GDB:0');
+    expect(mcuPopoverHtml).toContain('GDB:3333');
+    // Firmware actions & fault text displayed clearly
+    expect(mcuPopoverHtml).toContain('data-mcu-flash-btn="up"');
+    expect(mcuPopoverHtml).toContain('data-mcu-restore-btn="up"');
+    expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="up"');
+    expect(mcuPopoverHtml).toContain('data-mcu-board-fault="down"');
+    expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
+    // RTF colors applied accurately (0.78 -> amber, 0.42 -> red)
+    expect(mcuPopoverHtml).toContain(SM_THEME.amber);
+    expect(mcuPopoverHtml).toContain(SM_THEME.red);
+
+    // GlobalTopChromeView RTF badge reflects live threshold color
+    const amberChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'mcu',
+        mcuBoardsOverride: boards,
+      }),
+    );
+    expect(amberChromeHtml).toContain('0.78×');
+    expect(amberChromeHtml).toContain(`color:${SM_THEME.amber}`);
+
+    const redChromeHtml = renderWithI18n(
+      React.createElement(GlobalTopChromeView, {
+        inline: true,
+        controlSourceOverride: 'mcu',
+        mcuBoardsOverride: boards,
+        perfStatsOverride: {
+          ...useAppStore.getState().perfStats,
+          localRobotTimeScale: 0.45,
+          isLocalSlowdownActive: true,
+          engineBackend: 'local-dotnet-mujoco',
+        },
+      }),
+    );
+    expect(redChromeHtml).toContain('0.45×');
+    expect(redChromeHtml).toContain(`color:${SM_THEME.red}`);
+  });
+
+  it('supports 4-mode Ray Tracing selector (关闭 | 平面反射 | 模拟光追 | 硬件光追) with compact layout, legacy migration & 光追细节 copy', () => {
+    const webOpts = getRayTracingOptions(false);
+    expect(webOpts.map((o) => [o.value, o.label])).toEqual([
+      ['off', '关闭'],
+      ['planar', '平面反射'],
+      ['sim', '模拟光追'],
+      ['hw', '硬件光追'],
+    ]);
+    expect(webOpts[0].disabled).toBeUndefined();
+    expect(webOpts[1].disabled).toBeUndefined();
+    expect(webOpts[2].disabled).toBeUndefined();
+    expect(webOpts[3].disabled).toBe(true);
+    expect(webOpts[3].requiresDesktopClient).toBe(true);
+
+    const nativeOpts = getRayTracingOptions(true);
+    expect(nativeOpts[3].disabled).toBe(false);
+    expect(nativeOpts[3].requiresDesktopClient).toBe(false);
+
+    // Default quality ('high') resolves to 'planar'; legacy saved config lacking simulatedRayTracing also migrates cleanly to 'planar'
+    expect(getRayTracingMode(DEFAULT_RENDER_QUALITY)).toBe('planar');
+    const legacySaved = { ...DEFAULT_RENDER_QUALITY };
+    delete legacySaved.simulatedRayTracing;
+    expect(getRayTracingMode(legacySaved)).toBe('planar');
+
+    // Preset patches: 'ultra' enables simulatedRayTracing, 'high' keeps lightweight planarReflections
+    applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('sim');
+    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(true);
+    expect(useAppStore.getState().renderQuality.planarReflections).toBe(true);
+
+    applyQualityPreset('high', useAppStore.getState().patchRenderQuality);
+    expect(getRayTracingMode(useAppStore.getState().renderQuality)).toBe('planar');
+    expect(useAppStore.getState().renderQuality.simulatedRayTracing).toBe(false);
+    expect(useAppStore.getState().renderQuality.planarReflections).toBe(true);
+
+    // 4-mode transitions & SSR rendering of QuickGraphicsPopover + 光追细节
+    const cases = [
+      { mode: 'off' as const, expectedDetail: '标准光栅化', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: false } },
+      { mode: 'planar' as const, expectedDetail: '平面反射 + PBR', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: true } },
+      { mode: 'sim' as const, expectedDetail: '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）', expectedPatch: { rayTracing: false, simulatedRayTracing: true, planarReflections: true } },
+      { mode: 'hw' as const, expectedDetail: '硬件光追（本地渲染器）', expectedPatch: { rayTracing: true, simulatedRayTracing: true, planarReflections: true } },
+    ];
+    for (const c of cases) {
+      applyRayTracingMode(c.mode, useAppStore.getState().patchRenderQuality);
+      const q = useAppStore.getState().renderQuality;
+      expect(q).toMatchObject(c.expectedPatch);
+      expect(getRayTracingMode(q)).toBe(c.mode);
+
+      const html = renderWithI18n(
+        React.createElement(QuickGraphicsPopover, {
+          onClose: () => {},
+          defaultRtDetailsOpen: true,
+          renderQualityOverride: q,
+        }),
+      );
+      expect(html).toContain('关闭');
+      expect(html).toContain('平面反射');
+      expect(html).toContain('模拟光追');
+      expect(html).toContain('硬件光追');
+      expect(html).toContain('px-1.5 text-[11px]');
+      expect(html).toContain('data-rt-details-panel');
+      expect(html).toContain(c.expectedDetail);
+    }
+    useAppStore.getState().resetStore();
+  });
+
+  it('cleans up active room on leaveToMenu, syncs remote peer startArena on host map switch, and renders TacticalNumberSlider in ArenaPropsDebugger', async () => {
+    useAppStore.getState().resetStore();
+
+    // 1. leaveToMenu cleanly leaves active room and clears currentRoom before returning to menu
+    const leaveRoomMock = vi.fn().mockResolvedValue(undefined);
+    const startArenaMock = vi.fn().mockResolvedValue(undefined);
+    const listeners: Array<(snap: unknown) => void> = [];
+    const fakeMp = {
+      leaveRoom: leaveRoomMock,
+      getSnapshot: () => ({ roomId: 'room-abc', status: 'joined' }),
+      subscribe: (cb: (snap: unknown) => void) => {
+        listeners.push(cb);
+        return () => {};
+      },
+      onHostMigrationEvent: () => () => {},
+    };
+    const fakeSession = {
+      startArena: startArenaMock,
+      getLatestMatchSnapshot: () => ({ arenaId: 'rmul2027_3v3' }),
+    };
+
+    registerRuntimeCommands({
+      session: fakeSession as never,
+      assets: {} as never,
+      multiplayer: fakeMp as never,
+      turnResolver: {} as never,
+      engineBridge: {} as never,
+      registerCustomPackage: () => {},
+      switchArenaPreview: async () => {},
+      startSoloSession: async () => {},
+      joinRoomByCode: async () => {},
+    });
+
+    useAppStore.getState().setCurrentRoom({
+      roomId: 'room-abc',
+      roomCode: '123456',
+      roomName: 'Room',
+      hostName: 'Host',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      format: '7V7',
+      memberCount: 2,
+      maxMembers: 14,
+      hasPassword: false,
+      allowDirectControl: true,
+      source: 'webrtc-public',
+      lastSeenMs: Date.now(),
+    });
+    useAppStore.getState().setScreen('arena');
+
+    await useAppStore.getState().commands.leaveToMenu?.();
+    expect(leaveRoomMock).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().currentRoom).toBeNull();
+    expect(useAppStore.getState().screen).toBe('menu');
+
+    // 2. bindMultiplayerStoreSync triggers session.startArena when host switches arena in-match
+    const switchPreviewMock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.getState().setArenaId('rmuc2027_7v7');
+    useAppStore.getState().setSelectedTeam('red');
+    useAppStore.getState().setSelectedRobotId(3);
+    useAppStore.getState().setScreen('arena');
+
+    bindMultiplayerStoreSync(fakeMp as never, switchPreviewMock, fakeSession as never);
+    listeners[0]({
+      roomId: 'room-abc',
+      roomCode: '123456',
+      roomName: 'Room',
+      status: 'joined',
+      arenaId: 'rmul2027_3v3',
+      venueId: 'default_studio',
+      format: '3V3',
+      maxMembers: 6,
+      hasPassword: false,
+      transportKind: 'webrtc',
+      localConnectionPath: 'ipv4-stun',
+      directory: [],
+      members: [],
+      rules: useAppStore.getState().lobbyRules,
+      hostMigration: null,
+      lastError: null,
+    });
+    expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');
+    expect(startArenaMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+
+    // 3. ArenaPropsDebugger renders cleanly without raw unstyled sliders in core tab
+    const propsState = createInitialPropsConsoleState();
+    propsState.activeProp = 'core';
+    const coreHtml = renderWithI18n(
+      React.createElement(ArenaPropsDebugger, {
+        propsState,
+        onSelectPropTab: () => {},
+        onSelectTeam: () => {},
+        onPropCommand: () => {},
+        onSetDartTarget: () => {},
+        onLocateProp: () => {},
+        onResetActiveProp: () => {},
+        onResetAllProps: () => {},
+        onLaunchDart: () => {},
+      }),
+    );
+    expect(coreHtml).toContain('任务难度');
+    expect(coreHtml).toContain('展开详细参数');
+    useAppStore.getState().resetStore();
   });
 });

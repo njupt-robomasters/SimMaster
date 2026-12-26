@@ -4,6 +4,8 @@ export * from './HostMigrationController';
 export * from './TurnCredentialResolver';
 export * from './RelayPool';
 export * from './WebRtcRoomTransport';
+export * from './BroadcastChannelRoomTransport';
 export * from './LocalEngineClient';
 export * from './LanWsClient';
 export * from './UnifiedMultiplayerManager';
+export * from './MultiplayerSessionBridge';

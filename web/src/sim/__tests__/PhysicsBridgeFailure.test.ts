@@ -3,7 +3,9 @@ import type { DirectControlInput } from '@/contracts';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import { WebLocalSession } from '../WebLocalSession';
-import type { MujocoWorkerOutbound } from '../physics/mujoco.worker';
+import { PhysicsBridge } from '../physics/PhysicsBridge';
+import { RobotManifestRegistry } from '../RobotManifestRegistry';
+import type { MujocoWorkerOutbound, WorkerLoadSceneRequest, WorkerResetPoseRequest } from '../physics/mujoco.worker';
 
 const FORWARD_INPUT: DirectControlInput = {
   moveForward: 1,
@@ -215,5 +217,145 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     expect(useAppStore.getState().toastNotifications).toHaveLength(0);
 
     session.dispose();
+  });
+
+  it('preserves custom StartingFormations / placeRobotAtSpawn pose across async WASM worker upgrade', async () => {
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const mockWorker = new MockWorker();
+
+    // Simulate slow fetch so load-scene posts before scene-loaded arrives
+    const bridge = new PhysicsBridge({
+      enableWasmWorker: true,
+      workerFactory: () => mockWorker as unknown as Worker,
+      fetchImpl: makeSuccessFetch(),
+    });
+
+    await bridge.loadArena('rmuc2027_7v7', 3, manifest);
+    await bridge.waitForPendingLoad();
+
+    // load-scene has already been sent with default spawn; now apply custom StartingFormations pose BEFORE scene-loaded!
+    expect(mockWorker.posted.length).toBe(1);
+    const loadMsg = mockWorker.posted[0] as WorkerLoadSceneRequest;
+    expect(loadMsg.type).toBe('load-scene');
+
+    const customPose = { position: { x: 11.92, y: -1.31, z: 0 }, yawRad: Math.PI };
+    bridge.placeRobotAtSpawn(3, customPose);
+
+    // Fallback immediately reflects custom pose
+    expect(bridge.getRobotState(3)!.position.x).toBeCloseTo(11.92, 4);
+    expect(bridge.getRobotState(3)!.position.y).toBeCloseTo(-1.31, 4);
+    // Worker has NOT received set-pose yet while still loading
+    expect(mockWorker.posted.length).toBe(1);
+
+    // Now worker finishes compiling WASM scene -> PhysicsBridge MUST immediately replay custom set-pose!
+    mockWorker.emitMessage({
+      type: 'scene-loaded',
+      requestId: loadMsg.requestId,
+      ok: true,
+    });
+
+    expect(bridge.isWasmReady()).toBe(true);
+    expect(mockWorker.posted.length).toBe(2);
+    const replayMsg = mockWorker.posted[1] as WorkerResetPoseRequest;
+    expect(replayMsg.type).toBe('set-pose');
+    expect(replayMsg.position.x).toBeCloseTo(11.92, 4);
+    expect(replayMsg.position.y).toBeCloseTo(-1.31, 4);
+    expect(replayMsg.yawRad).toBeCloseTo(Math.PI, 6);
+
+    // Also verify WebLocalSession custom formation spawn before scene-loaded replays exact slot pose
+    const sessionWorker = new MockWorker();
+    const session = new WebLocalSession({
+      enableWasmWorker: true,
+      autoRunLoop: false,
+      workerFactory: () => sessionWorker as unknown as Worker,
+      fetchImpl: makeSuccessFetch(),
+    });
+    // Swap Red 3 into rearLeft slot (different from default frontLeft)
+    session.setFormationSlot('red', 'frontLeft', 4);
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    await session.getPhysicsBridge().waitForPendingLoad();
+
+    const sessLoad = sessionWorker.posted[0] as WorkerLoadSceneRequest;
+    const expectedRearLeftX = session.getPhysicsBridge().getRobotState(3)!.position.x;
+    const expectedRearLeftY = session.getPhysicsBridge().getRobotState(3)!.position.y;
+    sessionWorker.emitMessage({
+      type: 'scene-loaded',
+      requestId: sessLoad.requestId,
+      ok: true,
+    });
+
+    const replayed = sessionWorker.posted.find(
+      (m): m is WorkerResetPoseRequest => (m as { type?: string }).type === 'set-pose',
+    );
+    expect(replayed).toBeDefined();
+    expect(replayed!.position.x).toBeCloseTo(expectedRearLeftX, 4);
+    expect(replayed!.position.y).toBeCloseTo(expectedRearLeftY, 4);
+
+    bridge.dispose();
+    session.dispose();
+  });
+
+  it('routes arena.xml, props.xml, robot.xml, and .stl collision mesh fetches through injected assetUrlResolver (with graceful fetchImpl fallback)', async () => {
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    const mockWorker = new MockWorker();
+    const resolvedPaths: string[] = [];
+    const fetchedUrls: string[] = [];
+
+    const blobRobotXml = `<mujoco><asset><mesh name="base_col" file="collision/base_link_col.stl"/><mesh name="wheel_col" file="collision/wheel_col.stl"/></asset><worldbody><body name="base_link"></body></worldbody></mujoco>`;
+
+    const bridge = new PhysicsBridge({
+      enableWasmWorker: true,
+      workerFactory: () => mockWorker as unknown as Worker,
+      assetUrlResolver: async (relPath) => {
+        resolvedPaths.push(relPath);
+        if (relPath.endsWith('wheel_col.stl')) {
+          // Simulate resolver miss / failure to verify graceful fallback to fetchImpl
+          throw new Error('not in IndexedDB');
+        }
+        return `blob:indexeddb/${relPath}`;
+      },
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url === 'blob:indexeddb/robots/wheel_leg/physics/robot.xml') {
+          return new Response(blobRobotXml, { status: 200 });
+        }
+        if (url.endsWith('.xml')) {
+          return new Response('<mujoco><worldbody></worldbody></mujoco>', { status: 200 });
+        }
+        if (url.endsWith('.stl')) {
+          return new Response(new Uint8Array([9, 8, 7, 6]), { status: 200 });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+
+    await bridge.loadArena('rmuc2027_7v7', 3, manifest);
+    await bridge.waitForPendingLoad();
+
+    expect(bridge.getPhysicsError()).toBeNull();
+    expect(resolvedPaths).toEqual([
+      'arenas/rmuc2027_7v7/physics/arena.xml',
+      'arenas/rmuc2027_7v7/physics/props.xml',
+      'robots/wheel_leg/physics/robot.xml',
+      'robots/wheel_leg/physics/collision/base_link_col.stl',
+      'robots/wheel_leg/physics/collision/wheel_col.stl',
+    ]);
+    expect(fetchedUrls).toEqual([
+      'blob:indexeddb/arenas/rmuc2027_7v7/physics/arena.xml',
+      'blob:indexeddb/arenas/rmuc2027_7v7/physics/props.xml',
+      'blob:indexeddb/robots/wheel_leg/physics/robot.xml',
+      'blob:indexeddb/robots/wheel_leg/physics/collision/base_link_col.stl',
+      './assets/robots/wheel_leg/physics/collision/wheel_col.stl',
+    ]);
+
+    expect(mockWorker.posted.length).toBe(1);
+    const loadReq = mockWorker.posted[0] as WorkerLoadSceneRequest;
+    expect(loadReq.collisionMeshes.map((m) => m.relativePath)).toEqual([
+      'collision/base_link_col.stl',
+      'collision/wheel_col.stl',
+    ]);
+
+    bridge.dispose();
   });
 });

@@ -6,6 +6,7 @@ import { offlineLogger } from '@/logging';
 import {
   probeRelay,
   saveRelayPool,
+  type RelayPool,
   type TurnCredentialResolver,
   type UnifiedMultiplayerManager,
 } from '@/net';
@@ -35,6 +36,7 @@ export interface RuntimeCommandRegistrarDeps {
   session: WebLocalSession;
   assets: AssetManager;
   multiplayer: UnifiedMultiplayerManager;
+  relayPool?: RelayPool;
   turnResolver: TurnCredentialResolver;
   engineBridge: LocalEngineBridge;
   registerCustomPackage: (pkg: LoadedRobotZipPackage) => void;
@@ -85,6 +87,16 @@ function buildSessionAndArenaCommands(
         initialCameraMode: 3,
       }),
     leaveToMenu: async () => {
+      const st = useAppStore.getState();
+      const mpSnap = deps.multiplayer.getSnapshot();
+      if (st.currentRoom || (mpSnap.roomId && mpSnap.status !== 'idle')) {
+        try {
+          await deps.multiplayer.leaveRoom();
+        } catch {
+          // Ensure returning to menu never stalls on transport cleanup errors
+        }
+        useAppStore.getState().setCurrentRoom(null);
+      }
       useAppStore.getState().setScreen('menu');
       audioManager.stopBgm();
     },
@@ -202,17 +214,50 @@ function buildSessionAndArenaCommands(
         );
     },
 
-    editScoreboardField: (field, team, value) => {
+    editScoreboardField: (fieldOrTarget: string, teamOrValue: string | number, maybeValue?: number) => {
+      // Support both `(target: ScoreboardEditTarget, value: number, extra?: number)` from ArenaViewport
+      // and legacy `(field: 'base-hp' | 'outpost-hp' | ..., team: 'red' | 'blue', value: number)`.
+      if (typeof teamOrValue === 'number') {
+        const target = fieldOrTarget;
+        const val = teamOrValue;
+        const extra = maybeValue;
+        if (target === 'red-outpost-hp') {
+          deps.session.applyRefereeCommand('set-red-outpost-hp', undefined, val);
+          deps.session.applyPropOverride({ redOutpostHp: val });
+        } else if (target === 'blue-outpost-hp') {
+          deps.session.applyRefereeCommand('set-blue-outpost-hp', undefined, val);
+          deps.session.applyPropOverride({ blueOutpostHp: val });
+        } else if (target === 'red-base-hp') {
+          deps.session.applyRefereeCommand('set-red-base-hp', undefined, val);
+          deps.session.applyPropOverride({ redBaseHp: val });
+        } else if (target === 'blue-base-hp') {
+          deps.session.applyRefereeCommand('set-blue-base-hp', undefined, val);
+          deps.session.applyPropOverride({ blueBaseHp: val });
+        } else if (target === 'rounds') {
+          deps.session.applyRefereeCommand('set-rounds', val, extra);
+        } else if (target === 'red-gold') {
+          const cur = deps.session.getLatestMatchSnapshot().redGold ?? 0;
+          deps.session.applyRefereeCommand('add-gold', 1, val - cur);
+        } else if (target === 'blue-gold') {
+          const cur = deps.session.getLatestMatchSnapshot().blueGold ?? 0;
+          deps.session.applyRefereeCommand('add-gold', 2, val - cur);
+        } else {
+          deps.session.applyRefereeCommand(`set-${target}`, undefined, val);
+        }
+        useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        return;
+      }
+      const field = fieldOrTarget;
+      const team = teamOrValue;
+      const value = maybeValue ?? 0;
       if (field === 'outpost-hp') {
-        deps.session.applyPropOverride(
-          team === 'blue' ? { blueOutpostHp: value } : { redOutpostHp: value },
-        );
+        deps.session.applyRefereeCommand(team === 'blue' ? 'set-blue-outpost-hp' : 'set-red-outpost-hp', undefined, value);
+        deps.session.applyPropOverride(team === 'blue' ? { blueOutpostHp: value } : { redOutpostHp: value });
       } else if (field === 'base-hp') {
-        deps.session.applyPropOverride(
-          team === 'blue' ? { blueBaseHp: value } : { redBaseHp: value },
-        );
+        deps.session.applyRefereeCommand(team === 'blue' ? 'set-blue-base-hp' : 'set-red-base-hp', undefined, value);
+        deps.session.applyPropOverride(team === 'blue' ? { blueBaseHp: value } : { redBaseHp: value });
       } else {
-        deps.session.applyRefereeCommand(`edit-${field}`, team === 'blue' ? 100 : 0, value);
+        deps.session.applyRefereeCommand(`set-${team}-${field}`, undefined, value);
       }
       useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
     },
@@ -223,6 +268,24 @@ function buildSessionAndArenaCommands(
         const isSpec = role === 1 || robotId <= 0;
         const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
         const nextRobotId = isSpec ? 0 : robotId;
+
+        const mpSnap = deps.multiplayer.getSnapshot();
+        if (mpSnap.roomId && mpSnap.status !== 'idle') {
+          if (!isSpec && !mpSnap.seatEligibility.canJoinCombatSeat) {
+            s.pushToast(
+              'warning',
+              mpSnap.seatEligibility.guidanceMessage ??
+                '该房间已关闭游戏直控，仅允许使用桌面端运行单片机控制参战。',
+            );
+            return;
+          }
+          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0);
+          if (!seatRes.ok) {
+            s.pushToast('warning', seatRes.reason ?? '无法切换至该席位');
+            return;
+          }
+        }
+
         s.setSelectedTeam(nextTeam);
         s.setSelectedRobotId(nextRobotId);
         if (s.screen === 'arena') {
@@ -247,6 +310,24 @@ function buildSessionAndArenaCommands(
         const nextRobotId = isSpec ? 0 : cfg.robotId;
         const nextTeam = isSpec ? 'spectator' : cfg.team;
         const nextCamMode: CameraMode = isSpec ? 3 : 1;
+
+        const mpSnap = deps.multiplayer.getSnapshot();
+        if (mpSnap.roomId && mpSnap.status !== 'idle') {
+          if (!isSpec && !mpSnap.seatEligibility.canJoinCombatSeat) {
+            s.pushToast(
+              'warning',
+              mpSnap.seatEligibility.guidanceMessage ??
+                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战。',
+            );
+            return;
+          }
+          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0);
+          if (!seatRes.ok) {
+            s.pushToast('warning', seatRes.reason ?? '无法切换至该席位');
+            return;
+          }
+        }
+
         s.setSelectedTeam(nextTeam);
         s.setSelectedRobotId(nextRobotId);
         s.setSelectedProfileId(cfg.profileId);
@@ -362,6 +443,14 @@ function buildMultiplayerCommands(
       st.setScreen('lobby');
     },
 
+    setReady: async (ready) => {
+      deps.multiplayer.setReady(ready);
+    },
+
+    kickMember: async (peerId) => {
+      deps.multiplayer.kickMember(peerId);
+    },
+
     updateLobbyRules: async (rules) => {
       const elig = deps.multiplayer.applyLobbyRules(rules);
       if (!elig.canJoinCombatSeat && elig.guidanceMessage) {
@@ -399,7 +488,13 @@ function buildMultiplayerCommands(
     },
 
     saveRelays: (relays) => {
-      saveRelayPool(relays);
+      if (deps.relayPool) {
+        const updated = deps.relayPool.replaceRelays(relays);
+        useAppStore.getState().setRelays(updated);
+      } else {
+        saveRelayPool(relays);
+        useAppStore.getState().setRelays(relays);
+      }
     },
 
     saveTurnConfig: (cfg) => {
@@ -431,6 +526,7 @@ function buildIdentityAndSystemCommands(
       if (!current) return;
       const rec = await identityService.importIdentityCode(current.identityCode, displayName);
       useAppStore.getState().setIdentity(rec);
+      deps.multiplayer.renameSelf(rec.displayName);
       return rec;
     },
 
@@ -487,17 +583,108 @@ export async function joinRoomByCodeAndSync(
   }
 }
 
+export function formatMultiplayerErrorToast(rawError: string): {
+  kind: 'error' | 'warning';
+  message: string;
+} {
+  if (rawError.startsWith('VERSION_LOCAL_OUTDATED')) {
+    return {
+      kind: 'error',
+      message: `本地客户端版本过低，请刷新或升级至与房主一致的版本后再加入（${rawError}）`,
+    };
+  }
+  if (rawError.startsWith('VERSION_REMOTE_OUTDATED')) {
+    return {
+      kind: 'error',
+      message: `对方客户端版本过低，请提醒对方升级至最新版本后再联机（${rawError}）`,
+    };
+  }
+  if (rawError.startsWith('APP_VERSION_MISMATCH')) {
+    return { kind: 'error', message: `版本不一致，无法联机（${rawError}）` };
+  }
+  if (rawError === 'JOIN_REJECTED_WRONG_PASSWORD') {
+    return { kind: 'error', message: '房间密码错误，请核对后重试' };
+  }
+  if (rawError === 'JOIN_REJECTED_ROOM_LOCKED') {
+    return { kind: 'warning', message: '该房间已关闭加入或人数已满' };
+  }
+  if (rawError === 'MEMBERSHIP_ENDED_HOST_CLOSED') {
+    return { kind: 'warning', message: '房主已关闭该房间' };
+  }
+  if (rawError === 'MEMBERSHIP_ENDED_KICKED' || rawError === 'MEMBERSHIP_ENDED_KICKED_SPECTATOR') {
+    return { kind: 'warning', message: '您已被移出该房间' };
+  }
+  if (rawError === 'LAN_TRANSPORT_DISCONNECTED') {
+    return { kind: 'warning', message: '局域网连接已中断，请检查网络或重新加入' };
+  }
+  if (rawError.includes('DUPLICATE_IDENTITY') || rawError.includes('code=2')) {
+    return { kind: 'error', message: '检测到相同选手身份已在房间中在线，拒绝重复加入' };
+  }
+  if (rawError.includes('ROOM_CODE_MISMATCH') || rawError.includes('code=3')) {
+    return { kind: 'error', message: '房间号不匹配，请核对 6 位房间号' };
+  }
+  if (rawError.startsWith('SEAT_REJECTED_OCCUPIED:')) {
+    return { kind: 'warning', message: `目标席位 ${rawError.slice('SEAT_REJECTED_OCCUPIED:'.length)} 已被其他选手占用` };
+  }
+  if (rawError === 'SEAT_REJECTED_UNAVAILABLE') {
+    return { kind: 'warning', message: '当前房间已关闭直控，无法进入参战席位' };
+  }
+  return { kind: 'error', message: `联机异常：${rawError}` };
+}
+
+/** Active session bound by `registerRuntimeCommands` for multiplayer map-switch sync. */
+let activeRegisteredSession: WebLocalSession | null = null;
+
 /**
  * Binds `UnifiedMultiplayerManager` directory/member/rule/host-migration updates to `useAppStore`.
  */
-export function bindMultiplayerStoreSync(multiplayer: UnifiedMultiplayerManager): void {
+export function bindMultiplayerStoreSync(
+  multiplayer: UnifiedMultiplayerManager,
+  switchArenaPreview?: (arenaId: ArenaId, venueId: VenueId) => Promise<void>,
+  session?: WebLocalSession,
+): void {
+  if (session) activeRegisteredSession = session;
+  let lastSurfacedError: string | null = null;
+  let lastSyncedRoomArenaKey: string | null = null;
+
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
     s.setRooms(mpSnap.directory);
     s.setRoomMembers(mpSnap.members);
     s.setLobbyRules(mpSnap.rules);
     s.setHostMigration(mpSnap.hostMigration ?? null);
+
     if (mpSnap.roomId && mpSnap.status !== 'idle') {
+      const nextArenaKey = `${mpSnap.roomId}:${mpSnap.arenaId}:${mpSnap.venueId}`;
+      if (lastSyncedRoomArenaKey !== nextArenaKey) {
+        lastSyncedRoomArenaKey = nextArenaKey;
+        const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
+        if (s.arenaId !== mpSnap.arenaId) s.setArenaId(mpSnap.arenaId);
+        if (s.venueId !== mpSnap.venueId) s.setVenueId(mpSnap.venueId);
+        if (arenaChanged && switchArenaPreview) {
+          void switchArenaPreview(mpSnap.arenaId, mpSnap.venueId);
+        }
+        const activeSession = session ?? activeRegisteredSession;
+        if (arenaChanged && s.screen === 'arena' && activeSession) {
+          const stNow = useAppStore.getState();
+          const robotId = stNow.selectedTeam === 'spectator' ? 0 : stNow.selectedRobotId;
+          void activeSession
+            .startArena(mpSnap.arenaId, mpSnap.venueId, stNow.selectedProfileId, robotId)
+            .then(() => {
+              const latestStore = useAppStore.getState();
+              if (latestStore.screen === 'arena') {
+                latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+              }
+            })
+            .catch((err) => {
+              offlineLogger.warn(
+                'ARENA',
+                `Remote arena sync failed (${mpSnap.arenaId}): ${err instanceof Error ? err.message : String(err)}`,
+              );
+            });
+        }
+      }
+
       s.setCurrentRoom({
         roomId: mpSnap.roomId,
         roomCode: mpSnap.roomCode ?? '000000',
@@ -507,15 +694,25 @@ export function bindMultiplayerStoreSync(multiplayer: UnifiedMultiplayerManager)
         venueId: mpSnap.venueId,
         format: mpSnap.format,
         memberCount: mpSnap.members.length,
-        maxMembers: mpSnap.format === '7V7' ? 14 : mpSnap.format === '3V3' ? 6 : 2,
-        hasPassword: false,
+        maxMembers: mpSnap.maxMembers || (mpSnap.format === '7V7' ? 14 : mpSnap.format === '3V3' ? 6 : 2),
+        hasPassword: mpSnap.hasPassword,
         allowDirectControl: mpSnap.rules.allowDirectControl,
         source: mpSnap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
         lastSeenMs: Date.now(),
       });
     } else if (mpSnap.status === 'idle') {
+      lastSyncedRoomArenaKey = null;
       s.setCurrentRoom(null);
     }
+
+    if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError) {
+      lastSurfacedError = mpSnap.lastError;
+      const toast = formatMultiplayerErrorToast(mpSnap.lastError);
+      s.pushToast(toast.kind, toast.message, 6000);
+    } else if (!mpSnap.lastError) {
+      lastSurfacedError = null;
+    }
+
     offlineLogger.updateEnvironment({ webrtcPath: mpSnap.localConnectionPath });
   });
 
@@ -536,6 +733,7 @@ export function bindMultiplayerStoreSync(multiplayer: UnifiedMultiplayerManager)
  * Registers all domain-grouped UI commands onto `useAppStore.commands`.
  */
 export function registerRuntimeCommands(deps: RuntimeCommandRegistrarDeps): void {
+  activeRegisteredSession = deps.session;
   useAppStore.getState().registerCommands({
     ...buildEngineAndHardwareCommands(deps),
     ...buildSessionAndArenaCommands(deps),

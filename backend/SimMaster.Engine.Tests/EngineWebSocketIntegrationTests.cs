@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -8,6 +9,7 @@ using SimMaster.Engine.Protocol;
 using SimMaster.Engine.Server;
 using SimMaster.Engine.Services;
 using SimMaster.Mcu;
+using SimMaster.Sensors;
 using Xunit;
 
 namespace SimMaster.Engine.Tests;
@@ -550,6 +552,153 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
         lock (cdcEvents)
             Assert.True(cdcEvents.Count >= 2, "Expected McuCdcChannelsChanged notifications on HIL start/stop.");
+    }
+
+    [Fact]
+    public async Task LanHostRoomUpdatesLanProbeMetadata_AndMid360TextEnvelopePushesSmldAndImuToFeed()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var webDist = Path.Combine(_tempRoot, "dist-web");
+        Directory.CreateDirectory(webDist);
+        await File.WriteAllTextAsync(Path.Combine(webDist, "index.html"), "<html>SimMaster</html>");
+
+        using var udpReceiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int udpPort = ((IPEndPoint)udpReceiver.Client.LocalEndPoint!).Port;
+
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            WebDistDir = webDist,
+            RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            ConfigDir = Path.Combine(_tempRoot, "config"),
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        using var ctrlWs = new ClientWebSocket();
+        await ctrlWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(ctrlWs, "h-ctrl", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-glue", "browser", "Main"));
+        _ = await ReceiveTypeAsync(ctrlWs, "engine.welcome", e => e.Id == "h-ctrl");
+
+        using var followWs = new ClientWebSocket();
+        await followWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(followWs, "h-follow", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follow-glue", "browser", "Follower"));
+        _ = await ReceiveTypeAsync(followWs, "engine.welcome", e => e.Id == "h-follow");
+
+        // 1. Enable LAN Web Server and send lan.hostRoom -> /lan-room lan.probe returns live hosted room metadata!
+        await SendEnvelopeAsync(ctrlWs, "lan-on", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
+        var lanStatus = (await ReceiveTypeAsync(ctrlWs, "lan.webServerStatus", e => e.Id == "lan-on"))
+            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
+        Assert.True(lanStatus.Enabled && lanStatus.Port > 0);
+
+        await SendEnvelopeAsync(ctrlWs, null, "lan.hostRoom", new LanHostRoomPayload(
+            RoomId: "rm-live-99",
+            RoomName: "RMUC Live Practice",
+            Port: 0,
+            ArenaId: "rmul2027_3v3",
+            Format: "3V3",
+            MemberCount: 3,
+            HasPassword: true,
+            RoomCode: "884422",
+            LanVisible: false));
+        await SendEnvelopeAsync(ctrlWs, "p1", "engine.ping", new { });
+        _ = await ReceiveTypeAsync(ctrlWs, "engine.pong", e => e.Id == "p1");
+
+        using (var probeWs = new ClientWebSocket())
+        {
+            await probeWs.ConnectAsync(new Uri($"ws://127.0.0.1:{lanStatus.Port}/lan-room"), CancellationToken.None);
+            var probeBytes = JsonSerializer.SerializeToUtf8Bytes(new { type = "lan.probe", payload = new { } }, EngineJson.Options);
+            await probeWs.SendAsync(probeBytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+
+            var roomInfoEnv = await ReceiveTypeAsync(probeWs, "lan.roomInfo");
+            var info = roomInfoEnv.Payload.Deserialize<LanRoomInfoPayload>(EngineJson.Options)!;
+            Assert.Equal("rm-live-99", info.RoomId);
+            Assert.Equal("884422", info.RoomCode);
+            Assert.Equal("RMUC Live Practice", info.RoomName);
+            Assert.Equal("rmul2027_3v3", info.ArenaId);
+            Assert.Equal("3V3", info.Format);
+            Assert.True(info.HasPassword);
+            Assert.Equal(3, info.MemberCount);
+            await probeWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+        }
+
+        // lan.stopHost clears hosted room info back to default fallback metadata
+        await SendEnvelopeAsync(ctrlWs, null, "lan.stopHost", new { });
+        await SendEnvelopeAsync(ctrlWs, "p2", "engine.ping", new { });
+        _ = await ReceiveTypeAsync(ctrlWs, "engine.pong", e => e.Id == "p2");
+
+        using (var probeWs2 = new ClientWebSocket())
+        {
+            await probeWs2.ConnectAsync(new Uri($"ws://127.0.0.1:{lanStatus.Port}/lan-room"), CancellationToken.None);
+            var probeBytes = JsonSerializer.SerializeToUtf8Bytes(new { type = "lan.probe", payload = new { } }, EngineJson.Options);
+            await probeWs2.SendAsync(probeBytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+
+            var roomInfoEnv2 = await ReceiveTypeAsync(probeWs2, "lan.roomInfo");
+            var info2 = roomInfoEnv2.Payload.Deserialize<LanRoomInfoPayload>(EngineJson.Options)!;
+            Assert.NotEqual("rm-live-99", info2.RoomId);
+            await probeWs2.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+        }
+
+        // 2. Enable MID-360 bridge and verify sensors.mid360Frame text envelope (smldBase64 + points + IMU)
+        await SendEnvelopeAsync(ctrlWs, "cfg-mid360", "sensors.configure", new SensorsConfigurePayload(
+            Mid360UdpEnabled: true,
+            Mid360TargetHost: "127.0.0.1",
+            Mid360TargetPort: udpPort));
+        var midStatus = (await ReceiveTypeAsync(ctrlWs, "sensors.status", e => e.Id == "cfg-mid360"))
+            .Payload.Deserialize<SensorsBridgeStatusDto>(EngineJson.Options)!;
+        Assert.True(midStatus.Mid360UdpEnabled);
+
+        // Follower sending sensors.mid360Frame must receive control.rejected
+        await SendEnvelopeAsync(followWs, "deny-mid", "sensors.mid360Frame", new { sensorIndex = 0 });
+        var rejected = await ReceiveTypeAsync(followWs, "control.rejected", e => e.Id == "deny-mid");
+        Assert.Equal("deny-mid", rejected.Id);
+
+        // Active controller sends smldBase64 + IMU batch
+        var rawPts = new Mid360Point[32];
+        for (int i = 0; i < rawPts.Length; i++)
+            rawPts[i] = new Mid360Point(1.5f + i * 0.05f, -0.5f, 0.25f, Reflectivity: 145, Tag: 1);
+        var smldB64 = Convert.ToBase64String(Mid360BinaryFrameParser.Encode(0, 20_000_000_000UL, 1, rawPts, includeReflectivity: true));
+
+        await SendEnvelopeAsync(ctrlWs, null, "sensors.mid360Frame", new
+        {
+            sensorIndex = 0,
+            timestampNs = 20_000_000_000UL,
+            seq = 1,
+            smldBase64 = smldB64,
+            imu = new
+            {
+                angularVelocity = new { x = 0.01, y = -0.02, z = 0.3 },
+                specificForce = new { x = 0.0, y = 0.0, z = 9.81 }
+            }
+        });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var udp1 = await udpReceiver.ReceiveAsync(cts.Token);
+        Assert.Equal(Mid360Protocol.DataHeader + 32 * 14, udp1.Buffer.Length);
+        Assert.Equal(Mid360Protocol.Crc32(udp1.Buffer.AsSpan(28)), BinaryPrimitives.ReadUInt32LittleEndian(udp1.Buffer.AsSpan(24, 4)));
+
+        // Also test JSON points array -> SMLD encoding path
+        await SendEnvelopeAsync(ctrlWs, null, "sensors.mid360Frame", new
+        {
+            sensorIndex = 0,
+            timestampNs = 21_000_000_000UL,
+            seq = 2,
+            points = new[]
+            {
+                new { x = 2.0f, y = 1.0f, z = 0.5f, reflectivity = 130, tag = 0 },
+                new { x = 3.0f, y = -1.0f, z = 0.2f, reflectivity = 90, tag = 0 }
+            }
+        });
+
+        var udp2 = await udpReceiver.ReceiveAsync(cts.Token);
+        Assert.Equal(Mid360Protocol.DataHeader + 2 * 14, udp2.Buffer.Length);
+
+        await ctrlWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+        await followWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
     private static int ReserveEphemeralLoopbackPort()

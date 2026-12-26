@@ -46,6 +46,22 @@ export interface MenuOrbitOptions {
 
 export type ArenaPropLocateTarget = 'outpost' | 'base' | 'energy' | 'core' | 'station';
 
+/** Free-Fly (Mode 5) camera movement speed limits & 1 m/s scroll granularity. */
+export const FREE_FLY_MIN_SPEED_MPS = 1;
+export const FREE_FLY_MAX_SPEED_MPS = 10;
+export const FREE_FLY_DEFAULT_SPEED_MPS = 5;
+export const FREE_FLY_SPEED_STEP_MPS = 1;
+
+/** Computes the next discrete Free-Fly speed (`1..10 m/s`, step `1 m/s`) from a mouse-wheel notch delta. */
+export function computeNextFreeFlySpeedMps(currentSpeedMps: number, deltaNotches: number): number {
+  const safeCurrent = Number.isFinite(currentSpeedMps)
+    ? clamp(Math.round(currentSpeedMps), FREE_FLY_MIN_SPEED_MPS, FREE_FLY_MAX_SPEED_MPS)
+    : FREE_FLY_DEFAULT_SPEED_MPS;
+  if (!Number.isFinite(deltaNotches) || Math.abs(deltaNotches) < 1e-4) return safeCurrent;
+  const steps = Math.sign(deltaNotches) * Math.max(1, Math.round(Math.abs(deltaNotches)));
+  return clamp(safeCurrent + steps * FREE_FLY_SPEED_STEP_MPS, FREE_FLY_MIN_SPEED_MPS, FREE_FLY_MAX_SPEED_MPS);
+}
+
 /**
  * Exact 1:1 Native `SimRender/pipeline/scene.cpp:15-26` (`kCameraPresets`, indices 3..7,
  * corresponding to presets 4..8 = Base, Station, Energy, Outpost, Tech Core).
@@ -580,7 +596,7 @@ export class CameraStateMachine {
   private freePos: Vec3Tuple = vec3(8, 10, 6);
   private freeYawRad = -Math.PI * 0.75;
   private freePitchRad = -0.35;
-  private freeFlyBaseSpeedMps = 8.5;
+  private freeFlyBaseSpeedMps = FREE_FLY_DEFAULT_SPEED_MPS;
   private freeFovDeg = 68.0;
 
   private lastMainPose: RenderCameraPose = computeMenuOrbitPose('lab_flat', 0);
@@ -751,7 +767,7 @@ export class CameraStateMachine {
     } else if (this.mode === 4) {
       this.topHeightM = clamp(this.topHeightM - deltaNotches * 2.2, 5.0, 48.0);
     } else if (this.mode === 5) {
-      this.freeFlyBaseSpeedMps = clamp(this.freeFlyBaseSpeedMps + deltaNotches * 1.25, 2.0, 30.0);
+      this.freeFlyBaseSpeedMps = computeNextFreeFlySpeedMps(this.freeFlyBaseSpeedMps, deltaNotches);
     }
   }
 

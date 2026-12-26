@@ -11,6 +11,7 @@ import type {
   LogStorageStats,
   MatchSnapshot,
   McuBoardTelemetry,
+  NativeKeyBindingsConfig,
   OscilloscopeSample,
   PlayerIdentityRecord,
   RelayEndpointConfig,
@@ -31,15 +32,49 @@ import type {
   PersistedSessionSnapshot,
   PersistedSessionState,
 } from '@/contracts/SessionPersistenceTypes';
+import type {
+  DesktopHandoffPayload,
+  DesktopHandoffState,
+  DesktopHandoffTargetFeature,
+} from '@/app/desktopHandoff';
+import type { DesktopUpdateStage } from '@/ui/common/DesktopUpdateBanner';
 import type { LanguagePreference } from '@/i18n';
 
 export type {
   AppScreen,
   BootRestoreDecision,
+  DesktopHandoffPayload,
+  DesktopHandoffState,
+  DesktopHandoffTargetFeature,
   PersistedScreen,
   PersistedSessionSnapshot,
   PersistedSessionState,
 };
+
+export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
+
+export interface DesktopUpdateState {
+  mode: DesktopUpdateMode;
+  status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline';
+  currentVersion: string;
+  latestVersion?: string;
+  tagName?: string;
+  releaseUrl?: string;
+  releaseNotes?: string;
+  assetName?: string | null;
+  assetUrl?: string | null;
+  assetSizeBytes?: number | null;
+  sha256Url?: string | null;
+  stage?: DesktopUpdateStage;
+  downloadedBytes?: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+  bytesPerSec?: number | null;
+  errorMessage?: string | null;
+  fallbackManualPath?: string | null;
+  updatedFromVersion?: string | null;
+  dismissed?: boolean;
+}
 
 export type OverlayId =
   | 'settings'
@@ -137,8 +172,14 @@ export interface RobotPhysicsParamsPatch {
  * local engine, asset manager, and offline logger services.
  */
 export interface AppCommandBus {
-  wakeupLocalEngine?: () => Promise<void> | void;
+  wakeupLocalEngine?: (targetFeature?: DesktopHandoffTargetFeature) => Promise<void> | void;
+  launchLocalEngine?: (targetFeature?: DesktopHandoffTargetFeature) => Promise<void> | void;
   openDesktopDownload?: () => void;
+  reclaimFromDesktop?: () => void;
+  cancelDesktopHandoff?: () => void;
+  checkDesktopUpdates?: () => Promise<void> | void;
+  downloadAndInstallDesktopUpdate?: () => Promise<void> | void;
+  openDesktopManualDownload?: (url?: string) => void;
   requestControlTakeover?: () => Promise<void> | void;
   switchRenderBackend?: (backendId: RenderBackendId) => Promise<void> | void;
   applyRenderQuality?: (quality: RenderQualityConfig) => void;
@@ -189,7 +230,7 @@ export interface AppCommandBus {
   clearAssetCache?: () => Promise<void> | void;
   setLogLevel?: (level: LogLevel) => void;
   exportDiagnosticLogsZip?: () => Promise<void> | void;
-  syncKeyBindings?: (bindings: KeyBindingsConfig) => void;
+  syncKeyBindings?: (bindings: NativeKeyBindingsConfig) => void;
   syncAudioConfig?: (audio: AudioConfig) => void;
   syncLanguage?: (lang: LanguagePreference) => void;
 

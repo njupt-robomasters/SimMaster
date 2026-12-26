@@ -1,0 +1,293 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_RENDER_QUALITY,
+  RobotLedState,
+  type EngineStatePushPayload,
+  type RenderFrameState,
+  type RenderQualityConfig,
+} from '@/contracts';
+import {
+  SimRenderShmBackend,
+  type SimMasterDesktopBridge,
+  type SimRenderEngineTransport,
+  type SimRenderRayFallbackEvent,
+  type SimRenderStatusWithFallback,
+} from '../SimRenderShmBackend';
+
+function createMockCanvas(rectWidth = 1000, rectHeight = 500): HTMLCanvasElement {
+  return {
+    width: rectWidth,
+    height: rectHeight,
+    getBoundingClientRect: () => ({
+      width: rectWidth,
+      height: rectHeight,
+      top: 0,
+      left: 0,
+      right: rectWidth,
+      bottom: rectHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }),
+    getContext: () => null,
+  } as unknown as HTMLCanvasElement;
+}
+
+function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
+  return {
+    timestampMs: 1234,
+    arenaId,
+    venueId: 'default_studio',
+    cameraMode: 3,
+    mainCamera: {
+      position: { x: 8, y: -6, z: 4 },
+      target: { x: 0, y: 0, z: 0.5 },
+      up: { x: 0, y: 0, z: 1 },
+      fovDeg: 68,
+      nearM: 0.045,
+      farM: 120,
+    },
+    robots: [
+      {
+        robotId: 3,
+        team: 'red',
+        profileId: 'wheel_leg',
+        stickerNumber: 3,
+        position: { x: 1.5, y: 2.0, z: 0.2 },
+        orientation: { x: 0, y: 0, z: 0, w: 1 },
+        joints: { gimbal_yaw_joint: 0.4, gimbal_pitch_joint: -0.1 },
+        gimbalYawRad: 0.4,
+        gimbalPitchRad: -0.1,
+        hp: 180,
+        maxHp: 200,
+        hpRatio: 0.9,
+        respawnProgress: 0,
+        ledState: RobotLedState.Normal,
+        isLocalPlayer: true,
+        isAlive: true,
+      },
+    ],
+    projectiles: [
+      {
+        id: 1,
+        ammoType: '17mm',
+        position: { x: 2, y: 0, z: 0.5 },
+        velocity: { x: 24, y: 0, z: 0 },
+        isResting: false,
+      },
+    ],
+    props: {
+      redBaseOpening: 0.5,
+      blueBaseOpening: 0,
+      redBaseHp: 5000,
+      blueBaseHp: 5000,
+      redOutpostAngleRad: 0.3,
+      blueOutpostAngleRad: 0,
+      redOutpostHp: 1000,
+      blueOutpostHp: 1000,
+      redOutpostOwner: 'red',
+      blueOutpostOwner: 'blue',
+      powerRuneAngleRad: 1.2,
+      powerRuneLitMask: 1,
+      powerRuneLockedMask: 0,
+      powerRuneTeam: 'red',
+      stationDoorOpenRed: 0,
+      stationDoorOpenBlue: 0,
+    },
+    quality: {
+      ...DEFAULT_RENDER_QUALITY,
+      mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
+      aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
+    },
+  };
+}
+
+function createMockTransport() {
+  const pushListeners = new Set<(push: EngineStatePushPayload) => void>();
+  const sent: Array<{ type: string; payload: unknown }> = [];
+  const transport: SimRenderEngineTransport = {
+    isConnected: () => true,
+    sendRequest: vi.fn(async (type, payload) => {
+      sent.push({ type, payload });
+      return {
+        available: true,
+        running: true,
+        shmName: 'simmaster_fb_1',
+        width: 1920,
+        height: 1080,
+        backendName: 'SimRender · D3D12',
+        activeGpu: 'RTX Test',
+      } as never;
+    }),
+    onStatePush: (cb) => {
+      pushListeners.add(cb);
+      return () => pushListeners.delete(cb);
+    },
+  };
+  return {
+    transport,
+    sent,
+    emitPush: (push: EngineStatePushPayload) => {
+      for (const cb of pushListeners) cb(push);
+    },
+  };
+}
+
+describe('SimRenderShmBackend', () => {
+  const originalWindow = globalThis.window;
+
+  afterEach(() => {
+    if (originalWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+    }
+  });
+
+  it('computes exact 1:1 physical pixels on init and resize, bypassing non-integer renderScale', async () => {
+    const configureDesktop = vi.fn();
+    const { transport, sent } = createMockTransport();
+
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1.25,
+      simmasterDesktop: {
+        isElectron: true,
+        configureSimRender: configureDesktop,
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const quality: RenderQualityConfig = {
+      ...DEFAULT_RENDER_QUALITY,
+      preset: 'ultra',
+      renderScale: 1.25, // Must be bypassed for SimRender!
+      msaa: true,
+      rayTracing: true,
+      mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging, ispProfile: 'fpv-link', exposureEv: 0.31 },
+      aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging, exposureMs: 2.0 },
+    };
+
+    const backend = new SimRenderShmBackend({ engineClient: transport });
+    await backend.init(createMockCanvas(1536, 864), quality);
+
+    // 1536 * 1.25 = 1920, 864 * 1.25 = 1080 (exact physical 1080p, no renderScale distortion)
+    expect(backend.getViewportPhysicalSize()).toEqual({ width: 1920, height: 1080 });
+    expect(configureDesktop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        width: 1920,
+        height: 1080,
+        quality: expect.objectContaining({
+          msaa: true,
+          rayTracing: true,
+          mainImaging: expect.objectContaining({ ispProfile: 'fpv-link', exposureEv: 0.31 }),
+          aimbotImaging: expect.objectContaining({ exposureMs: 2.0 }),
+        }),
+      }),
+    );
+
+    backend.resize(1280, 720, 1.5);
+    expect(backend.getViewportPhysicalSize()).toEqual({ width: 1920, height: 1080 });
+
+    backend.resize(1000, 600, 1.25);
+    expect(backend.getViewportPhysicalSize()).toEqual({ width: 1250, height: 750 });
+    expect(sent.some((m) => m.type === 'render.simRenderConfigure')).toBe(true);
+
+    backend.dispose();
+  });
+
+  it('forwards live frame state (camera, robots, projectiles, props, arenaId) to desktop IPC and engine WS', async () => {
+    const sendFrameDesktop = vi.fn();
+    const { transport, sent } = createMockTransport();
+
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1,
+      simmasterDesktop: {
+        isElectron: true,
+        sendSimRenderFrameState: sendFrameDesktop,
+        configureSimRender: vi.fn(),
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const backend = new SimRenderShmBackend({ engineClient: transport });
+    await backend.init(createMockCanvas(1280, 720), DEFAULT_RENDER_QUALITY);
+    sent.length = 0;
+
+    const frame = createSampleFrame('rmul2027_3v3');
+    backend.render(frame);
+
+    expect(sendFrameDesktop).toHaveBeenCalledTimes(1);
+    expect(sendFrameDesktop).toHaveBeenCalledWith(frame);
+    expect(sent.length).toBe(1);
+    expect(sent[0].type).toBe('render.simRenderConfigure');
+    expect(sent[0].payload).toMatchObject({
+      enabled: true,
+      width: 1280,
+      height: 720,
+      arenaId: 'rmul2027_3v3',
+      frame,
+    });
+
+    backend.dispose();
+  });
+
+  it('handles incoming render.rayFallback event cleanly and disables future RT requests', async () => {
+    const notifyFallbackDesktop = vi.fn();
+    const configureDesktop = vi.fn();
+    const fallbackEvents: SimRenderRayFallbackEvent[] = [];
+    const { transport, emitPush } = createMockTransport();
+
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1,
+      simmasterDesktop: {
+        isElectron: true,
+        configureSimRender: configureDesktop,
+        notifySimRenderRayFallback: notifyFallbackDesktop,
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const backend = new SimRenderShmBackend({
+      engineClient: transport,
+      onRayFallback: (ev) => fallbackEvents.push(ev),
+    });
+    await backend.init(createMockCanvas(1280, 720), {
+      ...DEFAULT_RENDER_QUALITY,
+      rayTracing: true,
+    });
+
+    const statusWithFallback: SimRenderStatusWithFallback = {
+      available: true,
+      running: true,
+      shmName: 'simmaster_fb_1',
+      width: 1280,
+      height: 720,
+      backendName: 'SimRender · D3D12',
+      activeGpu: 'Mock GPU',
+      event: 'render.rayFallback',
+      rayFallback: {
+        reason: 'Inline ray tracing PSO creation failed',
+        hwRtCapable: false,
+        rayTracing: 'off',
+      },
+    };
+    emitPush({ simRender: statusWithFallback });
+
+    expect(fallbackEvents).toHaveLength(1);
+    expect(fallbackEvents[0]).toEqual({
+      reason: 'Inline ray tracing PSO creation failed',
+      hwRtCapable: false,
+      rayTracing: 'off',
+    });
+    expect(notifyFallbackDesktop).toHaveBeenCalledWith(fallbackEvents[0]);
+    expect(backend.getLastRayFallback()).toEqual(fallbackEvents[0]);
+
+    // Subsequent setQuality keeps rayTracing off once hardware RT fallback has occurred
+    configureDesktop.mockClear();
+    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, rayTracing: true });
+    expect(configureDesktop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        quality: expect.objectContaining({ rayTracing: false }),
+      }),
+    );
+
+    backend.dispose();
+  });
+});

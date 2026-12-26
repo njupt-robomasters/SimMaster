@@ -43,7 +43,14 @@ endif()
 
 # Both entry points share these sources with standalone CMake builds.
 get_filename_component(SIMMASTER_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(SIMRENDER_CACHE_ROOT "${SIMMASTER_REPO_ROOT}/tools/cache" CACHE PATH "Portable source cache")
+set(_default_cache_root "${SIMMASTER_REPO_ROOT}/tools/cache")
+if(NOT EXISTS "${_default_cache_root}/DiligentCore/CMakeLists.txt")
+    get_filename_component(_sibling_cache_root "${SIMMASTER_REPO_ROOT}/../SimMaster/tools/cache" ABSOLUTE)
+    if(EXISTS "${_sibling_cache_root}/DiligentCore/CMakeLists.txt")
+        set(_default_cache_root "${_sibling_cache_root}")
+    endif()
+endif()
+set(SIMRENDER_CACHE_ROOT "${_default_cache_root}" CACHE PATH "Portable source cache")
 
 # Drop stale paths after moving dependencies out of the old simrender/ directory.
 foreach(entry IN ITEMS FETCHCONTENT_SOURCE_DIR_DILIGENTCORE FETCHCONTENT_SOURCE_DIR_IMGUI SIMRENDER_HEADERS)
@@ -117,8 +124,8 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
     DEPENDS shaders/embed.py ${shader_files}
     VERBATIM)
 
-set(render_schema "${SIMMASTER_REPO_ROOT}/src/SimMaster.Core/render_settings.json")
-set(schema_embedder "${SIMMASTER_REPO_ROOT}/scripts/embed_render_settings.py")
+set(render_schema "${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_settings.json")
+set(schema_embedder "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_render_settings.py")
 set(schema_header "${CMAKE_CURRENT_BINARY_DIR}/render_settings.hpp")
 add_custom_command(OUTPUT "${schema_header}"
     COMMAND Python3::Interpreter "${schema_embedder}" "${render_schema}" "${schema_header}"
@@ -169,8 +176,9 @@ add_executable(SimRender
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp)
 
+set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_version.py")
 add_custom_target(SimRenderVersion
-    COMMAND Python3::Interpreter "${SIMMASTER_REPO_ROOT}/scripts/build_version.py" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
+    COMMAND Python3::Interpreter "${version_generator}" "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp"
     VERBATIM)
 add_dependencies(SimRender SimRenderVersion)
@@ -233,10 +241,12 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # Deterministic motion checks independent of GPU and display availability.
-add_executable(PropMotionTests EXCLUDE_FROM_ALL
-    "${SIMMASTER_REPO_ROOT}/tests/SimRender.Tests/props_motion.cpp" core/props.cpp core/props_mjcf.cpp)
-target_include_directories(PropMotionTests PRIVATE core)
-target_compile_features(PropMotionTests PRIVATE cxx_std_17)
+if(EXISTS "${SIMMASTER_REPO_ROOT}/tests/SimRender.Tests/props_motion.cpp")
+    add_executable(PropMotionTests EXCLUDE_FROM_ALL
+        "${SIMMASTER_REPO_ROOT}/tests/SimRender.Tests/props_motion.cpp" core/props.cpp core/props_mjcf.cpp)
+    target_include_directories(PropMotionTests PRIVATE core)
+    target_compile_features(PropMotionTests PRIVATE cxx_std_17)
+endif()
 
 # Native top-level SimMaster launcher stub (~20 KB, zero %TEMP% extraction).
 if(EXISTS "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_win.cpp")
@@ -271,11 +281,15 @@ if(EXISTS "${SIMMASTER_REPO_ROOT}/src/SimMaster.Launcher/main_win.cpp")
     set_target_properties(SimMasterOpenOcd PROPERTIES OUTPUT_NAME "simmaster-openocd")
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${SIMMASTER_REPO_ROOT}/src/SimMaster.Core/Platform/child_linux.cpp")
     add_executable(sim-child "${SIMMASTER_REPO_ROOT}/src/SimMaster.Core/Platform/child_linux.cpp")
     target_compile_features(sim-child PRIVATE cxx_std_17)
-    add_dependencies(SimMasterLauncher sim-child)
-    add_dependencies(SimMasterOpenOcd sim-child)
+    if(TARGET SimMasterLauncher)
+        add_dependencies(SimMasterLauncher sim-child)
+    endif()
+    if(TARGET SimMasterOpenOcd)
+        add_dependencies(SimMasterOpenOcd sim-child)
+    endif()
 endif()
 foreach(target IN ITEMS SimRender PropMotionTests SimMasterLauncher SimMasterOpenOcd sim-child)
     if(TARGET ${target})

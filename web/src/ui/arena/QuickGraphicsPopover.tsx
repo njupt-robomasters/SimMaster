@@ -48,6 +48,8 @@ export interface QuickGraphicsPopoverProps {
   onToggleAimbotPreview?: () => void;
   /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */
   defaultImagingDetailsOpen?: boolean;
+  /** Optional initial state for the collapsible ray-tracing details drawer (used by tests/deep-links). */
+  defaultRtDetailsOpen?: boolean;
   /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
   renderQualityOverride?: RenderQualityConfig;
   /** Maximum logical height before touching the bottom hint bar */
@@ -60,8 +62,7 @@ function CapabilitySegmentedBar<T extends string>({
   options,
   onChange,
   accentColor = SM_THEME.blue,
-  height = 25,
-  tipPlacement = 'bottom',
+  height = 28,
   onWakeup,
   onDownload,
 }: {
@@ -74,16 +75,18 @@ function CapabilitySegmentedBar<T extends string>({
   onWakeup: () => void;
   onDownload: () => void;
 }) {
+  const activeIdx = options.findIndex((o) => o.value === value && !o.disabled);
+  const innerHeight = Math.max(20, height - 4);
+  const compactLabels = options.length >= 4;
   return (
     <div
       role="tablist"
-      className="flex w-full rounded-[3px] border border-[#324B6B] bg-[#0B121F]/90"
+      className="flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90"
       style={{ minHeight: height }}
     >
       {options.map((opt, idx) => {
-        const active = opt.value === value;
-        const edge =
-          idx === 0 ? 'rounded-l-[2px]' : idx === options.length - 1 ? 'rounded-r-[2px]' : '';
+        const active = opt.value === value && !opt.disabled;
+        const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
         const btn = (
           <button
             type="button"
@@ -94,44 +97,55 @@ function CapabilitySegmentedBar<T extends string>({
             onClick={() => {
               if (!opt.disabled) onChange(opt.value);
             }}
-            className={`relative w-full inline-flex items-center justify-center px-2 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${edge} ${
-              idx > 0 ? 'border-l border-[#243852]' : ''
-            } ${opt.disabled ? 'opacity-45 cursor-not-allowed text-[#7E96B2]' : 'cursor-pointer'}`}
+            className={`relative w-full min-w-0 inline-flex items-center justify-center ${
+              compactLabels ? 'px-1.5 text-[11px]' : 'px-2 text-[11.5px]'
+            } rounded-[3px] border font-semibold transition-colors whitespace-nowrap ${
+              opt.disabled
+                ? 'border-transparent opacity-45 cursor-not-allowed text-[#7E96B2]'
+                : active
+                  ? 'cursor-pointer text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
+                  : 'cursor-pointer border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
+            }`}
             style={{
-              height,
-              backgroundColor: active ? `${accentColor}2A` : 'transparent',
-              color: opt.disabled ? undefined : active ? '#FFFFFF' : '#9EB5CE',
+              height: innerHeight,
+              ...(active
+                ? {
+                    backgroundColor: `${accentColor}2E`,
+                    borderColor: accentColor,
+                  }
+                : undefined),
             }}
           >
-            {active && !opt.disabled && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px]"
-                style={{ backgroundColor: accentColor }}
-              />
-            )}
             <span className="truncate">{opt.label}</span>
           </button>
         );
-        if (opt.requiresDesktopClient && opt.disabled) {
-          return (
+        const item =
+          opt.requiresDesktopClient && opt.disabled ? (
             <DesktopClientHoverTip
-              key={opt.value}
               disabled
               placement="left"
               description={DESKTOP_CLIENT_REQUIRED_TIP}
               onWakeup={onWakeup}
               onDownload={onDownload}
-              className="flex-1 flex"
+              className="flex-1 min-w-0 flex"
             >
               {btn}
             </DesktopClientHoverTip>
+          ) : (
+            <div className="flex-1 min-w-0 flex">{btn}</div>
           );
-        }
         return (
-          <div key={opt.value} className="flex-1 flex">
-            {btn}
-          </div>
+          <React.Fragment key={opt.value}>
+            {idx > 0 && (
+              <span
+                aria-hidden="true"
+                className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
+                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
+                }`}
+              />
+            )}
+            {item}
+          </React.Fragment>
         );
       })}
     </div>
@@ -144,6 +158,7 @@ function CapabilitySegmentedBar<T extends string>({
 export function QuickGraphicsPopover({
   onClose,
   defaultImagingDetailsOpen = false,
+  defaultRtDetailsOpen = false,
   renderQualityOverride,
   maxHeightPx,
   className = '',
@@ -163,7 +178,7 @@ export function QuickGraphicsPopover({
   const setActiveRenderBackendId = useAppStore((s) => s.requestRenderBackendSwitch);
 
   const [qualityDetailsOpen, setQualityDetailsOpen] = useState(false);
-  const [rtDetailsOpen, setRtDetailsOpen] = useState(false);
+  const [rtDetailsOpen, setRtDetailsOpen] = useState(defaultRtDetailsOpen);
   const [imagingDetailsOpen, setImagingDetailsOpen] = useState(defaultImagingDetailsOpen);
 
   const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
@@ -321,7 +336,18 @@ export function QuickGraphicsPopover({
                   <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
                   <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
                   <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
-                  <TacticalToggleSwitch title="平面反射" compact checked={renderQuality.planarReflections} onChange={(planarReflections) => patchRenderQuality({ planarReflections })} />
+                  <TacticalToggleSwitch
+                    title="平面反射"
+                    compact
+                    checked={renderQuality.planarReflections}
+                    onChange={(planarReflections) =>
+                      patchRenderQuality(
+                        planarReflections
+                          ? { planarReflections: true }
+                          : { planarReflections: false, simulatedRayTracing: false }
+                      )
+                    }
+                  />
                 </div>
                 {!hasNativeGpuPicker && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
@@ -360,11 +386,20 @@ export function QuickGraphicsPopover({
               onDownload={handleDownload}
             />
             {rtDetailsOpen && (
-              <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] text-[10.5px] text-[#8DA5BF] space-y-1">
+              <div
+                className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] text-[10.5px] text-[#8DA5BF] space-y-1"
+                data-rt-details-panel
+              >
                 <div>
                   当前管线：
                   <span className="text-[#DCE8F5]">
-                    {renderQuality.rayTracing ? '硬件光追（本地渲染器）' : renderQuality.planarReflections ? '平面反射 + PBR' : '标准光栅化'}
+                    {renderQuality.rayTracing
+                      ? '硬件光追（本地渲染器）'
+                      : renderQuality.simulatedRayTracing
+                        ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
+                        : renderQuality.planarReflections
+                          ? '平面反射 + PBR'
+                          : '标准光栅化'}
                   </span>
                 </div>
                 <div>

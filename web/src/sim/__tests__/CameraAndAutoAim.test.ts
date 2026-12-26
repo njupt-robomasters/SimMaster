@@ -153,14 +153,25 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     expect(m5Dir.z).toBeCloseTo(m4Dir.z, 3);
 
     const speedBefore = cam.freeFlySpeedMps;
+    expect(speedBefore).toBe(5);
     const m5Moved = cam.update(
       0.2,
       idleInput(5, { moveForward: 1, freeFlyUp: 1, wheelDelta: 2 }),
       robot,
       manifest,
     );
-    expect(cam.freeFlySpeedMps).toBeGreaterThan(speedBefore);
+    expect(cam.freeFlySpeedMps).toBe(7);
     expect(m5Moved.mainCamera.position.z).toBeGreaterThan(m5Start.mainCamera.position.z);
+
+    // Free-fly wheel speed granularity: 1 m/s steps strictly clamped to [1, 10] m/s
+    cam.applyWheelZoom(1);
+    expect(cam.freeFlySpeedMps).toBe(8);
+    cam.applyWheelZoom(10);
+    expect(cam.freeFlySpeedMps).toBe(10);
+    cam.applyWheelZoom(-1);
+    expect(cam.freeFlySpeedMps).toBe(9);
+    cam.applyWheelZoom(-20);
+    expect(cam.freeFlySpeedMps).toBe(1);
 
     // Repeating Mode 5 while already in FreeFly MUST NOT reset camera position or orientation!
     cam.setMode(5);
@@ -278,7 +289,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     const aim42 = new WebSimpleAutoAim();
 
     const nearEnemy = makeEnemyRobot(103, vec3(6.0, 0.2, 0.35), vec3(0, 2.5, 0));
-    const farEnemy = makeEnemyRobot(104, vec3(16.0, 0.0, 0.35)); // > 12m, must be ignored!
+    const farEnemy = makeEnemyRobot(104, vec3(36.0, 0.0, 0.35)); // > 32m default max range, must be ignored!
 
     const res17 = aim17.update({
       dtSec: 0.05,
@@ -331,7 +342,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(res42.solution!.flightTimeSeconds).toBeGreaterThan(res17.solution!.flightTimeSeconds);
     expect(res42.solution!.pitchRad).toBeGreaterThan(res17.solution!.pitchRad);
 
-    // Target strictly beyond 12m alone -> no lock
+    // Target strictly beyond 32m default max range -> no lock
     const aimFar = new WebSimpleAutoAim();
     const farRes = aimFar.update({
       dtSec: 0.05,

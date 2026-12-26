@@ -16,6 +16,7 @@ import {
   isInfantryId,
   isOutpostRotationStoppedState,
   isPracticeStage,
+  isRobotAlive,
   MATCH_STAGE,
   teamIndex,
   type ControlZoneInternal,
@@ -41,6 +42,7 @@ import {
   createCombatCallbacks,
   issueRedCardState,
   issueYellowCardState,
+  recordRobotDamageSource,
   respawnOutsideMatchState,
   tryFireState,
 } from './refereeCombatAndEconomy';
@@ -415,7 +417,21 @@ export class RefereeEngine2027 {
   }
 
   advance(elapsedSeconds: number): void {
+    const offlineBefore =
+      this.state.stage === MATCH_STAGE.InProgress
+        ? Array.from(this.state.robots.values())
+            .filter((r) => r.participated && !r.isOnline && isRobotAlive(r))
+            .map((r) => ({ robot: r, hp: r.hp }))
+        : null;
     advanceRefereeState(this.state, elapsedSeconds);
+    if (offlineBefore && offlineBefore.length > 0) {
+      for (const entry of offlineBefore) {
+        const current = this.state.robots.get(entry.robot.id);
+        if (current === entry.robot && !current.isOnline && current.hp < entry.hp) {
+          recordRobotDamageSource(current, 'offline', entry.hp - current.hp);
+        }
+      }
+    }
   }
 
   applyCommand(action: string, targetId?: number, value?: number): void {

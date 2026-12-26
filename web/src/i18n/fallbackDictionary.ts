@@ -33,10 +33,10 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
 
   // Capability Gate & Control Lease
   'web.capability.ready': '能力就绪',
-  'web.capability.requiresLocalEngine': '需本地引擎',
-  'web.capability.wakeupEngine': '启动桌面版',
-  'web.capability.downloadDesktop': '下载桌面完整版',
-  'web.lease.title': '另一窗口正在控制本地引擎',
+  'web.capability.requiresLocalEngine': '需桌面端',
+  'web.capability.wakeupEngine': '打开桌面端',
+  'web.capability.downloadDesktop': '下载桌面端',
+  'web.lease.title': '另一窗口正在使用桌面端',
   'web.lease.subtitle': '当前处于只读跟随模式，接管不会中断固件仿真、算法外设或联机。',
   'web.lease.owner': '当前控制端：{0} ({1})',
   'web.lease.takeover': '无缝接管控制权',
@@ -153,10 +153,10 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
 
   // Capability Gate & Control Lease
   'web.capability.ready': 'Available',
-  'web.capability.requiresLocalEngine': 'Requires Local Engine',
-  'web.capability.wakeupEngine': 'Launch Desktop App',
+  'web.capability.requiresLocalEngine': 'Requires Desktop App',
+  'web.capability.wakeupEngine': 'Open Desktop App',
   'web.capability.downloadDesktop': 'Download Desktop App',
-  'web.lease.title': 'Another Window Controls the Local Engine',
+  'web.lease.title': 'Another Window Is Using Desktop App',
   'web.lease.subtitle': 'Read-only follow mode is active. Taking over keeps firmware simulation, peripherals, and multiplayer running.',
   'web.lease.owner': 'Active controller: {0} ({1})',
   'web.lease.takeover': 'Take Over Seamlessly',

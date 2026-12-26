@@ -15,6 +15,7 @@ import {
   updateArenaPropEmissiveMaterials,
 } from './ArenaPropMaterials';
 import {
+  OUTPOST_MAX_HP_REF,
   PROP_GROUP_CROWN_BLUE,
   PROP_GROUP_CROWN_RED,
   PROP_GROUP_OUTPOST_BLUE_FOOT,
@@ -45,8 +46,8 @@ const REST_PROPS: RenderPropState = {
   blueBaseHp: 5000,
   redOutpostAngleRad: 0,
   blueOutpostAngleRad: 0,
-  redOutpostHp: 1500,
-  blueOutpostHp: 1500,
+  redOutpostHp: 1000,
+  blueOutpostHp: 1000,
   redOutpostOwner: 'red',
   blueOutpostOwner: 'blue',
   powerRuneAngleRad: 0,
@@ -616,7 +617,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       [sleeveTarget, coreRingTarget, runeDiscTarget, dartRTarget],
       { ...REST_PROPS, redBaseOpening: 1.0 },
       0.1,
-      { baseMaxHp: 5000, outpostMaxHp: 1500 },
+      { baseMaxHp: 5000, outpostMaxHp: 1000 },
       null,
     );
     expect(coreRingMat.emissiveIntensity).toBe(0);
@@ -630,5 +631,225 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     dummyFlatNormal.dispose();
     metalNormal.dispose();
     mesh.geometry.dispose();
+  });
+
+  it('contains Base LED & crystal sleeve bloom so lower armor plates and stickers stay clean dark charcoal', () => {
+    const dummyFlatNormal = new THREE.Texture();
+    const disposables: Array<{ dispose(): void }> = [];
+
+    // 1. Base support charcoal (lower armor housing / inner column collar) stays matte dark charcoal
+    const baseSupport = new THREE.MeshStandardMaterial({
+      name: 'Base support charcoal',
+      color: new THREE.Color(0.009, 0.012, 0.017),
+      roughness: 0.82,
+      metalness: 0.18,
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    calibrateStructuralPropMaterial(baseSupport);
+    expect(baseSupport.normalMap).toBeNull();
+    expect(baseSupport.roughness).toBeGreaterThanOrEqual(0.68);
+    expect(baseSupport.metalness).toBeLessThanOrEqual(0.12);
+    expect(baseSupport.envMapIntensity).toBeLessThanOrEqual(0.26);
+
+    // 2. Base core (role 3), crystal sleeve (role 10), exterior strip (role 2), armor lenses (role 15), dart crown (role 5)
+    const coreMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07));
+    coreMesh.position.set(11.611, 0.86, 0);
+    const coreMat = new THREE.MeshStandardMaterial({ name: 'Base light core red' });
+    const coreTarget = prepareInteractivePropLightTarget(coreMesh, coreMat, 3, 0, 0, 0, disposables);
+
+    const sleeveMat = createOpticalCrystalSleeveMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Crystal sleeve' }),
+      0,
+    );
+    const sleeveTarget = prepareInteractivePropLightTarget(coreMesh, sleeveMat, 10, 0, 0, 0, disposables);
+
+    const petalMat = new THREE.MeshStandardMaterial({ name: 'Prop LEDs red' });
+    const petalTarget = prepareInteractivePropLightTarget(coreMesh, petalMat, 2, 0, 0, 3, disposables);
+
+    const armorLensMat = new THREE.MeshStandardMaterial({ name: 'Armor lenses' });
+    const armorLensTarget = prepareInteractivePropLightTarget(coreMesh, armorLensMat, 15, 0, 0, 0, disposables);
+
+    const baseDartMat = new THREE.MeshStandardMaterial({ name: 'Prop LEDs green' });
+    const baseDartTarget = prepareInteractivePropLightTarget(coreMesh, baseDartMat, 5, 0, 0, 22, disposables);
+
+    const outpostDartMat = new THREE.MeshStandardMaterial({ name: 'Prop LEDs green' });
+    const outpostDartTarget = prepareInteractivePropLightTarget(coreMesh, outpostDartMat, 6, 0, 0, 27, disposables);
+
+    const targets = [
+      coreTarget,
+      sleeveTarget,
+      petalTarget,
+      armorLensTarget,
+      baseDartTarget,
+      outpostDartTarget,
+    ];
+
+    // Closed Base: core & crystal sleeve remain strictly unlit (0 emissive) so zero light leaks through closed petals
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseOpening: 0, redBaseHp: 5000 },
+      0.1,
+      { baseMaxHp: 5000, outpostMaxHp: 1000 },
+      null,
+    );
+    expect(coreMat.emissiveIntensity).toBe(0);
+    expect(sleeveMat.emissiveIntensity).toBe(0);
+
+    // Open Base: LEDs stay bright & crisp yet tightly restrained to eliminate lower armor bleed
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseOpening: 1.0, redBaseHp: 5000 },
+      0.2,
+      { baseMaxHp: 5000, outpostMaxHp: 1000 },
+      null,
+    );
+    expect(coreMat.emissiveIntensity).toBeGreaterThanOrEqual(3.2);
+    expect(coreMat.emissiveIntensity).toBeLessThanOrEqual(4.5);
+    expect(sleeveMat.emissiveIntensity).toBeGreaterThan(0.4);
+    expect(sleeveMat.emissiveIntensity).toBeLessThanOrEqual(0.85);
+    expect(sleeveMat.opacity).toBeLessThanOrEqual(0.34);
+    expect(petalMat.emissiveIntensity).toBeGreaterThanOrEqual(3.2);
+    expect(petalMat.emissiveIntensity).toBeLessThanOrEqual(4.5);
+    expect(armorLensMat.emissiveIntensity).toBeGreaterThanOrEqual(2.8);
+    expect(armorLensMat.emissiveIntensity).toBeLessThanOrEqual(3.6);
+    // Outpost green dart indicator (role 6) stays untouched at 6.4 while Base dart crown (role 5) is tightened
+    expect(baseDartMat.emissiveIntensity).toBeCloseTo(4.2, 2);
+    expect(outpostDartMat.emissiveIntensity).toBeCloseTo(6.4, 2);
+
+    for (const d of disposables) d.dispose();
+    dummyFlatNormal.dispose();
+    coreMesh.geometry.dispose();
+  });
+
+  it('refreshes WebGPU bind groups (material.needsUpdate) on Base core (role 3) and Crystal sleeve (role 10) texture swaps without steady-state churn', () => {
+    const disposables: Array<{ dispose(): void }> = [];
+    const coreMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07));
+    coreMesh.position.set(11.611, 0.86, 0);
+
+    const coreMat = new THREE.MeshStandardMaterial({ name: 'Base light core red' });
+    const coreTarget = prepareInteractivePropLightTarget(coreMesh, coreMat, 3, 0, 0, 0, disposables);
+
+    const sleeveMat = createOpticalCrystalSleeveMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Crystal sleeve' }),
+      0,
+    );
+    const sleeveTarget = prepareInteractivePropLightTarget(coreMesh, sleeveMat, 10, 0, 0, 0, disposables);
+    const targets = [coreTarget, sleeveTarget];
+    const tracker = { baseMaxHp: 5000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+
+    const initCoreMap = coreMat.emissiveMap;
+    const initSleeveEmissive = sleeveMat.emissiveMap;
+    const initSleeveAlpha = sleeveMat.alphaMap;
+    expect(initCoreMap).not.toBeNull();
+    expect(initSleeveEmissive).not.toBeNull();
+    expect(initSleeveAlpha).not.toBeNull();
+
+    // Steady-state frame matching initial baked bucket (HP=5000, opening=0): zero needsUpdate churn
+    const coreVer0 = coreMat.version;
+    const sleeveVer0 = sleeveMat.version;
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 5000, redBaseOpening: 0 },
+      0.1,
+      tracker,
+      null,
+    );
+    expect(coreMat.version).toBe(coreVer0);
+    expect(sleeveMat.version).toBe(sleeveVer0);
+
+    // Base HP & opening change -> ping-pong DataTextures swap AND material.version increments on BOTH role 3 & role 10
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 1.0 },
+      0.2,
+      tracker,
+      null,
+    );
+    expect(coreMat.emissiveMap).not.toBe(initCoreMap);
+    expect(coreMat.version).toBeGreaterThan(coreVer0);
+    expect(sleeveMat.emissiveMap).not.toBe(initSleeveEmissive);
+    expect(sleeveMat.alphaMap).not.toBe(initSleeveAlpha);
+    expect(sleeveMat.version).toBeGreaterThan(sleeveVer0);
+
+    // Repeating same HP & opening bucket causes zero additional material.needsUpdate churn
+    const coreVer1 = coreMat.version;
+    const sleeveVer1 = sleeveMat.version;
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 1.0 },
+      0.3,
+      tracker,
+      null,
+    );
+    expect(coreMat.version).toBe(coreVer1);
+    expect(sleeveMat.version).toBe(sleeveVer1);
+
+    // Opening-only change refreshes Crystal sleeve (role 10) bind group without churning Base core (role 3)
+    updateArenaPropEmissiveMaterials(
+      targets,
+      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 0.5 },
+      0.4,
+      tracker,
+      null,
+    );
+    expect(coreMat.version).toBe(coreVer1);
+    expect(sleeveMat.version).toBeGreaterThan(sleeveVer1);
+
+    for (const d of disposables) d.dispose();
+    coreMesh.geometry.dispose();
+  });
+
+  it('uses official 2027 Outpost max HP (1000) so a full-HP Outpost lights 100% of its 3D vertical HP bar', () => {
+    expect(OUTPOST_MAX_HP_REF).toBe(1000);
+
+    // 1. Legacy/contract helper `updatePropEmissiveMaterials` hits 100% intensity at 1000 HP (not 66.7%)
+    const legacyBarMat = new THREE.MeshStandardMaterial({ name: 'Outpost bar' });
+    configurePropRoleMaterial(legacyBarMat, 16, 0);
+    const legacyTarget: PropLightTarget = {
+      material: legacyBarMat,
+      lightRole: 16,
+      team: 0,
+      slot: 0,
+      joint: 0,
+      baseColor: legacyBarMat.color.clone(),
+      baseEmissive: new THREE.Color(1, 0, 0),
+      baseEmissiveIntensity: 11.5,
+    };
+    updatePropEmissiveMaterials([legacyTarget], { ...REST_PROPS, redOutpostHp: 1000 }, 0.1);
+    expect(legacyBarMat.emissiveIntensity).toBeCloseTo(11.5, 3);
+
+    updatePropEmissiveMaterials([legacyTarget], { ...REST_PROPS, redOutpostHp: 500 }, 0.2);
+    expect(legacyBarMat.emissiveIntensity).toBeCloseTo(11.5 * 0.65, 3);
+    legacyBarMat.dispose();
+
+    // 2. Active vertical HP DataTexture strip (`role 16`) lights 100% height at 1000 HP and drops top texel at 500 HP
+    const disposables: Array<{ dispose(): void }> = [];
+    const barMesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.58, 0.06));
+    barMesh.position.set(3.1, 0.73, -3.86);
+    const barMat = new THREE.MeshStandardMaterial({ name: 'Outpost vertical HP bar' });
+    const barTarget = prepareInteractivePropLightTarget(barMesh, barMat, 16, 0, 0, 27, disposables);
+    expect(barTarget.hpDataStrip).toBeDefined();
+
+    const tracker = { baseMaxHp: 5000, outpostMaxHp: OUTPOST_MAX_HP_REF };
+    updateArenaPropEmissiveMaterials([barTarget], { ...REST_PROPS, redOutpostHp: 1000 }, 0.1, tracker, null);
+    const strip = barTarget.hpDataStrip!;
+    const fullBuf = strip.buffers[strip.activeSlot];
+    // Row height-2 (97.7% height, just inside the 1.8% waterline feather) is 100% lit (255),
+    // and the feathered top row height-1 (99.2% height) stays bright (~207 vs 0 under old 1500 ref).
+    const nearTopRowOffset = (strip.height - 2) * strip.width * 4;
+    const topRowOffset = (strip.height - 1) * strip.width * 4;
+    expect(fullBuf[0]).toBe(255);
+    expect(fullBuf[nearTopRowOffset]).toBe(255);
+    expect(fullBuf[topRowOffset]).toBeGreaterThanOrEqual(190);
+
+    updateArenaPropEmissiveMaterials([barTarget], { ...REST_PROPS, redOutpostHp: 500 }, 0.2, tracker, null);
+    const halfBuf = strip.buffers[strip.activeSlot];
+    expect(halfBuf[0]).toBe(255);
+    expect(halfBuf[nearTopRowOffset]).toBe(0);
+    expect(halfBuf[topRowOffset]).toBe(0);
+
+    for (const d of disposables) d.dispose();
+    barMesh.geometry.dispose();
   });
 });

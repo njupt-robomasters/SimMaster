@@ -4,10 +4,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_RENDER_QUALITY,
   MatchStage,
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
+import {
+  buildMenuOrbitFrame,
+  computeIncomingHitRelativeAngleRad,
+} from '@/app/ArenaViewportController';
 import {
   HeatReticleCanvas,
   RETICLE_ALERT_COLOR,
@@ -38,6 +43,8 @@ import {
 } from '../MinimapOverlay';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+import { BigMapOverlay } from '../overlays/BigMapOverlay';
+import { SupplyExchangeModals } from '../overlays/SupplyExchangeModals';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -514,5 +521,111 @@ describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment',
     const dockMatch720 = html720.match(/<div[^>]*data-official-minimap-dock[^>]*>/);
     expect(dockMatch720?.[0]).toContain(`right:${Math.round(18 * scale720)}px`);
     expect(html720).toMatch(/style="width:400px;height:50px"[^>]*data-official-mouse-strip/);
+  });
+});
+
+describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMap & Supply Button Parity', () => {
+  it('computes true incoming hit relative azimuth in OfficialHitFeedbackOverlay convention (0=front, +pi/2=right, pi=back, -pi/2=left)', () => {
+    const selfPos = { x: 2, y: 3, z: 0.2 };
+    // Facing +X (yaw = 0): +X is front (0), -Y is right (+pi/2), +Y is left (-pi/2), -X is back (pi)
+    expect(
+      computeIncomingHitRelativeAngleRad({
+        selfPosition: selfPos,
+        selfGimbalWorldYawRad: 0,
+        attackerPosition: { x: 10, y: 3, z: 0.2 },
+      }),
+    ).toBeCloseTo(0, 5);
+    expect(
+      computeIncomingHitRelativeAngleRad({
+        selfPosition: selfPos,
+        selfGimbalWorldYawRad: 0,
+        attackerPosition: { x: 2, y: -5, z: 0.2 },
+      }),
+    ).toBeCloseTo(Math.PI * 0.5, 5);
+    expect(
+      computeIncomingHitRelativeAngleRad({
+        selfPosition: selfPos,
+        selfGimbalWorldYawRad: 0,
+        attackerPosition: { x: 2, y: 11, z: 0.2 },
+      }),
+    ).toBeCloseTo(-Math.PI * 0.5, 5);
+    expect(
+      Math.abs(
+        computeIncomingHitRelativeAngleRad({
+          selfPosition: selfPos,
+          selfGimbalWorldYawRad: 0,
+          attackerPosition: { x: -6, y: 3, z: 0.2 },
+        }),
+      ),
+    ).toBeCloseTo(Math.PI, 5);
+
+    // Facing +Y (yaw = +pi/2): attacker at +X is directly to our right (+pi/2)
+    expect(
+      computeIncomingHitRelativeAngleRad({
+        selfPosition: selfPos,
+        selfGimbalWorldYawRad: Math.PI * 0.5,
+        attackerPosition: { x: 8, y: 3, z: 0.2 },
+      }),
+    ).toBeCloseTo(Math.PI * 0.5, 5);
+
+    // Fallback to hitWorldPosition when attackerPosition is unavailable
+    expect(
+      computeIncomingHitRelativeAngleRad({
+        selfPosition: selfPos,
+        selfGimbalWorldYawRad: 0,
+        attackerPosition: null,
+        hitWorldPosition: { x: 2, y: 3.3, z: 0.2 },
+      }),
+    ).toBeCloseTo(-Math.PI * 0.5, 5);
+  });
+
+  it('seeds menu-orbit outpost HP to 1000 matching 2027 rules', () => {
+    const orbitFrame = buildMenuOrbitFrame('rmuc2027_7v7', 'default_studio', 1.5, 1000, DEFAULT_RENDER_QUALITY);
+    expect(orbitFrame.props.redOutpostHp).toBe(1000);
+    expect(orbitFrame.props.blueOutpostHp).toBe(1000);
+  });
+
+  it('removes dimensions fluff, duplicate 3v3 ControlZoneStrip, and unused tactical-move legend from BigMapOverlay', () => {
+    const snap3v3 = makeSnapshot({ arenaId: 'rmul2027_3v3' });
+    const htmlNoTactical = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap3v3,
+        viewerTeam: 'red',
+        minimapVisibility: 2,
+        robots: [],
+      }),
+    );
+    expect(htmlNoTactical).not.toContain('12m × 8m');
+    expect(htmlNoTactical).not.toContain('data-control-zone-strip');
+    expect(htmlNoTactical).toContain('data-bigmap-zone="2"');
+    expect(htmlNoTactical).toContain('左键标点');
+    expect(htmlNoTactical).not.toContain('战术路径');
+
+    const htmlWithTactical = renderToStaticMarkup(
+      React.createElement(BigMapOverlay, {
+        snapshot: snap3v3,
+        viewerTeam: 'red',
+        minimapVisibility: 2,
+        robots: [],
+        onTacticalMove: () => {},
+      }),
+    );
+    expect(htmlWithTactical).toContain('右键 / Shift+左键 战术路径');
+  });
+
+  it('renders SupplyExchangeModals confirm button with rounded-[4px] and no chamfer clipPath', () => {
+    const snap = makeSnapshot();
+    const html = renderToStaticMarkup(
+      React.createElement(SupplyExchangeModals, {
+        snapshot: snap,
+        robot: snap.robots[0],
+        viewerTeam: 'red',
+        activeModal: 'ammo',
+      }),
+    );
+    const confirmMatch = html.match(/<button[^>]*>确定<\/button>/);
+    expect(confirmMatch?.[0]).toBeTruthy();
+    expect(confirmMatch![0]).toContain('rounded-[4px]');
+    expect(confirmMatch![0]).not.toContain('clip-path');
   });
 });

@@ -6,10 +6,14 @@ import {
 } from '@/contracts';
 import {
   LocalEngineClient,
+  MCU_LONG_REQUEST_TIMEOUT_MS,
   SMIC_CODEC,
+  SMLD_FLAGS,
   buildDesktopLaunchUri,
   decodeSmicHeader,
+  decodeSmldHeader,
   encodeSmicFrame,
+  encodeSmldFrame,
   type EngineWebSocketLike,
   type InboundNetRelayEvent,
   type McuHilPosePayload,
@@ -701,6 +705,204 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(pushedSensors).toEqual([true]);
 
     client.disconnect();
+  });
+
+  it('encodes/decodes SMLD frames, enforces 20s timeout for mcu.startHil/mcu.loadFirmware, and exposes typed LAN/WSL/MCU/MID360 helpers', async () => {
+    const smld = encodeSmldFrame(
+      0,
+      987654321n,
+      7,
+      [
+        { x: 1.5, y: -2.0, z: 0.25, reflectivity: 180, tag: 3 },
+        { x: 3.0, y: 0.5, z: -0.1, reflectivity: 95, tag: 0 },
+      ],
+      true,
+    );
+    const hdr = decodeSmldHeader(smld);
+    expect(hdr).not.toBeNull();
+    expect(hdr?.flags).toBe(SMLD_FLAGS.XyzReflectivityTag);
+    expect(hdr?.sensorIndex).toBe(0);
+    expect(hdr?.pointCount).toBe(2);
+    expect(hdr?.timestampNs).toBe(987654321n);
+    expect(hdr?.seq).toBe(7);
+    expect(hdr?.payloadLength).toBe(32);
+
+    const sentJson: Array<Record<string, unknown>> = [];
+    const sentBin: Uint8Array[] = [];
+    const seenTimeoutMs: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const setTimeoutSpy = ((cb: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (typeof ms === 'number') seenTimeoutMs.push(ms);
+      return realSetTimeout(cb, ms, ...args);
+    }) as typeof setTimeout;
+    globalThis.setTimeout = setTimeoutSpy;
+
+    class FakeHelpersWs implements EngineWebSocketLike {
+      readyState = 0;
+      binaryType = 'arraybuffer';
+      onopen: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        });
+      }
+
+      send(data: string | Uint8Array | ArrayBuffer): void {
+        if (typeof data !== 'string') {
+          sentBin.push(data instanceof Uint8Array ? data : new Uint8Array(data));
+          return;
+        }
+        const env = JSON.parse(data) as { id?: string; type: string; payload: Record<string, unknown> };
+        sentJson.push(env);
+        if (env.type === 'engine.hello') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: env.id,
+                type: 'engine.welcome',
+                payload: {
+                  protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineVersion: APP_VERSION,
+                  enginePid: 100,
+                  osPlatform: 'windows',
+                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true, canRunRenodeMcu: true, canBridgeWslSensors: true },
+                  lease: {
+                    activeControllerClientId: 'helper-cli',
+                    activeControllerKind: 'browser',
+                    activeControllerLabel: 'Browser',
+                    isSelfActiveController: true,
+                    connectedClientsCount: 1,
+                    leaseEpoch: 1,
+                  },
+                  gpus: [],
+                  lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
+                  simRender: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'SimRender', activeGpu: '' },
+                  sensors: {
+                    enabled: false,
+                    usbipPort: 0,
+                    usbipListening: false,
+                    cameraMode: 'uvc-mjpeg',
+                    cameraWidth: 1280,
+                    cameraHeight: 720,
+                    cameraFps: 60,
+                    cameraSource: 'threejs-stream',
+                    cameraBandwidthMbps: 0,
+                    cdcSerialAttached: false,
+                    mid360UdpEnabled: false,
+                    mid360TargetHost: '127.0.0.1',
+                    mid360TargetPort: 56301,
+                    mid360PointsPerSec: 0,
+                    selectedWslDistro: '',
+                    availableWslDistros: [],
+                    lastError: null,
+                  },
+                  mcuBoards: [],
+                } satisfies EngineWelcomePayload,
+              }),
+            });
+          });
+        } else if (env.type === 'sensors.wslList') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: env.id,
+                type: 'sensors.wslList',
+                payload: { distros: ['Ubuntu-22.04', 'Ubuntu-24.04'], selectedDistro: 'Ubuntu-22.04' },
+              }),
+            });
+          });
+        } else if (env.type === 'mcu.startHil') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: env.id,
+                type: 'mcu.hilStatus',
+                payload: {
+                  running: true,
+                  arenaId: 'lab_flat',
+                  profileId: 'wheel_leg',
+                  robotId: 3,
+                  localRobotTimeScale: 1.0,
+                  publishHz: 60,
+                  renodeAvailable: true,
+                  propJointCount: 0,
+                  activeRemoteCount: 0,
+                  boards: [],
+                },
+              }),
+            });
+          });
+        } else if (env.type === 'mcu.loadFirmware' || env.type === 'mcu.resetBoard') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                id: env.id,
+                type: 'mcu.telemetry',
+                payload: { boards: [] },
+              }),
+            });
+          });
+        }
+      }
+
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+
+    try {
+      const client = new LocalEngineClient({
+        clientId: 'helper-cli',
+        WebSocketImpl: FakeHelpersWs,
+        requestTimeoutMs: 5000,
+      });
+      await client.connectToPort(18740);
+
+      seenTimeoutMs.length = 0;
+      await client.mcuStartHil({ arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 });
+      await client.mcuLoadFirmware({ profileId: 'wheel_leg', boardId: 'up', firmwarePath: 'C:\\fw\\up.elf' });
+      expect(seenTimeoutMs).toEqual([MCU_LONG_REQUEST_TIMEOUT_MS, MCU_LONG_REQUEST_TIMEOUT_MS]);
+      expect(MCU_LONG_REQUEST_TIMEOUT_MS).toBe(20_000);
+
+      await client.mcuRestoreDefaultFirmware('up');
+      await client.mcuClearStorage('up');
+      const wsl = await client.sensorsWslList();
+      expect(wsl.distros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
+      expect(client.getSnapshot().sensors?.availableWslDistros).toEqual(['Ubuntu-22.04', 'Ubuntu-24.04']);
+
+      expect(client.lanHostRoom({ roomId: 'r1', roomName: 'LAN Test', arenaId: 'lab_flat', port: 18088 })).toBe(true);
+      expect(client.lanStopHost()).toBe(true);
+      expect(client.sendMid360Frame(smld)).toBe(true);
+      expect(sentBin).toHaveLength(1);
+      expect(
+        client.sendMid360Frame({
+          sensorIndex: 0,
+          timestampNs: 123456n,
+          seq: 9,
+          points: [{ x: 1, y: 2, z: 0.5, reflectivity: 120, tag: 0 }],
+          imu: { angularVelocity: { x: 0, y: 0, z: 0.1 }, specificForce: { x: 0, y: 0, z: 9.81 } },
+        }),
+      ).toBe(true);
+
+      const resetPayloads = sentJson.filter((m) => m.type === 'mcu.resetBoard').map((m) => m.payload);
+      expect(resetPayloads).toEqual([
+        { boardId: 'up', action: 'Restore' },
+        { boardId: 'up', action: 'Clear' },
+      ]);
+      const mid360Env = sentJson.find((m) => m.type === 'sensors.mid360Frame');
+      expect(mid360Env).toBeDefined();
+      expect(mid360Env?.id).toBeUndefined();
+      expect(typeof (mid360Env?.payload as Record<string, unknown>).smldBase64).toBe('string');
+
+      client.disconnect();
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
   });
 });
 

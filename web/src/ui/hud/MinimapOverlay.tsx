@@ -8,7 +8,6 @@ import {
   worldYawToMinimapAngleRad,
 } from './hudUtils';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
-import { ControlZoneStrip } from './ControlZoneStrip';
 
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
 export const OFFICIAL_MINIMAP_WIDTH = 400;
@@ -325,7 +324,6 @@ export function MinimapOverlay({
         </button>
       ) : (
         <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
-          {arenaId === 'rmul2027_3v3' && resolved3v3Zones.length > 0 && <div className="px-1 pt-1"><ControlZoneStrip zones={resolved3v3Zones} /></div>}
           <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
           <button type="button" onClick={() => setCollapsed(true)} title="收起小地图" aria-label="收起小地图" className="absolute right-1 top-1 flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-55 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer">▾</button>
         </div>

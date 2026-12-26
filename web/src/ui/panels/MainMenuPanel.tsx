@@ -298,17 +298,23 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               </div>
             )}
 
-            {/* Restrained dark local engine status strip */}
+            {/* Restrained dark desktop companion status strip */}
             <div className="pt-4 pl-0.5">
               {capabilities.localEngineConnected ? (
                 <div
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[3px] bg-[#0B1320]/70 border border-[#243B52]/80 text-[11.5px] text-[#BDD3E8]"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[4px] bg-[#0B1320]/70 border border-[#243B52]/80 text-[11.5px] text-[#BDD3E8]"
                   style={{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }}
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-[#2ECC71] shadow-[0_0_6px_rgba(46,204,113,0.75)]" />
-                  <span>{isEn ? 'Local Engine' : '本地引擎'}</span>
+                  <span>{isEn ? 'Desktop App' : '桌面端'}</span>
                   <span className="text-[10.5px] text-[#7FE8AE]">
-                    {isEn ? 'Connected' : '已连接'}
+                    {capabilities.isElectronShell
+                      ? isEn
+                        ? 'Ready'
+                        : '已就绪'
+                      : isEn
+                        ? 'Connected'
+                        : '已连接'}
                   </span>
                 </div>
               ) : (
@@ -326,11 +332,11 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                   <span>
                     {isEngineConnecting
                       ? isEn
-                        ? 'Connecting local engine…'
-                        : '本地引擎连接中…'
+                        ? 'Connecting Desktop App…'
+                        : '桌面端连接中…'
                       : isEn
-                        ? 'Local Engine Offline'
-                        : '本地引擎未连接'}
+                        ? 'Desktop App'
+                        : '桌面端'}
                   </span>
                   {!isEngineConnecting && (
                     <>
@@ -340,7 +346,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                         onClick={() => invokeLocalClientWakeup(commands, pushToast, isEn)}
                         className="text-[11px] font-semibold text-[#7CE6FC] hover:text-white transition-colors cursor-pointer"
                       >
-                        {isEn ? 'Launch' : '唤起'}
+                        {isEn ? 'Open Desktop' : '切换至桌面端'}
                       </button>
                       <span aria-hidden="true" className="text-[#3C5675]">·</span>
                       <button
@@ -348,7 +354,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                         onClick={() => notifyDesktopClientDownload(pushToast, isEn)}
                         className="text-[11px] font-semibold text-[#9EB8D4] hover:text-white transition-colors cursor-pointer"
                       >
-                        {isEn ? 'Download' : '下载'}
+                        {isEn ? 'Download' : '下载桌面端'}
                       </button>
                     </>
                   )}

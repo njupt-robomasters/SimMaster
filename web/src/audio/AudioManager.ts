@@ -532,6 +532,26 @@ export class AudioManager {
   }
 
   /**
+   * Plays a brief melodic preview routed strictly through the BGM channel (`bgmGain` / `bgmVolume` / `muted`)
+   * so BGM volume and mute settings accurately govern BGM auditioning without using SFX.
+   */
+  previewBgm(): boolean {
+    if (this.muted || this.bgmVolume <= 0) return false;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.bgmGain) return false;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const t = ctx.currentTime;
+    this.playTone(ctx, this.bgmGain, 'triangle', 220.0, 220.0, t, 0.22, 0.14);
+    this.playTone(ctx, this.bgmGain, 'triangle', 277.18, 277.18, t + 0.085, 0.24, 0.14);
+    this.playTone(ctx, this.bgmGain, 'triangle', 329.63, 329.63, t + 0.17, 0.26, 0.15);
+    this.playTone(ctx, this.bgmGain, 'sine', 440.0, 440.0, t + 0.255, 0.34, 0.16);
+    return true;
+  }
+
+  /**
    * Procedural WebAudio synthesized SFX. Works immediately without waiting for Stage 3 downloads.
    */
   playSfx(kind: SynthSfxKind): void {

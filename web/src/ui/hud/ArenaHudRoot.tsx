@@ -75,7 +75,6 @@ export function ArenaHudRoot({
   previewAimbotCamera = false,
   aimbotExposureEv = -3.0,
   aimbotExposureMs,
-  autoAimLock,
   hitMarker = null,
   activeKeys,
   mouseInput,
@@ -250,13 +249,11 @@ export function ArenaHudRoot({
         blocked={isYellowScreenBlocked}
       />
 
-      {/* FPV Heat Reticle + Auto-aim Diamond/Bracket + Outgoing Hitmarker + Aimbot Preview */}
+      {/* FPV Heat Reticle + Aimbot Preview */}
       <HeatReticleCanvas
         robot={possessedRobot}
         muzzleSpeedMps={snapshot.muzzleSpeedMps}
         visible={showReticle}
-        autoAimLock={autoAimLock}
-        hitMarker={hitMarker}
         previewAimbotCamera={previewAimbotCamera}
         aimbotExposureEv={aimbotExposureEv}
         aimbotExposureMs={aimbotExposureMs}

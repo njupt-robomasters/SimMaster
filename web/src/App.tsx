@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { AssetLoadingOverlay } from '@/assets';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
+import { DesktopHandoffOverlay } from '@/ui/common/DesktopHandoffOverlay';
+import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
+import { APP_BUILD_VERSION } from '@/version';
 import {
   IdentityModal,
   MainMenuPanel,
@@ -41,11 +45,18 @@ function isEditableEventTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+type DesktopShellUpdateBridge = {
+  downloadAndInstallUpdate?: () => Promise<unknown>;
+  openManualDownload?: (url?: string) => Promise<unknown>;
+};
+
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
   const openOverlays = useAppStore((s) => s.openOverlays);
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);
+  const desktopUpdateState = useAppStore((s) => s.desktopUpdateState);
+  const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(() =>
     simMasterRuntime.getLastLoadProgress?.() ?? null,
@@ -53,6 +64,61 @@ function SimMasterShell() {
 
   const handleOpenSystemPreferences = useCallback(() => {
     useAppStore.getState().openSystemPreferences();
+  }, []);
+
+  const handleAutoUpdateDesktop = useCallback(async () => {
+    const st = useAppStore.getState();
+    if (st.commands.downloadAndInstallDesktopUpdate) {
+      await st.commands.downloadAndInstallDesktopUpdate();
+      return;
+    }
+    const bridge =
+      typeof window !== 'undefined'
+        ? (window.simmasterDesktop as DesktopShellUpdateBridge | undefined)
+        : undefined;
+    await bridge?.downloadAndInstallUpdate?.();
+  }, []);
+
+  const handleManualDownloadDesktop = useCallback((releaseUrl: string) => {
+    const targetUrl = releaseUrl || DEFAULT_DESKTOP_RELEASES_URL;
+    const st = useAppStore.getState();
+    if (st.commands.openDesktopManualDownload) {
+      st.commands.openDesktopManualDownload(targetUrl);
+      return;
+    }
+    const bridge =
+      typeof window !== 'undefined'
+        ? (window.simmasterDesktop as DesktopShellUpdateBridge | undefined)
+        : undefined;
+    if (bridge?.openManualDownload) {
+      void bridge.openManualDownload(targetUrl);
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  }, []);
+
+  const handleDismissDesktopUpdate = useCallback(() => {
+    useAppStore.getState().dismissDesktopUpdateBanner();
+  }, []);
+
+  const handleCancelDesktopHandoff = useCallback(() => {
+    const st = useAppStore.getState();
+    if (st.commands.cancelDesktopHandoff) {
+      st.commands.cancelDesktopHandoff();
+      return;
+    }
+    st.resetDesktopHandoff();
+  }, []);
+
+  const handleReclaimFromDesktop = useCallback(() => {
+    const st = useAppStore.getState();
+    if (st.commands.reclaimFromDesktop) {
+      st.commands.reclaimFromDesktop();
+      return;
+    }
+    st.resetDesktopHandoff();
   }, []);
 
   useEffect(() => {
@@ -90,6 +156,19 @@ function SimMasterShell() {
       }
 
       const st = useAppStore.getState();
+
+      // Priority 0: z-[120] Desktop handoff overlay blocks ESC from leaking into arena/menu modals
+      if (st.desktopHandoffState.status !== 'idle') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (
+          st.desktopHandoffState.status === 'requesting' ||
+          st.desktopHandoffState.status === 'not-installed-fallback'
+        ) {
+          handleCancelDesktopHandoff();
+        }
+        return;
+      }
 
       // Priority 1: z-[60] IdentityModal
       if (st.openOverlays.identityModal) {
@@ -267,11 +346,18 @@ function SimMasterShell() {
         document.removeEventListener('pointerlockchange', onPointerLockChange);
       }
     };
-  }, []);
+  }, [handleCancelDesktopHandoff]);
 
   const showNonBlockingSwitchBar = Boolean(loadProgress && !loadProgress.isBlocking);
   const hidePreArenaLayerForSystemPrefs =
     openOverlays.settings && settingsOverlayMode === 'system-preferences';
+  const showDesktopUpdateBanner =
+    screen === 'menu' &&
+    !hidePreArenaLayerForSystemPrefs &&
+    Boolean(desktopUpdateState) &&
+    !desktopUpdateState?.dismissed &&
+    (desktopUpdateState?.mode === 'web-desktop-outdated' ||
+      desktopUpdateState?.status === 'update-available');
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#070B12] text-slate-100">
@@ -284,6 +370,57 @@ function SimMasterShell() {
           {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} />}
           {screen === 'solo-setup' && <SoloSetupPanel />}
           {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
+        </div>
+      )}
+
+      {/* Desktop Release Auto-Update / Web Outdated-Desktop Notice Banner on Main Menu */}
+      {showDesktopUpdateBanner && desktopUpdateState && (
+        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-[42] w-[min(560px,calc(100vw-2rem))] pointer-events-auto">
+          <DesktopUpdateBanner
+            updateInfo={
+              desktopUpdateState.mode === 'desktop-release'
+                ? {
+                    status: 'update-available',
+                    currentVersion: desktopUpdateState.currentVersion,
+                    latestVersion: desktopUpdateState.latestVersion,
+                    tagName: desktopUpdateState.tagName,
+                    releaseUrl: desktopUpdateState.releaseUrl,
+                    releaseNotes: desktopUpdateState.releaseNotes,
+                    assetName: desktopUpdateState.assetName,
+                    assetUrl: desktopUpdateState.assetUrl,
+                    assetSizeBytes: desktopUpdateState.assetSizeBytes,
+                    sha256Url: desktopUpdateState.sha256Url,
+                  }
+                : null
+            }
+            desktopOutdated={
+              desktopUpdateState.mode === 'web-desktop-outdated'
+                ? {
+                    desktopVersion: desktopUpdateState.currentVersion,
+                    latestVersion: desktopUpdateState.latestVersion || APP_BUILD_VERSION,
+                    releaseUrl: desktopUpdateState.releaseUrl,
+                    releaseNotes: desktopUpdateState.releaseNotes,
+                  }
+                : null
+            }
+            progress={
+              desktopUpdateState.mode === 'desktop-release'
+                ? {
+                    stage: desktopUpdateState.stage ?? 'idle',
+                    downloadedBytes: desktopUpdateState.downloadedBytes,
+                    totalBytes: desktopUpdateState.totalBytes,
+                    percent: desktopUpdateState.percent,
+                    bytesPerSec: desktopUpdateState.bytesPerSec,
+                    errorMessage: desktopUpdateState.errorMessage,
+                  }
+                : null
+            }
+            onAutoUpdate={
+              desktopUpdateState.mode === 'desktop-release' ? handleAutoUpdateDesktop : undefined
+            }
+            onManualDownload={handleManualDownloadDesktop}
+            onDismiss={handleDismissDesktopUpdate}
+          />
         </div>
       )}
 
@@ -304,6 +441,18 @@ function SimMasterShell() {
         open={openOverlays.touchEditor}
         onClose={() => closeOverlay('touchEditor')}
       />
+
+      {/* Global Web <-> Desktop Zero-Conflict Session Handoff Overlay */}
+      {desktopHandoffState.status !== 'idle' && (
+        <DesktopHandoffOverlay
+          status={desktopHandoffState.status}
+          payload={desktopHandoffState.payload}
+          onCancel={handleCancelDesktopHandoff}
+          onResumeWeb={handleReclaimFromDesktop}
+          onContinueWeb={handleCancelDesktopHandoff}
+          onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
+        />
+      )}
 
       {/* Native-Styled SplashView (strictly skipped on zero-splash cache-hit browser refreshes!) */}
       <SplashView

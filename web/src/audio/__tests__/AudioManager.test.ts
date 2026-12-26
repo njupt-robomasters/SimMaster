@@ -41,4 +41,91 @@ describe('AudioManager', () => {
     unsubscribe();
     manager.dispose();
   });
+
+  it('routes previewBgm() strictly through bgmGain (respects bgmVolume & mute independently of sfxVolume)', () => {
+    const createdGains: Array<{ id: number; connections: unknown[]; gain: { value: number; setTargetAtTime: () => void; setValueAtTime: () => void; linearRampToValueAtTime: () => void; exponentialRampToValueAtTime: () => void } }> = [];
+    const connectedDests: unknown[] = [];
+
+    class MockGainNode {
+      id = createdGains.length;
+      connections: unknown[] = [];
+      gain = {
+        value: 1,
+        setTargetAtTime: () => {},
+        setValueAtTime: () => {},
+        linearRampToValueAtTime: () => {},
+        exponentialRampToValueAtTime: () => {},
+      };
+      connect(dest: unknown) {
+        this.connections.push(dest);
+        connectedDests.push(dest);
+      }
+    }
+
+    class MockOscillatorNode {
+      type = 'sine';
+      frequency = { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} };
+      connect(dest: unknown) {
+        connectedDests.push(dest);
+      }
+      start() {}
+      stop() {}
+    }
+
+    class MockAudioContext {
+      state = 'running';
+      currentTime = 0;
+      destination = { kind: 'destination' };
+      createGain() {
+        const g = new MockGainNode();
+        createdGains.push(g);
+        return g;
+      }
+      createOscillator() {
+        return new MockOscillatorNode();
+      }
+      resume() {
+        return Promise.resolve();
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+
+    const origAudioCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    (globalThis as { AudioContext?: unknown }).AudioContext = MockAudioContext;
+    try {
+      const manager = new AudioManager({
+        defaultBgmVolume: 0.5,
+        defaultSfxVolume: 0,
+        defaultMuted: false,
+        storageKey: 'simmaster.audio.preview.test',
+      });
+
+      // Even with sfxVolume === 0, previewBgm() plays strictly through bgmGain (index 1: [master=0, bgm=1, sfx=2])
+      expect(manager.previewBgm()).toBe(true);
+      const bgmGain = createdGains[1];
+      const sfxGain = createdGains[2];
+      expect(connectedDests).toContain(bgmGain);
+      expect(connectedDests.filter((d) => d === sfxGain)).toHaveLength(0);
+
+      // Muting silences previewBgm() even when sfxVolume === 1
+      manager.setSfxVolume(1.0);
+      manager.setMuted(true);
+      expect(manager.previewBgm()).toBe(false);
+
+      // Zeroing bgmVolume silences previewBgm() even when unmuted and sfxVolume === 1
+      manager.setMuted(false);
+      manager.setBgmVolume(0);
+      expect(manager.previewBgm()).toBe(false);
+
+      manager.dispose();
+    } finally {
+      if (origAudioCtx === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
+      }
+    }
+  });
 });

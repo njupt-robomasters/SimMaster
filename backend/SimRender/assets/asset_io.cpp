@@ -22,14 +22,13 @@ namespace fs = std::filesystem;
 
 namespace simrender::asset_io {
 
-RefCntAutoPtr<ITexture> loadImage(IRenderDevice *device, IDeviceContext *context, const fs::path &path,
-                                  bool srgb, bool hdr) {
+RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContext *context, const std::string &name,
+                                            const void *encodedBytes, size_t encodedSize, bool srgb, bool hdr) {
     int w = 0, h = 0, channels = 0;
-    auto name = path.u8string();
-    const auto encoded = simrender::readBinary(path);
-    const int length = static_cast<int>(encoded.size());
-    void *decoded = hdr ? static_cast<void *>(stbi_loadf_from_memory(encoded.data(), length, &w, &h, &channels, 4))
-                        : static_cast<void *>(stbi_load_from_memory(encoded.data(), length, &w, &h, &channels, 4));
+    const auto *raw = static_cast<const stbi_uc *>(encodedBytes);
+    const int length = static_cast<int>(encodedSize);
+    void *decoded = hdr ? static_cast<void *>(stbi_loadf_from_memory(raw, length, &w, &h, &channels, 4))
+                        : static_cast<void *>(stbi_load_from_memory(raw, length, &w, &h, &channels, 4));
     std::unique_ptr<void, decltype(&stbi_image_free)> bytes(decoded, stbi_image_free);
     if (!bytes) throw std::runtime_error("Cannot decode image: " + name);
     TextureDesc desc{};
@@ -50,6 +49,12 @@ RefCntAutoPtr<ITexture> loadImage(IRenderDevice *device, IDeviceContext *context
                            RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context->GenerateMips(texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     return texture;
+}
+
+RefCntAutoPtr<ITexture> loadImage(IRenderDevice *device, IDeviceContext *context, const fs::path &path,
+                                  bool srgb, bool hdr) {
+    const auto encoded = simrender::readBinary(path);
+    return loadImageFromMemory(device, context, path.u8string(), encoded.data(), encoded.size(), srgb, hdr);
 }
 
 RefCntAutoPtr<ITexture> createSolidTexture(IRenderDevice *device, const char *name,

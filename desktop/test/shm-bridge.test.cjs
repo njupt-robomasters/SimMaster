@@ -173,6 +173,13 @@ test('readLatestFrameFromMemory reads double buffers, converts BGRA->RGBA, and d
   assert.equal(frame2.timestampNs, 3000n);
   assert.deepEqual(Array.from(out.slice(0, 4)), [10, 50, 200, 255]);
 
+  // Zero-swizzle BGRA8 passthrough when convertToRgba: false
+  const outBgra = new Uint8Array(width * height * 4);
+  const frame2Raw = readLatestFrameFromMemory(mem, 1n, outBgra, { convertToRgba: false });
+  assert.ok(frame2Raw);
+  assert.equal(frame2Raw.format, 'bgra8');
+  assert.deepEqual(Array.from(outBgra.slice(0, 4)), [200, 50, 10, 255]);
+
   // Torn frame: seq changes mid-read on attempt 0, succeeds on attempt 1
   const frameRetried = readLatestFrameFromMemory(mem, 1n, out, {
     readSeqOverride: (attempt, phase) => {
@@ -213,13 +220,14 @@ test('normalizePosixShmName sanitizes valid names and blocks traversal', () => {
   assert.throws(() => normalizePosixShmName('nested/name'));
 });
 
-test('parseDeepLinkUrl handles simmaster://launch, join, and rejects invalid schemes', () => {
+test('parseDeepLinkUrl handles simmaster://launch, join, handoff, and rejects invalid schemes', () => {
   const launch = parseDeepLinkUrl('simmaster://launch');
   assert.ok(launch);
   assert.equal(launch.url, 'simmaster://launch');
   assert.equal(launch.raw, 'simmaster://launch');
   assert.equal(launch.action, 'launch');
   assert.equal(launch.code, null);
+  assert.equal('backgroundEngine' in launch, false);
 
   const join = parseDeepLinkUrl('simmaster://join?code=ab12cd&arena=rmuc2027_7v7&bg=1');
   assert.ok(join);
@@ -227,7 +235,15 @@ test('parseDeepLinkUrl handles simmaster://launch, join, and rejects invalid sch
   assert.equal(join.action, 'join');
   assert.equal(join.code, 'AB12CD');
   assert.equal(join.arena, 'rmuc2027_7v7');
-  assert.equal(join.backgroundEngine, true);
+  assert.equal('backgroundEngine' in join, false);
+
+  const handoff = parseDeepLinkUrl('simmaster://handoff?id=h-42&mode=local&background=1');
+  assert.ok(handoff);
+  assert.equal(handoff.url, 'simmaster://handoff?id=h-42&mode=local&background=1');
+  assert.equal(handoff.action, 'handoff');
+  assert.equal(handoff.params.id, 'h-42');
+  assert.equal(handoff.params.mode, 'local');
+  assert.equal('backgroundEngine' in handoff, false);
 
   assert.equal(parseDeepLinkUrl('https://example.com/join?code=123456'), null);
   assert.equal(parseDeepLinkUrl('javascript:alert(1)'), null);
@@ -248,8 +264,8 @@ test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and s
     buildRelaunchArgs([
       '--config-dir',
       'C:\\tmp\\cfg',
-      '--background-engine',
       'simmaster://join?code=XYZ123',
+      'simmaster://handoff?id=h-42',
       '--engine-port=18741',
     ]),
     ['--config-dir', 'C:\\tmp\\cfg', '--engine-port=18741'],
@@ -260,13 +276,13 @@ test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
   const parsed = parseCliArgs([
     '--config-dir', 'tmp/cfg',
     '--log-dir=tmp/logs',
-    '--background-engine',
     'simmaster://join?code=XYZ999',
+    'simmaster://handoff?id=h-99',
   ]);
   assert.ok(parsed.configDir.endsWith('cfg'));
   assert.ok(parsed.logDir.endsWith('logs'));
-  assert.equal(parsed.backgroundEngine, true);
-  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999']);
+  assert.equal('backgroundEngine' in parsed, false);
+  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'simmaster://handoff?id=h-99']);
 
   assert.deepEqual(buildGpuChromiumSwitches('high-performance'), ['force_high_performance_gpu']);
   assert.deepEqual(buildGpuChromiumSwitches('low-power'), ['force_low_power_gpu']);
@@ -412,20 +428,30 @@ test('resolveEffectiveGpuPreference derives boot preference from selectedAdapter
   }
 });
 
-test('desktop/src/main.cjs and config.cjs pass syntax check and P1 regression invariants', () => {
+test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 regression invariants', () => {
   const mainPath = path.resolve(__dirname, '../src/main.cjs');
+  const preloadPath = path.resolve(__dirname, '../src/preload.cjs');
   const configPath = path.resolve(__dirname, '../src/config.cjs');
   execFileSync(process.execPath, ['--check', mainPath], { stdio: 'pipe' });
+  execFileSync(process.execPath, ['--check', preloadPath], { stdio: 'pipe' });
   execFileSync(process.execPath, ['--check', configPath], { stdio: 'pipe' });
 
   const mainSrc = fs.readFileSync(mainPath, 'utf8');
+  const preloadSrc = fs.readFileSync(preloadPath, 'utf8');
+  const configSrc = fs.readFileSync(configPath, 'utf8');
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
   assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*effectiveGpuPreference,\s*process\.platform\)/);
   assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*nextEffectivePref,\s*process\.platform\)/);
   assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
-  assert.match(mainSrc, /function focusMainWindow\(\)\s*\{\s*launchedSilentBg = false;/);
-  assert.match(mainSrc, /function createMainWindow\(\)\s*\{\s*if \(!cli\.headlessCheck\)\s*\{\s*launchedSilentBg = false;/);
+  assert.doesNotMatch(mainSrc, /launchedSilentBg/);
+  assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
   assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
+  assert.match(mainSrc, /simmaster:simrender-frame-state/);
+  assert.match(mainSrc, /simmaster:simrender-configure/);
+  assert.match(mainSrc, /convertToRgba:\s*false/);
+  assert.match(preloadSrc, /sendSimRenderFrameState:/);
+  assert.match(preloadSrc, /configureSimRender:/);
+  assert.match(preloadSrc, /onSimRenderRayFallback:/);
 });
 
 test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {
@@ -490,6 +516,14 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
     assert.equal(frame.format, 'rgba8');
     assert.deepEqual(Array.from(frame.pixels.slice(0, 4)), [200, 20, 10, 255]);
     assert.equal(reader.tryReadLatestFrame(), null);
+
+    // Zero-swizzle BGRA8 passthrough skips CPU swizzle and secondary _frameBuf allocation
+    const openedRaw = reader.open(shmName, width, height, slotBytes, { convertToRgba: false });
+    assert.equal(openedRaw, true, reader.lastError || 'reader.open(bgra8) failed');
+    const rawFrame = reader.tryReadLatestFrame();
+    assert.ok(rawFrame);
+    assert.equal(rawFrame.format, 'bgra8');
+    assert.deepEqual(Array.from(rawFrame.pixels.slice(0, 4)), [10, 20, 200, 255]);
   } finally {
     reader.close();
     UnmapViewOfFile(ptr);

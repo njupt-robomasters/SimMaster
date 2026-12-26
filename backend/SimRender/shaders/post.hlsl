@@ -155,9 +155,13 @@ float4 RcasPS(Screen i):SV_Target {
     float3 hitMin=min(mn4,e)/max(4.*mx4,1e-5);
     float3 hitMax=(1.-max(mx4,e))/min(4.*mn4-4.,-1e-5);
     float3 lobe3=max(-hitMin,hitMax);
-    // Gentle adaptive sharpening (~0.72) restores 1080p->2K crispness without white edge halos.
-    float lobe=clamp(max(lobe3.r,max(lobe3.g,lobe3.b)),-.1875,0.)*.72*nz;
+    // Gentle adaptive sharpening (~0.72) restores 1080p->2K crispness while dampening
+    // high-contrast SMAA-smoothed edges (rangeL > 0.55) to prevent white/black step halos.
+    float highContrastDamp = lerp(1., .42, smoothstep(.55, .85, rangeL));
+    float lobe=clamp(max(lobe3.r,max(lobe3.g,lobe3.b)),-.1875,0.)*.72*nz*highContrastDamp;
     float3 outColor=(lobe*(b+d+f+h)+e)/(4.*lobe+1.);
+    float3 clampLo=min(mn4,e), clampHi=max(mx4,e);
+    outColor=clamp(outColor, clampLo-.02, clampHi+.02);
     return float4(saturate(outColor),1.);
 }
 Texture2DMS<float4,RESOLVE_COUNT> LitSamples;

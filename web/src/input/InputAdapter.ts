@@ -1,5 +1,4 @@
 import {
-  DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
   type CameraMode,
   type ExtendedDirectControlInput,
@@ -187,7 +186,7 @@ export class InputAdapter {
   };
 
   constructor(options: InputAdapterOptions = {}) {
-    this.keyBindings = { ...DEFAULT_KEY_BINDINGS, ...options.keyBindings };
+    this.keyBindings = InputAdapter.normalizeKeyBindings(options.keyBindings);
     this.cameraMode = options.initialCameraMode ?? 1;
     this.isLoggedInPlayer = options.isLoggedInPlayer ?? true;
     this.robotActiveOnline = options.robotActiveOnline ?? true;
@@ -247,8 +246,25 @@ export class InputAdapter {
 
   public dispose(): void { this.exitPointerLock(); this.detach(); this.callbacks = {}; }
   public setCallbacks(callbacks: InputAdapterCallbacks): void { this.callbacks = callbacks; }
-  public setKeyBindings(next: Partial<NativeKeyBindingsConfig>): void { this.keyBindings = { ...this.keyBindings, ...next }; }
+  public setKeyBindings(next: Partial<NativeKeyBindingsConfig>): void {
+    this.keyBindings = InputAdapter.normalizeKeyBindings(next);
+  }
   public getKeyBindings(): NativeKeyBindingsConfig { return { ...this.keyBindings }; }
+
+  private static normalizeKeyBindings(
+    next?: Partial<NativeKeyBindingsConfig>,
+  ): NativeKeyBindingsConfig {
+    const merged: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...next };
+    if (next?.spinTop !== undefined && next.spinTopCcw === undefined) {
+      merged.spinTopCcw = next.spinTop;
+    } else if (next?.spinTopCcw !== undefined && next.spinTop === undefined) {
+      merged.spinTop = next.spinTopCcw;
+    }
+    if (next?.fold !== undefined && next.crouchFold === undefined) {
+      merged.crouchFold = next.fold;
+    }
+    return merged;
+  }
 
   public setDriverContext(ctx: {
     isLoggedInPlayer?: boolean;
@@ -447,7 +463,7 @@ export class InputAdapter {
       spinTop: spinDirection !== 0, spinDirection, jump,
       jumpJustPressed: jumpJustPressed || (jump && this.latch.allowsJumpFallbackEdge()),
       crouchOrFold, wantFold: crouchOrFold, legStance: this.latch.getLegStance(),
-      boostCap: gp.boostCap || ts.boostCap, cameraMode: this.cameraMode,
+      boostCap: this.isCodePressed(kb.superCap) || gp.boostCap || ts.boostCap, cameraMode: this.cameraMode,
       freeFlyUp: 0, freeFlyFast: false,
       wheelDelta: deltas.wheelDelta, topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
     };

@@ -1,37 +1,43 @@
 export type ScopeTabId = 'waveform' | 'indicators';
 
-export type RefereeSignalCategoryId =
-  | 'robot_status'
-  | 'power_heat'
-  | 'projectile_economy'
-  | 'match_buff'
-  | 'motor_chassis';
+export type ScopeCategoryId = 'referee' | 'motor' | 'battery' | 'capacitor';
 
-export interface RefereeSignalCategory {
-  id: RefereeSignalCategoryId;
+export interface ScopeCategoryDef {
+  id: ScopeCategoryId;
   label: string;
-  packetTag: string;
 }
 
-export interface RefereeSignalSubgroup {
+export interface ScopePacketDef {
+  /** Stable unique packet/group ID (e.g. `0x0001`, `0x0201`, `chassis_wheels`) */
   id: string;
-  categoryId: RefereeSignalCategoryId;
-  label: string;
+  categoryId: ScopeCategoryId;
+  /** Official hex command ID for referee packets (e.g. `0x0001`) */
+  packetHex?: string;
+  /** Official English packet or group name (e.g. `game_status`, `robot_status`) */
+  englishName: string;
+  /** Official Chinese packet or group name (e.g. `比赛状态数据`) */
+  zhName: string;
+  /** Formatted 2nd-dropdown label: `中文名 (0xXXXX 英文名)` for referee packets */
+  displayLabel: string;
+  /** Cadence badge matching Native diagnostics (e.g. `周期 · 10 Hz`, `触发报文`) */
+  cadenceLabel: string;
+  /** Event-triggered packet indicator */
+  triggered?: boolean;
 }
 
 export interface RefereeSignalDef {
   /** Stable unique signal key (e.g. `ref.0x0201.current_HP`) */
   id: string;
-  categoryId: RefereeSignalCategoryId;
-  subgroupId: string;
-  /** Official 2027 Referee English protocol field name (or motor telemetry field) */
+  categoryId: ScopeCategoryId;
+  packetId: string;
+  /** Official 2027 Referee English protocol field name (or telemetry key) */
   fieldName: string;
-  /** Concise Chinese label shown alongside the official English field name */
+  /** Concise Chinese label shown in the picker and active channel list */
   zhLabel: string;
+  /** Short source tag (e.g. `0x0201`, `MOTOR`, `BAT`, `CAP`) */
   packetCode: string;
   unit: string;
   precision: number;
-  defaultColor: string;
   /** Optional aliases accepted when reading legacy OscilloscopeSample.values keys */
   legacySampleKeys?: readonly string[];
   /** Optional multiplier applied when reading a legacy key (e.g. supercap % -> buffer J) */
@@ -48,24 +54,71 @@ export interface ResolvedScopeChannel extends SelectedScopeChannel {
   signal: RefereeSignalDef;
 }
 
-export type RobotMarkerCategory = 'sensor' | 'gimbal' | 'motor' | 'weapon' | 'armor';
+export type RobotMarkerCategory = 'referee' | 'actuators' | 'electronics';
+
+export type RobotMarkerShape =
+  | 'origin'
+  | 'camera-fov'
+  | 'lidar-360'
+  | 'armor'
+  | 'motor'
+  | 'module';
+
+export type RobotMarkerMountFrame = 'base' | 'gimbal-yaw' | 'gimbal-pitch';
+
+export interface RobotMarkerPose6Dof {
+  /** World or base-frame XYZ coordinates in meters (right-handed Z-up) */
+  xyz: [number, number, number];
+  /** Intrinsic Z-Y'-X'' Euler angles [roll, pitch, yaw] in degrees */
+  rpyDeg: [number, number, number];
+}
 
 export interface RobotMarkerItem {
   id: string;
   category: RobotMarkerCategory;
+  shape: RobotMarkerShape;
+  /** Concise Chinese display name */
   label: string;
-  subtitle: string;
+  /** Exact link or joint English identifier shown alongside Chinese label */
   link: string;
-  /** Local offset in robot base frame, MuJoCo right-handed Z-up meters */
+  /** Optional secondary subtitle */
+  subtitle?: string;
+  /** Physical parent link from manifest (e.g. `base_link`, `gimbal_yaw_link`, `gimbal_pitch_link`) */
+  mountLink?: string;
+  /** Kinematic frame governing live pose updates */
+  mountFrame?: RobotMarkerMountFrame;
+  /** Local offset in robot base frame (standing pose), MuJoCo right-handed Z-up meters */
   localXyz: [number, number, number];
+  /** Local orientation [roll, pitch, yaw] in degrees relative to its kinematic frame */
+  localRpyDeg?: [number, number, number];
+  /** Outward unit normal in local base frame (for armor plates) */
+  normalLocal?: [number, number, number];
+  /** Armor plate dimensions [widthM, heightM] */
+  plateSizeM?: [number, number];
+  /** Joint rotation axis in local kinematic frame (for motors/actuators) */
+  axisLocal?: [number, number, number];
+  /** Vertical FOV in degrees (for camera-fov) */
+  fovDeg?: number;
+  /** Camera aspect ratio width / height (4/3 industrial, 16/9 FPV) */
+  aspectRatio?: number;
+  /** Vertical FOV bounds [minElevDeg, maxElevDeg] (for lidar-360, e.g. [-7, 52]) */
+  lidarElevDeg?: [number, number];
   color: string;
 }
 
 export type Vec3Like = { x: number; y: number; z: number } | readonly [number, number, number];
 
+export interface QuatLike {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
 export interface ProjectedRobotMarker {
   marker: RobotMarkerItem;
   worldXyz: [number, number, number];
+  worldRpyDeg: [number, number, number];
   screenX: number;
   screenY: number;
   depthM: number;

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import type {
-  CameraImagingPreset,
-  IIndustrialCameraSource,
-  IndustrialCameraConfig,
-  IndustrialFramePacket,
-  RenderCameraPose,
+import {
+  exposureEvToMs,
+  type CameraImagingPreset,
+  type IIndustrialCameraSource,
+  type IndustrialCameraConfig,
+  type IndustrialFramePacket,
+  type RenderCameraPose,
 } from '@/contracts';
 import { mujocoCameraToThree } from './CoordinateTransform';
 
@@ -15,8 +16,10 @@ const DEFAULT_INDUSTRIAL_CONFIG: IndustrialCameraConfig = {
   targetFps: 30,
   codec: 'mjpeg',
   jpegQuality: 0.82,
-  exposureEv: -4.0,
+  exposureEv: -3.0,
 };
+
+const LIVE_EXPOSURE_EV_REF = 0.065;
 
 interface BandwidthSample {
   timeMs: number;
@@ -25,11 +28,26 @@ interface BandwidthSample {
 
 type FrameListener = (packet: IndustrialFramePacket) => void;
 
+export interface IndustrialGradingParams {
+  exposure: number;
+  temperature: number;
+  tint: number;
+  gamma: number;
+  saturation: number;
+  contrast: number;
+}
+
+export interface HiddenObjectRecord {
+  object: THREE.Object3D;
+  prevVisible: boolean;
+}
+
 export interface WebGpuOffscreenCaptureHandle {
   canvas: HTMLCanvasElement;
   renderer: {
     toneMapping: THREE.ToneMapping;
     toneMappingExposure: number;
+    backend?: { isWebGPUBackend?: boolean };
     getRenderTarget?: () => THREE.RenderTarget | null;
     setRenderTarget?: (target: THREE.RenderTarget | null) => void;
     render: (scene: THREE.Scene, camera: THREE.Camera) => unknown;
@@ -44,23 +62,414 @@ export interface WebGpuOffscreenCaptureHandle {
   isPreviewingAimbot: boolean;
 }
 
+interface WebGlPostUniforms {
+  tHdr: THREE.IUniform<THREE.Texture | null>;
+  uExposure: THREE.IUniform<number>;
+  uTemperature: THREE.IUniform<number>;
+  uTint: THREE.IUniform<number>;
+  uGamma: THREE.IUniform<number>;
+  uSaturation: THREE.IUniform<number>;
+  uContrast: THREE.IUniform<number>;
+}
+
+interface WebGpuPostPassHandle {
+  hdrTexture: THREE.Texture;
+  exposureUniform: { value: number };
+  temperatureUniform: { value: number };
+  tintUniform: { value: number };
+  gammaUniform: { value: number };
+  saturationUniform: { value: number };
+  contrastUniform: { value: number };
+  render: (renderer: WebGpuOffscreenCaptureHandle['renderer']) => void;
+  dispose: () => void;
+}
+
+/**
+ * Compute linear tone-mapping exposure multiplier for the independent industrial aimbot camera,
+ * matching `ThreeJsRenderBackend.computeImagingExposure` 1:1:
+ * - Manual / Hikvision (`autoExposure === false` or `ispProfile === 'hikvision-low-exp'`):
+ *   `(clamp(exposureMs, 0.1, 30.0) / 16.0) * 10^(clamp(gainDb, 0, 24) / 20.0)`
+ *   (falling back to `exposureEvToMs(exposureEv)` when `exposureMs` is absent)
+ * - Auto Exposure: `2^(exposureEv - 0.065)`
+ */
+export function computeIndustrialCameraExposure(
+  imaging: CameraImagingPreset,
+  fallbackExposureEv = -3.0,
+): number {
+  const isManual =
+    imaging.autoExposure === false || imaging.ispProfile === 'hikvision-low-exp';
+  const safeFallbackEv = Number.isFinite(fallbackExposureEv) ? fallbackExposureEv : -3.0;
+  const effectiveEv = Number.isFinite(imaging.exposureEv) ? imaging.exposureEv : safeFallbackEv;
+
+  if (!isManual) {
+    return Math.pow(2, effectiveEv - LIVE_EXPOSURE_EV_REF);
+  }
+
+  const rawMs = Number.isFinite(imaging.exposureMs)
+    ? imaging.exposureMs!
+    : exposureEvToMs(effectiveEv);
+  const clampedMs = Math.max(0.1, Math.min(30.0, rawMs));
+  const gainDb = Number.isFinite(imaging.gainDb)
+    ? Math.max(0.0, Math.min(24.0, imaging.gainDb!))
+    : 0.0;
+  return (clampedMs / 16.0) * Math.pow(10, gainDb / 20.0);
+}
+
+/** Resolve clamped GPU/CPU ISP grading uniforms from `aimbotImaging`. */
+export function resolveIndustrialGradingParams(
+  imaging: CameraImagingPreset,
+  fallbackExposureEv = -3.0,
+): IndustrialGradingParams {
+  return {
+    exposure: computeIndustrialCameraExposure(imaging, fallbackExposureEv),
+    temperature: THREE.MathUtils.clamp(
+      Number.isFinite(imaging.temperature) ? imaging.temperature! : 0.0,
+      -0.3,
+      0.3,
+    ),
+    tint: THREE.MathUtils.clamp(
+      Number.isFinite(imaging.tint) ? imaging.tint! : 0.0,
+      -0.2,
+      0.2,
+    ),
+    gamma: THREE.MathUtils.clamp(
+      Number.isFinite(imaging.gamma) ? imaging.gamma : 1.0,
+      0.5,
+      1.8,
+    ),
+    saturation: THREE.MathUtils.clamp(
+      Number.isFinite(imaging.saturation) ? imaging.saturation : 1.0,
+      0.0,
+      2.0,
+    ),
+    contrast: THREE.MathUtils.clamp(
+      Number.isFinite(imaging.contrast) ? imaging.contrast : 1.0,
+      0.5,
+      1.6,
+    ),
+  };
+}
+
+/** Exact Three.js r175 ACES Filmic tone mapping (Narkowicz/Hill RRT+ODT fit). */
+export function acesFilmicToneMapRgb(
+  r: number,
+  g: number,
+  b: number,
+  exposure: number,
+): [number, number, number] {
+  const scale = Math.max(exposure, 0) / 0.6;
+  const sr = r * scale;
+  const sg = g * scale;
+  const sb = b * scale;
+
+  // ACESInputMat * color
+  const ir = 0.59719 * sr + 0.35458 * sg + 0.04823 * sb;
+  const ig = 0.07600 * sr + 0.90834 * sg + 0.01566 * sb;
+  const ib = 0.02840 * sr + 0.13383 * sg + 0.83777 * sb;
+
+  // RRTAndODTFit
+  const fr = (ir * (ir + 0.0245786) - 0.000090537) / (ir * (0.983729 * ir + 0.4329510) + 0.238081);
+  const fg = (ig * (ig + 0.0245786) - 0.000090537) / (ig * (0.983729 * ig + 0.4329510) + 0.238081);
+  const fb = (ib * (ib + 0.0245786) - 0.000090537) / (ib * (0.983729 * ib + 0.4329510) + 0.238081);
+
+  // ACESOutputMat * color
+  const or = 1.60475 * fr - 0.53108 * fg - 0.07367 * fb;
+  const og = -0.10208 * fr + 1.10813 * fg - 0.00605 * fb;
+  const ob = -0.00327 * fr - 0.07276 * fg + 1.07602 * fb;
+
+  return [clamp01(or), clamp01(og), clamp01(ob)];
+}
+
+/** Exact IEC 61966-2-1 Linear -> sRGB OETF transfer function. */
+export function linearToSrgbChannel(c: number): number {
+  const clamped = clamp01(c);
+  return clamped <= 0.0031308
+    ? clamped * 12.92
+    : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+}
+
+/**
+ * Pure reference evaluator matching the WebGL2 GLSL & WebGPU TSL offscreen industrial camera
+ * post-pass bit-for-bit: Linear White Balance -> ACES Filmic tone mapping with independent
+ * `aimbotImaging` exposure -> Linear-to-sRGB OETF -> Emitter chroma preservation -> Gamma/Sat/Contrast.
+ */
+export function gradeLinearHdrPixelToSrgb(
+  r: number,
+  g: number,
+  b: number,
+  params: IndustrialGradingParams,
+): [number, number, number] {
+  const hbR = Math.max(0, r) * (1.0 + params.temperature);
+  const hbG = Math.max(0, g) * (1.0 - params.tint);
+  const hbB = Math.max(0, b) * (1.0 - params.temperature);
+
+  const [tmR, tmG, tmB] = acesFilmicToneMapRgb(hbR, hbG, hbB, params.exposure);
+  const srgbR = linearToSrgbChannel(tmR);
+  const srgbG = linearToSrgbChannel(tmG);
+  const srgbB = linearToSrgbChannel(tmB);
+
+  // Emitter chroma preservation (matches SimRender/shaders/post.hlsl:236-243 & main aimbot preview)
+  const exp = Math.max(0, params.exposure);
+  const linR = hbR * exp;
+  const linG = hbG * exp;
+  const linB = hbB * exp;
+  const peak = Math.max(linR, linG, linB);
+  const invPeak = 1.0 / Math.max(peak, 0.0001);
+  const chR = linR * invPeak;
+  const chG = linG * invPeak;
+  const chB = linB * invPeak;
+  const purity = 1.0 - Math.min(chR, chG, chB);
+  const emitter = smoothstep(1.1, 4.2, peak) * smoothstep(0.58, 0.94, purity);
+  const blend = emitter * 0.78;
+
+  let colR = srgbR;
+  let colG = srgbG;
+  let colB = srgbB;
+  if (blend > 0) {
+    const chSrgbR = Math.pow(clamp01(chR), 1 / 2.2);
+    const chSrgbG = Math.pow(clamp01(chG), 1 / 2.2);
+    const chSrgbB = Math.pow(clamp01(chB), 1 / 2.2);
+    colR = colR + (chSrgbR - colR) * blend;
+    colG = colG + (chSrgbG - colG) * blend;
+    colB = colB + (chSrgbB - colB) * blend;
+  }
+
+  const safeGamma = Math.max(params.gamma, 0.5);
+  if (Math.abs(safeGamma - 1.0) > 1e-4) {
+    const invGamma = 1.0 / safeGamma;
+    colR = Math.pow(clamp01(colR), invGamma);
+    colG = Math.pow(clamp01(colG), invGamma);
+    colB = Math.pow(clamp01(colB), invGamma);
+  } else {
+    colR = clamp01(colR);
+    colG = clamp01(colG);
+    colB = clamp01(colB);
+  }
+
+  if (Math.abs(params.saturation - 1.0) > 1e-4) {
+    const lum = 0.2126 * colR + 0.7152 * colG + 0.0722 * colB;
+    colR = lum + (colR - lum) * params.saturation;
+    colG = lum + (colG - lum) * params.saturation;
+    colB = lum + (colB - lum) * params.saturation;
+  }
+
+  if (Math.abs(params.contrast - 1.0) > 1e-4) {
+    colR = (colR - 0.5) * params.contrast + 0.5;
+    colG = (colG - 0.5) * params.contrast + 0.5;
+    colB = (colB - 0.5) * params.contrast + 0.5;
+  }
+
+  return [clamp01(colR), clamp01(colG), clamp01(colB)];
+}
+
+/**
+ * Convert linear HDR pixel buffer (`HalfFloatType` `Uint16Array`, `Float32Array`, or normalized
+ * linear `Uint8Array`) into tone-mapped sRGB RGBA8 rows with optional vertical flip.
+ */
+export function toneMapLinearHdrToSrgbRgba(
+  src: Uint16Array | Float32Array | Uint8Array | Uint8ClampedArray,
+  dst: Uint8ClampedArray,
+  width: number,
+  height: number,
+  flipY: boolean,
+  params: IndustrialGradingParams,
+): void {
+  const rowElems = width * 4;
+  if (src.length < rowElems * height || dst.length < rowElems * height) return;
+
+  const isHalfFloat = src instanceof Uint16Array;
+  const isByte = src instanceof Uint8Array || src instanceof Uint8ClampedArray;
+  const invByte = 1 / 255;
+
+  for (let y = 0; y < height; y++) {
+    const srcRow = (flipY ? height - 1 - y : y) * rowElems;
+    const dstRow = y * rowElems;
+    for (let i = 0; i < rowElems; i += 4) {
+      let r: number;
+      let g: number;
+      let b: number;
+      if (isHalfFloat) {
+        r = THREE.DataUtils.fromHalfFloat(src[srcRow + i]);
+        g = THREE.DataUtils.fromHalfFloat(src[srcRow + i + 1]);
+        b = THREE.DataUtils.fromHalfFloat(src[srcRow + i + 2]);
+      } else if (isByte) {
+        r = src[srcRow + i] * invByte;
+        g = src[srcRow + i + 1] * invByte;
+        b = src[srcRow + i + 2] * invByte;
+      } else {
+        r = src[srcRow + i];
+        g = src[srcRow + i + 1];
+        b = src[srcRow + i + 2];
+      }
+
+      const [sr, sg, sb] = gradeLinearHdrPixelToSrgb(r, g, b, params);
+      dst[dstRow + i] = Math.round(sr * 255);
+      dst[dstRow + i + 1] = Math.round(sg * 255);
+      dst[dstRow + i + 2] = Math.round(sb * 255);
+      dst[dstRow + i + 3] = 255;
+    }
+  }
+}
+
+export const INDUSTRIAL_POST_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+export const INDUSTRIAL_POST_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D tHdr;
+  uniform float uExposure;
+  uniform float uTemperature;
+  uniform float uTint;
+  uniform float uGamma;
+  uniform float uSaturation;
+  uniform float uContrast;
+
+  varying vec2 vUv;
+
+  vec3 rrtAndOdtFit(vec3 v) {
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+  }
+
+  vec3 acesFilmicToneMap(vec3 color, float exposure) {
+    const mat3 ACESInputMat = mat3(
+      vec3(0.59719, 0.07600, 0.02840),
+      vec3(0.35458, 0.90834, 0.13383),
+      vec3(0.04823, 0.01566, 0.83777)
+    );
+    const mat3 ACESOutputMat = mat3(
+      vec3( 1.60475, -0.10208, -0.00327),
+      vec3(-0.53108,  1.10813, -0.07276),
+      vec3(-0.07367, -0.00605,  1.07602)
+    );
+    vec3 c = color * (max(exposure, 0.0) / 0.6);
+    c = ACESInputMat * c;
+    c = rrtAndOdtFit(c);
+    c = ACESOutputMat * c;
+    return clamp(c, 0.0, 1.0);
+  }
+
+  vec3 linearToSrgb(vec3 c) {
+    vec3 clamped = clamp(c, 0.0, 1.0);
+    vec3 lo = clamped * 12.92;
+    vec3 hi = 1.055 * pow(max(clamped, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(hi, lo, step(clamped, vec3(0.0031308)));
+  }
+
+  void main() {
+    vec4 hdrSample = texture2D(tHdr, vUv);
+    vec3 wbGain = vec3(1.0 + uTemperature, 1.0 - uTint, 1.0 - uTemperature);
+    vec3 hdrBalanced = max(hdrSample.rgb, vec3(0.0)) * wbGain;
+
+    vec3 toneMapped = acesFilmicToneMap(hdrBalanced, uExposure);
+    vec3 srgb = linearToSrgb(toneMapped);
+
+    vec3 lin = hdrBalanced * max(uExposure, 0.0);
+    float peak = max(lin.r, max(lin.g, lin.b));
+    vec3 chroma = lin / max(peak, 0.0001);
+    float purity = 1.0 - min(chroma.r, min(chroma.g, chroma.b));
+    float emitter = smoothstep(1.1, 4.2, peak) * smoothstep(0.58, 0.94, purity);
+    vec3 chromaClamped = clamp(chroma, 0.0, 1.0);
+    vec3 chromaSrgb = mix(
+      vec3(0.0),
+      pow(max(chromaClamped, vec3(1e-6)), vec3(1.0 / 2.2)),
+      step(vec3(1e-6), chromaClamped)
+    );
+    vec3 col = mix(srgb, chromaSrgb, emitter * 0.78);
+
+    float safeGamma = max(uGamma, 0.5);
+    col = clamp(col, 0.0, 1.0);
+    col = mix(
+      vec3(0.0),
+      pow(max(col, vec3(1e-6)), vec3(1.0 / safeGamma)),
+      step(vec3(1e-6), col)
+    );
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(lum), col, uSaturation);
+    col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+/**
+ * Hide all non-camera HUD/overlay objects (`userData.excludeFromIndustrialCamera === true`) and
+ * the local self-robot mesh/group (`localRobotId` / `userData.robotId` / `Robot_<id>`) before
+ * rendering the offscreen industrial camera pass. Returns exact prior-visibility records so
+ * `restoreHiddenObjects` never flips already-hidden objects back to `visible = true`.
+ */
+export function hideExcludedObjectsForIndustrialPass(
+  scene: THREE.Scene,
+  localRobotId?: number | null,
+): HiddenObjectRecord[] {
+  const hidden: HiddenObjectRecord[] = [];
+  const selfName = typeof localRobotId === 'number' ? `Robot_${localRobotId}` : null;
+
+  scene.traverse((obj) => {
+    const ud = obj.userData as Record<string, unknown> | undefined;
+    const isExcludedTag = ud?.excludeFromIndustrialCamera === true;
+    const isSelfRobot =
+      typeof localRobotId === 'number'
+        ? ud?.robotId === localRobotId || (selfName !== null && obj.name === selfName)
+        : localRobotId === undefined && ud?.isLocalPlayer === true;
+
+    if ((isExcludedTag || isSelfRobot) && obj.visible) {
+      hidden.push({ object: obj, prevVisible: true });
+      obj.visible = false;
+    }
+  });
+
+  return hidden;
+}
+
+/** Restore exact prior `.visible` state for every object toggled by `hideExcludedObjectsForIndustrialPass`. */
+export function restoreHiddenObjects(records: readonly HiddenObjectRecord[]): void {
+  for (let i = records.length - 1; i >= 0; i--) {
+    records[i].object.visible = records[i].prevVisible;
+  }
+}
+
 /**
  * Secondary offscreen industrial aimbot camera streamer (`IIndustrialCameraSource`).
- * Shares the live Three.js scene and lighting base while applying the independent
- * aimbot low-exposure preset (`aimbotImaging`, ACESFilmicToneMapping) and encoding compressed MJPEG,
- * WebCodecs H.264 Annex-B (when available in SecureContext), or raw RGBA8 packets.
+ * Shares the live Three.js scene and lighting base while rendering into a `HalfFloatType` HDR
+ * offscreen target and applying an independent fullscreen post-pass (White Balance, `aimbotImaging`
+ * exposure via `exposureMs`/`gainDb`/`exposureEv`, ACES Filmic tone mapping, Linear->sRGB OETF,
+ * emitter chroma preservation, and ISP grading) with strict HUD/self-robot exclusion before
+ * encoding MJPEG, WebCodecs H.264 Annex-B, or raw RGBA8 packets.
  *
- * Under WebGPU, captures cleanly via WebGPU offscreen RenderTarget async readback or direct
- * active-canvas copy — NEVER creating a second incompatible WebGLRenderer on the WebGPU scene.
+ * Under WebGPU, renders cleanly via WebGPU `HalfFloatType` RenderTarget + TSL post-pass (or CPU
+ * half-float tone-map fallback) and NEVER leaks the main bloomed FPV/spectator canvas.
  */
 export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private config: IndustrialCameraConfig = { ...DEFAULT_INDUSTRIAL_CONFIG };
   private readonly listeners = new Set<FrameListener>();
   private readonly camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.04, 150);
 
-  private renderTarget: THREE.WebGLRenderTarget | null = null;
-  private webGpuRenderTarget: THREE.RenderTarget | null = null;
+  // WebGL2 HDR -> post-pass -> LDR readback resources
+  private hdrRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private ldrRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private postScene: THREE.Scene | null = null;
+  private postCamera: THREE.OrthographicCamera | null = null;
+  private postQuadGeo: THREE.PlaneGeometry | null = null;
+  private postMaterial: THREE.ShaderMaterial | null = null;
+  private postUniforms: WebGlPostUniforms | null = null;
+
+  // WebGPU HDR -> TSL post-pass -> LDR readback resources
+  private webGpuHdrTarget: THREE.RenderTarget | null = null;
+  private webGpuLdrTarget: THREE.RenderTarget | null = null;
+  private webGpuPostPass: WebGpuPostPassHandle | null = null;
+  private webGpuPostPassLoading = false;
+  private webGpuPostPassFailed = false;
+  private webGpuPostPassSeq = 0;
   private webGpuOffscreenFailed = false;
+
   private pixelBuf: Uint8Array | null = null;
   private flippedBuf: Uint8ClampedArray | null = null;
   private captureCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
@@ -89,7 +498,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       targetFps: Math.max(1, Math.min(120, config.targetFps || 30)),
       codec: config.codec,
       jpegQuality: Math.max(0.5, Math.min(0.95, config.jpegQuality || 0.82)),
-      exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -4.0,
+      exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -3.0,
     };
 
     this.camera.aspect = clampedW / clampedH;
@@ -128,7 +537,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
   /**
    * Capture & encode an industrial camera frame when enabled, subscribed, and due per `targetFps`.
-   * Never stalls the main viewport render loop: overlapping async encodes skip cleanly.
+   * Never stalls the main viewport render loop and never mutates main camera/exposure/visibility state.
    */
   captureIfDue(
     scene: THREE.Scene,
@@ -137,6 +546,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     sharedWebGlRenderer: THREE.WebGLRenderer | null,
     nowMs: number,
     webGpuCapture: WebGpuOffscreenCaptureHandle | null = null,
+    localRobotId?: number | null,
   ): void {
     if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
     if (this.encodingInFlight) return;
@@ -154,23 +564,20 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.camera.updateProjectionMatrix();
     }
 
-    const exposureEv = Number.isFinite(aimbotImaging.exposureEv)
-      ? aimbotImaging.exposureEv
-      : this.config.exposureEv;
-    const targetExposure = Math.pow(2, exposureEv);
+    const grading = resolveIndustrialGradingParams(aimbotImaging, this.config.exposureEv);
     const timestampNs = BigInt(Math.round(nowMs * 1_000_000));
 
-    // WebGL2 path: synchronous shared-context offscreen render target readback
+    // WebGL2 path: HalfFloatType HDR pass -> fullscreen ACES/sRGB post-pass -> LDR readback
     if (sharedWebGlRenderer) {
       this.captureWebGl2(
         scene,
         sharedWebGlRenderer,
-        aimbotImaging,
-        targetExposure,
+        grading,
         w,
         h,
         nowMs,
         timestampNs,
+        localRobotId,
       );
       return;
     }
@@ -180,12 +587,12 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.captureWebGpu(
         scene,
         webGpuCapture,
-        aimbotImaging,
-        targetExposure,
+        grading,
         w,
         h,
         nowMs,
         timestampNs,
+        localRobotId,
       );
     }
   }
@@ -193,68 +600,131 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private captureWebGl2(
     scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
-    aimbotImaging: CameraImagingPreset,
-    targetExposure: number,
+    grading: IndustrialGradingParams,
     w: number,
     h: number,
     nowMs: number,
     timestampNs: bigint,
+    localRobotId?: number | null,
   ): void {
     this.ensureCaptureBuffers(w, h, false);
-    if (!this.renderTarget || !this.pixelBuf || !this.flippedBuf) return;
+    this.ensureWebGlPostPass();
+    if (
+      !this.hdrRenderTarget ||
+      !this.ldrRenderTarget ||
+      !this.postScene ||
+      !this.postCamera ||
+      !this.postUniforms ||
+      !this.pixelBuf ||
+      !this.flippedBuf
+    ) {
+      return;
+    }
 
     const prevTarget = renderer.getRenderTarget();
     const prevExposure = renderer.toneMappingExposure;
     const prevToneMapping = renderer.toneMapping;
+    const hidden = hideExcludedObjectsForIndustrialPass(scene, localRobotId);
 
     try {
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = targetExposure;
-      renderer.setRenderTarget(this.renderTarget);
-      renderer.clear();
+      // Pass 1: Render scene in linear HDR into HalfFloatType target (main exposure never mutated)
+      renderer.setRenderTarget(this.hdrRenderTarget);
+      if (typeof renderer.clear === 'function') {
+        renderer.clear();
+      }
       renderer.render(scene, this.camera);
-      renderer.readRenderTargetPixels(this.renderTarget, 0, 0, w, h, this.pixelBuf);
+
+      // Pass 2: Fullscreen post-pass applying independent aimbot exposure, ACES Filmic & Linear->sRGB
+      this.postUniforms.tHdr.value = this.hdrRenderTarget.texture;
+      this.postUniforms.uExposure.value = grading.exposure;
+      this.postUniforms.uTemperature.value = grading.temperature;
+      this.postUniforms.uTint.value = grading.tint;
+      this.postUniforms.uGamma.value = grading.gamma;
+      this.postUniforms.uSaturation.value = grading.saturation;
+      this.postUniforms.uContrast.value = grading.contrast;
+
+      renderer.setRenderTarget(this.ldrRenderTarget);
+      renderer.render(this.postScene, this.postCamera);
+
+      // Pass 3: Read back sRGB RGBA8 pixels from LDR target
+      renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
     } finally {
+      restoreHiddenObjects(hidden);
       renderer.setRenderTarget(prevTarget);
       renderer.toneMapping = prevToneMapping;
       renderer.toneMappingExposure = prevExposure;
     }
 
-    this.processPixelRowsAndEmit(this.pixelBuf, true, aimbotImaging.contrast || 1.0, w, h, nowMs, timestampNs);
+    this.processLdrRgbaRowsAndEmit(this.pixelBuf, true, w, h, nowMs, timestampNs);
   }
 
   private captureWebGpu(
     scene: THREE.Scene,
     handle: WebGpuOffscreenCaptureHandle,
-    aimbotImaging: CameraImagingPreset,
-    targetExposure: number,
+    grading: IndustrialGradingParams,
     w: number,
     h: number,
     nowMs: number,
     timestampNs: bigint,
+    localRobotId?: number | null,
   ): void {
     this.ensureCaptureBuffers(w, h, true);
     const r = handle.renderer;
+    const isRealWebGpuBackend = r.backend?.isWebGPUBackend === true;
 
-    // Prefer native WebGPU offscreen RenderTarget + async GPU readback when supported
+    // Prefer native WebGPU offscreen HalfFloatType RenderTarget + post-pass/async readback
     if (
       !this.webGpuOffscreenFailed &&
-      this.webGpuRenderTarget &&
+      this.webGpuHdrTarget &&
       typeof r.setRenderTarget === 'function' &&
       typeof r.readRenderTargetPixelsAsync === 'function'
     ) {
+      if (isRealWebGpuBackend && !this.webGpuPostPassFailed) {
+        this.ensureWebGpuPostPass(this.webGpuHdrTarget.texture);
+      }
+
       const prevTarget = typeof r.getRenderTarget === 'function' ? r.getRenderTarget() : null;
       const prevExposure = r.toneMappingExposure;
       const prevToneMapping = r.toneMapping;
+      const hidden = hideExcludedObjectsForIndustrialPass(scene, localRobotId);
+
+      let readTarget: THREE.RenderTarget = this.webGpuHdrTarget;
+      let usedGpuPostPass = false;
 
       try {
-        r.toneMapping = THREE.ACESFilmicToneMapping;
-        r.toneMappingExposure = targetExposure;
-        r.setRenderTarget(this.webGpuRenderTarget);
+        // Pass 1: Render scene linear HDR into HalfFloatType target (main exposure never mutated)
+        r.setRenderTarget(this.webGpuHdrTarget);
         r.render(scene, this.camera);
+
+        // Pass 2 (GPU accelerated on live WebGPU backend): TSL ACES Filmic + Linear->sRGB -> rgba8unorm
+        if (
+          isRealWebGpuBackend &&
+          !this.webGpuPostPassFailed &&
+          this.webGpuLdrTarget &&
+          this.webGpuPostPass &&
+          this.webGpuPostPass.hdrTexture === this.webGpuHdrTarget.texture
+        ) {
+          try {
+            this.webGpuPostPass.exposureUniform.value = grading.exposure;
+            this.webGpuPostPass.temperatureUniform.value = grading.temperature;
+            this.webGpuPostPass.tintUniform.value = grading.tint;
+            this.webGpuPostPass.gammaUniform.value = grading.gamma;
+            this.webGpuPostPass.saturationUniform.value = grading.saturation;
+            this.webGpuPostPass.contrastUniform.value = grading.contrast;
+            r.setRenderTarget(this.webGpuLdrTarget);
+            this.webGpuPostPass.render(r);
+            readTarget = this.webGpuLdrTarget;
+            usedGpuPostPass = true;
+          } catch {
+            this.webGpuPostPassFailed = true;
+            readTarget = this.webGpuHdrTarget;
+            usedGpuPostPass = false;
+          }
+        }
       } catch {
         this.webGpuOffscreenFailed = true;
       } finally {
+        restoreHiddenObjects(hidden);
         r.setRenderTarget(prevTarget);
         r.toneMapping = prevToneMapping;
         r.toneMappingExposure = prevExposure;
@@ -263,23 +733,34 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       if (!this.webGpuOffscreenFailed) {
         this.encodingInFlight = true;
         void r
-          .readRenderTargetPixelsAsync(this.webGpuRenderTarget, 0, 0, w, h)
+          .readRenderTargetPixelsAsync(readTarget, 0, 0, w, h)
           .then((view) => {
-            if (this.disposed) {
+            if (
+              this.disposed ||
+              !this.flippedBuf ||
+              this.config.width !== w ||
+              this.config.height !== h
+            ) {
               this.encodingInFlight = false;
               return;
             }
-            const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-            // WebGPU RenderTarget readback is top-down (no vertical flip)
-            const handedOffAsync = this.processPixelRowsAndEmit(
-              bytes,
-              false,
-              aimbotImaging.contrast || 1.0,
-              w,
-              h,
-              nowMs,
-              timestampNs,
-            );
+            let handedOffAsync = false;
+            if (usedGpuPostPass) {
+              const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+              // WebGPU RenderTarget readback is top-down (no vertical flip)
+              handedOffAsync = this.processLdrRgbaRowsAndEmit(
+                bytes,
+                false,
+                w,
+                h,
+                nowMs,
+                timestampNs,
+              );
+            } else {
+              const hdrView = normalizeHdrReadbackView(view, w, h);
+              toneMapLinearHdrToSrgbRgba(hdrView, this.flippedBuf, w, h, false, grading);
+              handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
+            }
             if (!handedOffAsync) {
               this.encodingInFlight = false;
             }
@@ -292,7 +773,9 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
     }
 
-    // Safe fallback: blit directly from active WebGPU canvas into 2D capture canvas
+    // Strict guard: NEVER blit the main bloomed FPV/TPV/spectator canvas into the aimbot camera
+    // stream unless the main viewport is actively previewing the industrial aimbot camera.
+    if (!handle.isPreviewingAimbot) return;
     if (!this.captureCtx || !this.captureCanvas) return;
     try {
       this.captureCtx.drawImage(handle.canvas, 0, 0, w, h);
@@ -324,13 +807,12 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   }
 
   /**
-   * Copy RGBA pixel rows (optionally flipping Y and applying contrast curve) and emit/encode.
-   * Returns `true` when an async MJPEG encode owns resetting `encodingInFlight`.
+   * Copy already-tonemapped sRGB RGBA8 pixel rows (optionally flipping Y) into `flippedBuf`
+   * and emit/encode. Returns `true` when an async MJPEG encode owns resetting `encodingInFlight`.
    */
-  private processPixelRowsAndEmit(
+  private processLdrRgbaRowsAndEmit(
     src: Uint8Array,
     flipY: boolean,
-    contrast: number,
     w: number,
     h: number,
     nowMs: number,
@@ -339,25 +821,26 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     if (!this.flippedBuf || src.byteLength < w * h * 4) return false;
     const rowBytes = w * 4;
     const dst = this.flippedBuf;
-    const applyContrast = Math.abs(contrast - 1.0) > 0.02;
 
     for (let y = 0; y < h; y++) {
       const srcOffset = (flipY ? h - 1 - y : y) * rowBytes;
       const dstOffset = y * rowBytes;
-      if (!applyContrast) {
-        dst.set(src.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
-      } else {
-        for (let i = 0; i < rowBytes; i += 4) {
-          dst[dstOffset + i] = clampByte((src[srcOffset + i] - 128) * contrast + 128);
-          dst[dstOffset + i + 1] = clampByte((src[srcOffset + i + 1] - 128) * contrast + 128);
-          dst[dstOffset + i + 2] = clampByte((src[srcOffset + i + 2] - 128) * contrast + 128);
-          dst[dstOffset + i + 3] = 255;
-        }
-      }
+      dst.set(src.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
     }
 
+    return this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
+  }
+
+  private emitEncodedFlippedBuffer(
+    w: number,
+    h: number,
+    nowMs: number,
+    timestampNs: bigint,
+  ): boolean {
+    if (!this.flippedBuf) return false;
+
     if (this.config.codec === 'rgba') {
-      const payload = new Uint8Array(dst.buffer.slice(0));
+      const payload = new Uint8Array(this.flippedBuf.buffer.slice(0));
       this.emitPacket({
         seq: ++this.seq,
         timestampNs,
@@ -371,7 +854,11 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
     if (this.captureCtx && typeof ImageData !== 'undefined') {
       const imgData = new ImageData(
-        new Uint8ClampedArray(dst.buffer, dst.byteOffset, dst.byteLength) as Uint8ClampedArray<ArrayBuffer>,
+        new Uint8ClampedArray(
+          this.flippedBuf.buffer,
+          this.flippedBuf.byteOffset,
+          this.flippedBuf.byteLength,
+        ) as Uint8ClampedArray<ArrayBuffer>,
         w,
         h,
       );
@@ -384,6 +871,168 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
     this.encodeMjpegAsync(w, h, timestampNs);
     return true;
+  }
+
+  private ensureWebGlPostPass(): void {
+    if (this.postScene && this.postCamera && this.postMaterial && this.postUniforms) return;
+
+    const uniforms: WebGlPostUniforms = {
+      tHdr: { value: null },
+      uExposure: { value: 0.125 },
+      uTemperature: { value: 0.0 },
+      uTint: { value: 0.0 },
+      uGamma: { value: 1.0 },
+      uSaturation: { value: 1.0 },
+      uContrast: { value: 1.0 },
+    };
+
+    const geo = new THREE.PlaneGeometry(2, 2);
+    const mat = new THREE.ShaderMaterial({
+      name: 'IndustrialCameraPostPass',
+      uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
+      vertexShader: INDUSTRIAL_POST_VERTEX_SHADER,
+      fragmentShader: INDUSTRIAL_POST_FRAGMENT_SHADER,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const quad = new THREE.Mesh(geo, mat);
+    quad.frustumCulled = false;
+
+    const postScene = new THREE.Scene();
+    postScene.add(quad);
+
+    this.postQuadGeo = geo;
+    this.postMaterial = mat;
+    this.postUniforms = uniforms;
+    this.postScene = postScene;
+    this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  }
+
+  private ensureWebGpuPostPass(hdrTexture: THREE.Texture): void {
+    if (
+      this.disposed ||
+      this.webGpuPostPassFailed ||
+      this.webGpuPostPassLoading ||
+      (this.webGpuPostPass && this.webGpuPostPass.hdrTexture === hdrTexture)
+    ) {
+      return;
+    }
+
+    const seq = ++this.webGpuPostPassSeq;
+    this.webGpuPostPassLoading = true;
+
+    void Promise.all([import('three/webgpu'), import('three/tsl')])
+      .then(([webgpuMod, tslMod]) => {
+        if (
+          this.disposed ||
+          seq !== this.webGpuPostPassSeq ||
+          this.webGpuHdrTarget?.texture !== hdrTexture
+        ) {
+          return;
+        }
+
+        const {
+          Fn,
+          acesFilmicToneMapping,
+          clamp,
+          dot,
+          float,
+          max,
+          min,
+          mix,
+          pow,
+          sRGBTransferOETF,
+          smoothstep,
+          step,
+          texture,
+          uniform,
+          uv,
+          vec3,
+          vec4,
+        } = tslMod;
+
+        const exposureUniform = uniform(0.125);
+        const temperatureUniform = uniform(0.0);
+        const tintUniform = uniform(0.0);
+        const gammaUniform = uniform(1.0);
+        const saturationUniform = uniform(1.0);
+        const contrastUniform = uniform(1.0);
+
+        const fragmentNode = Fn(() => {
+          const hdrSample = texture(hdrTexture, uv());
+          const wbGain = vec3(
+            float(1.0).add(temperatureUniform),
+            float(1.0).sub(tintUniform),
+            float(1.0).sub(temperatureUniform),
+          );
+          const hdrBalanced = max(hdrSample.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain);
+          const expClamped = max(exposureUniform, float(0.0));
+          const toneMapped = acesFilmicToneMapping(hdrBalanced, expClamped);
+          const srgb = sRGBTransferOETF(clamp(toneMapped, float(0.0), float(1.0)));
+
+          const lin = hdrBalanced.mul(expClamped);
+          const peak = max(lin.r, max(lin.g, lin.b));
+          const chroma = lin.div(max(peak, float(0.0001)));
+          const purity = float(1.0).sub(min(chroma.r, min(chroma.g, chroma.b)));
+          const emitter = smoothstep(float(1.1), float(4.2), peak).mul(
+            smoothstep(float(0.58), float(0.94), purity),
+          );
+          const chromaClamped = clamp(chroma, float(0.0), float(1.0));
+          const chromaSrgb = mix(
+            vec3(0.0, 0.0, 0.0),
+            pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2)),
+            step(vec3(1e-6, 1e-6, 1e-6), chromaClamped),
+          );
+          let col = mix(srgb, chromaSrgb, emitter.mul(0.78));
+
+          const safeGamma = max(gammaUniform, float(0.5));
+          const clampedCol = clamp(col, float(0.0), float(1.0));
+          col = mix(
+            vec3(0.0, 0.0, 0.0),
+            pow(max(clampedCol, vec3(1e-6, 1e-6, 1e-6)), vec3(float(1.0).div(safeGamma))),
+            step(vec3(1e-6, 1e-6, 1e-6), clampedCol),
+          );
+          const lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(vec3(lum, lum, lum), col, saturationUniform);
+          col = clamp(col.sub(0.5).mul(contrastUniform).add(0.5), float(0.0), float(1.0));
+          return vec4(col, float(1.0));
+        })();
+
+        const material = new webgpuMod.NodeMaterial();
+        material.name = 'SimMaster.IndustrialPostMat';
+        material.depthTest = false;
+        material.depthWrite = false;
+        material.fragmentNode = fragmentNode;
+        material.needsUpdate = true;
+
+        const quadMesh = new webgpuMod.QuadMesh(material);
+
+        this.webGpuPostPass?.dispose();
+        this.webGpuPostPass = {
+          hdrTexture,
+          exposureUniform: exposureUniform as unknown as { value: number },
+          temperatureUniform: temperatureUniform as unknown as { value: number },
+          tintUniform: tintUniform as unknown as { value: number },
+          gammaUniform: gammaUniform as unknown as { value: number },
+          saturationUniform: saturationUniform as unknown as { value: number },
+          contrastUniform: contrastUniform as unknown as { value: number },
+          render: (renderer) => {
+            quadMesh.render(renderer as unknown as InstanceType<typeof webgpuMod.WebGPURenderer>);
+          },
+          dispose: () => {
+            material.dispose();
+          },
+        };
+      })
+      .catch(() => {
+        this.webGpuPostPassFailed = true;
+      })
+      .finally(() => {
+        if (seq === this.webGpuPostPassSeq) {
+          this.webGpuPostPassLoading = false;
+        }
+      });
   }
 
   private tryEncodeH264(
@@ -528,35 +1177,58 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   }
 
   private ensureCaptureBuffers(w: number, h: number, forWebGpu: boolean): void {
-    const existingTarget = forWebGpu ? this.webGpuRenderTarget : this.renderTarget;
+    const existingHdr = forWebGpu ? this.webGpuHdrTarget : this.hdrRenderTarget;
+    const existingLdr = forWebGpu ? this.webGpuLdrTarget : this.ldrRenderTarget;
     if (
-      existingTarget &&
-      existingTarget.width === w &&
-      existingTarget.height === h &&
-      this.captureCanvas
+      existingHdr &&
+      existingLdr &&
+      existingHdr.width === w &&
+      existingHdr.height === h &&
+      this.flippedBuf
     ) {
       return;
     }
     this.disposeCaptureBuffers();
 
     if (forWebGpu) {
-      this.webGpuRenderTarget = new THREE.RenderTarget(w, h, {
+      // Linear HDR HalfFloatType target preserves full emissive LED / highlight dynamic range
+      this.webGpuHdrTarget = new THREE.RenderTarget(w, h, {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
-        type: THREE.UnsignedByteType,
-        colorSpace: THREE.SRGBColorSpace,
+        type: THREE.HalfFloatType,
+        colorSpace: THREE.LinearSRGBColorSpace,
         depthBuffer: true,
         stencilBuffer: false,
       });
-    } else {
-      this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
+      // Use NoColorSpace (`rgba8unorm`) so post-pass writes exact sRGB bytes without double-gamma
+      // and avoids three@0.175.0 copyTextureToBuffer missing `rgba8unorm-srgb` TypedArray mapping.
+      this.webGpuLdrTarget = new THREE.RenderTarget(w, h, {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
         type: THREE.UnsignedByteType,
-        colorSpace: THREE.SRGBColorSpace,
+        colorSpace: THREE.NoColorSpace,
+        depthBuffer: false,
+        stencilBuffer: false,
+      });
+    } else {
+      this.hdrRenderTarget = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.HalfFloatType,
+        colorSpace: THREE.LinearSRGBColorSpace,
         depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.ldrRenderTarget = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        colorSpace: THREE.NoColorSpace,
+        depthBuffer: false,
         stencilBuffer: false,
       });
     }
@@ -590,11 +1262,31 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
   }
 
+  private disposeWebGlPostPass(): void {
+    this.postMaterial?.dispose();
+    this.postMaterial = null;
+    this.postQuadGeo?.dispose();
+    this.postQuadGeo = null;
+    this.postUniforms = null;
+    this.postScene = null;
+    this.postCamera = null;
+  }
+
   private disposeCaptureBuffers(): void {
-    this.renderTarget?.dispose();
-    this.renderTarget = null;
-    this.webGpuRenderTarget?.dispose();
-    this.webGpuRenderTarget = null;
+    this.webGpuPostPassSeq++;
+    this.webGpuPostPassLoading = false;
+    this.webGpuPostPass?.dispose();
+    this.webGpuPostPass = null;
+
+    this.hdrRenderTarget?.dispose();
+    this.hdrRenderTarget = null;
+    this.ldrRenderTarget?.dispose();
+    this.ldrRenderTarget = null;
+    this.webGpuHdrTarget?.dispose();
+    this.webGpuHdrTarget = null;
+    this.webGpuLdrTarget?.dispose();
+    this.webGpuLdrTarget = null;
+
     this.pixelBuf = null;
     this.flippedBuf = null;
     this.captureCanvas = null;
@@ -606,10 +1298,38 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.listeners.clear();
     this.closeH264Encoder();
     this.disposeCaptureBuffers();
+    this.disposeWebGlPostPass();
     this.bandwidthWindow.length = 0;
   }
 }
 
-function clampByte(v: number): number {
-  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+function normalizeHdrReadbackView(
+  view: ArrayBufferView,
+  w: number,
+  h: number,
+): Uint16Array | Float32Array | Uint8Array | Uint8ClampedArray {
+  if (
+    view instanceof Uint16Array ||
+    view instanceof Float32Array ||
+    view instanceof Uint8Array ||
+    view instanceof Uint8ClampedArray
+  ) {
+    return view;
+  }
+  if (view.byteLength >= w * h * 16) {
+    return new Float32Array(view.buffer, view.byteOffset, view.byteLength / 4);
+  }
+  if (view.byteLength >= w * h * 8) {
+    return new Uint16Array(view.buffer, view.byteOffset, view.byteLength / 2);
+  }
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
 }

@@ -15,5 +15,7 @@ export * from './combat/BallisticsEngine';
 
 export * from './physics/LocalClockIsolator';
 export * from './physics/KinematicFallbackWorld';
+export * from './physics/ArenaBallisticsCollider';
+export * from './physics/ArenaColliderXmlParser';
 export * from './physics/MujocoDirectCore';
 export * from './physics/PhysicsBridge';

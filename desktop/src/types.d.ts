@@ -45,7 +45,6 @@ export interface DesktopDeepLinkPayload {
   arena: string | null;
   host: string | null;
   params: Record<string, string>;
-  backgroundEngine: boolean;
 }
 
 export interface DesktopProtocolStatus {

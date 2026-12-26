@@ -302,10 +302,9 @@ export function SupplyExchangeModals({
                       type="button"
                       disabled={Boolean(derived.localSupplyError)}
                       onClick={() => setSupplyStep2(true)}
-                      className="h-[34px] min-w-[108px] px-5 text-[13.5px] font-bold text-[#05141C] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      className="h-[34px] min-w-[108px] rounded-[4px] px-5 text-[13.5px] font-bold text-[#05141C] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                       style={{
                         background: 'linear-gradient(180deg, #27C5E8 0%, #0E96BA 100%)',
-                        clipPath: 'polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px))',
                       }}
                     >
                       确定

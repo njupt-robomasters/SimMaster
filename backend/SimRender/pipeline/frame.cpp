@@ -350,6 +350,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         ensureStudioFloor();
         fullscreen(studioFloor, color);
     }
+    const bool useA2cCutouts = quality.samples > 1 && !arena.cutoutDraws.empty();
     if (forwardFinal || !reuseGeometry) {
         profBegin(3);
         ensureDepthPrePass(quality.samples);
@@ -357,7 +358,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         setViewport(width, height);
         ctx->ClearDepthStencil(activeDepth, CLEAR_DEPTH_FLAG, 0.f, 0, kTransition);
         drawOpaqueWorld(depthPrePass, active->bindings.depthPreMaterials, venueBindings.depthPreMaterials, robotBindings.depthPreMaterials, true);
-        if (!arena.cutoutDraws.empty()) {
+        if (!useA2cCutouts && !arena.cutoutDraws.empty()) {
             bindMesh(arena.vertices, arena.indices);
             drawParts(arena.cutoutDraws, arena.materials, depthPreCutout, &active->bindings.depthPreCutoutMaterials);
         }
@@ -370,7 +371,13 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         setViewport(width, height);
         const float dark[] = {.035f, .04f, .045f, 1.f};
         if (stadium) ctx->ClearRenderTarget(color, dark, kTransition);
-        drawOpaqueWorld(forward, active->bindings.cadMaterials, venueBindings.cadMaterials, robotBindings.cadMaterials);
+        drawOpaqueWorld(forward, active->bindings.cadMaterials, venueBindings.cadMaterials, robotBindings.cadMaterials, useA2cCutouts);
+        if (useA2cCutouts) {
+            if (!forwardCutout.pipeline)
+                forwardCutout = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, quality.samples, false, true);
+            bindMesh(arena.vertices, arena.indices);
+            drawParts(arena.cutoutDraws, arena.materials, forwardCutout, &active->bindings.cadMaterials);
+        }
     } else {
         ctx->SetRenderTargets(1, &color, activeDepth, kTransition);
         setViewport(width, height);
@@ -388,11 +395,27 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
             if (rt >= 2) {
                 ensureTracedMaterials();
                 drawOpaqueWorld(light, active->bindings.tracedMaterials[slot],
-                                venueBindings.tracedMaterials[slot], robotBindings.tracedMaterials[slot]);
+                                venueBindings.tracedMaterials[slot], robotBindings.tracedMaterials[slot], useA2cCutouts);
+                if (useA2cCutouts) {
+                    if (!lightCutout.pipeline) {
+                        const auto fmt = activeSurfaceFormat();
+                        lightCutout = make("GeometryVS", "StudioPS", &fmt, 1, true, true, false, quality.samples, false, true);
+                    }
+                    bindMesh(arena.vertices, arena.indices);
+                    drawParts(arena.cutoutDraws, arena.materials, lightCutout, &active->bindings.tracedMaterials[slot]);
+                }
             } else {
                 ensureLightPass();
                 drawOpaqueWorld(light, active->bindings.forwardMaterials,
-                                venueBindings.forwardMaterials, robotBindings.forwardMaterials);
+                                venueBindings.forwardMaterials, robotBindings.forwardMaterials, useA2cCutouts);
+                if (useA2cCutouts) {
+                    if (!lightCutout.pipeline) {
+                        const auto fmt = activeSurfaceFormat();
+                        lightCutout = make("GeometryVS", "StudioPS", &fmt, 1, true, true, false, quality.samples, false, true);
+                    }
+                    bindMesh(arena.vertices, arena.indices);
+                    drawParts(arena.cutoutDraws, arena.materials, lightCutout, &active->bindings.forwardMaterials);
+                }
             }
         }
     }

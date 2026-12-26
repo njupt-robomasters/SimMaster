@@ -204,7 +204,8 @@ export function buildHostedSnapshotPatch(params: {
     roomId: params.roomId, roomCode: params.roomCode, roomName: params.options.roomName,
     shareCode: encodeRoomShareCode(params.roomCode, params.options.customRelays),
     arenaId: params.options.arenaId, venueId: params.options.venueId, format: params.format,
-    maxMembers: params.maxMembers, allowJoin: params.allowJoin, publicVisible: params.publicVisible,
+    maxMembers: params.maxMembers, hasPassword: Boolean(params.options.password),
+    allowJoin: params.allowJoin, publicVisible: params.publicVisible,
     rules: params.rules, seatEligibility: params.seatEligibility, members: [params.hostMember],
     activeIceConfig: params.iceConfig, localConnectionPath: 'local-host', lastError: null,
     robotParameters: params.robotParameters,
@@ -219,6 +220,7 @@ export function buildJoinWebRtcSnapshotPatch(
     arenaId?: ArenaId;
     venueId?: VenueId;
     format?: string;
+    hasPassword?: boolean;
     rules?: LobbyRules;
     seatEligibility?: SeatEligibility;
   },
@@ -230,6 +232,7 @@ export function buildJoinWebRtcSnapshotPatch(
     ...(initialRoomMeta?.arenaId ? { arenaId: initialRoomMeta.arenaId } : {}),
     ...(initialRoomMeta?.venueId ? { venueId: initialRoomMeta.venueId } : {}),
     ...(initialRoomMeta?.format ? { format: initialRoomMeta.format } : {}),
+    ...(initialRoomMeta?.hasPassword !== undefined ? { hasPassword: initialRoomMeta.hasPassword } : {}),
     ...(initialRoomMeta?.rules ? { rules: initialRoomMeta.rules } : {}),
     ...(initialRoomMeta?.seatEligibility ? { seatEligibility: initialRoomMeta.seatEligibility } : {}),
     activeIceConfig: iceConfig, localConnectionPath: 'connecting', lastError: null,
@@ -244,7 +247,7 @@ export function buildLanJoinSnapshotPatch(
     roomId: entry.roomId, roomCode: entry.roomCode, roomName: entry.roomName,
     shareCode: /^\d{6}$/.test(entry.roomCode) ? encodeRoomShareCode(entry.roomCode) : null,
     arenaId: entry.arenaId, venueId: entry.venueId, format: entry.format,
-    maxMembers: entry.maxMembers, allowJoin: true, publicVisible: false,
+    maxMembers: entry.maxMembers, hasPassword: Boolean(entry.hasPassword), allowJoin: true, publicVisible: false,
     rules, seatEligibility, localConnectionPath: 'offline-lan', lastError: null,
   };
 }
@@ -257,7 +260,7 @@ export function buildIdleSnapshotPatch(
   const defaultRules: LobbyRules = { ...DEFAULT_LOBBY_RULES };
   return {
     status: 'idle', isHost: false, transportKind: 'none', roomId: null, roomCode: null,
-    roomName: '', shareCode: null, maxMembers: 6, allowJoin: true, publicVisible: false,
+    roomName: '', shareCode: null, maxMembers: 6, hasPassword: false, allowJoin: true, publicVisible: false,
     rules: defaultRules,
     ...(capabilities ? { seatEligibility: evaluateSeatEligibility(defaultRules, capabilities) } : {}),
     members: [], localConnectionPath: 'connecting', hostMigration,
@@ -443,6 +446,7 @@ export class MultiplayerStateSync {
     roomName?: string;
     arenaId?: ArenaId;
     format?: string;
+    hasPassword?: boolean;
     allowJoin?: boolean;
     publicVisible?: boolean;
     robotParameters?: RobotParametersStateMsg;
@@ -472,6 +476,7 @@ export class MultiplayerStateSync {
     const format = resolveAuthoritativeFormat(meta.format, arenaId ?? null) ?? undefined;
     const roomName =
       typeof meta.roomName === 'string' && meta.roomName.trim().length > 0 ? meta.roomName.trim() : undefined;
+    const hasPassword = typeof meta.hasPassword === 'boolean' ? meta.hasPassword : undefined;
     const allowJoin = typeof meta.acceptsNewConnections === 'boolean' ? meta.acceptsNewConnections : undefined;
     const publicVisible = typeof meta.broadcastInLobby === 'boolean' ? meta.broadcastInLobby : undefined;
     const members: RoomMemberView[] | undefined = Array.isArray(meta.members) && meta.members.length > 0
@@ -501,6 +506,7 @@ export class MultiplayerStateSync {
       roomName,
       arenaId,
       format,
+      hasPassword,
       allowJoin,
       publicVisible,
       robotParameters,
@@ -631,6 +637,7 @@ export class MultiplayerStateSync {
       format: snapshot.format,
       roomCode: snapshot.roomCode ?? '',
       revision: this.roomMetaRevision,
+      hasPassword: snapshot.hasPassword,
       acceptsNewConnections: snapshot.allowJoin,
       broadcastInLobby: snapshot.publicVisible,
       rules: { ...snapshot.rules },
