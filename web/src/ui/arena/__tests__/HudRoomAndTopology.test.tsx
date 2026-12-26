@@ -2,8 +2,12 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION } from '@/contracts';
+import { IdentityService } from '@/identity/IdentityService';
+import { LocalEngineClient, UnifiedMultiplayerManager } from '@/net';
+import type { BroadcastChannelConstructorLike, BroadcastChannelLike } from '@/net/BroadcastChannelRoomTransport';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import {
@@ -496,28 +500,44 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     mountElement(<HudRoomPanel inline defaultExpanded defaultTab="members" />);
     const popover = document.body.querySelector('[data-room-popover]')!;
 
-    // Default unhovered state keeps member row ultra-clean with NO UID bar mounted
-    expect(popover.querySelector('[data-member-uid-popover="p-relay"]')).toBeNull();
+    // Default unhovered state keeps member row ultra-clean with NO floating UID popover mounted
+    expect(document.body.querySelector('[data-member-uid-popover="p-relay"]')).toBeNull();
 
-    // Hovering p-relay reveals its grouped 12-digit UID & one-click 复制 UID button
+    // Hovering the member row OUTSIDE the username MUST NOT open the UID popover or add a bottom row
     const relayRow = popover.querySelector('[data-member-row="p-relay"]')!;
+    expect(relayRow.className).toContain('rounded-[5px]');
     act(() => {
       relayRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
     });
-    const uidBar = popover.querySelector('[data-member-uid-popover="p-relay"]')!;
+    expect(document.body.querySelector('[data-member-uid-popover="p-relay"]')).toBeNull();
+    expect(relayRow.className).toContain('rounded-[5px]');
+
+    // Hovering ONLY the username (`data-member-name`) reveals the portaled floating UID pill ABOVE the username
+    const relayName = popover.querySelector('[data-member-name="p-relay"]')!;
+    act(() => {
+      relayName.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+    });
+    const uidBar = document.body.querySelector<HTMLElement>('[data-member-uid-popover="p-relay"]')!;
     expect(uidBar).not.toBeNull();
+    expect(uidBar.parentElement).toBe(document.body);
+    expect(uidBar.getAttribute('data-uid-popover-floating')).toBe('true');
+    expect(uidBar.style.position).toBe('fixed');
+    expect(uidBar.style.transform).toBe('translateY(-100%)');
+    expect(relayRow.contains(uidBar)).toBe(false);
+    expect(relayRow.className).toContain('rounded-[5px]');
     const uidValEl = uidBar.querySelector<HTMLElement>('[data-member-uid-value="p-relay"]');
     expect(uidValEl?.textContent?.trim()).toBe('1000-0000-0002');
     expect(uidValEl?.className).toContain('text-[#7CE6FC]');
     expect(uidValEl?.className).toContain('leading-none');
 
-    // Clicking 复制 UID copies to clipboard and emits confirmation toast
+    // Clicking 复制 UID inside the floating pill copies to clipboard, emits toast, and keeps room popover open
     await act(async () => {
-      uidBar.querySelector('[data-copy-member-uid="p-relay"]')!.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, cancelable: true }),
-      );
+      const copyBtn = uidBar.querySelector('[data-copy-member-uid="p-relay"]')!;
+      copyBtn.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }));
+      copyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
+    expect(document.body.querySelector('[data-room-popover]')).not.toBeNull();
     expect(writeTextSpy).toHaveBeenCalledWith('1000-0000-0002');
     expect(
       useAppStore.getState().toastNotifications.some((t) => t.message.includes('已复制玩家 UID：1000-0000-0002')),
@@ -1070,6 +1090,302 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
       expect(section.querySelector('[data-formation-reset-btn]')).toBeNull();
     } finally {
       session.dispose();
+    }
+  });
+});
+
+class InMemoryStorage implements Storage {
+  private readonly map = new Map<string, string>();
+  get length(): number { return this.map.size; }
+  clear(): void { this.map.clear(); }
+  getItem(key: string): string | null { return this.map.get(key) ?? null; }
+  key(index: number): string | null { return Array.from(this.map.keys())[index] ?? null; }
+  removeItem(key: string): void { this.map.delete(key); }
+  setItem(key: string, value: string): void { this.map.set(key, value); }
+}
+
+function createMockBcHub(): BroadcastChannelConstructorLike {
+  const channels = new Map<string, Set<MockBc>>();
+  class MockBc implements BroadcastChannelLike {
+    readonly name: string;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    private closed = false;
+    constructor(name: string) {
+      this.name = name;
+      const set = channels.get(name) ?? new Set<MockBc>();
+      set.add(this);
+      channels.set(name, set);
+    }
+    postMessage(message: unknown): void {
+      if (this.closed) return;
+      const peers = Array.from(channels.get(this.name) ?? []);
+      queueMicrotask(() => {
+        for (const peer of peers) {
+          if (peer === this || peer.closed) continue;
+          peer.onmessage?.({ data: message });
+        }
+      });
+    }
+    close(): void {
+      this.closed = true;
+      channels.get(this.name)?.delete(this);
+    }
+  }
+  return MockBc as unknown as BroadcastChannelConstructorLike;
+}
+
+const blockedWebRtcLoader = async () => null;
+
+describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomically', () => {
+  it('Solo in-room: resets EVERY fairness rule on arena switches (7V7 -> 3V3 -> 7V7) and on enabling multiplayer', async () => {
+    const startSoloSpy = vi.fn().mockResolvedValue(undefined);
+    const updateRulesSpy = vi.fn();
+    const createRoomSpy = vi.fn().mockResolvedValue(undefined);
+
+    const store = useAppStore.getState();
+    store.setIdentity({
+      version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0045', displayName: 'SoloHost45',
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-26T00:00:00.000Z',
+    });
+    store.setScreen('arena');
+    store.setArenaId('rmuc2027_7v7');
+    store.registerCommands({
+      startSoloSession: startSoloSpy,
+      updateLobbyRules: updateRulesSpy,
+      createRoom: createRoomSpy,
+    });
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="settings" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+    const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
+
+    // Flip ALL 8 fairness switches + minimap away from Solo defaults
+    const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
+    expect(switches).toHaveLength(8);
+    for (const sw of switches) clickEl(sw);
+    const minimapOff = Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '关闭',
+    )!;
+    clickEl(minimapOff);
+    expect(useAppStore.getState().lobbyRules).toEqual({
+      allowDirectControl: false,
+      allowManualSentryControl: false,
+      followHostRobotParams: true,
+      allowRobotUpright: false,
+      allowReturnToSpawn: false,
+      minimapVisibility: 0,
+      allowOverheadHealthBars: false,
+      showEnemyInfo: false,
+      allowExtraCameras: false,
+      allowDebugMode: false,
+    });
+
+    // 1. Switch 7V7 -> 3V3 -> EVERY fairness rule resets to Solo 3V3 defaults (minimap = 2)
+    const tabByLabel = (label: string) =>
+      Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find((b) => b.textContent?.trim() === label)!;
+    clickEl(tabByLabel('3V3'));
+    expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
+    expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
+    expect(updateRulesSpy).toHaveBeenLastCalledWith(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
+
+    // Flip rules away from defaults again on 3V3, then switch 3V3 -> 7V7 -> EVERY rule resets to Solo 7V7 defaults
+    for (const sw of Array.from(fairnessSection.querySelectorAll('button[role="switch"]'))) clickEl(sw);
+    clickEl(tabByLabel('仅己方'));
+    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(true);
+
+    clickEl(tabByLabel('7V7'));
+    expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
+    expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', false));
+
+    // 2. Flip rules away from defaults again, then toggle 开启联机 ON -> resets to Online 7V7 defaults (minimap = 1)
+    for (const sw of Array.from(fairnessSection.querySelectorAll('button[role="switch"]'))) clickEl(sw);
+    clickEl(tabByLabel('关闭'));
+    const enableMpSwitch = popover.querySelector('[data-enable-multiplayer-row] button[role="switch"]')!;
+    await act(async () => {
+      enableMpSwitch.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
+    expect(createRoomSpy).toHaveBeenCalledWith(expect.objectContaining({
+      arenaId: 'rmuc2027_7v7',
+      rules: getDefaultLobbyRulesForMode('rmuc2027_7v7', true),
+      preserveArenaSession: true,
+    }));
+  });
+
+  it('Live Multiplayer Host + Guest: switching arena (7V7 <-> 3V3), toggling allowJoin, and returning to Solo reset BOTH Host store & synced Guest snapshot atomically', async () => {
+    const MockBc = createMockBcHub();
+    const channelName = 'simmaster-wt45-room-defaults-sync';
+    const hostIdSvc = new IdentityService({ storage: new InMemoryStorage() });
+    const hostId = await hostIdSvc.createIdentity('HostWT45');
+    const guestIdSvc = new IdentityService({ storage: new InMemoryStorage() });
+    await guestIdSvc.createIdentity('GuestWT45');
+
+    const hostMgr = new UnifiedMultiplayerManager({
+      identityService: hostIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: channelName,
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+    const guestMgr = new UnifiedMultiplayerManager({
+      identityService: guestIdSvc,
+      localEngineClient: new LocalEngineClient(),
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: channelName,
+      BroadcastChannelImpl: MockBc,
+      hostMigrationConfig: { enableTimers: false },
+    });
+
+    const hostSession = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      autoRunLoop: false,
+      initialArenaId: 'rmuc2027_7v7',
+    });
+
+    const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+
+    try {
+      useAppStore.getState().setIdentity(hostId);
+      useAppStore.getState().setScreen('arena');
+      useAppStore.getState().setArenaId('rmuc2027_7v7');
+      bindMultiplayerStoreSync(hostMgr, undefined, hostSession);
+
+      await hostMgr.hostRoom({
+        roomName: 'WT45 Fairness Defaults Room',
+        arenaId: 'rmuc2027_7v7',
+        venueId: 'default_studio',
+        format: '7V7',
+        roomCode: '454545',
+        broadcastInLobby: false,
+      });
+      await guestMgr.joinRoomByCode('454545');
+      await settle(100);
+
+      expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
+      expect(guestMgr.getSnapshot().rules).toEqual(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
+
+      mountElement(
+        <HudRoomPanel inline defaultExpanded defaultTab="settings" session={hostSession} multiplayer={hostMgr} />,
+      );
+      const popover = document.body.querySelector('[data-room-popover]')!;
+      const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
+      const tabByLabel = (label: string) =>
+        Array.from(fairnessSection.querySelectorAll('button[role="tab"]')).find((b) => b.textContent?.trim() === label)!;
+
+      // Customize ALL fairness rules away from 7V7 online defaults via Host UI
+      const customModifiedRules: LobbyRules = {
+        allowDirectControl: true,
+        allowManualSentryControl: true,
+        followHostRobotParams: true,
+        allowRobotUpright: true,
+        allowReturnToSpawn: true,
+        minimapVisibility: 2,
+        allowOverheadHealthBars: true,
+        showEnemyInfo: true,
+        allowExtraCameras: true,
+        allowDebugMode: false,
+      };
+      act(() => {
+        hostMgr.applyLobbyRules(customModifiedRules);
+      });
+      await settle(60);
+      expect(useAppStore.getState().lobbyRules).toEqual(customModifiedRules);
+      expect(guestMgr.getSnapshot().rules).toEqual(customModifiedRules);
+
+      // 1. Host switches 7V7 -> 3V3 -> minimap becomes 关闭(0) & ALL rules reset to 3V3 online defaults on Host AND Guest!
+      await act(async () => {
+        tabByLabel('3V3').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await settle(80);
+      });
+      const expected3v3 = getDefaultLobbyRulesForMode('rmul2027_3v3', true);
+      expect(expected3v3.minimapVisibility).toBe(0);
+      expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
+      expect(useAppStore.getState().lobbyRules).toEqual(expected3v3);
+      expect(hostMgr.getSnapshot().rules).toEqual(expected3v3);
+      expect(guestMgr.getSnapshot().arenaId).toBe('rmul2027_3v3');
+      expect(guestMgr.getSnapshot().rules).toEqual(expected3v3);
+
+      // 2. Modify rules away from defaults on 3V3, then switch 3V3 -> 7V7 -> minimap becomes 仅己方(1) & all 5 control rules reset!
+      act(() => {
+        hostMgr.applyLobbyRules({
+          allowDirectControl: false,
+          allowManualSentryControl: true,
+          followHostRobotParams: true,
+          allowRobotUpright: true,
+          allowReturnToSpawn: true,
+          minimapVisibility: 2,
+          allowOverheadHealthBars: true,
+          showEnemyInfo: true,
+          allowExtraCameras: true,
+        });
+      });
+      await settle(60);
+      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+      expect(guestMgr.getSnapshot().rules.allowDirectControl).toBe(false);
+
+      await act(async () => {
+        tabByLabel('7V7').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await settle(80);
+      });
+      const expected7v7 = getDefaultLobbyRulesForMode('rmuc2027_7v7', true);
+      expect(expected7v7.minimapVisibility).toBe(1);
+      expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
+      expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
+      expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);
+      expect(guestMgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+      expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
+
+      // 3. Modify rules again, then toggle 允许新成员加入 (allowJoin) OFF -> BOTH Host store & Guest snapshot reset to 7V7 online defaults!
+      act(() => {
+        hostMgr.applyLobbyRules({
+          allowManualSentryControl: true,
+          followHostRobotParams: true,
+          allowRobotUpright: true,
+          minimapVisibility: 2,
+        });
+      });
+      await settle(60);
+      expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(2);
+
+      const mpSection = popover.querySelector('[data-room-multiplayer-section]')!;
+      const mpSwitches = Array.from(mpSection.querySelectorAll('button[role="switch"]'));
+      expect(mpSwitches.length).toBeGreaterThanOrEqual(2);
+      // mpSwitches[1] is 允许新成员加入
+      await act(async () => {
+        mpSwitches[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await settle(80);
+      });
+      expect(hostMgr.getSnapshot().allowJoin).toBe(false);
+      expect(useAppStore.getState().lobbyRules).toEqual(expected7v7);
+      expect(hostMgr.getSnapshot().rules).toEqual(expected7v7);
+      expect(guestMgr.getSnapshot().rules).toEqual(expected7v7);
+
+      // 4. Switch back to Solo (关闭联机 -> 确认切回单机) -> Host store immediately becomes Solo defaults (minimap = 2)
+      await act(async () => {
+        mpSwitches[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        popover.querySelector('[data-confirm-solo-btn]')!.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true }),
+        );
+        await settle(80);
+      });
+      const expectedSolo7v7 = getDefaultLobbyRulesForMode('rmuc2027_7v7', false);
+      expect(expectedSolo7v7.minimapVisibility).toBe(2);
+      expect(useAppStore.getState().currentRoom).toBeNull();
+      expect(useAppStore.getState().lobbyRules).toEqual(expectedSolo7v7);
+      expect(guestMgr.getSnapshot().status).toBe('idle');
+    } finally {
+      hostSession.dispose();
+      await guestMgr.dispose();
+      await hostMgr.dispose();
     }
   });
 });

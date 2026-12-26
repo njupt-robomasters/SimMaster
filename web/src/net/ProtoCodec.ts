@@ -1038,6 +1038,19 @@ export function decodeEnvelope(bytes: Uint8Array | ArrayBuffer): DecodedNetEnvel
   }
 }
 
+function normalizeDecodedLobbyRules(rules: LobbyRulesStateMsg): void {
+  if (rules.allowExtraCameras === undefined) rules.allowExtraCameras = false;
+  if (rules.allowManualSentryControl === undefined) rules.allowManualSentryControl = false;
+  if (rules.allowDirectControl === undefined) rules.allowDirectControl = false;
+  if (rules.allowRobotUpright === undefined) rules.allowRobotUpright = false;
+  if (rules.allowDebugMode === undefined) rules.allowDebugMode = false;
+  if (rules.minimapVisibility === undefined) rules.minimapVisibility = 0;
+  if (rules.allowOverheadHealthBars === undefined) rules.allowOverheadHealthBars = false;
+  if (rules.showEnemyInfo === undefined) rules.showEnemyInfo = false;
+  if (rules.allowReturnToSpawn === undefined) rules.allowReturnToSpawn = false;
+  if (rules.followHostRobotParams === undefined) rules.followHostRobotParams = false;
+}
+
 /**
  * Normalizes decoded `bytes` fields to plain `Uint8Array` and bridges `rfidMask_1`/`rfidMask_2`
  * to canonical camelCase `rfidMask1`/`rfidMask2` across Node and Browser runtimes.
@@ -1050,6 +1063,12 @@ function normalizeDecodedEnvelope(env: DecodedNetEnvelope): void {
       : new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
   };
 
+  if (env.roomMeta?.rules) {
+    normalizeDecodedLobbyRules(env.roomMeta.rules);
+  }
+  if (env.updateConfig?.rules) {
+    normalizeDecodedLobbyRules(env.updateConfig.rules);
+  }
   if (env.clientFrame?.packedRobot) {
     env.clientFrame.packedRobot = toPlainU8(env.clientFrame.packedRobot);
   }

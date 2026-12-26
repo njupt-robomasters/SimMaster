@@ -600,20 +600,43 @@ export class UnifiedMultiplayerManager {
     const nextAllowJoin = patch.allowJoin ?? this.snapshot.allowJoin;
     // Toggling `allowJoin` off cascades `publicVisible` off and preserves all existing online members.
     const nextPublicVisible = nextAllowJoin ? (patch.publicVisible ?? this.snapshot.publicVisible) : false;
-    this.updateSnapshot({ allowJoin: nextAllowJoin, publicVisible: nextPublicVisible });
+    const allowJoinChanged = patch.allowJoin !== undefined && nextAllowJoin !== this.snapshot.allowJoin;
     if (this.snapshot.isHost && this.isInActiveRoom()) {
-      this.commitAndBroadcastHostState();
-      this.syncHostedLobbyBeacon();
-      this.notifyEngineLanHostRoom();
+      this.applyAuthoritativeHostConfigUpdate({
+        allowJoin: nextAllowJoin,
+        publicVisible: nextPublicVisible,
+        ...(allowJoinChanged ? { rules: getDefaultLobbyRulesForMode(this.snapshot.arenaId, true) } : {}),
+      });
+    } else {
+      const nextRules = allowJoinChanged
+        ? getDefaultLobbyRulesForMode(this.snapshot.arenaId, false)
+        : this.snapshot.rules;
+      this.updateSnapshot({
+        allowJoin: nextAllowJoin,
+        publicVisible: nextPublicVisible,
+        ...(allowJoinChanged
+          ? {
+              rules: nextRules,
+              seatEligibility: evaluateSeatEligibility(nextRules, this.engine.getCapabilities()),
+            }
+          : {}),
+      });
     }
     return { allowJoin: nextAllowJoin, publicVisible: nextPublicVisible };
   }
 
   updateArena(arenaId: ArenaId, venueId?: VenueId, rulesOverride?: Partial<LobbyRules>): boolean {
+    const arenaChanged = arenaId !== this.snapshot.arenaId;
+
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
       // STRICT HOST-ONLY MUTATION: non-host Admins send UpdateConfig over Ch3 to Acting Host!
       if (!this.isSelfAdmin()) return false;
-      const mergedRules = rulesOverride ? { ...this.snapshot.rules, ...rulesOverride } : undefined;
+      const baseRules = arenaChanged ? getDefaultLobbyRulesForMode(arenaId, true) : this.snapshot.rules;
+      const mergedRules = rulesOverride
+        ? { ...baseRules, ...rulesOverride }
+        : arenaChanged
+          ? baseRules
+          : undefined;
       return this.sendUpdateConfigToHost({
         mapId: arenaIdToWireMapId(arenaId),
         ...(mergedRules ? { rules: mergedRules } : {}),
@@ -623,19 +646,29 @@ export class UnifiedMultiplayerManager {
     if (!this.isInActiveRoom()) {
       const format = arenaIdToFormat(arenaId);
       const maxMembers = arenaIdToMaxMembers(arenaId);
+      const baseRules = arenaChanged ? getDefaultLobbyRulesForMode(arenaId, false) : this.snapshot.rules;
+      const nextRules = rulesOverride ? { ...baseRules, ...rulesOverride } : baseRules;
       this.updateSnapshot({
         arenaId,
         ...(venueId ? { venueId } : {}),
         format,
         maxMembers,
+        rules: nextRules,
+        seatEligibility: evaluateSeatEligibility(nextRules, this.engine.getCapabilities()),
       });
       return false;
     }
 
+    const baseRules = arenaChanged ? getDefaultLobbyRulesForMode(arenaId, true) : this.snapshot.rules;
+    const nextRules = rulesOverride
+      ? { ...baseRules, ...rulesOverride }
+      : arenaChanged
+        ? baseRules
+        : undefined;
     return this.applyAuthoritativeHostConfigUpdate({
       arenaId,
       venueId,
-      rules: rulesOverride ? { ...this.snapshot.rules, ...rulesOverride } : undefined,
+      rules: nextRules,
     });
   }
 
@@ -1086,6 +1119,7 @@ export class UnifiedMultiplayerManager {
         this.hostMigration.getSnapshot(),
         this.engine.getCapabilities(),
         this.stateSync.getLocalRobotParametersCopy(),
+        this.snapshot.arenaId,
       ),
     );
   }
@@ -1178,12 +1212,19 @@ export class UnifiedMultiplayerManager {
 
     const targetArenaId = params.arenaId ?? this.snapshot.arenaId;
     const arenaChanged = targetArenaId !== this.snapshot.arenaId;
+    const allowJoinChanged = params.allowJoin !== undefined && params.allowJoin !== this.snapshot.allowJoin;
     if (arenaChanged) {
       // Emit immediate pre-transition heartbeat before heavy map switches to prevent false timeouts!
       this.hostMigration.broadcastPreTransitionHeartbeat();
     }
 
-    const nextRules = params.rules ? sanitizeLobbyRules(params.rules, this.snapshot.rules) : this.snapshot.rules;
+    const defaultRulesForTarget = getDefaultLobbyRulesForMode(targetArenaId, true);
+    const shouldResetDefaults = arenaChanged || allowJoinChanged;
+    const nextRules = params.rules
+      ? sanitizeLobbyRules(params.rules, shouldResetDefaults ? defaultRulesForTarget : this.snapshot.rules)
+      : shouldResetDefaults
+        ? defaultRulesForTarget
+        : this.snapshot.rules;
     const nextFormat = arenaIdToFormat(targetArenaId);
     const nextMaxMembers = arenaIdToMaxMembers(targetArenaId);
     const eligibility = evaluateSeatEligibility(nextRules, this.engine.getCapabilities());
@@ -1803,9 +1844,16 @@ export class UnifiedMultiplayerManager {
         ? cfg.broadcastInLobby
         : undefined;
 
+    const arenaChanged = targetArenaId !== this.snapshot.arenaId;
+    const allowJoinChanged = nextAllowJoin !== undefined && nextAllowJoin !== this.snapshot.allowJoin;
+    const fallbackRules =
+      arenaChanged || allowJoinChanged
+        ? getDefaultLobbyRulesForMode(targetArenaId, true)
+        : this.snapshot.rules;
+
     this.applyAuthoritativeHostConfigUpdate({
       arenaId: targetArenaId,
-      rules: cfg.rules ? sanitizeLobbyRules(cfg.rules, this.snapshot.rules) : undefined,
+      rules: cfg.rules ? sanitizeLobbyRules(cfg.rules, fallbackRules) : undefined,
       robotParameters: cfg.robotParameters,
       roomName: nextRoomName,
       allowJoin: nextAllowJoin,

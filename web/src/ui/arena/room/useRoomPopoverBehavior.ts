@@ -57,7 +57,7 @@ export function useRoomPopoverBehavior({
     const onPointerDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (!t || triggerRef.current?.contains(t) || popoverRef.current?.contains(t)) return;
-      if (t instanceof Element && t.closest('[data-mesh-topology-window]')) return;
+      if (t instanceof Element && t.closest('[data-mesh-topology-window], [data-member-uid-popover]')) return;
       setExpanded(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {

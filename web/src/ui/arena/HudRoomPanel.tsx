@@ -274,7 +274,7 @@ export function HudRoomPanel({
     const nextRules: LobbyRules = { ...lobbyRules, ...patch };
     if (isLiveMultiplayerRoom()) {
       // STRICT HOST AUTHORITY: dispatch intent ONLY without local mutation before Host confirms!
-      if (commands.updateLobbyRules) {
+      if (!multiplayerProp && commands.updateLobbyRules) {
         syncRulesToCommands(nextRules);
       } else {
         activeMultiplayer?.applyLobbyRules?.(patch);
@@ -557,7 +557,7 @@ export function HudRoomPanel({
     setConfirmLeaveSolo(false);
     try {
       const mp = activeMultiplayer;
-      if (isLocalHost) await mp?.closeRoom?.();
+      if (isLocalHost || isLocalActingHost) await mp?.closeRoom?.();
       else await mp?.leaveRoom?.();
     } catch { /* fallback to solo cleanly */ }
     const st = useAppStore.getState();
@@ -583,12 +583,27 @@ export function HudRoomPanel({
 
   const handleUpdateRoomAccess = (patch: { allowJoin?: boolean; publicVisible?: boolean }) => {
     if (!(isLocalHost || isLocalActingHost)) return;
+    const allowJoinChanging = patch.allowJoin !== undefined && patch.allowJoin !== mpAccess.allowJoin;
+    if (isLiveMultiplayerRoom() && activeMultiplayer?.setRoomAccess) {
+      const next = activeMultiplayer.setRoomAccess(patch);
+      setMpAccess(next);
+      return;
+    }
     const next = activeMultiplayer?.setRoomAccess?.(patch);
-    if (next) { setMpAccess(next); return; }
-    setMpAccess((prev) => {
-      const allowJoin = patch.allowJoin ?? prev.allowJoin;
-      return { allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
-    });
+    if (next) {
+      setMpAccess(next);
+    } else {
+      setMpAccess((prev) => {
+        const allowJoin = patch.allowJoin ?? prev.allowJoin;
+        return { allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
+      });
+    }
+    if (allowJoinChanging) {
+      const st = useAppStore.getState();
+      const nextRules = getDefaultLobbyRulesForMode(st.arenaId, Boolean(currentRoom));
+      st.setLobbyRules(nextRules);
+      syncRulesToCommands(nextRules);
+    }
   };
 
   const seatSummary = formatSeatBadge(selectedTeam === 'spectator' ? 0 : selectedRobotId, selectedTeam === 'spectator' ? 1 : 0).full;
