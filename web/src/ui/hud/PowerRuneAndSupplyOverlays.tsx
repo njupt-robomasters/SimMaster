@@ -27,6 +27,8 @@ export interface PowerRuneAndSupplyOverlaysProps {
   onModalChange?: (mode: SupplyModalMode) => void;
   /** Active 6-second remote delivery countdown banner */
   pendingDelivery?: PendingDeliveryState | null;
+  /** Whether to render DeliveryCountdownBanner directly (default true; set false when ArenaHudRoot embeds it in the unified under-gold stack). */
+  renderDeliveryBanner?: boolean;
   /** Team shared 17mm quota total (default 1000) */
   teamAmmoQuotaTotal?: number;
   /** Team shared 17mm quota already used */
@@ -47,6 +49,7 @@ export function PowerRuneAndSupplyOverlays({
   activeModal,
   onModalChange,
   pendingDelivery,
+  renderDeliveryBanner = true,
   teamAmmoQuotaTotal = 1000,
   teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
@@ -67,7 +70,7 @@ export function PowerRuneAndSupplyOverlays({
         hudScale={hudScale}
       />
 
-      {pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
+      {renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
         <DeliveryCountdownBanner delivery={pendingDelivery} hudScale={hudScale} />
       )}
 

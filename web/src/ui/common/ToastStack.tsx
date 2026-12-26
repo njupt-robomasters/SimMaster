@@ -103,15 +103,49 @@ function ToastRow({
   );
 }
 
-export function ToastStack({ className = '' }: { className?: string }) {
+export interface ToastStackProps {
+  className?: string;
+  /** Render inline as a normal flex child inside ArenaHudRoot's unified under-gold vertical stack. */
+  embeddedInStack?: boolean;
+  /** Force arena banner style even if store.screen is not 'arena' (used by UnderGoldToastHost). */
+  forceArenaBanner?: boolean;
+  /** Suppress arena-screen toasts when ArenaHudRoot renders them inside its unified stack. */
+  hideInArena?: boolean;
+  /** Optional HUD scale override for standalone arena rendering. */
+  hudScaleOverride?: number;
+}
+
+export function ToastStack({
+  className = '',
+  embeddedInStack = false,
+  forceArenaBanner = false,
+  hideInArena = false,
+  hudScaleOverride,
+}: ToastStackProps) {
   const screen = useAppStore((s) => s.screen);
   const toasts = useAppStore((s) => s.toastNotifications);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const hudScale = useViewportHudScale(1920, 1080, 0.5, 2.0);
+  const viewportHudScale = useViewportHudScale(1920, 1080, 0.5, 2.0);
+  const hudScale = hudScaleOverride ?? viewportHudScale;
 
   if (toasts.length === 0) return null;
+  if (hideInArena && screen === 'arena' && !forceArenaBanner) return null;
 
-  if (screen === 'arena') {
+  if (embeddedInStack) {
+    return (
+      <div
+        data-arena-toast-host
+        data-under-gold-toast-host="true"
+        className={`pointer-events-none flex flex-col items-center gap-1.5 ${className}`}
+      >
+        {toasts.map((item) => (
+          <ToastRow key={item.id} item={item} onDismiss={dismissToast} arenaBanner />
+        ))}
+      </div>
+    );
+  }
+
+  if (forceArenaBanner || screen === 'arena') {
     return (
       <div
         data-arena-toast-host

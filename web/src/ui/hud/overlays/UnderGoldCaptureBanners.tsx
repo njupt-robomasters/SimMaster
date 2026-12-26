@@ -104,6 +104,8 @@ export interface UnderGoldCaptureBannersProps {
   topBarCollapsed?: boolean;
   /** Optional deterministic elapsed time (seconds) since snapshot for tests/previews. */
   elapsedSecondsOverride?: number;
+  /** When true, renders inline as a normal flex child inside ArenaHudRoot's unified under-gold stack. */
+  embeddedInStack?: boolean;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -206,30 +208,19 @@ export function evaluateTerritoryBanner(
           ? `前哨阵地占领回退中  ${valueStr}s / 5.0s`
           : `占领敌方前哨阵地中  ${valueStr}s / 5.0s`;
 
-  // Active capturing/holding team keeps its vivid official Red/Blue color across capture, retreat, and recovery.
-  const activeTeam: 'red' | 'blue' =
-    restoring && (territory.temporaryOwner === 'red' || territory.temporaryOwner === 'blue')
-      ? territory.temporaryOwner
-      : territory.fullOwner === 'red'
-        ? 'blue'
-        : 'red';
-  const teamColor =
-    activeTeam === 'red' ? CAPTURE_BANNER_COLORS.red : CAPTURE_BANNER_COLORS.blue;
-  const teamBorder =
-    activeTeam === 'red' ? CAPTURE_BANNER_COLORS.redBorder : CAPTURE_BANNER_COLORS.blueBorder;
-
-  const accentColor =
-    mode === 'contested'
-      ? CAPTURE_BANNER_COLORS.amberBar
-      : teamColor;
-  const barColor =
-    mode === 'contested'
-      ? CAPTURE_BANNER_COLORS.amberBar
-      : teamColor;
-  const borderColor =
-    mode === 'contested'
-      ? CAPTURE_BANNER_COLORS.amberBorder
-      : teamBorder;
+  // Semantic progress colors (NEVER Red — Red is strictly reserved for critical errors/disconnects):
+  // - Active capture & recovery => always Theme Blue (#1FA4F5 / #28B2FF) regardless of team side.
+  // - Negative / decaying / blocked (`retreat` & `contested`) => always Warning Yellow/Amber (#F4A261 / #FFD376).
+  const isNegativeOrBlocked = mode === 'contested' || mode === 'retreat';
+  const accentColor = isNegativeOrBlocked
+    ? CAPTURE_BANNER_COLORS.amberAccent
+    : CAPTURE_BANNER_COLORS.blue;
+  const barColor = isNegativeOrBlocked
+    ? CAPTURE_BANNER_COLORS.amberBar
+    : CAPTURE_BANNER_COLORS.blue;
+  const borderColor = isNegativeOrBlocked
+    ? CAPTURE_BANNER_COLORS.amberBorder
+    : CAPTURE_BANNER_COLORS.blueBorder;
 
   return {
     mode,
@@ -304,9 +295,7 @@ export function evaluateFortressBanner(
 
   if (active) {
     const value = Math.min(10, bestCapture + Math.min(FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS, safeElapsed));
-    const isRedAttacker = attacker.team === 'red';
-    const teamColor = isRedAttacker ? CAPTURE_BANNER_COLORS.red : CAPTURE_BANNER_COLORS.blue;
-    const teamBorder = isRedAttacker ? CAPTURE_BANNER_COLORS.redBorder : CAPTURE_BANNER_COLORS.blueBorder;
+    // Active fortress capture is ALWAYS Theme Blue (NEVER Red, even when Red team is capturing).
     return {
       mode: 'capture',
       text: `堡垒占领中 ${value.toFixed(1)}s / 10s`,
@@ -316,9 +305,9 @@ export function evaluateFortressBanner(
       holdSeconds: rawHold,
       animate: !isPaused && safeElapsed < FORTRESS_ACTIVE_INTERPOLATION_LIMIT_SECONDS,
       attackerRobotId: attacker.robotId,
-      accentColor: teamColor,
-      barColor: teamColor,
-      borderColor: teamBorder,
+      accentColor: CAPTURE_BANNER_COLORS.blue,
+      barColor: CAPTURE_BANNER_COLORS.blue,
+      borderColor: CAPTURE_BANNER_COLORS.blueBorder,
     };
   }
 
@@ -549,11 +538,9 @@ function ChamferProgressBanner({
           style={{
             width: `${pct.toFixed(1)}%`,
             background:
-              barColor === CAPTURE_BANNER_COLORS.red
-                ? CAPTURE_BANNER_COLORS.redBarGradient
-                : barColor === CAPTURE_BANNER_COLORS.blue
-                  ? CAPTURE_BANNER_COLORS.blueBarGradient
-                  : barColor,
+              barColor === CAPTURE_BANNER_COLORS.blue
+                ? CAPTURE_BANNER_COLORS.blueBarGradient
+                : barColor,
           }}
         />
       </div>
@@ -573,6 +560,7 @@ export function UnderGoldCaptureBanners({
   showControlZones = true,
   topBarCollapsed = false,
   elapsedSecondsOverride,
+  embeddedInStack = false,
 }: UnderGoldCaptureBannersProps) {
   const snapshotKey = buildSnapshotKey(snapshot, focusRobotId);
   const snapshotRef = useRef<MatchSnapshot>(snapshot);
@@ -647,19 +635,11 @@ export function UnderGoldCaptureBanners({
   }
 
   // Row 2 Center Well (7V7 Control y=96..130 + Full-Size Gold y=135..181) ends at y=181px;
-  // baseTopPx=188 leaves a clean +7px margin below Gold and clears DeliveryCountdownBanner at top=244px.
+  // baseTopPx=188 leaves a clean +7px margin below Gold when rendered standalone.
   const baseTopPx = topBarCollapsed ? 52 : 188;
 
-  return (
-    <div
-      className="pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-[6px]"
-      style={{
-        top: Math.round(baseTopPx * hudScale),
-        transform: `translateX(-50%) scale(${hudScale})`,
-        transformOrigin: 'top center',
-      }}
-      data-under-gold-capture-banners
-    >
+  const content = (
+    <>
       {zoneCards.length > 0 && (
         <div
           className="pointer-events-none grid w-[522px] grid-cols-3 gap-1"
@@ -754,6 +734,31 @@ export function UnderGoldCaptureBanners({
           dataAttr="fortress"
         />
       )}
+    </>
+  );
+
+  if (embeddedInStack) {
+    return (
+      <div
+        className="pointer-events-none flex flex-col items-center gap-[6px]"
+        data-under-gold-capture-banners
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="pointer-events-none fixed left-1/2 z-[25] flex flex-col items-center gap-[6px]"
+      style={{
+        top: Math.round(baseTopPx * hudScale),
+        transform: `translateX(-50%) scale(${hudScale})`,
+        transformOrigin: 'top center',
+      }}
+      data-under-gold-capture-banners
+    >
+      {content}
     </div>
   );
 }

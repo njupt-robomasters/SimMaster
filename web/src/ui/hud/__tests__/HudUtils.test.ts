@@ -1085,8 +1085,11 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
       }),
     );
     expect(yellowHtml).toContain('黄牌警告');
-    expect(yellowHtml).toContain('视野屏蔽倒计时 4.6s');
+    expect(yellowHtml).toContain('5 秒后解除遮挡');
+    expect(yellowHtml).toContain('z-[8]');
+    expect(yellowHtml).not.toContain('视野屏蔽倒计时');
 
+    // Red Card does NOT obscure vision (renders null)
     const redHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
         penalty: {
@@ -1098,6 +1101,6 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         },
       }),
     );
-    expect(redHtml).toContain('红牌罚下');
+    expect(redHtml).toBe('');
   });
 });

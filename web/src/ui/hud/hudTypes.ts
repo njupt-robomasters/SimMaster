@@ -249,8 +249,10 @@ export interface ArenaHudRootProps {
   isLocalController?: boolean;
   /** Whether the local user has Host/Admin referee & scoreboard-edit privileges (defaults to true in solo/local) */
   canManageRoom?: boolean;
-  /** Whether to render the bottom-right MinimapOverlay (default true; set false if composed externally) */
+  /** Whether the bottom-right minimap is expanded (`true`) or collapsed into its compact toggle bar (`false`). Never hides rightDockSlot/HudConsole. */
   showMinimap?: boolean;
+  /** Bidirectional sync callback invoked whenever the minimap collapse/expand control is clicked. */
+  onShowMinimapChange?: (show: boolean) => void;
   /** Whether to render OfficialMouseInputStrip beneath minimap when no rightDockBottomSlot is given (default true) */
   showMouseStrip?: boolean;
   /** Whether to render top-right render backend/FPS/RTT capsule (default true; set false when GlobalTopChromeView owns top-right) */

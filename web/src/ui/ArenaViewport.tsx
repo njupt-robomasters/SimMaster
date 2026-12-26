@@ -7,6 +7,7 @@ import {
 } from '@/app/ArenaViewportController';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { audioManager } from '@/audio';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
@@ -169,13 +170,32 @@ export function ArenaViewport() {
   const [robotNotices] = useState<HudNoticeEntry[]>([]);
   const [showTouchControls] = useState<boolean>(() => isTouchEnvironment());
   const [activeKeys, setActiveKeys] = useState<Record<string, boolean>>({});
-  const [hudUiPrefs, setHudUiPrefs] = useState<OfficialHudUiPrefs>({
-    showCrosshair: true,
-    showMinimap: true,
-    showCustomUi: true,
-    keyboardControlSource: 'official',
-    videoOrientation: 'normal',
+  const [hudUiPrefs, setHudUiPrefs] = useState<OfficialHudUiPrefs>(() => {
+    const savedUi = readUserPreferences().playerPrefs?.uiPrefs;
+    return {
+      showCrosshair: savedUi?.showCrosshair ?? true,
+      showMinimap: savedUi?.showMinimap ?? true,
+      showCustomUi: savedUi?.showCustomUi ?? true,
+      keyboardControlSource: savedUi?.keyboardControlSource ?? 'official',
+      videoOrientation: savedUi?.videoOrientation ?? 'normal',
+    };
   });
+  const handleHudUiPrefsChange = useCallback((patch: Partial<OfficialHudUiPrefs>) => {
+    setHudUiPrefs((prev) => {
+      const next: OfficialHudUiPrefs = { ...prev, ...patch };
+      const existingPlayerPrefs = readUserPreferences().playerPrefs;
+      patchUserPreferences({
+        playerPrefs: {
+          ...existingPlayerPrefs,
+          uiPrefs: {
+            ...existingPlayerPrefs?.uiPrefs,
+            ...next,
+          },
+        },
+      });
+      return next;
+    });
+  }, []);
   const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
 
   const pushNotice = useCallback(
@@ -838,6 +858,7 @@ export function ArenaViewport() {
             minimapPings={minimapPings}
             showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
             showMinimap={hudUiPrefs.showMinimap}
+            onShowMinimapChange={(show) => handleHudUiPrefsChange({ showMinimap: show })}
             showCustomUi={hudUiPrefs.showCustomUi}
             showTopRightStats={false}
             showMouseStrip={false}
@@ -1005,7 +1026,7 @@ export function ArenaViewport() {
                   controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
                 }}
                 uiPrefs={hudUiPrefs}
-                onUiPrefsChange={(patch) => setHudUiPrefs((prev) => ({ ...prev, ...patch }))}
+                onUiPrefsChange={handleHudUiPrefsChange}
                 onClearCustomUi={() => {
                   simMasterRuntime.session.clearMcuCustomUiGraphics?.();
                   useAppStore.getState().setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
