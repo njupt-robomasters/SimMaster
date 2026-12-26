@@ -802,4 +802,107 @@ describe('AssetManager', () => {
       URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
+
+  it('supports Electron localBundledMode: resolves local ./assets/ directly with 0 IndexedDB opens/writes, 0 blocking Splash downloads, and accurate cache summary', async () => {
+    const manifest = makeManifest();
+    const idbOpenSpy = vi.fn(() => {
+      throw new Error('IndexedDB MUST NOT be opened in localBundledMode');
+    });
+    const idbDeleteSpy = vi.fn(() => {
+      throw new Error('IndexedDB MUST NOT be deleted in localBundledMode');
+    });
+    const fakeIdb = {
+      open: idbOpenSpy,
+      deleteDatabase: idbDeleteSpy,
+    } as unknown as IDBFactory;
+
+    const fetchedUrls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url === './assets/manifest.json') {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === './assets/arenas/rmuc2027_7v7/field.glb') {
+        return new Response('local-glb-bytes', {
+          status: 200,
+          headers: { 'Content-Type': 'model/gltf-binary' },
+        });
+      }
+      if (url === './assets/i18n/zh-CN.json') {
+        return new Response(JSON.stringify({ hello: 'local-electron' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const createObjectUrlSpy = vi.fn(() => 'blob:unexpected');
+    URL.createObjectURL = createObjectUrlSpy;
+
+    try {
+      const manager = new AssetManager({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        indexedDB: fakeIdb,
+        localBundledMode: true,
+      });
+
+      const progressEvents: Array<AssetLoadProgress | null> = [];
+      manager.onProgress((p) => progressEvents.push(p));
+
+      // 1) loadStage0Core and loadBundleWithDeps only fetch manifest.json (0 blob downloads, 0 IDB calls, 0 blocking splash events)
+      const stage0 = await manager.loadStage0Core({ blocking: true });
+      expect(stage0.downloadedFileCount).toBe(0);
+      expect(stage0.cachedFileCount).toBe(2);
+      expect(stage0.totalFileCount).toBe(2);
+
+      const arenaRes = await manager.loadBundleWithDeps('arena_rmuc2027_7v7', {
+        blocking: false,
+        forceManifestRefresh: false,
+      });
+      expect(arenaRes.downloadedFileCount).toBe(0);
+      expect(arenaRes.cachedFileCount).toBe(5);
+      expect(fetchedUrls).toEqual(['./assets/manifest.json']);
+      expect(progressEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+
+      // 2) Stage 3 audio prefetch is a fast no-op in localBundledMode
+      expect(await manager.prefetchStage3Audio({ deferToIdle: false })).toBeNull();
+      expect(fetchedUrls).toEqual(['./assets/manifest.json']);
+
+      // 3) getObjectUrl resolves directly to ./assets/<path> without URL.createObjectURL or IndexedDB
+      const fieldUrl = await manager.getObjectUrl('arenas/rmuc2027_7v7/field.glb');
+      expect(fieldUrl).toBe('./assets/arenas/rmuc2027_7v7/field.glb');
+      expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+      // 4) getArrayBuffer / getJson read directly from local ./assets/<path> without IndexedDB
+      const buf = await manager.getArrayBuffer('arenas/rmuc2027_7v7/field.glb');
+      expect(buf).not.toBeNull();
+      expect(new TextDecoder().decode(buf!)).toBe('local-glb-bytes');
+      expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'local-electron' });
+
+      // 5) getCacheSummary & getAssetDirectorySnapshot report accurate complete local bundled stats with 0 IDB calls
+      const summary = await manager.getCacheSummary();
+      expect(summary.totalCachedFiles).toBe(manifest.files.length);
+      expect(summary.totalCachedBytes).toBe(manifest.totalBytes);
+      expect(summary.bundles.every((b) => b.isComplete)).toBe(true);
+
+      const dirSnap = await manager.getAssetDirectorySnapshot();
+      expect(dirSnap.folders.length).toBeGreaterThan(0);
+      expect(dirSnap.folders.every((f) => f.cachedFiles === f.totalFiles)).toBe(true);
+
+      // 6) clearCache is a safe no-op that never opens IndexedDB
+      expect(await manager.clearCache()).toBe(0);
+
+      expect(idbOpenSpy).not.toHaveBeenCalled();
+      expect(idbDeleteSpy).not.toHaveBeenCalled();
+      manager.dispose();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+    }
+  });
 });

@@ -64,6 +64,10 @@ try
     await server.WaitForShutdownAsync(cts.Token);
     return 0;
 }
+catch (OperationCanceledException) when (cts.IsCancellationRequested)
+{
+    return 0;
+}
 catch (Exception ex)
 {
     Console.Error.WriteLine($"[SimMaster.Engine] Fatal startup error: {ex.Message}");
