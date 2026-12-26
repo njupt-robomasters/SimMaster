@@ -16,7 +16,9 @@ import {
   clearUserPreferences,
   patchUserPreferences,
   readUserPreferences,
+  resolveHydratedDirectParams,
 } from '@/app/UserPreferencesStore';
+import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { I18nProvider } from '@/i18n';
 import { clearAllWebCachesPreservingIdentity } from '@/identity';
@@ -463,6 +465,69 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     const scopeEl2 = mount(React.createElement(OscilloscopeOverlay, { isOpen: true }));
     expect(scopeEl2.querySelector('[data-scope-channel="stage_remain_time"]')).not.toBeNull();
     expect(readUserPreferences().oscilloscope?.timebaseSec).toBe(30);
+    unmount();
+  });
+
+  it('uses updated direct-control mobility defaults (3.5 m/s, 12.5 rad/s, 24 m/s², 100 rad/s²) on fresh load and drive reset', () => {
+    clearUserPreferences();
+    expect(DEFAULT_ROBOT_PARAMETERS.directControlMoveSpeedMps).toBe(3.5);
+    expect(DEFAULT_ROBOT_PARAMETERS.directControlSpinRateRadS).toBe(12.5);
+    expect(DEFAULT_ROBOT_PARAMETERS.directControlMoveAccelMps2).toBe(24.0);
+    expect(DEFAULT_ROBOT_PARAMETERS.directControlSpinAccelRadS2).toBe(100.0);
+
+    const hydrated = resolveHydratedDirectParams(undefined);
+    expect(hydrated.directControlMoveSpeedMps).toBe(3.5);
+    expect(hydrated.directControlSpinRateRadS).toBe(12.5);
+    expect(hydrated.directControlMoveAccelMps2).toBe(24.0);
+    expect(hydrated.directControlSpinAccelRadS2).toBe(100.0);
+
+    // Fresh load in QuickSimPopover displays default values
+    const freshEl = mount(
+      React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'direct' }),
+    );
+    const freshDriveCard = freshEl.querySelector('[data-sim-card="drive"]')!;
+    const freshVals = Array.from(
+      freshDriveCard.querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ).map((i) => i.value);
+    expect(freshVals.slice(0, 4)).toEqual(['3.5', '12.5', '24', '100']);
+    unmount();
+
+    // Custom saved params -> clicking 恢复默认 restores exact defaults
+    patchUserPreferences({
+      directControlParams: {
+        directControlMoveSpeedMps: 5.0,
+        directControlSpinRateRadS: 20.0,
+        directControlMoveAccelMps2: 40,
+        directControlSpinAccelRadS2: 200,
+      },
+    });
+    const onDirectParamsChange = vi.fn();
+    const customEl = mount(
+      React.createElement(QuickSimPopover, {
+        onClose: () => {},
+        controlSourceOverride: 'direct',
+        onDirectParamsChange,
+      }),
+    );
+    const customDriveCard = customEl.querySelector('[data-sim-card="drive"]')!;
+    const resetBtn = Array.from(customDriveCard.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '恢复默认',
+    )!;
+    act(() => {
+      resetBtn.click();
+    });
+    const resetVals = Array.from(
+      customDriveCard.querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ).map((i) => i.value);
+    expect(resetVals.slice(0, 4)).toEqual(['3.5', '12.5', '24', '100']);
+    expect(onDirectParamsChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        directControlMoveSpeedMps: 3.5,
+        directControlSpinRateRadS: 12.5,
+        directControlMoveAccelMps2: 24.0,
+        directControlSpinAccelRadS2: 100.0,
+      }),
+    );
     unmount();
   });
 });
