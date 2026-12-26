@@ -475,6 +475,15 @@ export function hitPowerRuneState(
 
   const bit = 1 << blade;
   if ((side.lit & bit) === 0) {
+    // Official RMUC §5.6.3.1: Large Power Rune only resets when hitting a non-lit blade
+    // ("击中非随机点亮的装甲模块"). Each Large Rune group clears `locked` to 0 on entry, so
+    // `(side.locked & bit) !== 0` can only refer to a blade randomly lit in the CURRENT pair
+    // that was already scored (e.g. a follow-up round of a burst arriving while `blanking === 0`
+    // or during the remaining portion of the 1.0s second-arm window). Ignore duplicate impacts
+    // on the already-hit blade(s) of the current pair instead of wiping the entire activation.
+    if (side.large && (side.locked & bit) !== 0) {
+      return false;
+    }
     state.runes[ti] = restartRuneSequence(side);
     state.sequence++;
     return true;

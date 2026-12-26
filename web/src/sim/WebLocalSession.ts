@@ -20,7 +20,7 @@ import { clamp, lengthVec3, yawFromQuat } from './math3d';
 import { RobotManifestRegistry } from './RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
-  getRosterForArena, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE,
+  getRosterForArena, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RuneStage,
 } from './referee/RuleSet2027';
 import { MATCH_STAGE, RefereeEngine2027, type RefereeEvent } from './referee/RefereeEngine2027';
 import {
@@ -173,6 +173,8 @@ export class WebLocalSession implements ISimulationSession {
   private wasAutoAimActiveLastStep = false;
   private fireCooldownSec = 0;
   private fireTriggerBufferSec = 0;
+  private pendingRuneMask = 0;
+  private runeRetryClockSec = 0;
   private readonly propController: ArenaPropController;
   private wasPropsAnimating = false;
   private lastPropNotifyWorldSec = -1;
@@ -636,7 +638,8 @@ export class WebLocalSession implements ISimulationSession {
     ammoType: ProjectileAmmoType;
   }): void {
     const rawDmg = params.ammoType === '42mm' ? HERO_42MM_RAW_DAMAGE : INFANTRY_17MM_RAW_DAMAGE;
-    if (params.targetType === 1) {
+    const slot = params.victimId > 0 ? params.victimId % 100 : 0;
+    if (params.targetType === 1 || slot === 12) {
       this.referee.hitPowerRune(
         params.attackerId,
         params.victimId,
@@ -647,11 +650,10 @@ export class WebLocalSession implements ISimulationSession {
         params.ammoType === '17mm',
       );
     } else if (params.victimId > 0) {
-      const slot = params.victimId % 100;
       const team: 'red' | 'blue' = params.victimId < 100 ? 'red' : 'blue';
       if (slot === 11) {
         this.referee.applyOutpostDamage(team, rawDmg, params.attackerId);
-      } else if (slot === 12) {
+      } else if (slot === 10) {
         this.referee.applyBaseDamage(team, rawDmg, params.attackerId);
       } else {
         this.referee.applyRobotDamage(params.attackerId, params.victimId, rawDmg);
@@ -817,6 +819,13 @@ export class WebLocalSession implements ISimulationSession {
 
   applyPropCommand(cmd: ArenaPropCommand): ArenaPropUiSnapshot {
     const sideEffect = this.propController.applyCommand(cmd);
+    if (cmd.type === 'setEnergySpec') {
+      this.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, cmd.isLarge ? 1 : 0, null, false, false);
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+    } else if (cmd.type === 'resetDevice' && cmd.device === 'energy') {
+      this.referee.setRuneDevice(cmd.team === 'blue' ? 1 : 0, null, null, false, true);
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+    }
     if (sideEffect.refereeAction !== undefined && sideEffect.refereeValue !== undefined) {
       this.referee.applyCommand(sideEffect.refereeAction, undefined, sideEffect.refereeValue);
       this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -1135,9 +1144,11 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.pause();
       }
     } else if (normalizedAction === 'trigger-rune-small') {
+      this.propController.clearEnergyOverrideForLiveRune();
       this.referee.selectPracticeRune(resolvedTarget, false);
       this.referee.triggerPowerRune(resolvedTarget);
     } else if (normalizedAction === 'trigger-rune-large') {
+      this.propController.clearEnergyOverrideForLiveRune();
       this.referee.selectPracticeRune(resolvedTarget, true);
       this.referee.triggerPowerRune(resolvedTarget);
     } else if (normalizedAction === 'teleport_spawn' || normalizedAction === 'teleport-spawn') {
@@ -1189,7 +1200,9 @@ export class WebLocalSession implements ISimulationSession {
     } else {
       const prevStage = this.referee.currentStage;
       this.referee.applyCommand(normalizedAction, resolvedTarget, value);
-      if (normalizedAction === 'set-red-base-hp') {
+      if (normalizedAction === 'trigger-rune') {
+        this.propController.clearEnergyOverrideForLiveRune();
+      } else if (normalizedAction === 'set-red-base-hp') {
         this.propController.clearManualOverride('red', 'base');
       } else if (normalizedAction === 'set-blue-base-hp') {
         this.propController.clearManualOverride('blue', 'base');
@@ -1239,6 +1252,8 @@ export class WebLocalSession implements ISimulationSession {
     this.lastArmorHits = [];
     this.fireCooldownSec = 0;
     this.fireTriggerBufferSec = 0;
+    this.pendingRuneMask = 0;
+    this.runeRetryClockSec = 0;
     this.powerRuneKeyHeld = false;
     if (clearPropOverrides) {
       this.propController.matchReset();
@@ -1270,8 +1285,11 @@ export class WebLocalSession implements ISimulationSession {
 
   selectPracticeRune(large: boolean): void {
     const id = this.localRobotId > 0 ? this.localRobotId : 3;
+    this.propController.clearEnergyOverrideForLiveRune();
     this.referee.selectPracticeRune(id, large);
     this.latestMatchSnapshot = this.buildMatchSnapshot();
+    this.latestRenderFrame = this.buildRenderFrame(Date.now());
+    this.notifyArenaPropListeners();
   }
 
   setOrbitMenuActive(active: boolean, resetTime = false): void {
@@ -1405,6 +1423,8 @@ export class WebLocalSession implements ISimulationSession {
 
     this.fireCooldownSec = 0;
     this.fireTriggerBufferSec = 0;
+    this.pendingRuneMask = 0;
+    this.runeRetryClockSec = 0;
     this.propController.matchReset();
     this.wasPropsAnimating = false;
     this.lastPropNotifyWorldSec = -1;
@@ -1488,6 +1508,8 @@ export class WebLocalSession implements ISimulationSession {
     this.autoAimer.release();
     this.lastAutoAim = null;
     this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    this.pendingRuneMask = 0;
+    this.runeRetryClockSec = 0;
     this.externalChassisEnergy = null;
     this.referee.clearCustomUiGraphics();
 
@@ -1680,7 +1702,10 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.buyAmmo(this.localRobotId, { remote: true, amount });
         break;
       case 'trigger-power-rune':
+        this.propController.clearEnergyOverrideForLiveRune();
         this.referee.triggerPowerRune(this.localRobotId);
+        this.latestRenderFrame = this.buildRenderFrame(Date.now());
+        this.notifyArenaPropListeners();
         break;
       case 'upright-robot':
         this.physics.uprightRobot(this.localRobotId);
@@ -1815,7 +1840,9 @@ export class WebLocalSession implements ISimulationSession {
     // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
     this.syncOnlinePositions();
     if (this.localRobotId > 0) {
-      this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec);
+      if (this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec)) {
+        this.propController.clearEnergyOverrideForLiveRune();
+      }
     }
     this.referee.advance(worldDtSec);
     if (stage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
@@ -1897,11 +1924,34 @@ export class WebLocalSession implements ISimulationSession {
     this.fireTriggerBufferSec = canDriveRobot && rawInput.firePrimary
       ? 0.14
       : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+    // Native ArenaCombatController.cs:204,224,242 parity:
+    // Hold Auto-Aim bursts while a Power Rune shot is already in flight for the current `lit` mask
+    // AND while Auto-Aim is holding Power Rune lock across a 150ms blanking / second-arm dark window.
+    const localRuneSide =
+      this.localRobotId > 0 ? this.referee.getRuneSides()[this.localRobotId >= 100 ? 1 : 0] : null;
+    const currentRuneLitMask =
+      localRuneSide && localRuneSide.stage === RuneStage.Activating ? localRuneSide.lit : 0;
+    if (currentRuneLitMask !== this.pendingRuneMask) {
+      this.pendingRuneMask = 0;
+    }
+    const autoAimTargetingRune =
+      autoAimActive &&
+      (this.lastAutoAim?.kind === 'power-rune-blade' ||
+        this.lastAutoAimTelemetry.targetKind === 'power-rune-blade');
+    const runeBurstSuppressed =
+      autoAimTargetingRune &&
+      ((this.pendingRuneMask !== 0 && tick.worldClockSec < this.runeRetryClockSec) ||
+        this.lastAutoAim === null);
+    if (runeBurstSuppressed && this.lastAutoAim) {
+      this.lastAutoAim = { ...this.lastAutoAim, firePermitted: false };
+      this.lastAutoAimTelemetry = { ...this.lastAutoAimTelemetry, firePermitted: false };
+    }
     // Exact native CombatTargets.CanShoot parity: while auto-aim (RMB) is active, LMB MUST wait for
-    // a locked target AND forward-ballistic firePermitted === true (never fire when unlocked!).
+    // a locked target AND forward-ballistic firePermitted === true (never fire when unlocked or rune burst suppressed!).
     const autoAimFireAllowed =
       !autoAimActive ||
-      Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted);
+      (!runeBurstSuppressed &&
+        Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted));
     if (
       canDriveRobot &&
       (rawInput.firePrimary || this.fireTriggerBufferSec > 0) &&
@@ -1927,6 +1977,10 @@ export class WebLocalSession implements ISimulationSession {
       if (perm.allowed) {
         this.fireTriggerBufferSec = 0;
         this.lastShotSpeedByRobot.set(this.localRobotId, actualSpeedMps);
+        if (autoAimActive && this.lastAutoAim?.kind === 'power-rune-blade') {
+          this.pendingRuneMask = currentRuneLitMask;
+          this.runeRetryClockSec = tick.worldClockSec + this.lastAutoAim.flightTimeSeconds + 0.15;
+        }
         const spawnedShot = this.ballistics.spawnProjectile(
           this.localRobotId,
           camOut.mounts.muzzlePosition,
@@ -2115,6 +2169,10 @@ export class WebLocalSession implements ISimulationSession {
           blueRemainingSec: tick.rune.blue?.remaining ?? base.rune.blueRemainingSec,
           isLarge: Boolean(tick.rune.red?.large || tick.rune.blue?.large || tick.rune.practiceLarge),
           isStopped: Boolean(tick.rune.stopped),
+          redOpportunities: tick.rune.red?.opportunities ?? base.rune.redOpportunities,
+          blueOpportunities: tick.rune.blue?.opportunities ?? base.rune.blueOpportunities,
+          redLarge: tick.rune.red?.large ?? base.rune.redLarge,
+          blueLarge: tick.rune.blue?.large ?? base.rune.blueLarge,
         }
       : base.rune;
 

@@ -13,6 +13,8 @@ import {
   HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RefereeBuffKind, RuneStage,
 } from './referee/RuleSet2027';
 import { MATCH_STAGE, type RefereeEngine2027 } from './referee/RefereeEngine2027';
+import { runeSecondWindow } from './referee/refereePowerRune';
+import type { RuneSideState } from './referee/refereeInternalTypes';
 import {
   buildBaseTarget, buildOutpostTarget, buildPowerRuneTarget,
   type ArmorHitEvent0x0206, type ArmorPlateDef, type CombatTarget,
@@ -114,6 +116,8 @@ export function assembleRenderPropState(
   const [redRune, blueRune] = referee.getRuneSides();
   const activeRuneTeam: 'none' | 'red' | 'blue' =
     redRune.stage !== RuneStage.Idle ? 'red' : blueRune.stage !== RuneStage.Idle ? 'blue' : 'none';
+  const redBlanking = redRune.blanking > 0;
+  const blueBlanking = blueRune.blanking > 0;
   return {
     redBaseOpening: anim.redBaseOpening,
     blueBaseOpening: anim.blueBaseOpening,
@@ -126,9 +130,21 @@ export function assembleRenderPropState(
     redOutpostOwner: referee.getOutpostOwner('red'),
     blueOutpostOwner: referee.getOutpostOwner('blue'),
     powerRuneAngleRad: matchSnap.rune.angleRad,
-    powerRuneLitMask: activeRuneTeam === 'blue' ? blueRune.lit : redRune.lit,
-    powerRuneLockedMask: activeRuneTeam === 'blue' ? blueRune.locked : redRune.locked,
+    powerRuneLitMask: activeRuneTeam === 'blue' ? (blueBlanking ? 0 : blueRune.lit) : (redBlanking ? 0 : redRune.lit),
+    powerRuneLockedMask: activeRuneTeam === 'blue' ? (blueBlanking ? 0 : blueRune.locked) : (redBlanking ? 0 : redRune.locked),
     powerRuneTeam: activeRuneTeam,
+    powerRuneLargeMode: activeRuneTeam === 'blue' ? blueRune.large : redRune.large,
+    powerRuneProgress: activeRuneTeam === 'blue' ? blueRune.groups : redRune.groups,
+    redPowerRuneStage: redBlanking ? 0 : redRune.stage,
+    redPowerRuneLitMask: redBlanking ? 0 : redRune.lit,
+    redPowerRuneLockedMask: redBlanking ? 0 : redRune.locked,
+    redPowerRuneLargeMode: redRune.large,
+    redPowerRuneProgress: redRune.groups,
+    bluePowerRuneStage: blueBlanking ? 0 : blueRune.stage,
+    bluePowerRuneLitMask: blueBlanking ? 0 : blueRune.lit,
+    bluePowerRuneLockedMask: blueBlanking ? 0 : blueRune.locked,
+    bluePowerRuneLargeMode: blueRune.large,
+    bluePowerRuneProgress: blueRune.groups,
     stationDoorOpenRed: 0,
     stationDoorOpenBlue: 0,
     ...propOverride,
@@ -208,11 +224,25 @@ export function assembleCombatTargets(
     );
     const [redRune, blueRune] = referee.getRuneSides();
     const motion = referee.getRuneMotion();
+    const buildRuneTargetForSide = (team: 'red' | 'blue', side: RuneSideState) => {
+      // Exact 1:1 Native CombatTargets.PowerRune deadline & blanking window (CombatTargets.cs:39-45)
+      const secondWindow = runeSecondWindow(side);
+      let deadline =
+        side.noTimeout && (side.inStepMode || !secondWindow)
+          ? Number.POSITIVE_INFINITY
+          : side.armTime;
+      if (!side.noTimeout) deadline = Math.min(deadline, side.remaining);
+      const runeBlanking =
+        side.stage === RuneStage.Activating &&
+        side.lit === 0 &&
+        (side.blanking > 0 || secondWindow);
+      return buildPowerRuneTarget(team, motion, side.lit, deadline, runeBlanking);
+    };
     if (redRune.stage === RuneStage.Activating) {
-      targets.push(buildPowerRuneTarget('red', motion, redRune.lit, redRune.armTime));
+      targets.push(buildRuneTargetForSide('red', redRune));
     }
     if (blueRune.stage === RuneStage.Activating) {
-      targets.push(buildPowerRuneTarget('blue', motion, blueRune.lit, blueRune.armTime));
+      targets.push(buildRuneTargetForSide('blue', blueRune));
     }
   }
   return targets;

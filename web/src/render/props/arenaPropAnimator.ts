@@ -12,6 +12,7 @@ import {
   TEAM_RED,
   WHITE,
   redrawEnergyRuneFlowArm,
+  redrawEnergyRuneProgressSpine,
   updateCrystalSleeveStrip,
   updateHpDataStrip,
   type EnergyRunePatternTextures,
@@ -93,24 +94,75 @@ function applyDartGuideLed(
   material.color.copy(alive ? DART_GREEN : DIFFUSER_DARK).multiplyScalar(alive ? 0.14 : 1.0);
 }
 
+interface ResolvedTeamRuneVisual {
+  active: boolean;
+  litMask5: number;
+  lockedMask5: number;
+  allCompleted: boolean;
+  large: boolean;
+  progress: number;
+}
+
+function resolveTeamRuneVisual(props: RenderPropState, team: 0 | 1): ResolvedTeamRuneVisual {
+  const hasPerTeam =
+    team === 0
+      ? props.redPowerRuneLitMask !== undefined ||
+        props.redPowerRuneLockedMask !== undefined ||
+        props.redPowerRuneStage !== undefined
+      : props.bluePowerRuneLitMask !== undefined ||
+        props.bluePowerRuneLockedMask !== undefined ||
+        props.bluePowerRuneStage !== undefined;
+
+  if (hasPerTeam) {
+    const litMask5 = (team === 0 ? (props.redPowerRuneLitMask ?? 0) : (props.bluePowerRuneLitMask ?? 0)) & 0x1f;
+    const lockedMask5 =
+      (team === 0 ? (props.redPowerRuneLockedMask ?? 0) : (props.bluePowerRuneLockedMask ?? 0)) & 0x1f;
+    const stage = team === 0 ? (props.redPowerRuneStage ?? 0) : (props.bluePowerRuneStage ?? 0);
+    const large = Boolean(
+      team === 0
+        ? (props.redPowerRuneLargeMode ?? props.powerRuneLargeMode)
+        : (props.bluePowerRuneLargeMode ?? props.powerRuneLargeMode),
+    );
+    const progress =
+      team === 0
+        ? (props.redPowerRuneProgress ?? props.powerRuneProgress ?? 0)
+        : (props.bluePowerRuneProgress ?? props.powerRuneProgress ?? 0);
+    const allCompleted = lockedMask5 === 0x1f || stage === 2;
+    const active = stage !== 0 || litMask5 !== 0 || lockedMask5 !== 0;
+    return { active, litMask5, lockedMask5, allCompleted, large, progress };
+  }
+
+  const teamMatch =
+    (props.powerRuneTeam === 'red' && team === 0) ||
+    (props.powerRuneTeam === 'blue' && team === 1);
+  if (!teamMatch) {
+    return { active: false, litMask5: 0, lockedMask5: 0, allCompleted: false, large: false, progress: 0 };
+  }
+  const litMask5 = props.powerRuneLitMask & 0x1f;
+  const lockedMask5 = props.powerRuneLockedMask & 0x1f;
+  const allCompleted = lockedMask5 === 0x1f;
+  const active = litMask5 !== 0 || lockedMask5 !== 0;
+  return {
+    active,
+    litMask5,
+    lockedMask5,
+    allCompleted,
+    large: Boolean(props.powerRuneLargeMode),
+    progress: props.powerRuneProgress ?? 0,
+  };
+}
+
 function updateEnergyRuneTarget(
   target: ArenaPropLightTarget,
   teamCol: THREE.Color,
-  props: RenderPropState,
-  litMask5: number,
-  lockedMask5: number,
-  runeAnyActive: boolean,
-  runeAllCompleted: boolean,
-  runeLarge: boolean,
+  sideVis: ResolvedTeamRuneVisual,
   runePatterns: EnergyRunePatternTextures | null,
   activeFlowTex: THREE.DataTexture | null,
 ): void {
-  const { material, lightRole, team, slot } = target;
-  const runeTeamMatch =
-    (props.powerRuneTeam === 'red' && team === 0) ||
-    (props.powerRuneTeam === 'blue' && team === 1);
+  const { material, lightRole, slot } = target;
+  const { active: runeAnyActive, litMask5, lockedMask5, allCompleted: runeAllCompleted, large: runeLarge, progress: runeProgress } = sideVis;
 
-  if (!runeTeamMatch || !runeAnyActive) {
+  if (!runeAnyActive) {
     if (material.emissiveMap !== null) {
       material.emissiveMap = null;
       material.needsUpdate = true;
@@ -131,8 +183,10 @@ function updateEnergyRuneTarget(
   const bit = 1 << Math.min(4, Math.max(0, slot));
   const isLocked = (lockedMask5 & bit) !== 0;
   const isLit = (litMask5 & bit) !== 0;
+  const showUnlitLargeProgress =
+    !runeAllCompleted && !isLocked && !isLit && runeLarge && lightRole === 1 && runeProgress > 0 && Boolean(runePatterns && target.hasRunePatternUvs);
 
-  if (runeAllCompleted || isLocked || isLit) {
+  if (runeAllCompleted || isLocked || isLit || showUnlitLargeProgress) {
     let desiredMap: THREE.Texture | null = null;
     if (runePatterns && target.hasRunePatternUvs) {
       if (lightRole === 14) {
@@ -147,19 +201,20 @@ function updateEnergyRuneTarget(
         desiredMap = runeAllCompleted
           ? runePatterns.completedArm
           : isLocked
-            ? runePatterns.lockedArm
-            : activeFlowTex;
+            ? runeLarge
+              ? runePatterns.lockedLargeArmTexture
+              : runePatterns.lockedArm
+            : isLit
+              ? activeFlowTex
+              : runePatterns.progressArmTexture;
       }
     }
-    const prevMap = material.emissiveMap;
-    if (prevMap !== desiredMap) {
+    if (material.emissiveMap !== desiredMap) {
       material.emissiveMap = desiredMap;
-      // Only rebuild shader/NodeBuilder when toggling USE_EMISSIVEMAP (`null <-> Texture`);
-      // in-place DataTexture updates (`texture.needsUpdate = true`) & Texture->Texture swaps
-      // avoid 51 Hz WebGPU bind-group/material churn during active Power Rune.
-      if (Boolean(prevMap) !== Boolean(desiredMap)) {
-        material.needsUpdate = true;
-      }
+      // Preserve WebGPU bind-group refresh whenever swapping between distinct rune state DataTextures
+      // (lit -> locked -> completed -> off). In-place chevron animation uses `flowArmTexture.needsUpdate`
+      // without changing the texture reference, so there is zero per-frame material churn.
+      material.needsUpdate = true;
     }
 
     material.emissive.copy(teamCol);
@@ -171,9 +226,11 @@ function updateEnergyRuneTarget(
         ? lightRole === 14
           ? 6.0
           : 5.4
-        : lightRole === 14
-          ? 7.6
-          : 6.8;
+        : isLit
+          ? lightRole === 14
+            ? 7.6
+            : 6.8
+          : 6.4;
     material.color.copy(DIFFUSER_DARK);
   } else {
     if (material.emissiveMap !== null) {
@@ -485,12 +542,14 @@ export function updateArenaPropEmissiveMaterials(
   const baseMaxHp = Math.max(1, hpTracker.baseMaxHp);
   const outpostMaxHp = Math.max(1, hpTracker.outpostMaxHp);
 
-  const litMask5 = props.powerRuneLitMask & 0x1f;
-  const lockedMask5 = props.powerRuneLockedMask & 0x1f;
-  const runeAnyActive = litMask5 !== 0 || lockedMask5 !== 0;
-  const runeAllCompleted = lockedMask5 === 0x1f;
-  const runeLarge = Boolean(props.powerRuneLargeMode);
-  const runeProgress = props.powerRuneProgress ?? 0;
+  const redRuneVis = resolveTeamRuneVisual(props, 0);
+  const blueRuneVis = resolveTeamRuneVisual(props, 1);
+  const primaryFlowSide =
+    redRuneVis.active && !redRuneVis.allCompleted
+      ? redRuneVis
+      : blueRuneVis.active && !blueRuneVis.allCompleted
+        ? blueRuneVis
+        : null;
   const redCoreStage = resolveTechCoreStage(props.redCoreStage);
   const blueCoreStage = resolveTechCoreStage(props.blueCoreStage);
   const redCoreTargetDeg = resolveTechCoreAngleDeg(props.redCoreTargetDeg, 45);
@@ -498,8 +557,16 @@ export function updateArenaPropEmissiveMaterials(
   const redCoreRollDeg = resolveTechCoreAngleDeg(props.redCoreJoints?.roll, 0);
   const blueCoreRollDeg = resolveTechCoreAngleDeg(props.blueCoreJoints?.roll, 0);
 
-  if (runePatterns && runeAnyActive && !runeAllCompleted) {
-    redrawEnergyRuneFlowArm(runePatterns, timeSec, runeLarge, runeProgress);
+  if (runePatterns && primaryFlowSide) {
+    redrawEnergyRuneFlowArm(
+      runePatterns,
+      timeSec,
+      primaryFlowSide.large,
+      primaryFlowSide.progress,
+    );
+    if (primaryFlowSide.large) {
+      redrawEnergyRuneProgressSpine(runePatterns, primaryFlowSide.progress);
+    }
   }
   const activeFlowTex = runePatterns ? runePatterns.flowArmTexture : null;
 
@@ -511,12 +578,7 @@ export function updateArenaPropEmissiveMaterials(
       updateEnergyRuneTarget(
         target,
         teamCol,
-        props,
-        litMask5,
-        lockedMask5,
-        runeAnyActive,
-        runeAllCompleted,
-        runeLarge,
+        team === 0 ? redRuneVis : blueRuneVis,
         runePatterns,
         activeFlowTex,
       );

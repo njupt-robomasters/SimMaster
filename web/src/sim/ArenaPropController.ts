@@ -556,6 +556,19 @@ export class ArenaPropController {
     this.clearManual(team, device);
   }
 
+  /**
+   * Releases any stale manual Energy Rune override / props-console demo lights when a live
+   * gameplay Power Rune selection or activation is triggered so 3D blade lights & rotation angle
+   * stay 1:1 synchronized with authoritative `RefereeEngine2027`.
+   */
+  clearEnergyOverrideForLiveRune(): void {
+    this.clearManual('red', 'energy');
+    this.clearManual('blue', 'energy');
+    this.energyActiveTeam = 'none';
+    this.energy[0] = createEnergyLightsSide();
+    this.energy[1] = createEnergyLightsSide();
+  }
+
   resetAll(): void {
     this.manualOverrideMask = 0;
     this.energySpec = 0;
@@ -1503,16 +1516,42 @@ export class ArenaPropController {
     let powerRuneProgress = 0;
     let powerRuneAngleRad = this.energyAngleRad;
 
-    if (!useManualEnergy && refActiveTeam !== 'none') {
-      const activeSide = refActiveTeam === 'blue' ? blueRune : redRune;
-      const blanking = activeSide.blanking > 0;
-      powerRuneTeam = refActiveTeam;
-      powerRuneLitMask = blanking ? 0 : activeSide.lit;
-      powerRuneLockedMask = blanking ? 0 : activeSide.locked;
-      powerRuneLargeMode = activeSide.large;
-      powerRuneProgress = activeSide.groups;
-      powerRuneAngleRad = matchSnap.rune.angleRad;
-    } else if (useManualEnergy && this.energyActiveTeam !== 'none') {
+    let redPowerRuneStage = 0;
+    let redPowerRuneLitMask = 0;
+    let redPowerRuneLockedMask = 0;
+    let redPowerRuneLargeMode = redRune.large;
+    let redPowerRuneProgress = 0;
+    let bluePowerRuneStage = 0;
+    let bluePowerRuneLitMask = 0;
+    let bluePowerRuneLockedMask = 0;
+    let bluePowerRuneLargeMode = blueRune.large;
+    let bluePowerRuneProgress = 0;
+
+    if (!useManualEnergy) {
+      const redBlanking = redRune.blanking > 0;
+      const blueBlanking = blueRune.blanking > 0;
+      redPowerRuneStage = redBlanking ? 0 : redRune.stage;
+      redPowerRuneLitMask = redBlanking ? 0 : redRune.lit;
+      redPowerRuneLockedMask = redBlanking ? 0 : redRune.locked;
+      redPowerRuneLargeMode = redRune.large;
+      redPowerRuneProgress = redRune.groups;
+      bluePowerRuneStage = blueBlanking ? 0 : blueRune.stage;
+      bluePowerRuneLitMask = blueBlanking ? 0 : blueRune.lit;
+      bluePowerRuneLockedMask = blueBlanking ? 0 : blueRune.locked;
+      bluePowerRuneLargeMode = blueRune.large;
+      bluePowerRuneProgress = blueRune.groups;
+
+      if (refActiveTeam !== 'none') {
+        const activeSide = refActiveTeam === 'blue' ? blueRune : redRune;
+        const blanking = activeSide.blanking > 0;
+        powerRuneTeam = refActiveTeam;
+        powerRuneLitMask = blanking ? 0 : activeSide.lit;
+        powerRuneLockedMask = blanking ? 0 : activeSide.locked;
+        powerRuneLargeMode = activeSide.large;
+        powerRuneProgress = activeSide.groups;
+        powerRuneAngleRad = matchSnap.rune.angleRad;
+      }
+    } else if (this.energyActiveTeam !== 'none') {
       const s = teamIdx(this.energyActiveTeam);
       const e = this.energy[s];
       if (e.custom) {
@@ -1529,6 +1568,19 @@ export class ArenaPropController {
         (powerRuneLitMask | powerRuneLockedMask) !== 0 ? this.energyActiveTeam : 'none';
       powerRuneLargeMode = this.energySpec === 1 || e.large;
       powerRuneProgress = e.progress;
+      if (powerRuneTeam === 'red') {
+        redPowerRuneStage = powerRuneLockedMask === 0x1f ? 2 : 1;
+        redPowerRuneLitMask = powerRuneLitMask;
+        redPowerRuneLockedMask = powerRuneLockedMask;
+        redPowerRuneLargeMode = powerRuneLargeMode;
+        redPowerRuneProgress = powerRuneProgress;
+      } else if (powerRuneTeam === 'blue') {
+        bluePowerRuneStage = powerRuneLockedMask === 0x1f ? 2 : 1;
+        bluePowerRuneLitMask = powerRuneLitMask;
+        bluePowerRuneLockedMask = powerRuneLockedMask;
+        bluePowerRuneLargeMode = powerRuneLargeMode;
+        bluePowerRuneProgress = powerRuneProgress;
+      }
     }
 
     const redHpBase = this.base[0].hpPreview ?? matchSnap.redBaseHp;
@@ -1571,6 +1623,16 @@ export class ArenaPropController {
       powerRuneTeam,
       powerRuneLargeMode,
       powerRuneProgress,
+      redPowerRuneStage,
+      redPowerRuneLitMask,
+      redPowerRuneLockedMask,
+      redPowerRuneLargeMode,
+      redPowerRuneProgress,
+      bluePowerRuneStage,
+      bluePowerRuneLitMask,
+      bluePowerRuneLockedMask,
+      bluePowerRuneLargeMode,
+      bluePowerRuneProgress,
       stationDoorOpenRed: this.station[0].door,
       stationDoorOpenBlue: this.station[1].door,
       redCoreTurnDeg: this.core[0].turnDeg,

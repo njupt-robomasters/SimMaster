@@ -62,11 +62,16 @@ export interface EnergyRunePatternTextures {
   completedBullseye: THREE.DataTexture;
   lockedArm: THREE.DataTexture;
   completedArm: THREE.DataTexture;
+  progressArmBuffer: Uint8Array;
+  progressArmTexture: THREE.DataTexture;
+  lockedLargeArmBuffer: Uint8Array;
+  lockedLargeArmTexture: THREE.DataTexture;
   flowArmBuffer: Uint8Array;
   flowArmTexture: THREE.DataTexture;
   lastFlowBucket: number;
   lastLargeMode: boolean;
   lastProgress: number;
+  lastSpineProgress: number;
   dispose(): void;
 }
 
@@ -346,6 +351,10 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
 
   const flowBuf = new Uint8Array(W * H * 4);
   const flowTex = makeLinearDataTexture(flowBuf, W, H);
+  const progressBuf = new Uint8Array(W * H * 4);
+  const progressTex = makeLinearDataTexture(progressBuf, W, H);
+  const lockedLargeBuf = new Uint8Array(W * H * 4);
+  const lockedLargeTex = makeLinearDataTexture(lockedLargeBuf, W, H);
 
   const bundle: EnergyRunePatternTextures = {
     smallBullseye,
@@ -354,11 +363,16 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
     completedBullseye,
     lockedArm,
     completedArm,
+    progressArmBuffer: progressBuf,
+    progressArmTexture: progressTex,
+    lockedLargeArmBuffer: lockedLargeBuf,
+    lockedLargeArmTexture: lockedLargeTex,
     flowArmBuffer: flowBuf,
     flowArmTexture: flowTex,
     lastFlowBucket: -1,
     lastLargeMode: false,
     lastProgress: -1,
+    lastSpineProgress: -1,
     dispose() {
       smallBullseye.dispose();
       largeBullseye.dispose();
@@ -366,12 +380,68 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
       completedBullseye.dispose();
       lockedArm.dispose();
       completedArm.dispose();
+      progressTex.dispose();
+      lockedLargeTex.dispose();
       flowTex.dispose();
     },
   };
 
   redrawEnergyRuneFlowArm(bundle, 0, false, 0);
+  redrawEnergyRuneProgressSpine(bundle, 0);
   return bundle;
+}
+
+/**
+ * Redraws the 5-segment Large Power Rune progress indicator (`props.hlsli:216-219`, RMUC §5.6.3.1
+ * Fig. 5-20) onto both unlit (`progressArmTexture`) and locked (`lockedLargeArmTexture`) arm maps
+ * only when `progress` (0..5) changes.
+ */
+export function redrawEnergyRuneProgressSpine(
+  bundle: EnergyRunePatternTextures,
+  progress: number,
+): void {
+  const progInt = Math.max(0, Math.min(5, Math.floor(progress)));
+  if (progInt === bundle.lastSpineProgress) return;
+  bundle.lastSpineProgress = progInt;
+
+  const W = 128;
+  const H = 64;
+  const pData = bundle.progressArmBuffer;
+  const lData = bundle.lockedLargeArmBuffer;
+
+  for (let py = 0; py < H; py++) {
+    const across = ((py + 0.5) / H) * RUNE_ACROSS_MAX;
+    for (let px = 0; px < W; px++) {
+      const along = RUNE_ALONG_MIN + ((px + 0.5) / W) * RUNE_ALONG_SPAN;
+      const radius = Math.hypot(along - RUNE_TARGET_CENTER_ALONG, across);
+      const inSpine = along > 0.205 && along < 0.525 && across < 0.028;
+
+      let unlitV = 0;
+      let lockedV = radius < 0.155 ? 0.72 : 0.75;
+      if (inSpine) {
+        const seg = (along - 0.205) / 0.064;
+        const fracSeg = seg - Math.floor(seg);
+        const litSeg = Math.floor(seg) < progInt && fracSeg < 0.83;
+        unlitV = litSeg ? 1.0 : 0.015;
+        lockedV = litSeg ? 1.0 : 0.04;
+      }
+
+      const pByte = Math.round(THREE.MathUtils.clamp(unlitV, 0, 1) * 255);
+      const lByte = Math.round(THREE.MathUtils.clamp(lockedV, 0, 1) * 255);
+      const idx = (py * W + px) * 4;
+      pData[idx] = pByte;
+      pData[idx + 1] = pByte;
+      pData[idx + 2] = pByte;
+      pData[idx + 3] = 255;
+
+      lData[idx] = lByte;
+      lData[idx + 1] = lByte;
+      lData[idx + 2] = lByte;
+      lData[idx + 3] = 255;
+    }
+  }
+  bundle.progressArmTexture.needsUpdate = true;
+  bundle.lockedLargeArmTexture.needsUpdate = true;
 }
 
 /**
