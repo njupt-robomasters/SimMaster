@@ -177,9 +177,18 @@ export function formatOfficialRefereeEvent(
       return isOtherRobot(robotId, ctx.localRobotId) ? [] : [make('当前机器人功率已超限', 'error')];
     case 'yellow_card': {
       if (isOtherRobot(robotId, ctx.localRobotId)) return [];
-      const cm = clean.match(/累计(\d)张|\((\d+)\/\d+\)/);
+      const cm = clean.match(/累计(\d+)张|\((\d+)\/\d+\)/);
       const count = Number(cm?.[1] ?? cm?.[2] ?? 1);
-      return [make(count >= 2 ? '黄牌已累计2张，再次收到将罚下机器人' : '黄牌已累计1张，累计达3张将罚下机器人', 'error')];
+      const lm = clean.match(/累计达(\d+)张/);
+      const limit = Number(lm?.[1] ?? 3);
+      return [
+        make(
+          clean.includes('再次收到将罚下机器人') || count >= limit - 1
+            ? `黄牌已累计${count}张，再次收到将罚下机器人`
+            : `黄牌已累计${count}张，累计达${limit}张将罚下机器人`,
+          'error',
+        ),
+      ];
     }
     case 'red_card':
       return [make(`${teamZh}${slot}号机器人违规罚下`, 'error')];

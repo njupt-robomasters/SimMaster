@@ -558,6 +558,20 @@ export class RefereeEngine2027 {
         } else if (r.ejected) {
           r.screenBlockSeconds = 0;
         }
+        if (r.ejected || r.screenBlockSeconds <= 0) {
+          r.penaltyPercent = 0;
+          r.penaltyOffenderId = 0;
+        } else {
+          if (typeof tr.penaltyPercent === 'number' && Number.isFinite(tr.penaltyPercent)) {
+            r.penaltyPercent = Math.max(0, Math.round(tr.penaltyPercent));
+          }
+          if (typeof tr.penaltyOffenderId === 'number' && Number.isFinite(tr.penaltyOffenderId)) {
+            r.penaltyOffenderId = Math.max(0, Math.round(tr.penaltyOffenderId));
+          } else if ((tr.penaltyPercent ?? 0) > 0) {
+            // Proto3 omits default 0 (`0 = both teams` per proto/match.proto)
+            r.penaltyOffenderId = 0;
+          }
+        }
         if (typeof tr.chassisCutSeconds === 'number' && Number.isFinite(tr.chassisCutSeconds)) r.chassisCutSeconds = Math.max(0, tr.chassisCutSeconds);
         if (typeof tr.fireLockRemainingSeconds === 'number' && Number.isFinite(tr.fireLockRemainingSeconds)) r.fireLockRemaining = Math.max(0, tr.fireLockRemainingSeconds);
         if (typeof tr.fireLockTotalSeconds === 'number' && Number.isFinite(tr.fireLockTotalSeconds)) r.fireLockTotal = Math.max(0, tr.fireLockTotalSeconds);
@@ -657,6 +671,8 @@ export class RefereeEngine2027 {
       robot.chassisCutSeconds = 0;
       robot.overpowerRemainingSeconds = 0;
       robot.screenBlockSeconds = 0;
+      robot.penaltyPercent = 0;
+      robot.penaltyOffenderId = 0;
       robot.measuredPowerWatts = 0;
       robot.damageDealt = 0;
       robot.kills = 0;

@@ -175,7 +175,7 @@ export function ArenaHudRoot({
       ? possessedRobot.team === 'blue'
       : viewerTeam === 'blue';
 
-  // Derive active PenaltyScreen (explicit override OR local robot red-card ejection)
+  // Derive active PenaltyScreen (explicit override OR local robot red-card / yellow-card state)
   const resolvedPenalty: PenaltyScreenState | null =
     penaltyState !== undefined
       ? penaltyState
@@ -187,8 +187,48 @@ export function ArenaHudRoot({
             penaltyPercent: 100,
             remainingSeconds: 0,
             yellowCards: localRobot.yellowCards,
+            offenderRobotId: localRobot.robotId,
           }
-        : null;
+        : localRobot && (localRobot.screenBlockSeconds ?? 0) > 0
+          ? {
+              kind: 'yellow',
+              offenderLabel:
+                localRobot.penaltyOffenderId === 0
+                  ? ''
+                  : getRobotShortCode(
+                      localRobot.penaltyOffenderId && localRobot.penaltyOffenderId > 0
+                        ? localRobot.penaltyOffenderId
+                        : localRobot.robotId,
+                    ),
+              robotName: getRobotFullLabel(
+                localRobot.penaltyOffenderId && localRobot.penaltyOffenderId > 0
+                  ? localRobot.penaltyOffenderId
+                  : localRobot.robotId,
+              ),
+              penaltyPercent:
+                localRobot.penaltyPercent && localRobot.penaltyPercent > 0
+                  ? Math.round(localRobot.penaltyPercent)
+                  : 15,
+              remainingSeconds: localRobot.screenBlockSeconds ?? 0,
+              yellowCards: localRobot.yellowCards,
+              isDual: localRobot.penaltyOffenderId === 0,
+              offenderRobotId:
+                localRobot.penaltyOffenderId === 0
+                  ? 0
+                  : localRobot.penaltyOffenderId && localRobot.penaltyOffenderId > 0
+                    ? localRobot.penaltyOffenderId
+                    : localRobot.robotId,
+              isOffender:
+                localRobot.penaltyOffenderId !== 0 &&
+                (typeof localRobot.penaltyOffenderId !== 'number' ||
+                  localRobot.penaltyOffenderId <= 0 ||
+                  localRobot.penaltyOffenderId === localRobot.robotId),
+              isTeammateOffender:
+                typeof localRobot.penaltyOffenderId === 'number' &&
+                localRobot.penaltyOffenderId > 0 &&
+                localRobot.penaltyOffenderId !== localRobot.robotId,
+            }
+          : null;
 
   const isYellowScreenBlocked = Boolean(
     resolvedPenalty && resolvedPenalty.kind === 'yellow' && resolvedPenalty.remainingSeconds > 0,
@@ -204,10 +244,9 @@ export function ArenaHudRoot({
       snapshot.customUiGraphics.length > 0,
   );
 
-  // FPV Heat Reticle (also renders low-exposure aimbot frame badge when previewing)
+  // FPV Heat Reticle stays visible above the z-[8] PenaltyScreen mask alongside all player HUD
   const showReticle = Boolean(
-    !isYellowScreenBlocked &&
-      isFpv &&
+    isFpv &&
       possessedRobot !== undefined &&
       (showCrosshair || possessedRobot.isHeatLocked),
   );
@@ -293,7 +332,7 @@ export function ArenaHudRoot({
         isBlueTeam={isPossessedBlue}
       />
 
-      {/* Viewport-Only Yellow Card 5s Shield (z-[8]: strictly above 3D canvas, strictly below all HUD) */}
+      {/* Viewport-Only Official Penalty Mask (z-[8]: YellowWarningMask / Red Card grayscale ServerKillMask, strictly below all HUD) */}
       <PenaltyScreen penalty={resolvedPenalty} />
 
       {/* 15s Self-Check & 5-4-3-2-1-Start Overlay */}

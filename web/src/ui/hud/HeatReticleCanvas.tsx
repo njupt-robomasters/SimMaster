@@ -898,6 +898,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   return (
     <canvas
       ref={canvasRef}
+      data-heat-reticle-canvas="true"
       data-autoaim-fov-preview={activeFovPreviewDeg !== null ? String(activeFovPreviewDeg) : undefined}
       className="pointer-events-none fixed inset-0 z-10 h-full w-full"
       style={{ fontVariantNumeric: 'tabular-nums' }}

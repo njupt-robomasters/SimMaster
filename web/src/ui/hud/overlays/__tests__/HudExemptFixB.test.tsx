@@ -261,7 +261,7 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(respawnHtml).toContain('免费复活[ Y ]');
   });
 
-  it('renders Blue PenaltyScreen in #26A8FF and fixes 1V1 SettlementOverlay ammo fired readout', () => {
+  it('renders official Blue (#38B6FF) / Red (#F03A30) YellowWarningMask, Red Card grayscale ServerKillMask, and fixes 1V1 SettlementOverlay ammo fired readout', () => {
     const bluePenaltyHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
         penalty: {
@@ -273,10 +273,14 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
         },
       }),
     );
-    expect(bluePenaltyHtml).toContain('#26A8FF');
+    expect(bluePenaltyHtml).toContain('#38B6FF');
     expect(bluePenaltyHtml).toContain('data-offender-team="blue"');
-    expect(bluePenaltyHtml).toContain('5 秒后解除遮挡');
+    expect(bluePenaltyHtml).toContain('>B3违规<');
+    expect(bluePenaltyHtml).toContain('蓝方3号机器人违规，扣血15%，');
+    expect(bluePenaltyHtml).toContain('>5s<');
+    expect(bluePenaltyHtml).toContain('后解除界面遮挡');
     expect(bluePenaltyHtml).toContain('z-[8]');
+    expect(bluePenaltyHtml).not.toContain('<svg');
 
     const redTeamYellowHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
@@ -289,11 +293,13 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
         },
       }),
     );
-    expect(redTeamYellowHtml).toContain('#FF4236');
+    expect(redTeamYellowHtml).toContain('#F03A30');
     expect(redTeamYellowHtml).toContain('data-offender-team="red"');
-    expect(redTeamYellowHtml).toContain('4 秒后解除遮挡');
+    expect(redTeamYellowHtml).toContain('>R3违规<');
+    expect(redTeamYellowHtml).toContain('红方3号机器人违规，扣血15%，');
+    expect(redTeamYellowHtml).toContain('>4s<');
 
-    // Red card never mounts a vision-blocking shield
+    // Red card renders grayscale-only FPV + compact 罚下 plaque (ZERO opaque blackout)
     const redCardHtml = renderToStaticMarkup(
       React.createElement(PenaltyScreen, {
         penalty: {
@@ -305,7 +311,12 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
         },
       }),
     );
-    expect(redCardHtml).toBe('');
+    expect(redCardHtml).toContain('grayscale(1)');
+    expect(redCardHtml).toContain('background:transparent');
+    expect(redCardHtml).toContain('pointer-events-none');
+    expect(redCardHtml).toContain('>罚下<');
+    expect(redCardHtml).toContain('严重违反规则规定；被处以红牌警告，不可复活');
+    expect(redCardHtml).not.toContain('data-penalty-headline');
 
     // 1V1 Settlement MUST NOT read ammoReserve (999) when shotsFired/ammoFired is provided
     const red1v1 = Object.assign(makeRobot({ robotId: 3, team: 'red', ammoReserve: 999, ammoRemaining: 0 }), {
@@ -355,11 +366,27 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     expect(html).toContain('5s 后脱战');
     expect(html).toContain('data-portrait-yellow-card-badge');
     expect(html).toContain('X1');
+    // Official Defense buff icon keeps golden shield + inner lightning bolt cutout
+    expect(html).toContain('#F4C461');
+    expect(html).toContain('M8.9 3.0 L5.4 8.3 H8.0 L7.1 12.6 L10.8 7.2 H8.2 Z');
     // D7 preserved readouts & bars
     expect(html).toContain('40 W');
     expect(html).toContain('2000 J');
     expect(html).toContain('底盘功率上限 45 W');
     expect(html).toContain('#48E5AA');
     expect(html).toContain('#CAFCF8');
+
+    // Vulnerability buff renders leading minus sign (-15%) in BottomLeftStatusPanel
+    const vulnRobot = makeRobot({
+      robotId: 3,
+      buffs: [{ kind: 5, value: 0.15, remainingSeconds: 6, totalSeconds: 10 }],
+    });
+    const vulnHtml = renderToStaticMarkup(
+      React.createElement(BottomLeftStatusPanel, {
+        robot: vulnRobot,
+        snapshot: makeSnapshot({ robots: [vulnRobot] }),
+      }),
+    );
+    expect(vulnHtml).toContain('>-15%<');
   });
 });

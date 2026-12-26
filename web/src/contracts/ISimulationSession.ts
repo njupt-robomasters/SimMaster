@@ -68,6 +68,10 @@ export interface MatchRobotSnapshot {
   isRedCardEjected: boolean;
   yellowCards: number;
   screenBlockSeconds?: number;
+  /** Yellow-card HP deduction percentage for active screen block (e.g. 15 or 30). */
+  penaltyPercent?: number;
+  /** Offending robotId for active yellow-card screen block (`0` = dual yellow card on both teams). */
+  penaltyOffenderId?: number;
   /** Last sampled projectile muzzle speed (m/s) fired by this robot; 0 / omitted when unfired or after reset. */
   lastShotSpeedMps?: number;
   inSupplyZone: boolean;
