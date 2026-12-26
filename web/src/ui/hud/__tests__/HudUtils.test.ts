@@ -771,8 +771,8 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     );
     expect(standby7v7Html).toContain('>7:00<');
     expect(standby7v7Html).toContain('未参战');
-    expect(standby7v7Html).toContain('0 / 1000');
-    expect(standby7v7Html).not.toContain('0 / 700');
+    expect(standby7v7Html).toContain('0/1000');
+    expect(standby7v7Html).not.toContain('0/700');
     expect(standby7v7Html).not.toContain('>清零<');
 
     // Logged-in local robot (#3) MUST immediately show active (NOT 未参战) even when attachedRobotId=null and chassisPowerWatts=0

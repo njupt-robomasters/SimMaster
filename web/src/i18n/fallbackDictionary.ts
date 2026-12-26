@@ -28,7 +28,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.common.copied': '已复制到剪贴板',
 
   // Capability Gate & Control Lease
-  'web.capability.ready': '能力就绪',
   'web.capability.requiresLocalEngine': '需桌面端',
   'web.capability.wakeupEngine': '启动桌面端',
   'web.capability.downloadDesktop': '下载桌面端',
@@ -39,7 +38,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.lease.clientsCount': '已连接 {0} 个窗口',
 
   // Unified Multiplayer Lobby & Network
-  'web.lobby.membersRatio': '{0}/{1} 人',
   'web.lobby.directAllowed': '允许直控',
   'web.lobby.directLocked': '禁止直控',
   'web.lobby.joinRoom': '加入',
@@ -108,7 +106,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.identity.displayNamePlaceholder': '请输入昵称',
   'web.identity.nicknameRequired': '请输入昵称',
   'web.identity.importBtn': '验证并导入身份',
-  'web.identity.createdToast': '身份已创建：{0}',
   'web.identity.importedToast': '身份已导入：{0}',
   'web.identity.continueToLobby': '进入联机大厅',
 
@@ -202,7 +199,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.common.copied': 'Copied to clipboard',
 
   // Capability Gate & Control Lease
-  'web.capability.ready': 'Available',
   'web.capability.requiresLocalEngine': 'Requires Desktop App',
   'web.capability.wakeupEngine': 'Launch Desktop',
   'web.capability.downloadDesktop': 'Download Desktop',
@@ -213,7 +209,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.lease.clientsCount': '{0} windows connected',
 
   // Unified Multiplayer Lobby & Network
-  'web.lobby.membersRatio': '{0}/{1} online',
   'web.lobby.directAllowed': 'Direct Allowed',
   'web.lobby.directLocked': 'No Direct Control',
   'web.lobby.joinRoom': 'Join',
@@ -282,7 +277,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.identity.displayNamePlaceholder': 'Enter nickname',
   'web.identity.nicknameRequired': 'Please enter a nickname',
   'web.identity.importBtn': 'Verify & Import',
-  'web.identity.createdToast': 'Identity created: {0}',
   'web.identity.importedToast': 'Identity imported: {0}',
   'web.identity.continueToLobby': 'Enter Lobby',
 

@@ -625,7 +625,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '112233',
       broadcastInLobby: false,
       robotId: 3,
-      rules: { allowDirectControl: true },
+      rules: { allowDirectControl: true, followHostRobotParams: true, allowManualSentryControl: true },
     });
 
     await b.manager.joinRoomByCode('112233');
@@ -649,7 +649,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(a.manager.getSnapshot().members.filter((m) => m.isVerifiedIdentity)).toHaveLength(5);
 
     // Host A switches arena + rules + robotParameters; 3-hop NodeD claims seat Blue 104 and toggles ready
-    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowExtraCameras: false });
+    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowExtraCameras: false, followHostRobotParams: true, allowManualSentryControl: true });
     a.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.75, projectileMuzzleSpeedMps: 27.0 });
     await fabric.pump(300);
 
@@ -697,6 +697,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '223344',
       broadcastInLobby: false,
       robotId: 3,
+      rules: { allowManualSentryControl: true, followHostRobotParams: true },
     });
     await b.manager.joinRoomByCode('223344');
     await e.manager.joinRoomByCode('223344');
@@ -718,7 +719,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(c.manager.getSnapshot().hostMigration.actingHostPeerId).toBe('peer-A');
 
     // Subsequent Host mutations & RemoteC commands propagate seamlessly over BackupBridgeE!
-    a.manager.updateArena('rmuc2027_7v7', undefined, { showEnemyInfo: true });
+    a.manager.updateArena('rmuc2027_7v7', undefined, { showEnemyInfo: true, allowManualSentryControl: true, followHostRobotParams: true });
     await fabric.pump(250);
     expect(c.manager.selectSeat(107, 0, 'wheel_leg').ok).toBe(true);
     await fabric.pump(250);
@@ -757,6 +758,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '334455',
       broadcastInLobby: false,
       robotId: 3,
+      rules: { followHostRobotParams: true, allowManualSentryControl: true },
       robotParameters: { directControlMoveSpeedMps: 4.4 },
     });
     await b.manager.joinRoomByCode('334455');
@@ -863,6 +865,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '445566',
       broadcastInLobby: false,
       robotId: 3,
+      rules: { followHostRobotParams: true, allowManualSentryControl: true },
     });
     await b.manager.joinRoomByCode('445566');
     await c.manager.joinRoomByCode('445566');
@@ -889,7 +892,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
 
     // BOTH partitions mutate independently during the split!
     a.manager.applyLobbyRules({ allowExtraCameras: false });
-    actingCD.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true });
+    actingCD.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, followHostRobotParams: true, allowManualSentryControl: true });
     actingCD.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.85 });
     await fabric.pump(300);
 
@@ -968,6 +971,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '556677',
       broadcastInLobby: false,
       robotId: 3,
+      rules: { allowManualSentryControl: true, followHostRobotParams: true },
     });
     await b.manager.joinRoomByCode('556677');
     await c.manager.joinRoomByCode('556677');
@@ -1000,7 +1004,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(a.manager.getSnapshot().members.find((m) => m.peerId === 'peer-C')?.robotId).toBe(107);
 
     // 2. While D is offline, Host A switches arena -> 7V7, mutates rules & formations!
-    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowReturnToSpawn: false });
+    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, allowReturnToSpawn: false, allowManualSentryControl: true, followHostRobotParams: true });
     a.manager.updateStartingFormations({
       red: { frontLeft: 1, rearLeft: 3, frontRight: 4, rearRight: 7 },
       blue: { frontLeft: 107, rearLeft: 104, frontRight: 103, rearRight: 101 },
@@ -1092,6 +1096,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       roomCode: '667788',
       broadcastInLobby: false,
       robotId: 3,
+      rules: { followHostRobotParams: true, allowManualSentryControl: true },
     });
     await b.manager.joinRoomByCode('667788');
     await c.manager.joinRoomByCode('667788');
@@ -1107,7 +1112,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     // Fire rapid concurrent mutations from Host A, Admin B, Player C, and Player D!
     const arenas: ArenaId[] = ['rmuc2027_7v7', 'rmul2027_1v1', 'rmuc2027_7v7'];
     for (let step = 0; step < arenas.length; step++) {
-      a.manager.updateArena(arenas[step]);
+      a.manager.updateArena(arenas[step], undefined, { followHostRobotParams: true, allowManualSentryControl: true });
       b.manager.applyLobbyRules({
         showEnemyInfo: step % 2 === 0,
         allowDebugMode: step === arenas.length - 1,

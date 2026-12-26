@@ -125,9 +125,9 @@ export class GameplaySfxController {
 
     // 1. Power Rune activated (`RuneStage.Active === 2`)
     const redRuneActivated =
-      prev.rune.redStage !== RUNE_STAGE_ACTIVE && snapshot.rune.redStage === RUNE_STAGE_ACTIVE;
+      prev.rune?.redStage !== RUNE_STAGE_ACTIVE && snapshot.rune?.redStage === RUNE_STAGE_ACTIVE;
     const blueRuneActivated =
-      prev.rune.blueStage !== RUNE_STAGE_ACTIVE && snapshot.rune.blueStage === RUNE_STAGE_ACTIVE;
+      prev.rune?.blueStage !== RUNE_STAGE_ACTIVE && snapshot.rune?.blueStage === RUNE_STAGE_ACTIVE;
     if (redRuneActivated || blueRuneActivated) {
       this.play('rune_activate');
     }
