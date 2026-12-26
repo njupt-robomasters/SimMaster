@@ -1,8 +1,20 @@
-# SimMaster 2027 - Windows CLI Entrypoint (PowerShell 5.1+)
+﻿# SimMaster 2027 - Windows CLI Entrypoint (PowerShell 5.1+)
 $ErrorActionPreference = 'Stop'
 $RepoRoot = $PSScriptRoot
-$PreviewDefaultPort = 8080
-$PreviewUrl = "http://localhost:$PreviewDefaultPort"
+$script:LastCommandExitCode = 0
+
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = $utf8NoBom
+try {
+    if ([Console]::IsOutputRedirected -or [Console]::IsErrorRedirected) {
+        [Console]::OutputEncoding = $utf8NoBom
+    }
+} catch {}
+try {
+    if ([Console]::IsInputRedirected) {
+        [Console]::InputEncoding = $utf8NoBom
+    }
+} catch {}
 
 function Get-HostRid {
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
@@ -135,9 +147,7 @@ function Show-Help {
 SimMaster 2027 - Windows Entrypoint
 
 Usage:
-  .\SimMaster.ps1                              Launch newest desktop app from release\unpacked\
-                                               (auto-extracting release\dist\*.zip if needed),
-                                               else serve newest unpacked web build and open browser
+  .\SimMaster.ps1                              Open the interactive numbered menu
   .\SimMaster.ps1 <command> [args...]
 
 Commands:
@@ -160,16 +170,30 @@ Commands:
 "@
 }
 
+function Throw-CommandExit([int]$Code) {
+    $ex = New-Object System.Exception("Command exited with code $Code")
+    $ex.Data['SimMasterExitCode'] = $Code
+    throw $ex
+}
+
 function Require-Tool([string]$Name) {
     if (-not (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)) {
         [Console]::Error.WriteLine("Missing required tool '$Name'. Install it and add it to PATH.")
-        exit 1
+        Throw-CommandExit 1
     }
 }
 
 function Invoke-Step([string]$Exe, [string[]]$StepArgs) {
     Push-Location $RepoRoot
-    try { & $Exe @StepArgs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+    try {
+        $global:LASTEXITCODE = 0
+        & $Exe @StepArgs
+        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+            Throw-CommandExit $LASTEXITCODE
+        }
+    } finally {
+        Pop-Location
+    }
 }
 
 function Ensure-UnpackedWebDir {
@@ -180,42 +204,20 @@ function Ensure-UnpackedWebDir {
     $buildIdx = Join-Path $RepoRoot 'build\web\index.html'
     if (-not (Test-Path -LiteralPath $buildIdx -PathType Leaf)) {
         Require-Tool 'pnpm'
-        Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
+        Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build') | Out-Host
     }
-    Invoke-Step 'node' @('scripts/package-desktop.mjs', '--web-only')
+    Invoke-Step 'node' @('scripts/package-desktop.mjs', '--web-only') | Out-Host
 
     $webDir = Resolve-LatestUnpackedWebDir
     if (-not $webDir) {
         [Console]::Error.WriteLine("Failed to locate unpacked web build under release\unpacked\SimMaster-*-web\.")
-        exit 1
+        Throw-CommandExit 1
     }
     return $webDir
 }
 
-function Normalize-PathForCompare([string]$PathValue) {
-    if ([string]::IsNullOrWhiteSpace($PathValue)) { return '' }
-    return [System.IO.Path]::GetFullPath($PathValue).TrimEnd('\', '/')
-}
-
-function Find-RunningPreviewUrl([string]$ExpectedWebDir) {
-    $normalizedExpected = Normalize-PathForCompare $ExpectedWebDir
-    foreach ($p in $PreviewDefaultPort..($PreviewDefaultPort + 9)) {
-        try {
-            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$p/__health" -UseBasicParsing -TimeoutSec 1
-            if ($resp.StatusCode -ne 200) { continue }
-            $payload = $resp.Content | ConvertFrom-Json
-            if (-not $payload.ok) { continue }
-            if ($normalizedExpected) {
-                $actual = Normalize-PathForCompare ([string]$payload.webDir)
-                if ($actual -ine $normalizedExpected) { continue }
-            }
-            return "http://localhost:$p"
-        } catch {}
-    }
-    return $null
-}
-
 function Start-UnpackedWebPreview([string[]]$ExtraArgs) {
+    if ($null -eq $ExtraArgs) { $ExtraArgs = @() }
     $hasHelp = ($ExtraArgs -contains '--help') -or ($ExtraArgs -contains '-h')
     $hasExplicitDir = ($ExtraArgs -contains '--dir') -or (@($ExtraArgs | Where-Object { $_ -like '--dir=*' }).Count -gt 0)
     $hasOpenControl = ($ExtraArgs -contains '--open') -or ($ExtraArgs -contains '--no-open')
@@ -228,13 +230,16 @@ function Start-UnpackedWebPreview([string[]]$ExtraArgs) {
     if (-not $hasOpenControl -and -not $hasHelp) {
         $serverArgs += '--open'
     }
-    $serverArgs += $ExtraArgs
+    if ($ExtraArgs.Count -gt 0) {
+        $serverArgs += $ExtraArgs
+    }
 
     Require-Tool 'node'
     Invoke-Step 'node' $serverArgs
 }
 
 function Split-BuildArgs([string[]]$InputArgs) {
+    if ($null -eq $InputArgs) { $InputArgs = @() }
     $engineArgs = New-Object System.Collections.Generic.List[string]
     $pkgArgs = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $InputArgs.Count; $i++) {
@@ -261,111 +266,206 @@ function Split-BuildArgs([string[]]$InputArgs) {
     }
 }
 
-if ($args.Count -eq 0) {
-    $exe = Resolve-OrExtractDesktopExe
-    if ($exe) { & $exe; exit $LASTEXITCODE }
-    $webDir = Ensure-UnpackedWebDir
-    $runningUrl = Find-RunningPreviewUrl $webDir
-    if ($runningUrl) {
-        Write-Host "SimMaster web preview is running at $runningUrl"
-        Start-Process $runningUrl
-        exit 0
+function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
+    if ($null -eq $Rest) { $Rest = @() }
+    $script:LastCommandExitCode = 0
+    $normalizedCmd = $Cmd.ToLowerInvariant()
+
+    try {
+        switch ($normalizedCmd) {
+            { $_ -in 'help', '-h', '--help' } { Show-Help }
+            'web' {
+                if ($Rest -contains '--dev') {
+                    Require-Tool 'pnpm'
+                    $extra = @($Rest | Where-Object { $_ -ne '--dev' })
+                    Invoke-Step 'pnpm' (@('--filter', '@simmaster/web', 'dev') + $extra)
+                } else {
+                    Start-UnpackedWebPreview $Rest
+                }
+            }
+            'desktop' {
+                if ($Rest -contains '--dev') {
+                    Require-Tool 'pnpm'
+                    $extra = @($Rest | Where-Object { $_ -ne '--dev' })
+                    Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'dev') + $extra)
+                } else {
+                    $exe = Resolve-OrExtractDesktopExe
+                    if ($exe) {
+                        $global:LASTEXITCODE = 0
+                        & $exe @Rest
+                        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+                            Throw-CommandExit $LASTEXITCODE
+                        }
+                        return
+                    }
+                    Write-Host "No packaged desktop build found in release\unpacked\ or release\dist\; starting Electron dev mode (run '.\SimMaster.ps1 build desktop' to build a standalone package)."
+                    Require-Tool 'pnpm'
+                    Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'dev') + $Rest)
+                }
+            }
+            'build' {
+                if (($Rest -contains '--help') -or ($Rest -contains '-h')) {
+                    Show-Help
+                    return
+                }
+                $target = 'all'
+                $buildRest = $Rest
+                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'all')) {
+                    $target = $Rest[0].ToLowerInvariant()
+                    $buildRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
+                }
+                Require-Tool 'pnpm'; Require-Tool 'node'
+                if ($target -eq 'web') {
+                    Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
+                    Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--web-only') + $buildRest)
+                } elseif ($target -eq 'desktop') {
+                    $split = Split-BuildArgs $buildRest
+                    Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
+                    Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                    Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
+                    Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--skip-web') + $split.PackageArgs)
+                } else {
+                    $split = Split-BuildArgs $buildRest
+                    Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
+                    Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                    Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
+                    Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $split.PackageArgs)
+                }
+            }
+            'build-assets' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/assets/build-assets.mjs') + $Rest) }
+            'test' {
+                Require-Tool 'pnpm'; Require-Tool 'node'
+                Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'test')
+                Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $Rest)
+            }
+            'package' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $Rest) }
+            'clean' {
+                $cleanAll = $false
+                foreach ($arg in $Rest) {
+                    if ($arg -in '--all', '-All', '-all', '-a') {
+                        $cleanAll = $true
+                    } else {
+                        [Console]::Error.WriteLine("Unknown clean option '$arg'. Usage: .\SimMaster.ps1 clean [--all | -All]")
+                        Throw-CommandExit 1
+                    }
+                }
+                $targets = if ($cleanAll) { @('build', 'release', 'tmp') } else { @('build') }
+                $removedAny = $false
+                foreach ($rel in $targets) {
+                    $full = Join-Path $RepoRoot $rel
+                    if (Test-Path -LiteralPath $full) {
+                        Remove-Item -LiteralPath $full -Recurse -Force
+                        Write-Host "Removed $rel"
+                        $removedAny = $true
+                    }
+                }
+                if (-not $removedAny) {
+                    Write-Host "Nothing to clean ($(($targets -join ', ')))."
+                }
+            }
+            'install-deps' {
+                Require-Tool 'node'; Require-Tool 'pnpm'
+                Invoke-Step 'pnpm' (@('install') + $Rest)
+                Invoke-Step 'node' @('scripts/gen-proto.mjs')
+            }
+            default {
+                [Console]::Error.WriteLine("Unknown command '$normalizedCmd'. Run .\SimMaster.ps1 help for usage.")
+                Throw-CommandExit 1
+            }
+        }
+    } catch {
+        $ex = $_.Exception
+        if ($ex -and $ex.Data -and $ex.Data.Contains('SimMasterExitCode')) {
+            $script:LastCommandExitCode = [int]$ex.Data['SimMasterExitCode']
+        } else {
+            [Console]::Error.WriteLine($_.Exception.Message)
+            $script:LastCommandExitCode = 1
+        }
     }
-    Require-Tool 'node'
-    Invoke-Step 'node' @('scripts/preview-server.mjs', '--dir', $webDir, '--open')
+}
+
+function Test-ConsoleInputRedirected {
+    try { return [Console]::IsInputRedirected } catch { return $false }
+}
+
+function Start-InteractiveMenu {
+    $menuMap = @{
+        '1'  = @('web')
+        '2'  = @('desktop')
+        '3'  = @('build', 'web')
+        '4'  = @('build', 'desktop')
+        '5'  = @('build', 'all')
+        '6'  = @('web', '--dev')
+        '7'  = @('desktop', '--dev')
+        '8'  = @('test')
+        '9'  = @('clean')
+        '10' = @('install-deps')
+    }
+
+    while ($true) {
+        Write-Host ''
+        Write-Host '=== SimMaster 2027 操作菜单 (Windows) ==='
+        Write-Host '  1. web              启动最新解包网页版（缺失时自动解包或构建）'
+        Write-Host '  2. desktop          启动最新解包桌面客户端（缺失时自动解包）'
+        Write-Host '  3. build web        构建并打包网页版 -> release/unpacked & release/dist'
+        Write-Host '  4. build desktop    构建并打包桌面客户端 -> release/unpacked & release/dist'
+        Write-Host '  5. build all        全量构建并打包网页版 + 桌面客户端'
+        Write-Host '  6. web --dev        启动网页端 Vite 开发服（热重载）'
+        Write-Host '  7. desktop --dev    启动桌面端 Electron 开发模式'
+        Write-Host '  8. test             运行 web / desktop / backend 单元测试'
+        Write-Host '  9. clean            清理 build/ 中间编译产物'
+        Write-Host ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符'
+        Write-Host '  0. 退出'
+        Write-Host ''
+
+        $rawChoice = $null
+        if (Test-ConsoleInputRedirected) {
+            Write-Host -NoNewline '请选择编号 [0-10]: '
+            $rawChoice = [Console]::In.ReadLine()
+            if ($null -eq $rawChoice) {
+                Write-Host ''
+                return
+            }
+        } else {
+            try {
+                $rawChoice = Read-Host '请选择编号 [0-10]'
+            } catch {
+                return
+            }
+            if ($null -eq $rawChoice) {
+                return
+            }
+        }
+
+        $choice = $rawChoice.Trim()
+        if ($choice -eq '0') {
+            return
+        }
+
+        if (-not $menuMap.ContainsKey($choice)) {
+            Write-Host '无效编号，请重试。'
+            continue
+        }
+
+        $mapped = @($menuMap[$choice])
+        Write-Host "> .\SimMaster.ps1 $($mapped -join ' ')"
+
+        $mappedCmd = $mapped[0]
+        $mappedRest = if ($mapped.Count -gt 1) { @($mapped[1..($mapped.Count - 1)]) } else { @() }
+        Invoke-SimMasterCommand -Cmd $mappedCmd -Rest $mappedRest
+        if ($script:LastCommandExitCode -ne 0) {
+            Write-Host "[失败] 命令退出码: $($script:LastCommandExitCode)"
+        }
+    }
+}
+
+if ($args.Count -eq 0) {
+    Start-InteractiveMenu
     exit 0
 }
 
 $cmd = $args[0].ToLowerInvariant()
-$rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
-
-switch ($cmd) {
-    { $_ -in 'help', '-h', '--help' } { Show-Help }
-    'web' {
-        if ($rest -contains '--dev') {
-            Require-Tool 'pnpm'
-            Invoke-Step 'pnpm' (@('--filter', '@simmaster/web', 'dev') + ($rest | Where-Object { $_ -ne '--dev' }))
-        } else {
-            Start-UnpackedWebPreview $rest
-        }
-    }
-    'desktop' {
-        if ($rest -contains '--dev') {
-            Require-Tool 'pnpm'
-            Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'dev') + ($rest | Where-Object { $_ -ne '--dev' }))
-        } else {
-            $exe = Resolve-OrExtractDesktopExe
-            if ($exe) { & $exe @rest; exit $LASTEXITCODE }
-            Write-Host "No packaged desktop build found in release\unpacked\ or release\dist\; starting Electron dev mode (run '.\SimMaster.ps1 build desktop' to build a standalone package)."
-            Require-Tool 'pnpm'
-            Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'dev') + $rest)
-        }
-    }
-    'build' {
-        if (($rest -contains '--help') -or ($rest -contains '-h')) {
-            Show-Help
-            exit 0
-        }
-        $target = 'all'
-        $buildRest = $rest
-        if ($rest.Count -gt 0 -and ($rest[0].ToLowerInvariant() -in 'web', 'desktop', 'all')) {
-            $target = $rest[0].ToLowerInvariant()
-            $buildRest = if ($rest.Count -gt 1) { $rest[1..($rest.Count - 1)] } else { @() }
-        }
-        Require-Tool 'pnpm'; Require-Tool 'node'
-        if ($target -eq 'web') {
-            Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
-            Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--web-only') + $buildRest)
-        } elseif ($target -eq 'desktop') {
-            $split = Split-BuildArgs $buildRest
-            Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
-            Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-            Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
-            Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--skip-web') + $split.PackageArgs)
-        } else {
-            $split = Split-BuildArgs $buildRest
-            Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
-            Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-            Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
-            Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $split.PackageArgs)
-        }
-    }
-    'build-assets' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/assets/build-assets.mjs') + $rest) }
-    'test' {
-        Require-Tool 'pnpm'; Require-Tool 'node'
-        Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'test')
-        Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $rest)
-    }
-    'package' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $rest) }
-    'clean' {
-        $cleanAll = $false
-        foreach ($arg in $rest) {
-            if ($arg -in '--all', '-All', '-all', '-a') {
-                $cleanAll = $true
-            } else {
-                [Console]::Error.WriteLine("Unknown clean option '$arg'. Usage: .\SimMaster.ps1 clean [--all | -All]")
-                exit 1
-            }
-        }
-        $targets = if ($cleanAll) { @('build', 'release', 'tmp') } else { @('build') }
-        $removedAny = $false
-        foreach ($rel in $targets) {
-            $full = Join-Path $RepoRoot $rel
-            if (Test-Path -LiteralPath $full) {
-                Remove-Item -LiteralPath $full -Recurse -Force
-                Write-Host "Removed $rel"
-                $removedAny = $true
-            }
-        }
-        if (-not $removedAny) {
-            Write-Host "Nothing to clean ($(($targets -join ', ')))."
-        }
-    }
-    'install-deps' {
-        Require-Tool 'node'; Require-Tool 'pnpm'
-        Invoke-Step 'pnpm' (@('install') + $rest)
-        Invoke-Step 'node' @('scripts/gen-proto.mjs')
-    }
-    default { [Console]::Error.WriteLine("Unknown command '$cmd'. Run .\SimMaster.ps1 help for usage."); exit 1 }
-}
+$rest = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }
+Invoke-SimMasterCommand -Cmd $cmd -Rest $rest
+exit $script:LastCommandExitCode

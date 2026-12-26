@@ -59,15 +59,15 @@ flowchart LR
 
 ### 唯一 CLI 入口
 
-Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无参运行优先启动 `release/unpacked/` 下最新桌面客户端（若仅存在 `release/dist/` 压缩包则自动解包）；若无桌面产物，则启动最新解包网页预览服（默认 `http://localhost:8080`，端口冲突自动顺延 `8081..8089`）并自动打开浏览器。
+Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无参运行进入编号交互菜单，按数字选择常用操作（启动网页版/桌面端、构建、开发模式、测试、清理、安装依赖），执行前打印等效 CLI 命令，亦可直接传入子命令运行。
 
 | 命令 | 说明 |
 | --- | --- |
-| `.\SimMaster.ps1` / `./SimMaster.sh` | 启动最新解包桌面客户端，或启动最新解包网页预览服并打开浏览器 |
+| `.\SimMaster.ps1` / `./SimMaster.sh` | 打开编号交互菜单，按数字选择并执行常用操作 |
 | `... install-deps` | 安装工作区依赖并从 `proto/*.proto` 生成 Proto3 描述符 |
 | `... build-assets` | 运行声明式资产管线，生成压缩 3D 资产与 `assets/manifest.json` |
 | `... build [web \| desktop \| all]` | 构建并打包至 `release/unpacked/` 与 `release/dist/`（支持仅构建网页端、仅构建桌面端或全量构建） |
-| `... web [--dev \| --port N \| --dir PATH \| --lan \| --no-open]` | 启动最新解包网页预览服（`release/unpacked/SimMaster-*-web/`，缺失时从 `release/dist/` 自动解包或构建打包）并打开浏览器，或 `--dev` 启动 Vite 开发服 |
+| `... web [--dev \| --port N \| --dir PATH \| --lan \| --no-open]` | 启动最新解包网页预览服（`release/unpacked/SimMaster-*-web/`，缺失时从 `release/dist/` 自动解包或构建打包，默认 `http://localhost:8080`，端口冲突自动顺延 `8081..8089`）并打开浏览器，或 `--dev` 启动 Vite 开发服 |
 | `... desktop [--dev]` | 启动 `release/unpacked/` 最新桌面客户端（缺失时从 `release/dist/` 自动解包），或 `--dev` 启动 Electron 开发模式 |
 | `... test` | 运行 `web/` Vitest、`desktop/` 共享内存测试与 `backend/` xUnit 测试 |
 | `... package [--rid <rid> \| --web-only \| --skip-web \| --skip-zip \| --version <ver>]` | 产出 `release/dist/`（`*.zip` 与 `SHA256SUMS.txt`）与对称的 `release/unpacked/` 目录；`v*` 标签使用 `SimMaster-<tag>-*`，常规开发构建使用 `SimMaster-YYYYMMDD-HHmm-<sha>-*` |

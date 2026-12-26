@@ -101,6 +101,41 @@ function getHostWinRid() {
     : 'win-x64';
 }
 
+function resolveGitBashOnWindows() {
+  if (process.platform !== 'win32') return null;
+  const candidates = [];
+  try {
+    const gitLines = execFileSync('where.exe', ['git'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const gitExe of gitLines) {
+      const gitRoot = path.resolve(path.dirname(gitExe), '..');
+      candidates.push(path.join(gitRoot, 'bin', 'bash.exe'));
+      candidates.push(path.join(gitRoot, 'usr', 'bin', 'bash.exe'));
+    }
+  } catch {
+    // ignore if git is not on PATH
+  }
+  candidates.push(
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+  );
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) return cand;
+  }
+  return null;
+}
+
+function normalizePathForAssert(p) {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSha> and keeps tag builds clean', () => {
   const fixedNow = new Date(2026, 11, 26, 20, 40, 0); // 2026-12-26 20:40 local time
   assert.equal(formatLocalBuildTimestamp(fixedNow), '20261226-2040');
@@ -295,6 +330,22 @@ test('preview-server defaults to 127.0.0.1, supports --open/--no-open/--dir, and
   }
 });
 
+test('SimMaster.ps1 starts with UTF-8 BOM and SimMaster.sh has no UTF-8 BOM', async () => {
+  const ps1Buf = await fsp.readFile(path.join(REPO_ROOT, 'SimMaster.ps1'));
+  assert.equal(
+    ps1Buf.length >= 3 && ps1Buf[0] === 0xef && ps1Buf[1] === 0xbb && ps1Buf[2] === 0xbf,
+    true,
+    'SimMaster.ps1 must start with UTF-8 BOM (EF BB BF) for Windows PowerShell 5.1',
+  );
+
+  const shBuf = await fsp.readFile(path.join(REPO_ROOT, 'SimMaster.sh'));
+  assert.equal(
+    shBuf.length >= 3 && shBuf[0] === 0xef && shBuf[1] === 0xbb && shBuf[2] === 0xbf,
+    false,
+    'SimMaster.sh must NOT contain a UTF-8 BOM',
+  );
+});
+
 test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked web & desktop without serving build/web', { skip: process.platform !== 'win32' }, async () => {
   const ps1Path = path.join(REPO_ROOT, 'SimMaster.ps1');
   const parseCmd = [
@@ -407,7 +458,78 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
   }
 });
 
-test('SimMaster.sh passes bash -n syntax validation (and LF check on POSIX)', async () => {
+test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid input, dispatches web, and preserves CLI exit codes', { skip: process.platform !== 'win32' }, async () => {
+  const ps1Path = path.join(REPO_ROOT, 'SimMaster.ps1');
+  const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-ps1-menu-'));
+  try {
+    await fsp.copyFile(ps1Path, path.join(tmpRepo, 'SimMaster.ps1'));
+    await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+    const recordFile = path.join(tmpRepo, 'preview-args.json');
+    const previewScriptPath = path.join(tmpRepo, 'scripts', 'preview-server.mjs');
+    await fsp.writeFile(
+      previewScriptPath,
+      `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(process.argv.slice(2)), 'utf8');\n`,
+      'utf8',
+    );
+
+    const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+    await fsp.mkdir(unpackedWeb, { recursive: true });
+    await fsp.writeFile(path.join(unpackedWeb, 'index.html'), '<h1>MENU-WEB</h1>', 'utf8');
+
+    // Also place a fake desktop exe so any accidental auto-launch would fail loudly
+    const rid = getHostWinRid();
+    const unpackedDesktop = path.join(tmpRepo, 'release', 'unpacked', `SimMaster-20261226-2045-bbbbbbb-${rid}`);
+    await fsp.mkdir(unpackedDesktop, { recursive: true });
+    await fsp.writeFile(path.join(unpackedDesktop, 'SimMaster.exe'), 'NOT-A-VALID-PE-BINARY', 'utf8');
+
+    const runPs1 = (args, input) => execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(tmpRepo, 'SimMaster.ps1'), ...args],
+      { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15_000 },
+    );
+
+    // 1. No args + "0\n" prints Chinese numbered menu and exits 0 without launching desktop or web
+    const outZero = runPs1([], '0\n');
+    assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Windows\) ===/);
+    assert.match(outZero, /1\. web\s+启动最新解包网页版/);
+    assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
+    assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+    assert.match(outZero, /0\. 退出/);
+    assert.match(outZero, /请选择编号 \[0-10\]:/);
+    assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
+
+    // 2. No args + empty EOF stdin exits 0 cleanly without hanging or launching anything
+    const outEof = runPs1([], '');
+    assert.match(outEof, /SimMaster 2027 操作菜单/);
+    assert.equal(fs.existsSync(recordFile), false, 'EOF must not launch web preview');
+
+    // 3. No args + invalid choice "99\n0\n" prints error and re-prompts cleanly
+    const outInvalid = runPs1([], '99\n0\n');
+    assert.match(outInvalid, /无效编号，请重试。/);
+    assert.equal(fs.existsSync(recordFile), false, 'Invalid choice must not launch web preview');
+
+    // 4. No args + "1\n" (then EOF) dispatches web to newest unpacked web dir
+    const outWeb = runPs1([], '1\n');
+    assert.match(outWeb, /> \.\\SimMaster\.ps1 web/);
+    assert.equal(fs.existsSync(recordFile), true, 'Choice 1 must invoke preview-server.mjs');
+    assert.deepEqual(JSON.parse(await fsp.readFile(recordFile, 'utf8')), ['--dir', unpackedWeb, '--open']);
+
+    // 5. Failing subcommand inside menu prints failure code and returns to menu; explicit CLI exits with exact code
+    await fsp.writeFile(previewScriptPath, 'process.exit(7);\n', 'utf8');
+    const outMenuFail = runPs1([], '1\n0\n');
+    assert.match(outMenuFail, /\[失败\] 命令退出码: 7/);
+
+    assert.throws(
+      () => runPs1(['web'], ''),
+      (err) => err && err.status === 7,
+      'Explicit CLI mode must preserve non-zero exit code 7',
+    );
+  } finally {
+    await fsp.rm(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check on POSIX', async () => {
   const shPath = path.join(REPO_ROOT, 'SimMaster.sh');
   const raw = await fsp.readFile(shPath, 'utf8');
   if (process.platform !== 'win32') {
@@ -416,20 +538,28 @@ test('SimMaster.sh passes bash -n syntax validation (and LF check on POSIX)', as
 
   // On Windows with core.autocrlf=true, validate syntax on an LF-normalized temp copy if needed
   const tmpCheckDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-sh-syntax-'));
+  const normalizedSh = raw.replace(/\r\n/g, '\n');
   const checkPath = raw.includes('\r\n') ? path.join(tmpCheckDir, 'SimMaster.sh') : shPath;
   try {
     if (checkPath !== shPath) {
-      await fsp.writeFile(checkPath, raw.replace(/\r\n/g, '\n'), 'utf8');
+      await fsp.writeFile(checkPath, normalizedSh, 'utf8');
     }
 
-    // Validate syntax using bash (Linux/macOS/Git Bash) or wsl bash on Windows
+    // Validate syntax using native bash (Linux/macOS), Git Bash (Windows), or WSL bash (Windows fallback)
     let runner = null;
+    let bashExe = 'bash';
     const toWslPath = (p) => p.replace(/^([A-Za-z]):\\/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, '/');
-    try {
-      execFileSync('bash', ['-n', checkPath], { stdio: 'pipe', windowsHide: true });
-      runner = 'bash';
-    } catch {
-      if (process.platform === 'win32') {
+
+    if (process.platform !== 'win32') {
+      execFileSync('bash', ['-n', checkPath], { stdio: 'pipe' });
+      runner = 'native';
+    } else {
+      const gitBash = resolveGitBashOnWindows();
+      if (gitBash) {
+        execFileSync(gitBash, ['-n', checkPath.replace(/\\/g, '/')], { stdio: 'pipe', windowsHide: true });
+        runner = 'git-bash';
+        bashExe = gitBash;
+      } else {
         try {
           execFileSync('wsl.exe', ['bash', '-n', toWslPath(checkPath)], { stdio: 'pipe', windowsHide: true });
           runner = 'wsl';
@@ -438,29 +568,97 @@ test('SimMaster.sh passes bash -n syntax validation (and LF check on POSIX)', as
         }
       }
     }
-    assert.ok(runner, 'Expected bash or wsl bash to validate SimMaster.sh syntax');
+    assert.ok(runner, 'Expected bash, Git Bash, or wsl bash to validate SimMaster.sh syntax');
 
-    // If native bash (Linux/macOS) is available, test auto-extract & newest selection live
-    if (runner === 'bash' && process.platform !== 'win32') {
+    // End-to-end interactive menu and web dispatch verification whenever native bash or Git Bash is available
+    if (runner === 'native' || runner === 'git-bash') {
       const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-sh-test-'));
       try {
-        await fsp.copyFile(shPath, path.join(tmpRepo, 'SimMaster.sh'));
-        await fsp.chmod(path.join(tmpRepo, 'SimMaster.sh'), 0o755);
-        await fsp.mkdir(path.join(tmpRepo, 'release', 'dist'), { recursive: true });
+        const tmpShPath = path.join(tmpRepo, 'SimMaster.sh');
+        await fsp.writeFile(tmpShPath, normalizedSh, 'utf8');
+        if (process.platform !== 'win32') {
+          await fsp.chmod(tmpShPath, 0o755);
+        }
+
+        await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+        const recordFile = path.join(tmpRepo, 'preview-args.json');
+        const previewScriptPath = path.join(tmpRepo, 'scripts', 'preview-server.mjs');
         await fsp.writeFile(
-          path.join(tmpRepo, 'release', 'dist', 'SimMaster-20261226-2040-70383e4-web.zip'),
-          buildZipBuffer([{ name: 'index.html', content: '<h1>SH-WEB</h1>' }]),
+          previewScriptPath,
+          `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(process.argv.slice(2)), 'utf8');\n`,
+          'utf8',
         );
-        const outDir = execFileSync(
-          'bash',
-          [
-            '-c',
-            `set -e; REPO_ROOT="${tmpRepo}"; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpRepo}/SimMaster.sh"); resolve_or_extract_unpacked_web_dir`,
-          ],
-          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-        ).trim();
-        assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
-        assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
+
+        const unpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+        await fsp.mkdir(unpackedWeb, { recursive: true });
+        await fsp.writeFile(path.join(unpackedWeb, 'index.html'), '<h1>SH-MENU-WEB</h1>', 'utf8');
+
+        const shArgPath = runner === 'git-bash' ? tmpShPath.replace(/\\/g, '/') : tmpShPath;
+        const runSh = (args, input) => execFileSync(
+          bashExe,
+          [shArgPath, ...args],
+          { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15_000 },
+        );
+
+        // 1. No args + "0\n" prints menu and exits 0 without launching web
+        const outZero = runSh([], '0\n');
+        assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Linux \/ macOS\) ===/);
+        assert.match(outZero, /1\. web\s+启动最新解包网页版/);
+        assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
+        assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+        assert.match(outZero, /0\. 退出/);
+        assert.match(outZero, /请选择编号 \[0-10\]:/);
+        assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
+
+        // 2. No args + empty EOF stdin exits 0 cleanly without launching anything
+        const outEof = runSh([], '');
+        assert.match(outEof, /SimMaster 2027 操作菜单/);
+        assert.equal(fs.existsSync(recordFile), false, 'EOF must not launch web preview');
+
+        // 3. No args + invalid input "99\n0\n" prints invalid notice and exits 0
+        const outInvalid = runSh([], '99\n0\n');
+        assert.match(outInvalid, /无效编号，请重试。/);
+        assert.equal(fs.existsSync(recordFile), false);
+
+        // 4. No args + "1\n" (then EOF) dispatches web to newest unpacked web dir
+        const outWeb = runSh([], '1\n');
+        assert.match(outWeb, /\$ \.\/SimMaster\.sh web/);
+        assert.equal(fs.existsSync(recordFile), true, 'Choice 1 must invoke preview-server.mjs');
+        const captured = JSON.parse(await fsp.readFile(recordFile, 'utf8'));
+        assert.equal(captured[0], '--dir');
+        assert.equal(normalizePathForAssert(captured[1]), normalizePathForAssert(unpackedWeb));
+        assert.equal(captured[2], '--open');
+
+        // 5. Failing subcommand inside menu prints failure code and returns to menu; explicit CLI exits with exact code
+        await fsp.writeFile(previewScriptPath, 'process.exit(7);\n', 'utf8');
+        const outMenuFail = runSh([], '1\n0\n');
+        assert.match(outMenuFail, /\[失败\] 命令退出码: 7/);
+
+        assert.throws(
+          () => runSh(['web'], ''),
+          (err) => err && err.status === 7,
+          'Explicit CLI mode must preserve non-zero exit code 7',
+        );
+
+        // 6. On native POSIX, also verify helper sourcing + dist zip auto-extract
+        if (runner === 'native') {
+          await fsp.rm(unpackedWeb, { recursive: true, force: true });
+          await fsp.mkdir(path.join(tmpRepo, 'release', 'dist'), { recursive: true });
+          await fsp.writeFile(
+            path.join(tmpRepo, 'release', 'dist', 'SimMaster-20261226-2040-70383e4-web.zip'),
+            buildZipBuffer([{ name: 'index.html', content: '<h1>SH-WEB</h1>' }]),
+          );
+          const outDir = execFileSync(
+            'bash',
+            [
+              '-c',
+              `set -e; REPO_ROOT="${tmpRepo}"; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpShPath}"); resolve_or_extract_unpacked_web_dir`,
+            ],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          ).trim();
+          assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
+          assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
+        }
       } finally {
         await fsp.rm(tmpRepo, { recursive: true, force: true });
       }

@@ -2,7 +2,6 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREVIEW_DEFAULT_PORT=8080
 
 detect_rid() {
     local os_name arch
@@ -251,9 +250,7 @@ show_help() {
 SimMaster 2027 - Linux / macOS Entrypoint
 
 Usage:
-  ./SimMaster.sh                               Launch newest desktop app from release/unpacked/
-                                               (auto-extracting release/dist/*.zip if needed),
-                                               else serve newest unpacked web build and open browser
+  ./SimMaster.sh                               Open the interactive numbered menu
   ./SimMaster.sh <command> [args...]
 
 Commands:
@@ -278,37 +275,6 @@ EOF
 
 require_tool() {
     command -v "$1" >/dev/null 2>&1 || { echo "Missing required tool '$1'. Install it and add it to PATH." >&2; exit 1; }
-}
-
-open_browser() {
-    if [[ "$(uname -s)" == "Darwin" ]] && command -v open >/dev/null 2>&1; then
-        open "$1" >/dev/null 2>&1 &
-    elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$1" >/dev/null 2>&1 &
-    fi
-}
-
-find_running_preview_url() {
-    local expected_dir="${1:-}"
-    command -v curl >/dev/null 2>&1 || return 1
-    local p body
-    for p in $(seq "$PREVIEW_DEFAULT_PORT" $((PREVIEW_DEFAULT_PORT + 9))); do
-        body="$(curl -fsS --max-time 1 "http://127.0.0.1:${p}/__health" 2>/dev/null || true)"
-        [[ -n "$body" ]] || continue
-        if [[ -n "$expected_dir" ]] && command -v node >/dev/null 2>&1; then
-            if ! node -e '
-const path = require("node:path");
-const data = JSON.parse(process.argv[1]);
-const expected = path.resolve(process.argv[2]);
-process.exit(data && data.ok && data.webDir && path.resolve(String(data.webDir)) === expected ? 0 : 1);
-' "$body" "$expected_dir" >/dev/null 2>&1; then
-                continue
-            fi
-        fi
-        printf 'http://localhost:%s\n' "$p"
-        return 0
-    done
-    return 1
 }
 
 ensure_unpacked_web_dir() {
@@ -366,127 +332,199 @@ split_build_args() {
     done
 }
 
+dispatch_command() {
+    local cmd="$1"; shift
+    case "$cmd" in
+        help|-h|--help) show_help ;;
+        web)
+            local use_dev=0 has_explicit_dir=0 has_open_ctrl=0 has_help=0 arg web_dir
+            local pass=() server_args=()
+            for arg in "$@"; do
+                if [[ "$arg" == "--dev" ]]; then
+                    use_dev=1
+                else
+                    [[ "$arg" == "--dir" || "$arg" == --dir=* ]] && has_explicit_dir=1
+                    [[ "$arg" == "--open" || "$arg" == "--no-open" ]] && has_open_ctrl=1
+                    [[ "$arg" == "--help" || "$arg" == "-h" ]] && has_help=1
+                    pass+=("$arg")
+                fi
+            done
+            cd "$REPO_ROOT"
+            if [[ "$use_dev" -eq 1 ]]; then
+                require_tool pnpm; exec pnpm --filter @simmaster/web dev ${pass[@]+"${pass[@]}"}
+            fi
+            server_args=(scripts/preview-server.mjs)
+            if [[ "$has_explicit_dir" -eq 0 && "$has_help" -eq 0 ]]; then
+                web_dir="$(ensure_unpacked_web_dir)"
+                server_args+=(--dir "$web_dir")
+            fi
+            if [[ "$has_open_ctrl" -eq 0 && "$has_help" -eq 0 ]]; then
+                server_args+=(--open)
+            fi
+            require_tool node
+            exec node "${server_args[@]}" ${pass[@]+"${pass[@]}"}
+            ;;
+        desktop)
+            local use_dev=0 arg desktop_bin
+            local pass=()
+            for arg in "$@"; do [[ "$arg" == "--dev" ]] && use_dev=1 || pass+=("$arg"); done
+            if [[ "$use_dev" -eq 0 ]]; then
+                if desktop_bin="$(resolve_or_extract_desktop_bin)"; then
+                    exec "$desktop_bin" ${pass[@]+"${pass[@]}"}
+                fi
+                echo "No packaged desktop build found in release/unpacked/ or release/dist/; starting Electron dev mode (run './SimMaster.sh build desktop' to build a standalone package)."
+            fi
+            require_tool pnpm; cd "$REPO_ROOT"; exec pnpm --filter @simmaster/desktop dev ${pass[@]+"${pass[@]}"}
+            ;;
+        build)
+            local arg target="all"
+            local ENGINE_ARGS=() PKG_ARGS=()
+            for arg in "$@"; do
+                if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
+                    show_help
+                    exit 0
+                fi
+            done
+            if [[ $# -gt 0 ]]; then
+                case "$1" in
+                    web|desktop|all) target="$1"; shift ;;
+                esac
+            fi
+            require_tool pnpm; require_tool node; cd "$REPO_ROOT"
+            if [[ "$target" == "web" ]]; then
+                pnpm --filter @simmaster/web build
+                node scripts/package-desktop.mjs --web-only "$@"
+            elif [[ "$target" == "desktop" ]]; then
+                split_build_args "$@"
+                pnpm --filter @simmaster/web build
+                pnpm --filter @simmaster/desktop build
+                node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+                node scripts/package-desktop.mjs --skip-web ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
+            else
+                split_build_args "$@"
+                pnpm --filter @simmaster/web build
+                pnpm --filter @simmaster/desktop build
+                node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+                node scripts/package-desktop.mjs ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
+            fi
+            ;;
+        build-assets) require_tool node; cd "$REPO_ROOT"; exec node scripts/assets/build-assets.mjs "$@" ;;
+        test)
+            require_tool pnpm; require_tool node; cd "$REPO_ROOT"
+            pnpm --filter @simmaster/web test
+            pnpm --filter @simmaster/desktop build
+            node scripts/build-engine.mjs --test --no-publish "$@"
+            ;;
+        package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
+        clean)
+            local clean_all=0 arg rel removed_any=0
+            local targets=(build)
+            for arg in "$@"; do
+                if [[ "$arg" == "--all" || "$arg" == "-a" ]]; then
+                    clean_all=1
+                else
+                    echo "Unknown clean option '$arg'. Usage: ./SimMaster.sh clean [--all]" >&2
+                    exit 1
+                fi
+            done
+            [[ "$clean_all" -eq 1 ]] && targets=(build release tmp)
+            for rel in "${targets[@]}"; do
+                if [[ -e "$REPO_ROOT/$rel" ]]; then
+                    rm -rf "${REPO_ROOT:?}/$rel"
+                    echo "Removed $rel"
+                    removed_any=1
+                fi
+            done
+            if [[ "$removed_any" -eq 0 ]]; then
+                echo "Nothing to clean (${targets[*]})."
+            fi
+            ;;
+        install-deps)
+            require_tool node; require_tool pnpm; cd "$REPO_ROOT"
+            pnpm install "$@" && node scripts/gen-proto.mjs
+            ;;
+        *) echo "Unknown command '$cmd'. Run ./SimMaster.sh help for usage." >&2; exit 1 ;;
+    esac
+}
+
+print_menu_heading() {
+    local title="$1"
+    if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+        printf '\n\033[1;34m=== %s ===\033[0m\n' "$title"
+    else
+        printf '\n=== %s ===\n' "$title"
+    fi
+}
+
+show_menu_cmd() {
+    local rendered="$1"
+    if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+        printf '\033[1;36m$ ./SimMaster.sh %s\033[0m\n' "$rendered"
+    else
+        printf '$ ./SimMaster.sh %s\n' "$rendered"
+    fi
+}
+
+interactive_menu() {
+    local choice=""
+    local mapped=()
+    local rc=0
+
+    while true; do
+        print_menu_heading 'SimMaster 2027 操作菜单 (Linux / macOS)'
+        printf '  1. web              启动最新解包网页版（缺失时自动解包或构建）\n'
+        printf '  2. desktop          启动最新解包桌面客户端（缺失时自动解包）\n'
+        printf '  3. build web        构建并打包网页版 -> release/unpacked & release/dist\n'
+        printf '  4. build desktop    构建并打包桌面客户端 -> release/unpacked & release/dist\n'
+        printf '  5. build all        全量构建并打包网页版 + 桌面客户端\n'
+        printf '  6. web --dev        启动网页端 Vite 开发服（热重载）\n'
+        printf '  7. desktop --dev    启动桌面端 Electron 开发模式\n'
+        printf '  8. test             运行 web / desktop / backend 单元测试\n'
+        printf '  9. clean            清理 build/ 中间编译产物\n'
+        printf ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符\n'
+        printf '  0. 退出\n'
+        printf '\n请选择编号 [0-10]: '
+
+        if ! IFS= read -r choice && [[ -z "$choice" ]]; then
+            printf '\n'
+            return 0
+        fi
+        choice="${choice//$'\r'/}"
+        choice="${choice#"${choice%%[![:space:]]*}"}"
+        choice="${choice%"${choice##*[![:space:]]}"}"
+
+        case "$choice" in
+            0) return 0 ;;
+            1) mapped=(web) ;;
+            2) mapped=(desktop) ;;
+            3) mapped=(build web) ;;
+            4) mapped=(build desktop) ;;
+            5) mapped=(build all) ;;
+            6) mapped=(web --dev) ;;
+            7) mapped=(desktop --dev) ;;
+            8) mapped=(test) ;;
+            9) mapped=(clean) ;;
+            10) mapped=(install-deps) ;;
+            *)
+                printf '无效编号，请重试。\n'
+                continue
+                ;;
+        esac
+
+        show_menu_cmd "${mapped[*]}"
+        set +e
+        ( set -euo pipefail; dispatch_command "${mapped[@]}" )
+        rc=$?
+        set -e
+        if [[ "$rc" -ne 0 ]]; then
+            printf '[失败] 命令退出码: %d\n' "$rc"
+        fi
+    done
+}
+
 if [[ $# -eq 0 ]]; then
-    if desktop_bin="$(resolve_or_extract_desktop_bin)"; then
-        exec "$desktop_bin"
-    fi
-    web_dir="$(ensure_unpacked_web_dir)"
-    if running_url="$(find_running_preview_url "$web_dir")"; then
-        echo "SimMaster web preview is running at $running_url"
-        open_browser "$running_url"
-        exit 0
-    fi
-    require_tool node
-    cd "$REPO_ROOT" && exec node scripts/preview-server.mjs --dir "$web_dir" --open
+    interactive_menu
+    exit $?
 fi
 
-cmd="$1"; shift
-case "$cmd" in
-    help|-h|--help) show_help ;;
-    web)
-        use_dev=0; has_explicit_dir=0; has_open_ctrl=0; has_help=0; pass=()
-        for arg in "$@"; do
-            if [[ "$arg" == "--dev" ]]; then
-                use_dev=1
-            else
-                [[ "$arg" == "--dir" || "$arg" == --dir=* ]] && has_explicit_dir=1
-                [[ "$arg" == "--open" || "$arg" == "--no-open" ]] && has_open_ctrl=1
-                [[ "$arg" == "--help" || "$arg" == "-h" ]] && has_help=1
-                pass+=("$arg")
-            fi
-        done
-        cd "$REPO_ROOT"
-        if [[ "$use_dev" -eq 1 ]]; then
-            require_tool pnpm; exec pnpm --filter @simmaster/web dev ${pass[@]+"${pass[@]}"}
-        fi
-        server_args=(scripts/preview-server.mjs)
-        if [[ "$has_explicit_dir" -eq 0 && "$has_help" -eq 0 ]]; then
-            web_dir="$(ensure_unpacked_web_dir)"
-            server_args+=(--dir "$web_dir")
-        fi
-        if [[ "$has_open_ctrl" -eq 0 && "$has_help" -eq 0 ]]; then
-            server_args+=(--open)
-        fi
-        require_tool node
-        exec node "${server_args[@]}" ${pass[@]+"${pass[@]}"}
-        ;;
-    desktop)
-        use_dev=0; pass=()
-        for arg in "$@"; do [[ "$arg" == "--dev" ]] && use_dev=1 || pass+=("$arg"); done
-        if [[ "$use_dev" -eq 0 ]]; then
-            if desktop_bin="$(resolve_or_extract_desktop_bin)"; then
-                exec "$desktop_bin" ${pass[@]+"${pass[@]}"}
-            fi
-            echo "No packaged desktop build found in release/unpacked/ or release/dist/; starting Electron dev mode (run './SimMaster.sh build desktop' to build a standalone package)."
-        fi
-        require_tool pnpm; cd "$REPO_ROOT"; exec pnpm --filter @simmaster/desktop dev ${pass[@]+"${pass[@]}"}
-        ;;
-    build)
-        for arg in "$@"; do
-            if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
-                show_help
-                exit 0
-            fi
-        done
-        target="all"
-        if [[ $# -gt 0 ]]; then
-            case "$1" in
-                web|desktop|all) target="$1"; shift ;;
-            esac
-        fi
-        require_tool pnpm; require_tool node; cd "$REPO_ROOT"
-        if [[ "$target" == "web" ]]; then
-            pnpm --filter @simmaster/web build
-            node scripts/package-desktop.mjs --web-only "$@"
-        elif [[ "$target" == "desktop" ]]; then
-            split_build_args "$@"
-            pnpm --filter @simmaster/web build
-            pnpm --filter @simmaster/desktop build
-            node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
-            node scripts/package-desktop.mjs --skip-web ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
-        else
-            split_build_args "$@"
-            pnpm --filter @simmaster/web build
-            pnpm --filter @simmaster/desktop build
-            node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
-            node scripts/package-desktop.mjs ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
-        fi
-        ;;
-    build-assets) require_tool node; cd "$REPO_ROOT"; exec node scripts/assets/build-assets.mjs "$@" ;;
-    test)
-        require_tool pnpm; require_tool node; cd "$REPO_ROOT"
-        pnpm --filter @simmaster/web test
-        pnpm --filter @simmaster/desktop build
-        node scripts/build-engine.mjs --test --no-publish "$@"
-        ;;
-    package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
-    clean)
-        clean_all=0
-        for arg in "$@"; do
-            if [[ "$arg" == "--all" || "$arg" == "-a" ]]; then
-                clean_all=1
-            else
-                echo "Unknown clean option '$arg'. Usage: ./SimMaster.sh clean [--all]" >&2
-                exit 1
-            fi
-        done
-        targets=(build)
-        [[ "$clean_all" -eq 1 ]] && targets=(build release tmp)
-        removed_any=0
-        for rel in "${targets[@]}"; do
-            if [[ -e "$REPO_ROOT/$rel" ]]; then
-                rm -rf "${REPO_ROOT:?}/$rel"
-                echo "Removed $rel"
-                removed_any=1
-            fi
-        done
-        if [[ "$removed_any" -eq 0 ]]; then
-            echo "Nothing to clean (${targets[*]})."
-        fi
-        ;;
-    install-deps)
-        require_tool node; require_tool pnpm; cd "$REPO_ROOT"
-        pnpm install "$@" && node scripts/gen-proto.mjs
-        ;;
-    *) echo "Unknown command '$cmd'. Run ./SimMaster.sh help for usage." >&2; exit 1 ;;
-esac
+dispatch_command "$@"
