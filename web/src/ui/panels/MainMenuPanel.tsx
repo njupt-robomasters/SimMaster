@@ -228,7 +228,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
             <MainMenuNavItem
               title={isEn ? 'Join Match' : '加入比赛'}
-              subtitle={isEn ? 'Room code · LAN · Public' : '房间号直连 · 局域网 · 公网'}
+              subtitle={isEn ? 'Room list · Room code' : '房间列表 · 房间号直连'}
               badge={
                 rooms.length > 0 ? (
                   <span className="px-1.5 py-0.5 text-[10.5px] sm-mono bg-[#00B4D8]/16 border border-[#00B4D8]/45 text-[#8CE7FB]">

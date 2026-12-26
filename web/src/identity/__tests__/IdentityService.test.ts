@@ -400,7 +400,7 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
       role: 1,
       robotId: 0,
       profileId: 'standard_infantry',
-      source: 'lan-ws',
+      source: 'webrtc-public',
       savedAtMs: Date.now() - 48 * 60 * 60 * 1000,
     });
     expect(service.getLastSession(24 * 60 * 60 * 1000)).toBeNull();
@@ -438,6 +438,7 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
 
     const migratedSession = service.getLastSession();
     expect(migratedSession?.roomCode).toBe('654321');
+    expect(migratedSession?.source).toBe('webrtc-public');
     expect(storage.getItem(LAST_SESSION_STORAGE_KEY)).toBeTruthy();
     expect(storage.getItem(LEGACY_LAST_SESSION_STORAGE_KEY)).toBeNull();
   });

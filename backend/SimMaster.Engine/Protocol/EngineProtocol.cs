@@ -12,7 +12,6 @@ public static class EngineProtocolConstants
     public const string EngineVersion = "0.13.0";
     public const int ProtocolVersion = 1;
     public const int DefaultPort = 18740;
-    public const int DefaultLanWebServerPort = 18088;
     public const uint SmicMagic = 0x534D4943u; // "SMIC"
     public const int SmicHeaderBytes = 32;
     public const uint SmldMagic = 0x534D4C44u; // "SMLD"
@@ -67,8 +66,6 @@ public sealed record EngineCapabilitiesDto(
     bool IsElectronShell,
     bool CanRunRenodeMcu,
     bool CanBridgeWslSensors,
-    bool CanOfflineLanMdns,
-    bool CanHostLanWebServer,
     bool CanUseNativeSimRender,
     bool AllowDirectControlInRoom,
     IReadOnlyList<string> AvailableRenderBackends,
@@ -90,12 +87,6 @@ public sealed record GpuAdapterInfoDto(
     string Kind,
     bool? IsActive = null,
     bool? HwRtCapable = null);
-
-public sealed record LanWebServerStatusDto(
-    bool Enabled,
-    int Port,
-    IReadOnlyList<string> Urls,
-    int ConnectedClients);
 
 public sealed record SimRenderAdapterDetailDto(
     int Index,
@@ -188,7 +179,6 @@ public sealed record EngineWelcomePayload(
     EngineCapabilitiesDto Capabilities,
     ControlLeaseStateDto Lease,
     IReadOnlyList<GpuAdapterInfoDto> Gpus,
-    LanWebServerStatusDto LanWebServer,
     SimRenderStatusDto SimRender,
     SensorsBridgeStatusDto Sensors,
     IReadOnlyList<McuBoardTelemetryDto> McuBoards,
@@ -316,49 +306,10 @@ public sealed record SensorsWslListResponseDto(
     IReadOnlyList<string> Distros,
     string SelectedDistro);
 
-public sealed record LanDiscoverRequestPayload(
-    bool? LanVisible = null);
-
-public sealed record LanHostRoomPayload(
-    string? RoomId = null,
-    string? RoomName = null,
-    int Port = 0,
-    string? ArenaId = null,
-    string? Format = null,
-    int MemberCount = 1,
-    bool HasPassword = false,
-    string? RoomCode = null,
-    bool LanVisible = true);
-
-public sealed record RoomDirectoryEntryDto(
-    string RoomId,
-    string RoomCode,
-    string RoomName,
-    string HostName,
-    string ArenaId,
-    string VenueId,
-    string Format,
-    int MemberCount,
-    int MaxMembers,
-    bool HasPassword,
-    bool AllowDirectControl,
-    string Source,
-    string? LanAddress,
-    int? LanPort,
-    double? RttMs,
-    long LastSeenMs);
-
-public sealed record EngineLanDiscoverPayload(
-    IReadOnlyList<RoomDirectoryEntryDto> Rooms);
-
 public sealed record EngineNetRelayPayload(
     string PeerId,
     int Channel,
     string DataBase64);
-
-public sealed record LanWebServerTogglePayload(
-    bool Enabled,
-    int? Port = null);
 
 public sealed record CameraImagingPresetDto(
     double ExposureEv,
@@ -542,7 +493,6 @@ public sealed record EngineStatePushPayload(
     MatchSnapshotDto? Match = null,
     IReadOnlyList<McuBoardTelemetryDto>? McuBoards = null,
     SensorsBridgeStatusDto? Sensors = null,
-    LanWebServerStatusDto? LanWebServer = null,
     SimRenderStatusDto? SimRender = null,
     string? SystemUserName = null);
 

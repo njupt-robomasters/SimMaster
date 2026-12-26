@@ -8,8 +8,7 @@ import {
 } from '@/contracts';
 import { IdentityService, type LocalIdentityRecord, type StorageLike } from '@/identity/IdentityService';
 import { FieldDevice, FieldOperation } from '../ProtoCodec';
-import { LocalEngineClient, type EngineWebSocketLike } from '../LocalEngineClient';
-import { LanWsClient } from '../LanWsClient';
+import { LocalEngineClient } from '../LocalEngineClient';
 import { RelayPool } from '../RelayPool';
 import {
   WebRtcLobbyDirectory,
@@ -1227,7 +1226,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(c.manager.getSnapshot().propStates[0]?.baseHp).toBe(4400);
   });
 
-  it('Scenario 7: Transport Self-Healing — WebRTC ICE restart backoff + strategy failover, MQTT PINGRESP dead-socket + standby broker failover, and LanWsClient auto-reconnect (0 leaked timers)', async () => {
+  it('Scenario 7: Transport Self-Healing — WebRTC ICE restart backoff + strategy failover and MQTT PINGRESP dead-socket + standby broker failover (0 leaked timers)', async () => {
     vi.useFakeTimers();
     try {
       // 7A. WebRTC ICE Restart Exponential Backoff + Multi-Strategy Failover (MQTT drop -> Nostr stays live!)
@@ -1432,65 +1431,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(pool.getEnabledUrls('mqtt')[0]).toBe('wss://m3.example/mqtt');
       await dir.stop();
 
-      // 7C. LanWsClient Auto-Reconnect Recovery
-      let lanConnectAttempts = 0;
-      const lanSockets: MockLanWs[] = [];
-      class MockLanWs implements EngineWebSocketLike {
-        readyState = 0;
-        binaryType = 'arraybuffer';
-        onopen: ((ev: unknown) => void) | null = null;
-        onmessage: ((ev: { data: unknown }) => void) | null = null;
-        onerror: ((ev: unknown) => void) | null = null;
-        onclose: ((ev: unknown) => void) | null = null;
-        constructor(_url: string) {
-          lanConnectAttempts++;
-          lanSockets.push(this);
-          setTimeout(() => {
-            if (this.readyState !== 0) return;
-            this.readyState = 1;
-            this.onopen?.({});
-          }, 10);
-        }
-        send(): void {}
-        close(): void {
-          this.readyState = 3;
-        }
-        drop(): void {
-          this.readyState = 3;
-          this.onclose?.({});
-        }
-      }
-
-      let lanReconnectEvents = 0;
-      const lanClient = new LanWsClient(
-        {
-          autoReconnect: true,
-          reconnectBaseDelayMs: 200,
-          reconnectMaxDelayMs: 1000,
-          pingIntervalMs: 5000,
-          WebSocketImpl: MockLanWs as unknown as new (url: string) => EngineWebSocketLike,
-        },
-        {
-          onReconnected: () => {
-            lanReconnectEvents++;
-          },
-        },
-      );
-      const lanConnectPromise = lanClient.connect('127.0.0.1', 18088);
-      await vi.advanceTimersByTimeAsync(25);
-      await lanConnectPromise;
-      expect(lanClient.isConnected()).toBe(true);
-
-      // Unexpected drop -> auto-reconnects smoothly & fires onReconnected!
-      lanSockets[0].drop();
-      expect(lanClient.isConnected()).toBe(false);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(lanConnectAttempts).toBe(2);
-      expect(lanClient.isConnected()).toBe(true);
-      expect(lanReconnectEvents).toBe(1);
-      lanClient.disconnect();
-
-      // Zero leaked timers remain after closing transport, MQTT client, directory, and LAN client!
+      // Zero leaked timers remain after closing transport, MQTT client, and directory!
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

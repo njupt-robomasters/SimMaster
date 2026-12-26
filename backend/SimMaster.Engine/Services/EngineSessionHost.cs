@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using System.Net.WebSockets;
 using System.Numerics;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
@@ -25,12 +23,11 @@ public interface IClientMessenger
 
 /// <summary>
 /// Thin facade coordinating headless SimMaster.Engine subsystems (MCU HIL, Sensors/USB-IP/MID-360,
-/// mDNS LAN discovery, WebRTC/LAN relay, native SimRender child process, LAN Web Server, and unified logs).
+/// loopback WebRTC relay, native SimRender child process, and unified logs).
 /// Subsystems remain uninterrupted across active controller lease handovers.
 /// </summary>
 public sealed class EngineSessionHost : IAsyncDisposable
 {
-    private readonly EngineCliOptions _options;
     private readonly UserDataPaths _paths;
     private readonly AssetSlotPaths _assets;
     private readonly RollingLogger _logger;
@@ -43,15 +40,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private readonly object _disconnectTimerGate = new();
 
     private readonly string? _renodeDir;
-    private readonly string? _webDistDir;
     private readonly SimRenderProcessManager _simRender;
-    private readonly LanDiscoveryService _lanDiscovery;
     private readonly SensorsBridgeCoordinator _sensors;
     private readonly McuHilSessionCoordinator _mcu;
     private readonly EngineEnvelopeRouter _router;
 
     private IClientMessenger? _messenger;
-    private LanWebServerHost? _lanWebServer;
     private CancellationTokenSource? _disconnectStopCts;
     private volatile bool _disposed;
     private int _disposeStarted;
@@ -67,12 +61,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private long _lastInputSeq;
     private readonly LobbyRules _lobbyRules = new();
     private long _relayedFrames;
-    private LanBeaconPacket? _hostedBeacon;
 
     internal IClientMessenger? Messenger => _messenger;
     internal SensorsBridgeCoordinator Sensors => _sensors;
     internal string ActiveProfileId { get { lock (_stateGate) return _activeProfileId; } }
-    internal LanBeaconPacket? HostedBeacon => _hostedBeacon;
     internal TimeSpan LastClientDisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(3);
 
     public ControlLeaseManager LeaseManager => _lease;
@@ -93,7 +85,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
     }
     public bool IsMcuHilRunning => _mcu.IsRunning;
     public double LocalRobotTimeScale => _mcu.LocalRobotTimeScale;
-    public LanWebServerHost LanWebServer => _lanWebServer ?? throw new InvalidOperationException("LanWebServer not initialized.");
     public SimRenderProcessManager SimRender => _simRender;
     public UserDataPaths Paths => _paths;
     public RollingLogger Logger => _logger;
@@ -101,7 +92,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
     public EngineSessionHost(EngineCliOptions options)
     {
-        _options = options;
         _paths = UserDataPaths.Resolve(cliConfigDir: options.ConfigDir, cliLogDir: options.LogDir);
         Directory.CreateDirectory(_paths.ConfigDir);
         Directory.CreateDirectory(_paths.LogsDir);
@@ -111,7 +101,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         _assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
         _renodeDir = EngineAssetLocator.DiscoverRenodeDir(options.RenodeDir, _paths.AppRootDir, _assets.RepoRoot);
-        _webDistDir = EngineAssetLocator.DiscoverWebDistDir(options.WebDistDir, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
         var simRenderExe = !string.IsNullOrWhiteSpace(options.SimRenderPath) && File.Exists(options.SimRenderPath)
@@ -125,16 +114,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         {
             if (_messenger is not null)
                 _ = _messenger.BroadcastAsync("render.simRenderStatus", status);
-        };
-
-        _lanDiscovery = new LanDiscoveryService(
-            _logger,
-            discoveryPort: options.LoopbackOnly ? 0 : LanDiscoveryService.DefaultDiscoveryPort,
-            loopbackOnly: options.LoopbackOnly);
-        _lanDiscovery.RoomsUpdated += rooms =>
-        {
-            if (_messenger is not null)
-                _ = _messenger.BroadcastAsync("lan.rooms", new EngineLanDiscoverPayload(MapRooms(rooms)));
         };
 
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
@@ -171,17 +150,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
         });
     }
 
-    public void AttachTransport(
-        IClientMessenger messenger,
-        Func<WebSocket, HttpContext, CancellationToken, Task> wsConnectionHandler)
+    public void AttachTransport(IClientMessenger messenger)
     {
         _messenger = messenger;
-        _lanWebServer = new LanWebServerHost(_webDistDir, _assets.AssetsRootDir, wsConnectionHandler, _logger, _engineLogs);
-        _lanWebServer.StatusChanged += status =>
-        {
-            if (_messenger is not null)
-                _ = _messenger.BroadcastAsync("lan.webServerStatus", status);
-        };
     }
 
     public EngineCapabilitiesDto BuildCapabilities(string clientKind)
@@ -194,8 +165,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
             IsElectronShell: string.Equals(clientKind, "electron", StringComparison.OrdinalIgnoreCase),
             CanRunRenodeMcu: !string.IsNullOrEmpty(_renodeDir),
             CanBridgeWslSensors: SensorRoute.Supported,
-            CanOfflineLanMdns: true,
-            CanHostLanWebServer: true,
             CanUseNativeSimRender: _simRender.IsAvailable,
             AllowDirectControlInRoom: _lobbyRules.AllowDirectControl,
             AvailableRenderBackends: backends,
@@ -214,7 +183,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
             Gpus: GpuEnumerator.Enumerate(_simRender.AdapterDetails, _simRender.ActiveAdapterIndex),
-            LanWebServer: GetLanWebServerStatus(),
             SimRender: _simRender.GetStatus(),
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
@@ -225,7 +193,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         Match: BuildMatchSnapshot(),
         McuBoards: GetMcuBoardsSnapshot(),
         Sensors: GetSensorsStatus(),
-        LanWebServer: GetLanWebServerStatus(),
         SimRender: _simRender.GetStatus(),
         SystemUserName: ResolveSystemUserName());
 
@@ -234,9 +201,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         var userName = Environment.UserName?.Trim();
         return string.IsNullOrEmpty(userName) ? null : userName;
     }
-
-    public LanWebServerStatusDto GetLanWebServerStatus() =>
-        _lanWebServer?.GetStatus() ?? new LanWebServerStatusDto(false, 0, [], 0);
 
     public IReadOnlyList<McuBoardTelemetryDto> GetMcuBoardsSnapshot() => _mcu.GetBoardsSnapshot();
     public SensorsBridgeStatusDto GetSensorsStatus() => _sensors.GetStatus();
@@ -690,88 +654,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: synced), excludeClientId: senderClientId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleLanDiscoverAsync(string clientId, LanDiscoverRequestPayload? req, string? reqId, CancellationToken ct)
-    {
-        var lanVisible = (req?.LanVisible ?? true) && !_options.LoopbackOnly;
-        _lanDiscovery.StartListening(lanVisible);
-        var rooms = MapRooms(_lanDiscovery.GetDiscoveredRooms());
-        await SendReplyAsync(clientId, "lan.rooms", new EngineLanDiscoverPayload(rooms), reqId, ct).ConfigureAwait(false);
-    }
-
-    internal void HandleLanHostRoom(LanHostRoomPayload? req)
-    {
-        if (req is null) return;
-        var mapId = ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var parsedMap) ? parsedMap : _arenaMapId;
-        var lanWebStatus = _lanWebServer?.GetStatus();
-        var effectivePort = req.Port > 0
-            ? req.Port
-            : (lanWebStatus is { Enabled: true, Port: > 0 } ? lanWebStatus.Port : EngineProtocolConstants.DefaultPort);
-        var packet = new LanBeaconPacket(
-            Magic: "SIMMASTER",
-            RoomId: string.IsNullOrWhiteSpace(req.RoomId) ? Guid.NewGuid().ToString("N")[..8] : req.RoomId.Trim(),
-            RoomName: string.IsNullOrWhiteSpace(req.RoomName) ? "SimMaster LAN Room" : req.RoomName.Trim(),
-            Port: effectivePort,
-            MapId: mapId,
-            Format: ArenaMapMetadata.GetLockedFormat(mapId),
-            MemberCount: Math.Max(1, req.MemberCount),
-            HostPid: Environment.ProcessId,
-            SentUnixMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            HasPassword: req.HasPassword,
-            RoomCode: req.RoomCode ?? string.Empty);
-
-        _hostedBeacon = packet;
-        _lanDiscovery.StartBroadcasting(() => _hostedBeacon, lanVisible: req.LanVisible && !_options.LoopbackOnly);
-        _lanWebServer?.SetHostedRoomInfo(BuildHostedLanRoomInfo(packet, req));
-    }
-
-    internal void HandleLanStopHost()
-    {
-        _hostedBeacon = null;
-        _lanDiscovery.StopBroadcasting();
-        _lanWebServer?.SetHostedRoomInfo(null);
-    }
-
-    private LanRoomInfoPayload BuildHostedLanRoomInfo(LanBeaconPacket packet, LanHostRoomPayload req)
-    {
-        string venueId;
-        lock (_stateGate) venueId = _venueId;
-        var formatLabel = !string.IsNullOrWhiteSpace(req.Format)
-            ? req.Format.Trim()
-            : packet.Format switch
-            {
-                MatchFormat.Rmuc7v7 => "7V7",
-                MatchFormat.Rmul3v3 => "3V3",
-                MatchFormat.Rmul1v1 => "1V1",
-                _ => "LAB"
-            };
-        var maxMembers = packet.Format switch
-        {
-            MatchFormat.Rmuc7v7 => 14,
-            MatchFormat.Rmul3v3 => 6,
-            MatchFormat.Rmul1v1 => 2,
-            _ => 14
-        };
-        var activeClientId = _lease.GetStateForClient(string.Empty).ActiveControllerClientId;
-        return new LanRoomInfoPayload(
-            RoomId: packet.RoomId,
-            RoomCode: string.IsNullOrWhiteSpace(packet.RoomCode) ? "000000" : packet.RoomCode.Trim(),
-            RoomName: packet.RoomName,
-            HostName: ResolveSystemUserName() ?? "SimMaster Host",
-            HostPeerId: string.IsNullOrWhiteSpace(activeClientId) ? "lan-host" : activeClientId,
-            ArenaId: ArenaMapMetadata.GetArenaIdString(packet.MapId),
-            VenueId: venueId,
-            Format: formatLabel,
-            MemberCount: packet.MemberCount,
-            PlayerCount: packet.MemberCount,
-            MaxMembers: maxMembers,
-            HasPassword: packet.HasPassword,
-            AllowDirectControl: _lobbyRules.AllowDirectControl,
-            Source: "lan-ws",
-            LanPort: packet.Port,
-            AppVersion: EngineProtocolConstants.EngineVersion,
-            LastSeenMs: packet.SentUnixMs);
-    }
-
     internal async Task HandleNetRelayFrameAsync(string senderClientId, EngineNetRelayPayload? relay, CancellationToken ct)
     {
         if (relay is null || relay.Channel is < 0 or > 3 || string.IsNullOrEmpty(relay.DataBase64))
@@ -799,13 +681,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await SendReplyAsync(clientId, "render.simRenderStatus", status, reqId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleLanWebServerToggleAsync(string clientId, LanWebServerTogglePayload? req, string? reqId, CancellationToken ct)
-    {
-        if (req is null || _lanWebServer is null) return;
-        var status = await _lanWebServer.ToggleAsync(req.Enabled, req.Port, ct).ConfigureAwait(false);
-        await SendReplyAsync(clientId, "lan.webServerStatus", status, reqId, ct).ConfigureAwait(false);
-    }
-
     internal async Task HandleLogsBundleRequestAsync(string clientId, string? reqId, CancellationToken ct)
     {
         var engineFile = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "SimMasterEngine_*.log");
@@ -824,13 +699,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _messenger is null ? Task.CompletedTask : _messenger.SendToClientAsync(clientId, type, payload, reqId, ct);
 
     private MatchSnapshotDto BuildMatchSnapshot() { lock (_stateGate) return _matchSnapshot; }
-
-    private static IReadOnlyList<RoomDirectoryEntryDto> MapRooms(IReadOnlyList<DiscoveredLanRoom> rooms) =>
-        rooms.Select(r => new RoomDirectoryEntryDto(
-            r.RoomId, r.RoomCode, r.RoomName, r.HostIp, ArenaMapMetadata.GetArenaIdString(r.MapId), "default_studio",
-            r.Format switch { MatchFormat.Rmuc7v7 => "7V7", MatchFormat.Rmul3v3 => "3V3", MatchFormat.Rmul1v1 => "1V1", _ => "LAB" },
-            r.MemberCount, r.Format switch { MatchFormat.Rmuc7v7 => 14, MatchFormat.Rmul3v3 => 6, MatchFormat.Rmul1v1 => 2, _ => 14 },
-            r.HasPassword, true, "mdns-offline", r.HostIp, r.Port, null, r.LastSeenUtc.ToUnixTimeMilliseconds())).ToArray();
 
     public void LogInfo(string category, string message) { _logger.Info(category, message); _engineLogs.AppendFormatted("INFO", category, message); }
     public void LogWarn(string category, string message) { _logger.Warn(category, message); _engineLogs.AppendFormatted("WARN", category, message); }
@@ -861,17 +729,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _mcu.CdcChannelsChanged -= OnMcuCdcChannelsChanged;
         CancelDisconnectGraceTimer();
 
-        var shutdownTasks = new List<Task>(4)
+        var shutdownTasks = new List<Task>(3)
         {
             DisposeSubsystemSafeAsync(() => _mcu.DisposeAsync(), "MCU"),
             DisposeSubsystemSafeAsync(() => _sensors.DisposeAsync(), "Sensors"),
             DisposeSubsystemSafeAsync(() => _simRender.DisposeAsync(), "SimRender")
         };
-        if (_lanWebServer is not null)
-            shutdownTasks.Add(DisposeSubsystemSafeAsync(() => _lanWebServer.DisposeAsync(), "LanWebServer"));
-
-        try { _lanDiscovery.Dispose(); }
-        catch (Exception ex) { LogWarn("SHUTDOWN", $"Error disposing LanDiscovery: {ex.Message}"); }
 
         try
         {

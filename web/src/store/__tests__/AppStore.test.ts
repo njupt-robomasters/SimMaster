@@ -35,8 +35,6 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     isElectronShell: true,
     canRunRenodeMcu: true,
     canBridgeWslSensors: true,
-    canOfflineLanMdns: true,
-    canHostLanWebServer: true,
     canUseNativeSimRender: true,
     allowDirectControlInRoom: true,
     availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
@@ -55,7 +53,6 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     { id: 'gpu-0', name: 'RTX 4090', vendor: 'NVIDIA', kind: 'discrete', isActive: true },
     { id: 'gpu-1', name: 'Intel UHD', vendor: 'Intel', kind: 'integrated' },
   ],
-  lanWebServer: { enabled: false, port: 18080, urls: [], connectedClients: 0 },
   simRender: {
     available: true,
     running: false,
@@ -166,7 +163,7 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(deferredAction).toHaveBeenCalledWith(MOCK_IDENTITY);
   });
 
-  it('merges WebRTC and mDNS offline rooms into a single sorted list without duplicates', () => {
+  it('merges WebRTC public rooms into a single sorted list without duplicates', () => {
     const webrtcRoom: RoomDirectoryEntry = {
       roomId: 'r1',
       roomCode: '123456',
@@ -182,25 +179,23 @@ describe('useAppStore capability gating & state transitions', () => {
       source: 'webrtc-public',
       lastSeenMs: 1000,
     };
-    const mdnsRoom: RoomDirectoryEntry = {
+    const otherRoom: RoomDirectoryEntry = {
       ...webrtcRoom,
-      roomId: 'lan-1',
-      roomName: 'Lab Offline Room',
-      source: 'mdns-offline',
+      roomId: 'r2',
+      roomCode: '654321',
+      roomName: 'Lab Scrim Room',
       memberCount: 2,
-      lanAddress: '192.168.1.50',
-      lanPort: 18740,
       lastSeenMs: 2000,
     };
 
     useAppStore.getState().mergeRooms([webrtcRoom]);
-    useAppStore.getState().mergeRooms([mdnsRoom, { ...webrtcRoom, memberCount: 5 }]);
+    useAppStore.getState().mergeRooms([otherRoom, { ...webrtcRoom, memberCount: 5 }]);
 
     const list = useAppStore.getState().rooms;
     expect(list).toHaveLength(2);
-    expect(list[0].source).toBe('mdns-offline');
-    expect(list[1].source).toBe('webrtc-public');
-    expect(list[1].memberCount).toBe(5);
+    expect(list[0].roomId).toBe('r1');
+    expect(list[0].memberCount).toBe(5);
+    expect(list[1].roomId).toBe('r2');
   });
 
   it('updates render imaging presets independently and invokes command bus hooks', () => {

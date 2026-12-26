@@ -427,22 +427,6 @@ public sealed record RoomSnapshot(
     public RobotParameters RobotParameters { get; init; } = new();
 }
 
-public sealed record DiscoveredLanRoom(
-    string RoomId,
-    string RoomName,
-    string HostIp,
-    int Port,
-    ArenaMapId MapId,
-    MatchFormat Format,
-    int MemberCount,
-    int HostPid,
-    DateTimeOffset LastSeenUtc,
-    bool HasPassword = false,
-    string RoomCode = "",
-    bool AllowNewJoins = true,
-    bool BroadcastInLobby = false,
-    IReadOnlyList<string>? Tags = null);
-
 public static class RoomAudioClock
 {
     public static long NextEpoch(long previous) => Math.Max(previous + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());

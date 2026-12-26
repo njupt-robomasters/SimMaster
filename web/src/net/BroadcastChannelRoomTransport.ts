@@ -89,7 +89,7 @@ function normalizePayloadBytes(raw: unknown): Uint8Array | null {
 
 /**
  * Zero-dependency same-origin `BroadcastChannel` 4-channel room transport (`simmaster-local-room-v1`).
- * Allows browser tabs on the same origin (e.g. `http://127.0.0.1:8080` or `http://192.168.x.x:18088`)
+ * Allows browser tabs on the same origin (e.g. `http://127.0.0.1:8080`)
  * to discover, authenticate, and exchange Ch0..Ch3 frames even with WAN/MQTT/Nostr/WebRTC blocked.
  */
 export class BroadcastChannelRoomTransport {

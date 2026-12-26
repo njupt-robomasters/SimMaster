@@ -180,7 +180,6 @@ function buildEngineAndHardwareCommands(
       deps.engineBridge.applyGpuPreference(quality);
     },
     restartDesktopForGpuChange: () => deps.engineBridge.restartDesktopForGpuChange(),
-    toggleLanWebServer: (enabled) => deps.engineBridge.toggleLanWebServer(enabled),
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),
@@ -957,7 +956,7 @@ function buildMultiplayerCommands(
             maxMembers: snap.format === '7V7' ? 14 : snap.format === '3V3' ? 6 : 2,
             hasPassword: Boolean(params.password),
             allowDirectControl: snap.rules.allowDirectControl,
-            source: snap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
+            source: 'webrtc-public',
             lastSeenMs: Date.now(),
           });
         }
@@ -1002,7 +1001,7 @@ function buildMultiplayerCommands(
             maxMembers: snap.maxMembers || entry.maxMembers,
             hasPassword: Boolean(password ?? entry.hasPassword),
             allowDirectControl: snap.rules?.allowDirectControl ?? entry.allowDirectControl,
-            source: snap.transportKind === 'lan-ws' ? 'lan-ws' : entry.source,
+            source: entry.source,
             lastSeenMs: Date.now(),
           });
         }
@@ -1241,7 +1240,7 @@ export async function joinRoomByCodeAndSync(
         maxMembers: snap.maxMembers || (snap.format === '7V7' ? 14 : snap.format === '3V3' ? 6 : 2),
         hasPassword: Boolean(password ?? snap.hasPassword),
         allowDirectControl: snap.rules?.allowDirectControl ?? true,
-        source: snap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
+        source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
     }
@@ -1718,7 +1717,7 @@ export function bindMultiplayerStoreSync(
         maxMembers: mpSnap.maxMembers || (mpSnap.format === '7V7' ? 14 : mpSnap.format === '3V3' ? 6 : 2),
         hasPassword: mpSnap.hasPassword,
         allowDirectControl: mpSnap.rules.allowDirectControl,
-        source: mpSnap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
+        source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
     } else if (mpSnap.status === 'idle') {

@@ -63,8 +63,6 @@ export interface LastRoomSession {
   profileId: string;
   source: RoomSourceKind;
   hostPeerId?: string;
-  lanAddress?: string;
-  lanPort?: number;
   savedAtMs: number;
 }
 
@@ -349,10 +347,9 @@ export class IdentityService {
         role: typeof p.role === 'number' ? p.role : 0,
         robotId: typeof p.robotId === 'number' ? p.robotId : 0,
         profileId: typeof p.profileId === 'string' ? p.profileId : '',
-        source: p.source ?? 'webrtc-public',
+        // Migrate any legacy persisted room source values cleanly to WebRTC signaling
+        source: 'webrtc-public',
         hostPeerId: p.hostPeerId,
-        lanAddress: p.lanAddress,
-        lanPort: p.lanPort,
         savedAtMs: p.savedAtMs,
       };
       if (fromLegacy) {

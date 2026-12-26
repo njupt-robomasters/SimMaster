@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APP_VERSION,
   FieldDevice,
   FieldOperation,
   PACKED_ROBOT_POSE_BYTES,
@@ -8,30 +7,11 @@ import {
   decodePackedRobotPose,
   encodeEnvelope,
   encodePackedRobotPose,
-  type WorldFrameMsg,
 } from '../ProtoCodec';
 import {
   MAX_REMOTE_EXTRAPOLATION_MS,
   RemoteRobotSyncAdapter,
-  type NormalizedRemoteRobotPose,
 } from '../RemoteRobotSyncAdapter';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
-import { LocalEngineClient, type EngineWebSocketLike } from '../LocalEngineClient';
-import { encodeLanChannelFrame, decodeLanChannelFrame } from '../LanWsClient';
-import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null {
-    return this.map.get(k) ?? null;
-  }
-  setItem(k: string, v: string): void {
-    this.map.set(k, v);
-  }
-  removeItem(k: string): void {
-    this.map.delete(k);
-  }
-}
 
 describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
   it('bit-accurately round-trips 22-byte PackedRobotPose (centered negative Z-up coords, smallest-three quat, velocities)', () => {
@@ -146,13 +126,13 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     const decodedEnv = decodeEnvelope(wireBytes);
     expect(decodedEnv.payload).toBe('worldFrame');
 
-    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'lan-ws', 'lan-host');
+    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'webrtc', 'peer-host');
     expect(ingested).toHaveLength(2);
 
     const red3 = adapter.getLatestRobotPose(3, 1000);
     expect(red3).not.toBeNull();
     expect(red3?.profileId).toBe('wheel_leg');
-    expect(red3?.source).toBe('lan-ws');
+    expect(red3?.source).toBe('webrtc');
     expect(red3?.position.x).toBeCloseTo(4.25, 3);
     expect(red3?.position.y).toBeCloseTo(-1.5, 3);
     expect(red3?.gimbalWorldYawRad).toBeCloseTo(0.92, 5);
@@ -350,127 +330,5 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(decodedProp.propOverride?.state?.outpostHp).toBe(900);
     const reEncodedProp = decodeEnvelope(encodeEnvelope({ propOverride: decodedProp.propOverride }));
     expect(reEncodedProp.propOverride?.state?.outpostHp).toBe(900);
-  });
-
-  it('wires UnifiedMultiplayerManager.onWorldFrame & sendLocalRobotPose cleanly for native desktop LAN-WS peers', async () => {
-    const adapter = new RemoteRobotSyncAdapter();
-    const receivedFrames: Array<{ frame: WorldFrameMsg; robots: NormalizedRemoteRobotPose[]; source: string }> = [];
-    const clientFramesSentToServer: Uint8Array[] = [];
-
-    class FakeDesktopLanWs implements EngineWebSocketLike {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-
-      constructor(_url: string) {
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-          // Native .NET host pushes a 0.13.0 WorldFrame with an articulated tunnel_sentry on Ch0 after handshake
-          setTimeout(() => {
-            const wf = adapter.buildWorldFrame({
-              serverTimeUs: 555_000_000,
-              mapId: 1,
-              robots: [
-                {
-                  robotId: 7,
-                  profileId: 'tunnel_sentry',
-                  position: { x: 2.3, y: -0.2, z: 0.05 },
-                  orientation: { x: 0, y: 0, z: 0, w: 1 },
-                  gimbalWorldYawRad: 1.1,
-                  gimbalPitchRad: -0.05,
-                  joints: { pitch1_joint: 0.9, yaw2_joint: 1.2 },
-                },
-              ],
-            });
-            const wire = encodeEnvelope({ worldFrame: wf });
-            this.onmessage?.({ data: encodeLanChannelFrame(0, wire) });
-          }, 5);
-        });
-      }
-
-      send(data: string | Uint8Array | ArrayBuffer): void {
-        if (data instanceof Uint8Array) {
-          const frame = decodeLanChannelFrame(data);
-          if (frame && frame.channel === 0) {
-            clientFramesSentToServer.push(frame.payload);
-          }
-        }
-      }
-
-      close(): void {
-        this.readyState = 3;
-      }
-    }
-
-    // Temporarily inject fake WebSocket global for joinDirectoryRoom's internal LanWsClient
-    const origWs = globalThis.WebSocket;
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeDesktopLanWs;
-
-    try {
-      const idService = new IdentityService({ storage: new MemoryStorage() });
-      await idService.createIdentity('WebPilot');
-      const mgr = new UnifiedMultiplayerManager({
-        identityService: idService,
-        localEngineClient: new LocalEngineClient(),
-      });
-
-      mgr.onWorldFrame((frame, robots, source) => {
-        receivedFrames.push({ frame, robots, source });
-      });
-
-      await mgr.joinDirectoryRoom({
-        roomId: 'lan_native_01',
-        roomCode: '123456',
-        roomName: 'Native Desktop Room',
-        hostName: 'DesktopHost',
-        arenaId: 'rmul2027_3v3',
-        venueId: 'default_studio',
-        format: '3V3',
-        memberCount: 2,
-        maxMembers: 6,
-        hasPassword: false,
-        allowDirectControl: true,
-        source: 'lan-ws',
-        lanAddress: '192.168.1.99',
-        lanPort: 18090,
-        lastSeenMs: Date.now(),
-      });
-
-      await new Promise((r) => setTimeout(r, 30));
-
-      expect(receivedFrames).toHaveLength(1);
-      expect(receivedFrames[0].source).toBe('lan-ws');
-      expect(receivedFrames[0].robots[0].robotId).toBe(7);
-      expect(receivedFrames[0].robots[0].joints.pitch1_joint).toBeCloseTo(0.9, 5);
-      expect(receivedFrames[0].robots[0].joints.uwb_joint).toBeCloseTo(-0.9, 5);
-
-      // Web client transmits its local robot pose + full wheel_leg joints back to native desktop host on Ch0
-      const sent = mgr.sendLocalRobotPose({
-        robotId: 3,
-        clientTick: 12,
-        profileId: 'wheel_leg',
-        position: { x: 4.0, y: -1.2, z: 0.22 },
-        orientation: { x: 0, y: 0, z: 0, w: 1 },
-        gimbalWorldYawRad: 0.3,
-        gimbalPitchRad: 0.05,
-        joints: { left_hip_joint: 0.33, left_knee_joint: -0.66 },
-      });
-      expect(sent).toBe(true);
-      expect(clientFramesSentToServer).toHaveLength(1);
-
-      const decodedSent = decodeEnvelope(clientFramesSentToServer[0]);
-      expect(decodedSent.payload).toBe('clientFrame');
-      expect(decodedSent.clientFrame?.profileId).toBe('wheel_leg');
-      expect(decodedSent.clientFrame?.joints).toHaveLength(10);
-      expect(APP_VERSION).toBe('0.13.0');
-
-      await mgr.dispose();
-    } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
-    }
   });
 });

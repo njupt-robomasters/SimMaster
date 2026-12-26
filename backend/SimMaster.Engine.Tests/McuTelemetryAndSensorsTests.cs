@@ -388,6 +388,70 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
+    [Fact]
+    public async Task SensorsBridgeCoordinator_CdcSerialStatusReportsRealUsbIpAttachment_AndSwitchesProtocolCleanly()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            ConfigDir = Path.Combine(_tempRoot, "sens-cfg"),
+            LogDir = Path.Combine(_tempRoot, "sens-logs"),
+            LoopbackOnly = true
+        };
+        var assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
+        var defaultProfile = EngineAssetLocator.ResolveDefaultProfileId(assets);
+
+        await using var coordinator = new SensorsBridgeCoordinator(options, assets, (_, _) => { }, (_, _) => { });
+
+        await coordinator.HandleConfigureAsync(
+            "ctrl-1",
+            new SensorsConfigurePayload(
+                Enabled: true,
+                CameraMode: "uvc-mjpeg",
+                CameraWidth: 128,
+                CameraHeight: 96,
+                CameraFps: 30,
+                CdcSerialEnabled: true,
+                UsbipPort: 0),
+            defaultProfile,
+            reqId: "cfg-1",
+            messenger: null);
+
+        var status1 = coordinator.GetStatus();
+        Assert.True(status1.Enabled);
+        Assert.True(status1.UsbipListening);
+        Assert.True(status1.UsbipPort > 0);
+        Assert.Equal("uvc-mjpeg", status1.CameraMode);
+        Assert.False(status1.CdcSerialAttached);
+
+        coordinator.AttachCdcSerial(null);
+        await coordinator.HandleConfigureAsync(
+            "ctrl-1",
+            new SensorsConfigurePayload(Enabled: true, CameraMode: "hikvision-u3v", UsbipPort: 0),
+            defaultProfile,
+            reqId: "cfg-2",
+            messenger: null);
+
+        var status2 = coordinator.GetStatus();
+        Assert.True(status2.Enabled);
+        Assert.Equal("hikvision-u3v", status2.CameraMode);
+        Assert.False(status2.CdcSerialAttached);
+
+        await coordinator.HandleConfigureAsync(
+            "ctrl-1",
+            new SensorsConfigurePayload(Enabled: false, CdcSerialEnabled: false),
+            defaultProfile,
+            reqId: "cfg-3",
+            messenger: null);
+
+        var status3 = coordinator.GetStatus();
+        Assert.False(status3.Enabled);
+        Assert.False(status3.UsbipListening);
+        Assert.False(status3.CdcSerialAttached);
+    }
+
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(id, type, payload), EngineJson.Options);

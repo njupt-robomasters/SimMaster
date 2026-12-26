@@ -16,7 +16,6 @@ import {
   type EngineWelcomePayload,
   type GpuAdapterInfo,
   type HostMigrationSnapshot,
-  type LanWebServerStatus,
   type LobbyRules,
   type LogLevel,
   type LogStorageStats,
@@ -158,13 +157,6 @@ const INITIAL_PERF_STATS: SimPerformanceStats = {
   engineBackend: 'mujoco-wasm',
 };
 
-const INITIAL_LAN_WEB_SERVER: LanWebServerStatus = {
-  enabled: false,
-  port: 18080,
-  urls: [],
-  connectedClients: 0,
-};
-
 const INITIAL_SIM_RENDER: SimRenderStatus = {
   available: false,
   running: false,
@@ -222,7 +214,6 @@ export interface AppStoreState {
   mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
-  lanWebServerStatus: LanWebServerStatus;
   simRenderStatus: SimRenderStatus;
   oscilloscopeSamples: OscilloscopeSample[];
 
@@ -320,7 +311,6 @@ export interface AppStoreState {
   updateMcuBoard: (boardId: string, patch: Partial<McuBoardTelemetry>) => void;
   setSensorsStatus: (status: SensorsBridgeStatus) => void;
   patchSensorsStatus: (patch: Partial<SensorsBridgeStatus>) => void;
-  setLanWebServerStatus: (status: LanWebServerStatus) => void;
   setSimRenderStatus: (status: SimRenderStatus) => void;
   pushOscilloscopeSample: (sample: OscilloscopeSample) => void;
   clearOscilloscopeSamples: () => void;
@@ -470,7 +460,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
     mcuBoards: [] as McuBoardTelemetry[],
     sensorsStatus: { ...DEFAULT_SENSORS_STATUS, availableWslDistros: [...DEFAULT_SENSORS_STATUS.availableWslDistros] },
-    lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
     simRenderStatus: { ...INITIAL_SIM_RENDER },
     oscilloscopeSamples: [] as OscilloscopeSample[],
     identity: null as PlayerIdentityRecord | null,
@@ -501,11 +490,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
 
 function sortRooms(list: RoomDirectoryEntry[]): RoomDirectoryEntry[] {
   return [...list].sort((a, b) => {
-    // Prefer offline LAN / local WS first when equal latency, then member count desc
-    const rank = (s: RoomDirectoryEntry['source']) => (s === 'lan-ws' ? 0 : s === 'mdns-offline' ? 1 : 2);
-    const ra = rank(a.source);
-    const rb = rank(b.source);
-    if (ra !== rb) return ra - rb;
     if (b.memberCount !== a.memberCount) return b.memberCount - a.memberCount;
     return b.lastSeenMs - a.lastSeenMs;
   });
@@ -782,7 +766,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         capabilities,
         lease: welcome.lease,
         availableGpus: welcome.gpus,
-        lanWebServerStatus: welcome.lanWebServer,
         simRenderStatus: welcome.simRender,
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
@@ -832,7 +815,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           : {}),
         mcuBoards: [],
-        lanWebServerStatus: { ...INITIAL_LAN_WEB_SERVER, urls: [] },
         simRenderStatus: { ...INITIAL_SIM_RENDER },
         sensorsStatus: { ...s.sensorsStatus, enabled: false, usbipListening: false, cdcSerialAttached: false },
         desktopSystemUsername: null,
@@ -1158,7 +1140,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sensorsStatus: { ...s.sensorsStatus, ...patch },
     })),
 
-  setLanWebServerStatus: (lanWebServerStatus) => set({ lanWebServerStatus }),
   setSimRenderStatus: (simRenderStatus) => set({ simRenderStatus }),
 
   pushOscilloscopeSample: (sample) =>

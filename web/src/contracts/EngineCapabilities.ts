@@ -13,10 +13,6 @@ export interface EngineCapabilities {
   canRunRenodeMcu: boolean;
   /** WSL/Linux USB/IP UVC/Hikvision U3V + CDC + MID-360 UDP bridge */
   canBridgeWslSensors: boolean;
-  /** Offline LAN mDNS discovery + LiteNetLib UDP */
-  canOfflineLanMdns: boolean;
-  /** Manual-toggle LAN Web Server serving dist-web + LAN WS */
-  canHostLanWebServer: boolean;
   /** Local native SimRender hot-switch via N-API shared memory */
   canUseNativeSimRender: boolean;
   /** True if direct control is permitted in current room rules */
@@ -43,8 +39,6 @@ export const DEFAULT_WEB_CAPABILITIES: EngineCapabilities = {
   isElectronShell: false,
   canRunRenodeMcu: false,
   canBridgeWslSensors: false,
-  canOfflineLanMdns: false,
-  canHostLanWebServer: false,
   canUseNativeSimRender: false,
   allowDirectControlInRoom: true,
   availableRenderBackends: ['three-webgpu', 'three-webgl2'],

@@ -43,7 +43,6 @@ import {
   type PeerPathDiagnosis,
   type WebRtcRoomTransportOptions,
 } from '../WebRtcRoomTransport';
-import { LanWsClient } from '../LanWsClient';
 import type { InboundRoomMetaMember } from './multiplayerStateSync';
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
@@ -58,7 +57,7 @@ export type AuthFrameMessage =
 
 export interface PeerAuthContext {
   isHost: boolean;
-  transportKind: 'none' | 'webrtc' | 'lan-ws';
+  transportKind: 'none' | 'webrtc';
   roomId: string | null;
   roomCode: string | null;
   allowDirectControl: boolean;
@@ -77,7 +76,7 @@ export interface PeerAuthContext {
 
 export interface InboundTransportDispatchContext {
   isHost: boolean;
-  transportKind: 'none' | 'webrtc' | 'lan-ws';
+  transportKind: 'none' | 'webrtc';
   localArenaId: ArenaId;
   authorityEpoch: number;
   engineConnected: boolean;
@@ -238,50 +237,6 @@ export async function openWebRtcRoomTransport(params: {
   return transport;
 }
 
-export async function openLanWsClient(params: {
-  lanAddress: string;
-  lanPort: number;
-  wsPath?: string;
-  autoReconnect?: boolean;
-  identity: LocalIdentityRecord;
-  roomCode: string;
-  localEngineConnected: boolean;
-  clientId: string;
-  onChannelFrame: (channel: DataChannelIndex, payload: Uint8Array) => void;
-  onRttUpdate: (rttMs: number) => void;
-  onReconnected?: (client: LanWsClient) => void;
-  onDisconnected: (client: LanWsClient, err?: string) => void;
-}): Promise<LanWsClient> {
-  const lanClient = new LanWsClient(
-    {
-      ...(params.wsPath ? { wsPath: params.wsPath } : {}),
-      ...(params.autoReconnect ? { autoReconnect: true } : {}),
-    },
-    {
-      onChannelFrame: params.onChannelFrame,
-      onRttUpdate: params.onRttUpdate,
-      onReconnected: () => {
-        lanClient.sendControl('lan.join', { roomCode: params.roomCode });
-        lanClient.sendEnvelope(
-          buildHelloReqPayload(params.identity, params.roomCode, params.localEngineConnected, params.clientId),
-          3,
-        );
-        params.onReconnected?.(lanClient);
-      },
-      onStateChange: (state, err) => {
-        if (state === 'disconnected') params.onDisconnected(lanClient, err);
-      },
-    },
-  );
-  await lanClient.connect(params.lanAddress, params.lanPort);
-  lanClient.sendControl('lan.join', { roomCode: params.roomCode });
-  lanClient.sendEnvelope(
-    buildHelloReqPayload(params.identity, params.roomCode, params.localEngineConnected, params.clientId),
-    3,
-  );
-  return lanClient;
-}
-
 /**
  * Manages Ch3 `HelloReq/HelloResp` handshake validation, `SMA1` anti-impersonation auth,
  * and inbound transport frame routing across Ch0..Ch3.
@@ -321,7 +276,6 @@ export class PeerAuthProtocol {
     peerId: string,
   ): boolean {
     if (ctx.isHost) return false;
-    if (ctx.transportKind === 'lan-ws') return peerId === 'lan-host';
     return Boolean(authCtx.actingHostPeerId && peerId === authCtx.actingHostPeerId);
   }
 
@@ -331,7 +285,6 @@ export class PeerAuthProtocol {
     peerId: string,
   ): boolean {
     if (ctx.isHost) return false;
-    if (ctx.transportKind === 'lan-ws') return peerId === 'lan-host';
     // Before an acting host is established, accept initial handshake rejection/response from the responding peer;
     // once an acting host is established, strictly reject forged responses from non-host peers.
     return !authCtx.actingHostPeerId || peerId === authCtx.actingHostPeerId;
@@ -412,7 +365,7 @@ export class PeerAuthProtocol {
     if (isRejected && payloadKind !== 'helloReq') return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
-    const syncSource: RemoteSyncSource = ctx.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
+    const syncSource: RemoteSyncSource = 'webrtc';
 
     // Validate ClientFrame seat ownership BEFORE relaying to Desktop Engine or ingesting into remoteSync:
     // a peer may ONLY update the exact combat robotId it CURRENTLY owns in room.members!
@@ -511,7 +464,7 @@ export class PeerAuthProtocol {
       const metaRes = ctx.acceptRoomMeta(envelope.roomMeta, ctx.authorityEpoch);
       if (!metaRes.accepted) return;
       const mergedMembers = metaRes.members
-        ? mergeRoomMetaMembers(authCtx.members, metaRes.members, ctx.transportKind === 'lan-ws')
+        ? mergeRoomMetaMembers(authCtx.members, metaRes.members)
         : undefined;
       ctx.applyRoomMeta?.({
         ...(metaRes.arenaChanged !== undefined ? { arenaChanged: metaRes.arenaChanged } : {}),
@@ -794,7 +747,6 @@ export class PeerAuthProtocol {
 function mergeRoomMetaMembers(
   existing: readonly RoomMemberView[],
   incoming: readonly InboundRoomMetaMember[],
-  isLanWs: boolean,
 ): RoomMemberView[] {
   const byPeer = new Map<string, RoomMemberView>();
   const byPublicId = new Map<string, RoomMemberView>();
@@ -819,7 +771,7 @@ function mergeRoomMetaMembers(
       ...prev,
       ...m,
       profileId: resolvedProfileId,
-      connectionPath: isLanWs ? m.connectionPath : prev.connectionPath,
+      connectionPath: prev.connectionPath,
       rttMs: prev.rttMs >= 0 ? prev.rttMs : m.rttMs,
       isOriginalOwner: prev.isOriginalOwner ?? m.isOriginalOwner,
       isActingHost: m.isActingHost,

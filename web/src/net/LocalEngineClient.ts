@@ -14,7 +14,6 @@ import {
   type EngineCapabilities,
   type EngineControlTakeoverReq,
   type EngineHelloPayload,
-  type EngineLanDiscoverPayload,
   type EngineLogsBundleResp,
   type EngineNetRelayPayload,
   type EngineSimInputPayload,
@@ -22,8 +21,6 @@ import {
   type EngineStatePushPayload,
   type EngineWelcomePayload,
   type GpuAdapterInfo,
-  type LanHostRoomPayload,
-  type LanWebServerStatus,
   type LocalEngineEnvelope,
   type MatchSnapshot,
   type McuBatteryTelemetry,
@@ -39,7 +36,6 @@ import {
   type McuTriggerHitPayload,
   type McuVt13Payload,
   type QuatTuple,
-  type RoomDirectoryEntry,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SightGraphicPrimitive,
@@ -312,12 +308,10 @@ export interface LocalEngineSnapshot {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  lanWebServer: LanWebServerStatus | null;
   simRender: SimRenderStatus | null;
   sensors: SensorsBridgeStatus | null;
   mcuBoards: McuBoardTelemetry[];
   mcuHilStatus: McuHilStatusPayload | null;
-  lanRooms: RoomDirectoryEntry[];
   lastError: string | null;
 }
 
@@ -466,7 +460,6 @@ export class LocalEngineClient {
   private latestMcuHilPose: McuHilPosePayload | null = null;
   private readonly stateListeners = new Set<(snap: LocalEngineSnapshot) => void>();
   private readonly relayListeners = new Set<(ev: InboundNetRelayEvent) => void>();
-  private readonly lanRoomsListeners = new Set<(rooms: RoomDirectoryEntry[]) => void>();
   private readonly statePushListeners = new Set<(push: EngineStatePushPayload) => void>();
   private readonly mcuHilStatusListeners = new Set<(status: McuHilStatusPayload) => void>();
   private readonly mcuHilPoseListeners = new Set<(pose: McuHilPosePayload) => void>();
@@ -493,12 +486,10 @@ export class LocalEngineClient {
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       gpus: [],
-      lanWebServer: null,
       simRender: null,
       sensors: null,
       mcuBoards: [],
       mcuHilStatus: null,
-      lanRooms: [],
       lastError: null,
     };
   }
@@ -513,7 +504,6 @@ export class LocalEngineClient {
       mcuHilStatus: this.snapshot.mcuHilStatus
         ? { ...this.snapshot.mcuHilStatus, boards: [...this.snapshot.mcuHilStatus.boards] }
         : null,
-      lanRooms: [...this.snapshot.lanRooms],
     };
   }
 
@@ -558,13 +548,6 @@ export class LocalEngineClient {
     this.relayListeners.add(listener);
     return () => {
       this.relayListeners.delete(listener);
-    };
-  }
-
-  onLanRooms(listener: (rooms: RoomDirectoryEntry[]) => void): () => void {
-    this.lanRoomsListeners.add(listener);
-    return () => {
-      this.lanRoomsListeners.delete(listener);
     };
   }
 
@@ -861,12 +844,10 @@ export class LocalEngineClient {
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       gpus: [],
-      lanWebServer: null,
       simRender: null,
       sensors: null,
       mcuBoards: [],
       mcuHilStatus: null,
-      lanRooms: [],
     });
   }
 
@@ -910,15 +891,6 @@ export class LocalEngineClient {
     }
   }
 
-  async toggleLanWebServer(enabled: boolean, port?: number): Promise<LanWebServerStatus> {
-    const status = await this.sendRequest<
-      { enabled: boolean; port?: number },
-      LanWebServerStatus
-    >('lan.webServerToggle', { enabled, ...(port !== undefined ? { port } : {}) });
-    this.updateSnapshot({ lanWebServer: status });
-    return status;
-  }
-
   async configureSimRender(
     config: EngineSimRenderConfigurePayload
   ): Promise<SimRenderStatus> {
@@ -934,19 +906,6 @@ export class LocalEngineClient {
     return this.sendRequest<Record<string, never>, EngineLogsBundleResp>('logs.bundleRequest', {});
   }
 
-  async requestLanDiscovery(): Promise<RoomDirectoryEntry[]> {
-    const resp = await this.sendRequest<Record<string, never>, EngineLanDiscoverPayload>(
-      'lan.discover',
-      {}
-    );
-    const rooms = Array.isArray(resp?.rooms) ? resp.rooms : [];
-    this.updateSnapshot({ lanRooms: rooms });
-    for (const listener of this.lanRoomsListeners) {
-      listener(rooms);
-    }
-    return rooms;
-  }
-
   /**
    * Relays an inbound WebRTC binary frame to the local authoritative engine host.
    */
@@ -957,14 +916,6 @@ export class LocalEngineClient {
       dataBase64: bytesToBase64(data),
     };
     return this.sendEnvelope({ type: 'net.relayFrame', payload });
-  }
-
-  lanHostRoom(payload: LanHostRoomPayload): boolean {
-    return this.sendEnvelope({ type: 'lan.hostRoom', payload });
-  }
-
-  lanStopHost(): boolean {
-    return this.sendEnvelope({ type: 'lan.stopHost', payload: {} });
   }
 
   async sensorsWslList(): Promise<SensorsWslListResponse> {
@@ -1292,24 +1243,9 @@ export class LocalEngineClient {
         }
         break;
       }
-      case 'lan.webServerStatus': {
-        if (payload && typeof payload === 'object') {
-          this.applyStatePush({ lanWebServer: payload as LanWebServerStatus });
-        }
-        break;
-      }
       case 'render.simRenderStatus': {
         if (payload && typeof payload === 'object') {
           this.applyStatePush({ simRender: payload as SimRenderStatus });
-        }
-        break;
-      }
-      case 'lan.rooms': {
-        const discover = payload as EngineLanDiscoverPayload;
-        const rooms = Array.isArray(discover?.rooms) ? discover.rooms : [];
-        this.updateSnapshot({ lanRooms: rooms });
-        for (const listener of this.lanRoomsListeners) {
-          listener(rooms);
         }
         break;
       }
@@ -1346,7 +1282,6 @@ export class LocalEngineClient {
     this.updateSnapshot({
       ...(push.mcuBoards ? { mcuBoards: push.mcuBoards } : {}),
       ...(push.sensors ? { sensors: push.sensors } : {}),
-      ...(push.lanWebServer ? { lanWebServer: push.lanWebServer } : {}),
       ...(push.simRender ? { simRender: push.simRender } : {}),
       ...(nextSystemUserName ? { systemUserName: nextSystemUserName } : {}),
     });
@@ -1414,7 +1349,6 @@ export class LocalEngineClient {
       capabilities: mergedCaps,
       lease: welcome.lease,
       gpus: Array.isArray(welcome.gpus) ? welcome.gpus : [],
-      lanWebServer: welcome.lanWebServer ?? null,
       simRender: welcome.simRender ?? null,
       sensors: welcome.sensors ?? null,
       mcuBoards: Array.isArray(welcome.mcuBoards) ? welcome.mcuBoards : [],

@@ -287,23 +287,6 @@ export function buildJoinWebRtcSnapshotPatch(
   };
 }
 
-export function buildLanJoinSnapshotPatch(
-  entry: RoomDirectoryEntry, rules: LobbyRules, seatEligibility: SeatEligibility,
-): Partial<MultiplayerSnapshot> {
-  return {
-    status: 'joining', isHost: false, transportKind: 'lan-ws',
-    roomId: entry.roomId, roomCode: entry.roomCode, roomName: entry.roomName,
-    shareCode: /^\d{6}$/.test(entry.roomCode) ? encodeRoomShareCode(entry.roomCode) : null,
-    arenaId: entry.arenaId, venueId: entry.venueId, format: entry.format,
-    maxMembers: entry.maxMembers, hasPassword: Boolean(entry.hasPassword), allowJoin: true, publicVisible: false,
-    rules, seatEligibility, localConnectionPath: 'offline-lan', lastError: null,
-    metaRevision: 0,
-    arenaEpoch: 0,
-    startingFormations: createDefaultMatchFormations(),
-    propStates: [],
-  };
-}
-
 export function buildIdleSnapshotPatch(
   hostMigration: HostMigrationSnapshot,
   capabilities?: EngineCapabilities,
@@ -751,7 +734,7 @@ export class MultiplayerStateSync {
               isAdmin: Boolean(m.isAdmin || m.isOwner),
               isOnline: m.isOnline !== false,
               isVerifiedIdentity: Boolean(m.accountId),
-              connectionPath: m.isOwner ? 'offline-lan' : 'lan-direct',
+              connectionPath: 'lan-direct',
               rttMs: -1,
               hasLocalEngine: m.platformKind === 'desktop',
             };

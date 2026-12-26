@@ -1,7 +1,5 @@
 import React from 'react';
-import type { PeerConnectionPath, RoomSourceKind } from '@/contracts';
-
-export type LobbySourceFilter = 'all' | 'webrtc' | 'lan';
+import type { PeerConnectionPath } from '@/contracts';
 
 const CRITICAL_TRANSPORT_ERROR_RE =
   /econnrefused|connection\s+refused|econnreset|connection\s+reset|failed\s+to\s+fetch|networkerror|network\s+request\s+failed|err_network|err_internet_disconnected|timeout|timed\s+out|etimedout|disconnected|websocket|socket.*closed|connection\s+closed|not\s+connected|no\s+room\s+transport|datachannel|ice.*fail|网络异常|网络连接|网络请求失败|连接超时|请求超时|连接已断开|无法连接|联机通道初始化失败|服务端暂时不可用/i;
@@ -29,30 +27,6 @@ export function classifyLobbyActionErrorKind(err: unknown): 'warning' | 'error' 
 export function formatArenaBadge(format: string, isEn: boolean): string {
   if (format === 'LAB') return isEn ? 'Flat' : '平地';
   return format;
-}
-
-export function RoomSourceBadge({
-  source,
-  isEn,
-}: {
-  source: RoomSourceKind;
-  isEn: boolean;
-}) {
-  if (source === 'webrtc-public') {
-    return null;
-  }
-  if (source === 'lan-ws') {
-    return (
-      <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#38BDF8]/16 text-[#BAE6FD] border border-[#38BDF8]/45">
-        {isEn ? 'LAN Direct' : '局域网直连'}
-      </span>
-    );
-  }
-  return (
-    <span className="px-1.5 py-0.5 text-[10px] sm-mono leading-none rounded-[2px] bg-[#2ECC71]/16 text-[#7CF0A8] border border-[#2ECC71]/45">
-      {isEn ? 'LAN Match' : '局域网联机'}
-    </span>
-  );
 }
 
 const TRANSPORT_BADGE_MAP: Record<
@@ -83,11 +57,6 @@ const TRANSPORT_BADGE_MAP: Record<
     zh: '中继加速',
     en: 'Relayed',
     cls: 'bg-[#F4A261]/16 text-[#FAD48E] border-[#F4A261]/45',
-  },
-  'offline-lan': {
-    zh: '局域网联机',
-    en: 'LAN Match',
-    cls: 'bg-[#2ECC71]/16 text-[#7CF0A8] border-[#2ECC71]/45',
   },
   connecting: {
     zh: '连接中',

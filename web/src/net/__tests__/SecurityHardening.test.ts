@@ -35,8 +35,7 @@ import {
 } from '../multiplayer/multiplayerStateSync';
 import { createInitialMultiplayerSnapshot } from '../multiplayer/roomShareAndDirectory';
 import { RemoteRobotSyncAdapter } from '../RemoteRobotSyncAdapter';
-import { LocalEngineClient, type EngineWebSocketLike } from '../LocalEngineClient';
-import { encodeLanChannelFrame } from '../LanWsClient';
+import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 
 class MemoryStorage implements StorageLike {
@@ -435,74 +434,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     await goodMgr.dispose();
     await hostMgr.dispose();
   });
-
-  it('syncs arenaId and format cleanly on lan-ws from authoritative lan-host roomMeta', async () => {
-    class FakeLanMetaWs implements EngineWebSocketLike {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-      constructor(_url: string) {
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-          setTimeout(() => {
-            const meta = encodeEnvelope({
-              roomMeta: {
-                roomId: 'lan-room-1',
-                roomName: 'LAN 7V7 Final',
-                mapId: 'rmuc2027_7v7',
-                format: '7V7',
-                revision: 2,
-              },
-            });
-            this.onmessage?.({ data: encodeLanChannelFrame(3, meta) });
-          }, 5);
-        });
-      }
-      send(): void {}
-      close(): void {
-        this.readyState = 3;
-      }
-    }
-
-    const origWs = globalThis.WebSocket;
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeLanMetaWs;
-    try {
-      const idSvc = new IdentityService({ storage: new MemoryStorage() });
-      await idSvc.createIdentity('LanGuest');
-      const mgr = new UnifiedMultiplayerManager({
-        identityService: idSvc,
-        localEngineClient: new LocalEngineClient(),
-      });
-      await mgr.joinDirectoryRoom({
-        roomId: 'lan-room-1',
-        roomCode: '000000',
-        roomName: 'LAN Default',
-        hostName: '192.168.1.5',
-        arenaId: 'rmul2027_3v3',
-        venueId: 'default_studio',
-        format: '3V3',
-        memberCount: 1,
-        maxMembers: 14,
-        hasPassword: false,
-        allowDirectControl: true,
-        source: 'lan-ws',
-        lanAddress: '192.168.1.5',
-        lanPort: 18090,
-        lastSeenMs: Date.now(),
-      });
-      await new Promise((r) => setTimeout(r, 30));
-      expect(mgr.getSnapshot().arenaId).toBe('rmuc2027_7v7');
-      expect(mgr.getSnapshot().format).toBe('7V7');
-      expect(mgr.getSnapshot().roomName).toBe('LAN 7V7 Final');
-      await mgr.dispose();
-    } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
-    }
-  });
 });
 
 // ============================================================================
@@ -756,7 +687,7 @@ describe('SEC-5: Malformed Checkpoint Resilience (Zero TypeError / Prototype Pol
   it('safely handles malformed checkpoints missing arrays or carrying prototype-pollution payloads without throwing', async () => {
     const sync = new MultiplayerStateSync();
     const remoteSync = new RemoteRobotSyncAdapter();
-    const baseSnap = createInitialMultiplayerSnapshot([], DEFAULT_WEB_CAPABILITIES, {
+    const baseSnap = createInitialMultiplayerSnapshot(DEFAULT_WEB_CAPABILITIES, {
       originalHostPublicId: null,
       originalHostPeerId: null,
       actingHostPeerId: null,

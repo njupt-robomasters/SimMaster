@@ -669,10 +669,6 @@ function startEmbeddedEngineIfAvailable() {
   if (fs.existsSync(path.join(bundledRenodeDir, renodeBin))) {
     childArgs.push('--renode-dir', bundledRenodeDir);
   }
-  const bundledWebDir = path.join(resourcesPath, 'app', 'web');
-  if (fs.existsSync(path.join(bundledWebDir, 'index.html'))) {
-    childArgs.push('--web-dist-dir', bundledWebDir);
-  }
   const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
   if (
     fs.existsSync(path.join(bundledAssetsDir, 'manifest.json')) ||

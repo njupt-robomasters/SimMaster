@@ -162,14 +162,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.network.turnSecretLabel': '静态共享密钥',
   'web.network.turnTtlLabel': '有效期（秒）',
   'web.network.stunUrlsLabel': 'STUN 服务器（逗号分隔）',
-  'web.network.lanShareTitle': '局域网网页共享',
-  'web.network.lanShareToggle': '开启局域网网页共享 (端口 {0})',
-  'web.network.lanShareDesc': '同局域网设备可通过浏览器直接访问并联机',
-  'web.network.lanShareClients': '局域网地址 · 已接入 {0} 台客户端',
-  'web.network.lanShareCopyTitle': '复制局域网地址',
-  'web.network.lanShareCopiedToast': '已复制局域网访问地址',
-  'web.network.lanShareOffHint': '开启后将生成局域网访问地址与二维码',
-  'web.network.lanShareEnginePending': '桌面引擎就绪后可开启局域网网页共享',
 };
 
 export const BUILTIN_FALLBACK_EN: Record<string, string> = {
@@ -333,14 +325,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.network.turnSecretLabel': 'Static Shared Secret',
   'web.network.turnTtlLabel': 'TTL (seconds)',
   'web.network.stunUrlsLabel': 'STUN Servers (comma-separated)',
-  'web.network.lanShareTitle': 'LAN Web Sharing',
-  'web.network.lanShareToggle': 'Enable LAN Web Sharing (Port {0})',
-  'web.network.lanShareDesc': 'Devices on the same LAN can join directly via browser',
-  'web.network.lanShareClients': 'LAN URLs · {0} clients connected',
-  'web.network.lanShareCopyTitle': 'Copy LAN URL',
-  'web.network.lanShareCopiedToast': 'Copied LAN URL',
-  'web.network.lanShareOffHint': 'Generates LAN URLs and QR code when enabled',
-  'web.network.lanShareEnginePending': 'Available once the local desktop engine is ready',
 };
 
 export const BUILTIN_FALLBACK_DICTIONARIES: Record<SupportedLanguage, Record<string, string>> = {

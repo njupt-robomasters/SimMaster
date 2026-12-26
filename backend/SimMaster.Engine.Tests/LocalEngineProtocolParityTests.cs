@@ -124,6 +124,10 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
             "mcu.startSession",
             "mcu.stopSession",
             "sim.matchSnapshot",
+            "lan.discover",
+            "lan.hostRoom",
+            "lan.stopHost",
+            "lan.webServerToggle",
             "lan.webserver.toggle",
             "simrender.configure",
             "logs.bundle"
@@ -145,9 +149,33 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     {
         var repoRoot = TestPaths.FindRepoRoot();
 
-        // Dead files removed from SimMaster.Core
+        // Dead files removed from SimMaster.Core and SimMaster.Engine
         Assert.False(File.Exists(Path.Combine(repoRoot, "backend", "SimMaster.Core", "ArenaTunnel.cs")));
         Assert.False(File.Exists(Path.Combine(repoRoot, "backend", "SimMaster.Core", "TaskExtensions.cs")));
+        Assert.False(File.Exists(Path.Combine(repoRoot, "backend", "SimMaster.Engine", "Services", "LanDiscoveryService.cs")));
+        Assert.False(File.Exists(Path.Combine(repoRoot, "backend", "SimMaster.Engine", "Services", "LanWebServerHost.cs")));
+
+        // Engine binds loopback-only: zero mDNS (5353), LAN web server (18088), multicast, or wildcard 0.0.0.0 binds
+        // outside the explicit WSL2 sensor bridge coordinator.
+        var engineSrcDir = Path.Combine(repoRoot, "backend", "SimMaster.Engine");
+        foreach (var csFile in Directory.EnumerateFiles(engineSrcDir, "*.cs", SearchOption.AllDirectories))
+        {
+            var fileName = Path.GetFileName(csFile);
+            if (string.Equals(fileName, "SensorsBridgeCoordinator.cs", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var src = File.ReadAllText(csFile);
+            Assert.DoesNotContain("IPAddress.Any", src, StringComparison.Ordinal);
+            Assert.DoesNotContain("0.0.0.0", src, StringComparison.Ordinal);
+            Assert.DoesNotContain("MulticastOption", src, StringComparison.Ordinal);
+            Assert.DoesNotContain("224.0.0.251", src, StringComparison.Ordinal);
+            Assert.DoesNotContain("18088", src, StringComparison.Ordinal);
+            Assert.DoesNotContain("5353", src, StringComparison.Ordinal);
+        }
+
+        // Capabilities DTO exposes neither mDNS nor embedded LAN web server flags
+        var capProps = typeof(EngineCapabilitiesDto).GetProperties().Select(p => p.Name).ToArray();
+        Assert.DoesNotContain(capProps, p => p.Contains("Mdns", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(capProps, p => p.Contains("LanWebServer", StringComparison.OrdinalIgnoreCase));
 
         // Gate 1: No WheelLeg* properties on AssetSlotPaths
         var assetProps = typeof(AssetSlotPaths).GetProperties().Select(p => p.Name).ToArray();

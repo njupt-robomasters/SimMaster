@@ -6,12 +6,11 @@ export type PeerConnectionPath =
   | 'ipv6-direct'
   | 'ipv4-stun'
   | 'turn-relay'
-  | 'offline-lan'
   | 'connecting';
 
 export type DataChannelIndex = 0 | 1 | 2 | 3;
 
-export type RoomSourceKind = 'webrtc-public' | 'mdns-offline' | 'lan-ws';
+export type RoomSourceKind = 'webrtc-public';
 
 export interface RoomDirectoryEntry {
   roomId: string;
@@ -26,9 +25,6 @@ export interface RoomDirectoryEntry {
   hasPassword: boolean;
   allowDirectControl: boolean;
   source: RoomSourceKind;
-  /** Optional direct LAN host address for offline mDNS or LAN WS rooms */
-  lanAddress?: string;
-  lanPort?: number;
   rttMs?: number;
   lastSeenMs: number;
 }

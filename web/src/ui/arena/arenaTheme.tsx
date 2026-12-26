@@ -584,14 +584,6 @@ export function formatConnectionPath(path: PeerConnectionPath): ConnectionPathMe
         bg: 'rgba(230, 57, 70, 0.16)',
         border: 'rgba(244, 162, 97, 0.55)',
       };
-    case 'offline-lan':
-      return {
-        label: '离线 LAN',
-        shortLabel: '离线LAN',
-        color: '#36D97C',
-        bg: 'rgba(54, 217, 124, 0.16)',
-        border: 'rgba(54, 217, 124, 0.45)',
-      };
     default:
       return {
         label: '连接中',

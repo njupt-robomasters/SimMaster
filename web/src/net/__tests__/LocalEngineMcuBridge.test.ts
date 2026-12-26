@@ -61,8 +61,6 @@ function createFakeLocalEngineWs() {
             localEngineConnected: true,
             canRunRenodeMcu: true,
             canBridgeWslSensors: true,
-            canOfflineLanMdns: true,
-            canHostLanWebServer: true,
           },
           lease: {
             activeControllerClientId: String(env.payload.clientId ?? 'cli-1'),
@@ -73,7 +71,6 @@ function createFakeLocalEngineWs() {
             leaseEpoch: 1,
           },
           gpus: [],
-          lanWebServer: { enabled: false, port: 18088, urls: [], connectedClients: 0 },
           simRender: {
             available: false,
             running: false,

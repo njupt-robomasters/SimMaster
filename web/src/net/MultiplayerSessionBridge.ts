@@ -1338,8 +1338,7 @@ export class MultiplayerSessionBridge {
     }
 
     const actingHost = snap.hostMigration.actingHostPeerId;
-    const isAuthoritativeHost =
-      snap.transportKind === 'lan-ws' ? senderPeerId === 'lan-host' : Boolean(actingHost && senderPeerId === actingHost);
+    const isAuthoritativeHost = Boolean(actingHost && senderPeerId === actingHost);
     if (!isAuthoritativeHost) return;
     this.session.applyPropPoseState(prop);
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());

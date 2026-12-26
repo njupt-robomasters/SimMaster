@@ -22,7 +22,7 @@ export const DEFAULT_STALE_THRESHOLD_MS = 1000;
 
 const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
 
-export type RemoteSyncSource = 'webrtc' | 'lan-ws';
+export type RemoteSyncSource = 'webrtc';
 
 export interface RobotJointLayoutSpec {
   profileId: string;

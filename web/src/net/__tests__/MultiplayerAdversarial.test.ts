@@ -52,7 +52,6 @@ import {
   type MigrationControlMessage,
 } from '../HostMigrationController';
 import { LocalEngineClient, type EngineWebSocketLike } from '../LocalEngineClient';
-import { decodeLanChannelFrame, encodeLanChannelFrame } from '../LanWsClient';
 import {
   UnifiedMultiplayerManager,
   mergeRoomDirectories,
@@ -1825,18 +1824,17 @@ describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fu
 });
 
 // ============================================================================
-// 4. mDNS + Public WebRTC Room Deduplication & Connection Path Diagnosis Labels
+// 4. Public WebRTC Room Deduplication & Connection Path Diagnosis Labels
 // ============================================================================
 
-describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC) & Member Path Labels', () => {
-  it('4.1: Deduplicates same room discovered via mDNS & Public WebRTC (matching roomId OR matching valid 6-digit roomCode) while keeping distinct placeholder LAN rooms separate', () => {
+describe('Adversarial Suite 4: Unified Room Deduplication (Public WebRTC) & Member Path Labels', () => {
+  it('4.1: Deduplicates same room discovered via multiple relays (matching roomId OR matching valid 6-digit roomCode) while pruning corrupted entries', () => {
     const now = 1_765_000_500_000;
     const entries: RoomDirectoryEntry[] = [
-      // Same room via public WebRTC and mDNS with DIFFERENT synthetic roomId prefix, SAME 6-digit roomCode!
       {
         roomId: 'room_482913_pub',
         roomCode: '482913',
-        roomName: 'Lab 3V3 Dual-Discovery',
+        roomName: 'Lab 3V3 Dual-Relay',
         hostName: 'CampusHost',
         arenaId: 'rmul2027_3v3',
         venueId: 'default_studio',
@@ -1850,9 +1848,9 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
         lastSeenMs: now - 1200,
       },
       {
-        roomId: 'mdns_192.168.1.50:7777',
+        roomId: 'room_482913_alt',
         roomCode: '482913',
-        roomName: 'Lab 3V3 Dual-Discovery',
+        roomName: 'Lab 3V3 Dual-Relay',
         hostName: 'CampusHost',
         arenaId: 'rmul2027_3v3',
         venueId: 'default_studio',
@@ -1861,18 +1859,15 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
         maxMembers: 6,
         hasPassword: false,
         allowDirectControl: false,
-        source: 'mdns-offline',
-        lanAddress: '192.168.1.50',
-        lanPort: 7777,
+        source: 'webrtc-public',
         rttMs: 1.5,
         lastSeenMs: now - 300,
       },
-      // Two separate manual LAN servers with placeholder roomCode '000000' -> MUST NOT merge!
       {
-        roomId: 'lan-192.168.1.60:18090',
+        roomId: 'room_distinct_a',
         roomCode: '000000',
-        roomName: 'Manual LAN A',
-        hostName: '192.168.1.60',
+        roomName: 'Placeholder A',
+        hostName: 'HostA',
         arenaId: 'rmul2027_3v3',
         venueId: 'default_studio',
         format: '3V3',
@@ -1880,17 +1875,15 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
         maxMembers: 6,
         hasPassword: false,
         allowDirectControl: true,
-        source: 'lan-ws',
-        lanAddress: '192.168.1.60',
-        lanPort: 18090,
+        source: 'webrtc-public',
         rttMs: 3,
         lastSeenMs: now - 400,
       },
       {
-        roomId: 'lan-192.168.1.61:18090',
+        roomId: 'room_distinct_b',
         roomCode: '000000',
-        roomName: 'Manual LAN B',
-        hostName: '192.168.1.61',
+        roomName: 'Placeholder B',
+        hostName: 'HostB',
         arenaId: 'rmul2027_3v3',
         venueId: 'default_studio',
         format: '3V3',
@@ -1898,9 +1891,7 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
         maxMembers: 6,
         hasPassword: false,
         allowDirectControl: true,
-        source: 'lan-ws',
-        lanAddress: '192.168.1.61',
-        lanPort: 18090,
+        source: 'webrtc-public',
         rttMs: 4,
         lastSeenMs: now - 200,
       },
@@ -1923,27 +1914,23 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
       },
     ];
 
-    const merged = mergeRoomDirectories(entries, { nowMs: now, staleMs: 15_000, preferOfflineLan: true });
+    const merged = mergeRoomDirectories(entries, { nowMs: now, staleMs: 15_000 });
     expect(merged).toHaveLength(3);
 
-    // Dual-discovery room merged cleanly into single mdns-offline entry retaining canonical roomId + LAN endpoint + lowest RTT
     const deduped = merged.find((r) => r.roomCode === '482913');
     expect(deduped).toBeDefined();
-    expect(deduped?.roomId).toBe('room_482913_pub');
-    expect(deduped?.source).toBe('mdns-offline');
-    expect(deduped?.lanAddress).toBe('192.168.1.50');
-    expect(deduped?.lanPort).toBe(7777);
+    expect(deduped?.source).toBe('webrtc-public');
     expect(deduped?.rttMs).toBe(1.5);
     expect(deduped?.memberCount).toBe(5);
     expect(deduped?.allowDirectControl).toBe(false);
 
-    // Distinct '000000' manual LAN rooms stayed separate
-    expect(merged.filter((r) => r.source === 'lan-ws')).toHaveLength(2);
+    // Distinct '000000' rooms stayed separate
+    expect(merged.filter((r) => r.roomCode === '000000')).toHaveLength(2);
     // NaN timestamp room dropped
     expect(merged.some((r) => r.roomId === 'room_nan_time')).toBe(false);
   });
 
-  it('4.2: Accurately distinguishes all 5 member transport path labels (局域网直连 / IPv6 / IPv4打洞 / TURN / 离线LAN) with exact millisecond latency', async () => {
+  it('4.2: Accurately distinguishes all 4 WebRTC member transport path labels (局域网直连 / IPv6 / IPv4打洞 / TURN) with exact millisecond latency', async () => {
     // 1. Classify all WebRTC ICE candidate topologies via getStats() / classifyCandidatePair
     const lanDiag = classifyCandidatePair(
       { state: 'succeeded', nominated: true, currentRoundTripTime: 0.0024 },
@@ -1997,21 +1984,19 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
     expect(formatMemberPathBadge(ipv6Diag.path, ipv6Diag.rttMs)).toBe('IPv6 18.5ms');
     expect(formatMemberPathBadge(ipv4StunDiag.path, ipv4StunDiag.rttMs)).toBe('IPv4打洞 32ms');
     expect(formatMemberPathBadge(turnDiag.path, turnDiag.rttMs)).toBe('TURN 68.5ms');
-    expect(formatMemberPathBadge('offline-lan', 1.5)).toBe('离线LAN 1.5ms');
     expect(formatMemberPathBadge('local-host', 0)).toBe('本机房主');
     expect(formatMemberPathBadge('connecting', -1)).toBe('连接中');
     // Non-finite / negative RTT never emits NaNms or -1ms
     expect(formatMemberPathBadge('ipv4-stun', Number.NaN)).toBe('IPv4打洞');
     expect(formatMemberPathBadge('turn-relay', -1)).toBe('TURN');
 
-    // 3. Verify diagnoseMemberConnectionPath on a 6-member mixed-transport roster
+    // 3. Verify diagnoseMemberConnectionPath on a 5-member mixed-transport roster
     const mixedRoster: Array<Pick<RoomMemberView, 'peerId' | 'connectionPath' | 'rttMs'>> = [
       { peerId: 'p-host', connectionPath: 'local-host', rttMs: 0 },
       { peerId: 'p-lan', connectionPath: 'lan-direct', rttMs: lanDiag.rttMs },
       { peerId: 'p-v6', connectionPath: 'ipv6-direct', rttMs: ipv6Diag.rttMs },
       { peerId: 'p-v4', connectionPath: 'ipv4-stun', rttMs: ipv4StunDiag.rttMs },
       { peerId: 'p-turn', connectionPath: 'turn-relay', rttMs: turnDiag.rttMs },
-      { peerId: 'p-off', connectionPath: 'offline-lan', rttMs: 1.8 },
     ];
     const badges = mixedRoster.map((m) => diagnoseMemberConnectionPath(m));
     expect(badges.map((b) => b.formattedZh)).toEqual([
@@ -2020,102 +2005,12 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
       'IPv6 18.5ms',
       'IPv4打洞 32ms',
       'TURN 68.5ms',
-      '离线LAN 1.8ms',
     ]);
-
-    // 4. End-to-end offline-lan member + RTT badge update via UnifiedMultiplayerManager + LanWsClient RoomPing/RoomPong!
-    class FakeLanPongWs implements EngineWebSocketLike {
-      readyState = 0;
-      binaryType = 'arraybuffer';
-      onopen: ((ev: unknown) => void) | null = null;
-      onmessage: ((ev: { data: unknown }) => void) | null = null;
-      onerror: ((ev: unknown) => void) | null = null;
-      onclose: ((ev: unknown) => void) | null = null;
-
-      constructor(_url: string) {
-        queueMicrotask(() => {
-          this.readyState = 1;
-          this.onopen?.({});
-        });
-      }
-
-      send(data: string | Uint8Array | ArrayBuffer): void {
-        if (data instanceof Uint8Array) {
-          const decoded = decodeLanChannelFrame(data);
-          if (decoded && decoded.channel === 1) {
-            const env = decodeEnvelope(decoded.payload);
-            if (env.roomPing) {
-              // Reply with RoomPong after 4ms to populate live RTT
-              setTimeout(() => {
-                const pong = encodeEnvelope({
-                  roomPong: {
-                    timestampMs: env.roomPing!.timestampMs,
-                    pingSeq: env.roomPing!.pingSeq,
-                  },
-                });
-                this.onmessage?.({ data: encodeLanChannelFrame(1, pong) });
-              }, 4);
-            }
-          }
-        }
-      }
-
-      close(): void {
-        this.readyState = 3;
-      }
-    }
-
-    const origWs = globalThis.WebSocket;
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeLanPongWs;
-    try {
-      const idSvc = new IdentityService({ storage: new MemoryStorage() });
-      await idSvc.createIdentity('LanPilot');
-      const mgr = new UnifiedMultiplayerManager({
-        identityService: idSvc,
-        localEngineClient: new LocalEngineClient(),
-      });
-
-      await mgr.joinDirectoryRoom({
-        roomId: 'mdns_offline_99',
-        roomCode: '551122',
-        roomName: 'Offline Campus LAN',
-        hostName: 'DesktopLabHost',
-        arenaId: 'rmul2027_3v3',
-        venueId: 'default_studio',
-        format: '3V3',
-        memberCount: 2,
-        maxMembers: 6,
-        hasPassword: false,
-        allowDirectControl: true,
-        source: 'mdns-offline',
-        lanAddress: '192.168.10.10',
-        lanPort: 18090,
-        lastSeenMs: Date.now(),
-      });
-
-      await new Promise((r) => setTimeout(r, 35));
-
-      expect(mgr.getSnapshot().localConnectionPath).toBe('offline-lan');
-      const lanBadges = mgr.getMemberPathBadges();
-      expect(lanBadges).toHaveLength(1);
-      expect(lanBadges[0].path).toBe('offline-lan');
-      expect(lanBadges[0].labelZh).toBe('离线LAN');
-      expect(lanBadges[0].rttMs).not.toBeNull();
-      expect(lanBadges[0].rttMs!).toBeGreaterThan(0);
-      expect(lanBadges[0].formattedZh).toMatch(/^离线LAN \d+(\.\d+)?ms$/);
-
-      // Also verify P0 fix on LAN session default profileId ('wheel_leg', NOT 'standard_infantry')
-      expect(idSvc.getLastSession()?.profileId).toBe('wheel_leg');
-
-      await mgr.dispose();
-    } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
-    }
   });
 
-  it('4.3: Live reactive mDNS (LocalEngineClient) + Public WebRTC directory deduplication inside UnifiedMultiplayerManager', async () => {
+  it('4.3: Live reactive Public WebRTC directory discovery inside UnifiedMultiplayerManager (zero LAN mDNS RPCs)', async () => {
     const now = Date.now();
-    // Simulate a LocalEngineClient receiving an mDNS lan.discover push for room 739104
+    const sentEngineTypes: string[] = [];
     class FakeEngineWs implements EngineWebSocketLike {
       readyState = 0;
       binaryType = 'arraybuffer';
@@ -2134,36 +2029,7 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
       send(data: string | Uint8Array | ArrayBuffer): void {
         if (typeof data !== 'string') return;
         const env = JSON.parse(data) as { id?: string; type?: string };
-        const mdnsRooms = [
-          {
-            roomId: 'mdns_192.168.1.88:7777',
-            roomCode: '739104',
-            roomName: 'Dual-Source Arena',
-            hostName: 'LabDesktop',
-            arenaId: 'rmul2027_3v3',
-            venueId: 'default_studio',
-            format: '3V3',
-            memberCount: 3,
-            maxMembers: 6,
-            hasPassword: false,
-            allowDirectControl: true,
-            source: 'mdns-offline',
-            lanAddress: '192.168.1.88',
-            lanPort: 7777,
-            rttMs: 1.2,
-            lastSeenMs: now,
-          },
-        ];
-        if (env.type === 'lan.discover') {
-          this.onmessage?.({
-            data: JSON.stringify({
-              id: env.id,
-              type: 'lan.rooms',
-              payload: { rooms: mdnsRooms },
-            }),
-          });
-          return;
-        }
+        if (env.type) sentEngineTypes.push(env.type);
         if (env.type === 'engine.hello') {
           this.onmessage?.({
             data: JSON.stringify({
@@ -2180,11 +2046,10 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
                   isSecureContext: true,
                   localEngineConnected: true,
                   canRunRenodeMcu: true,
-                  canRunOpenOcdGdb: true,
-                  canUseSimRender: true,
-                  canUseSensorsBridge: true,
-                  canOfflineLanMdns: true,
-                  canHostLanWebServer: true,
+                  canBridgeWslSensors: true,
+                  canUseNativeSimRender: true,
+                  allowDirectControlInRoom: true,
+                  availableRenderBackends: ['three-webgpu', 'three-webgl2'],
                 },
                 lease: {
                   activeControllerClientId: 'cli_test',
@@ -2198,17 +2063,6 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
               },
             }),
           });
-          // Push mDNS room matching the same 6-digit code as a WebRTC lobby beacon!
-          queueMicrotask(() => {
-            this.onmessage?.({
-              data: JSON.stringify({
-                type: 'lan.rooms',
-                payload: {
-                  rooms: mdnsRooms,
-                },
-              }),
-            });
-          });
         }
       }
 
@@ -2220,7 +2074,7 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
     const engine = new LocalEngineClient({ WebSocketImpl: FakeEngineWs });
     await engine.connectToPort(18740);
 
-    // Create a fake WebRTC lobby strategy announcing the EXACT same room via public WebRTC
+    // Create a fake WebRTC lobby strategy announcing the room via public WebRTC
     type Receiver = (data: unknown, peerId: string) => void;
     const lobbyHolder: { cb: Receiver | null } = { cb: null };
     const lobbyLoader = async (kind: 'mqtt' | 'nostr') => {
@@ -2254,14 +2108,13 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
     });
 
     await mgr.startLobbyDiscovery();
-    // Inject public WebRTC beacon for the same room (different roomId prefix, same roomCode '739104')
     lobbyHolder.cb?.(
       JSON.stringify({
         kind: 'announce',
         entry: {
           roomId: 'room_739104_webrtc',
           roomCode: '739104',
-          roomName: 'Dual-Source Arena',
+          roomName: 'Public Arena',
           hostName: 'LabDesktop',
           arenaId: 'rmul2027_3v3',
           venueId: 'default_studio',
@@ -2281,9 +2134,9 @@ describe('Adversarial Suite 4: Unified Room Deduplication (mDNS + Public WebRTC)
     const dir = mgr.getSnapshot().directory;
     expect(dir).toHaveLength(1);
     expect(dir[0].roomCode).toBe('739104');
-    expect(dir[0].source).toBe('mdns-offline');
-    expect(dir[0].lanAddress).toBe('192.168.1.88');
-    expect(dir[0].rttMs).toBe(1.2);
+    expect(dir[0].source).toBe('webrtc-public');
+    expect(dir[0].rttMs).toBe(42);
+    expect(sentEngineTypes).not.toContain('lan.discover');
 
     await mgr.dispose();
     engine.disconnect();
