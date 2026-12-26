@@ -200,6 +200,27 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
 
     expect(violations).toEqual([]);
   });
+
+  it('sets web/index.html page title and MainMenuPanel tagline to SimMaster 机甲大师软件全流程仿真 without ROBOMASTER logo', () => {
+    const indexHtmlPath = path.resolve(__dirname, '../../../index.html');
+    const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+    expect(indexHtml).toContain('<title>SimMaster 机甲大师软件全流程仿真</title>');
+
+    const zhMenuHtml = renderWithI18n(<MainMenuPanel />, 'zh-CN');
+    expect(zhMenuHtml).toContain('data-brand-tagline');
+    expect(zhMenuHtml).toContain('机甲大师软件全流程仿真');
+    expect(zhMenuHtml).toContain('SimMaster');
+    expect(zhMenuHtml).not.toContain('ROBOMASTER');
+    expect(zhMenuHtml).not.toContain('emblem.png');
+    expect(zhMenuHtml.indexOf('机甲大师软件全流程仿真')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
+
+    const enMenuHtml = renderWithI18n(<MainMenuPanel />, 'en-US');
+    expect(enMenuHtml).toContain('Full-Stack RoboMaster Software Simulation');
+    expect(enMenuHtml).not.toContain('ROBOMASTER');
+    expect(enMenuHtml.indexOf('Full-Stack RoboMaster Software Simulation')).toBeLessThan(
+      enMenuHtml.indexOf('SimMaster'),
+    );
+  });
 });
 
 describe('3. Menu Sub-Page Chunk Preloading (Idle Schedule + Hover/Focus)', () => {

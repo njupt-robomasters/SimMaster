@@ -188,6 +188,36 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
   });
 
+  it('renders unified bilingual brand tagline above SimMaster without RoboMaster emblem logo', () => {
+    const zhHtml = renderSplash(
+      React.createElement(SplashView, {
+        progress: BLOCKING_PROGRESS,
+      }),
+      'zh-CN',
+    );
+    expect(zhHtml).toContain('data-splash-tagline');
+    expect(zhHtml).toContain('机甲大师软件全流程仿真');
+    expect(zhHtml).toContain('SimMaster');
+    expect(zhHtml).not.toContain('emblem.png');
+    expect(zhHtml).not.toContain('ROBOMASTER');
+    expect(zhHtml.indexOf('机甲大师软件全流程仿真')).toBeLessThan(zhHtml.indexOf('SimMaster'));
+
+    const enHtml = renderSplash(
+      React.createElement(SplashView, {
+        progress: BLOCKING_PROGRESS,
+      }),
+      'en-US',
+    );
+    expect(enHtml).toContain('data-splash-tagline');
+    expect(enHtml).toContain('Full-Stack RoboMaster Software Simulation');
+    expect(enHtml).toContain('SimMaster');
+    expect(enHtml).not.toContain('emblem.png');
+    expect(enHtml).not.toContain('ROBOMASTER');
+    expect(enHtml.indexOf('Full-Stack RoboMaster Software Simulation')).toBeLessThan(
+      enHtml.indexOf('SimMaster'),
+    );
+  });
+
   it('preserves zero-splash instant-restore fast-boot suppression when skipSplash is true', () => {
     const instantDecision: BootRestoreDecision = {
       mode: 'instant-restore',

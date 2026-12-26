@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';
@@ -22,7 +22,6 @@ export interface SplashViewProps {
   onEnter?: () => void;
   onCancel?: () => void;
   onRetry?: () => void;
-  emblemUrl?: string;
   className?: string;
 }
 
@@ -115,8 +114,9 @@ function resolveSplashUpdateReason(
 
 /**
  * Clean, minimalist blocking Splash screen over the Layer 0 3D backdrop:
- * compact emblem + title, optional concise amber update notice, slim progress bar
- * with percentage, uncluttered inline cache telemetry, and the current `assets/...` path.
+ * brand tagline + SimMaster wordmark, optional concise amber update notice,
+ * slim progress bar with percentage, uncluttered inline cache telemetry,
+ * and the current `assets/...` path.
  */
 export function SplashView({
   progress,
@@ -128,13 +128,11 @@ export function SplashView({
   onEnter,
   onCancel,
   onRetry,
-  emblemUrl = './assets/images/brand/emblem.png',
   className = '',
 }: SplashViewProps) {
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const isElectron = isElectronShell();
-  const [emblemFailed, setEmblemFailed] = useState(false);
 
   const isVisible =
     visible !== undefined
@@ -256,53 +254,36 @@ export function SplashView({
 
       {/* Centered Minimalist Stack */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-8">
-        <div className="w-full max-w-[520px] flex flex-col items-center gap-5">
-          {/* Compact Emblem + Wordmark */}
-          <div className="flex flex-col items-center gap-3">
-            <div className="relative w-[104px] h-[104px] flex items-center justify-center">
-              <svg
-                viewBox="0 0 112 112"
-                className="absolute inset-0 w-full h-full overflow-visible"
-                aria-hidden="true"
+        <div className="w-full max-w-[520px] flex flex-col items-center gap-6">
+          {/* Brand Title Lockup */}
+          <div className="flex flex-col items-center gap-3 text-center">
+            <div className="flex flex-col items-center">
+              <span
+                data-brand-tagline
+                data-splash-tagline
+                className={`block font-bold leading-snug bg-gradient-to-b from-[#FFFFFF] via-[#E5EFF9] to-[#9AB2CA] bg-clip-text text-transparent ${
+                  isEn
+                    ? 'text-[12px] sm:text-[13px] tracking-[0.03em]'
+                    : 'text-[15.5px] sm:text-[17px] tracking-[0.16em] pl-[0.16em]'
+                }`}
+                style={{
+                  filter: 'drop-shadow(0 1px 8px rgba(180, 215, 245, 0.22))',
+                }}
               >
-                <g className="origin-center sm-spin-slow">
-                  <circle
-                    cx="56"
-                    cy="56"
-                    r="52"
-                    fill="none"
-                    stroke="#00B4D8"
-                    strokeOpacity="0.32"
-                    strokeWidth="1.2"
-                    strokeDasharray="10 8"
-                  />
-                </g>
-                {emblemFailed && (
-                  <polygon
-                    points="56,16 90,36 90,76 56,96 22,76 22,36"
-                    fill="rgba(11, 20, 34, 0.92)"
-                    stroke="#00D4FF"
-                    strokeWidth="2"
-                  />
-                )}
-              </svg>
-              {!emblemFailed ? (
-                <img
-                  src={emblemUrl}
-                  alt="SimMaster"
-                  className="relative z-10 w-[76px] h-[76px] object-contain drop-shadow-[0_0_14px_rgba(0,180,216,0.36)]"
-                  onError={() => setEmblemFailed(true)}
-                />
-              ) : (
-                <span className="relative z-10 text-[26px] font-black tracking-[0.12em] text-[#F1F6FC]">
-                  SM
-                </span>
-              )}
+                {t('web.brand.tagline')}
+              </span>
+              <h1 className="text-[44px] sm:text-[50px] font-black leading-[1.04] tracking-[0.05em] pl-[0.05em] text-[#F5F9FD] mt-1">
+                SimMaster
+              </h1>
+              <div
+                aria-hidden="true"
+                className="w-[72px] h-[3px] rounded-full mt-2.5"
+                style={{
+                  background: 'linear-gradient(90deg, #FF3B48 0%, #F4A261 52%, #00B4D8 100%)',
+                  boxShadow: '0 0 12px rgba(0, 180, 216, 0.36)',
+                }}
+              />
             </div>
-
-            <h1 className="text-[40px] sm:text-[44px] font-black leading-none tracking-[0.07em] text-[#F1F6FC]">
-              SimMaster
-            </h1>
 
             {resolvedReason && (
               <div

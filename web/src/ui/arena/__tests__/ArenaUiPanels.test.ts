@@ -80,9 +80,12 @@ import {
   getRayTracingOptions,
 } from '@/ui/settings/graphicsPresetUtils';
 
-function renderWithI18n(node: React.ReactElement): string {
+function renderWithI18n(
+  node: React.ReactElement,
+  language: 'zh-CN' | 'en-US' = 'zh-CN',
+): string {
   return renderToStaticMarkup(
-    React.createElement(I18nProvider, { language: 'zh-CN', children: node })
+    React.createElement(I18nProvider, { language, children: node })
   );
 }
 
@@ -673,10 +676,15 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
   it('renders MainMenuPanel, SoloSetupPanel & UnifiedMultiplayerLobby with GlobalTopChromeView and clean native copy', () => {
     const mainMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
     expect(mainMenuHtml).toContain('data-global-top-chrome');
-    expect(mainMenuHtml).toContain('ROBOMASTER');
+    expect(mainMenuHtml).toContain('data-brand-tagline');
+    expect(mainMenuHtml).toContain('机甲大师软件全流程仿真');
+    expect(mainMenuHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('SimMaster');
     expect(mainMenuHtml).not.toContain('emblem.png');
     expect(mainMenuHtml).not.toContain('开源机器人仿真平台');
+    const mainMenuEnHtml = renderWithI18n(React.createElement(MainMenuPanel), 'en-US');
+    expect(mainMenuEnHtml).toContain('Full-Stack RoboMaster Software Simulation');
+    expect(mainMenuEnHtml).not.toContain('ROBOMASTER');
     expect(mainMenuHtml).toContain('开始比赛');
     expect(mainMenuHtml).toContain('加入比赛');
     expect(mainMenuHtml).toContain('系统设置');
