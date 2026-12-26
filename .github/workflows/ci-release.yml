@@ -244,6 +244,8 @@ jobs:
             build/render/${{ matrix.rid }}/cmake/_deps/simrender-cmake-sha256.txt
             build/render/${{ matrix.rid }}/cmake/simrender-headers
           key: simrender-deps-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/SimRender/CMakeLists.txt') }}
+          restore-keys: |
+            simrender-deps-v1-${{ runner.os }}-${{ matrix.rid }}-
 
       - name: Restore Linux ccache (${{ matrix.rid }})
         id: cache-simrender-ccache
