@@ -28,6 +28,7 @@ import {
   type AuthoritativeRoomCheckpoint,
 } from './HostMigrationController';
 import { TurnCredentialResolver, turnCredentialResolver as defaultTurnResolver } from './TurnCredentialResolver';
+import { ICE_ATTEMPT_MS } from './transport/DirectMqttSignalingTransport';
 import { RelayPool, relayPool as defaultRelayPool } from './RelayPool';
 import {
   WebRtcLobbyDirectory, WebRtcRoomTransport, generateRoomCode,
@@ -101,6 +102,7 @@ export class UnifiedMultiplayerManager {
   private readonly nowFn: () => number;
   private readonly memberTimeoutMs: number;
   private readonly joinTimeoutMs: number;
+  private readonly iceJoinBudgetMs: number;
   private readonly hostMigration: HostMigrationController;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync = new MultiplayerStateSync();
@@ -155,6 +157,7 @@ export class UnifiedMultiplayerManager {
     this.nowFn = options.hostMigrationConfig?.nowFn ?? (() => Date.now());
     this.memberTimeoutMs = Math.max(1500, options.hostMigrationConfig?.hostTimeoutMs ?? DEFAULT_HOST_TIMEOUT_MS);
     this.joinTimeoutMs = Math.max(500, options.joinTimeoutMs ?? 12_000);
+    this.iceJoinBudgetMs = options.joinTimeoutMs === undefined ? 3 * ICE_ATTEMPT_MS + 2000 : 0;
     this.peerAuth = new PeerAuthProtocol(this.identity);
     this.relayUrlSignature = this.computeRelaySignature();
 
@@ -308,6 +311,15 @@ export class UnifiedMultiplayerManager {
     }
     if (this.snapshot.status !== 'joining') return null;
     if (nowMs - this.joinStartedAtMs < this.joinTimeoutMs) return null;
+
+    // Keep an empty room lookup short, but leave time for direct + relay + recovery
+    // once a peer was discovered. Late arrivals cannot indefinitely extend this join.
+    const peers = this.getSignalingDiagnostics()?.peers ?? [];
+    if (this.iceJoinBudgetMs && peers.length > 0) {
+      const firstPeerMs = Math.max(this.joinStartedAtMs, Math.min(...peers.map((p) => p.createdAtMs)));
+      const startedMs = Math.min(firstPeerMs, this.joinStartedAtMs + this.joinTimeoutMs);
+      if (nowMs - startedMs < this.iceJoinBudgetMs) return null;
+    }
 
     const reason = this.diagnoseJoinTimeoutReason();
     this.clearJoinWatchdog();

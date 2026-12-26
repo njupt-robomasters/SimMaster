@@ -1,4 +1,5 @@
 import type { ActionSender, Room as TrysteroRoom } from 'trystero';
+import type { NatType } from '@/contracts/NatTypes';
 import type {
   DataChannelIndex,
   RoomDirectoryEntry,
@@ -252,6 +253,14 @@ export class WebRtcRoomTransport {
    */
   getSignalingDiagnostics(): DirectMqttSignalingDiagnostics | null {
     return this.directMqttTransport?.getDiagnostics() ?? null;
+  }
+
+  setLocalNatType(natType: NatType): void {
+    this.directMqttTransport?.setLocalNatType(natType);
+  }
+
+  updateIceServers(iceServers: RTCIceServer[]): void {
+    this.directMqttTransport?.updateIceServers(iceServers);
   }
 
   /**

@@ -1,4 +1,6 @@
 import type { DataChannelIndex } from '@/contracts';
+import { isNatType, type NatType } from '@/contracts/NatTypes';
+import { PeerIceExchange, type IceSignal } from './PeerIceExchange';
 import { bytesToHex, getRandomBytes, sha256Sync, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import { APP_VERSION } from '../ProtoCodec';
 import {
@@ -19,12 +21,11 @@ import {
 
 const SIGNALING_TOPIC_ROOT = `simmaster/v1/sig/${APP_VERSION}`;
 const DEFAULT_PRESENCE_INTERVAL_MS = 3_000;
-const DEFAULT_HANDSHAKE_TIMEOUT_MS = 25_000;
+export const ICE_ATTEMPT_MS = 8_000;
 const DEFAULT_STATS_POLL_INTERVAL_MS = 2_000;
 const OFFER_RESEND_COOLDOWN_MS = 2_500;
 const PRESENCE_REPLY_COOLDOWN_MS = 500;
 const MAX_PENDING_REMOTE_CANDIDATES = 128;
-const MAX_CACHED_LOCAL_CANDIDATES = 64;
 const MAX_SEEN_MSG_IDS_PER_PEER = 512;
 const MAX_UNRELIABLE_BUFFERED_BYTES = 64 * 1024;
 
@@ -34,6 +35,8 @@ export interface DirectMqttSignalingDiagnostics {
   discoveredPeers: number;
   connectedPeers: number;
   failedIcePeers: number;
+  localNatType: NatType;
+  peers: Array<ReturnType<PeerIceExchange['diagnostics']> & { peerId: string; channels: string[]; createdAtMs: number }>;
   brokerStates: Array<{ url: string; connected: boolean }>;
 }
 
@@ -67,10 +70,10 @@ export interface DirectMqttSignalingCallbacks {
 }
 
 type SignalingWireMessage =
-  | { t: 'presence'; id: number; from: string; ts: number; reply?: boolean }
+  | { t: 'presence'; id: number; from: string; ts: number; reply?: boolean; natType?: NatType }
   | { t: 'offer'; id: number; from: string; to: string; gen: number; sdp: string }
   | { t: 'answer'; id: number; from: string; to: string; gen: number; sdp: string }
-  | { t: 'ice'; id: number; from: string; to: string; gen: number; candidate: RTCIceCandidateInit }
+  | (IceSignal & { id: number; from: string; to: string })
   | { t: 'ice-restart-req'; id: number; from: string; to: string; gen: number }
   | { t: 'bye'; id: number; from: string; to?: string };
 
@@ -88,11 +91,11 @@ interface PeerSession {
   offerInitiated: boolean;
   joinedNotified: boolean;
   lastOfferSentMs: number;
-  lastPresenceReplyMs: number;
+  createdAtMs: number;
   handshakeRetries: number;
   handshakeTimer: ReturnType<typeof setTimeout> | null;
-  pendingRemoteCandidates: Array<{ gen: number; candidate: RTCIceCandidateInit }>;
-  localCandidates: RTCIceCandidateInit[];
+  pendingRemoteCandidates: IceSignal[];
+  ice: PeerIceExchange;
   iceRestartBackoff: ExponentialBackoffScheduler;
   signalChain: Promise<void>;
   detachPcListeners: () => void;
@@ -117,7 +120,7 @@ export function deriveDirectMqttRoomHash(
  * - W3C Perfect Negotiation (`selfId < peerId` polite, glare rollback)
  * - Real-time Trickle ICE (immediate SDP send, zero 5s gathering wait, remote candidate buffering)
  * - 4 pre-negotiated native `RTCDataChannel`s (`ch0-pose`..`ch3-control`, IDs 10..13)
- * - Generous 25-second handshake timeout + exponential-backoff ICE restart self-healing
+ * - Bounded candidate replay and ICE restart before the room join deadline
  */
 export class DirectMqttSignalingTransport {
   readonly selfId: string;
@@ -133,6 +136,8 @@ export class DirectMqttSignalingTransport {
   private readonly maxIceRestartAttempts: number;
   private readonly mqttClients: DirectMqttLobbyClient[] = [];
   private readonly sessions = new Map<string, PeerSession>();
+  private localNatType: NatType = 'unknown';
+  private iceServers: RTCIceServer[];
   private readonly discoveredPeers = new Set<string>();
   private readonly failedIcePeers = new Set<string>();
   private readonly seenMsgIdsByPeer = new Map<string, Set<number>>();
@@ -155,7 +160,8 @@ export class DirectMqttSignalingTransport {
     this.callbacks = callbacks;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.presenceIntervalMs = Math.max(250, options.presenceIntervalMs ?? DEFAULT_PRESENCE_INTERVAL_MS);
-    this.handshakeTimeoutMs = Math.max(500, options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS);
+    this.handshakeTimeoutMs = Math.max(500, options.handshakeTimeoutMs ?? ICE_ATTEMPT_MS);
+    this.iceServers = options.iceServers;
     this.maxIceRestartAttempts = Math.max(1, options.maxIceRestartAttempts ?? 5);
 
     const rb = getRandomBytes(3);
@@ -221,8 +227,46 @@ export class DirectMqttSignalingTransport {
       discoveredPeers: this.discoveredPeers.size,
       connectedPeers: this.getPeerIds().length,
       failedIcePeers: this.failedIcePeers.size,
+      localNatType: this.localNatType,
+      peers: [...this.sessions.values()].map(({ peerId, ice, channels, createdAtMs }) => ({
+        peerId, createdAtMs, ...ice.diagnostics(), channels: Object.values(channels).map((ch) => ch.readyState),
+      })),
       brokerStates,
     };
+  }
+
+  setLocalNatType(natType: NatType): void {
+    if (this.localNatType === natType) return;
+    this.localNatType = natType;
+    if (this.started && !this.closed) this.broadcastPresence();
+  }
+
+  updateIceServers(iceServers: RTCIceServer[]): void {
+    this.iceServers = iceServers;
+    const restart: string[] = [];
+    for (const session of this.sessions.values()) {
+      if (!this.configureIce(session, session.ice.relayOnly)) continue;
+      if (session.ice.relayOnly || session.diagnosis.path === 'turn-relay' || !session.joinedNotified) {
+        restart.push(session.peerId);
+      }
+    }
+    this.requestIceRestart(restart);
+  }
+
+  private configureIce(session: PeerSession, preferRelay: boolean): boolean {
+    const hasTurn = this.iceServers.some((server) =>
+      [server.urls].flat().some((url) => /^turns?:/i.test(url)),
+    );
+    if (typeof session.pc.setConfiguration !== 'function') return false;
+    const relayOnly = preferRelay && hasTurn;
+    try {
+      session.pc.setConfiguration({ iceServers: this.iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' });
+      session.ice.relayOnly = relayOnly;
+      return true;
+    } catch (error) {
+      this.callbacks.onWarning?.('ICE configuration rejected: ' + (error as Error).name);
+      return false;
+    }
   }
 
   async connect(): Promise<void> {
@@ -491,6 +535,7 @@ export class DirectMqttSignalingTransport {
       id: this.nextMsgId++,
       from: this.selfId,
       ts: this.nowFn(),
+      natType: this.localNatType,
       ...(reply ? { reply: true } : {}),
     };
     const topic = targetPeerId ? this.peerInboxTopic(targetPeerId) : this.presenceTopic;
@@ -503,6 +548,7 @@ export class DirectMqttSignalingTransport {
       id: this.nextMsgId++,
       from: this.selfId,
       ts: this.nowFn(),
+      natType: this.localNatType,
     };
     this.publishToAllBrokers(this.presenceTopic, JSON.stringify(msg));
   }
@@ -525,23 +571,18 @@ export class DirectMqttSignalingTransport {
       | { t: 'presence'; ts: number; reply?: boolean }
       | { t: 'offer'; gen: number; sdp: string }
       | { t: 'answer'; gen: number; sdp: string }
-      | { t: 'ice'; gen: number; candidate: RTCIceCandidateInit }
+      | IceSignal
       | { t: 'ice-restart-req'; gen: number }
       | { t: 'bye' },
   ): void {
     if (this.closed) return;
-    const msg: SignalingWireMessage =
-      body.t === 'presence'
-        ? { t: 'presence', id: this.nextMsgId++, from: this.selfId, ts: body.ts, ...(body.reply ? { reply: true } : {}) }
-        : body.t === 'offer'
-          ? { t: 'offer', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen, sdp: body.sdp }
-          : body.t === 'answer'
-            ? { t: 'answer', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen, sdp: body.sdp }
-            : body.t === 'ice'
-              ? { t: 'ice', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen, candidate: body.candidate }
-              : body.t === 'ice-restart-req'
-                ? { t: 'ice-restart-req', id: this.nextMsgId++, from: this.selfId, to: peerId, gen: body.gen }
-                : { t: 'bye', id: this.nextMsgId++, from: this.selfId, to: peerId };
+    const exchange = this.sessions.get(peerId)?.ice;
+    if (exchange && body.t === 'offer') exchange.offersSent++;
+    if (exchange && body.t === 'answer') exchange.answersSent++;
+    const header = { id: this.nextMsgId++, from: this.selfId };
+    const msg: SignalingWireMessage = body.t === 'presence'
+      ? { ...header, ...body, natType: this.localNatType }
+      : { ...header, to: peerId, ...body };
     this.publishToAllBrokers(this.peerInboxTopic(peerId), JSON.stringify(msg));
   }
 
@@ -592,14 +633,18 @@ export class DirectMqttSignalingTransport {
     if (this.isDuplicateMessage(from, parsed.id)) return;
 
     switch (parsed.t) {
-      case 'presence':
+      case 'presence': {
         this.handlePresence(from, Boolean(parsed.reply));
+        const session = this.sessions.get(from);
+        if (session && isNatType(parsed.natType)) session.ice.remoteNatType = parsed.natType;
         return;
+      }
       case 'offer':
         if (typeof parsed.sdp === 'string' && typeof parsed.gen === 'number') {
           this.discoveredPeers.add(from);
           const session = this.ensurePeerSession(from);
           if (session) {
+            session.ice.offersReceived++;
             this.enqueuePeerSignal(session, () => this.handleOffer(session, parsed));
           }
         }
@@ -609,12 +654,15 @@ export class DirectMqttSignalingTransport {
           this.discoveredPeers.add(from);
           const session = this.sessions.get(from);
           if (session) {
+            session.ice.answersReceived++;
             this.enqueuePeerSignal(session, () => this.handleAnswer(session, parsed));
           }
         }
         return;
       case 'ice':
-        if (parsed.candidate && typeof parsed.candidate === 'object' && typeof parsed.gen === 'number') {
+      case 'ice-complete':
+        if (parsed.t === 'ice-complete' ? !Array.isArray(parsed.candidates) : !parsed.candidate) return;
+        if (Number.isSafeInteger(parsed.gen) && parsed.gen > 0) {
           this.discoveredPeers.add(from);
           const session = this.sessions.get(from) ?? (this.selfId < from ? this.ensurePeerSession(from) : null);
           if (session) {
@@ -649,7 +697,7 @@ export class DirectMqttSignalingTransport {
     );
   }
 
-  private handleIceRestartRequest(peerId: string, _requestedGen: number): void {
+  private handleIceRestartRequest(peerId: string, requestedGen: number): void {
     this.discoveredPeers.add(peerId);
     const existing = this.sessions.get(peerId);
     if (!existing) {
@@ -661,7 +709,7 @@ export class DirectMqttSignalingTransport {
       }
       return;
     }
-    if (existing.polite) return;
+    if (existing.polite || requestedGen < existing.gen) return;
 
     const pcState = existing.pc.connectionState;
     const iceState = existing.pc.iceConnectionState;
@@ -723,9 +771,7 @@ export class DirectMqttSignalingTransport {
               gen: existing.gen,
               sdp: existing.pc.localDescription.sdp,
             });
-            for (const cand of existing.localCandidates) {
-              this.sendPeerSignal(peerId, { t: 'ice', gen: existing.gen, candidate: cand });
-            }
+            existing.ice.replay();
           } else if (
             existing.joinedNotified &&
             now - existing.lastOfferSentMs >= OFFER_RESEND_COOLDOWN_MS &&
@@ -760,7 +806,7 @@ export class DirectMqttSignalingTransport {
     if (existing) return existing;
     if (this.closed || !this.pcCtor) return null;
 
-    const pc = new this.pcCtor({ iceServers: this.options.iceServers });
+    const pc = new this.pcCtor({ iceServers: this.iceServers });
     const polite = this.selfId < peerId;
     const channels: Partial<Record<DataChannelIndex, RTCDataChannel>> = {};
     const iceRestartBackoff = new ExponentialBackoffScheduler({
@@ -783,11 +829,11 @@ export class DirectMqttSignalingTransport {
       offerInitiated: false,
       joinedNotified: false,
       lastOfferSentMs: 0,
-      lastPresenceReplyMs: 0,
+      createdAtMs: this.nowFn(),
       handshakeRetries: 0,
       handshakeTimer: null,
       pendingRemoteCandidates: [],
-      localCandidates: [],
+      ice: new PeerIceExchange(pc, (signal) => this.sendPeerSignal(peerId, signal)),
       iceRestartBackoff,
       signalChain: Promise.resolve(),
       detachPcListeners: () => {},
@@ -829,26 +875,6 @@ export class DirectMqttSignalingTransport {
       }
       channels[ch] = dc;
     }
-
-    // Stream Trickle ICE candidates immediately as each one is gathered.
-    pc.onicecandidate = (ev: RTCPeerConnectionIceEvent) => {
-      if (this.closed || this.sessions.get(peerId) !== session) return;
-      if (!ev.candidate) return;
-      const candInit: RTCIceCandidateInit =
-        typeof ev.candidate.toJSON === 'function'
-          ? ev.candidate.toJSON()
-          : {
-              candidate: ev.candidate.candidate,
-              sdpMid: ev.candidate.sdpMid ?? undefined,
-              sdpMLineIndex: ev.candidate.sdpMLineIndex ?? undefined,
-            };
-      if (!candInit.candidate) return;
-      if (session.localCandidates.length < MAX_CACHED_LOCAL_CANDIDATES) {
-        session.localCandidates.push(candInit);
-      }
-      const activeGen = session.polite ? (session.remoteGen || session.gen) : session.gen;
-      this.sendPeerSignal(peerId, { t: 'ice', gen: activeGen, candidate: candInit });
-    };
 
     const handleStateChange = () => {
       if (this.closed || this.sessions.get(peerId) !== session) return;
@@ -905,21 +931,7 @@ export class DirectMqttSignalingTransport {
             curIce === 'disconnected' ||
             curIce === 'failed'
           ) {
-            if (!session.polite) {
-              session.lastOfferSentMs = this.nowFn();
-              this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, true));
-            } else {
-              if (typeof pc.restartIce === 'function') {
-                try {
-                  pc.restartIce();
-                } catch {
-                  // ignore
-                }
-              }
-              const activeGen = session.remoteGen || session.gen;
-              this.sendPeerSignal(peerId, { t: 'ice-restart-req', gen: activeGen });
-              this.sendPresenceReply(peerId, true);
-            }
+            this.requestIceRestart([peerId]);
           }
         });
         this.callbacks.onIceRestartScheduled?.(peerId, attempt, delayMs);
@@ -930,7 +942,6 @@ export class DirectMqttSignalingTransport {
       pc.addEventListener('iceconnectionstatechange', handleStateChange);
       pc.addEventListener('connectionstatechange', handleStateChange);
       session.detachPcListeners = () => {
-        pc.onicecandidate = null;
         try {
           pc.removeEventListener('iceconnectionstatechange', handleStateChange);
           pc.removeEventListener('connectionstatechange', handleStateChange);
@@ -942,7 +953,6 @@ export class DirectMqttSignalingTransport {
       pc.oniceconnectionstatechange = handleStateChange;
       pc.onconnectionstatechange = handleStateChange;
       session.detachPcListeners = () => {
-        pc.onicecandidate = null;
         pc.oniceconnectionstatechange = null;
         pc.onconnectionstatechange = null;
       };
@@ -972,9 +982,10 @@ export class DirectMqttSignalingTransport {
       this.callbacks.onWarning?.(
         `WebRTC Trickle-ICE handshake timed out for peer ${session.peerId} (${this.handshakeTimeoutMs}ms).`,
       );
+      // The offerer owns the retry clock. Two simultaneous restarts can skip the relay generation.
       if (!session.polite && session.handshakeRetries < 2) {
         session.handshakeRetries += 1;
-        this.enqueuePeerSignal(session, () => this.createAndSendOffer(session, true));
+        this.requestIceRestart([session.peerId]);
         this.armHandshakeTimeout(session);
       }
     }, this.handshakeTimeoutMs);
@@ -983,6 +994,7 @@ export class DirectMqttSignalingTransport {
   private markPeerJoined(session: PeerSession): void {
     if (session.joinedNotified || this.closed || this.sessions.get(session.peerId) !== session) return;
     session.joinedNotified = true;
+    session.ice.stopReplay();
     this.failedIcePeers.delete(session.peerId);
     session.iceRestartBackoff.reset();
     if (session.handshakeTimer !== null) {
@@ -1006,6 +1018,7 @@ export class DirectMqttSignalingTransport {
         await task();
       })
       .catch((err) => {
+        session.ice.signalErrors++;
         this.callbacks.onWarning?.(
           `DirectMQTT signaling error for peer ${session.peerId}: ${
             err instanceof Error ? err.message : String(err)
@@ -1018,8 +1031,13 @@ export class DirectMqttSignalingTransport {
     const pc = session.pc;
     if (pc.connectionState === 'closed' || pc.iceConnectionState === 'closed') return;
     if (iceRestart) {
+      // A direct attempt already exchanged SDP. Try an allocated relay on the next generation.
+      // If TURN also fails, reopen direct candidates on the following restart.
+      if (!this.isSessionTransportHealthy(session) && session.remoteDescGen > 0) {
+        this.configureIce(session, !session.ice.relayOnly);
+      }
       session.gen += 1;
-      session.localCandidates.length = 0;
+      session.ice.reset(session.gen);
     }
     session.ignoreOffer = false;
     session.makingOffer = true;
@@ -1045,6 +1063,11 @@ export class DirectMqttSignalingTransport {
     const pc = session.pc;
     if (pc.connectionState === 'closed' || pc.iceConnectionState === 'closed') return;
     if (msg.gen < session.remoteGen) return;
+    if (msg.gen === session.remoteDescGen && pc.signalingState === 'stable' && pc.localDescription?.type === 'answer') {
+      this.sendPeerSignal(session.peerId, { t: 'answer', gen: msg.gen, sdp: pc.localDescription.sdp });
+      session.ice.replay();
+      return;
+    }
 
     const offerCollision = session.makingOffer || pc.signalingState !== 'stable';
     session.ignoreOffer = !session.polite && offerCollision;
@@ -1053,16 +1076,17 @@ export class DirectMqttSignalingTransport {
     const prevRemoteGen = session.remoteGen;
     if (msg.gen > prevRemoteGen) {
       session.remoteGen = msg.gen;
-      if (prevRemoteGen > 0) {
-        session.localCandidates.length = 0;
+      if (prevRemoteGen > 0 && !this.isSessionTransportHealthy(session)) {
+        this.configureIce(session, !session.ice.relayOnly);
       }
+      session.ice.reset(msg.gen);
       session.pendingRemoteCandidates = session.pendingRemoteCandidates.filter(
         (entry) => entry.gen === msg.gen,
       );
     }
 
     if (offerCollision && session.polite && pc.signalingState !== 'stable') {
-      session.localCandidates.length = 0;
+      session.ice.reset(msg.gen);
       await pc.setLocalDescription({ type: 'rollback' } as RTCSessionDescriptionInit);
       if (this.closed || this.sessions.get(session.peerId) !== session) return;
     }
@@ -1082,12 +1106,6 @@ export class DirectMqttSignalingTransport {
     const answerSdp = pc.localDescription?.sdp ?? answer.sdp;
     if (answerSdp) {
       this.sendPeerSignal(session.peerId, { t: 'answer', gen: msg.gen, sdp: answerSdp });
-    }
-    // Replay cached local ICE candidates immediately on offer retry regardless of iceGatheringState.
-    if (session.localCandidates.length > 0) {
-      for (const cand of session.localCandidates) {
-        this.sendPeerSignal(session.peerId, { t: 'ice', gen: msg.gen, candidate: cand });
-      }
     }
   }
 
@@ -1110,7 +1128,7 @@ export class DirectMqttSignalingTransport {
 
   private async handleIce(
     session: PeerSession,
-    msg: { from: string; gen: number; candidate: RTCIceCandidateInit },
+    msg: IceSignal,
   ): Promise<void> {
     const pc = session.pc;
     if (pc.connectionState === 'closed' || pc.iceConnectionState === 'closed') return;
@@ -1123,16 +1141,12 @@ export class DirectMqttSignalingTransport {
 
     if (!pc.remoteDescription || session.remoteDescGen !== msg.gen) {
       if (session.pendingRemoteCandidates.length < MAX_PENDING_REMOTE_CANDIDATES) {
-        session.pendingRemoteCandidates.push({ gen: msg.gen, candidate: msg.candidate });
+        session.pendingRemoteCandidates.push(msg);
       }
       return;
     }
 
-    try {
-      await pc.addIceCandidate(msg.candidate);
-    } catch {
-      // Ignore benign candidate race errors (e.g., ICE restart generation rollover).
-    }
+    await session.ice.receive(msg);
   }
 
   private async flushPendingCandidates(session: PeerSession, expectedGen: number): Promise<void> {
@@ -1141,11 +1155,7 @@ export class DirectMqttSignalingTransport {
     for (const entry of queued) {
       if (entry.gen !== expectedGen) continue;
       if (this.closed || this.sessions.get(session.peerId) !== session) return;
-      try {
-        await session.pc.addIceCandidate(entry.candidate);
-      } catch {
-        // Ignore stale buffered candidate errors.
-      }
+      await session.ice.receive(entry);
     }
   }
 
@@ -1166,6 +1176,7 @@ export class DirectMqttSignalingTransport {
       session.handshakeTimer = null;
     }
     session.iceRestartBackoff.cancel();
+    session.ice.dispose();
     session.detachPcListeners();
     markPeerConnectionClosing(session.pc);
     for (const dc of Object.values(session.channels)) {

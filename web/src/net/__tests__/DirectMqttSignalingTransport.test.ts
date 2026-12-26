@@ -61,6 +61,7 @@ interface MockMqttClientSocket {
 }
 
 class InMemoryMqttBrokerNetwork {
+  dropMessage?: (message: { t: string; from: string; candidate?: RTCIceCandidateInit }) => boolean;
   private readonly brokers = new Map<string, Set<MockMqttClientSocket>>();
   private readonly offlineBrokers = new Set<string>();
   public readonly publishedMessages: Array<{ url: string; topic: string; payload: string }> = [];
@@ -155,6 +156,7 @@ class InMemoryMqttBrokerNetwork {
           const topic = bytesToUtf8(body.subarray(2, 2 + tLen));
           const payload = bytesToUtf8(body.subarray(2 + tLen));
           net.publishedMessages.push({ url: this.url, topic, payload });
+          if (net.dropMessage?.(JSON.parse(payload))) return;
           const pkt = buildBrokerPublishPacket(topic, payload);
           const peers = net.brokers.get(this.url);
           if (peers) {
@@ -243,6 +245,8 @@ class MockNegotiatedDataChannel {
 }
 
 class MockTrickleRtcFabric {
+  requireReflexivePair = false;
+  requireRelay = false;
   private readonly pcs = new Map<string, FakeTricklePc>();
   private nextPcId = 1;
   public failIce = false;
@@ -274,6 +278,7 @@ class MockTrickleRtcFabric {
 }
 
 class FakeTricklePc {
+  onicecandidateerror: ((ev: RTCPeerConnectionIceErrorEvent) => void) | null = null;
   readonly pcId: string;
   readonly config?: RTCConfiguration;
   signalingState: RTCSignalingState = 'stable';
@@ -295,6 +300,10 @@ class FakeTricklePc {
   constructor(private readonly fabric: MockTrickleRtcFabric, config?: RTCConfiguration) {
     this.config = config;
     this.pcId = fabric.registerPc(this);
+  }
+
+  setConfiguration(config: RTCConfiguration): void {
+    Object.assign(this.config!, config);
   }
 
   addEventListener(type: string, fn: (ev: Event) => void): void {
@@ -349,6 +358,10 @@ class FakeTricklePc {
     this.iceGatheringState = 'gathering';
     queueMicrotask(() => {
       if (this.connectionState === 'closed') return;
+      if (this.fabric.requireReflexivePair || this.fabric.requireRelay) {
+        this.emitCandidate('host');
+        return;
+      }
       const candStr = `candidate:1 1 udp 2122260223 203.0.113.10 54321 typ srflx pc=${this.pcId}`;
       this.onicecandidate?.({
         candidate: {
@@ -362,6 +375,17 @@ class FakeTricklePc {
       this.onicecandidate?.({ candidate: null } as unknown as RTCPeerConnectionIceEvent);
     });
     this.tryCompletePair();
+  }
+
+  emitCandidate(type: 'host' | 'srflx' | 'relay'): void {
+    const address = type === 'host' ? '192.168.0.3' : '203.0.113.' + this.pcId.slice(-1);
+    const candidate = 'candidate:1 1 udp 1694498815 ' + address + ' 51001 typ ' + type;
+    this.onicecandidate?.({ candidate: { candidate, sdpMid: '0', sdpMLineIndex: 0 } } as RTCPeerConnectionIceEvent);
+  }
+
+  finishGathering(): void {
+    this.iceGatheringState = 'complete';
+    this.onicecandidate?.({ candidate: null } as RTCPeerConnectionIceEvent);
   }
 
   async setRemoteDescription(desc: RTCSessionDescriptionInit): Promise<void> {
@@ -428,6 +452,10 @@ class FakeTricklePc {
     const remote = this.fabric.getPc(this.remotePcId);
     if (!remote || !remote.localDescription || !remote.remoteDescription) return;
     if (this.addedRemoteCandidates.length === 0 || remote.addedRemoteCandidates.length === 0) return;
+    if (this.fabric.requireReflexivePair || this.fabric.requireRelay) {
+      const kind = this.fabric.requireRelay ? 'typ relay' : 'typ srflx';
+      if (![this, remote].every((peer) => peer.addedRemoteCandidates.some((c) => c.candidate?.includes(kind)))) return;
+    }
 
     if (this.fabric.failIce) {
       queueMicrotask(() => {
@@ -569,6 +597,97 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     expect(transportBLeaveCheck.getPeerIds()).toEqual([]);
     expect(aLeft).toEqual([]);
     await transportBLeaveCheck.close();
+  });
+
+  it.each([false, true])('recovers lost late srflx in both directions after stable SDP on NAT3 (reverse=%s)', async (reverse) => {
+    vi.useFakeTimers();
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    fabric.requireReflexivePair = true;
+    const lost = new Set<string>();
+    net.dropMessage = (msg) => {
+      if (msg.t !== 'ice-complete' && !msg.candidate?.candidate?.includes('typ srflx')) return false;
+      const key = msg.from + msg.t;
+      if (lost.has(key)) return false;
+      lost.add(key);
+      return true;
+    };
+    const options = {
+      appId: 'NAT3', roomTopic: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
+      wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+    };
+    const peers = ['a', 'b'].map((selfId) => new DirectMqttSignalingTransport({ ...options, selfId }));
+    if (reverse) peers.reverse();
+    try {
+      for (const peer of peers) {
+        peer.setLocalNatType('NAT3');
+        await peer.connect();
+      }
+      await vi.advanceTimersByTimeAsync(120);
+      expect(fabric.createdPcs).toHaveLength(2);
+      for (const pc of fabric.createdPcs) {
+        expect(pc.signalingState).toBe('stable');
+        expect(pc.remoteDescription).toBeTruthy();
+        pc.onicecandidateerror?.({ errorCode: 701, errorText: 'unreachable', url: 'stun:unavailable' } as RTCPeerConnectionIceErrorEvent);
+        pc.emitCandidate('srflx');
+        pc.finishGathering();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      expect(lost.size).toBe(4);
+      expect(peers[0].getPeerIds()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(500);
+      for (const peer of peers) {
+        expect(peer.getPeerIds()).toHaveLength(1);
+        expect(peer.getDiagnostics().peers[0]).toMatchObject({
+          remoteNatType: 'NAT3', localComplete: true, remoteComplete: true,
+          localCandidates: { host: 1, srflx: 1, relay: 0 }, remoteCandidates: { host: 1, srflx: 1, relay: 0 },
+          iceCandidateErrors: [{ code: 701 }], channels: ['open', 'open', 'open', 'open'],
+        });
+      }
+      for (const pc of fabric.createdPcs) {
+        expect(pc.addedRemoteCandidates.map((c) => c.candidate)).toEqual([
+          expect.stringContaining('typ host'), expect.stringContaining('typ srflx'), '',
+        ]);
+      }
+      expect(fabric.totalIceRestarts).toBe(0);
+    } finally {
+      for (const peer of peers) await peer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts stalled ICE in relay mode before the join deadline and keeps channels alive on renewal', async () => {
+    vi.useFakeTimers();
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    fabric.requireRelay = true;
+    const options = {
+      appId: 'NAT4', roomTopic: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'],
+      iceServers: [{ urls: 'turn:relay.test', username: 'temporary', credential: 'mock' }],
+      wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+    };
+    const peers = ['a', 'b'].map((selfId) => new DirectMqttSignalingTransport({ ...options, selfId }));
+    try {
+      for (const peer of peers) await peer.connect();
+      await vi.advanceTimersByTimeAsync(8200);
+      expect(fabric.createdPcs).toHaveLength(2);
+      for (const pc of fabric.createdPcs) {
+        expect(pc.config?.iceTransportPolicy).toBe('relay');
+        pc.emitCandidate('relay');
+        pc.finishGathering();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      for (const peer of peers) {
+        expect(peer.getPeerIds()).toHaveLength(1);
+        peer.updateIceServers([{ ...options.iceServers[0], username: 'renewed' }]);
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      expect(fabric.createdPcs.every((pc) => pc.config?.iceServers?.[0].username === 'renewed')).toBe(true);
+      expect(peers.every((peer) => peer.getPeerIds().length === 1)).toBe(true);
+    } finally {
+      for (const peer of peers) await peer.close();
+      vi.useRealTimers();
+    }
   });
 
   it('buffers remote Trickle ICE candidates arriving BEFORE offer and resolves glare via polite rollback', async () => {

@@ -1787,6 +1787,17 @@ export function bindMultiplayerStoreSync(
 
     if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError) {
       lastSurfacedError = mpSnap.lastError;
+      if (mpSnap.lastError.startsWith('JOIN_TIMEOUT_')) {
+        const diag = multiplayer.getSignalingDiagnostics?.();
+        offlineLogger.warn('NET', mpSnap.lastError, {
+          connectedBrokers: diag?.connectedBrokers,
+          totalBrokers: diag?.totalBrokers,
+          localNatType: diag?.localNatType,
+          peers: diag?.peers,
+          turnActive: mpSnap.activeIceConfig?.turnActive,
+          turnError: mpSnap.activeIceConfig?.error,
+        });
+      }
       const toast = formatMultiplayerErrorToast(mpSnap.lastError);
       s.pushToast(toast.kind, toast.message, 6000);
     } else if (!mpSnap.lastError) {
