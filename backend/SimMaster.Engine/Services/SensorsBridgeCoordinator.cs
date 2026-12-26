@@ -1888,6 +1888,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var handle = _testHooks?.StartWslKeepalive is { } factory
                 ? factory(distro)
                 : new WslProcessKeepalive(distro);
+            if (handle is null)
+                return;
 
             handle.Exited += () => OnWslKeepaliveUnexpectedExit(handle);
 

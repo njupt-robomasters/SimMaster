@@ -315,6 +315,7 @@ public sealed class BackendReliabilityFixesTests : IDisposable
             ForceWslSupported: true,
             UseEphemeralMid360: true,
             DetectRouteAsync: (_, _) => Task.FromException<SensorRoute>(new InvalidOperationException("wsl ip route failed")),
+            StartWslKeepalive: distro => new StubWslKeepaliveHandle(distro),
             RunMountCommandAsync: (_, _, _, _) =>
             {
                 mountAttempts++;
@@ -345,12 +346,13 @@ public sealed class BackendReliabilityFixesTests : IDisposable
 
         // 2. Discovered real device nodes (/dev/bus/usb/001/002 and /dev/ttyACM3) are parsed & reported in GetStatus(),
         //    and rapid Start -> Stop CDC attach never leaves dead channels exported!
-        var warnLogs = new List<string>();
+        var warnLogs = new System.Collections.Concurrent.ConcurrentBag<string>();
         var nodeHooks = new SensorsBridgeTestHooks(
             ForceAutoMountSupported: true,
             ForceWslSupported: true,
             UseEphemeralMid360: true,
             DetectRouteAsync: (_, _) => Task.FromResult(SensorRoute.Local),
+            StartWslKeepalive: distro => new StubWslKeepaliveHandle(distro),
             RunMountCommandAsync: async (spec, server, _, ct) =>
             {
                 var busIdx = spec.Arguments.ToList().IndexOf("--bus");
@@ -425,5 +427,13 @@ public sealed class BackendReliabilityFixesTests : IDisposable
                 Directory.Delete(_tempRoot, recursive: true);
         }
         catch { }
+    }
+
+    private sealed class StubWslKeepaliveHandle(string distro) : IWslKeepaliveHandle
+    {
+        public string Distro { get; } = distro;
+        public bool HasExited { get; private set; }
+        public event Action? Exited { add { } remove { } }
+        public void Dispose() => HasExited = true;
     }
 }
