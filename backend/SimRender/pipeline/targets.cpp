@@ -81,7 +81,9 @@ void Scene::Impl::changeQuality(Quality next) {
 
 void Scene::Impl::resize(unsigned ow, unsigned oh) {
     const auto [nextW, nextH] = desiredInternalSize(ow, oh);
-    const auto [nextRtW, nextRtH] = desiredRtSize(nextW, nextH, rt >= 2 ? rt : 2);
+    const auto nextRtSize = desiredRtSize(nextW, nextH, rt >= 2 ? rt : 2);
+    const unsigned nextRtW = nextRtSize.first;
+    const unsigned nextRtH = nextRtSize.second;
     const bool internalChanged = (nextW != width || nextH != height);
     const bool outChanged = (ow != outWidth || oh != outHeight);
     const bool rtChanged = (nextRtW != rtWidth || nextRtH != rtHeight);
