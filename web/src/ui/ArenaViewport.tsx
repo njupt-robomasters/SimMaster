@@ -722,7 +722,7 @@ export function ArenaViewport() {
     const ctrl = new ArenaViewportController({
       onVisualReadyKeyChange: setVisualReadyKey,
       onHudFrameSync: ({ minimapRobots: poses, observerPose: obs }) => { setMinimapRobots(poses); if (obs) setObserverPose(obs); },
-      onArmorHit: setHitMarker,
+      onArmorHit: (hit) => { if (hit.incoming !== false) setHitMarker(hit); },
     });
     controllerRef.current = ctrl;
     ctrl.mount(canvas, activeRenderBackendId, inputAdapter);

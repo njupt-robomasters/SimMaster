@@ -174,6 +174,7 @@ export function ArenaHudRoot({
   };
   const possessedRobot = lookupRobot(possessedRobotId);
   const localRobot = resolvedIsSpectator ? undefined : lookupRobot(localRobotId);
+  const activePlayerRobot = resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot);
 
   const isFpv = cameraMode === 1;
   const isPossessedBlue =
@@ -369,9 +370,16 @@ export function ArenaHudRoot({
       data-arena-hud-root
       data-hud-scale={hudScale.toFixed(3)}
     >
-      {/* Official Directional Hit Feedback Overlay (crimson crescent + chevron + edge vignette) */}
+      {/* Official Hit Flash (Mask-Bleeding) & Low-HP / Penalty Vignette (Mask-Bleeding2) */}
       <OfficialHitFeedbackOverlay
         hitMarker={hitMarker}
+        robotId={activePlayerRobot?.robotId ?? null}
+        hp={activePlayerRobot?.hp}
+        maxHp={activePlayerRobot?.maxHp}
+        isAlive={activePlayerRobot?.isAlive}
+        damageBreakdown={activePlayerRobot?.damageBreakdown}
+        isSpectator={resolvedIsSpectator}
+        isSettlement={snapshot.stage === MatchStage.Settlement}
         blocked={isYellowScreenBlocked}
       />
 

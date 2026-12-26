@@ -89,6 +89,10 @@ export interface ViewportMinimapRobotPose {
 export interface ViewportHitMarker {
   timestampMs: number;
   isKill?: boolean;
+  /** True when locally possessed robot received an incoming hit; false for outgoing shooter hits */
+  incoming?: boolean;
+  /** Incoming hit source kind */
+  hitKind?: '17mm' | '42mm' | 'collision';
   relativeAngleRad?: number;
 }
 
@@ -800,9 +804,11 @@ export class ArenaViewportController {
 
   bindArmorHitFeedback(selectedRobotId: number): () => void {
     this.runtime.session.onArmorHit = (hit) => {
-      if (hit.shooterId === selectedRobotId) {
-        this.callbacks.onArmorHit?.({ timestampMs: this.nowFn(), isKill: false });
-      } else if (hit.targetId === selectedRobotId) {
+      const isIncomingRobotArmorHit =
+        hit.targetId === selectedRobotId &&
+        (hit.surfaceKind === undefined || hit.surfaceKind === 'robot-armor');
+
+      if (isIncomingRobotArmorHit) {
         const physics = this.runtime.session.getPhysicsBridge?.();
         const frame = this.runtime.session.getLatestRenderFrame?.();
         const selfPhys = physics?.getRobotState(selectedRobotId);
@@ -826,11 +832,13 @@ export class ArenaViewportController {
               attackerPosition,
               hitWorldPosition: hit.worldPosition,
             })
-          : 0;
+          : undefined;
 
         this.callbacks.onArmorHit?.({
           timestampMs: this.nowFn(),
           isKill: false,
+          incoming: true,
+          hitKind: hit.ammoType === '42mm' ? '42mm' : '17mm',
           relativeAngleRad,
         });
         this.gameplaySfx.handleArmorHit(hit, selectedRobotId);
@@ -853,6 +861,13 @@ export class ArenaViewportController {
             true,
           );
         }
+      } else if (hit.shooterId === selectedRobotId) {
+        // Outgoing shooter hit: explicitly flagged incoming=false so OfficialHitFeedbackOverlay NEVER triggers self-hit flash.
+        this.callbacks.onArmorHit?.({
+          timestampMs: this.nowFn(),
+          isKill: false,
+          incoming: false,
+        });
       }
     };
     return () => { this.runtime.session.onArmorHit = undefined; };

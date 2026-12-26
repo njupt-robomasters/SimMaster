@@ -5,8 +5,15 @@ export { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 export type { BottomLeftStatusPanelProps } from './BottomLeftStatusPanel';
 export { ControlZoneStrip } from './ControlZoneStrip';
 export type { ControlZoneStripProps } from './ControlZoneStrip';
-export { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
-export type { OfficialHitFeedbackOverlayProps } from './OfficialHitFeedbackOverlay';
+export {
+  OfficialHitFeedbackOverlay,
+  computeMaskBleedingAlpha,
+  computeMaskBleeding2Alpha,
+} from './OfficialHitFeedbackOverlay';
+export type {
+  OfficialHitFeedbackOverlayProps,
+  HitVignetteState,
+} from './OfficialHitFeedbackOverlay';
 export { MatchStartOverlay } from './MatchStartOverlay';
 export type { MatchStartOverlayProps } from './MatchStartOverlay';
 export {
