@@ -24,18 +24,20 @@ async function main() {
     return path.join(PROTO_DIR, target);
   };
 
-  await root.load([
+  for (const protoFile of [
     'common.proto',
     'room.proto',
     'match.proto',
     'combat.proto',
     'envelope.proto',
-  ]);
+  ]) {
+    await root.load(protoFile);
+  }
   root.resolveAll();
 
   const json = root.toJSON({ keepComments: false });
   await fs.mkdir(path.dirname(OUT_FILE), { recursive: true });
-  await fs.writeFile(OUT_FILE, JSON.stringify(json, null, 2), 'utf8');
+  await fs.writeFile(OUT_FILE, `${JSON.stringify(json, null, 2)}\n`, 'utf8');
   console.log(`[proto:gen] Generated ${OUT_FILE} from ${PROTO_DIR}`);
 }
 

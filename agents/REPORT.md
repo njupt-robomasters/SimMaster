@@ -15,3 +15,20 @@
   - 免安装桌面版：`release/unpacked/SimMaster-70383e4-win-x64/SimMaster.exe`
   - 静态网页版：`release/unpacked/SimMaster-70383e4-web/index.html`（含根目录 `_headers`）
   - 纯净发布包：`release/dist/SimMaster-70383e4-win-x64.zip`、`release/dist/SimMaster-70383e4-web.zip`、`release/dist/SHA256SUMS.txt`
+
+## 2026-12-26 Wave 7D 第 1+2 波全端滚动交付与实窗截图验收 (`SimMaster-20261226-2143-1413c58`)
+
+- **最终清洁提交**：`1413c58`（零 `-dirty`，合并 `WT-22..WT-35, WT-37..WT-43, WT-45..WT-47` 合计 24 路外置工作树；严守未打 Tag、未 push、未触发 Cloudflare Pages 部署红线）
+- **自动化验证全绿**：Web 全量（109 套件）+ `launcher-naming` `5/5` + Desktop `26/26` + `.NET 8 Release` `0 警告 54/54` + OpenOCD/Renode 插件零警告构建打包全通
+- **铁律 #1 真机实窗 + 6 张 PNG 逐图目检 (`tmp/qa-wave2-1413c58/`)**：
+  - `w2-01-menu-graphics-mute.png`：主菜单 `1413c58`（零 `-dirty`）、画质面板显示 `60 FPS · 负载 30%`（无原始 ms）、顶部静音图标为清爽中性冷灰（无暗黄/暗红）；
+  - `w2-02-fpv-reticle-power-hover.png`：FPV 未开火初速显示 `-`、左下三路电源灯（`底盘 / 云台 / 17mm电源`）全绿、活体按 `F1` 静默无锁死、悬停红 3 卡片显示登录者/可复制 `#7CE6FC` UID/延迟/本机连接且零增益；
+  - `w2-03a-supply-modal.png`：17mm 补给面板 `0/1000` 与纯整数步进器，零多余文字/零 `ESC` 字样，点空白不关闭、按 `ESC` 静默关闭；
+  - `w2-03b-yellow-card.png`：官方 1:1 `R3违规` + `黄牌警告` + `红方3号机器人违规，扣血15%，5s后解除界面遮挡`（`z-8` 仅遮图传，顶栏/底栏/裁判台清晰可点）；
+  - `w2-03c-red-card-power-off.png`：3 黄转红牌，黑白灰度图传 + `罚下 / 严重违反规则规定；被处以红牌警告，不可复活`（零不透明黑红遮挡），左下 `底盘 / 云台 / 17mm电源` 全部转红断电；
+  - `w2-04-identity-modal-import.png`：导入私钥 `显示昵称 *（必填）`、零「华南虎」占位词、空昵称准确报错拦截；
+  - **免安装桌面端冷启烟测**：`release/unpacked/SimMaster-20261226-2143-1413c58-win-x64/SimMaster.exe` 与 `SimMaster.Engine.exe` 回环握手正常、`0` 错误日志、`0` 残留进程。
+- **双端成品产出（零 `-dirty`）**：
+  - Web 预览服：`http://localhost:8080`
+  - 静态网页版：`release/unpacked/SimMaster-20261226-2143-1413c58-web/` + `release/dist/SimMaster-20261226-2143-1413c58-web.zip`（`50.95 MiB`，含 21 条官方原声 SFX、根目录 `_headers`、`≤25 MiB/file`）
+  - 免安装桌面版：`release/unpacked/SimMaster-20261226-2143-1413c58-win-x64/SimMaster.exe` + `release/dist/SimMaster-20261226-2143-1413c58-win-x64.zip`（`416.66 MiB`） + `release/dist/SHA256SUMS.txt`
