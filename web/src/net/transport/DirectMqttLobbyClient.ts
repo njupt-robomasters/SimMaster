@@ -101,6 +101,7 @@ export function buildMqttPublishPacket(topic: string, payloadUtf8: string): Uint
 
 export const MQTT_PINGREQ_PACKET = new Uint8Array([0xc0, 0x00]);
 export const MQTT_DISCONNECT_PACKET = new Uint8Array([0xe0, 0x00]);
+const MAX_MQTT_PACKET_REMAINING_BYTES = 256 * 1024;
 
 export interface DirectMqttLobbyClientOptions {
   url: string;
@@ -150,6 +151,7 @@ export class DirectMqttLobbyClient {
   private closed = false;
   private lastConnectAttemptMs = 0;
   private lastRxMs = 0;
+  private lastTxMs = 0;
   private awaitingPingRespSinceMs: number | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private subackFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -211,7 +213,9 @@ export class DirectMqttLobbyClient {
       this.ws = ws;
       ws.onopen = () => {
         if (this.closed || this.ws !== ws) return;
-        this.lastRxMs = this.nowFn();
+        const now = this.nowFn();
+        this.lastRxMs = now;
+        this.lastTxMs = now;
         try {
           ws.send(buildMqttConnectPacket(this.clientId, Math.max(15, Math.ceil((this.pingIntervalMs * 2) / 1000))));
         } catch {
@@ -280,6 +284,7 @@ export class DirectMqttLobbyClient {
     if (!canSend || !this.ws) return false;
     try {
       this.ws.send(buildMqttPublishPacket(topic, payloadUtf8));
+      this.lastTxMs = this.nowFn();
       return true;
     } catch {
       this.forceRecycleAndReconnect('publish-send-error');
@@ -317,6 +322,8 @@ export class DirectMqttLobbyClient {
     this.connected = false;
     this.subscribed = false;
     this.readyNotified = false;
+    this.lastRxMs = 0;
+    this.lastTxMs = 0;
     this.awaitingPingRespSinceMs = null;
     this.rxBuf = new Uint8Array(0);
   }
@@ -333,6 +340,8 @@ export class DirectMqttLobbyClient {
     this.connected = false;
     this.subscribed = false;
     this.readyNotified = false;
+    this.lastRxMs = 0;
+    this.lastTxMs = 0;
     this.awaitingPingRespSinceMs = null;
     this.rxBuf = new Uint8Array(0);
     this.clearPing();
@@ -384,6 +393,7 @@ export class DirectMqttLobbyClient {
     }
     try {
       this.ws.send(MQTT_PINGREQ_PACKET);
+      this.lastTxMs = now;
     } catch {
       this.forceRecycleAndReconnect('ping-send-error');
     }
@@ -426,6 +436,11 @@ export class DirectMqttLobbyClient {
       while (pos < merged.byteLength) {
         const digit = merged[pos++];
         remLen += (digit & 0x7f) * multiplier;
+        if (remLen > MAX_MQTT_PACKET_REMAINING_BYTES) {
+          this.rxBuf = new Uint8Array(0);
+          this.forceRecycleAndReconnect('oversized-packet');
+          return;
+        }
         if ((digit & 0x80) === 0) {
           lenComplete = true;
           break;
@@ -433,6 +448,7 @@ export class DirectMqttLobbyClient {
         multiplier *= 128;
         if (multiplier > 128 * 128 * 128) {
           this.rxBuf = new Uint8Array(0);
+          this.forceRecycleAndReconnect('malformed-packet');
           return;
         }
       }
@@ -440,6 +456,7 @@ export class DirectMqttLobbyClient {
 
       const body = merged.subarray(pos, pos + remLen);
       this.handlePacket(header, body);
+      if (!this.ws || this.closed) return;
       offset = pos + remLen;
     }
 
@@ -451,13 +468,15 @@ export class DirectMqttLobbyClient {
     if (packetType === 2) {
       // CONNACK
       if (body.byteLength >= 2 && body[1] === 0 && !this.connected) {
+        const now = this.nowFn();
         this.connected = true;
         this.subscribed = false;
         this.readyNotified = false;
         this.awaitingPingRespSinceMs = null;
-        this.lastRxMs = this.nowFn();
+        this.lastRxMs = now;
         try {
           this.ws?.send(buildMqttSubscribePacket(1, this.subscribeTopics));
+          this.lastTxMs = now;
         } catch {
           this.forceRecycleAndReconnect('subscribe-send-error');
           return;
@@ -466,14 +485,17 @@ export class DirectMqttLobbyClient {
         const checkIntervalMs = Math.max(50, Math.min(this.pingIntervalMs, Math.floor(this.pingTimeoutMs / 2)));
         this.pingTimer = setInterval(() => {
           if (!this.isConnected) return;
-          const now = this.nowFn();
+          const nowTick = this.nowFn();
           if (this.awaitingPingRespSinceMs !== null) {
-            if (now - this.awaitingPingRespSinceMs >= this.pingTimeoutMs) {
+            if (nowTick - this.awaitingPingRespSinceMs >= this.pingTimeoutMs) {
               this.forceRecycleAndReconnect('ping-timeout');
             }
             return;
           }
-          if (now - this.lastRxMs >= this.pingIntervalMs) {
+          if (
+            nowTick - this.lastTxMs >= this.pingIntervalMs ||
+            nowTick - this.lastRxMs >= this.pingIntervalMs
+          ) {
             this.sendPingNow();
           }
         }, checkIntervalMs);

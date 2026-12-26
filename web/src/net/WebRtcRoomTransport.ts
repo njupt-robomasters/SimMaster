@@ -495,6 +495,36 @@ export class WebRtcRoomTransport {
   }
 
   /**
+   * Cleanly closes and removes a single peer session (e.g. on eviction/kick).
+   */
+  disconnectPeer(peerId: string): void {
+    if (this.closed || !peerId) return;
+    if (this.directMqttTransport) {
+      this.directMqttTransport.disconnectPeer(peerId);
+      return;
+    }
+    const bundle = this.peers.get(peerId);
+    if (!bundle) return;
+    this.peers.delete(peerId);
+    bundle.iceRestartBackoff.cancel();
+    bundle.detachStateListeners();
+    markPeerConnectionClosing(bundle.pc);
+    for (const dc of Object.values(bundle.channels)) {
+      silenceAndDetachDataChannel(dc, true);
+    }
+    try {
+      if (bundle.pc && bundle.pc.connectionState !== 'closed') {
+        bundle.pc.close();
+      }
+    } catch {
+      // Ignore close errors.
+    }
+    if (!this.closed) {
+      this.callbacks.onPeerLeave?.(peerId);
+    }
+  }
+
+  /**
    * Sends a binary payload on logical channel 0..3.
    * Uses the native pre-negotiated `RTCDataChannel` (`ordered`/`maxRetransmits` exact match)
    * when open, falling back seamlessly to Trystero's channel action if still opening.
@@ -522,6 +552,13 @@ export class WebRtcRoomTransport {
 
     const nativeDc = bundle.channels[channel];
     if (nativeDc && nativeDc.readyState === 'open') {
+      if (
+        (channel === 0 || channel === 1) &&
+        typeof nativeDc.bufferedAmount === 'number' &&
+        nativeDc.bufferedAmount > 64 * 1024
+      ) {
+        return;
+      }
       try {
         const copy = new Uint8Array(payload.byteLength);
         copy.set(payload);

@@ -7,6 +7,7 @@ import {
   canRelayCoreTraffic,
   computeNodeTag16,
   type DeviceRelayClass,
+  type LinkLossTier,
   type LinkStateAdvertisement,
   type LinkTransportKind,
   type LsaNeighborEntry,
@@ -96,7 +97,7 @@ interface WireOverlayLsaJson {
   isBackgroundTab: boolean;
   urgent: boolean;
   lsaTtl: number;
-  neighbors: Array<{ id: string; rttMs: number; tr: LinkTransportKind }>;
+  neighbors: Array<{ id: string; rttMs: number; tr: LinkTransportKind; lossTier?: LinkLossTier }>;
 }
 
 export function encodeOverlayLsaFrame(lsa: LinkStateAdvertisement): Uint8Array {
@@ -114,6 +115,7 @@ export function encodeOverlayLsaFrame(lsa: LinkStateAdvertisement): Uint8Array {
       id: n.neighborId,
       rttMs: Number.isFinite(n.rttMs) && n.rttMs >= 0 ? Math.round(n.rttMs) : 20,
       tr: n.transport,
+      lossTier: n.lossTier,
     })),
   };
   const body = utf8ToBytes(JSON.stringify(wire));
@@ -181,12 +183,16 @@ export function tryDecodeOverlayFrame(bytes: Uint8Array, nowMs = Date.now()): De
         const tr: LinkTransportKind =
           n.tr === 'lan' || n.tr === 'ipv6' || n.tr === 'ipv4-direct' || n.tr === 'turn' ? n.tr : 'ipv4-direct';
         const rttMs = typeof n.rttMs === 'number' && Number.isFinite(n.rttMs) && n.rttMs >= 0 ? n.rttMs : 20;
+        const rawLossTier =
+          typeof n.lossTier === 'number' && Number.isFinite(n.lossTier) ? Math.floor(n.lossTier) : 0;
+        const lossTier: LinkLossTier =
+          rawLossTier === 1 || rawLossTier === 2 || rawLossTier === 3 ? rawLossTier : 0;
         neighbors.push({
           neighborId: n.id,
           neighborTag: computeNodeTag16(n.id),
           rttMs,
           transport: tr,
-          lossTier: 0,
+          lossTier,
         });
       }
       return {
@@ -260,7 +266,13 @@ export class OverlayRelayPlane {
   private readonly nowFn: () => number;
   private readonly enableTimers: boolean;
   private readonly lsaBroadcastIntervalMs: number;
+  private readonly neighborTimeoutMs: number;
+  private readonly lsaExpireMs: number;
   private readonly directPeers = new Set<string>();
+  private readonly degradedDirectPeers = new Map<
+    string,
+    { rttMs: number; transport: LinkTransportKind; lossTier: LinkLossTier }
+  >();
   private readonly indirectPeers = new Set<string>();
   private readonly lsaByOrigin = new Map<string, LinkStateAdvertisement>();
 
@@ -274,13 +286,15 @@ export class OverlayRelayPlane {
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.enableTimers = options.enableTimers ?? true;
     this.lsaBroadcastIntervalMs = Math.max(500, options.lsaBroadcastIntervalMs ?? 2000);
+    this.neighborTimeoutMs = Math.max(1500, options.neighborTimeoutMs ?? 6000);
+    this.lsaExpireMs = Math.max(4000, options.lsaExpireMs ?? 15_000);
     this.router = new LinkStateRouter(options.selfPeerId, {
       role: options.role ?? DEFAULT_MESH_NODE_ROLE,
       deviceClass: options.deviceClass ?? 'browser-pc',
       nowMs: this.nowFn(),
       maxTtl: MAX_FORWARD_TTL,
-      neighborTimeoutMs: Math.max(1500, options.neighborTimeoutMs ?? 6000),
-      lsaExpireMs: Math.max(4000, options.lsaExpireMs ?? 15_000),
+      neighborTimeoutMs: this.neighborTimeoutMs,
+      lsaExpireMs: this.lsaExpireMs,
       requireBidirectional: true,
     });
     this.lsaByOrigin.set(options.selfPeerId, this.router.getLocalLsa());
@@ -316,6 +330,10 @@ export class OverlayRelayPlane {
     return this.directPeers.has(peerId);
   }
 
+  isDegradedDirectPeer(peerId: string): boolean {
+    return this.degradedDirectPeers.has(peerId);
+  }
+
   hasIndirectPeer(peerId: string): boolean {
     return this.indirectPeers.has(peerId);
   }
@@ -347,10 +365,11 @@ export class OverlayRelayPlane {
       role: prevRole,
       nowMs: now,
       maxTtl: MAX_FORWARD_TTL,
-      neighborTimeoutMs: 6000,
-      lsaExpireMs: 15_000,
+      neighborTimeoutMs: this.neighborTimeoutMs,
+      lsaExpireMs: this.lsaExpireMs,
       requireBidirectional: true,
     });
+    this.degradedDirectPeers.delete(nextSelfPeerId);
     for (const n of prevNeighbors) {
       if (n.neighborId !== nextSelfPeerId) {
         this.router.upsertDirectNeighbor(n.neighborId, n.rttMs, n.transport, now, n.lossTier);
@@ -378,6 +397,7 @@ export class OverlayRelayPlane {
   onDirectPeerJoin(peerId: string, rttMs = 15, transport: LinkTransportKind = 'ipv4-direct'): void {
     if (this.stopped || !peerId || peerId === this.router.selfId) return;
     const now = this.nowFn();
+    this.degradedDirectPeers.delete(peerId);
     this.directPeers.add(peerId);
     // If peer was previously indirect, promote to direct cleanly without firing leave/join thrash.
     this.indirectPeers.delete(peerId);
@@ -413,13 +433,45 @@ export class OverlayRelayPlane {
   }
 
   recordDirectActivity(peerId: string): void {
-    if (this.stopped || !this.directPeers.has(peerId)) return;
-    this.router.recordNeighborHeartbeat(peerId, this.nowFn());
+    if (this.stopped || !peerId) return;
+    const now = this.nowFn();
+    const degradedMeta = this.degradedDirectPeers.get(peerId);
+    if (degradedMeta) {
+      this.degradedDirectPeers.delete(peerId);
+      this.directPeers.add(peerId);
+      this.indirectPeers.delete(peerId);
+      const localLsa = this.router.upsertDirectNeighbor(
+        peerId,
+        degradedMeta.rttMs,
+        degradedMeta.transport,
+        now,
+        degradedMeta.lossTier,
+      );
+      this.lsaByOrigin.set(this.router.selfId, localLsa);
+      this.floodLsaToDirectNeighbors(localLsa);
+      for (const [originId, cachedLsa] of this.lsaByOrigin.entries()) {
+        if (originId === this.router.selfId || originId === peerId) continue;
+        if (cachedLsa.lsaTtl > 0) {
+          this.sendLsaToPeer(cachedLsa, peerId);
+        }
+      }
+      this.reconcileIndirectPeers();
+      return;
+    }
+    if (!this.directPeers.has(peerId)) return;
+    if (!this.router.recordNeighborHeartbeat(peerId, now)) {
+      const localLsa = this.router.upsertDirectNeighbor(peerId, 15, 'ipv4-direct', now);
+      this.lsaByOrigin.set(this.router.selfId, localLsa);
+      this.floodLsaToDirectNeighbors(localLsa);
+      this.reconcileIndirectPeers();
+    }
   }
 
   onDirectPeerLeave(peerId: string): void {
     if (this.stopped || !peerId) return;
-    if (!this.directPeers.delete(peerId)) return;
+    const removedDirect = this.directPeers.delete(peerId);
+    const removedDegraded = this.degradedDirectPeers.delete(peerId);
+    if (!removedDirect && !removedDegraded) return;
 
     const now = this.nowFn();
     const updatedLsa = this.router.onNeighborTimeout(peerId, now);
@@ -494,9 +546,10 @@ export class OverlayRelayPlane {
    * Returns `true` if the bytes were an overlay frame (consumed), `false` for normal payloads.
    */
   handleInboundBytes(ingressPeerId: string, _channel: DataChannelIndex, bytes: Uint8Array): boolean {
-    if (this.stopped || !isOverlayRelayFrame(bytes)) return false;
-    const now = this.nowFn();
+    if (this.stopped) return false;
     this.recordDirectActivity(ingressPeerId);
+    if (!isOverlayRelayFrame(bytes)) return false;
+    const now = this.nowFn();
 
     const decoded = tryDecodeOverlayFrame(bytes, now);
     if (!decoded) return true;
@@ -509,9 +562,13 @@ export class OverlayRelayPlane {
     // Security / Anti-Spoof checks on relayed unicast frames:
     // 1. Never accept a relayed frame claiming our own peerId as origin.
     if (decoded.originId === this.router.selfId) return true;
-    // 2. Never allow a third-party hop to spoof an origin peer we already have a DIRECT connection to
-    //    (first-hop forwarding where ingressPeerId === decoded.originId is legitimate!).
-    if (decoded.originId !== ingressPeerId && this.directPeers.has(decoded.originId)) return true;
+    // 2. Prevent third-party spoofing of a peer with a healthy active direct link, while permitting
+    //    relayed failover frames whenever the direct link is absent, degraded, or timed out in the router.
+    const allowRelayedFromOrigin =
+      !this.directPeers.has(decoded.originId) ||
+      this.degradedDirectPeers.has(decoded.originId) ||
+      !this.router.hasDirectNeighbor(decoded.originId);
+    if (decoded.originId !== ingressPeerId && !allowRelayedFromOrigin) return true;
     // 3. Respect caller-supplied security/rejection gate (e.g., rejected peers / spectators).
     if (this.callbacks.isIngressRelayAllowed && !this.callbacks.isIngressRelayAllowed(ingressPeerId, decoded.originId)) {
       return true;
@@ -565,7 +622,18 @@ export class OverlayRelayPlane {
    */
   tickMaintenance(nowMs = this.nowFn(), publishPeriodicLsa = true): void {
     if (this.stopped) return;
+    const prevDirectLinks = new Map(this.router.getDirectNeighbors());
     const sweep = this.router.sweepTimeouts(nowMs);
+    for (const timedOutPeerId of sweep.timedOutNeighbors) {
+      if (this.directPeers.delete(timedOutPeerId)) {
+        const prev = prevDirectLinks.get(timedOutPeerId);
+        this.degradedDirectPeers.set(timedOutPeerId, {
+          rttMs: prev?.rttMs ?? 15,
+          transport: prev?.transport ?? 'ipv4-direct',
+          lossTier: prev?.lossTier ?? 0,
+        });
+      }
+    }
     for (const expired of sweep.expiredLsaOrigins) {
       this.lsaByOrigin.delete(expired);
     }
@@ -588,6 +656,7 @@ export class OverlayRelayPlane {
       this.lsaTimer = null;
     }
     this.directPeers.clear();
+    this.degradedDirectPeers.clear();
     this.indirectPeers.clear();
     this.lsaByOrigin.clear();
   }
@@ -617,16 +686,18 @@ export class OverlayRelayPlane {
 
   private floodLsaToDirectNeighbors(lsa: LinkStateAdvertisement, excludePeerId?: string): void {
     if (this.directPeers.size === 0) return;
+    const channel: DataChannelIndex = lsa.urgent ? 3 : 1;
     const frame = encodeOverlayLsaFrame(lsa);
     for (const peerId of this.directPeers) {
       if (peerId === excludePeerId || peerId === lsa.originId) continue;
-      this.callbacks.sendDirectBytes(1, frame, peerId);
+      this.callbacks.sendDirectBytes(channel, frame, peerId);
     }
   }
 
   private sendLsaToPeer(lsa: LinkStateAdvertisement, directPeerId: string): void {
     if (!this.directPeers.has(directPeerId)) return;
-    this.callbacks.sendDirectBytes(1, encodeOverlayLsaFrame(lsa), directPeerId);
+    const channel: DataChannelIndex = lsa.urgent ? 3 : 1;
+    this.callbacks.sendDirectBytes(channel, encodeOverlayLsaFrame(lsa), directPeerId);
   }
 
   private reconcileIndirectPeers(): void {
@@ -657,7 +728,12 @@ export class OverlayRelayPlane {
     for (const [peerId, info] of nextIndirect.entries()) {
       if (!this.indirectPeers.has(peerId)) {
         this.indirectPeers.add(peerId);
-        this.callbacks.onIndirectPeerJoin?.(peerId, info.rttMs, info.hops);
+        // Do not emit a synthetic join event when an already-connected direct peer fails over
+        // through `degradedDirectPeers`; upper-layer activity watchdogs must only refresh on real
+        // delivered packets from that peer.
+        if (!this.degradedDirectPeers.has(peerId)) {
+          this.callbacks.onIndirectPeerJoin?.(peerId, info.rttMs, info.hops);
+        }
       }
     }
   }
