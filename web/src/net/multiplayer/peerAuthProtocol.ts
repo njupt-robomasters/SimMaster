@@ -437,7 +437,7 @@ export class PeerAuthProtocol {
       if (ctx.engineConnected) {
         ctx.relayToEngine(peerId, channel, bytes);
       }
-      if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, Date.now(), syncSource, peerId)) return;
+      if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, undefined, syncSource, peerId)) return;
       ctx.onEnvelope(peerId, channel, envelope);
       return;
     }
@@ -450,7 +450,7 @@ export class PeerAuthProtocol {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       const frameMapId = envelope.worldFrame.mapId ?? 0;
       if (frameMapId !== arenaIdToWireMapId(ctx.localArenaId)) return;
-      const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, Date.now(), syncSource, peerId);
+      const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, undefined, syncSource, peerId);
       if (!res.accepted) return;
       ctx.onWorldFrame(envelope.worldFrame, res.robots, syncSource, peerId);
     } else if (envelope.matchTick) {

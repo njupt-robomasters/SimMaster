@@ -998,7 +998,12 @@ export class MultiplayerStateSync {
           typeof r.orientation === 'object',
       );
       if (validRobotStates.length > 0) {
-        remoteSync.restoreSnapshotEntries(validRobotStates, Date.now(), 'webrtc');
+        // Periodic Ch3 checkpoints can arrive behind Ch0 and must not restart a live curve.
+        const preserveLive = !committed.authorityEpochAdvanced && !committed.arenaChanged &&
+          currentSnapshot.arenaEpoch === committed.fence.arenaEpoch;
+        const owners = new Map(members.filter((m) => m.isOnline && m.isVerifiedIdentity && m.robotId > 0)
+          .map((m) => [m.robotId, m.peerId]));
+        remoteSync.restoreSnapshotEntries(validRobotStates, undefined, 'webrtc', preserveLive, owners);
       }
     }
 

@@ -91,7 +91,7 @@ export {
 } from './multiplayer/roomShareAndDirectory';
 
 export class UnifiedMultiplayerManager {
-  readonly remoteSync = new RemoteRobotSyncAdapter();
+  readonly remoteSync: RemoteRobotSyncAdapter;
 
   private readonly identity: IdentityService;
   private readonly relays: RelayPool;
@@ -169,6 +169,7 @@ export class UnifiedMultiplayerManager {
     this.rtcPeerConnectionCtor = options.rtcPeerConnectionCtor;
     this.enableTimers = options.hostMigrationConfig?.enableTimers !== false;
     this.nowFn = options.hostMigrationConfig?.nowFn ?? (() => Date.now());
+    this.remoteSync = new RemoteRobotSyncAdapter({ nowFn: this.nowFn });
     this.stateSync = new MultiplayerStateSync(this.nowFn);
     this.memberTimeoutMs = Math.max(1500, options.hostMigrationConfig?.hostTimeoutMs ?? DEFAULT_HOST_TIMEOUT_MS);
     this.joinTimeoutMs = Math.max(500, options.joinTimeoutMs ?? 12_000);
@@ -1086,7 +1087,7 @@ export class UnifiedMultiplayerManager {
       }
     }
     const clientFrame = this.remoteSync.encodeLocalClientFrame(input);
-    this.remoteSync.ingestClientFrame(clientFrame, Date.now(), 'webrtc', this.getSelfPeerId());
+    this.remoteSync.ingestClientFrame(clientFrame, this.nowFn(), 'webrtc', this.getSelfPeerId());
     if (this.hasActiveRoomTransport()) {
       if (this.snapshot.isHost) return this.broadcastWorldFrame(input.includeJoints ?? true);
       return this.sendEnvelope({ clientFrame }, this.hostMigration.getSnapshot().actingHostPeerId ?? undefined);

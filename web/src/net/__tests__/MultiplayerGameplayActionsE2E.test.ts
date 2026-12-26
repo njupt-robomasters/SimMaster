@@ -106,7 +106,8 @@ async function createPeerRig(
     enableBroadcastChannel: true,
     BroadcastChannelImpl: bcCtor,
     webrtcStrategyLoader: async () => null,
-    hostMigrationConfig: { enableTimers: false },
+    // Render sampling, receipt timestamps and checkpoint ages must share one clock.
+    hostMigrationConfig: { enableTimers: false, nowFn: () => nowRef.now },
   });
   const session = new WebLocalSession({
     enableWasmWorker: false,
