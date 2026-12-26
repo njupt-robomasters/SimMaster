@@ -370,7 +370,8 @@ export function resolveRobotPowerRails(
     robot.isHeatLocked ||
     robot.fireLockRemainingSeconds > 0 ||
     robot.weaknessRemainingSeconds > 0;
-  const availableAmmo = robot.ammoRemaining + robot.ammoReserve;
+  const reserveShots = robot.robotId % 100 === 1 ? Math.floor(robot.ammoReserve / 10) : robot.ammoReserve;
+  const availableAmmo = robot.ammoRemaining + reserveShots;
 
   const derivedChassis = baseOn && !chassisCut;
   const derivedGimbal = baseOn;

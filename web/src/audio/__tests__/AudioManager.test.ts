@@ -789,4 +789,251 @@ describe('AudioManager & Official SFX Assets', () => {
       getStateSpy.mockRestore();
     }
   });
+
+  it('preserves First Blood, killstreaks, and 30s Base Alarm cooldown across MatchStage.Paused -> InProgress resume', () => {
+    const played: SfxTrackId[] = [];
+    let nowMs = 50_000;
+    const ctrl = new GameplaySfxController({
+      audio: {
+        playSfx: async (id) => {
+          played.push(id);
+          return true;
+        },
+      },
+      now: () => nowMs,
+    });
+
+    const snap0 = makeSnapshot({
+      sequence: 1,
+      robots: [
+        makeRobot({ robotId: 3, team: 'red' }),
+        makeRobot({ robotId: 4, team: 'red' }),
+        makeRobot({ robotId: 103, team: 'blue' }),
+        makeRobot({ robotId: 104, team: 'blue' }),
+        makeRobot({ robotId: 107, team: 'blue' }),
+      ],
+    });
+    ctrl.handleMatchSnapshot(snap0, { localRobotId: 3, viewerTeam: 'red', openBaseBitmask: 0 });
+
+    // First Blood + Base Alarm triggered before Pause
+    const snap1 = makeSnapshot({
+      ...snap0,
+      sequence: 2,
+      redBaseHp: 9800,
+      robots: snap0.robots.map((r) =>
+        r.robotId === 3
+          ? { ...r, kills: 1 }
+          : r.robotId === 103
+            ? { ...r, hp: 0, isAlive: false }
+            : r,
+      ),
+    });
+    ctrl.handleMatchSnapshot(snap1, { localRobotId: 3, viewerTeam: 'red', openBaseBitmask: 0 });
+    expect(played).toEqual(['base_alarm', 'robot_death', 'firstblood']);
+    played.length = 0;
+
+    // Pause then Resume
+    const snapPaused = makeSnapshot({ ...snap1, sequence: 3, stage: MatchStage.Paused });
+    ctrl.handleMatchSnapshot(snapPaused, { localRobotId: 3, viewerTeam: 'red', openBaseBitmask: 0 });
+    const snapResumed = makeSnapshot({ ...snap1, sequence: 4, stage: MatchStage.InProgress });
+    ctrl.handleMatchSnapshot(snapResumed, { localRobotId: 3, viewerTeam: 'red', openBaseBitmask: 0 });
+    expect(played).toEqual([]);
+
+    // 5s after resume: another Base hit MUST stay suppressed by 30s cooldown, AND Red 3's 2nd kill MUST play `doublekill` (NOT duplicate `firstblood`!)
+    nowMs += 5_000;
+    const snap2 = makeSnapshot({
+      ...snapResumed,
+      sequence: 5,
+      redBaseHp: 9600,
+      robots: snapResumed.robots.map((r) =>
+        r.robotId === 3
+          ? { ...r, kills: 2 }
+          : r.robotId === 104
+            ? { ...r, hp: 0, isAlive: false }
+            : r,
+      ),
+    });
+    ctrl.handleMatchSnapshot(snap2, { localRobotId: 3, viewerTeam: 'red', openBaseBitmask: 0 });
+    expect(played).toEqual(['robot_death', 'doublekill']);
+
+    ctrl.dispose();
+  });
+
+  it('enforces suspended-context start gate, cue fallback stop/disconnect, unmute unlock/resume, fade cancel resolution, fallback SFX tracking, and dispose reset', async () => {
+    vi.useFakeTimers();
+    let ctxState: AudioContextState = 'suspended';
+    let allowResume = false;
+    let resumeCalls = 0;
+    let startCalls = 0;
+    let stopCalls = 0;
+    let disconnectCalls = 0;
+    const fallbackAudioEls: Array<{ paused: boolean; src: string; muted: boolean; volume: number }> = [];
+
+    class MockEl {
+      src: string;
+      loop = false;
+      preload = '';
+      muted = false;
+      volume = 1;
+      paused = true;
+      duration = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url = '') {
+        this.src = url;
+        fallbackAudioEls.push(this);
+      }
+      play(): Promise<void> {
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause(): void {
+        this.paused = true;
+      }
+    }
+
+    class GuardedAudioContext {
+      get state() {
+        return ctxState;
+      }
+      currentTime = 0;
+      sampleRate = 48000;
+      destination = {};
+      createGain() {
+        return {
+          gain: {
+            value: 1,
+            setValueAtTime: () => {},
+            setTargetAtTime: () => {},
+            cancelScheduledValues: () => {},
+          },
+          connect: () => {},
+        };
+      }
+      createMediaElementSource() {
+        return { connect: () => {}, disconnect: () => {} };
+      }
+      decodeAudioData() {
+        return Promise.resolve({ duration: 0.1 } as AudioBuffer);
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect: () => {},
+          disconnect: () => {
+            disconnectCalls += 1;
+          },
+          start: () => {
+            startCalls += 1;
+          },
+          stop: () => {
+            stopCalls += 1;
+          },
+        };
+      }
+      resume() {
+        resumeCalls += 1;
+        if (allowResume) ctxState = 'running';
+        return Promise.resolve();
+      }
+      close() {
+        ctxState = 'closed';
+        return Promise.resolve();
+      }
+    }
+
+    const origAudio = (globalThis as { Audio?: unknown }).Audio;
+    const origAudioCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    (globalThis as { Audio?: unknown }).Audio = MockEl;
+    (globalThis as { AudioContext?: unknown }).AudioContext = GuardedAudioContext;
+
+    try {
+      const manager = new AudioManager({
+        defaultBgmVolume: 0.5,
+        defaultSfxVolume: 0.8,
+        defaultMuted: false,
+        storageKey: 'simmaster.audio.wt79.guard.test',
+        assetManager: {
+          getObjectUrl: async (p) => `blob:${p}`,
+          getArrayBuffer: async () => new ArrayBuffer(16),
+          getAssetUrl: (p) => `./assets/${p}`,
+        },
+      });
+
+      // 1. Suspended AudioContext drops playSfx & playCue cleanly without calling source.start(0)
+      expect(await manager.playSfx('fire_17mm')).toBe(false);
+      expect(await manager.playCue('countdown_5s')).toBe(false);
+      expect(startCalls).toBe(0);
+
+      // 2. Allow resume: playBgmInternal resumes suspended ctx; cue fallback timer stops & disconnects source
+      allowResume = true;
+      expect(await manager.playBgm('match_loop', { fadeMs: 0 })).toBe(true);
+      expect(resumeCalls).toBeGreaterThanOrEqual(1);
+      expect(ctxState).toBe('running');
+
+      const cueDone = manager.playCue('countdown_5s');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await cueDone).toBe(true);
+      expect(startCalls).toBe(1);
+      expect(stopCalls).toBeGreaterThanOrEqual(1);
+      expect(disconnectCalls).toBeGreaterThanOrEqual(1);
+
+      // 3. Mid-fade cancellation by pauseBgm() resolves fadeOutBgmElement Promise immediately (never hangs!)
+      const switchPromise = manager.playBgm('robot_heart', { fadeMs: 300 });
+      await vi.advanceTimersByTimeAsync(30);
+      manager.pauseBgm();
+      expect(await switchPromise).toBe(false);
+
+      // 4. setMuted(false) calls unlock() synchronously before resuming BGM
+      ctxState = 'suspended';
+      manager.resumeBgm();
+      manager.setMuted(true);
+      const unlockSpy = vi.spyOn(manager, 'unlock');
+      manager.setMuted(false);
+      expect(unlockSpy).toHaveBeenCalledTimes(1);
+      unlockSpy.mockRestore();
+
+      // 5. Tracked HTMLAudioElement fallback SFX stops immediately on mute & dispose
+      const fallbackOnlyMgr = new AudioManager({
+        defaultBgmVolume: 0.5,
+        defaultSfxVolume: 0.8,
+        defaultMuted: false,
+        storageKey: 'simmaster.audio.wt79.fallback.test',
+        assetManager: {
+          getObjectUrl: async (p) => `blob:${p}`,
+          getArrayBuffer: async () => new ArrayBuffer(0), // force HTMLAudioElement fallback path
+          getAssetUrl: (p) => `./assets/${p}`,
+        },
+      });
+      const countBefore = fallbackAudioEls.length;
+      expect(await fallbackOnlyMgr.playSfx('hit_17mm')).toBe(true);
+      expect(fallbackAudioEls.length).toBe(countBefore + 1);
+      const sfxEl = fallbackAudioEls[fallbackAudioEls.length - 1]!;
+      expect(sfxEl.paused).toBe(false);
+      fallbackOnlyMgr.setMuted(true);
+      expect(sfxEl.paused).toBe(true);
+      expect(sfxEl.src).toBe('');
+
+      // 6. dispose() resets unlocked=false and activeBgm=null
+      expect(manager.getState().activeBgm).not.toBeNull();
+      manager.dispose();
+      expect(manager.getState().unlocked).toBe(false);
+      expect(manager.getState().activeBgm).toBeNull();
+
+      fallbackOnlyMgr.dispose();
+    } finally {
+      vi.useRealTimers();
+      if (origAudio === undefined) {
+        delete (globalThis as { Audio?: unknown }).Audio;
+      } else {
+        (globalThis as { Audio?: unknown }).Audio = origAudio;
+      }
+      if (origAudioCtx === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
+      }
+    }
+  });
 });

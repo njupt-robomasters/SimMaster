@@ -91,6 +91,7 @@ public sealed record RobotMatchUnitState(
 {
     public uint RobotId => (uint)Slot;
     public RefereeTeam Team => (int)Slot < 100 ? RefereeTeam.Red : RefereeTeam.Blue;
+    public bool IsHeavy => (int)Slot % 100 == 1;
     public bool IsAlive => Hp > 0 && !IsRedCardEjected;
     public double Heat { get; init; }
     public int HeatLimit { get; init; }
@@ -101,7 +102,7 @@ public sealed record RobotMatchUnitState(
     public int SentryMinutesCollected { get; init; }
     public int ReserveAmmo { get; init; }
     public double OverpowerRemainingSeconds { get; init; }
-    public long AvailableAmmo => (long)AllowedAmmo + ReserveAmmo;
+    public long AvailableAmmo => (long)AllowedAmmo + (IsHeavy ? ReserveAmmo / 10 : ReserveAmmo);
     public bool HasShooterPower(MatchStateSnapshot match) => IsAlive && !IsLoggedOut && !IsFireLocked
         && match.Phase != MatchPhase.Finished && (!match.InMatch || AvailableAmmo > 0);
     public double Experience { get; init; }

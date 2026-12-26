@@ -3,6 +3,7 @@ import type { DirectControlInput } from '@/contracts';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import { WebLocalSession } from '../WebLocalSession';
+import { MujocoDirectEngine } from '../physics/MujocoDirectCore';
 import { PhysicsBridge } from '../physics/PhysicsBridge';
 import { RobotManifestRegistry } from '../RobotManifestRegistry';
 import type { MujocoWorkerOutbound, WorkerLoadSceneRequest, WorkerResetPoseRequest } from '../physics/mujoco.worker';
@@ -393,5 +394,56 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     expect(maxStlConcurrency).toBe(3);
 
     bridge.dispose();
+  });
+
+  it('deletes loaded MjModel in dispose() if MjData construction throws during MujocoDirectEngine.loadScene', async () => {
+    const manifest = new RobotManifestRegistry().getSync('wheel_leg');
+    let modelDeleteCalls = 0;
+
+    const engine = new MujocoDirectEngine();
+    const fakeModule = {
+      FS: {
+        analyzePath: () => ({ exists: false }),
+        mkdir: () => {},
+        mount: () => {},
+        writeFile: () => {},
+        readdir: () => [],
+        rmdir: () => {},
+        stat: () => ({ mode: 0 }),
+        isDir: () => false,
+        unlink: () => {},
+      },
+      MEMFS: {},
+      MjModel: {
+        loadFromXML: () => ({
+          delete: () => {
+            modelDeleteCalls += 1;
+          },
+        }),
+      },
+      MjData: class {
+        constructor() {
+          throw new Error('simulated MjData OOM');
+        }
+      },
+    };
+    (engine as unknown as { mujoco: unknown; fsMounted: boolean }).mujoco = fakeModule;
+    (engine as unknown as { mujoco: unknown; fsMounted: boolean }).fsMounted = true;
+
+    const resp = await engine.loadScene({
+      type: 'load-scene',
+      requestId: 79,
+      arenaId: 'lab_flat',
+      arenaXml: '<mujoco><worldbody/></mujoco>',
+      robotXml: '<mujoco><worldbody><body name="base_link"/></worldbody></mujoco>',
+      robotManifest: manifest,
+      spawnPosition: { x: 0, y: 0, z: 0.2 },
+      spawnYawRad: 0,
+      collisionMeshes: [],
+    });
+
+    expect(resp.ok).toBe(false);
+    expect(resp.error).toContain('simulated MjData OOM');
+    expect(modelDeleteCalls).toBe(1);
   });
 });

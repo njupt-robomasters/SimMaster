@@ -42,6 +42,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
     private bool _disposed;
 
     private readonly long _nq;
+    private readonly long _nv;
     private readonly long _nu;
     private readonly long _nbody;
     private readonly long _ngeom;
@@ -144,6 +145,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
         };
 
         _nq = MujocoNative.ReadInt64(_model, MujocoNative.OffModelNq);
+        _nv = MujocoNative.ReadInt64(_model, MujocoNative.OffModelNv);
         _nu = MujocoNative.ReadInt64(_model, MujocoNative.OffModelNu);
         _nbody = MujocoNative.ReadInt64(_model, MujocoNative.OffModelNBody);
         _ngeom = MujocoNative.ReadInt64(_model, MujocoNative.OffModelNGeom);
@@ -177,7 +179,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             _rootQposAdr = jntQpos[rootJnt];
             _rootDofAdr = jntDof[rootJnt];
             _robotQposLen = checked((int)_nq - _rootQposAdr);
-            _robotDofLen = checked((int)MujocoNative.ReadInt64(_model, MujocoNative.OffModelNv) - _rootDofAdr);
+            _robotDofLen = checked((int)_nv - _rootDofAdr);
             _safeQpos = new double[_robotQposLen];
 
             for (int bid = _baseBodyId; bid < _nbody && bodyRoot[bid] == _baseBodyId; bid++)
@@ -544,6 +546,8 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             var contype = MujocoNative.ReadInt32Ptr(_model, MujocoNative.OffModelGeomContype);
             var conaff = MujocoNative.ReadInt32Ptr(_model, MujocoNative.OffModelGeomConaffinity);
             var geomSize = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomSize);
+            var geomAabb = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomAabb);
+            var geomRbound = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomRbound);
 
             int count = 0;
             for (int i = 0; i < remotes.Length && count < _remoteProxies.Length; i++)
@@ -566,8 +570,23 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
                 mocapQuat[proxy.MocapId * 4 + 2] = q.Y;
                 mocapQuat[proxy.MocapId * 4 + 3] = q.Z;
 
-                geomSize[proxy.GeomId * 3 + 0] = Math.Clamp(r.RadiusM, 0.12f, 0.65f);
-                geomSize[proxy.GeomId * 3 + 1] = Math.Clamp(r.HalfHeightM, 0.08f, 0.60f);
+                double radiusM = Math.Clamp(r.RadiusM, 0.12f, 0.65f);
+                double halfHeightM = Math.Clamp(r.HalfHeightM, 0.08f, 0.60f);
+                geomSize[proxy.GeomId * 3 + 0] = radiusM;
+                geomSize[proxy.GeomId * 3 + 1] = halfHeightM;
+                geomSize[proxy.GeomId * 3 + 2] = 0.0;
+                if (geomRbound != null)
+                    geomRbound[proxy.GeomId] = Math.Sqrt(radiusM * radiusM + halfHeightM * halfHeightM);
+                if (geomAabb != null)
+                {
+                    int aOff = proxy.GeomId * 6;
+                    geomAabb[aOff + 0] = 0.0;
+                    geomAabb[aOff + 1] = 0.0;
+                    geomAabb[aOff + 2] = 0.0;
+                    geomAabb[aOff + 3] = radiusM;
+                    geomAabb[aOff + 4] = radiusM;
+                    geomAabb[aOff + 5] = halfHeightM;
+                }
                 contype[proxy.GeomId] = 4;     // Bit 2: remote obstacle
                 conaff[proxy.GeomId] = 2;      // Collide only with local HIL robot (Bit 1)
                 count++;
@@ -738,6 +757,13 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
                 var (pos, yaw) = GetOfficialSpawnMj(MapId, ActiveSlot);
                 ResetRobotPoseUnlocked(pos, yaw, 0f, snapToGround: true, separateOverlaps: false);
             }
+            var warmstart = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQaccWarmstart);
+            if (warmstart != null && _nv > 0)
+                new Span<double>(warmstart, checked((int)_nv)).Clear();
+            var ctrl = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataCtrl);
+            if (ctrl != null && _nu > 0)
+                new Span<double>(ctrl, checked((int)_nu)).Clear();
+            Array.Clear(_externalTorques);
             MujocoNative.mj_forward(_model, _data);
             return;
         }
@@ -858,6 +884,9 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
 
         foreach (int act in _actuators)
             if (act >= 0) ctrl[act] = 0;
+        var warmstart = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQaccWarmstart);
+        if (warmstart != null && _nv > 0)
+            new Span<double>(warmstart, checked((int)_nv)).Clear();
         Array.Clear(_externalTorques);
 
         if (separateOverlaps)
@@ -1017,6 +1046,70 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             throw new InvalidDataException($"Unknown HIL sensor mount link '{link}'.");
         _renderBodies[link] = id;
         return id;
+    }
+
+    internal (double Size0, double Size1, double Rbound, double Aabb3, double Aabb4, double Aabb5) ReadRemoteProxyBoundsForTests(int proxyIndex)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            int gid = _remoteProxies[proxyIndex].GeomId;
+            var geomSize = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomSize);
+            var geomRbound = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomRbound);
+            var geomAabb = MujocoNative.ReadDoublePtr(_model, MujocoNative.OffModelGeomAabb);
+            return (
+                geomSize[gid * 3 + 0],
+                geomSize[gid * 3 + 1],
+                geomRbound[gid],
+                geomAabb[gid * 6 + 3],
+                geomAabb[gid * 6 + 4],
+                geomAabb[gid * 6 + 5]);
+        }
+    }
+
+    internal void CorruptStateAndRunGuardrailForTests(double poisonedWarmstart, double poisonedCtrl, double poisonedExternalTorque)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var qpos = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQpos);
+            var qvel = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQvel);
+            var warmstart = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQaccWarmstart);
+            var ctrl = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataCtrl);
+            qpos[_rootQposAdr + 2] = double.NaN;
+            if (warmstart != null && _nv > 0)
+                new Span<double>(warmstart, checked((int)_nv)).Fill(poisonedWarmstart);
+            if (ctrl != null && _nu > 0)
+                new Span<double>(ctrl, checked((int)_nu)).Fill(poisonedCtrl);
+            Array.Fill(_externalTorques, poisonedExternalTorque);
+            CheckContactsAndGuardrailsUnlocked(qpos, qvel);
+        }
+    }
+
+    internal (bool AllWarmstartFiniteAndZero, bool AllCtrlZero, bool AllExternalTorquesZero) ReadSolverBufferResetStateForTests()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var warmstart = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQaccWarmstart);
+            var ctrl = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataCtrl);
+            bool warmOk = true;
+            for (int i = 0; i < _nv; i++)
+            {
+                if (!double.IsFinite(warmstart[i]) || warmstart[i] != 0.0) { warmOk = false; break; }
+            }
+            bool ctrlOk = true;
+            for (int i = 0; i < _nu; i++)
+            {
+                if (ctrl[i] != 0.0) { ctrlOk = false; break; }
+            }
+            bool extOk = true;
+            for (int i = 0; i < _externalTorques.Length; i++)
+            {
+                if (_externalTorques[i] != 0.0) { extOk = false; break; }
+            }
+            return (warmOk, ctrlOk, extOk);
+        }
     }
 
     public void Dispose()

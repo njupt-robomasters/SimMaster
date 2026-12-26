@@ -902,6 +902,97 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         return (ushort)crc;
     }
 
+    [Fact]
+    public void CanMotor_EncoderQuantization_StaysWithinStrictBoundsAtNegativeZeroEpsilon()
+    {
+        var djiSpec = new MotorSpec("DJI_CURRENT", MaxTorqueNm: 3.0, MaxCurrentA: 20.0,
+            Inertia: 0.001, ResistanceOhm: 0.2, Viscosity: 0.01, RawCurrent: 16384);
+        var djiMotor = new CanMotor(
+            new MotorBinding("wheel_l", "wheel_l", "down", "can1", "M3508", 0x200, 0x201, "chassis"),
+            djiSpec);
+
+        var rmdSpec = new MotorSpec("RMD", MaxTorqueNm: 10.0, MaxCurrentA: 20.0,
+            Inertia: 0.002, ResistanceOhm: 0.3, Viscosity: 0.01);
+        var rmdMotor = new CanMotor(
+            new MotorBinding("leg_l", "leg_l", "down", "can1", "RMD_X8", 0x141, 0x141, "chassis"),
+            rmdSpec);
+        // Select RMD 0x94 (single-turn encoder angle query)
+        byte[] rmdReadAngle = [0x94, 0, 0, 0, 0, 0, 0, 0];
+        Assert.True(rmdMotor.Receive(new CanFrame(0x141, rmdReadAngle)));
+
+        double[] edgeAngles =
+        [
+            -1e-17,
+            -1e-16,
+            -1e-12,
+            0.0,
+            1e-17,
+            Math.Tau - 1e-17,
+            Math.Tau,
+            -Math.Tau - 1e-17,
+            10.0 * Math.Tau - 1e-17,
+            Math.Tau * (8191.999999 / 8192.0)
+        ];
+
+        foreach (double angle in edgeAngles)
+        {
+            djiMotor.Step(angleRad: angle, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
+            var djiFrame = djiMotor.Feedback(1000);
+            ushort djiTicks = BinaryPrimitives.ReadUInt16BigEndian(djiFrame.Data.AsSpan(0, 2));
+            Assert.InRange(djiTicks, (ushort)0, (ushort)8191);
+
+            rmdMotor.Step(angleRad: angle, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
+            var rmdFrame = rmdMotor.Feedback(1000);
+            Assert.Equal((byte)0x94, rmdFrame.Data[0]);
+            ushort rmdTicks = BinaryPrimitives.ReadUInt16LittleEndian(rmdFrame.Data.AsSpan(6, 2));
+            Assert.InRange(rmdTicks, (ushort)0, (ushort)35999);
+        }
+
+        // Explicitly verify -1e-17 wraps cleanly to 0 (never 8192 or 36000)
+        djiMotor.Step(angleRad: -1e-17, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16BigEndian(djiMotor.Feedback(2000).Data.AsSpan(0, 2)));
+
+        rmdMotor.Step(angleRad: -1e-17, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(rmdMotor.Feedback(2000).Data.AsSpan(6, 2)));
+    }
+
+    [Fact]
+    public void RobotMatchUnitState_42mmHeroReserveAmmo_AppliesTenToOneCaliberConversion()
+    {
+        var running7v7 = new MatchStateSnapshot(Phase: MatchPhase.Running) { Format = MatchFormat.Rmuc7v7 };
+
+        var heroBelow10 = new RobotMatchUnitState(RobotSlotId.Red1Heavy, 500, 500, IsOnline: true)
+        {
+            AllowedAmmo = 0,
+            ReserveAmmo = 9
+        };
+        Assert.True(heroBelow10.IsHeavy);
+        Assert.Equal(0L, heroBelow10.AvailableAmmo);
+        Assert.False(heroBelow10.HasShooterPower(running7v7));
+
+        var heroAt10 = heroBelow10 with { ReserveAmmo = 10 };
+        Assert.Equal(1L, heroAt10.AvailableAmmo);
+        Assert.True(heroAt10.HasShooterPower(running7v7));
+
+        var blueHero = new RobotMatchUnitState(RobotSlotId.Blue1Heavy, 500, 500, IsOnline: true)
+        {
+            AllowedAmmo = 2,
+            ReserveAmmo = 25
+        };
+        Assert.True(blueHero.IsHeavy);
+        Assert.Equal(4L, blueHero.AvailableAmmo);
+        Assert.True(blueHero.HasShooterPower(running7v7));
+
+        var infantry = new RobotMatchUnitState(RobotSlotId.Red3Infantry, 200, 200, IsOnline: true)
+        {
+            AllowedAmmo = 0,
+            ReserveAmmo = 9
+        };
+        Assert.False(infantry.IsHeavy);
+        Assert.Equal(9L, infantry.AvailableAmmo);
+        Assert.True(infantry.HasShooterPower(running7v7));
+    }
+
     private static Dictionary<int, List<byte[]>> ParseUartFrames(List<SerialPacket> packets)
     {
         var stream = packets.SelectMany(p => p.Data).ToArray();

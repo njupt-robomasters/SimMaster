@@ -374,6 +374,91 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
+    [Fact]
+    public void SingleRobotHilWorld_UpdatesRemoteGeomRboundAndAabb_AndCircuitBreakerZerosWarmstartAndCtrl()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var arenaXml = Path.Combine(repoRoot, "assets", "arenas", "lab_flat", "physics", "arena.xml");
+        var robotJson = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "robot.json");
+        var robotXml = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "physics", "robot.xml");
+        var pkg = HilRobotManifestLoader.Load(robotJson);
+
+        using var world = MujocoArenaPhysicsWorld.CreateFlatForTests(
+            robotXmlPath: robotXml,
+            cacheDir: null,
+            package: pkg,
+            slot: RobotSlotId.Red3Infantry,
+            arenaXmlPath: arenaXml);
+
+        // 1. Verify initial compiled MuJoCo 3.17.0 struct offsets for geom_rbound (2544) & geom_aabb (2536)
+        //    against default remote_0_geom cylinder size="0.28 0.25".
+        var initialBounds = world.ReadRemoteProxyBoundsForTests(0);
+        Assert.Equal(0.28, initialBounds.Size0, 6);
+        Assert.Equal(0.25, initialBounds.Size1, 6);
+        Assert.Equal(Math.Sqrt(0.28 * 0.28 + 0.25 * 0.25), initialBounds.Rbound, 5);
+        Assert.Equal(0.28, initialBounds.Aabb3, 5);
+        Assert.Equal(0.28, initialBounds.Aabb4, 5);
+        Assert.Equal(0.25, initialBounds.Aabb5, 5);
+
+        // 2. Sync a larger custom remote robot obstacle -> geom_rbound & geom_aabb MUST expand to match!
+        world.SyncRemotePoses([
+            new RemoteRobotObstacle(
+                RobotId: (int)RobotSlotId.Blue7Sentry,
+                PositionMj: new Vector3(3.0f, 0f, 0.4f),
+                OrientationMj: Quaternion.Identity,
+                RadiusM: 0.58f,
+                HalfHeightM: 0.52f)
+        ]);
+        var expanded = world.ReadRemoteProxyBoundsForTests(0);
+        Assert.Equal(0.58, expanded.Size0, 5);
+        Assert.Equal(0.52, expanded.Size1, 5);
+        Assert.Equal(Math.Sqrt(0.58 * 0.58 + 0.52 * 0.52), expanded.Rbound, 5);
+        Assert.Equal(0.58, expanded.Aabb3, 5);
+        Assert.Equal(0.58, expanded.Aabb4, 5);
+        Assert.Equal(0.52, expanded.Aabb5, 5);
+
+        // 3. Sync a smaller obstacle -> geom_rbound & geom_aabb shrink cleanly too.
+        world.SyncRemotePoses([
+            new RemoteRobotObstacle(
+                RobotId: (int)RobotSlotId.Blue3Infantry,
+                PositionMj: new Vector3(3.0f, 0f, 0.2f),
+                OrientationMj: Quaternion.Identity,
+                RadiusM: 0.19f,
+                HalfHeightM: 0.15f)
+        ]);
+        var shrunk = world.ReadRemoteProxyBoundsForTests(0);
+        Assert.Equal(0.19, shrunk.Size0, 5);
+        Assert.Equal(0.15, shrunk.Size1, 5);
+        Assert.Equal(Math.Sqrt(0.19 * 0.19 + 0.15 * 0.15), shrunk.Rbound, 5);
+        Assert.Equal(0.19, shrunk.Aabb3, 5);
+        Assert.Equal(0.19, shrunk.Aabb4, 5);
+        Assert.Equal(0.15, shrunk.Aabb5, 5);
+
+        // 4. Circuit breaker NaN recovery MUST zero qacc_warmstart, ctrl, and _externalTorques
+        //    so subsequent steps do NOT re-trip in an infinite loop.
+        world.StepTorques(new double[8], dtSec: 0.0025, substeps: 4);
+        Assert.Equal(0, world.CircuitBreakerTrips);
+
+        world.CorruptStateAndRunGuardrailForTests(
+            poisonedWarmstart: double.NaN,
+            poisonedCtrl: 42.0,
+            poisonedExternalTorque: 15.0);
+        Assert.Equal(1, world.CircuitBreakerTrips);
+
+        var resetBuffers = world.ReadSolverBufferResetStateForTests();
+        Assert.True(resetBuffers.AllWarmstartFiniteAndZero, "qacc_warmstart must be zeroed on circuit-breaker trip.");
+        Assert.True(resetBuffers.AllCtrlZero, "data->ctrl must be zeroed on circuit-breaker trip.");
+        Assert.True(resetBuffers.AllExternalTorquesZero, "_externalTorques must be zeroed on circuit-breaker trip.");
+
+        // Step 20 further substeps with zero torques -> must remain finite with ZERO re-trips!
+        world.StepTorques(new double[8], dtSec: 0.0025, substeps: 20);
+        Assert.Equal(1, world.CircuitBreakerTrips);
+        var postSnap = world.CapturePoseSnapshot();
+        Assert.True(float.IsFinite(postSnap.PositionMj.X));
+        Assert.True(float.IsFinite(postSnap.PositionMj.Y));
+        Assert.True(float.IsFinite(postSnap.PositionMj.Z));
+    }
+
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(id, type, payload), EngineJson.Options);

@@ -254,7 +254,7 @@ function creditDamageState(
   damage: number,
   experience: number,
 ): void {
-  if (damage <= 0) return;
+  if (damage <= 0 || (attacker && attacker.team === defenderTeam)) return;
   getTeamState(state, oppositeTeam(defenderTeam)).damageDealt += damage;
   if (attacker && attacker.team !== defenderTeam) attacker.damageDealt += damage;
   if (state.rules.arenaId !== 'rmuc2027_7v7') return;
@@ -356,7 +356,8 @@ export function onRobotDeathState(
     team.control = Math.max(0, team.control - 10);
   }
 
-  if (state.rules.arenaId === 'rmuc2027_7v7') {
+  const isFriendlyKill = attacker !== null && attacker.team === victim.team;
+  if (state.rules.arenaId === 'rmuc2027_7v7' && !isFriendlyKill) {
     const recipients = experienceRecipients(state, attacker, victim.team);
     if (recipients.length > 0) {
       const avgExp = recipients.reduce((acc, r) => acc + r.experience, 0) / recipients.length;
@@ -471,18 +472,21 @@ export function issueDualYellowCardState(state: RefereeRuntimeState): boolean {
   let affected = false;
   const dualPercent = 5;
   for (const robot of state.robots.values()) {
-    if (robot.ejected) continue;
+    if (!isRobotAlive(robot) || !robot.isOnline) continue;
     affected = true;
-    if (robot.hp > 0) {
-      const deduct = Math.round((robot.maxHp * dualPercent) / 100);
-      const prevHp = robot.hp;
-      robot.hp = Math.max(1, robot.hp - deduct);
-      const actualDeduct = prevHp - robot.hp;
-      if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
+    enterCombatState(state, robot);
+    const deduct = Math.round((robot.maxHp * dualPercent) / 100);
+    const prevHp = robot.hp;
+    robot.hp = Math.max(1, robot.hp - deduct);
+    const actualDeduct = prevHp - robot.hp;
+    if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
+    if (isSentryId(robot.id)) {
+      robot.chassisCutSeconds += 2.0;
+    } else {
+      robot.screenBlockSeconds += 2.0;
+      robot.penaltyPercent = dualPercent;
+      robot.penaltyOffenderId = 0;
     }
-    robot.screenBlockSeconds += 2.0;
-    robot.penaltyPercent = dualPercent;
-    robot.penaltyOffenderId = 0;
   }
   if (!affected) return false;
   emitRefereeEvent(state, 'yellow_both', '双方黄牌警告', 'error', 0);
@@ -613,8 +617,9 @@ export function tryFireState(
     if (state.fortressOwner[ti] === robot.id) {
       state.fortressSpent[ti] += reserveCost;
     }
+  } else if (practice) {
+    // Free warmup/practice firing does not decrement ammoRemaining into negative debt.
   } else if (
-    practice ||
     robot.ammoRemaining > 0 ||
     (measuredDischarge && !heavy && state.stage === MATCH_STAGE.InProgress)
   ) {
@@ -734,7 +739,9 @@ export function applyRobotDamageState(
     if (victimTeam.firstDamageTime === null) victimTeam.firstDamageTime = state.matchElapsed;
   }
 
-  creditDamageState(state, attacker, victim.team, damage, damage * 4);
+  if (attacker.team !== victim.team) {
+    creditDamageState(state, attacker, victim.team, damage, damage * 4);
+  }
   if (
     attacker.team !== victim.team &&
     isRobotAlive(attacker) &&

@@ -231,7 +231,7 @@ public sealed class CanMotor : IMotorEndpoint
         switch (model.Protocol)
         {
             case "DJI_CURRENT":
-                WriteUInt16BigEndian(span, (ushort)(positive / Math.Tau * 8192));
+                WriteUInt16BigEndian(span, (ushort)((int)Math.Floor(positive / Math.Tau * 8192) & 8191));
                 WriteInt16BigEndian(span[2..], Signed(EncoderSpeed * 60 / Math.Tau));
                 WriteInt16BigEndian(span[4..], Signed(current / model.MaxCurrentA * model.RawCurrent));
                 data[6] = 30;
@@ -248,7 +248,12 @@ public sealed class CanMotor : IMotorEndpoint
                 break;
             case "RMD":
                 data[0] = rmdCommand;
-                if (rmdCommand == 0x94) WriteUInt16LittleEndian(span[6..], (ushort)(positive * 36000 / Math.Tau));
+                if (rmdCommand == 0x94)
+                {
+                    int rmdTicks = (int)Math.Floor(positive * 36000 / Math.Tau) % 36000;
+                    if (rmdTicks < 0) rmdTicks += 36000;
+                    WriteUInt16LittleEndian(span[6..], (ushort)rmdTicks);
+                }
                 else
                 {
                     data[1] = 30;

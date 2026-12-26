@@ -575,6 +575,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       const hpBefore = hostRed3Before.hp;
       const ammoBefore = hostBlue3Before.ammoRemaining;
       const heatBefore = hostBlue3Before.currentHeat;
+      const blueShotsBefore = host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired;
 
       // Guest fires 1 shot straight at Host Red 3
       nowRef.now += 34;
@@ -596,9 +597,10 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       guest.session.stepFrame(1 / 30);
       await flushMicrotasks();
 
-      // Host immediately accounted ammo & heat when inbound FireShot arrived
+      // Host immediately accounted shot & heat when inbound FireShot arrived (without accumulating negative warmup ammo debt)
       const hostBlue3RightAfterFire = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
-      expect(hostBlue3RightAfterFire.ammoRemaining).toBe(ammoBefore - 1);
+      expect(host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired).toBe(blueShotsBefore + 1);
+      expect(hostBlue3RightAfterFire.ammoRemaining).toBe(ammoBefore);
       expect(hostBlue3RightAfterFire.currentHeat).toBeGreaterThan(heatBefore);
 
       // Advance ballistics on both peers so BOTH local & mirrored projectiles collide with Host Red 3

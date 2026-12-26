@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { zipSync } from 'fflate';
+import { Zip, ZipDeflate, zipSync } from 'fflate';
 import { loadRobotZipPackageSync, WebLocalSession } from '../index';
 
 function utf8(str: string): Uint8Array {
@@ -278,4 +278,67 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(schemaRes.valid).toBe(false);
     expect(schemaRes.errors.some((e) => e.message.includes('schemaVersion 4'))).toBe(true);
   });
+
+  it('aborts ZIP bombs (excess file count, declared >128 MiB, and forged-header streaming >128 MiB) safely before OOM', () => {
+    // 1. Exceeding MAX_ARCHIVE_FILES (256) fails immediately during pre-flight
+    const tooManyFiles: Record<string, Uint8Array> = {};
+    const tiny = new Uint8Array([1]);
+    for (let i = 0; i < 257; i++) {
+      tooManyFiles[`f${i}.bin`] = tiny;
+    }
+    const tooManyRes = loadRobotZipPackageSync(zipSync(tooManyFiles));
+    expect(tooManyRes.valid).toBe(false);
+    expect(tooManyRes.errors.some((e) => e.stage === 'archive' && e.message.includes('256'))).toBe(true);
+
+    // 2. Declared uncompressed size > 128 MiB (140 x 1 MiB zero buffers -> ~200 KiB zip) rejects in pre-flight
+    const oneMiB = new Uint8Array(1024 * 1024);
+    const bigDeclared: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 140; i++) {
+      bigDeclared[`chunk_${i}.bin`] = oneMiB;
+    }
+    const bigDeclaredZip = zipSync(bigDeclared, { level: 1 });
+    expect(bigDeclaredZip.byteLength).toBeLessThan(1024 * 1024);
+    const bigDeclaredRes = loadRobotZipPackageSync(bigDeclaredZip);
+    expect(bigDeclaredRes.valid).toBe(false);
+    expect(bigDeclaredRes.errors.some((e) => e.stage === 'archive' && e.message.includes('128 MiB'))).toBe(true);
+
+    // 3. Forged-header ZIP bomb: build a single 132 MiB zero DEFLATE entry via streaming ZipDeflate
+    //    (< 1 MiB compressed) and spoof its Central Directory uncompressedSize down to 1024 bytes!
+    //    Pass 1 pre-flight sees 1024 bytes, so Pass 2 streaming Unzip MUST catch & abort mid-inflation!
+    const zipChunks: Uint8Array[] = [];
+    const zipper = new Zip((err, data) => {
+      if (err) throw err;
+      if (data.byteLength > 0) zipChunks.push(data.slice());
+    });
+    const bombEntry = new ZipDeflate('bomb.bin', { level: 1 });
+    zipper.add(bombEntry);
+    for (let i = 0; i < 132; i++) {
+      bombEntry.push(oneMiB, i === 131);
+    }
+    zipper.end();
+    const totalZipLen = zipChunks.reduce((acc, c) => acc + c.byteLength, 0);
+    const forgedBomb = new Uint8Array(totalZipLen);
+    let writeOff = 0;
+    for (const c of zipChunks) {
+      forgedBomb.set(c, writeOff);
+      writeOff += c.byteLength;
+    }
+    expect(forgedBomb.byteLength).toBeLessThan(1024 * 1024);
+
+    // Locate Central Directory header signature (0x02014b50) and spoof uncompressedSize (+24) to 1024
+    const view = new DataView(forgedBomb.buffer, forgedBomb.byteOffset, forgedBomb.byteLength);
+    let patchedCd = false;
+    for (let off = forgedBomb.byteLength - 22; off >= 0; off--) {
+      if (view.getUint32(off, true) === 0x02014b50) {
+        view.setUint32(off + 24, 1024, true);
+        patchedCd = true;
+        break;
+      }
+    }
+    expect(patchedCd).toBe(true);
+
+    const forgedRes = loadRobotZipPackageSync(forgedBomb);
+    expect(forgedRes.valid).toBe(false);
+    expect(forgedRes.errors.some((e) => e.stage === 'archive' && e.message.includes('128 MiB'))).toBe(true);
+  }, 15_000);
 });
