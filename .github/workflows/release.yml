@@ -485,6 +485,13 @@ jobs:
               "licenses/electron-LICENSE.txt",
               "resources/package-manifest.json",
               "resources/app/icons/icon.png",
+              "openocd_proxy/bin/openocd.exe" if rid.startswith("win-") else "openocd_proxy/bin/openocd",
+              "openocd_proxy/scripts/interface/simmaster.cfg",
+              "openocd_proxy/scripts/target/stm32f4x.cfg",
+              "openocd_proxy/scripts/target/stm32h7x.cfg",
+              "resources/runtime/engine/SimMaster.OpenOcd.dll",
+              "resources/runtime/engine/SimMaster.OpenOcd.deps.json",
+              "resources/runtime/engine/SimMaster.OpenOcd.runtimeconfig.json",
               f"resources/runtime/renode/{renode_bin}",
               "resources/runtime/renode/SimMaster.RenodePlugins.dll",
               "resources/runtime/renode/f407.repl",
@@ -523,6 +530,8 @@ jobs:
           forbidden_exact = [
               p for p in (
                   "Launch-SimMaster.cmd",
+                  "resources/runtime/engine/SimMaster.OpenOcd.exe",
+                  "resources/runtime/engine/SimMaster.OpenOcd",
                   "package-manifest.json",
                   "licenses/LICENSE",
                   "licenses/THIRD-PARTY-LICENSES.md",
@@ -561,6 +570,8 @@ jobs:
               for exec_path in (
                   "SimMaster",
                   "resources/runtime/engine/SimMaster.Engine",
+                  "resources/runtime/engine/sim-child",
+                  "openocd_proxy/bin/openocd",
                   f"resources/runtime/renode/{renode_bin}",
                   f"resources/runtime/render/{render_bin}",
                   "resources/runtime/scripts/usbip_attach.py",

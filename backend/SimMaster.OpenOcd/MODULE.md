@@ -1,6 +1,6 @@
 # SimMaster.OpenOcd
 
-- 共用 runtime/app 的 .NET 运行时，入口在 simmaster-openocd/bin。
+- 启动器位于项目根目录和桌面包根目录的 `openocd_proxy/bin/openocd.exe`（Linux/macOS 为 `openocd`），与引擎共用 .NET 8 运行时。
 - `scripts/interface/simmaster.cfg` 选中仿真板。其他硬件探针调用系统 OpenOCD。
 - 本地 SWD 通过 user_data/swd 发现，可指定 SIMMASTER_CONFIG_DIR 或 SIMMASTER_MEM_PORT。
 - 监控命令和波形并行，GDB 入站连接到达时才创建板内调试器。

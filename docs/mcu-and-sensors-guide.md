@@ -38,29 +38,40 @@
 
 ## OpenOCD 虚拟 SWD、烧录与板载存储
 
-在运行中的目标板卡打开「SWD · OpenOCD」开关（每次选中一块板），即可在 CLion、VS Code（Cortex-Debug）或 EmberProbe 中以标准 OpenOCD 方式连接：
+在运行中的目标板卡打开「SWD · OpenOCD」。每次选中一块板。引擎自动启动调试桥，IDE 可以直接连接已启用的 GDB 和 Tcl 端口。由 IDE 另行拉起代理时，请为该实例选择空闲调试端口。
 
-| 配置项 | 相对发布根目录路径 / 端口 |
+### IDE 与 EmberProbe
+
+桌面版从解压根目录使用 `openocd_proxy/`。源码版在项目根目录运行 `node scripts/build-engine.mjs` 后，使用同名目录。启动器与引擎共用 .NET 8 运行时，移动桌面版时请保留完整目录。
+
+| 配置项 | 相对根目录路径或端口 |
 | --- | --- |
-| 可执行文件 | Windows：`simmaster-openocd/bin/simmaster-openocd.exe`<br>Linux：`simmaster-openocd/bin/simmaster-openocd` |
-| 脚本目录 | `simmaster-openocd/scripts` |
+| Windows 可执行文件 | `openocd_proxy/bin/openocd.exe` |
+| Linux / macOS 可执行文件 | `openocd_proxy/bin/openocd` |
+| 脚本目录 | `openocd_proxy/scripts` |
 | 接口脚本 | `interface/simmaster.cfg` |
-| 目标芯片脚本 | F407：`target/stm32f4x.cfg` · H723：`target/stm32h7x.cfg` |
-| 调试端口 | GDB：`127.0.0.1:3333` · Tcl 波形：`127.0.0.1:6666` |
+| STM32F407 | `target/stm32f4x.cfg` |
+| STM32H723 | `target/stm32h7x.cfg` |
+| 默认调试端口 | GDB `127.0.0.1:3333`、Tcl `127.0.0.1:6666` |
 
-典型启动参数（工作目录设为发布根目录）：
+将 `emberprobe.openocdPath` 设为上表可执行文件的绝对路径。EmberProbe 从可执行文件旁的 `../scripts/` 查找接口和芯片配置，选择 `simmaster.cfg` 及对应芯片。波形采样通过 Tcl 的 `emberprobe_read_scatter` 命令读取。
 
-```text
--s simmaster-openocd/scripts -f interface/simmaster.cfg -f target/stm32f4x.cfg
+### 命令行
+
+从桌面版解压根目录或项目根目录运行。以下 PowerShell 示例连接 F407，使用独立端口 3334 和 6667。
+
+```powershell
+& ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32f4x.cfg -c "gdb_port 3334" -c "tcl_port 6667"
 ```
 
-命令行直接烧录完整 ELF（路径含空格时保留花括号）：
+烧录 H723 的完整 ELF 时，用花括号包住固件路径，保留其中的空格。Linux 和 macOS 使用 `./openocd_proxy/bin/openocd`，参数相同。
 
-```text
--s simmaster-openocd/scripts -f interface/simmaster.cfg -f target/stm32f4x.cfg -c "program {path/to/firmware.elf} verify reset exit"
+```powershell
+& ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32h7x.cfg -c "program {D:/Robot Project/build/firmware.elf} verify reset exit"
 ```
 
-- 自定义配置目录时，为调试器设置相同环境变量 `SIMMASTER_CONFIG_DIR`；连接实体下载器时由启动器转发至系统 OpenOCD（可用 `SIMMASTER_REAL_OPENOCD` 指定路径）。
+- 自定义配置目录时，将调试器的 `SIMMASTER_CONFIG_DIR` 设为引擎的 `--config-dir` 路径。出现 `TARGET_NOT_CONNECTED` 时，核对仿真运行状态、目标板 SWD 开关与配置目录。
+- 连接实体下载器时，选择相应的硬件接口脚本。可用 `SIMMASTER_REAL_OPENOCD` 指定系统 OpenOCD 的绝对路径。
 - 持久化板载文件位于 `user_data/robots/<profileId>/boards/<boardId>/`：`firmware.elf`（用户烧录固件）、`flash_nv.bin`（片上非易失参数扇区）、`w25q64.bin`（MC02 外挂 8 MiB SPI Flash，JEDEC ID `EF 40 17`）。面板提供「重启」「还原默认固件」与「清空板载存储」操作。
 
 ## 算法外设桥接（Windows → WSL2 / 原生 Linux / Docker）

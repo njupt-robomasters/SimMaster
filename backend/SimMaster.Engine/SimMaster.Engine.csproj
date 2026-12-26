@@ -50,6 +50,23 @@
     <ProjectReference Include="..\SimMaster.OpenOcd\SimMaster.OpenOcd.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- ChildProcessGuard uses the same native parent-death helper for the engine
+       and the virtual probe, both of which run out of the engine directory. -->
+  <Target Name="BuildLinuxChildLauncher" BeforeTargets="AssignTargetPaths"
+          Condition="$([MSBuild]::IsOSPlatform('Linux')) and ('$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('linux-')))">
+    <PropertyGroup>
+      <ChildLauncher>$(IntermediateOutputPath)sim-child</ChildLauncher>
+      <ChildCompiler Condition="'$(ChildCompiler)' == '' and '$(RuntimeIdentifier)' == 'linux-arm64' and '$(_HostArch)' != 'Arm64'">aarch64-linux-gnu-gcc</ChildCompiler>
+      <ChildCompiler Condition="'$(ChildCompiler)' == '' and '$(RuntimeIdentifier)' == 'linux-x64' and '$(_HostArch)' != 'X64'">x86_64-linux-gnu-gcc</ChildCompiler>
+      <ChildCompiler Condition="'$(ChildCompiler)' == ''">cc</ChildCompiler>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="&quot;$(ChildCompiler)&quot; -std=c11 -O2 -Wall -Wextra -Werror ../SimMaster.Core/Platform/sim-child.c -o &quot;$(ChildLauncher)&quot;" />
+    <ItemGroup>
+      <None Include="$(ChildLauncher)" Link="sim-child" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
   <!-- SimMaster.OpenOcd runs out of the same published .NET runtime directory as SimMaster.Engine.
        Pass it to ILLink as an additional rooted input so every BCL API it uses (e.g. Socket.Select,
        Regex.Match/Matches, BinaryReader/BinaryWriter) is guaranteed to be preserved. -->

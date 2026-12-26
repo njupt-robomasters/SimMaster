@@ -31,6 +31,21 @@ async function writeFixtureFiles(rootDir, fileMap) {
   }
 }
 
+function proxyFixture(isWin) {
+  return {
+    'SimMaster.OpenOcd.dll': 'OPENOCD-DLL',
+    'SimMaster.OpenOcd.deps.json': '{}',
+    'SimMaster.OpenOcd.runtimeconfig.json': '{"runtimeOptions":{"includedFrameworks":[{"name":"Microsoft.NETCore.App"}]}}',
+    [isWin ? 'SimMaster.OpenOcd.exe' : 'SimMaster.OpenOcd']: 'STALE-APPHOST',
+    [isWin ? 'runtime/openocd_proxy/bin/openocd.exe' : 'runtime/openocd_proxy/bin/openocd']: 'NATIVE-APPHOST',
+    'runtime/openocd_proxy/scripts/interface/simmaster.cfg': 'interface simmaster',
+    'runtime/openocd_proxy/scripts/target/stm32f4x.cfg': 'target stm32f4x',
+    'runtime/openocd_proxy/scripts/target/stm32h7x.cfg': 'target stm32h7x',
+    'runtime/openocd_proxy/bin/unused.dll': 'MUST-NOT-BUNDLE',
+    ...(isWin ? {} : { 'sim-child': 'LINUX-CHILD' }),
+  };
+}
+
 async function listMatchingBasenames(rootDir, basenameLower) {
   const found = [];
   async function walk(cur) {
@@ -65,6 +80,8 @@ test('engine staging filter excludes nested runtime/ tree (renode/render/scripts
     'runtime/scripts/usbip_attach.py',
     'runtime/sensors',
     'runtime/sensors/usbip_attach.py',
+    'SimMaster.OpenOcd.exe',
+    'SimMaster.OpenOcd',
     'mujoco.dll',
     'libmujoco.so',
     'libmujoco.so.3.17.0',
@@ -80,7 +97,9 @@ test('engine staging filter excludes nested runtime/ tree (renode/render/scripts
     'SimMaster.Engine',
     'SimMaster.Engine.dll',
     'SimMaster.Engine.runtimeconfig.json',
-    'SimMaster.OpenOcd.exe',
+    'SimMaster.OpenOcd.dll',
+    'SimMaster.OpenOcd.deps.json',
+    'SimMaster.OpenOcd.runtimeconfig.json',
     'hostfxr.dll',
     'libhostfxr.so',
     'runtimes/win-x64/native/libSkiaSharp.dll',
@@ -119,6 +138,7 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       const coreClrLib = isWin ? 'coreclr.dll' : 'libcoreclr.so';
 
       await writeFixtureFiles(engineSource, {
+        ...proxyFixture(isWin),
         [spec.engineBin]: 'ENGINE-BIN',
         [spec.hostfxrLib]: 'HOSTFXR',
         'SimMaster.Engine.dll': 'ENGINE-DLL',
@@ -178,6 +198,19 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       assert.equal(fs.existsSync(path.join(result.engineDst, 'runtime', 'sensors')), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, spec.mujocoLib)), false);
       assert.equal(fs.existsSync(path.join(result.engineDst, 'libmujoco.so.3.17.0')), false);
+
+      const exe = isWin ? 'openocd.exe' : 'openocd';
+      assert.deepEqual(await fsp.readdir(path.join(stageDir, 'openocd_proxy', 'bin')), [exe]);
+      assert.equal(fs.existsSync(path.join(result.engineDst, isWin ? 'SimMaster.OpenOcd.exe' : 'SimMaster.OpenOcd')), false);
+      assert.deepEqual(await listMatchingBasenames(stageDir, 'simmaster.openocd.dll'), ['resources/runtime/engine/SimMaster.OpenOcd.dll']);
+      assert.deepEqual(await listMatchingBasenames(stageDir, 'simmaster.cfg'), ['openocd_proxy/scripts/interface/simmaster.cfg']);
+      for (const cfg of ['stm32f4x.cfg', 'stm32h7x.cfg']) {
+        assert.deepEqual(await listMatchingBasenames(stageDir, cfg), ['openocd_proxy/scripts/target/' + cfg]);
+      }
+      if (!isWin && process.platform !== 'win32') {
+        assert.equal((await fsp.stat(path.join(result.proxyDst, 'bin', exe))).mode & 0o777, 0o755);
+        assert.equal((await fsp.stat(path.join(result.engineDst, 'sim-child'))).mode & 0o777, 0o755);
+      }
 
       // 2. usbip_attach.py appears EXACTLY ONCE at resources/runtime/scripts/usbip_attach.py (no runtime/sensors/)
       assert.equal(fs.existsSync(path.join(result.scriptsDst, 'usbip_attach.py')), true);
@@ -245,6 +278,7 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
       'LICENSE': 'Apache License 2.0 (MuJoCo)',
     });
     await writeFixtureFiles(engineSource, {
+      ...proxyFixture(true),
       'SimMaster.Engine.exe': 'ENGINE',
       'hostfxr.dll': 'HOSTFXR',
       'SimMaster.Engine.dll': 'DLL',
@@ -323,6 +357,18 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
       await assert.rejects(() => verifyStandaloneDesktopStage(copyRoot, { spec, sources }), pattern);
     };
 
+    await checkRejects(
+      async (dir) => {
+        await fsp.unlink(path.join(dir, 'openocd_proxy', 'scripts', 'target', 'stm32h7x.cfg'));
+      },
+      /missing openocd_proxy/i,
+    );
+    await checkRejects(
+      async (dir) => {
+        await writeFixtureFiles(dir, { 'openocd_proxy/bin/hostfxr.dll': 'DUPLICATE' });
+      },
+      /duplicate OpenOCD/i,
+    );
     await checkRejects(
       async (dir) => {
         await fsp.mkdir(path.join(dir, 'resources', 'runtime', 'engine', 'runtime'), { recursive: true });
