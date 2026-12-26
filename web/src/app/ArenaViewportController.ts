@@ -7,7 +7,11 @@ import {
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
 import type { McuHilPosePayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
-import { createRenderBackend, packSmicFrame } from '@/render';
+import {
+  createRenderBackendAsync,
+  type RenderBackendFactoryOptions,
+} from '@/render/RenderBackendRegistry';
+import { packSmicFrame } from '@/render/SmicPacker';
 import {
   computeMenuOrbitPose, getArenaPlayableBounds, RobotManifestRegistry, sampleArenaFloorZ,
   yawFromQuat as yawFromQuatZUp,
@@ -87,9 +91,14 @@ export interface ArenaViewportControllerCallbacks {
   onArmorHit?: (hit: ViewportHitMarker) => void;
 }
 
+export type RenderBackendFactoryLike = (
+  id: RenderBackendId,
+  options?: RenderBackendFactoryOptions,
+) => IRenderBackend | Promise<IRenderBackend>;
+
 export interface ArenaViewportControllerDeps {
   runtime?: SimMasterRuntime;
-  backendFactory?: typeof createRenderBackend;
+  backendFactory?: RenderBackendFactoryLike;
   now?: () => number;
 }
 
@@ -478,7 +487,7 @@ export function generateMid360ScanBatch(params: {
  */
 export class ArenaViewportController {
   private readonly runtime: SimMasterRuntime;
-  private readonly backendFactory: typeof createRenderBackend;
+  private readonly backendFactory: RenderBackendFactoryLike;
   private readonly nowFn: () => number;
   private readonly callbacks: ArenaViewportControllerCallbacks;
 
@@ -527,7 +536,7 @@ export class ArenaViewportController {
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
     this.runtime = deps.runtime ?? simMasterRuntime;
-    this.backendFactory = deps.backendFactory ?? createRenderBackend;
+    this.backendFactory = deps.backendFactory ?? createRenderBackendAsync;
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     const { arenaId, venueId } = useAppStore.getState();
     this.renderedArena = { arenaId, venueId };
@@ -1565,29 +1574,44 @@ export class ArenaViewportController {
   }
 
   private async bootBackend(canvas: HTMLCanvasElement, backendId: RenderBackendId, token: number): Promise<void> {
-    const backend = this.backendFactory(backendId, {
-      assetBaseUrl: './assets',
-      assetUrlResolver: (rel) => this.runtime.resolveAssetUrl(rel),
-    });
-    this.backend = backend;
+    let backend: IRenderBackend | null = null;
     const stale = () => {
       if (!this.disposed && token === this.mountToken && this.backend === backend) return false;
       try {
-        backend.dispose();
+        backend?.dispose();
       } catch {
         // ignore repeated/partial teardown errors
       }
-      if (this.backend === backend) {
+      if (backend && this.backend === backend) {
         this.backend = null;
       }
       return true;
     };
 
     try {
-      // Overlap GPU device/backend initialization with boot asset manifest & cache verification
+      // Overlap dynamic render backend chunk loading & GPU device init with boot asset verification
       const bootAssetsPromise = this.runtime.waitForBootAssetsReady();
+      const maybeBackend = this.backendFactory(backendId, {
+        assetBaseUrl: './assets',
+        assetUrlResolver: (rel) => this.runtime.resolveAssetUrl(rel),
+      });
+      const resolvedBackend =
+        maybeBackend && typeof (maybeBackend as PromiseLike<IRenderBackend>).then === 'function'
+          ? await maybeBackend
+          : (maybeBackend as IRenderBackend);
+      backend = resolvedBackend;
+      if (this.disposed || token !== this.mountToken) {
+        try {
+          backend.dispose();
+        } catch {
+          // ignore repeated/partial teardown errors
+        }
+        return;
+      }
+      this.backend = backend;
+
       const initPromise = backend.init(canvas, useAppStore.getState().renderQuality).then(() => {
-        if (stale()) return;
+        if (stale() || !backend) return;
 
         // Re-apply active industrial camera config right after backend init succeeds so
         // WebGPU <-> WebGL2 switches never drop an active camera stream.
@@ -1730,11 +1754,11 @@ export class ArenaViewportController {
       const errMsg = err instanceof Error ? err.message : String(err);
       offlineLogger.error('RENDER', `Backend init error (${backendId}): ${errMsg}`);
       try {
-        backend.dispose();
+        backend?.dispose();
       } catch {
         // ignore partial dispose errors
       }
-      if (this.backend === backend) this.backend = null;
+      if (backend && this.backend === backend) this.backend = null;
       this.backendReady = false;
 
       if (!this.disposed && token === this.mountToken) {
