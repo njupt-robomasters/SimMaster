@@ -13,6 +13,7 @@ import {
   type VenueId,
 } from '@/contracts';
 import { isNatType, type NatSummary } from '@/contracts/NatTypes';
+import { RoomMembership } from './RoomMembership';
 import {
   FieldOperation,
   type MatchTickMsg,
@@ -319,6 +320,8 @@ export function createMigrationControllerCallbacks(deps: {
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
   getConnectedPeerIds?: () => readonly string[];
+  canAssumeAuthority?: () => boolean;
+  shouldApplyCheckpoint?: (cp: AuthoritativeRoomCheckpoint) => boolean;
   sendControlFrame: (ch: 0 | 1 | 2 | 3, bytes: Uint8Array, target?: string) => void;
   requestIceRestart: (ids: string[]) => void;
   recordWorldSequence: (seq: number) => void;
@@ -337,11 +340,13 @@ export function createMigrationControllerCallbacks(deps: {
     getLocalIdentity: deps.getLocalIdentity,
     getDirectReachablePeers: deps.getDirectReachablePeers,
     getConnectedPeerIds: deps.getConnectedPeerIds,
+    canAssumeAuthority: deps.canAssumeAuthority,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
     getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline).length,
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
     captureCheckpointState: () => deps.stateSync.captureCheckpointState(deps.getSnapshot(), deps.remoteSync),
     applyCheckpointState: (cp) => {
+      if (deps.shouldApplyCheckpoint?.(cp) === false) return;
       let appliedMatchTick: MatchTickMsg | undefined;
       const applied = deps.stateSync.applyAuthoritativeCheckpoint(
         cp,
@@ -351,6 +356,7 @@ export function createMigrationControllerCallbacks(deps: {
         deps.recordWorldSequence,
         (tick) => { appliedMatchTick = tick; },
       );
+      if (!applied.members) return;
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
       deps.onHostCheckpointApplied?.(cp, appliedMatchTick);
     },
@@ -394,6 +400,11 @@ export function createMigrationControllerCallbacks(deps: {
  */
 export class MultiplayerStateSync {
   readonly roomStore = new AuthoritativeRoomStore();
+  readonly membership: RoomMembership;
+
+  constructor(now?: () => number) {
+    this.membership = new RoomMembership(now);
+  }
 
   private latestMatchTick: MatchTickMsg | null = null;
   private lastMatchTickSequence = -1;
@@ -406,6 +417,7 @@ export class MultiplayerStateSync {
 
   clear(): void {
     this.roomStore.reset();
+    this.membership.clear();
     this.latestMatchTick = null;
     this.lastMatchTickSequence = -1;
     this.lastMatchResetSequence = -1;
@@ -784,6 +796,7 @@ export class MultiplayerStateSync {
       propState: this.latestPropStates.map((p) => ({ ...p })),
       robotStates: remoteSync.exportSnapshotEntries(),
       members: snapshot.members.map((m) => ({ ...m })),
+      membership: this.membership.capture(),
     };
   }
 
@@ -828,6 +841,7 @@ export class MultiplayerStateSync {
       return {};
     }
 
+    this.membership.restore(checkpoint.membership);
     const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
     const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
     const resolvedVenueId = isValidVenueId(checkpoint.venueId) ? checkpoint.venueId : undefined;
@@ -969,6 +983,7 @@ export class MultiplayerStateSync {
       typeof rawRoomMeta?.broadcastInLobby === 'boolean' ? rawRoomMeta.broadcastInLobby : undefined;
 
     return {
+      ...(checkpoint.roomId && checkpoint.roomCode === currentSnapshot.roomCode ? { roomId: checkpoint.roomId } : {}),
       roomName: resolvedRoomName,
       ...(resolvedArenaId ? { arenaId: resolvedArenaId, maxMembers: arenaIdToMaxMembers(resolvedArenaId) } : {}),
       ...(resolvedVenueId ? { venueId: resolvedVenueId } : {}),

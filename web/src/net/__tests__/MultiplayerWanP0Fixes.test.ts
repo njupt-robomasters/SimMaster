@@ -4,7 +4,8 @@ import {
   MatchStage,
   type RoomMemberView,
 } from '@/contracts';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import { IdentityService } from '@/identity/IdentityService';
+import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import {
   APP_VERSION,
@@ -44,104 +45,6 @@ import type {
   BroadcastChannelConstructorLike,
   BroadcastChannelLike,
 } from '../BroadcastChannelRoomTransport';
-
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null {
-    return this.map.get(k) ?? null;
-  }
-  setItem(k: string, v: string): void {
-    this.map.set(k, v);
-  }
-  removeItem(k: string): void {
-    this.map.delete(k);
-  }
-}
-
-type BusReceiver = (data: unknown, peerId: string) => void;
-interface MeshBusEndpoint {
-  selfId: string;
-  receivers: Map<string, BusReceiver>;
-  joinListeners: Array<(peerId: string) => void>;
-  leaveListeners: Array<(peerId: string) => void>;
-}
-
-interface SentWireRecord {
-  from: string;
-  to: string;
-  ns: string;
-  targetArg: string | string[] | null | undefined;
-  bytes: Uint8Array;
-}
-
-function createFullMeshWebRtcBus() {
-  const endpoints = new Map<string, MeshBusEndpoint>();
-  const sentWire: SentWireRecord[] = [];
-
-  const makeLoader = (selfId: string) => async (kind: 'mqtt' | 'nostr') => {
-    if (kind !== 'mqtt') return null;
-    return {
-      kind,
-      selfId,
-      joinRoom: () => {
-        const ep: MeshBusEndpoint = {
-          selfId,
-          receivers: new Map(),
-          joinListeners: [],
-          leaveListeners: [],
-        };
-        endpoints.set(selfId, ep);
-        return {
-          makeAction: (ns: string) => {
-            const send = async (data: unknown, target?: string | string[] | null) => {
-              const bytes =
-                data instanceof Uint8Array
-                  ? new Uint8Array(data)
-                  : data instanceof ArrayBuffer
-                    ? new Uint8Array(data.slice(0))
-                    : new Uint8Array(0);
-              queueMicrotask(() => {
-                for (const [id, other] of endpoints.entries()) {
-                  if (id === selfId) continue;
-                  if (typeof target === 'string' && id !== target) continue;
-                  sentWire.push({ from: selfId, to: id, ns, targetArg: target, bytes });
-                  other.receivers.get(ns)?.(bytes, selfId);
-                }
-              });
-              return [];
-            };
-            const receive = (cb: BusReceiver) => {
-              ep.receivers.set(ns, cb);
-            };
-            return [send, receive, () => {}];
-          },
-          onPeerJoin: (cb: (peerId: string) => void) => {
-            ep.joinListeners.push(cb);
-            queueMicrotask(() => {
-              for (const [id, other] of endpoints.entries()) {
-                if (id === selfId) continue;
-                cb(id);
-                for (const otherCb of other.joinListeners) otherCb(selfId);
-              }
-            });
-          },
-          onPeerLeave: (cb: (peerId: string) => void) => {
-            ep.leaveListeners.push(cb);
-          },
-          getPeers: () => ({}),
-          leave: async () => {
-            endpoints.delete(selfId);
-            for (const other of endpoints.values()) {
-              for (const cb of other.leaveListeners) cb(selfId);
-            }
-          },
-        } as unknown as import('trystero').Room;
-      },
-    };
-  };
-
-  return { endpoints, sentWire, makeLoader };
-}
 
 function createMockBroadcastChannelHub(): BroadcastChannelConstructorLike {
   const channelsByName = new Map<string, Set<MockBc>>();

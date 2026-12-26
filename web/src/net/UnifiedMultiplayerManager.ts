@@ -10,7 +10,7 @@ import type { NatType } from '@/contracts/NatTypes';
 import { natTypeDetector } from './NatTypeDetector';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
-  MembershipEndCode, RoomCommandKind, SeatRejectCode,
+  HelloRejectCode, MembershipEndCode, RoomCommandKind, SeatRejectCode,
   encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
   type DecodedNetEnvelope, type MatchTickMsg, type NetEnvelopePayload,
   type PlayerActionReqMsg, type PropPoseStateMsg, type RobotParametersStateMsg,
@@ -60,7 +60,7 @@ import {
   cloneMultiplayerSnapshot, createHostMember,
   createInitialMultiplayerSnapshot, evaluateSeatEligibility,
   hasSeatEligibilityChanged, mergeRoomDirectories, parseRoomShareCode, resolveCombinedRelays,
-  safeNotifyListeners, saveMultiplayerLastSession, updateMemberDiagnosisList,
+  safeNotifyListeners, updateMemberDiagnosisList,
   type CustomRelayHints, type HostRoomOptions, type JoinRoomOptions,
   type MultiplayerSnapshot, type SeatEligibility, type UnifiedMultiplayerOptions,
 } from './multiplayer/roomShareAndDirectory';
@@ -109,7 +109,7 @@ export class UnifiedMultiplayerManager {
   private turnRefreshEpoch = 0;
   private readonly hostMigration: HostMigrationController;
   private readonly peerAuth: PeerAuthProtocol;
-  private readonly stateSync = new MultiplayerStateSync();
+  private readonly stateSync: MultiplayerStateSync;
 
   private webrtcTransport: WebRtcRoomTransport | null = null;
   private bcTransport: BroadcastChannelRoomTransport | null = null;
@@ -128,7 +128,7 @@ export class UnifiedMultiplayerManager {
   private localPeerId = '';
   private activePeerIds = new Set<string>();
   private readonly lastPeerActivityMs = new Map<string, number>();
-  private readonly kickedPublicIds = new Set<string>();
+  private resumeRoomId?: string;
   private readonly ch3ChunkReassembler = new Ch3ChunkReassembler();
   private nextCh3TransferId = 1;
   private readonly pendingDisconnectTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -162,6 +162,7 @@ export class UnifiedMultiplayerManager {
     this.rtcPeerConnectionCtor = options.rtcPeerConnectionCtor;
     this.enableTimers = options.hostMigrationConfig?.enableTimers !== false;
     this.nowFn = options.hostMigrationConfig?.nowFn ?? (() => Date.now());
+    this.stateSync = new MultiplayerStateSync(this.nowFn);
     this.memberTimeoutMs = Math.max(1500, options.hostMigrationConfig?.hostTimeoutMs ?? DEFAULT_HOST_TIMEOUT_MS);
     this.joinTimeoutMs = Math.max(500, options.joinTimeoutMs ?? 12_000);
     this.iceJoinBudgetMs = options.joinTimeoutMs === undefined ? 3 * ICE_ATTEMPT_MS + 2000 : 0;
@@ -179,6 +180,8 @@ export class UnifiedMultiplayerManager {
         getLocalIdentity: () => this.identity.getIdentity(),
         getDirectReachablePeers: () => this.getCombinedConnectedPeerRtts(),
         getConnectedPeerIds: () => this.getConnectedPeerIds(),
+        canAssumeAuthority: () => !this.resumeRoomId,
+        shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
         sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target),
         requestIceRestart: (ids) => this.webrtcTransport?.requestIceRestart(ids),
         recordWorldSequence: (seq) => this.hostMigration.recordWorldSequence(seq),
@@ -190,7 +193,10 @@ export class UnifiedMultiplayerManager {
         },
         onHostCheckpointApplied: (cp, appliedMatchTick) => {
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
+            const resumed = Boolean(this.resumeRoomId);
+            this.resumeRoomId = undefined;
             this.markGuestJoinedByHost();
+            if (resumed && this.hostMigration.isLocalOriginalOwner()) this.requestOriginalHostReturn();
             this.syncLocalNatType();
           }
           safeNotifyListeners(this.checkpointListeners, (l) => l(cp, appliedMatchTick));
@@ -495,10 +501,6 @@ export class UnifiedMultiplayerManager {
 
     this.startAntiEntropyLoop();
 
-    saveMultiplayerLastSession(this.identity, {
-      roomId, roomCode, roomName: options.roomName, role: hostMember.role,
-      robotId: hostMember.robotId, profileId: hostMember.profileId, source: 'webrtc-public',
-    });
     this.updateSnapshot({ status: 'connected', hostMigration: this.hostMigration.getSnapshot() });
     return this.getSnapshot();
   }
@@ -514,6 +516,7 @@ export class UnifiedMultiplayerManager {
     const iceConfig = await this.turn.resolve({ peerId: id.publicPlayerId });
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
     const initialRules = options.initialRoomMeta?.rules;
+    this.resumeRoomId = options.resumeRoomId;
     const initialEligibility = initialRules ? evaluateSeatEligibility(initialRules, this.engine.getCapabilities()) : undefined;
     this.stateSync.initForMemberRoom({
       arenaId: options.initialRoomMeta?.arenaId,
@@ -527,10 +530,7 @@ export class UnifiedMultiplayerManager {
         seatEligibility: initialEligibility,
       }),
     );
-    this.hostMigration.startAsMember({
-      roomId: `room_${parsed.roomCode}`, roomCode: parsed.roomCode,
-      selfPeerId: id.publicPlayerId, selfPublicId: id.publicPlayerId,
-    });
+    this.startMemberMigration(parsed.roomCode, id.publicPlayerId);
 
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = this.nowFn();
@@ -542,13 +542,6 @@ export class UnifiedMultiplayerManager {
     this.applySelfPeerId(realSelfPeerId);
     this.startAntiEntropyLoop();
 
-    saveMultiplayerLastSession(this.identity, {
-      roomId: `room_${parsed.roomCode}`, roomCode: parsed.roomCode,
-      roomName: this.snapshot.roomName || `Room ${parsed.roomCode}`,
-      role: this.snapshot.seatEligibility.forcedRole,
-      robotId: this.snapshot.seatEligibility.canJoinCombatSeat ? (options.preferredRobotId ?? 0) : 0,
-      profileId: options.profileId ?? 'wheel_leg', source: 'webrtc-public',
-    });
     const nextStatus =
       this.snapshot.status === 'error'
         ? 'error'
@@ -899,6 +892,7 @@ export class UnifiedMultiplayerManager {
 
   revokeAllAdmins(): boolean {
     if (!this.snapshot.isHost || !this.snapshot.roomId) return false;
+    this.stateSync.membership.revokeAdmins();
     const selfId = this.getSelfPeerId();
     const actingPeerId = this.hostMigration.getSnapshot().actingHostPeerId;
     this.updateSnapshot({
@@ -982,8 +976,8 @@ export class UnifiedMultiplayerManager {
       return false;
     }
     const code = target.role !== 0 ? MembershipEndCode.KICKED_SPECTATOR : MembershipEndCode.KICKED;
-    if (target.publicPlayerId) {
-      this.kickedPublicIds.add(target.publicPlayerId);
+    if (target.publicPlayerId && target.isVerifiedIdentity) {
+      this.stateSync.membership.kick(target.publicPlayerId);
     }
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);
@@ -1144,7 +1138,7 @@ export class UnifiedMultiplayerManager {
     await this.leaveRoomInternal(opEpoch);
   }
 
-  private async leaveRoomInternal(opEpoch: number): Promise<void> {
+  private async leaveRoomInternal(opEpoch: number, reason?: string): Promise<void> {
     this.turnRefreshEpoch++;
     this.nextTurnRefreshMs = 0;
     const wasHost = this.snapshot.isHost;
@@ -1158,7 +1152,7 @@ export class UnifiedMultiplayerManager {
     this.hostMigration.stop();
     this.remoteSync.clear();
     this.stateSync.clear();
-    this.kickedPublicIds.clear();
+    this.resumeRoomId = undefined;
     this.ch3ChunkReassembler.clear();
     this.unsubscribeRoomNat?.();
     this.unsubscribeRoomNat = undefined;
@@ -1176,24 +1170,21 @@ export class UnifiedMultiplayerManager {
       this.bcLobbyDirectory?.setHostedRoom(null);
     }
     const prevWebrtc = this.webrtcTransport;
-    this.webrtcTransport = null;
-    if (prevWebrtc) {
-      await prevWebrtc.close();
-    }
     const prevBc = this.bcTransport;
+    this.webrtcTransport = null;
     this.bcTransport = null;
-    if (prevBc) {
-      await prevBc.close();
-    }
+    await Promise.all([prevWebrtc?.close(), prevBc?.close()]);
     if (opEpoch !== this.roomOpEpoch) return;
-    this.updateSnapshot(
-      buildIdleSnapshotPatch(
+    this.updateSnapshot({
+      ...buildIdleSnapshotPatch(
         this.hostMigration.getSnapshot(),
         this.engine.getCapabilities(),
         this.stateSync.getLocalRobotParametersCopy(),
         this.snapshot.arenaId,
       ),
-    );
+      ...(reason && !reason.startsWith('MEMBERSHIP_ENDED') ? { status: 'error' as const } : {}),
+      lastError: reason ?? null,
+    });
   }
 
   async dispose(): Promise<void> {
@@ -1479,8 +1470,38 @@ export class UnifiedMultiplayerManager {
     return 'JOIN_TIMEOUT_HOST_NOT_FOUND';
   }
 
+  private startMemberMigration(roomCode: string, selfPublicId: string): void {
+    this.hostMigration.startAsMember({
+      roomId: this.resumeRoomId ?? `room_${roomCode}`, roomCode,
+      selfPeerId: this.getSelfPeerId(), selfPublicId,
+    });
+  }
+
+  private acceptJoinCheckpoint(cp: AuthoritativeRoomCheckpoint): boolean {
+    if (!this.resumeRoomId) return true;
+    if (cp.roomId !== this.resumeRoomId || cp.roomCode !== this.snapshot.roomCode) {
+      this.handleHandshakeError('JOIN_REJECTED_ROOM_CHANGED');
+      return false;
+    }
+    const peerId = this.getSelfPeerId();
+    const publicId = this.identity.getIdentity()?.publicPlayerId;
+    return cp.members.some((m) => m?.peerId === peerId && m.publicPlayerId === publicId && m.isVerifiedIdentity && m.isOnline);
+  }
+
+  private handleHandshakeError(reason: string, code?: number): void {
+    if (this.resumeRoomId) {
+      // A refresh can arrive before the host observes the old peer's departure. Use the
+      // existing 1s retry loop until one stale-peer sweep has had time to finish.
+      if (code === HelloRejectCode.DUPLICATE_IDENTITY && this.nowFn() - this.joinStartedAtMs < this.memberTimeoutMs + 1000) return;
+      void this.leaveRoomInternal(++this.roomOpEpoch, reason);
+      return;
+    }
+    this.clearJoinWatchdog();
+    this.updateSnapshot({ status: 'error', lastError: reason });
+  }
+
   private markGuestJoinedByHost(): void {
-    if (this.snapshot.isHost || !this.isInActiveRoom()) return;
+    if (this.resumeRoomId || this.snapshot.isHost || !this.isInActiveRoom()) return;
     this.joinConfirmedByHost = true;
     this.clearJoinWatchdog();
     const isJoinTimeoutError = Boolean(this.snapshot.lastError?.startsWith('JOIN_TIMEOUT_'));
@@ -1558,6 +1579,7 @@ export class UnifiedMultiplayerManager {
     this.peerAuth.handlePeerLeave(peerId);
     this.overlayRelay?.onDirectPeerLeave(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
+    this.stateSync.membership.remember(departed);
     if (departed && departed.robotId > 0) {
       this.remoteSync.removeRobot(departed.robotId);
     }
@@ -1597,8 +1619,14 @@ export class UnifiedMultiplayerManager {
     if (!identity || !roomCode) return;
 
     const selfMember = this.findSelfMember();
-    const actingHost = this.hostMigration.getSnapshot().actingHostPeerId;
-    if (selfMember?.isVerifiedIdentity && actingHost && this.snapshot.metaRevision > 0) {
+    let actingHost = this.hostMigration.getSnapshot().actingHostPeerId;
+    if (this.resumeRoomId && actingHost && this.isPeerStale(actingHost)) {
+      // The stale tab may itself have been the host. Wait for an elected host without
+      // allowing the unverified replacement tab to participate in the election.
+      this.startMemberMigration(roomCode, identity.publicPlayerId);
+      actingHost = null;
+    }
+    if (!this.resumeRoomId && selfMember?.isVerifiedIdentity && actingHost && this.snapshot.metaRevision > 0) {
       return;
     }
 
@@ -1642,7 +1670,7 @@ export class UnifiedMultiplayerManager {
     if (nextHost === prevActingHostPeerId) return;
 
     // Clear transient disconnect errors once we re-anchor onto a live acting host.
-    if (this.snapshot.status === 'error' && !this.isPermanentJoinRejectionError(this.snapshot.lastError)) {
+    if (!this.resumeRoomId && this.snapshot.status === 'error' && !this.isPermanentJoinRejectionError(this.snapshot.lastError)) {
       this.updateSnapshot({ status: 'connected', lastError: null });
     }
 
@@ -1665,7 +1693,7 @@ export class UnifiedMultiplayerManager {
 
   private buildLocalHello(identity: LocalIdentityRecord, roomCode: string): NetEnvelopePayload {
     return buildHelloReqPayload(
-      identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(),
+      identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(), this.resumeRoomId,
     );
   }
 
@@ -1988,25 +2016,7 @@ export class UnifiedMultiplayerManager {
     const stillOnBc = this.bcTransport?.hasPeer(peerId) ?? false;
     const stillOnOverlay = this.overlayRelay?.isReachable(peerId) ?? false;
     if (stillOnWebRtc || stillOnBc || stillOnOverlay) return;
-    if (!this.activePeerIds.delete(peerId)) return;
-
-    this.lastPeerActivityMs.delete(peerId);
-    this.ch3ChunkReassembler.deletePeer(peerId);
-    this.peerAuth.handlePeerLeave(peerId);
-    const departed = this.snapshot.members.find((m) => m.peerId === peerId);
-    if (departed && departed.robotId > 0) {
-      this.remoteSync.removeRobot(departed.robotId);
-    }
-    const nextMembers = this.snapshot.members.filter((m) => m.peerId !== peerId);
-    if (this.snapshot.isHost) {
-      this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds(nextMembers));
-    }
-    if (nextMembers.length !== this.snapshot.members.length) this.updateSnapshot({ members: nextMembers });
-    this.hostMigration.handlePeerLeave(peerId);
-    if (this.snapshot.isHost && this.isInActiveRoom()) {
-      this.commitAndBroadcastHostState();
-      this.syncHostedLobbyBeacon();
-    }
+    if (this.activePeerIds.has(peerId)) this.evictStalePeerInternal(peerId, true);
   }
 
   private updatePeerDiagnosis(peerId: string, diagnosis: PeerPathDiagnosis): void {
@@ -2198,7 +2208,9 @@ export class UnifiedMultiplayerManager {
       maxMembers: this.snapshot.maxMembers,
       members: this.snapshot.members,
       actingHostPeerId: mig.actingHostPeerId, originalHostPublicId: mig.originalHostPublicId,
-      isKickedPublicId: (publicId) => Boolean(publicId && this.kickedPublicIds.has(publicId)),
+      membership: this.stateSync.membership,
+      roomOpEpoch: this.roomOpEpoch,
+      resumeRoomId: this.resumeRoomId,
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
       sendCh3Bytes: (bytes, peerId) => this.sendRawChannelBytes(3, bytes, peerId),
@@ -2413,10 +2425,7 @@ export class UnifiedMultiplayerManager {
           }
           this.updateSnapshot({ lastError: reason, members: revertedMembers });
         },
-        setHandshakeError: (reason) => {
-          this.clearJoinWatchdog();
-          this.updateSnapshot({ status: 'error', lastError: reason });
-        },
+        setHandshakeError: (reason, code) => this.handleHandshakeError(reason, code),
         onMembershipEnded: (code) => {
           const reason =
             code === MembershipEndCode.HOST_CLOSED
@@ -2426,9 +2435,7 @@ export class UnifiedMultiplayerManager {
                 : code === MembershipEndCode.KICKED
                   ? 'MEMBERSHIP_ENDED_KICKED'
                   : 'MEMBERSHIP_ENDED';
-          void this.leaveRoom().then(() => {
-            this.updateSnapshot({ lastError: reason });
-          });
+          void this.leaveRoomInternal(++this.roomOpEpoch, reason);
         },
         onWorldFrame: (frame, robots, source, p) => safeNotifyListeners(this.worldFrameListeners, (l) => l(frame, robots, source, p)),
         onMatchTick: (tick, p) => safeNotifyListeners(this.matchTickListeners, (l) => l(tick, p)),

@@ -6,6 +6,15 @@ namespace SimMaster.Engine.Tests;
 
 public sealed class RoomNetworkProtocolTests
 {
+    [Fact]
+    public void RejoinReferencesAnExactRoomInstance()
+    {
+        var hello = NetEnvelope.Parser.ParseFrom(Convert.FromHexString("0A0B0A06302E31332E304A0152"));
+        Assert.Equal("R", hello.HelloReq.ResumeRoomId);
+        var rejected = NetEnvelope.Parser.ParseFrom(Convert.FromHexString("9202020805"));
+        Assert.Equal(JoinRejectCode.JoinRejectRoomChanged, rejected.JoinRejected.Code);
+    }
+
     // Identical vectors are encoded and decoded by protobufjs in ProtoCodec.test.ts.
     [Theory]
     [InlineData("0A100A06302E31332E3042064E4154312D33", "NAT1-3")]

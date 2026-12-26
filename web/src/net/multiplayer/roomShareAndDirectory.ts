@@ -103,6 +103,8 @@ export interface HostRoomOptions {
 }
 
 export interface JoinRoomOptions {
+  /** Only automatic rejoin: require the same authoritative room instance, even if a code is reused. */
+  resumeRoomId?: string;
   password?: string;
   preferredRobotId?: number;
   profileId?: string;
@@ -400,13 +402,6 @@ export function resolveCombinedRelays(
     mqttRelayUrls: Array.from(new Set([...(customRelays?.mqtt ?? []), ...relays.getEnabledUrls('mqtt')])),
     nostrRelayUrls: Array.from(new Set([...(customRelays?.nostr ?? []), ...relays.getEnabledUrls('nostr')])),
   };
-}
-
-export function saveMultiplayerLastSession(
-  identity: IdentityService,
-  params: Parameters<IdentityService['saveLastSession']>[0],
-): void {
-  identity.saveLastSession(params);
 }
 
 export function safeNotifyListeners<T>(listeners: ReadonlySet<T>, invoke: (listener: T) => void): void {

@@ -72,6 +72,10 @@ export interface AuthoritativeRoomCheckpoint {
   propState: PropPoseStateMsg[];
   robotStates: RemoteRobotSyncSnapshotEntry[];
   members: RoomMemberView[];
+  membership?: {
+    departed: { publicPlayerId: string; isAdmin: boolean; remainingMs: number }[];
+    kicked: string[];
+  };
 }
 
 export type CheckpointCapturePayload = Omit<
@@ -86,6 +90,7 @@ export interface HostMigrationControllerCallbacks {
   getConnectedPeerIds?: () => readonly string[];
   getLocalHasEngine: () => boolean;
   getMemberCount?: () => number;
+  canAssumeAuthority?: () => boolean;
   getMetaRevision?: () => number;
   captureCheckpointState: () => CheckpointCapturePayload;
   applyCheckpointState: (checkpoint: AuthoritativeRoomCheckpoint) => void;
@@ -684,6 +689,7 @@ export function buildCheckpointSnapshot(
       joints: { ...r.joints },
     })),
     members: members.map((m) => ({ ...m })),
+    ...(live.membership ? { membership: live.membership } : {}),
   };
 }
 

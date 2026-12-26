@@ -45,6 +45,7 @@ import {
   type WebRtcRoomTransportOptions,
 } from '../WebRtcRoomTransport';
 import type { InboundRoomMetaMember } from './multiplayerStateSync';
+import { checkAdmission, type RoomMembership } from './RoomMembership';
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
 const MAX_PENDING_AUTH_CHALLENGES = 64;
@@ -67,7 +68,9 @@ export interface PeerAuthContext {
   members: readonly RoomMemberView[];
   actingHostPeerId: string | null;
   originalHostPublicId: string | null;
-  isKickedPublicId?: (publicPlayerId: string | undefined) => boolean;
+  membership: RoomMembership;
+  roomOpEpoch: number;
+  resumeRoomId?: string;
   isPeerStale?: (peerId: string) => boolean;
   onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
   sendCh3Bytes: (bytes: Uint8Array, peerId?: string) => void;
@@ -126,7 +129,7 @@ export interface InboundTransportDispatchContext {
   onMemberNetworkUpdate?: (senderPeerId: string, natType: NatType) => void;
   onUpdateConfig?: (senderPeerId: string, cfg: UpdateConfigMsg) => void;
   onSeatRejected?: (rejected: SeatRejectedMsg) => void;
-  setHandshakeError: (reason: string) => void;
+  setHandshakeError: (reason: string, helloRejectCode?: number) => void;
   onMembershipEnded?: (code: number) => void;
   onWorldFrame: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void;
   onMatchTick: (tick: MatchTickMsg, peerId: string) => void;
@@ -160,6 +163,7 @@ export function buildHelloReqPayload(
   localEngineConnected: boolean,
   platformId: string,
   natType?: NatType,
+  resumeRoomId?: string,
 ): NetEnvelopePayload {
   return {
     helloReq: {
@@ -170,6 +174,7 @@ export function buildHelloReqPayload(
       platformId,
       roomCode,
       natType,
+      resumeRoomId,
     },
   };
 }
@@ -249,6 +254,7 @@ export async function openWebRtcRoomTransport(params: {
 interface PendingHello {
   challenge: IdentityChallenge;
   accountId: string;
+  resumeRoomId?: string;
   displayName: string;
   hasLocalEngine: boolean;
   natType?: NatType;
@@ -339,6 +345,10 @@ export class PeerAuthProtocol {
     if (channel === 3) {
       const authMsg = tryDecodeAuthFrame(bytes);
       if (authMsg) {
+        if (authCtx.resumeRoomId && authMsg.type === 'auth.challenge' && authMsg.challenge?.roomId !== authCtx.resumeRoomId) {
+          if (authCtx.actingHostPeerId === peerId) ctx.setHandshakeError('JOIN_REJECTED_ROOM_CHANGED');
+          return;
+        }
         // Rejected peers may ONLY finish a pending re-challenge (`auth.response`) issued after a valid helloReq.
         if (isRejected && !(ctx.isHost && authMsg.type === 'auth.response' && this.pendingChallenges.has(peerId))) {
           return;
@@ -352,6 +362,7 @@ export class PeerAuthProtocol {
       const migrationMsg = tryDecodeMigrationFrame(bytes);
       if (migrationMsg) {
         if (isRejected) return;
+        if (authCtx.resumeRoomId && migrationMsg.type !== 'host_heartbeat' && migrationMsg.type !== 'host_checkpoint') return;
         await ctx.handleMigrationControl(peerId, migrationMsg);
         return;
       }
@@ -367,6 +378,7 @@ export class PeerAuthProtocol {
     const payloadKind = getEnvelopePayloadKind(envelope);
     if (!payloadKind) return;
     if (isRejected && payloadKind !== 'helloReq') return;
+    if (authCtx.resumeRoomId && !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
     if (envelope.memberNetworkUpdate) {
@@ -450,7 +462,7 @@ export class PeerAuthProtocol {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const check = validateHelloResp(envelope.helloResp);
       if (!check.ok) {
-        ctx.setHandshakeError(check.reason ?? 'Handshake rejected');
+        ctx.setHandshakeError(check.reason ?? 'Handshake rejected', envelope.helloResp.rejectCode);
       } else {
         // Bind actingHostPeerId immediately on Ch3 BEFORE initial host_checkpoint / roomMeta arrive!
         const assignedPeerId =
@@ -463,15 +475,8 @@ export class PeerAuthProtocol {
     } else if (envelope.joinRejected) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
       const code = envelope.joinRejected.code ?? JoinRejectCode.ROOM_LOCKED;
-      const reason =
-        code === JoinRejectCode.WRONG_PASSWORD
-          ? 'JOIN_REJECTED_WRONG_PASSWORD'
-          : code === JoinRejectCode.ROOM_LOCKED
-            ? 'JOIN_REJECTED_ROOM_LOCKED'
-            : code === JoinRejectCode.MEMBERSHIP_ENDED
-              ? 'JOIN_REJECTED_MEMBERSHIP_ENDED'
-              : `JOIN_REJECTED_${code}`;
-      ctx.setHandshakeError(reason);
+      const name = Object.entries(JoinRejectCode).find(([, value]) => value === code)?.[0];
+      ctx.setHandshakeError(`JOIN_REJECTED_${name ?? code}`);
     } else if (envelope.membershipEnded) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       ctx.onMembershipEnded?.(envelope.membershipEnded.code ?? 0);
@@ -522,27 +527,17 @@ export class PeerAuthProtocol {
       this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
       return;
     }
-    if (req?.accountId && ctx.isKickedPublicId?.(req.accountId)) {
-      this.rejectJoinEnded(ctx, peerId, `Rejected peer ${peerId}: MEMBERSHIP_ENDED`);
+    const existingMember = ctx.members.find((m) => m.peerId === peerId);
+    if (existingMember?.isVerifiedIdentity && req?.accountId !== existingMember.publicPlayerId) return;
+    const denial = checkAdmission(ctx, peerId, req?.accountId ?? '', req?.resumeRoomId);
+    if (denial !== JoinRejectCode.NONE) {
+      this.rejectJoin(ctx, peerId, denial);
       return;
     }
 
-    const existingMember = ctx.members.find((m) => m.peerId === peerId);
-    if (existingMember?.isVerifiedIdentity && req?.accountId !== existingMember.publicPlayerId) return;
-    if (!existingMember?.isVerifiedIdentity) {
-      if (!ctx.allowJoin) {
-        this.rejectJoinLocked(ctx, peerId, `Rejected peer ${peerId}: ROOM_LOCKED`);
-        return;
-      }
-      const verifiedCount = ctx.members.filter((m) => m.isVerifiedIdentity && m.isOnline).length;
-      if (ctx.maxMembers > 0 && verifiedCount >= ctx.maxMembers) {
-        this.rejectJoinLocked(ctx, peerId, `Rejected peer ${peerId}: ROOM_FULL`);
-        return;
-      }
-    }
-
     if (this.hasDuplicateLiveIdentity(ctx, ctx.members, peerId, req?.accountId, false)) {
-      this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
+      this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY,
+        req?.resumeRoomId ? undefined : `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
       return;
     }
 
@@ -551,6 +546,14 @@ export class PeerAuthProtocol {
     const wasRejected = this.rejectedPeers.has(peerId);
 
     const now = Date.now();
+    // A slow Ch3 round trip can outlast the 1s rejoin retry. Keep the same proof
+    // valid while it is in flight instead of issuing a new nonce every second.
+    const inflight = this.pendingChallenges.get(peerId);
+    if (req?.resumeRoomId && inflight?.resumeRoomId === req.resumeRoomId &&
+        inflight.accountId === req.accountId && now - inflight.challenge.issuedAtMs <= AUTH_CHALLENGE_TTL_MS) {
+      ctx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.challenge', challenge: inflight.challenge }), peerId);
+      return;
+    }
     for (const [k, pending] of this.pendingChallenges.entries()) {
       if (now - pending.challenge.issuedAtMs > AUTH_CHALLENGE_TTL_MS) {
         this.pendingChallenges.delete(k);
@@ -568,6 +571,7 @@ export class PeerAuthProtocol {
     this.pendingChallenges.set(peerId, {
       challenge,
       accountId: req?.accountId ?? '',
+      resumeRoomId: req?.resumeRoomId,
       displayName: req?.displayName || `Peer ${peerId.slice(0, 6)}`,
       hasLocalEngine,
       natType: req?.natType,
@@ -646,7 +650,7 @@ export class PeerAuthProtocol {
       if (!id) return;
       const response = await this.identity.signChallenge(id, msg.challenge);
       const freshCtx = getCtx();
-      if (freshCtx.isHost) return;
+      if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch) return;
       freshCtx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response }), peerId);
       return;
     }
@@ -682,12 +686,14 @@ export class PeerAuthProtocol {
       }
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
-      if (freshCtx.isKickedPublicId?.(verifiedPublicId)) {
-        this.rejectJoinEnded(freshCtx, peerId, `Rejected peer ${peerId}: MEMBERSHIP_ENDED`);
+      const denial = checkAdmission(freshCtx, peerId, verifiedPublicId, pending.resumeRoomId);
+      if (denial !== JoinRejectCode.NONE) {
+        this.rejectJoin(freshCtx, peerId, denial);
         return;
       }
       if (this.hasDuplicateLiveIdentity(freshCtx, freshCtx.members, peerId, verifiedPublicId, true)) {
-        this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
+        this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY,
+          pending.resumeRoomId ? undefined : `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
       }
       // Clean up any leftover offline/stale duplicate entries for the same publicPlayerId
@@ -699,6 +705,7 @@ export class PeerAuthProtocol {
         getCtx().onEvictStaleDuplicatePeer?.(dup.peerId);
       }
       const postEvictCtx = getCtx();
+      const restoreAdmin = postEvictCtx.membership.admit(verifiedPublicId, Boolean(pending.resumeRoomId));
 
       const wasRejected = this.rejectedPeers.delete(peerId);
       const hasMember = postEvictCtx.members.some((m) => m.peerId === peerId);
@@ -712,6 +719,7 @@ export class PeerAuthProtocol {
               ? {
                   ...m,
                   publicPlayerId: verifiedPublicId,
+                  isAdmin: m.isAdmin || restoreAdmin,
                   displayName: msg.response.proof.displayName || m.displayName,
                   isVerifiedIdentity: true,
                   natType: pending.natType ?? m.natType,
@@ -732,7 +740,7 @@ export class PeerAuthProtocol {
               isOwner: false,
               isOriginalOwner: verifiedPublicId === postEvictCtx.originalHostPublicId,
               isActingHost: false,
-              isAdmin: false,
+              isAdmin: restoreAdmin,
               isOnline: true,
               isVerifiedIdentity: true,
               natType: pending.natType,
@@ -756,28 +764,21 @@ export class PeerAuthProtocol {
     }
   }
 
-  private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, lastError: string): void {
+  private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, lastError?: string): void {
     this.rejectedPeers.add(peerId);
     this.pendingChallenges.delete(peerId);
     ctx.sendCh3Bytes(
       encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, assignedPeerId: '' } }),
       peerId,
     );
-    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
+    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), ...(lastError && { lastError }) });
   }
 
-  private rejectJoinLocked(ctx: PeerAuthContext, peerId: string, lastError: string): void {
+  private rejectJoin(ctx: PeerAuthContext, peerId: string, code: number): void {
     this.rejectedPeers.add(peerId);
     this.pendingChallenges.delete(peerId);
-    ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.ROOM_LOCKED } }), peerId);
-    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
-  }
-
-  private rejectJoinEnded(ctx: PeerAuthContext, peerId: string, lastError: string): void {
-    this.rejectedPeers.add(peerId);
-    this.pendingChallenges.delete(peerId);
-    ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.MEMBERSHIP_ENDED } }), peerId);
-    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
+    ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code } }), peerId);
+    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId) });
   }
 }
 

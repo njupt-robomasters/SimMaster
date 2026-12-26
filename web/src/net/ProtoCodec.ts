@@ -36,6 +36,7 @@ export const JoinRejectCode = {
   WRONG_PASSWORD: 2,
   MEMBERSHIP_ENDED: 3,
   MISSING_ROBOT: 4,
+  ROOM_CHANGED: 5,
 } as const;
 export type JoinRejectCodeValue = (typeof JoinRejectCode)[keyof typeof JoinRejectCode];
 
@@ -181,6 +182,7 @@ export interface HelloReqMsg {
   platformId?: string;
   roomCode?: string;
   natType?: NatType;
+  resumeRoomId?: string;
 }
 
 export interface HelloRespMsg {
