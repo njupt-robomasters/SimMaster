@@ -29,6 +29,11 @@ import {
   resolveMujocoDownloadSpec,
   resolvePortableMujocoDir,
 } from './build-engine.mjs';
+import {
+  makeRenodeStageFilter,
+  pruneStagedRenodeDir,
+  stagePrunedRenodeDir,
+} from './prune-renode.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -237,99 +242,68 @@ function firstExistingFile(candidates) {
   return null;
 }
 
-function hasWebCompressedGlbExtensions(glbPath) {
-  if (!glbPath || !exists(glbPath)) return false;
-  try {
-    const fd = fsSync.openSync(glbPath, 'r');
-    try {
-      const hdr = Buffer.alloc(20);
-      if (fsSync.readSync(fd, hdr, 0, 20, 0) < 20) return false;
-      if (hdr.readUInt32LE(0) !== 0x46546c67) return false;
-      const jsonLen = hdr.readUInt32LE(12);
-      const chunkType = hdr.readUInt32LE(16);
-      if (chunkType !== 0x4e4f534a || jsonLen === 0 || jsonLen > 4 * 1024 * 1024) return false;
-      const jsonBuf = Buffer.alloc(jsonLen);
-      const read = fsSync.readSync(fd, jsonBuf, 0, jsonLen, 20);
-      if (read <= 0) return false;
-      const doc = JSON.parse(jsonBuf.subarray(0, read).toString('utf8'));
-      const req = Array.isArray(doc?.extensionsRequired) ? doc.extensionsRequired : [];
-      return req.includes('EXT_meshopt_compression') || req.includes('EXT_texture_webp');
-    } finally {
-      fsSync.closeSync(fd);
-    }
-  } catch {
-    return false;
-  }
-}
+const DUPLICATE_ENGINE_MUJOCO_RE = /^(?:mujoco\.dll|libmujoco\.so(?:\..+)?|libmujoco(?:\..+)?\.dylib)$/i;
 
-function resolveNativeSimRenderAssetsDir() {
-  const candidates = [
-    process.env.SIMMASTER_SIMRENDER_ASSETS_DIR || null,
-    path.join(REPO_ROOT, 'assets-native'),
-    path.join(REF_SIMMASTER_ROOT, 'assets'),
-  ].filter(Boolean);
-  for (const dir of candidates) {
-    const fieldGlb = path.join(dir, 'arenas', 'rmuc2027_7v7', 'field.glb');
-    if (exists(fieldGlb) && !hasWebCompressedGlbExtensions(fieldGlb)) {
-      return dir;
-    }
-  }
-  return null;
-}
-
-function isNativeSimRenderAssetRelPath(relPosix) {
-  const normalized = relPosix.replace(/\\/g, '/').replace(/^\/+/, '');
+export function isExcludedEngineRelPath(relPath, spec = null) {
+  const normalized = String(relPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
   if (!normalized) return false;
-  const base = path.posix.basename(normalized);
-  if (normalized === 'arenas/manifest.json') return true;
-  if (normalized.startsWith('arenas/')) {
-    return (
-      base.endsWith('.glb') ||
-      base === 'floor-print.json' ||
-      base === 'floor-print.png' ||
-      base === 'props.xml' ||
-      base === 'env.hdr' ||
-      base === 'stadium.hdr' ||
-      normalized.includes('/stickers/') ||
-      normalized.includes('/textures/')
-    );
-  }
-  if (normalized.startsWith('robots/')) {
-    return (
-      base === 'robot.json' ||
-      base === 'materials.json' ||
-      base.endsWith('.glb') ||
-      normalized.includes('/textures/') ||
-      normalized.startsWith('robots/common/')
-    );
-  }
-  if (normalized.startsWith('venues/')) {
+  const lower = normalized.toLowerCase();
+
+  // Exclude nested runtimes that are staged canonically under resources/runtime/{renode,render}/
+  if (
+    lower === 'runtime/renode' ||
+    lower.startsWith('runtime/renode/') ||
+    lower === 'runtime/render' ||
+    lower.startsWith('runtime/render/')
+  ) {
     return true;
   }
+
+  // Exclude duplicate top-level MuJoCo shared libraries (canonical copy lives in resources/runtime/mujoco/)
+  if (!lower.includes('/')) {
+    if (DUPLICATE_ENGINE_MUJOCO_RE.test(lower)) {
+      return true;
+    }
+    if (spec?.mujocoLib) {
+      const libLower = spec.mujocoLib.toLowerCase();
+      if (lower === libLower || lower.startsWith(`${libLower}.`)) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 
-function makeNativeSimRenderAssetFilter(rootDir) {
-  return (fullPath, entry) => {
-    const rel = path.relative(rootDir, fullPath).replace(/\\/g, '/');
-    if (entry.isDirectory()) {
-      if (rel.startsWith('robots/') && (rel.endsWith('/firmware') || rel.endsWith('/physics') || rel.includes('/physics/'))) {
-        return false;
-      }
-      if (rel.startsWith('arenas/') && rel.includes('/physics/')) {
-        return false;
-      }
-      return (
-        rel === 'arenas' ||
-        rel.startsWith('arenas/') ||
-        rel === 'robots' ||
-        rel.startsWith('robots/') ||
-        rel === 'venues' ||
-        rel.startsWith('venues/')
-      );
-    }
-    return isNativeSimRenderAssetRelPath(rel);
+export function makeEngineStageFilter(engineRoot, spec = null) {
+  return (fullPath) => {
+    const rel = path.relative(engineRoot, fullPath);
+    return !isExcludedEngineRelPath(rel, spec);
   };
+}
+
+export function getEngineElectronBuilderFilter(spec = null) {
+  const excludes = [
+    '!runtime/renode',
+    '!runtime/renode/**',
+    '!runtime/render',
+    '!runtime/render/**',
+    '!mujoco.dll',
+    '!libmujoco.so',
+    '!libmujoco.so.*',
+    '!libmujoco.dylib',
+    '!libmujoco.*.dylib',
+  ];
+  if (spec?.mujocoLib) {
+    const exact = `!${spec.mujocoLib}`;
+    const versioned = `!${spec.mujocoLib}.*`;
+    if (!excludes.includes(exact)) excludes.push(exact);
+    if (!excludes.includes(versioned)) excludes.push(versioned);
+  }
+  return ['**/*', ...excludes];
 }
 
 function resolvePythonCommand() {
@@ -533,9 +507,19 @@ function isCompleteRenodeRuntimeDir(renodeDir, spec) {
   });
 }
 
-function isInsideEngineRenodeSubdir(engineRoot, fullPath) {
-  const renodeSubdir = path.join(engineRoot, 'runtime', 'renode');
-  return fullPath === renodeSubdir || fullPath.startsWith(`${renodeSubdir}${path.sep}`);
+function hasArmMTranslatorIfPlatformLibPresent(renodeDir) {
+  const platRoot = path.join(renodeDir, 'platform-lib');
+  if (!exists(platRoot)) return true;
+  const subdirs = fsSync.readdirSync(platRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
+  if (subdirs.length === 0) return true;
+  return subdirs.some((d) => {
+    const dir = path.join(platRoot, d.name);
+    return (
+      exists(path.join(dir, 'translate-arm-m-le.so')) ||
+      exists(path.join(dir, 'translate-arm-m-le.dll')) ||
+      exists(path.join(dir, 'translate-arm-m-le.dylib'))
+    );
+  });
 }
 
 async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
@@ -648,7 +632,6 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
     simRenderDir: resolveSimRenderDir(rid, spec),
-    nativeSimRenderAssets: resolveNativeSimRenderAssetsDir(),
     portableRenodeDir,
     renodeDir: stagedRenodeDir || portableRenodeDir,
     usbipAttachScript: firstExistingFile([
@@ -1405,7 +1388,7 @@ async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
   }
 }
 
-async function copyMujocoFiles(mujocoSrc, mujocoDst, engineDst, spec, engineBundled) {
+async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
   if (!mujocoSrc) return;
   await fs.mkdir(mujocoDst, { recursive: true });
   const entries = await fs.readdir(mujocoSrc, { withFileTypes: true });
@@ -1416,10 +1399,53 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, engineDst, spec, engineBund
     if (!isLib && !isMeta) continue;
     const src = path.join(mujocoSrc, entry.name);
     await fs.copyFile(src, path.join(mujocoDst, entry.name));
-    if (engineBundled && isLib) {
-      await fs.copyFile(src, path.join(engineDst, entry.name));
+  }
+}
+
+export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
+  const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
+  const engineDst = path.join(runtimeRoot, 'engine');
+  const simRenderDst = path.join(runtimeRoot, 'render');
+  const renodeDst = path.join(runtimeRoot, 'renode');
+  const sensorsDst = path.join(runtimeRoot, 'sensors');
+  const mujocoDst = path.join(runtimeRoot, 'mujoco');
+
+  let engineBundled = false;
+  if (sources.engineSource) {
+    await copyDir(
+      sources.engineSource,
+      engineDst,
+      makeEngineStageFilter(sources.engineSource, spec),
+    );
+    engineBundled = true;
+  }
+  if (sources.simRenderDir) {
+    await copyDir(sources.simRenderDir, simRenderDst);
+  }
+  let renodePruneStats = { removedFiles: 0, removedBytes: 0, copiedFiles: 0, depsEntriesPruned: 0 };
+  if (sources.renodeDir) {
+    renodePruneStats = await stagePrunedRenodeDir(sources.renodeDir, renodeDst, spec.platformDir);
+    if (renodePruneStats.removedFiles > 0) {
+      console.log(
+        `[package-desktop] Pruned ${renodePruneStats.removedFiles} unused Renode files (saved ${formatMB(renodePruneStats.removedBytes)} raw; synced ${renodePruneStats.depsEntriesPruned} deps.json entries)`,
+      );
     }
   }
+  if (sources.usbipAttachScript) {
+    await fs.mkdir(sensorsDst, { recursive: true });
+    await fs.copyFile(sources.usbipAttachScript, path.join(sensorsDst, 'usbip_attach.py'));
+  }
+  await copyMujocoFiles(sources.mujocoDir, mujocoDst, spec);
+
+  return {
+    engineDst,
+    simRenderDst,
+    renodeDst,
+    sensorsDst,
+    mujocoDst,
+    engineBundled,
+    renodePruneStats,
+  };
 }
 
 async function copyDesktopIcons(sources, appDir) {
@@ -1545,14 +1571,33 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   // 4. Strict build-script exclusion & standalone runtime completeness checks
   await verifyNoRepoScriptsBundled(stageDir);
   const stagedEngineDir = path.join(stageDir, 'resources', 'runtime', 'engine');
-  if (exists(stagedEngineDir) && !isSelfContainedEngineDir(stagedEngineDir, spec)) {
-    throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
+  if (exists(stagedEngineDir)) {
+    if (!isSelfContainedEngineDir(stagedEngineDir, spec)) {
+      throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
+    }
+    for (const dupRel of [
+      path.join('runtime', 'renode'),
+      path.join('runtime', 'render'),
+      spec.mujocoLib,
+    ]) {
+      const dupPath = path.join(stagedEngineDir, dupRel);
+      if (exists(dupPath)) {
+        throw new Error(`Package deduplication verification failed: unexpected duplicate ${dupPath}`);
+      }
+    }
   }
   const stagedRenodeDir = path.join(stageDir, 'resources', 'runtime', 'renode');
-  if (exists(stagedRenodeDir) && !isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
-    throw new Error(
-      `Standalone verification failed: ${stagedRenodeDir} is missing SimMaster.RenodePlugins.dll, f407.repl, h723.repl, or scripts/monitor.py.`,
-    );
+  if (exists(stagedRenodeDir)) {
+    if (!isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
+      throw new Error(
+        `Standalone verification failed: ${stagedRenodeDir} is missing SimMaster.RenodePlugins.dll, f407.repl, h723.repl, or scripts/monitor.py.`,
+      );
+    }
+    if (!hasArmMTranslatorIfPlatformLibPresent(stagedRenodeDir)) {
+      throw new Error(
+        `Standalone verification failed: ${stagedRenodeDir} is missing required ARM Cortex-M translator (translate-arm-m-le.so).`,
+      );
+    }
   }
   const stagedAttachPy = path.join(stageDir, 'resources', 'runtime', 'sensors', 'usbip_attach.py');
   if (!exists(stagedAttachPy)) {
@@ -1563,40 +1608,38 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
     if (!exists(stagedMujocoLib) || fsSync.statSync(stagedMujocoLib).size === 0) {
       throw new Error(`Standalone verification failed: missing non-empty ${stagedMujocoLib}`);
     }
-    if (exists(stagedEngineDir)) {
-      const stagedEngineMujocoLib = path.join(stagedEngineDir, spec.mujocoLib);
-      if (!exists(stagedEngineMujocoLib) || fsSync.statSync(stagedEngineMujocoLib).size === 0) {
-        throw new Error(`Standalone verification failed: missing non-empty ${stagedEngineMujocoLib}`);
-      }
-    }
   }
+  const stagedSimRenderDir = path.join(stageDir, 'resources', 'runtime', 'render');
   const stagedSimRenderBin = path.join(
-    stageDir,
-    'resources',
-    'runtime',
-    'render',
+    stagedSimRenderDir,
     spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender',
   );
   if (exists(stagedSimRenderBin)) {
-    const stagedNativeField = path.join(
+    const duplicateRenderAssets = path.join(stagedSimRenderDir, 'assets');
+    if (exists(duplicateRenderAssets)) {
+      throw new Error(
+        `Package deduplication verification failed: unexpected duplicate SimRender assets directory at ${duplicateRenderAssets}`,
+      );
+    }
+    const sharedFieldGlb = path.join(
       stageDir,
       'resources',
-      'runtime',
-      'render',
+      'app',
+      'web',
       'assets',
       'arenas',
       'rmuc2027_7v7',
       'field.glb',
     );
-    if (!exists(stagedNativeField) || hasWebCompressedGlbExtensions(stagedNativeField)) {
-      warnYellow(
-        `[package-desktop] WARNING: SimRender binary is bundled, but uncompressed native assets are missing at ${stagedNativeField}. Native renderer requires uncompressed GLB/PNG assets.`,
-      );
+    if (exists(sharedFieldGlb)) {
+      console.log('[package-desktop] Verified SimRender uses shared resources/app/web/assets/ (no duplicate runtime/render/assets/).');
     } else {
-      console.log('[package-desktop] Verified uncompressed native assets staged for SimRender.');
+      warnYellow(
+        `[package-desktop] WARNING: SimRender binary is bundled, but shared arena asset was not found at ${sharedFieldGlb}.`,
+      );
     }
   }
-  console.log('[package-desktop] Verified standalone engine, Renode plugins/.repl, usbip_attach.py, and zero repo scripts bundled.');
+  console.log('[package-desktop] Verified standalone engine, pruned Renode, deduplicated runtimes, usbip_attach.py, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
   if (!skipZip) {
@@ -1634,32 +1677,11 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     extraResources.push({
       from: sources.engineSource,
       to: 'runtime/engine',
-      filter: ['**/*', '!runtime/renode', '!runtime/renode/**'],
+      filter: getEngineElectronBuilderFilter(spec),
     });
   }
   if (sources.simRenderDir) {
     extraResources.push({ from: sources.simRenderDir, to: 'runtime/render', filter: ['**/*'] });
-    if (sources.nativeSimRenderAssets) {
-      extraResources.push({
-        from: sources.nativeSimRenderAssets,
-        to: 'runtime/render/assets',
-        filter: [
-          'arenas/manifest.json',
-          'arenas/**/*.glb',
-          'arenas/**/floor-print.json',
-          'arenas/**/floor-print.png',
-          'arenas/**/physics/props.xml',
-          'arenas/**/stickers/**/*',
-          'arenas/**/textures/**/*',
-          'robots/**/robot.json',
-          'robots/**/materials.json',
-          'robots/**/*.glb',
-          'robots/**/textures/**/*',
-          'robots/common/**/*',
-          'venues/**/*',
-        ],
-      });
-    }
   }
   if (sources.renodeDir) {
     extraResources.push({ from: sources.renodeDir, to: 'runtime/renode', filter: ['**/*'] });
@@ -1723,13 +1745,19 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     }
 
     await fs.rename(unpackedSrc, stageDir);
-    const engineDst = path.join(stageDir, 'resources', 'runtime', 'engine');
+    const renodeDst = path.join(stageDir, 'resources', 'runtime', 'renode');
+    if (exists(renodeDst)) {
+      const renodePrune = await pruneStagedRenodeDir(renodeDst, spec.platformDir);
+      if (renodePrune.removedFiles > 0) {
+        console.log(
+          `[package-desktop] Pruned ${renodePrune.removedFiles} unused Renode files (saved ${formatMB(renodePrune.removedBytes)} raw; synced ${renodePrune.depsEntriesPruned} deps.json entries)`,
+        );
+      }
+    }
     await copyMujocoFiles(
       sources.mujocoDir,
       path.join(stageDir, 'resources', 'runtime', 'mujoco'),
-      engineDst,
       spec,
-      Boolean(sources.engineSource),
     );
     await writeComplianceNotices(stageDir, sources, appVersion);
     await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
@@ -1795,40 +1823,15 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     }
 
     // 4. Runtime components (engine, render, renode, sensors, mujoco)
-    const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
-    const engineDst = path.join(runtimeRoot, 'engine');
-    const simRenderDst = path.join(runtimeRoot, 'render');
-    const renodeDst = path.join(runtimeRoot, 'renode');
-    const sensorsDst = path.join(runtimeRoot, 'sensors');
-    const mujocoDst = path.join(runtimeRoot, 'mujoco');
-
-    let engineBundled = false;
-    if (sources.engineSource) {
-      await copyDir(
-        sources.engineSource,
-        engineDst,
-        (src) => !isInsideEngineRenodeSubdir(sources.engineSource, src),
-      );
-      engineBundled = true;
-    }
-    if (sources.simRenderDir) {
-      await copyDir(sources.simRenderDir, simRenderDst);
-      if (sources.nativeSimRenderAssets) {
-        await copyDir(
-          sources.nativeSimRenderAssets,
-          path.join(simRenderDst, 'assets'),
-          makeNativeSimRenderAssetFilter(sources.nativeSimRenderAssets),
-        );
-      }
-    }
-    if (sources.renodeDir) {
-      await copyDir(sources.renodeDir, renodeDst);
-    }
-    if (sources.usbipAttachScript) {
-      await fs.mkdir(sensorsDst, { recursive: true });
-      await fs.copyFile(sources.usbipAttachScript, path.join(sensorsDst, 'usbip_attach.py'));
-    }
-    await copyMujocoFiles(sources.mujocoDir, mujocoDst, engineDst, spec, engineBundled);
+    const {
+      engineDst,
+      simRenderDst,
+      renodeDst,
+      sensorsDst,
+      mujocoDst,
+      engineBundled,
+      renodePruneStats,
+    } = await stageDesktopRuntimes({ stageDir, sources, spec });
 
     // 5. Compliance notices & Windows quick launcher
     const licensesDst = await writeComplianceNotices(stageDir, sources, appVersion);
@@ -1920,8 +1923,12 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           webSource: path.relative(REPO_ROOT, sources.webSource).replace(/\\/g, '/'),
           engineBundled,
           simRenderBundled: renderTotal.files > 0,
+          simRenderSharedAssets: renderTotal.files > 0,
           renodeBundled: renodeTotal.files > 0,
+          renodePrunedFiles: renodePruneStats.removedFiles,
+          renodePrunedBytes: renodePruneStats.removedBytes,
           mujocoBundled: mujocoTotal.files > 0,
+          deduplicatedRuntime: true,
           keptLocales: trimStats.keptFiles,
           repoScriptsExcluded: true,
           totalUncompressedBytes: totals.totalBytes,
@@ -2041,7 +2048,7 @@ async function main() {
     `[package-desktop] Engine:    ${sources.engineSource ? `${sources.engineSource} (${engineSelfContained ? 'self-contained' : 'framework-dependent -> will rebuild self-contained'})` : `(not built -> will build self-contained into ${path.join(BUILD_ROOT, 'backend', opts.rid, 'publish')})`}`,
   );
   console.log(`[package-desktop] SimRender: ${sources.simRenderDir || `(not built; expected ${path.join(BUILD_ROOT, 'render', opts.rid, 'out')})`}`);
-  console.log(`[package-desktop] SimRender native assets: ${sources.nativeSimRenderAssets || '(not found; native SimRender disabled unless provided)'}`);
+  console.log(`[package-desktop] SimRender assets: ${sources.simRenderDir ? 'shared resources/app/web/assets/ (no duplicate runtime/render/assets/)' : '(skipped; SimRender not built)'}`);
   console.log(
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
   );
@@ -2101,17 +2108,18 @@ async function main() {
     const wSize = sources.webSource ? await measureDir(sources.webSource) : { bytes: 0, files: 0 };
     const aSize = sources.sharedAssets ? await measureDir(sources.sharedAssets) : { bytes: 0, files: 0 };
     const engSize = sources.engineSource
-      ? await measureDir(sources.engineSource, (full) => !isInsideEngineRenodeSubdir(sources.engineSource, full))
+      ? await measureDir(sources.engineSource, makeEngineStageFilter(sources.engineSource, opts.spec))
       : { bytes: 0, files: 0 };
     const rSize = sources.simRenderDir ? await measureDir(sources.simRenderDir) : { bytes: 0, files: 0 };
-    const rNativeAssetsSize =
-      sources.simRenderDir && sources.nativeSimRenderAssets
-        ? await measureDir(
-            sources.nativeSimRenderAssets,
-            makeNativeSimRenderAssetFilter(sources.nativeSimRenderAssets),
-          )
-        : { bytes: 0, files: 0 };
-    const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
+    const renodeFullSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
+    const renodeSize = sources.renodeDir
+      ? await measureDir(sources.renodeDir, makeRenodeStageFilter(sources.renodeDir, opts.spec.platformDir))
+      : { bytes: 0, files: 0 };
+    if (renodeFullSize.files > renodeSize.files) {
+      console.log(
+        `[package-desktop] Renode prune estimate: remove ${renodeFullSize.files - renodeSize.files} files (save ${formatMB(Math.max(0, renodeFullSize.bytes - renodeSize.bytes))} raw)`,
+      );
+    }
     const sensorSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
       : { bytes: 0, files: 0 };
@@ -2126,8 +2134,8 @@ async function main() {
       { name: 'Web Bundle', bytes: wSize.bytes, zipEst: Math.round(wSize.bytes * 0.35), files: wSize.files },
       { name: 'Shared Assets', bytes: aSize.bytes, zipEst: Math.round(aSize.bytes * 0.90), files: aSize.files },
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
-      { name: 'SimRender', bytes: rSize.bytes + rNativeAssetsSize.bytes, zipEst: Math.round(rSize.bytes * 0.43 + rNativeAssetsSize.bytes * 0.37), files: rSize.files + rNativeAssetsSize.files },
-      { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
+      { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
+      { name: 'Portable Renode (pruned)', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.41), files: renodeSize.files },
       { name: 'Sensor Runtime Helpers', bytes: sensorSize.bytes, zipEst: Math.round(sensorSize.bytes * 0.35), files: sensorSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },
     ]);
