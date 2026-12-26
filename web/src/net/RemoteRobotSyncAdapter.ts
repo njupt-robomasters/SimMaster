@@ -1,5 +1,7 @@
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { clamp } from '@/sim/math3d';
+import type { RemoteMotionConstraint } from './sync/RemoteMotion';
+import { captureRemoteTrack, restoreRemoteTrack } from './sync/RemotePoseHistory';
 import {
   PACKED_ROBOT_POSE_BYTES,
   decodePackedRobotPose,
@@ -21,6 +23,7 @@ import {
   MAX_ROBOTS_PER_WORLD_FRAME,
   MIN_JOINT_INTERVAL_MS,
   MIN_POSE_INTERVAL_MS,
+  POSE_GAP_MS,
   areOresValid,
   createTrackState,
   decodeJointArrayWithSpec,
@@ -31,7 +34,6 @@ import {
   packLocalClientFrame,
   packWorldFrame,
   sampleTrackPose,
-  sanitizeSnapshotEntry,
   validateJointAnglesArray,
   validateWorldFrameHeader,
   type BuildWorldFrameInput,
@@ -94,6 +96,7 @@ export class RemoteRobotSyncAdapter {
   private readonly staleThresholdMs: number;
   private readonly nowFn: () => number;
   private latestWorldMeta: WorldFrameMetaState | null = null;
+  private constrainPrediction?: RemoteMotionConstraint;
 
   constructor(options: RemoteRobotSyncAdapterOptions = {}) {
     this.maxExtrapolationMs = clamp(options.maxExtrapolationMs ?? MAX_REMOTE_EXTRAPOLATION_MS, 0, MAX_REMOTE_EXTRAPOLATION_MS);
@@ -137,6 +140,10 @@ export class RemoteRobotSyncAdapter {
         orientation: o.orientation ? { ...o.orientation } : undefined,
       })),
     };
+  }
+
+  setMotionConstraint(constrain?: RemoteMotionConstraint): void {
+    this.constrainPrediction = constrain;
   }
 
   clear(): void {
@@ -197,6 +204,8 @@ export class RemoteRobotSyncAdapter {
     existing.prevPose = nextPacked;
     existing.currPose = nextPacked;
     existing.hasPrevPose = false;
+    existing.recoveryUntilMs = undefined;
+    existing.lastBroadcastMs = undefined;
     existing.poseReceivedMs = nowMs;
     existing.serverTimeUs = Math.round(nowMs * 1000);
     existing.prevGimbalYawRad = pose.gimbalWorldYawRad;
@@ -205,10 +214,10 @@ export class RemoteRobotSyncAdapter {
     existing.prevGimbalPitchRad = pitch;
     existing.currGimbalPitchRad = pitch;
     if (pose.profileId) existing.profileId = pose.profileId;
+    existing.hasPrevJoints = false;
     if (pose.joints) {
       existing.prevJoints = { ...pose.joints };
       existing.currJoints = { ...pose.joints };
-      existing.hasPrevJoints = false;
     }
     existing.jointReceivedMs = nowMs;
   }
@@ -246,20 +255,23 @@ export class RemoteRobotSyncAdapter {
     includeJoints?: boolean;
     nowMs?: number;
   } = {}): WorldFrameMsg {
-    const robots: WorldFrameRobotInput[] = Array.from(this.tracks.values(), (t) => ({
-      robotId: t.robotId,
-      profileId: t.profileId,
-      flags: t.currPose.flags,
-      position: t.currPose.position,
-      orientation: t.currPose.orientation,
-      linearVelocity: t.currPose.linearVelocity,
-      angularVelocityZ: t.currPose.angularVelocityZ,
-      gimbalWorldYawRad: t.currGimbalYawRad,
-      gimbalPitchRad: t.currGimbalPitchRad,
-      joints: t.currJoints,
-    }));
+    const nowMs = options.nowMs ?? this.nowFn();
+    const robots: WorldFrameRobotInput[] = [];
+    for (const track of this.tracks.values()) {
+      // Don't re-stamp a silent pilot's old position as a fresh observation. Each
+      // observer can coast for its own bounded interval and then hold still.
+      if (track.lastBroadcastMs === track.poseReceivedMs && nowMs - track.poseReceivedMs > POSE_GAP_MS) continue;
+      track.lastBroadcastMs = track.poseReceivedMs;
+      robots.push({
+        ...track.currPose,
+        profileId: track.profileId,
+        gimbalWorldYawRad: track.currGimbalYawRad,
+        gimbalPitchRad: track.currGimbalPitchRad,
+        joints: track.currJoints,
+      });
+    }
     return this.buildWorldFrame({
-      serverTimeUs: Math.round((options.nowMs ?? this.nowFn()) * 1000),
+      serverTimeUs: Math.round(nowMs * 1000),
       mapId: options.mapId ?? this.latestWorldMeta?.mapId,
       manualOverrideMask: options.manualOverrideMask ?? this.latestWorldMeta?.manualOverrideMask,
       baseOpenMask: options.baseOpenMask ?? this.latestWorldMeta?.baseOpenMask,
@@ -413,7 +425,8 @@ export class RemoteRobotSyncAdapter {
 
   sampleRobot(robotId: number, nowMs = this.nowFn()): NormalizedRemoteRobotPose | null {
     const t = this.tracks.get(robotId);
-    return t ? sampleTrackPose(t, this.profiles.get(t.profileId), nowMs, this.maxExtrapolationMs, this.staleThresholdMs) : null;
+    return t ? sampleTrackPose(t, this.profiles.get(t.profileId), nowMs, this.maxExtrapolationMs,
+      this.staleThresholdMs, this.constrainPrediction) : null;
   }
 
   sampleAllRobots(nowMs = this.nowFn(), excludeRobotId?: number): NormalizedRemoteRobotPose[] {
@@ -440,35 +453,27 @@ export class RemoteRobotSyncAdapter {
     }));
   }
 
-  exportSnapshotEntries(): RemoteRobotSyncSnapshotEntry[] {
-    return Array.from(this.tracks.values(), (t) => ({
-      robotId: t.robotId,
-      profileId: t.profileId,
-      position: { ...t.currPose.position },
-      orientation: { ...t.currPose.orientation },
-      linearVelocity: { ...t.currPose.linearVelocity },
-      angularVelocityZ: t.currPose.angularVelocityZ,
-      gimbalWorldYawRad: t.currGimbalYawRad,
-      gimbalPitchRad: t.currGimbalPitchRad,
-      joints: { ...t.currJoints },
-    })).sort((a, b) => a.robotId - b.robotId);
+  exportSnapshotEntries(nowMs = this.nowFn()): RemoteRobotSyncSnapshotEntry[] {
+    return Array.from(this.tracks.values(), (track) => captureRemoteTrack(track, nowMs))
+      .sort((a, b) => a.robotId - b.robotId);
   }
 
   restoreSnapshotEntries(
     entries: readonly RemoteRobotSyncSnapshotEntry[],
     nowMs = this.nowFn(),
-    source: RemoteSyncSource = 'webrtc'
+    source: RemoteSyncSource = 'webrtc',
+    preserveLiveTracks = false,
+    owners?: ReadonlyMap<number, string>,
   ): void {
     const safeNowMs = isFiniteNum(nowMs) ? nowMs : Date.now();
-    this.lastWorldServerTimeUsBySource.clear();
+    if (!preserveLiveTracks) this.lastWorldServerTimeUsBySource.clear();
     const limit = Math.min(entries.length, MAX_ROBOTS_PER_WORLD_FRAME);
     for (let i = 0; i < limit; i++) {
-      const clean = sanitizeSnapshotEntry(entries[i], this.defaultProfileId, (id) => this.profiles.get(id));
-      if (!clean) continue;
-      this.tracks.set(
-        clean.pose.robotId,
-        createTrackState(clean.pose, clean.profileId, source, this.tracks.get(clean.pose.robotId)?.peerId, Math.round(safeNowMs * 1000), safeNowMs, 0, clean.yaw, clean.pitch, clean.joints)
-      );
+      const existing = this.tracks.get(entries[i]?.robotId);
+      if (preserveLiveTracks && existing && safeNowMs - existing.poseReceivedMs < this.staleThresholdMs) continue;
+      const track = restoreRemoteTrack(entries[i], source, owners?.get(entries[i]?.robotId) ?? existing?.peerId, safeNowMs,
+        this.defaultProfileId, (id) => this.profiles.get(id));
+      if (track) this.tracks.set(track.robotId, track);
     }
   }
 
@@ -484,52 +489,54 @@ export class RemoteRobotSyncAdapter {
     const existing = this.tracks.get(pose.robotId);
     const resolvedProfileId = jointFrame?.profileId || rawClientFrame?.profileId || existing?.profileId || this.defaultProfileId;
 
-    if (!existing) {
+    const newPilot = rawClientFrame && existing?.peerId && peerId && existing.peerId !== peerId;
+    if (!existing || newPilot || existing.profileId !== resolvedProfileId) {
       const decoded = this.decodeJointArray(resolvedProfileId, jointFrame?.angles);
       const tick = typeof rawClientFrame?.clientTick === 'number' && rawClientFrame.clientTick > 0 ? rawClientFrame.clientTick : 0;
       this.tracks.set(
         pose.robotId,
-        createTrackState(pose, resolvedProfileId, source, peerId, serverTimeUs, localReceiveMs, tick, decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints, rawClientFrame)
+        createTrackState(pose, resolvedProfileId, source, peerId, serverTimeUs, localReceiveMs, tick, decoded.gimbalWorldYawRad, decoded.gimbalPitchRad, decoded.joints)
       );
       return;
     }
 
     const streamChanged = existing.source !== source || (peerId !== undefined && existing.peerId !== undefined && existing.peerId !== peerId);
     const deltaMs = localReceiveMs - existing.poseReceivedMs;
-    existing.prevPose = existing.currPose;
+    // Start at the point already visible to the renderer, including bounded prediction
+    // after a loss. Restarting from the previous packet would rewind a moving robot.
+    const displayed = this.sampleRobot(pose.robotId, localReceiveMs)!;
+    existing.prevPose = { ...existing.currPose, position: displayed.position, orientation: displayed.orientation };
     existing.currPose = pose;
     existing.hasPrevPose = true;
-    existing.poseIntervalMs = deltaMs > 1 ? clamp(deltaMs, MIN_POSE_INTERVAL_MS, MAX_POSE_INTERVAL_MS) : existing.poseIntervalMs;
+    if (deltaMs > 1) {
+      if (deltaMs > POSE_GAP_MS) existing.recoveryUntilMs = localReceiveMs + clamp(deltaMs, 80, MAX_POSE_INTERVAL_MS);
+      const remaining = (existing.recoveryUntilMs ?? 0) - localReceiveMs;
+      existing.poseIntervalMs = clamp(Math.max(deltaMs, remaining), MIN_POSE_INTERVAL_MS, MAX_POSE_INTERVAL_MS);
+    }
     existing.poseReceivedMs = localReceiveMs;
     existing.serverTimeUs = serverTimeUs || existing.serverTimeUs;
     existing.source = source;
     if (peerId !== undefined) existing.peerId = peerId;
     if (rawClientFrame) {
-      existing.latestClientFrame = rawClientFrame;
       if (typeof rawClientFrame.clientTick === 'number' && rawClientFrame.clientTick > 0) existing.lastClientTick = rawClientFrame.clientTick;
       else if (streamChanged) existing.lastClientTick = 0;
     } else if (streamChanged) {
       existing.lastClientTick = 0;
     }
 
-    if (resolvedProfileId !== existing.profileId) {
-      existing.profileId = resolvedProfileId;
-      existing.prevJoints = {};
-      existing.currJoints = {};
-      existing.hasPrevJoints = false;
-    }
-    if (jointFrame?.angles?.length) this.applyJointUpdate(existing, resolvedProfileId, jointFrame.angles, localReceiveMs);
+    if (jointFrame?.angles?.length) this.applyJointUpdate(existing, resolvedProfileId, jointFrame.angles, localReceiveMs, displayed);
   }
 
-  private applyJointUpdate(track: RobotTrackState, profileId: string, angles: readonly number[], localReceiveMs: number): void {
+  private applyJointUpdate(track: RobotTrackState, profileId: string, angles: readonly number[], localReceiveMs: number,
+    displayed = this.sampleRobot(track.robotId, localReceiveMs)!): void {
     const decoded = this.decodeJointArray(profileId, angles, track.currGimbalYawRad, track.currGimbalPitchRad);
     const hasExisting = Object.keys(track.currJoints).length > 0;
     const jDeltaMs = localReceiveMs - track.jointReceivedMs;
-    track.prevGimbalYawRad = hasExisting ? track.currGimbalYawRad : decoded.gimbalWorldYawRad;
+    track.prevGimbalYawRad = hasExisting ? displayed.gimbalWorldYawRad : decoded.gimbalWorldYawRad;
     track.currGimbalYawRad = decoded.gimbalWorldYawRad;
-    track.prevGimbalPitchRad = hasExisting ? track.currGimbalPitchRad : decoded.gimbalPitchRad;
+    track.prevGimbalPitchRad = hasExisting ? displayed.gimbalPitchRad : decoded.gimbalPitchRad;
     track.currGimbalPitchRad = decoded.gimbalPitchRad;
-    track.prevJoints = hasExisting ? { ...track.currJoints } : { ...decoded.joints };
+    track.prevJoints = hasExisting ? displayed.joints : { ...decoded.joints };
     track.currJoints = { ...decoded.joints };
     track.hasPrevJoints = hasExisting;
     if (hasExisting && jDeltaMs > 1) track.jointIntervalMs = clamp(jDeltaMs, MIN_JOINT_INTERVAL_MS, MAX_JOINT_INTERVAL_MS);

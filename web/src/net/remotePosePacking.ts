@@ -1,5 +1,6 @@
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
-import { clamp, lerpVec3, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad } from '@/sim/math3d';
+import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad } from '@/sim/math3d';
+import { interpolatePosition, type RemoteMotionConstraint } from './sync/RemoteMotion';
 import {
   MAX_JOINT_ANGLES, MAX_ORES_PER_FRAME, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES,
   encodePackedRobotPose, encodePackedRobotPoseList,
@@ -13,6 +14,7 @@ export const MAX_ROBOTS_PER_WORLD_FRAME = MAX_PACKED_ROBOTS;
 export const MAX_ORES_PER_WORLD_FRAME = MAX_ORES_PER_FRAME;
 
 export const DEFAULT_POSE_INTERVAL_MS = 1000 / 30;
+export const POSE_GAP_MS = 50;
 export const DEFAULT_JOINT_INTERVAL_MS = 100;
 export const MIN_POSE_INTERVAL_MS = 16;
 export const MAX_POSE_INTERVAL_MS = 120;
@@ -105,6 +107,19 @@ export interface WorldFrameMetaState {
 export interface RemoteRobotSyncSnapshotEntry extends Omit<NormalizedRobotMotionTarget, 'angularVelocity'> {
   profileId: string;
   angularVelocityZ: number;
+  /** Relative times are portable between hosts whose wall clocks are not synchronized. */
+  history?: {
+    ageMs: number;
+    intervalMs: number;
+    previous?: PackedRobotPose;
+    recoveryRemainingMs?: number;
+    jointAgeMs: number;
+    jointIntervalMs: number;
+    previousJoints?: Record<string, number>;
+    previousGimbalYawRad: number;
+    previousGimbalPitchRad: number;
+    lastClientTick: number;
+  };
 }
 
 export interface WorldFrameIngestResult {
@@ -122,7 +137,9 @@ export interface RobotTrackState {
   currPose: PackedRobotPose;
   hasPrevPose: boolean;
   poseReceivedMs: number;
+  lastBroadcastMs?: number;
   poseIntervalMs: number;
+  recoveryUntilMs?: number;
   serverTimeUs: number;
   lastClientTick: number;
   prevGimbalYawRad: number;
@@ -134,7 +151,6 @@ export interface RobotTrackState {
   hasPrevJoints: boolean;
   jointReceivedMs: number;
   jointIntervalMs: number;
-  latestClientFrame?: ClientFrameMsg;
 }
 
 export const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -357,7 +373,6 @@ export function createTrackState(
   gimbalYaw: number,
   gimbalPitch: number,
   joints: Record<string, number>,
-  latestClientFrame?: ClientFrameMsg
 ): RobotTrackState {
   return {
     robotId: pose.robotId,
@@ -380,7 +395,6 @@ export function createTrackState(
     hasPrevJoints: false,
     jointReceivedMs: receivedMs,
     jointIntervalMs: DEFAULT_JOINT_INTERVAL_MS,
-    latestClientFrame,
   };
 }
 
@@ -422,28 +436,31 @@ export function sampleTrackPose(
   spec: RobotJointLayoutSpec | undefined,
   nowMs: number,
   maxExtrapolationMs: number,
-  staleThresholdMs: number
+  staleThresholdMs: number,
+  constrain?: RemoteMotionConstraint,
 ): NormalizedRemoteRobotPose {
   const safeNowMs = isFiniteNum(nowMs) ? nowMs : track.poseReceivedMs;
   const ageMs = Math.max(0, safeNowMs - track.poseReceivedMs);
   let basePos: Vec3Tuple = { ...track.currPose.position };
   let baseRot: QuatTuple = { ...track.currPose.orientation };
-  let extrapolationMs = clamp(ageMs, 0, maxExtrapolationMs);
+  // A lone packet has no measured cadence. Leave one receive window for its successor.
+  let extrapolationMs = clamp(ageMs - POSE_GAP_MS, 0, maxExtrapolationMs);
 
   if (track.hasPrevPose) {
     const dtMs = clamp(track.poseIntervalMs, MIN_POSE_INTERVAL_MS, MAX_POSE_INTERVAL_MS);
     const t = clamp(ageMs / dtMs, 0, 1);
-    basePos = lerpVec3(track.prevPose.position, track.currPose.position, t);
+    basePos = interpolatePosition(track.prevPose, track.currPose, t, dtMs / 1000);
     baseRot = slerpQuat(track.prevPose.orientation, track.currPose.orientation, t);
     extrapolationMs = clamp(ageMs - dtMs, 0, maxExtrapolationMs);
   }
 
   const extraSec = extrapolationMs / 1000;
-  const position: Vec3Tuple = {
+  let position: Vec3Tuple = {
     x: basePos.x + track.currPose.linearVelocity.x * extraSec,
     y: basePos.y + track.currPose.linearVelocity.y * extraSec,
     z: basePos.z + track.currPose.linearVelocity.z * extraSec,
   };
+  if (extraSec > 0 && constrain) position = constrain(track.robotId, basePos, position);
   const deltaYaw = track.currPose.angularVelocityZ * extraSec;
   const orientation =
     Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;

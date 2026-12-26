@@ -31,6 +31,7 @@ import type { AuthoritativeRoomCheckpoint } from './HostMigrationController';
 import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotSyncAdapter';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
 import { RoomSightSync } from './sync/RoomSightSync';
+import { slideRemotePrediction } from './sync/RemoteMotion';
 
 const MAX_DEDUP_ENTRIES = 2048;
 const MAX_RESTING_SHOTS_PER_PACKET = 64;
@@ -471,6 +472,11 @@ export class MultiplayerSessionBridge {
       this.session.applyAuthoritativeMatchTick(null);
     }
 
+    this.mp.remoteSync.setMotionConstraint((id, start, predicted) => {
+      const physics = this.session.getPhysicsBridge();
+      const radius = physics.buildRobotObstacle(id)?.radiusM ?? 0;
+      return slideRemotePrediction(this.session.getArenaId(), physics.getArenaCollider(), radius, start, predicted);
+    });
     this.session.setRemoteMotionProvider(() => this.sampleRemoteMotionTargets());
     this.session.setAuthoritativeOnlineSeatsProvider(() => this.resolveAuthoritativeOnlineSeatsForReset());
     this.session.setArmorHitFilter((hit) => {
@@ -511,6 +517,7 @@ export class MultiplayerSessionBridge {
     this.roomUnsubs = [];
 
     this.sight.clear();
+    this.mp.remoteSync.setMotionConstraint(undefined);
     this.session.setRemoteMotionProvider(null);
     this.session.setAuthoritativeOnlineSeatsProvider(null);
     this.session.setArmorHitFilter(null);

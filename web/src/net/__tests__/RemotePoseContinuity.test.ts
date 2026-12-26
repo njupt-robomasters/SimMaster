@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { quatFromAxisAngle, vec3, yawFromQuat } from '@/sim/math3d';
+import { ArenaBallisticsCollider, ArenaGeomType } from '@/sim/physics/ArenaBallisticsCollider';
+import { RemoteRobotSyncAdapter } from '../RemoteRobotSyncAdapter';
+import { slideRemotePrediction } from '../sync/RemoteMotion';
+
+function frame(tick: number, x: number, velocity: number, yaw = 0) {
+  return {
+    robotId: 3, profileId: 'wheel_leg', clientTick: tick,
+    position: vec3(x, 0, 0.25), orientation: quatFromAxisAngle(vec3(0, 0, 1), yaw),
+    linearVelocity: vec3(velocity, 0, 0), angularVelocityZ: 0.4,
+    gimbalWorldYawRad: yaw, gimbalPitchRad: yaw / 3, joints: { left_hip_joint: yaw },
+  };
+}
+
+describe('Remote pose continuity', () => {
+  it('interpolates with endpoint speeds and starts a jittered update at the displayed pose, gimbal and joint values', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(1, 0, 0)), 1000);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(2, 0.08, 4, 0.4)), 1040);
+    const mid = adapter.sampleRobot(3, 1060)!;
+    expect(mid.position.x).toBeCloseTo(0.02, 5);
+    expect(yawFromQuat(mid.orientation)).toBeCloseTo(0.2, 3);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(3, 0.12, 2, 0.5)), 1060);
+    const start = adapter.sampleRobot(3, 1060)!;
+    expect(start.position).toEqual(mid.position);
+    expect(start.orientation).toEqual(mid.orientation);
+    expect(start.gimbalWorldYawRad).toBe(mid.gimbalWorldYawRad);
+    expect(start.joints).toEqual(mid.joints);
+    expect(adapter.getLatestRobotPose(3)?.position.x).toBeCloseTo(0.12, 4);
+  });
+
+  it('preserves the bounded extrapolation point across a loss and converges in at most 120ms without overshoot', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(1, 0, 2)), 1000);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(2, 0.08, 2, 0.4)), 1040);
+    const lost = adapter.sampleRobot(3, 1300)!;
+    expect(lost.extrapolationMs).toBe(150);
+    expect(lost.position.x).toBeCloseTo(0.38, 5);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(3, 0.32, -0.1, 0.8)), 1300);
+    expect(adapter.sampleRobot(3, 1300)!.position).toEqual(lost.position);
+    expect(adapter.sampleRobot(3, 1300)!.orientation).toEqual(lost.orientation);
+    let previous = lost.position.x;
+    for (let ms = 10; ms <= 120; ms += 10) {
+      const x = adapter.sampleRobot(3, 1300 + ms)!.position.x;
+      expect(x).toBeLessThanOrEqual(previous);
+      expect(x).toBeGreaterThanOrEqual(0.32 - 1e-6);
+      previous = x;
+    }
+    expect(previous).toBeCloseTo(0.32, 5);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(4, 0.7, 0)), 1700);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(5, 0.7, 0)), 1733);
+    expect(adapter.sampleRobot(3, 1766)!.position.x).toBeLessThan(0.7);
+    expect(adapter.sampleRobot(3, 1820)!.position.x).toBeCloseTo(0.7, 5);
+  });
+
+  it('slides a prediction along the wall and clamps the arena perimeter while allowing an authoritative correction', () => {
+    const collider = ArenaBallisticsCollider.fromSnapshot({
+      arenaId: 'rmul2027_3v3', meshes: [],
+      geoms: [{
+        geomId: 1, name: 'wall', group: 0, type: ArenaGeomType.Box, meshIndex: -1, isDynamicProp: false,
+        pos: [0.5, 0, 0.4], size: [0.05, 3, 0.4], mat: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      }],
+    });
+    const adapter = new RemoteRobotSyncAdapter();
+    adapter.setMotionConstraint((_id, start, goal) => slideRemotePrediction('rmul2027_3v3', collider, 0.2, start, goal));
+    const moving = { ...frame(1, 0, 0), linearVelocity: vec3(4, 1, 0) };
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(moving), 1000);
+    const blocked = adapter.sampleRobot(3, 1300)!;
+    expect(blocked.position.x).toBeCloseTo(0.25, 4);
+    expect(blocked.position.y).toBeCloseTo(0.15, 4);
+    adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(2, 2, 0)), 1300);
+    expect(adapter.sampleRobot(3, 1300)!.position).toEqual(blocked.position);
+    expect(adapter.sampleRobot(3, 1420)!.position.x).toBeCloseTo(2, 5);
+    expect(slideRemotePrediction('rmul2027_1v1', null, 0.25, vec3(2, 0), vec3(3, 1)).x).toBeCloseTo(2.21, 4);
+    expect(slideRemotePrediction('lab_flat', null, 0.25, vec3(32, 0), vec3(33, 1)).x).toBe(33);
+  });
+
+  it('restores mid-curve and stale checkpoints with independent clocks, and accepts a fresh replacement pilot', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    const first = adapter.encodeLocalClientFrame(frame(41, 0, 0));
+    const second = adapter.encodeLocalClientFrame(frame(42, 0.08, 4, 0.4));
+    adapter.ingestClientFrame(first, 1000, 'webrtc', 'pilot');
+    adapter.ingestClientFrame(second, 1040, 'webrtc', 'pilot');
+    const restored = new RemoteRobotSyncAdapter();
+    const entries = JSON.parse(JSON.stringify(adapter.exportSnapshotEntries(1060)));
+    restored.restoreSnapshotEntries(entries, 9000, 'webrtc', false, new Map([[3, 'pilot']]));
+    for (const elapsed of [0, 5, 20, 80, 300]) {
+      const before = adapter.sampleRobot(3, 1060 + elapsed)!;
+      const after = restored.sampleRobot(3, 9000 + elapsed)!;
+      expect(after.position).toEqual(before.position);
+      expect(after.gimbalWorldYawRad).toBe(before.gimbalWorldYawRad);
+      expect(after.joints).toEqual(before.joints);
+      expect(after.extrapolationMs).toBe(before.extrapolationMs);
+    }
+    expect(restored.ingestClientFrame(first, 9040, 'webrtc', 'pilot')).toBeNull();
+    restored.restoreSnapshotEntries(adapter.exportSnapshotEntries(3000), 10000);
+    expect(restored.sampleRobot(3, 10000)?.isStale).toBe(true);
+    const other = restored.encodeLocalClientFrame(frame(1, 9, 0));
+    expect(restored.ingestClientFrame(other, 10020, 'webrtc', 'fresh')?.position.x).toBe(9);
+    expect(restored.sampleRobot(3, 10020)?.position.x).toBe(9);
+    restored.removeRobot(3);
+    const legacy = { ...entries[0], history: undefined };
+    restored.restoreSnapshotEntries([legacy], 20000);
+    expect(restored.sampleRobot(3, 20000)?.position.x).toBeCloseTo(0.08, 4);
+  });
+
+  it('keeps current Ch0 tracks and duplicate fences intact across periodic Ch3 checkpoints and explicit resets', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    const first = adapter.buildWorldFrame({ robots: [frame(1, 2, 0)], serverTimeUs: 1000 });
+    const second = adapter.buildWorldFrame({ robots: [frame(2, 2.1, 0)], serverTimeUs: 2000 });
+    adapter.ingestWorldFrame(first, 1000, 'webrtc', 'host');
+    const checkpoint = adapter.exportSnapshotEntries(1000);
+    adapter.ingestWorldFrame(second, 1040, 'webrtc', 'host');
+    adapter.restoreSnapshotEntries(checkpoint, 1060, 'webrtc', true);
+    expect(adapter.sampleRobot(3, 1060)?.position.x).toBeCloseTo(2.05, 4);
+    expect(adapter.ingestWorldFrameChecked(first, 1062, 'webrtc', 'host').accepted).toBe(false);
+    adapter.resetTrackToPose(3, frame(3, 10, 0, 1), 1063);
+    expect(adapter.sampleRobot(3, 1063)?.position.x).toBe(10);
+    expect(adapter.sampleRobot(3, 4063)?.position.x).toBe(10);
+  });
+
+  it('does not renew a silent pilot on each host broadcast', () => {
+    const host = new RemoteRobotSyncAdapter();
+    const spectator = new RemoteRobotSyncAdapter();
+    host.ingestClientFrame(host.encodeLocalClientFrame(frame(1, 1, 2)), 1000);
+    spectator.ingestWorldFrame(host.buildWorldFrameFromTracks({ nowMs: 1000 }), 1000);
+    spectator.ingestWorldFrame(host.buildWorldFrameFromTracks({ nowMs: 1250 }), 1250);
+    expect(spectator.sampleRobot(3, 1250)).toMatchObject({ ageMs: 250, extrapolationMs: 150 });
+    expect(spectator.sampleRobot(3, 1250)?.position.x).toBeCloseTo(1.3, 4);
+    expect(spectator.sampleRobot(3, 2250)?.position.x).toBeCloseTo(1.3, 4);
+    host.ingestClientFrame(host.encodeLocalClientFrame(frame(2, 5, 0)), 2300);
+    spectator.ingestWorldFrame(host.buildWorldFrameFromTracks({ nowMs: 2430 }), 2430);
+    expect(spectator.getLatestRobotPose(3, 2430)?.position.x).toBe(5);
+  });
+});
