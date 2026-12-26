@@ -174,7 +174,7 @@ export class RenderBackendRegistry {
 
     this.register({
       id: 'simrender-shm',
-      displayName: '本地渲染器 · D3D12/Vulkan',
+      displayName: '光追渲染器 · D3D12/Vulkan',
       asyncFactory: async () => {
         const { SimRenderShmBackend } = await import('./SimRenderShmBackend');
         return new SimRenderShmBackend();

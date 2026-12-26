@@ -237,9 +237,9 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
     const expectedOrder = [
       '允许游戏直控',
       '哨兵手动控制',
-      '机器人参数跟随房主和管理员',
       '允许一键扶正',
       '允许一键回出生点',
+      '机器人参数跟随房主和管理员',
     ];
 
     // 1. SoloSetupPanel

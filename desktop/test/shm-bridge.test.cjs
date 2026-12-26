@@ -453,7 +453,14 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(mainSrc, /reused:\s*true/);
   assert.match(mainSrc, /convertToRgba:\s*false/);
   assert.match(mainSrc, /const SHM_MAX_IN_FLIGHT = 2;/);
+  assert.match(mainSrc, /contextIsolation:\s*true/);
+  assert.match(mainSrc, /nodeIntegration:\s*false/);
+  assert.match(mainSrc, /sandbox:\s*false/);
   assert.match(mainSrc, /payload\.relaunch !== false/);
+  assert.match(preloadSrc, /hasDirectSimRenderShm:/);
+  assert.match(preloadSrc, /openDirectSimRenderShm/);
+  assert.match(preloadSrc, /closeDirectSimRenderShm/);
+  assert.match(preloadSrc, /pollSimRenderFrame/);
   assert.match(preloadSrc, /saveGpuPreference:/);
   assert.match(preloadSrc, /sendSimRenderFrameState:/);
   assert.match(preloadSrc, /configureSimRender:/);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import type {
   EngineCapabilities,
   GpuPreference,
@@ -24,6 +24,7 @@ import {
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
   formatDetectedGpuName,
+  formatSimRenderGpuOptionLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
@@ -146,12 +147,15 @@ function CapabilitySegmentedBar<T extends string>({
     >
       {options.map((opt, idx) => {
         const active = opt.value === value && !opt.disabled;
+        const loading = Boolean(opt.loading && !opt.disabled);
         const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
         const btn = (
           <button
             type="button"
             role="tab"
             aria-selected={active}
+            aria-busy={loading ? true : undefined}
+            data-backend-starting={loading ? 'true' : undefined}
             aria-disabled={opt.disabled ? true : undefined}
             disabled={opt.disabled && !opt.requiresDesktopClient}
             title={opt.title}
@@ -165,7 +169,9 @@ function CapabilitySegmentedBar<T extends string>({
                 ? 'border-transparent opacity-45 cursor-not-allowed text-[#5E738E]'
                 : active
                   ? 'cursor-pointer text-white'
-                  : 'cursor-pointer border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
+                  : loading
+                    ? 'cursor-wait text-[#9EEBFF] animate-pulse'
+                    : 'cursor-pointer border-transparent text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/75'
             }`}
             style={{
               height: innerHeight,
@@ -175,9 +181,17 @@ function CapabilitySegmentedBar<T extends string>({
                     borderColor: accentColor,
                     boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px ${accentColor}26`,
                   }
-                : undefined),
+                : loading
+                  ? {
+                      backgroundColor: `${accentColor}24`,
+                      borderColor: `${accentColor}B3`,
+                    }
+                  : undefined),
             }}
           >
+            {loading && (
+              <Loader2 className="w-3 h-3 mr-1 shrink-0 animate-spin text-[#7CE6FC]" aria-hidden="true" />
+            )}
             <span className="truncate">{opt.label}</span>
             {active && (
               <span
@@ -282,8 +296,9 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const rtDrawCalls = useAppStore((s) => (rtDetailsOpen ? s.renderStats.drawCalls : 0));
   const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
+  const simRenderStarting = useAppStore((s) => s.simRenderStarting);
+  const simRenderStatus = useAppStore((s) => s.simRenderStatus);
   const availableGpus = useAppStore((s) => s.availableGpus);
-  const pendingGpuRestart = useAppStore((s) => s.pendingGpuRestart);
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
@@ -304,9 +319,51 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
     capabilities.canUseNativeSimRender ||
       (capabilities as typeof capabilities & { canRunSimRender?: boolean }).canRunSimRender
   );
-  const nativeGpus = availableGpus.filter((g) => !g.id.startsWith('pref:'));
-  const hasNativeGpuPicker =
-    (capabilities.isElectronShell || hasHardwareRt) && nativeGpus.length > 0;
+  const isSimRenderActive = activeRenderBackendId === 'simrender-shm';
+  const simRenderGpuOptions =
+    simRenderStatus.adapterDetails && simRenderStatus.adapterDetails.length > 0
+      ? simRenderStatus.adapterDetails.map((d) => ({
+          id: `adapter-${d.index}`,
+          name: d.name,
+          isDiscrete: d.type.toLowerCase() === 'discrete',
+          hwRtCapable: Boolean(d.hwRtCapable),
+        }))
+      : availableGpus
+          .filter((g) => !g.id.startsWith('pref:'))
+          .map((g) => ({
+            id: g.id,
+            name: g.name,
+            isDiscrete: g.kind === 'discrete',
+            hwRtCapable: Boolean(g.hwRtCapable),
+          }));
+  const resolvedSimRenderAdapterId = (() => {
+    if (simRenderGpuOptions.length === 0) return '';
+    if (
+      renderQuality.selectedAdapterId &&
+      simRenderGpuOptions.some((o) => o.id === renderQuality.selectedAdapterId)
+    ) {
+      return renderQuality.selectedAdapterId;
+    }
+    if (
+      simRenderStatus.adapterDetails &&
+      simRenderStatus.adapterDetails.length > 0 &&
+      typeof simRenderStatus.activeAdapterIndex === 'number'
+    ) {
+      const activeByIndex = simRenderGpuOptions.find(
+        (o) => o.id === `adapter-${simRenderStatus.activeAdapterIndex}`,
+      );
+      if (activeByIndex) return activeByIndex.id;
+    }
+    const activeName = (simRenderStatus.activeGpu || '').trim().toLowerCase();
+    if (activeName) {
+      const activeByName = simRenderGpuOptions.find(
+        (o) => o.name.trim().toLowerCase() === activeName,
+      );
+      if (activeByName) return activeByName.id;
+    }
+    const firstDiscrete = simRenderGpuOptions.find((o) => o.isDiscrete);
+    return (firstDiscrete ?? simRenderGpuOptions[0]).id;
+  })();
   const detectedGpuLabel = formatDetectedGpuName(renderGpuName);
   const rtMode = getRayTracingMode(renderQuality);
 
@@ -413,7 +470,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             <CapabilitySegmentedBar<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
-              options={getRenderBackendOptions(capabilities)}
+              options={getRenderBackendOptions(capabilities, simRenderStarting)}
               onChange={setActiveRenderBackendId}
               tipPlacement="bottom"
               onWakeup={handleWakeup}
@@ -421,81 +478,38 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             />
           </div>
 
-          <div className="space-y-1">
-            <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
-            {hasNativeGpuPicker ? (
-              <div className="space-y-1.5">
+          {isSimRenderActive && (
+            <div className="space-y-1" data-simrender-gpu-section>
+              <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
+              {simRenderGpuOptions.length > 0 ? (
                 <select
                   aria-label="当前显卡"
-                  value={renderQuality.selectedAdapterId ?? ''}
+                  value={resolvedSimRenderAdapterId}
                   onChange={(e) => {
                     const nextId = e.target.value || null;
-                    const matched = nextId ? nativeGpus.find((g) => g.id === nextId) : undefined;
-                    const nextPref: GpuPreference | undefined =
-                      matched?.kind === 'discrete'
-                        ? 'high-performance'
-                        : matched?.kind === 'integrated'
-                          ? 'low-power'
-                          : nextId === null
-                            ? 'auto'
-                            : undefined;
-                    patchRenderQuality({
-                      selectedAdapterId: nextId,
-                      ...(nextPref ? { gpuPreference: nextPref } : {}),
-                    });
+                    patchRenderQuality({ selectedAdapterId: nextId });
                   }}
                   className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
                 >
-                  <option value="">自动选择显卡</option>
-                  {nativeGpus.map((gpu) => (
+                  {simRenderGpuOptions.map((gpu) => (
                     <option key={gpu.id} value={gpu.id}>
-                      {gpu.name} ({gpu.kind === 'discrete' ? '独显' : gpu.kind === 'integrated' ? '核显' : gpu.vendor})
+                      {formatSimRenderGpuOptionLabel(gpu.name, gpu.hwRtCapable)}
                     </option>
                   ))}
                 </select>
-                {pendingGpuRestart && (
-                  <div
-                    data-gpu-restart-notice
-                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] bg-[#241B0B]/90 border border-[#D4942A]/75 text-[10.5px] text-[#FDECC8]"
-                  >
-                    <span className="min-w-0 truncate">
-                      {pendingGpuRestart.restarting
-                        ? '正在保存配置并重启 SimMaster 桌面端…'
-                        : `已选择 ${pendingGpuRestart.adapterLabel}，需重启桌面端生效`}
-                    </span>
-                    <button
-                      type="button"
-                      data-gpu-restart-btn
-                      disabled={pendingGpuRestart.restarting}
-                      onClick={() => void commands.restartDesktopForGpuChange?.()}
-                      className="shrink-0 px-2 py-0.5 rounded-[3px] bg-[#D4942A]/25 border border-[#F5B041] text-[#FFF4D6] hover:bg-[#D4942A]/40 font-semibold cursor-pointer disabled:opacity-55 disabled:cursor-wait"
-                    >
-                      {pendingGpuRestart.restarting ? '重启中…' : '立即重启生效'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <DesktopClientHoverTip
-                disabled
-                placement="left"
-                description={DESKTOP_CLIENT_REQUIRED_TIP}
-                onWakeup={handleWakeup}
-                onDownload={handleDownload}
-                className="w-full cursor-not-allowed"
-              >
+              ) : (
                 <select
                   aria-label="当前显卡"
                   disabled
                   value={detectedGpuLabel}
                   onChange={() => {}}
-                  className="pointer-events-none w-full h-[26px] px-2 rounded-[3px] bg-[#0B121F]/75 border border-[#253852] text-[11px] text-[#7E96B2] opacity-75"
+                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0B121F]/75 border border-[#253852] text-[11px] text-[#7E96B2] opacity-75"
                 >
                   <option value={detectedGpuLabel}>{detectedGpuLabel}</option>
                 </select>
-              </DesktopClientHoverTip>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
@@ -582,7 +596,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                     />
                   </div>
                 </div>
-                {!hasNativeGpuPicker && (
+                {!isSimRenderActive && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">
                     <div className="text-[10.5px] text-[#95ABC6]">显卡电源偏好</div>
                     <NativeSegmentedSelector<GpuPreference>
@@ -639,7 +653,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   当前管线：
                   <span className="text-[#DCE8F5]">
                     {activeRenderBackendId === 'simrender-shm' && renderQuality.rayTracing
-                      ? '硬件光追（本地渲染器）'
+                      ? '硬件光追（光追渲染器）'
                       : renderQuality.simulatedRayTracing
                         ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
                         : renderQuality.planarReflections

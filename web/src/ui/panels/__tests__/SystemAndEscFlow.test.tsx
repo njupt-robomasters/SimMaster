@@ -925,7 +925,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
     // Pure Web one-way handoff parks Web directly in DesktopHandoffOverlay without echoing "桌面端已连接".
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
-    expect(toasts.some((m) => m.includes('本地渲染器需使用桌面端'))).toBe(true);
+    expect(toasts.some((m) => m.includes('光追渲染器需使用桌面端'))).toBe(true);
     expect(toasts.some((m) => m.includes('SimRender') || m.includes('SimMaster.Engine'))).toBe(false);
 
     // Verify createRoom auto-enters arena as spectator and emits aligned toast
@@ -1087,39 +1087,39 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     ).toBe(true);
   });
 
-  it('P0-2: QuickGraphicsPopover gates 当前显卡 behind disabled DesktopClientHoverTip when pure Web has synthetic pref:* adapters', () => {
+  it('P0-2: QuickGraphicsPopover hides 当前显卡 on WebGPU/WebGL2 and unlocks legacy-formatted picker only when 光追渲染器 is active', () => {
     useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
     useAppStore.getState().patchCapabilities({ canUseNativeSimRender: false, localEngineConnected: false });
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
     const container = mount(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
 
-    const gpuSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
-    expect(gpuSelect).not.toBeNull();
-    expect(gpuSelect!.disabled).toBe(true);
-    expect(gpuSelect!.closest('[data-desktop-hover-tip]')).not.toBeNull();
-    expect(gpuSelect!.textContent).not.toContain('高性能 GPU');
+    // On WebGPU/WebGL2, 当前显卡 selector is completely hidden
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
 
-    // Expanding 画质细节 reveals 显卡电源偏好 on pure Web
+    // Expanding 画质细节 reveals 显卡电源偏好 on WebGPU/WebGL2
     const detailsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('画质细节'),
     ) ?? null;
     click(detailsBtn);
     expect(container.textContent).toContain('显卡电源偏好');
 
-    // When native SimRender + real hardware GPU are available, picker unlocks cleanly
+    // When 光追渲染器 is active with real hardware GPU adapters, picker appears cleanly in legacy format
     act(() => {
       useAppStore.getState().patchCapabilities({ canUseNativeSimRender: true, localEngineConnected: true });
+      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
       useAppStore.getState().setAvailableGpus([
         ...DEFAULT_WEB_GPU_ADAPTERS,
-        { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete' },
+        { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
       ]);
     });
     const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    expect(unlockedSelect).not.toBeNull();
     expect(unlockedSelect!.disabled).toBe(false);
     expect(unlockedSelect!.closest('[data-desktop-hover-tip]')).toBeNull();
-    expect(unlockedSelect!.textContent).toContain('RTX 4090');
+    expect(unlockedSelect!.textContent).toContain('NVIDIA GeForce RTX 4090 (支持硬件光追)');
     expect(unlockedSelect!.textContent).not.toContain('高性能 GPU');
   });
 
@@ -1860,8 +1860,8 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
     // 1. Direct DesktopClientHoverTip inside Electron preserves className wrapper instead of dropping it
     const tipContainer = mount(
       <div className="flex w-full">
-        <DesktopClientHoverTip disabled className="flex-1 min-w-0 flex" featureLabel="本地渲染器">
-          <button type="button" className="w-full">本地渲染器</button>
+        <DesktopClientHoverTip disabled className="flex-1 min-w-0 flex" featureLabel="光追渲染器">
+          <button type="button" className="w-full">光追渲染器</button>
         </DesktopClientHoverTip>
       </div>,
     );
@@ -1882,7 +1882,7 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('button[role="tab"]'));
       expect(tabs.length).toBeGreaterThanOrEqual(2);
       const isCapabilityBar = tabs.some(
-        (t) => t.textContent?.includes('本地渲染器') || t.textContent?.includes('硬件光追'),
+        (t) => t.textContent?.includes('光追渲染器') || t.textContent?.includes('硬件光追'),
       );
       for (const tab of tabs) {
         if (isCapabilityBar) {
@@ -1958,12 +1958,23 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       { id: 'win-gpu-0000', name: 'NVIDIA GeForce RTX 3060 Laptop GPU', vendor: 'NVIDIA', kind: 'discrete' as const, isActive: true },
       { id: 'win-gpu-0001', name: 'Intel(R) UHD Graphics', vendor: 'Intel', kind: 'integrated' as const, isActive: false },
     ];
+    const configureSimRender = vi.fn().mockResolvedValue({
+      available: true,
+      running: true,
+      shmName: 'sm-live-2',
+      width: 1920,
+      height: 1080,
+      backendName: 'SimRender · D3D12',
+      activeGpu: 'Intel(R) UHD Graphics',
+      activeAdapterIndex: 1,
+    });
     const fakeEngine = {
       isConnected: () => true,
       getSnapshot: () => ({ status: 'connected' }),
       subscribe: () => () => {},
       onStatePush: () => () => {},
       onMcuHilStatus: () => () => {},
+      configureSimRender,
     };
     const fakeShell = {
       isElectron: () => true,
@@ -2001,14 +2012,16 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       canUseNativeSimRender: true,
     });
     useAppStore.getState().setAvailableGpus(adapters);
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
     const container = mount(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')!;
-    expect(select).not.toBeNull();
+    // On WebGPU, 当前显卡 & GPU restart banners are completely hidden
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
 
-    // 1. Selecting the ALREADY-ACTIVE discrete GPU must NOT show restart prompt or relaunch!
+    // 1. Selecting the ALREADY-ACTIVE discrete GPU must NOT trigger relaunch
     act(() => {
       useAppStore.getState().patchRenderQuality({
         selectedAdapterId: 'win-gpu-0000',
@@ -2017,34 +2030,40 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
     });
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
     expect(saveGpuPreference).toHaveBeenCalledWith('high-performance', 'win-gpu-0000');
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
-    expect(
-      useAppStore.getState().toastNotifications.some((t) => t.message.includes('无需重启')),
-    ).toBe(true);
+    expect(useAppStore.getState().pendingGpuRestart).toBeNull();
 
-    // 2. Selecting a DIFFERENT (inactive) GPU saves preference, shows inline notice + button, and does NOT auto-restart!
+    // 2. Switching to 光追渲染器 reveals 当前显卡 and switches GPU LIVE with ZERO Electron restart
     act(() => {
-      useAppStore.getState().patchRenderQuality({
-        selectedAdapterId: 'win-gpu-0001',
-        gpuPreference: 'low-power',
+      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
+      useAppStore.getState().setSimRenderStatus({
+        available: true,
+        running: true,
+        shmName: 'sm-live-1',
+        width: 1920,
+        height: 1080,
+        backendName: 'SimRender · D3D12',
+        activeGpu: 'NVIDIA GeForce RTX 4090',
+        activeAdapterIndex: 0,
+        adapterDetails: [
+          { index: 0, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
+          { index: 1, name: 'Intel(R) UHD Graphics', type: 'integrated', vramMb: 128, hwRtCapable: false },
+        ],
       });
     });
-    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(saveGpuPreference).toHaveBeenCalledWith('low-power', 'win-gpu-0001');
-    const notice = container.querySelector('[data-gpu-restart-notice]');
-    expect(notice).not.toBeNull();
-    expect(notice!.textContent).toContain('Intel(R) UHD Graphics');
-    expect(notice!.textContent).toContain('需重启桌面端生效');
-
-    // 3. Clicking explicit「立即重启生效」invokes setGpuPreferenceAndRestart cleanly!
-    const restartBtn = container.querySelector<HTMLButtonElement>('[data-gpu-restart-btn]');
-    expect(restartBtn).not.toBeNull();
-    await act(async () => {
-      restartBtn!.click();
-      await Promise.resolve();
+    saveGpuPreference.mockClear();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')!;
+    expect(select).not.toBeNull();
+    act(() => {
+      useAppStore.getState().patchRenderQuality({
+        selectedAdapterId: 'adapter-1',
+      });
     });
-    expect(setGpuPreferenceAndRestart).toHaveBeenCalledTimes(1);
-    expect(setGpuPreferenceAndRestart).toHaveBeenCalledWith('low-power', 'win-gpu-0001');
+    expect(saveGpuPreference).not.toHaveBeenCalled();
+    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
+    expect(configureSimRender).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: true, adapterId: 'adapter-1' }),
+    );
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
 
     bridge.dispose();
   });

@@ -195,7 +195,11 @@ export class PlatformShellAdapter {
 
   hasSimRenderShmBridge(): boolean {
     const bridge = this.bridgeResolver();
-    return Boolean(bridge?.isElectron && typeof bridge.openSimRenderShm === 'function');
+    return Boolean(
+      bridge?.isElectron &&
+        (typeof bridge.openDirectSimRenderShm === 'function' ||
+          typeof bridge.openSimRenderShm === 'function'),
+    );
   }
 
   toggleFullscreen(): void {
@@ -248,19 +252,43 @@ export class PlatformShellAdapter {
     shmName: string,
     width: number,
     height: number,
-  ): Promise<{ ok: boolean; error?: string } | null> {
+  ): Promise<{ ok: boolean; error?: string | null; direct?: boolean } | null> {
     const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron || !bridge.openSimRenderShm || !shmName) return null;
+    if (!bridge?.isElectron || !shmName) return null;
     const w = width || 1280;
     const h = height || 720;
     const slotBytes = computeSimRenderSlotBytes(w, h);
+
+    if (typeof bridge.openDirectSimRenderShm === 'function' && bridge.hasDirectSimRenderShm !== false) {
+      try {
+        const directRes = await Promise.resolve(
+          bridge.openDirectSimRenderShm(shmName, w, h, slotBytes, { convertToRgba: false }),
+        );
+        if (directRes?.ok) {
+          return directRes;
+        }
+      } catch {
+        // Fall back to main-process IPC SHM reader cleanly
+      }
+    }
+
+    if (!bridge.openSimRenderShm) return null;
     return bridge.openSimRenderShm(shmName, w, h, slotBytes);
   }
 
   async closeSimRenderShm(): Promise<void> {
     const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron || !bridge.closeSimRenderShm) return;
-    await bridge.closeSimRenderShm().catch(() => {});
+    if (!bridge?.isElectron) return;
+    if (typeof bridge.closeDirectSimRenderShm === 'function') {
+      try {
+        await Promise.resolve(bridge.closeDirectSimRenderShm());
+      } catch {
+        // Ignore direct SHM close errors
+      }
+    }
+    if (bridge.closeSimRenderShm) {
+      await bridge.closeSimRenderShm().catch(() => {});
+    }
   }
 
   subscribeDeepLinks(cb: (payload: DesktopDeepLinkPayload) => void): (() => void) | null {

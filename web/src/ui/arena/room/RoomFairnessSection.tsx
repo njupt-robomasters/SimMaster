@@ -20,9 +20,9 @@ const CONTROL_RULE_ROWS: ReadonlyArray<{
 }> = [
   { key: 'allowDirectControl', i18nKey: 'web.room.ruleAllowDirect' },
   { key: 'allowManualSentryControl', i18nKey: 'web.room.ruleManualSentry' },
-  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
   { key: 'allowRobotUpright', i18nKey: 'web.room.ruleRobotUpright' },
   { key: 'allowReturnToSpawn', i18nKey: 'web.room.ruleReturnSpawn' },
+  { key: 'followHostRobotParams', i18nKey: 'web.room.ruleFollowHostParams' },
 ];
 
 const VISIBILITY_RULE_ROWS: ReadonlyArray<{

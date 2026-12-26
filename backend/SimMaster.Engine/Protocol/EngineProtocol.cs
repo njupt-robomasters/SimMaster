@@ -88,13 +88,21 @@ public sealed record GpuAdapterInfoDto(
     string Name,
     string Vendor,
     string Kind,
-    bool? IsActive = null);
+    bool? IsActive = null,
+    bool? HwRtCapable = null);
 
 public sealed record LanWebServerStatusDto(
     bool Enabled,
     int Port,
     IReadOnlyList<string> Urls,
     int ConnectedClients);
+
+public sealed record SimRenderAdapterDetailDto(
+    int Index,
+    string Name,
+    string Type,
+    long VramMb,
+    bool HwRtCapable);
 
 public sealed record SimRenderStatusDto(
     bool Available,
@@ -103,7 +111,9 @@ public sealed record SimRenderStatusDto(
     int Width,
     int Height,
     string BackendName,
-    string ActiveGpu);
+    string ActiveGpu,
+    int ActiveAdapterIndex = 0,
+    IReadOnlyList<SimRenderAdapterDetailDto>? AdapterDetails = null);
 
 public sealed record SensorSerialNodeInfoDto(
     string BoardName,

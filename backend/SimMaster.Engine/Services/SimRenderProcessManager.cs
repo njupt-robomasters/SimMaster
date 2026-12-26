@@ -198,6 +198,11 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
     {
         lock (_stateGate)
         {
+            var details = _adapterDetails.Count > 0
+                ? _adapterDetails
+                    .Select(d => new SimRenderAdapterDetailDto(d.Index, d.Name, d.Type, d.VramMb, d.HwRtCapable))
+                    .ToArray()
+                : null;
             return new SimRenderStatusDto(
                 Available: IsAvailable,
                 Running: _running && _process is { HasExited: false },
@@ -205,7 +210,9 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                 Width: _width,
                 Height: _height,
                 BackendName: _backendName,
-                ActiveGpu: _activeGpu);
+                ActiveGpu: _activeGpu,
+                ActiveAdapterIndex: _activeAdapterIndex,
+                AdapterDetails: details);
         }
     }
 
@@ -248,11 +255,19 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         string? venueId,
         CancellationToken ct)
     {
+        if (!request.Enabled)
+        {
+            CancellationTokenSource? activeCts;
+            lock (_stateGate) activeCts = _sessionCts;
+            try { activeCts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            int width = Math.Clamp(request.Width <= 0 ? 1280 : request.Width, 64, 7680);
-            int height = Math.Clamp(request.Height <= 0 ? 720 : request.Height, 64, 4320);
+            int rawWidth = Math.Clamp(request.Width <= 0 ? 1280 : request.Width, 64, 7680);
+            int rawHeight = Math.Clamp(request.Height <= 0 ? 720 : request.Height, 64, 4320);
+            var (width, height) = RenderSettings.ComputeInternalRenderSize(rawWidth, rawHeight);
             var effectiveVenue = !string.IsNullOrWhiteSpace(venueId) ? venueId : _activeVenueId;
 
             if (!request.Enabled)
@@ -266,7 +281,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (!IsAvailable)
             {
-                const string msg = "未找到本地渲染器可执行文件（SimRender）。";
+                const string msg = "未找到光追渲染器可执行文件（SimRender）。";
                 lock (_stateGate) _lastError = msg;
                 _logger.Warn("SIMRENDER", "SimRender executable not found; native SimRender hot-switch unavailable.");
                 _simRenderLogs.AppendFormatted("WARN", "SimRender", "SimRender executable not found.");
@@ -277,7 +292,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
             if (!_hasCompatibleAssets)
             {
-                var msg = $"本地渲染器缺少场地 3D 资产（当前目录 {_assets.AssetsRootDir ?? "<unresolved>"} 未找到 field.glb）。";
+                var msg = $"光追渲染器缺少场地 3D 资产（当前目录 {_assets.AssetsRootDir ?? "<unresolved>"} 未找到 field.glb）。";
                 lock (_stateGate) _lastError = msg;
                 _logger.Error("SIMRENDER", msg);
                 _simRenderLogs.AppendFormatted("ERROR", "SimRender", msg);
@@ -939,7 +954,8 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         JsonElement? rawQuality,
         CancellationToken ct)
     {
-        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_stateGate) _sessionCts = sessionCts;
         var sessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
@@ -985,6 +1001,11 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         psi.ArgumentList.Add($"{width}x{height}");
         psi.ArgumentList.Add("--arena");
         psi.ArgumentList.Add(arenaId);
+        if (TryParseAdapterIndex(adapterId, out var cliAdapterIndex))
+        {
+            psi.ArgumentList.Add("--adapter");
+            psi.ArgumentList.Add(cliAdapterIndex.ToString());
+        }
 
         if (ArenaMapMetadata.TryParseArenaId(arenaId, out var mapId))
         {
@@ -1008,7 +1029,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             {
                 if (_running || !_sceneReady)
                 {
-                    _lastError ??= $"本地渲染器进程意外退出 (exitCode={exitCode})。";
+                    _lastError ??= $"光追渲染器进程意外退出 (exitCode={exitCode})。";
                 }
                 _running = false;
                 _sceneReady = false;
@@ -1221,17 +1242,20 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             }
         }
 
-        if (quality is not null || rawQuality.HasValue || !string.IsNullOrWhiteSpace(venueId))
+        if (quality is not null || rawQuality.HasValue || !string.IsNullOrWhiteSpace(venueId) || !string.IsNullOrWhiteSpace(adapterId))
         {
             bool rayFallback;
             string prevSig;
+            int currentDeviceIndex;
             lock (_stateGate)
             {
                 rayFallback = _rayFallbackTriggered;
                 prevSig = _lastAppliedSettingsSig;
+                currentDeviceIndex = _activeAdapterIndex;
                 if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
             }
-            var settings = BuildRenderSettings(adapterId ?? quality?.SelectedAdapterId, quality, rawQuality, venueId ?? _activeVenueId, rayFallback);
+            var effectiveAdapterId = !string.IsNullOrWhiteSpace(adapterId) ? adapterId : quality?.SelectedAdapterId;
+            var settings = BuildRenderSettings(effectiveAdapterId, quality, rawQuality, venueId ?? _activeVenueId, rayFallback, currentDeviceIndex);
             var applyParams = settings.ToRpcJson(settings.FovDeg, settings.TargetFps);
             var nextSig = applyParams.ToJsonString();
             if (!string.Equals(nextSig, prevSig, StringComparison.Ordinal))
@@ -1240,9 +1264,31 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
                 lock (_stateGate)
                 {
                     _lastAppliedSettingsSig = nextSig;
-                    if (applyResp.ValueKind == JsonValueKind.Object && applyResp.TryGetProperty("sharedMemory", out var shmObj))
+                    if (applyResp.ValueKind == JsonValueKind.Object)
                     {
-                        ApplyShmMetadataUnlocked(shmObj);
+                        if (applyResp.TryGetProperty("renderer", out var rn) && rn.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrWhiteSpace(rn.GetString()))
+                        {
+                            _activeGpu = rn.GetString()!;
+                        }
+                        if (applyResp.TryGetProperty("hwRtCapable", out var rtCap))
+                        {
+                            _hwRtCapable = rtCap.ValueKind == JsonValueKind.True;
+                            if (_hwRtCapable) _rayFallbackTriggered = false;
+                        }
+                        if (applyResp.TryGetProperty("settings", out var sObj) && sObj.ValueKind == JsonValueKind.Object
+                            && sObj.TryGetProperty("device", out var devEl) && devEl.TryGetInt32(out var devIdx) && devIdx >= 0)
+                        {
+                            _activeAdapterIndex = devIdx;
+                        }
+                        else if (TryParseAdapterIndex(effectiveAdapterId, out var parsedIdx))
+                        {
+                            _activeAdapterIndex = parsedIdx;
+                        }
+                        if (applyResp.TryGetProperty("sharedMemory", out var shmObj))
+                        {
+                            ApplyShmMetadataUnlocked(shmObj);
+                        }
                     }
                 }
             }
@@ -1500,16 +1546,33 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         return list;
     }
 
+    internal static bool TryParseAdapterIndex(string? adapterId, out int index)
+    {
+        index = 0;
+        if (string.IsNullOrWhiteSpace(adapterId)) return false;
+        var trimmed = adapterId.Trim();
+        if (trimmed.StartsWith("adapter-", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(trimmed["adapter-".Length..], out var devIdx) && devIdx >= 0)
+        {
+            index = devIdx;
+            return true;
+        }
+        return false;
+    }
+
     internal static RenderSettings BuildRenderSettings(
         string? adapterId,
         RenderQualityConfigDto? quality,
         JsonElement? rawQuality = null,
         string? venueId = null,
-        bool rayFallbackTriggered = false)
+        bool rayFallbackTriggered = false,
+        int defaultDeviceIndex = 0)
     {
-        var settings = new RenderSettings();
-        if (!string.IsNullOrWhiteSpace(adapterId) && adapterId.StartsWith("adapter-", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(adapterId["adapter-".Length..], out var devIdx) && devIdx >= 0)
+        var settings = new RenderSettings
+        {
+            Device = Math.Max(0, defaultDeviceIndex)
+        };
+        if (TryParseAdapterIndex(adapterId, out var devIdx))
         {
             settings.Device = devIdx;
         }
@@ -1695,7 +1758,13 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
 
     private async Task StopUnlockedAsync()
     {
-        try { _sessionCts?.Cancel(); } catch { }
+        CancellationTokenSource? ctsToDispose;
+        lock (_stateGate)
+        {
+            ctsToDispose = _sessionCts;
+            _sessionCts = null;
+        }
+        try { ctsToDispose?.Cancel(); } catch (ObjectDisposedException) { }
         try { _listener?.Stop(); } catch { }
         _listener = null;
 
@@ -1735,8 +1804,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
             _readLoopTask = null;
         }
 
-        _sessionCts?.Dispose();
-        _sessionCts = null;
+        try { ctsToDispose?.Dispose(); } catch { }
 
         lock (_stateGate)
         {

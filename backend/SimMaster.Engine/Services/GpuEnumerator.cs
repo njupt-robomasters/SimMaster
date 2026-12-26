@@ -34,7 +34,8 @@ public static class GpuEnumerator
                     Name: d.Name,
                     Vendor: vendor,
                     Kind: kind,
-                    IsActive: d.Index == activeSimRenderIndex));
+                    IsActive: d.Index == activeSimRenderIndex,
+                    HwRtCapable: d.HwRtCapable));
             }
             return merged;
         }

@@ -173,7 +173,7 @@ describe('1. localizeRuntimeError & formatKeybindActionLabelZh', () => {
     expect(localizeRuntimeError(new Error('SHA256 checksum mismatch'))).toContain('完整性校验失败');
     expect(localizeRuntimeError(new Error('WebSocket disconnected'))).toContain('连接已断开');
     expect(localizeRuntimeError(new Error('WebGPU requestAdapter returned null'))).toContain('WebGPU');
-    expect(localizeRuntimeError(new Error('SimRender shared memory open failed'))).toContain('本地渲染器');
+    expect(localizeRuntimeError(new Error('SimRender shared memory open failed'))).toContain('光追渲染器');
     expect(localizeRuntimeError(new Error('Renode process exited unexpectedly'))).toContain('单片机仿真');
     expect(localizeRuntimeError(new Error('Invalid ELF32 firmware header'))).toContain('固件');
     expect(localizeRuntimeError(new Error('OpenOCD GDB port busy'))).toContain('调试服务');
@@ -585,8 +585,8 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
 
     openDownloadSpy.mockClear();
     const container = mount(
-      <DesktopClientHoverTip defaultOpen featureLabel="本地渲染器">
-        <button type="button" disabled>本地渲染器</button>
+      <DesktopClientHoverTip defaultOpen featureLabel="光追渲染器">
+        <button type="button" disabled>光追渲染器</button>
       </DesktopClientHoverTip>,
     );
     const dlBtn =
@@ -596,7 +596,7 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     expect(openDownloadSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('QuickGraphicsPopover switches to simrender-shm on 硬件光追 click and only displays 硬件光追（本地渲染器） when backend is simrender-shm', () => {
+  it('QuickGraphicsPopover switches to simrender-shm on 硬件光追 click and only displays 硬件光追（光追渲染器） when backend is simrender-shm', () => {
     const switchBackendSpy = vi.fn((id) => {
       useAppStore.getState().setActiveRenderBackendId(id);
     });
@@ -606,15 +606,15 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
 
     const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen />);
 
-    // Even if rayTracing=true while backend is still three-webgpu, badge MUST NOT falsely claim 硬件光追（本地渲染器）
+    // Even if rayTracing=true while backend is still three-webgpu, badge MUST NOT falsely claim 硬件光追（光追渲染器）
     act(() => {
       useAppStore.getState().patchRenderQuality({ rayTracing: true, simulatedRayTracing: true, planarReflections: true });
     });
     expect(container.querySelector('[data-rt-details-panel]')?.textContent).not.toContain(
-      '硬件光追（本地渲染器）',
+      '硬件光追（光追渲染器）',
     );
 
-    // Reset RT to off, click 硬件光追 -> switches backend to simrender-shm & now shows 硬件光追（本地渲染器）
+    // Reset RT to off, click 硬件光追 -> switches backend to simrender-shm & now shows 硬件光追（光追渲染器）
     act(() => {
       useAppStore.getState().patchRenderQuality({ rayTracing: false, simulatedRayTracing: false, planarReflections: false });
     });
@@ -625,7 +625,7 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     expect(switchBackendSpy).toHaveBeenCalledWith('simrender-shm');
     expect(useAppStore.getState().activeRenderBackendId).toBe('simrender-shm');
     expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(
-      '硬件光追（本地渲染器）',
+      '硬件光追（光追渲染器）',
     );
   });
 

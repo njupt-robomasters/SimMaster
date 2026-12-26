@@ -159,6 +159,14 @@ export interface LanWebServerTogglePayload {
   port?: number | null;
 }
 
+export interface SimRenderAdapterDetail {
+  index: number;
+  name: string;
+  type: string;
+  vramMb: number;
+  hwRtCapable: boolean;
+}
+
 export interface SimRenderStatus {
   available: boolean;
   running: boolean;
@@ -167,6 +175,8 @@ export interface SimRenderStatus {
   height: number;
   backendName: string; // e.g. "SimRender · D3D12" or "SimRender · Vulkan"
   activeGpu: string;
+  activeAdapterIndex?: number;
+  adapterDetails?: SimRenderAdapterDetail[] | null;
   /** Optional real GPU utilization percentage (0..100) reported by native SimRender telemetry. */
   gpuUtilizationPct?: number | null;
   /** Optional real per-frame render work duration in ms reported by native SimRender telemetry. */
@@ -518,6 +528,8 @@ export interface EngineSimRenderConfigurePayload {
   width: number;
   height: number;
   adapterId?: string | null;
+  arenaId?: string;
+  venueId?: string;
   quality?: RenderQualityConfig;
 }
 

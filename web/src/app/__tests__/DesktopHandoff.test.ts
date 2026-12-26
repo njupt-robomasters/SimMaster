@@ -220,7 +220,7 @@ describe('DesktopHandoffState transitions', () => {
   it('formats Chinese labels and update banner helpers cleanly', () => {
     expect(formatHandoffFeatureLabelZh('mcu')).toBe('硬件电控仿真');
     expect(formatHandoffFeatureLabelZh('sensors')).toBe('本地传感器接入');
-    expect(formatHandoffFeatureLabelZh('simrender')).toBe('本地渲染器');
+    expect(formatHandoffFeatureLabelZh('simrender')).toBe('光追渲染器');
     expect(formatHandoffArenaLabelZh('rmuc2027_7v7')).toBe('RMUC 2027 7V7');
     expect(formatHandoffTeamLabelZh('red', 3)).toBe('红方 · #3');
     expect(formatHandoffTeamLabelZh('spectator')).toBe('观战席');

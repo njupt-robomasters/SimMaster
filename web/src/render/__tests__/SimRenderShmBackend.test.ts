@@ -7,6 +7,7 @@ import {
   type RenderQualityConfig,
 } from '@/contracts';
 import {
+  computeSimRenderSurfaceSize,
   SimRenderShmBackend,
   setDefaultSimRenderEngineTransport,
   type SimMasterDesktopBridge,
@@ -412,6 +413,62 @@ describe('SimRenderShmBackend', () => {
     backend.render(sample);
     backend.render(sample);
     expect(sendFrameDesktop).toHaveBeenCalledTimes(1);
+
+    backend.dispose();
+  });
+
+  it('caps SHM surface size to aspect-exact 1080p budget and polls direct zero-IPC SHM on render()', async () => {
+    expect(computeSimRenderSurfaceSize(1920, 1080)).toEqual({ width: 1920, height: 1080 });
+    expect(computeSimRenderSurfaceSize(2560, 1440)).toEqual({ width: 1920, height: 1080 });
+    const ultrawide = computeSimRenderSurfaceSize(2560, 1353);
+    expect(ultrawide).toEqual({ width: 1980, height: 1046 });
+    expect(ultrawide.width * ultrawide.height).toBeLessThanOrEqual(1920 * 1080);
+
+    const ackMock = vi.fn();
+    const replayMock = vi.fn();
+    const onFrameMock = vi.fn();
+    let seq = 0;
+    const pollMock = vi.fn(() => {
+      seq += 1;
+      return {
+        width: 4,
+        height: 2,
+        pixels: new Uint8Array(4 * 2 * 4),
+        format: 'bgra8' as const,
+        frameSeq: String(seq),
+      };
+    });
+
+    const { transport } = createMockTransport();
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 1,
+      simmasterDesktop: {
+        isElectron: true,
+        hasDirectSimRenderShm: true,
+        isDirectSimRenderShmOpen: () => true,
+        pollSimRenderFrame: pollMock,
+        onSimRenderFrame: onFrameMock,
+        ackSimRenderFrame: ackMock,
+        requestSimRenderFrameReplay: replayMock,
+        configureSimRender: vi.fn(),
+      } satisfies SimMasterDesktopBridge,
+    };
+
+    const backend = new SimRenderShmBackend({ engineClient: transport });
+    await backend.init(createMockCanvas(2560, 1353), DEFAULT_RENDER_QUALITY);
+
+    expect(backend.getViewportPhysicalSize()).toEqual({ width: 1980, height: 1046 });
+    expect(backend.getStats().backendBadge).toBe('光追渲染器 · D3D12/Vulkan');
+    // Direct SHM poll on init fetched Frame 1 with ZERO IPC subscription / replay / ack
+    expect(onFrameMock).not.toHaveBeenCalled();
+    expect(replayMock).not.toHaveBeenCalled();
+    expect(ackMock).not.toHaveBeenCalled();
+    expect(backend.getReceivedFrameCount()).toBe(1);
+
+    // Each render() rAF tick polls directly from SHM with ZERO ackSimRenderFrame IPC round-trip
+    backend.render(createSampleFrame('rmuc2027_7v7'));
+    expect(backend.getReceivedFrameCount()).toBe(2);
+    expect(ackMock).not.toHaveBeenCalled();
 
     backend.dispose();
   });

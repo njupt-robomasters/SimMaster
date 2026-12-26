@@ -28,6 +28,7 @@ export interface GpuAdapterInfo {
   vendor: string;
   kind: 'discrete' | 'integrated' | 'software' | 'unknown';
   isActive?: boolean;
+  hwRtCapable?: boolean;
 }
 
 export interface CameraImagingPreset {

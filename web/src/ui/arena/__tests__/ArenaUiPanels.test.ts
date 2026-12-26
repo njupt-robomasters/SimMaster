@@ -128,7 +128,7 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
   it('formats render backend pills and WebRTC connection path badges accurately', () => {
     expect(formatBackendShortLabel('three-webgpu')).toBe('WebGPU');
     expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
-    expect(formatBackendShortLabel('simrender-shm')).toBe('本地渲染器');
+    expect(formatBackendShortLabel('simrender-shm')).toBe('光追渲染器');
 
     expect(formatConnectionPath('lan-direct').shortLabel).toBe('局域网直连');
     expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
@@ -357,7 +357,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(gfxHtml).not.toContain('自瞄曝光');
     expect(gfxHtml).not.toContain('曝光时间');
     expect(gfxHtml).not.toContain('曝光补偿');
-    expect(gfxHtml).toContain('本地渲染器');
+    expect(gfxHtml).toContain('光追渲染器');
     expect(gfxHtml).not.toContain('SimRender');
     expect(gfxHtml).not.toContain('场地头顶血条');
     expect(gfxHtml).not.toContain('完整设置');
@@ -1503,7 +1503,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       { mode: 'off' as const, expectedDetail: '标准光栅化', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: false } },
       { mode: 'planar' as const, expectedDetail: '平面反射 + PBR', expectedPatch: { rayTracing: false, simulatedRayTracing: false, planarReflections: true } },
       { mode: 'sim' as const, expectedDetail: '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）', expectedPatch: { rayTracing: false, simulatedRayTracing: true, planarReflections: true } },
-      { mode: 'hw' as const, expectedDetail: '硬件光追（本地渲染器）', expectedPatch: { rayTracing: true, simulatedRayTracing: true, planarReflections: true } },
+      { mode: 'hw' as const, expectedDetail: '硬件光追（光追渲染器）', expectedPatch: { rayTracing: true, simulatedRayTracing: true, planarReflections: true } },
     ];
     for (const c of cases) {
       applyRayTracingMode(c.mode, useAppStore.getState().patchRenderQuality);

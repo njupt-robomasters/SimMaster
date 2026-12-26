@@ -320,16 +320,22 @@ export function formatDetectedGpuName(gpuName?: string | null): string {
   return trimmed;
 }
 
+export function formatSimRenderGpuOptionLabel(name: string, hwRtCapable: boolean): string {
+  return `${name} (${hwRtCapable ? '支持硬件光追' : '仅光栅'})`;
+}
+
 export interface SegmentedCapabilityOption<T extends string | number> {
   value: T;
   label: string;
   disabled?: boolean;
   requiresDesktopClient?: boolean;
   title?: string;
+  loading?: boolean;
 }
 
 export function getRenderBackendOptions(
-  capabilities: EngineCapabilities
+  capabilities: EngineCapabilities,
+  simRenderStarting = false,
 ): Array<SegmentedCapabilityOption<RenderBackendId>> {
   const electronEngineConnecting = Boolean(
     capabilities.isElectronShell && !capabilities.localEngineConnected,
@@ -347,9 +353,10 @@ export function getRenderBackendOptions(
     },
     {
       value: 'simrender-shm',
-      label: '本地渲染器',
+      label: simRenderStarting ? '光追渲染器 (启动中…)' : '光追渲染器',
       disabled: !capabilities.canUseNativeSimRender && !electronEngineConnecting,
       requiresDesktopClient: !capabilities.canUseNativeSimRender && !capabilities.isElectronShell,
+      loading: simRenderStarting,
       ...(electronEngineConnecting ? { title: '桌面端引擎连接中… 点击立即尝试连接' } : {}),
     },
   ];
