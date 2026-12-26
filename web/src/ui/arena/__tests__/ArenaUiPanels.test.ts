@@ -1329,6 +1329,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mcuPopoverHtml).toContain('data-mcu-clear-storage-btn="up"');
     expect(mcuPopoverHtml).toContain('data-mcu-board-fault="down"');
     expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
+    // McuBoardCard status semantics: running = green (#36D97C), stopped = neutral slate (#95ABC6)
+    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="up">运行中');
+    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="down">已停核');
 
     // 3-card collapsible 算法外设 (工业相机, USB 串口, MID-360 雷达)
     expect(mcuPopoverHtml).toContain('算法外设');
@@ -1378,7 +1381,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(startingChromeHtml).toContain('启动中…');
-    expect(startingChromeHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(startingChromeHtml).toContain(`color:${SM_THEME.blueBright}`);
 
     const idleChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {
@@ -1387,7 +1390,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(idleChromeHtml).toContain('未运行');
-    expect(idleChromeHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(idleChromeHtml).toContain(`color:${SM_THEME.textSecondary}`);
 
     const errorChromeHtml = renderWithI18n(
       React.createElement(GlobalTopChromeView, {

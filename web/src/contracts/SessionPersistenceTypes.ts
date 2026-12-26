@@ -64,6 +64,8 @@ export type BootRestoreDecision =
       previousVersion: string;
       nextVersion: string;
       manifestHash: string;
+      /** True when the update runs silently on Main Menu (suppresses update badge and toast). */
+      silent?: boolean;
     }
   | {
       mode: 'cold-boot';

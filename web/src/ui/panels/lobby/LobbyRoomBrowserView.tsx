@@ -22,6 +22,7 @@ import {
   TacticalButton,
 } from '@/ui/common';
 import {
+  classifyLobbyActionErrorKind,
   formatArenaBadge,
   RoomSourceBadge,
 } from './lobbyBadges';
@@ -242,7 +243,7 @@ export function LobbyRoomBrowserView({
         );
       }
     } catch (err) {
-      pushToast('error', localizeRuntimeError(err, '更新昵称失败，请稍后重试'));
+      pushToast('warning', localizeRuntimeError(err, '更新昵称失败，请稍后重试'));
     } finally {
       setSavingNickname(false);
     }
@@ -265,7 +266,10 @@ export function LobbyRoomBrowserView({
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
           useAppStore
             .getState()
-            .pushToast('error', localizeRuntimeError(err, '加入房间失败，请稍后重试'));
+            .pushToast(
+              classifyLobbyActionErrorKind(err),
+              localizeRuntimeError(err, '加入房间失败，请稍后重试'),
+            );
         }
       } finally {
         if (joiningKeyRef.current === rowKey) {
@@ -292,7 +296,10 @@ export function LobbyRoomBrowserView({
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
           useAppStore
             .getState()
-            .pushToast('error', localizeRuntimeError(err, '加入房间失败，请稍后重试'));
+            .pushToast(
+              classifyLobbyActionErrorKind(err),
+              localizeRuntimeError(err, '加入房间失败，请稍后重试'),
+            );
         }
       } finally {
         if (joiningKeyRef.current === '__code__') {

@@ -100,7 +100,7 @@ export function McuBoardCard({
   const firmwareSourceText = board.userFirmware ? '自定义固件' : '出厂固件';
   const uptimeText = formatBoardUptime(isStarting || !board.running ? 0 : (board.uptimeUs ?? 0));
   const statusText = isStarting ? '启动中' : board.running ? '运行中' : '已停核';
-  const statusColor = isStarting ? '#F4C461' : board.running ? '#36D97C' : '#F4C461';
+  const statusColor = isStarting ? '#7CE6FC' : board.running ? '#36D97C' : '#95ABC6';
 
   const gdbEnabled = board.gdbEnabled ?? (board.gdbConnected || board.gdbPort > 0);
   const gdbTooltip =

@@ -43,6 +43,10 @@ function resolveSplashUpdateReason(
   isElectron: boolean,
   isEn: boolean,
 ): string | undefined {
+  if (bootDecision?.mode === 'full-reload-updated' && bootDecision.silent) {
+    return undefined;
+  }
+
   const normalizedVersionReason = isElectron
     ? isEn
       ? 'Upgraded to new version, initializing local environment'

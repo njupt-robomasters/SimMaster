@@ -8,7 +8,7 @@
 - `arena/`：场内顶部栏与快捷浮层（`GlobalTopChromeView`、`QuickSimPopover`、`QuickGraphicsPopover`、`HudRoomPanel`、`HudConsole`、`PlayerSettingsPanelView`、`OfficialMouseInputStrip`）。
 - `panels/`：独立界面与工具浮窗（`SplashView`、`MainMenuPanel`、`SoloSetupPanel`、`UnifiedMultiplayerLobby`、`IdentityModal`、`SettingsOverlay`、`Vt13Overlay`、`OscilloscopeOverlay`）。
 - `mobile/`：移动端双摇杆与按钮（`MobileTouchControls`）、可拖拽布局编辑器（`TouchLayoutEditor`）、布局预设（`TouchLayoutStore`、`MobileTouchLayoutConfig`）。
-- `common/`：通用战术风格组件（`ChamferPanel`、`TacticalButton`、`SegmentedControl`、`CapabilityGateBadge`、`ControlLeaseBanner`、`ToastStack` 等）。
+- `common/`：通用战术风格组件（`ChamferPanel`、`TacticalButton`、`SegmentedControl`、`ControlLeaseBanner`、`ToastStack` 等）。
 
 ## 契约与不变量
 - 视图层仅负责渲染展示与事件转发，严禁在组件内编写物理步进、裁判结算或网络协议状态机；功能门禁统一读取 `EngineCapabilities`。

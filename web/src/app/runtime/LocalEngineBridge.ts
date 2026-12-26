@@ -1330,9 +1330,7 @@ export class LocalEngineBridge {
               this.evaluateWebDesktopVersion(welcome.engineVersion);
               this.parkWebSessionForDesktop();
             } else {
-              useAppStore
-                .getState()
-                .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`, 3000, 'engine:connected');
+              offlineLogger.info('ENGINE', `Connected to local desktop engine v${welcome.engineVersion}`);
             }
           } else {
             this.scheduleWakeupFollowup(attempt + 1);
@@ -1364,9 +1362,7 @@ export class LocalEngineBridge {
     if (this.shell.isElectron()) {
       const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
       if (welcome) {
-        useAppStore
-          .getState()
-          .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`, 3000, 'engine:connected');
+        offlineLogger.info('ENGINE', `Connected to local desktop engine v${welcome.engineVersion}`);
         return;
       }
       void this.probeElectronEngineWithBackoff(0);

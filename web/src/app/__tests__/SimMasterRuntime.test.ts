@@ -850,9 +850,13 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     await runtime1.bootstrap();
     unsub1();
 
-    // Landed cleanly on Main Menu, wiped stale caches silently (NO VersionUpdatedModal on fresh open!), and recorded new build stamp
+    // Landed cleanly on Main Menu, wiped stale caches silently (NO modal, silent boot decision), and recorded new build stamp
     expect(useAppStore.getState().screen).toBe('menu');
-    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(false);
+    const decision1 = useAppStore.getState().bootDecision;
+    expect(decision1?.mode).toBe('full-reload-updated');
+    if (decision1?.mode === 'full-reload-updated') {
+      expect(decision1.silent).toBe(true);
+    }
     expect(clearCacheSpy).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem('simmaster.legacy.pref')).toBeNull();
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
@@ -911,7 +915,6 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     navSpy.mockRestore();
 
     expect(useAppStore.getState().screen).toBe('menu');
-    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(false);
     expect(clearCacheSpy).not.toHaveBeenCalled();
 
     runtime2.session.dispose();

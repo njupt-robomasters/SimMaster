@@ -638,7 +638,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       await Promise.resolve();
     });
     expect(onClose).not.toHaveBeenCalled();
-    expect(el.querySelector('[data-join-password-error]')?.textContent).toContain('房间密码错误');
+    const pwdAlert = el.querySelector('[data-join-password-error]');
+    expect(pwdAlert?.textContent).toContain('房间密码错误');
+    expect(pwdAlert?.getAttribute('data-error-kind')).toBe('warning');
+    expect(pwdAlert?.className).toContain('#F6C84C');
+    expect(pwdAlert?.className).not.toContain('#E63946');
 
     // Escape closes even when input is focused
     act(() => {
@@ -679,6 +683,29 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
       await Promise.resolve();
     });
     expect(joinBtn.disabled).toBe(false);
+
+    // Join rejection (locked room) emits 'warning', while critical network/transport failure emits 'error'
+    useAppStore.getState().clearToasts();
+    useAppStore.getState().registerCommands({
+      joinRoom: vi.fn().mockRejectedValue(new Error('JOIN_REJECTED_ROOM_LOCKED')),
+    });
+    await act(async () => {
+      joinBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().toastNotifications.at(-1)?.kind).toBe('warning');
+
+    useAppStore.getState().clearToasts();
+    useAppStore.getState().registerCommands({
+      joinRoom: vi.fn().mockRejectedValue(new Error('WebSocket disconnected')),
+    });
+    await act(async () => {
+      joinBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().toastNotifications.at(-1)?.kind).toBe('error');
   });
 
   it('supports click-outside & explicit × dismiss, clamps scoreboard menu & oscilloscope above ControlHintStrip, and localizes stray English tokens', () => {

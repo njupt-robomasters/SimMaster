@@ -1,6 +1,14 @@
-import type { ArenaId, AssetLoadProgress, CameraMode, VenueId } from '@/contracts';
+import {
+  DEFAULT_RENDER_QUALITY,
+  NATIVE_KEY_BINDINGS,
+  type ArenaId,
+  type AssetLoadProgress,
+  type CameraMode,
+  type VenueId,
+} from '@/contracts';
 import { assetManager, type AssetManager, type BundleLoadResult } from '@/assets';
 import { audioManager, readPersistedAudioSettings } from '@/audio';
+import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
@@ -10,6 +18,7 @@ import {
 } from '@/net';
 import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
 import { useAppStore } from '@/store';
+import { DEFAULT_AUDIO_CONFIG } from '@/store/catalog';
 import { APP_BUILD_ID } from '@/version';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import {
@@ -1053,10 +1062,17 @@ export class SimMasterRuntime {
               previousVersion: stampBaseline!.buildVersion,
               nextVersion: this.buildVersion,
               manifestHash,
+              silent: true,
             }
           : manifest
             ? evaluateBootRestore(null, manifest)
             : null;
+      }
+      const wasNonMenuScreen = Boolean(
+        persisted && fromPersistedScreen(persisted.screen) !== 'menu',
+      );
+      if (decision?.mode === 'full-reload-updated') {
+        decision = { ...decision, silent: !wasNonMenuScreen };
       }
       useAppStore.getState().setBootDecision(decision);
 
@@ -1122,9 +1138,6 @@ export class SimMasterRuntime {
           // Clean-slate version update: wipe ALL non-identity configs, caches & storage
           // (strictly preserving ONLY Ed25519 identity vault & UID) and return straight to
           // Main Menu without any blocking confirmation modal.
-          const wasNonMenuScreen = Boolean(
-            persisted && fromPersistedScreen(persisted.screen) !== 'menu',
-          );
           clearPersistedSession();
           await useAppStore.getState().clearNonIdentityWebCaches({
             beforeClear: async () => {
@@ -1132,7 +1145,31 @@ export class SimMasterRuntime {
             },
             reload: false,
           });
+          // Reset in-memory store prefs and re-sync audioManager without re-persisting cleared keys.
+          const defaultRenderQuality = {
+            ...DEFAULT_RENDER_QUALITY,
+            mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
+            aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
+          };
+          const defaultAudioConfig = { ...DEFAULT_AUDIO_CONFIG };
+          const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
+          const defaultLanguage = detectInitialLanguagePreference();
+          useAppStore.setState({
+            renderQuality: defaultRenderQuality,
+            audioConfig: defaultAudioConfig,
+            keyBindings: defaultKeyBindings,
+            language: defaultLanguage,
+          });
+          if (typeof document !== 'undefined') {
+            document.documentElement.lang = resolveLanguagePreference(defaultLanguage);
+          }
+          audioManager.setBgmVolume(defaultAudioConfig.bgmVolume, { persist: false });
+          audioManager.setSfxVolume(defaultAudioConfig.sfxVolume, { persist: false });
+          audioManager.setMuted(!defaultAudioConfig.enabled, { persist: false });
           const st = useAppStore.getState();
+          st.commands.applyRenderQuality?.(defaultRenderQuality);
+          st.commands.syncKeyBindings?.(defaultKeyBindings);
+          st.commands.syncLanguage?.(defaultLanguage);
           st.closeAllOverlays();
           st.setCurrentRoom(null);
           st.setRoomMembers([]);

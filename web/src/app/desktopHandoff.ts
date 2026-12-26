@@ -415,7 +415,7 @@ export function formatHandoffFeatureLabelZh(feature: DesktopHandoffTargetFeature
     case 'sensors':
       return '本地传感器接入';
     case 'simrender':
-      return 'SimRender 原生渲染';
+      return '本地渲染器';
     case 'arena':
     default:
       return '仿真赛场会话';
