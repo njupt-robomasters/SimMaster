@@ -354,19 +354,14 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
     expect(useAppStore.getState().vt13State.wheel).toBeCloseTo(1, 2);
     expect(wheelTrack.getAttribute('data-vt13-latched')).toBe('true');
 
-    // 归中复位 clears all latches & centers wheel/buttons
-    click(container.querySelector('[data-vt13-reset-btn]'));
-    expect(useAppStore.getState().vt13State).toEqual({
-      ...DEFAULT_VT13_STATE,
-      leds: [true, true, true, true],
-      pressedKeys: {},
-    });
-    expect(triggerBtn.getAttribute('data-vt13-latched')).toBeNull();
-    expect(wheelTrack.getAttribute('data-vt13-latched')).toBeNull();
+    // No unnecessary refresh/reset icon button in the VT13 title bar
+    expect(container.querySelector('[data-vt13-reset-btn]')).toBeNull();
 
-    // Toggling power OFF turns all 4 LEDs dark (#0c141d)
+    // Toggling power OFF clears all latches & turns all 4 LEDs dark (#0c141d)
     click(container.querySelector('[data-vt13-control="btn_power"]'));
     expect(useAppStore.getState().vt13State.power).toBe(false);
+    expect(triggerBtn.getAttribute('data-vt13-latched')).toBeNull();
+    expect(wheelTrack.getAttribute('data-vt13-latched')).toBeNull();
     for (const led of Array.from(container.querySelectorAll<SVGCircleElement>('[data-vt13-led]'))) {
       expect(led.getAttribute('data-vt13-led-lit')).toBe('false');
       expect(led.getAttribute('fill')).toBe('#0c141d');

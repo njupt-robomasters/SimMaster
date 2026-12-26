@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { GripHorizontal, RotateCcw } from 'lucide-react';
+import { GripHorizontal } from 'lucide-react';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 
@@ -466,15 +466,6 @@ export function Vt13Overlay({
     releaseMomentaryButtons();
   };
 
-  const handleResetCenter = () => {
-    clearAllLocalLocks();
-    setVt13State({
-      ...DEFAULT_VT13_STATE,
-      leds: [...DEFAULT_VT13_STATE.leds] as [boolean, boolean, boolean, boolean],
-      pressedKeys: {},
-    });
-  };
-
   const handlePowerToggle = () => {
     clearAllLocalLocks();
     setVt13State({
@@ -608,16 +599,6 @@ export function Vt13Overlay({
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={handleResetCenter}
-              data-vt13-reset-btn
-              className="p-1 rounded text-[#8CA6C2] hover:text-white hover:bg-[#19283D]/80 transition-colors cursor-pointer"
-              title="归中复位"
-              aria-label="归中复位"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
             <button
               type="button"
               onClick={closeOverlay}
