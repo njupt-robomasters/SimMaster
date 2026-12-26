@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, Network, X } from 'lucide-react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import type { RoomTopologyModel } from './meshTopologyAdapter';
+import { isTemporaryRoomHost } from './roomMemberHelpers';
 
 export type RoomPanelTabId = 'members' | 'settings' | 'formation';
 
@@ -40,24 +41,21 @@ export function deriveHostMigrationStatus(
   }
   if (
     hostMigrationSnap &&
-    (hostMigrationSnap.status === 'migrated' ||
-      hostMigrationSnap.status === 'degraded-partial-mesh' ||
-      hostMigrationSnap.status === 'returning-to-owner') &&
     hostMigrationSnap.originalHostPublicId &&
     hostMigrationSnap.actingHostPublicId &&
     hostMigrationSnap.originalHostPublicId !== hostMigrationSnap.actingHostPublicId
   ) {
     const orig = members.find((m) => m.publicPlayerId === hostMigrationSnap.originalHostPublicId || m.isOriginalOwner);
-    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId || m.isActingHost) ?? null;
+    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId);
     return {
       isMigrated: true,
-      originalHostName: orig?.displayName ?? currentRoom.hostName,
+      originalHostName: orig?.displayName ?? null,
       originalHostOnline: Boolean(orig?.isOnline),
-      actingHostName: acting?.displayName ?? hostMigrationSnap.actingHostPublicId,
+      actingHostName: acting?.displayName ?? null,
       reason: '原房主离线，当前由代理房主暂管房间权限',
     };
   }
-  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner);
+  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner && !isTemporaryRoomHost(m));
   if (owner && owner.isOnline) {
     return { isMigrated: false, originalHostName: owner.displayName, originalHostOnline: true, actingHostName: null };
   }

@@ -197,6 +197,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
   it('deduplicates cyan Room Code, removes 分享码/已通过身份验证/房主与管理员 chrome, uses 参赛/观众 sections, and executes member actions', () => {
     const toggleAdminSpy = vi.fn();
     const transferHostSpy = vi.fn();
+    const transferCommand = vi.fn(() => true);
     const kickSpy = vi.fn();
     const setAdminCmdSpy = vi.fn();
 
@@ -206,7 +207,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     });
     useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
     useAppStore.getState().setRoomMembers(makeMembers());
-    useAppStore.getState().registerCommands({ kickMember: kickSpy, setMemberAdmin: setAdminCmdSpy });
+    useAppStore.getState().registerCommands({ kickMember: kickSpy, setMemberAdmin: setAdminCmdSpy, transferHost: transferCommand });
 
     mountElement(
       <HudRoomPanel inline defaultExpanded defaultTab="members" meshLinks={MULTI_HOP_LINKS}
@@ -266,11 +267,14 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(kickSpy).toHaveBeenCalledWith('p-remote');
     expect(popover.querySelector('[data-member-row="p-remote"]')).toBeNull();
 
-    // Transfer Host to BridgeRed4
+    // Only the confirmed authority snapshot may change the owner and emit success.
+    const beforeTransfer = useAppStore.getState();
     clickEl(popover.querySelector('[data-member-row="p-relay"] button[title="移交房主"]'));
     expect(transferHostSpy).toHaveBeenCalledWith('p-relay');
-    expect(useAppStore.getState().currentRoom?.hostName).toBe('BridgeRed4');
-    expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-relay')?.isOwner).toBe(true);
+    expect(transferCommand).toHaveBeenCalledWith('p-relay');
+    expect(useAppStore.getState().currentRoom).toBe(beforeTransfer.currentRoom);
+    expect(useAppStore.getState().roomMembers).toBe(beforeTransfer.roomMembers);
+    expect(useAppStore.getState().toastNotifications).toBe(beforeTransfer.toastNotifications);
   });
 
   it('sorts members strictly Red->Blue by robotId (Host/Admin stay in robot slots) then Spectators (Host -> Admin -> Regular)', () => {
@@ -906,6 +910,8 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     });
     const popover = document.body.querySelector('[data-room-popover]')!;
     expect(popover.querySelector('[data-member-row="p-acting"] button[title="移出房间"]')).toBeNull();
+    expect(popover.querySelector('[data-member-acting-badge="p-acting"]')?.textContent).toBe('代理房主');
+    expect(popover.querySelector('button[title="移交房主"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="移出房间"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="撤销管理员"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-guest"] button[title="移出房间"]')).not.toBeNull();

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
-import type { RoomMemberView } from '@/contracts';
+import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
 import { NatBadge } from '@/ui/common/NatBadge';
 import { useNatReport } from '@/ui/common/useNatProbe';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
@@ -9,6 +9,7 @@ import {
   formatMemberDisplayUid,
   isProtectedRoomAuthority,
   isRoomMemberSpectator,
+  isTemporaryRoomHost,
   partitionAndSortRoomMembers,
   selectRemovableRegularMemberPeerIds,
   selectRemovableRegularSpectatorPeerIds,
@@ -176,13 +177,13 @@ export function RoomMembersAndAdminsSection({
   const renderMemberRow = (m: RoomMemberView) => {
     const seat = formatSeatBadge(m.robotId, m.role);
     const isSelf = m.peerId === selfPeerId;
-    const isActing = Boolean((actingHostPeerId === m.peerId || m.isActingHost) && !m.isOwner);
+    const isActing = isTemporaryRoomHost(m, actingHostPeerId);
     const isAuthorityTarget = isProtectedRoomAuthority(m, { actingHostPeerId });
     const badge = linkBadges[m.peerId];
     const isSelected = selectedPeerId === m.peerId;
     const isHovered = hoveredPeerId === m.peerId;
     const canToggleAdmin = isLocalHost && !isAuthorityTarget && !isSelf;
-    const canTransfer = isLocalHost && !isAuthorityTarget && !isSelf && m.isOnline;
+    const canTransfer = showAuthoritySection && isLocalHost && !isAuthorityTarget && canReceiveHostTransfer(m, selfPeerId);
     const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
     const showDisabledSelfOrHostAdminBtn = showAuthoritySection && isLocalHost && (isSelf || isAuthorityTarget);
     const showDisabledSelfOrHostKickBtn = showAuthoritySection && (isLocalHost || isLocalAdmin) && (isSelf || isAuthorityTarget);
@@ -226,15 +227,15 @@ export function RoomMembersAndAdminsSection({
             >
               {m.displayName}
             </span>
-            {m.isOwner ? (
+            {isActing ? (
+              <span data-member-acting-badge={m.peerId} className="px-1.5 py-[0.5px] rounded-[4px] bg-[#3B2613] border border-[#F4A261] text-[9.5px] font-semibold text-[#FFE0B5] shrink-0 whitespace-nowrap">代理房主</span>
+            ) : m.isOwner ? (
               <span
                 data-member-owner-badge={m.peerId}
                 className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/70 text-[9.5px] font-semibold text-[#7CE6FC] shrink-0 whitespace-nowrap"
               >
                 <Crown className="w-2.5 h-2.5" />房主
               </span>
-            ) : isActing ? (
-              <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#3B2613] border border-[#F4A261] text-[9.5px] font-semibold text-[#FFE0B5] shrink-0 whitespace-nowrap">代理房主</span>
             ) : m.isAdmin ? (
               <span className="px-1.5 py-[0.5px] rounded-[4px] bg-[#271F45] border border-[#8B5CF6]/70 text-[9.5px] font-semibold text-[#C4B5FD] shrink-0 whitespace-nowrap">管理员</span>
             ) : null}

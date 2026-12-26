@@ -1102,6 +1102,8 @@ function buildMultiplayerCommands(
       deps.multiplayer.setMemberAdmin(peerId, isAdmin);
     },
 
+    transferHost: (peerId) => deps.multiplayer.transferHost(peerId),
+
     kickMember: async (peerId) => {
       deps.multiplayer.kickMember(peerId);
     },
@@ -1423,8 +1425,19 @@ export function formatHostMigrationToastZh(
         message: actingName ? `已由 ${actingName} 接任代理房主` : '代理房主已切换',
       };
     }
+    case 'host-transferred': {
+      const role = evt.actingHostPublicId === evt.originalHostPublicId ? '房主' : '代理房主';
+      if (isSelfPeer(evt.actingHostPeerId, evt.actingHostPublicId)) {
+        return { kind: 'success', message: `你已接任${role}` };
+      }
+      const name = resolveMemberName(evt.actingHostPeerId, evt.actingHostPublicId);
+      if (isSelfPeer(evt.previousHostPeerId)) {
+        return { kind: 'success', message: name ? `已将${role}权限移交至 ${name}` : `已移交${role}权限` };
+      }
+      return { kind: 'info', message: name ? `${name} 已接任${role}` : `${role}已移交` };
+    }
     case 'owner-return-started':
-      return { kind: 'info', message: '原房主已重连，正在验证房主身份…' };
+      return null;
     case 'owner-return-completed':
       return { kind: 'success', message: '原房主已重连并恢复房主权限' };
     case 'owner-return-rejected':

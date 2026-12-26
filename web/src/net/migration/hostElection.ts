@@ -79,7 +79,7 @@ export interface AuthorityOps {
   nowFn: () => number;
   hostTimeoutMs: number;
   sendControl: (channel: DataChannelIndex, msg: MigrationControlMessage, targetPeerId?: string) => void;
-  emitEvent: (kind: HostMigrationEvent['kind'], message: string) => void;
+  emitEvent: (kind: HostMigrationEvent['kind'], message: string, previousHostPeerId?: string) => void;
   broadcastHeartbeat: (targetPeerId?: string) => void;
   requestOwnerReturn: (actingHostPeerId?: string) => boolean;
 }
@@ -168,6 +168,8 @@ export function applyInboundHostStepDown(
   ops: AuthorityOps,
 ): void {
   if (!state.active || !fromPeerId) return;
+  // Updated peers consume the full transfer decision instead of this legacy redirect.
+  if (msg.transferKind === 'voluntary-transfer') return;
   if (state.actingHostPeerId === state.selfPeerId) return;
   if (state.actingHostPeerId === null || fromPeerId !== state.actingHostPeerId) return;
   if (msg.fromPeerId && msg.fromPeerId !== fromPeerId) return;
@@ -571,7 +573,7 @@ export function applyInboundHeartbeat(
     if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
     // SECURITY (SEC-2): NEVER set state.originalHostPeerId from an unverified host_heartbeat.
     state.lastHostHeartbeatMs = now;
-    if (state.status === 'electing' && fromPeerId !== state.selfPeerId) {
+    if ((state.status === 'electing' || isInitialUnattached || epochOrHostChanged) && fromPeerId !== state.selfPeerId) {
       state.status = msg.status;
       state.pendingElectionExpectedWinner = null;
     }

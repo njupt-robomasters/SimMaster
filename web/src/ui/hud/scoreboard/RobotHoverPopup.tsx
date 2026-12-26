@@ -129,7 +129,7 @@ export function RobotHoverPopup({
       : { text: '空闲', color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.35)' };
 
   const roleTag = effectiveMember
-    ? effectiveMember.isOwner || (effectiveMember.isHost && !effectiveMember.isActingHost)
+    ? (effectiveMember.isOwner || effectiveMember.isHost) && !effectiveMember.isActingHost
       ? { text: '房主', cls: 'bg-[#0E283D] border-[#38BDF8]/70 text-[#7CE6FC]' }
       : effectiveMember.isActingHost
         ? { text: '代理房主', cls: 'bg-[#3B2613] border-[#F4A261] text-[#FFE0B5]' }

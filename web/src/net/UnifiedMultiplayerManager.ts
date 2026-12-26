@@ -912,31 +912,9 @@ export class UnifiedMultiplayerManager {
 
   transferHost(targetPeerId: string): boolean {
     if (!this.snapshot.isHost || !targetPeerId || !this.snapshot.roomId) return false;
-    const selfId = this.getSelfPeerId();
     const target = this.snapshot.members.find((m) => m.peerId === targetPeerId);
-    if (!target || !target.isOnline || target.peerId === selfId || !target.publicPlayerId) return false;
-
-    const ok = this.hostMigration.transferAuthorityToPeer(
-      targetPeerId,
-      target.publicPlayerId,
-      target.displayName,
-    );
-    if (!ok) return false;
-
-    this.updateSnapshot({
-      isHost: false,
-      members: this.snapshot.members.map((m) =>
-        m.peerId === targetPeerId
-          ? { ...m, isOwner: true, isOriginalOwner: true, isActingHost: true, isAdmin: true }
-          : m.peerId === selfId || m.isOwner
-            ? { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false, isAdmin: true }
-            : { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false },
-      ),
-      hostMigration: this.hostMigration.getSnapshot(),
-    });
-    this.lobbyDirectory?.setHostedRoom(null);
-    this.bcLobbyDirectory?.setHostedRoom(null);
-    return true;
+    if (!target || !this.activePeerIds.has(targetPeerId)) return false;
+    return this.hostMigration.transferAuthorityToPeer(targetPeerId, target.publicPlayerId, target.displayName);
   }
 
   kickMember(peerId: string): boolean {
