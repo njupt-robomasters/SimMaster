@@ -92,6 +92,7 @@ export function buildMatchTickFromSnapshot(
       currentHeat: r.currentHeat,
       cooling: i32(r.coolingRate),
       reserve: i32(r.ammoReserve),
+      ...(ref ? { isFortressActive: ref.isFortressActive(r.robotId) } : {}),
       experience: i32(r.experience),
       online: r.isOnline,
       disabled: r.isDisabled,

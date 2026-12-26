@@ -627,7 +627,7 @@ export class WebLocalSession implements ISimulationSession {
       const team: 'red' | 'blue' = params.victimId < 100 ? 'red' : 'blue';
       if (slot === 11) {
         this.referee.applyOutpostDamage(team, rawDmg, params.attackerId);
-      } else if (slot === 12) {
+      } else if (slot === 10) {
         this.referee.applyBaseDamage(team, rawDmg, params.attackerId);
       } else {
         this.referee.applyRobotDamage(params.attackerId, params.victimId, rawDmg);
@@ -1977,8 +1977,8 @@ export class WebLocalSession implements ISimulationSession {
         inSupplyZone: tr.supply !== undefined ? Boolean(tr.supply) : r.inSupplyZone,
         damageDealt: tr.damage ?? r.damageDealt,
         kills: tr.kills ?? r.kills,
-        rfidMask1: tr.rfidMask1 ?? r.rfidMask1,
-        rfidMask2: tr.rfidMask2 ?? r.rfidMask2,
+        rfidMask1: tr.rfidMask1 ?? tr.rfidMask_1 ?? r.rfidMask1,
+        rfidMask2: tr.rfidMask2 ?? tr.rfidMask_2 ?? r.rfidMask2,
         captureSeconds: tr.captureSeconds ?? r.captureSeconds,
         captureHoldSeconds: tr.captureHoldSeconds ?? r.captureHoldSeconds,
         outOfCombatSeconds: tr.combat ?? r.outOfCombatSeconds,
@@ -1987,7 +1987,7 @@ export class WebLocalSession implements ISimulationSession {
         pendingHealDelaySeconds: tr.pendingHealDelay ?? r.pendingHealDelaySeconds,
         pendingHealAmount: tr.pendingHealAmount ?? r.pendingHealAmount,
         deliverySeconds: tr.delivery ?? r.deliverySeconds,
-        buffs: buffsByRobot.get(r.robotId) ?? r.buffs,
+        buffs: Array.isArray(tick.robotBuffs) ? (buffsByRobot.get(r.robotId) ?? []) : r.buffs,
       };
     });
 

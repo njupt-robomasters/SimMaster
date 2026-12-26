@@ -333,8 +333,8 @@ export function onRobotDeathState(
   victim.invulnerableFromReadBarRespawn = false;
   victim.respawnPowerBoostRemaining = 0;
   victim.canBuyHere = false;
-  victim.captureSeconds = 0;
-  victim.captureHoldSeconds = 0;
+  // RMUC 2027 §5.6.4.9 & Native OnRobotDeath: enemy fortress captureSeconds is retained
+  // (paused) for 3s after death via advanceFieldState, never cleared immediately on death.
   victim.healingAccumulator = 0;
   victim.buffs = victim.buffs.filter((b) => b.sourceCode === RefereeBuffSource.PowerRune);
 
