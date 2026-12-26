@@ -219,6 +219,7 @@ set(render_sources
     core/logger.cpp
     core/options.cpp
     core/props.cpp
+    core/prop_rpc.cpp
     core/props_mjcf.cpp
     ipc/hosted_session.cpp
     ipc/industrial.cpp
@@ -320,3 +321,13 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set_property(TARGET render PROPERTY COMPILE_WARNING_AS_ERROR ON)
+
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(render_prop_tests tests/prop_snapshot.cpp core/props.cpp core/prop_rpc.cpp core/props_mjcf.cpp)
+    target_include_directories(render_prop_tests PRIVATE core)
+    target_compile_features(render_prop_tests PRIVATE cxx_std_17)
+    set_property(TARGET render_prop_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    add_test(NAME render_prop_snapshot COMMAND render_prop_tests
+        "${SIMMASTER_REPO_ROOT}/assets/arenas/rmuc2027_7v7/physics/props.xml")
+endif()

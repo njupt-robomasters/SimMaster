@@ -12,7 +12,7 @@
  *                       Step / Auto Demo, and live mid-demo pose/joint overrides
  */
 
-import type { ArenaId, MatchSnapshot, RenderPropState } from '@/contracts';
+import type { ArenaId, CoreLightColors, MatchSnapshot, RenderPropState } from '@/contracts';
 import {
   FieldDevice,
   FieldOperation,
@@ -43,6 +43,13 @@ export type ArenaPropSpinDir = 'stop' | 'ccw' | 'cw';
 export const DEFAULT_OUTPOST_ANGULAR_SPEED_RAD_S = 0.8 * Math.PI;
 const OUTPOST_PROGRAMMATIC_BRAKE_SEC = 1.5;
 const SLIDE_RATE_PER_SEC = 0.5; // 2.0s full travel for Base petals & Station doors
+
+// The alignment scale is dark at rest, team-colored at the target and green once
+// aligned. Other active stages use white, with the blink/flow pattern set by stage.
+function coreLightColors(stage: number): CoreLightColors {
+  const scale = stage === 0 ? 0 : stage === 6 ? 1 : stage === 7 ? 3 : 4;
+  return [scale, 1, 1];
+}
 
 const DEVICE_BIT_INDEX: Readonly<Record<ArenaPropDeviceId, number>> = {
   base: 0,
@@ -1613,11 +1620,16 @@ export class ArenaPropController {
       blueBaseCrownOffsetMm: this.base[1].offsetMm,
       redOutpostAngleRad: this.outpost[0].angleRad,
       blueOutpostAngleRad: this.outpost[1].angleRad,
+      redOutpostAngularSpeedRadS: this.outpost[0].speedRadS * this.outpost[0].normalizedSpeed,
+      blueOutpostAngularSpeedRadS: this.outpost[1].speedRadS * this.outpost[1].normalizedSpeed,
+      redOutpostSpinning: this.outpost[0].spinning,
+      blueOutpostSpinning: this.outpost[1].spinning,
       redOutpostHp: redHpOutpost,
       blueOutpostHp: blueHpOutpost,
       redOutpostOwner: redOwner,
       blueOutpostOwner: blueOwner,
       powerRuneAngleRad,
+      powerRuneDirection: !this.energyRunning ? 0 : this.energyReverse ? -1 : 1,
       powerRuneLitMask,
       powerRuneLockedMask,
       powerRuneTeam,
@@ -1663,6 +1675,10 @@ export class ArenaPropController {
       blueCoreLevel: this.core[1].level,
       redCoreTargetDeg: this.core[0].targetDeg,
       blueCoreTargetDeg: this.core[1].targetDeg,
+      redCorePose: [...this.core[0].pose],
+      blueCorePose: [...this.core[1].pose],
+      redCoreColor: coreLightColors(this.core[0].stage),
+      blueCoreColor: coreLightColors(this.core[1].stage),
     };
   }
 

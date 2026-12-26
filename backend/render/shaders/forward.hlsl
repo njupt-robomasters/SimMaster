@@ -16,7 +16,7 @@ float4 TransparentPS(Vertex v):SV_Target {
         float2 relXZ=v.local.xz-axisXZ;
         float2 radXZ=safeUnit(float3(relXZ.x,0.,relXZ.y),float3(1,0,0)).xz;
         bool outerWall=dot(normal.xz,radXZ)>=0.;
-        float3 tcol=teamColor(team);
+        float3 tcol=teamColor(team)*smoothstep(0.,.14,towerState[team].z);
         if(!outerWall) {
             // Subtle back-wall optical depth inside the hollow crystal tube.
             float3 back=float3(.018,.024,.032)+tcol*(.55*lit+.28*bleed);

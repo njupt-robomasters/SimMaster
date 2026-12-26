@@ -376,6 +376,8 @@ export function buildMenuOrbitFrame(
     props: {
       redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 10000, blueBaseHp: 10000,
       redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
+      redOutpostAngularSpeedRadS: 0.8 * Math.PI, blueOutpostAngularSpeedRadS: 0.8 * Math.PI,
+      redOutpostSpinning: true, blueOutpostSpinning: true, powerRuneDirection: 1,
       redOutpostHp: 1000, blueOutpostHp: 1000, redOutpostOwner: 'red', blueOutpostOwner: 'blue',
       powerRuneAngleRad: (orbitSec * (Math.PI / 3)) % (Math.PI * 2), powerRuneLitMask: 0, powerRuneLockedMask: 0, powerRuneTeam: 'none',
       stationDoorOpenRed: 0, stationDoorOpenBlue: 0,

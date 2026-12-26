@@ -724,37 +724,6 @@ public sealed class RenderProcessManager : IAsyncDisposable
         }
     }
 
-    public async Task NotifyPropSyncAsync(SimPropSyncPayload? props, CancellationToken ct = default)
-    {
-        if (props is null || !_running || _stream is null)
-            return;
-        lock (_stateGate)
-        {
-            if (!_sceneReady) return;
-        }
-
-        try
-        {
-            var obj = new JsonObject
-            {
-                ["redBaseOpening"] = Math.Clamp(props.RedBaseOpening, 0.0, 1.0),
-                ["blueBaseOpening"] = Math.Clamp(props.BlueBaseOpening, 0.0, 1.0),
-                ["redBaseOffsetMm"] = Math.Clamp(props.RedBaseCrownOffsetMm, -280.0, 280.0),
-                ["blueBaseOffsetMm"] = Math.Clamp(props.BlueBaseCrownOffsetMm, -280.0, 280.0),
-                ["redOutpostAngle"] = props.RedOutpostAngleRad,
-                ["blueOutpostAngle"] = props.BlueOutpostAngleRad,
-                ["runeAngle"] = props.PowerRuneAngleRad,
-                ["redStationDoor"] = Math.Clamp(props.StationDoorOpenRed, 0.0, 1.0),
-                ["blueStationDoor"] = Math.Clamp(props.StationDoorOpenBlue, 0.0, 1.0),
-            };
-            await SendNotificationUnlockedAsync("props.setState", obj, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warn("RENDER", $"Prop sync notification failed: {ex.Message}");
-        }
-    }
-
     private async Task DrainFrameQueueAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -890,14 +859,15 @@ public sealed class RenderProcessManager : IAsyncDisposable
             }
         }
 
-        // 5. Arena props state (base, outpost, power rune, dart station)
+        // 5. Commit deduplication only after delivery, so a failed final stop can be retried.
+        string? pendingPropsSignature = null;
         if (frame.TryGetProperty("props", out var propsEl) && propsEl.ValueKind == JsonValueKind.Object)
         {
-            var propsParams = BuildPropsSetStateJson(propsEl);
+            var propsParams = RenderPropProtocol.BuildPropsSetStateJson(propsEl);
             var sig = propsParams.ToJsonString();
             if (!string.Equals(sig, _lastPropsSignature, StringComparison.Ordinal))
             {
-                _lastPropsSignature = sig;
+                pendingPropsSignature = sig;
                 batch.Add(("props.setState", propsParams));
             }
         }
@@ -934,7 +904,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
         if (batch.Count > 0)
         {
-            await SendNotificationsBatchUnlockedAsync(batch, ct).ConfigureAwait(false);
+            bool delivered = await SendNotificationsBatchUnlockedAsync(batch, ct).ConfigureAwait(false);
+            if (delivered && pendingPropsSignature is not null && !ct.IsCancellationRequested)
+                _lastPropsSignature = pendingPropsSignature;
         }
     }
 
@@ -1150,56 +1122,6 @@ public sealed class RenderProcessManager : IAsyncDisposable
         return (obj, obj.ToJsonString(), restingSlot);
     }
 
-    private static JsonObject BuildPropsSetStateJson(JsonElement props)
-    {
-        var obj = new JsonObject();
-        if (props.TryGetProperty("redBaseHp", out var v) && v.TryGetInt32(out var iv)) obj["redBaseHp"] = Math.Clamp(iv, 0, 10000);
-        if (props.TryGetProperty("blueBaseHp", out v) && v.TryGetInt32(out iv)) obj["blueBaseHp"] = Math.Clamp(iv, 0, 10000);
-        if (props.TryGetProperty("redBaseOpening", out v) && v.TryGetDouble(out var dv) && double.IsFinite(dv)) obj["redBaseOpening"] = Math.Clamp(dv, 0.0, 1.0);
-        if (props.TryGetProperty("blueBaseOpening", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueBaseOpening"] = Math.Clamp(dv, 0.0, 1.0);
-        if (props.TryGetProperty("redBaseCrownOffsetMm", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["redBaseOffsetMm"] = Math.Clamp(dv, -280.0, 280.0);
-        if (props.TryGetProperty("blueBaseCrownOffsetMm", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueBaseOffsetMm"] = Math.Clamp(dv, -280.0, 280.0);
-        if (props.TryGetProperty("redOutpostHp", out v) && v.TryGetInt32(out iv)) obj["redOutpostHp"] = Math.Clamp(iv, 0, 1000);
-        if (props.TryGetProperty("blueOutpostHp", out v) && v.TryGetInt32(out iv)) obj["blueOutpostHp"] = Math.Clamp(iv, 0, 1000);
-        if (props.TryGetProperty("redOutpostAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["redOutpostAngle"] = dv;
-        if (props.TryGetProperty("blueOutpostAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv)) obj["blueOutpostAngle"] = dv;
-        if (props.TryGetProperty("redOutpostOwner", out v) && v.ValueKind == JsonValueKind.String)
-            obj["redOutpostColor"] = string.Equals(v.GetString(), "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        if (props.TryGetProperty("blueOutpostOwner", out v) && v.ValueKind == JsonValueKind.String)
-            obj["blueOutpostColor"] = string.Equals(v.GetString(), "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        if (props.TryGetProperty("stationDoorOpenRed", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
-            obj["redStationDoor"] = Math.Clamp(dv, 0.0, 1.0);
-        if (props.TryGetProperty("stationDoorOpenBlue", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
-            obj["blueStationDoor"] = Math.Clamp(dv, 0.0, 1.0);
-
-        if (props.TryGetProperty("powerRuneAngleRad", out v) && v.TryGetDouble(out dv) && double.IsFinite(dv))
-        {
-            obj["runeAngle"] = dv;
-            obj["runeDirection"] = 0;
-            var runeTeam = props.TryGetProperty("powerRuneTeam", out var rtEl) && rtEl.ValueKind == JsonValueKind.String
-                ? rtEl.GetString()
-                : "none";
-            int litMask = props.TryGetProperty("powerRuneLitMask", out var lmEl) && lmEl.TryGetInt32(out var lmv) ? lmv : 0;
-            int lockedMask = props.TryGetProperty("powerRuneLockedMask", out var lkmEl) && lkmEl.TryGetInt32(out var lkmv) ? lkmv : 0;
-            bool largeMode = props.TryGetProperty("powerRuneLargeMode", out var lgEl) && lgEl.ValueKind == JsonValueKind.True;
-            int progress = props.TryGetProperty("powerRuneProgress", out var pgEl) && pgEl.TryGetInt32(out var pgv) ? pgv : 0;
-
-            bool isRed = string.Equals(runeTeam, "red", StringComparison.OrdinalIgnoreCase);
-            bool isBlue = string.Equals(runeTeam, "blue", StringComparison.OrdinalIgnoreCase);
-            obj["redRuneStage"] = isRed ? (lockedMask == 31 ? 2 : (litMask != 0 || lockedMask != 0 ? 1 : 0)) : 0;
-            obj["blueRuneStage"] = isBlue ? (lockedMask == 31 ? 2 : (litMask != 0 || lockedMask != 0 ? 1 : 0)) : 0;
-            obj["redRuneMask"] = isRed ? litMask : 0;
-            obj["blueRuneMask"] = isBlue ? litMask : 0;
-            obj["redRuneCompleted"] = isRed ? lockedMask : 0;
-            obj["blueRuneCompleted"] = isBlue ? lockedMask : 0;
-            obj["redRuneGroups"] = isRed ? progress : 0;
-            obj["blueRuneGroups"] = isBlue ? progress : 0;
-            obj["redRuneLarge"] = isRed && largeMode;
-            obj["blueRuneLarge"] = isBlue && largeMode;
-        }
-        return obj;
-    }
-
     private static bool TryReadVec3(JsonElement parent, string propName, out (double X, double Y, double Z) vec)
     {
         vec = (0.0, 0.0, 0.0);
@@ -1397,6 +1319,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         {
             ["protocolVersion"] = JsonRpcFraming.ProtocolVersion,
             ["sessionToken"] = sessionToken,
+            ["authoritativeProps"] = true,
             ["width"] = width,
             ["height"] = height,
             ["arenaId"] = arenaId,
@@ -1648,12 +1571,12 @@ public sealed class RenderProcessManager : IAsyncDisposable
         catch { }
     }
 
-    private async Task SendNotificationsBatchUnlockedAsync(
+    private async Task<bool> SendNotificationsBatchUnlockedAsync(
         IReadOnlyList<(string Method, JsonObject Params)> notifications,
         CancellationToken ct)
     {
         var stream = _stream;
-        if (stream is null || notifications.Count == 0) return;
+        if (stream is null || notifications.Count == 0) return false;
 
         using var ms = new MemoryStream(notifications.Count * 256);
         var lenPrefix = new byte[4];
@@ -1676,9 +1599,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
         await _writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var activeStream = _stream;
-            if (activeStream is null) return;
-            await activeStream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+            if (stream != _stream) return false;
+            await stream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+            return true;
         }
         finally
         {

@@ -82,6 +82,8 @@ struct PropState {
     double time = 0;
     bool energyRunning = true, energyBig = false, reverse = false;
     double angle = 0, energyTime = 0;
+    // Complete frontend snapshots own all mechanical motion, even between identical frames.
+    bool authoritative = false;
     bool authoritativeRune = false;
     double runeAmplitude = 0, runeFrequency = 0;
     double phaseError = 0, timeError = 0;

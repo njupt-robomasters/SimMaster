@@ -158,11 +158,13 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         const auto &core = props.core[team];
         const auto &station = props.station[team];
         f.energyState[team] = {float(energy.stage), float(energy.mask), float(energy.completed), float(energy.progress)};
-        f.deviceLights[team] = {1.f, 1.f, float(station.status), 1.f};
+        // Same smooth open thresholds as the Web dart-station chamber light.
+        const float door = std::clamp((float(station.door) - .04f) / .41f, 0.f, 1.f);
+        f.deviceLights[team] = {1.f, 1.f, float(station.status), door * door * (3.f - 2.f * door)};
         unsigned packed = 0;
         for (unsigned index = 0; index < 5; ++index) packed |= unsigned(energy.blades[index]) << (3 * index);
         f.bladeState[team] = {float(packed), float(energy.custom ? energy.center : (props.authoritativeRune ? energy.large : props.energyBig)), float(energy.custom), float(outpost.hp > 0)};
-        f.towerState[team] = {float(base.hp) / 10000.f, float(outpost.hp) / 1000.f, 1.f, 1.f};
+        f.towerState[team] = {float(base.hp) / 10000.f, float(outpost.hp) / 1000.f, float(base.opening), 1.f};
         f.coreState[team] = {float(core.stage), float(Core::tick(core.target)), float(Core::tick(core.value[Core::Roll])), float(core.level)};
         for (unsigned i = 0; i < 3; ++i)
             f.overrides[team][i] = float(core.mode[i] + 8 * (core.color[i] == 1 ? team + 1 : core.color[i] == 2 ? 2 - team : core.color[i]));
