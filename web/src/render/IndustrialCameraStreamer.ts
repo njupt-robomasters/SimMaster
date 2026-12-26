@@ -42,12 +42,159 @@ export interface HiddenObjectRecord {
   prevVisible: boolean;
 }
 
+export interface WebGpuBufferLike {
+  mapAsync: (mode: number) => Promise<void>;
+  getMappedRange: (offset?: number, size?: number) => ArrayBuffer;
+  unmap: () => void;
+  destroy: () => void;
+}
+
+export interface WebGpuCommandEncoderLike {
+  copyTextureToBuffer: (
+    source: { texture: unknown; origin?: { x: number; y: number; z: number } },
+    destination: {
+      buffer: unknown;
+      offset?: number;
+      bytesPerRow: number;
+      rowsPerImage?: number;
+    },
+    copySize: { width: number; height: number; depthOrArrayLayers?: number },
+  ) => void;
+  finish: () => unknown;
+}
+
+export interface WebGpuDeviceLike {
+  createBuffer: (desc: { size: number; usage: number; label?: string }) => WebGpuBufferLike;
+  createCommandEncoder: (desc?: { label?: string }) => WebGpuCommandEncoderLike;
+  queue: {
+    submit: (commandBuffers: unknown[]) => void;
+  };
+}
+
+export interface WebGpuBackendTextureDataLike {
+  texture?: { format?: string };
+  textureDescriptorGPU?: { format?: string };
+  format?: string;
+}
+
+export interface WebGpuBackendLike {
+  isWebGPUBackend?: boolean;
+  device?: WebGpuDeviceLike;
+  get?: (object: unknown) => WebGpuBackendTextureDataLike | undefined;
+}
+
+export interface WebGpuCopyLayout {
+  unpaddedBytesPerRow: number;
+  bytesPerRow: number;
+  bufferSize: number;
+}
+
+export interface WebGpuTexelFormatInfo {
+  bytesPerTexel: number;
+  kind: 'u8' | 'u16' | 'f32';
+  isBgra: boolean;
+}
+
+const GPU_BUFFER_USAGE_MAP_READ =
+  typeof GPUBufferUsage !== 'undefined' ? GPUBufferUsage.MAP_READ : 0x0001;
+const GPU_BUFFER_USAGE_COPY_DST =
+  typeof GPUBufferUsage !== 'undefined' ? GPUBufferUsage.COPY_DST : 0x0008;
+const GPU_MAP_MODE_READ = typeof GPUMapMode !== 'undefined' ? GPUMapMode.READ : 0x0001;
+
+/**
+ * Compute WebGPU-spec-compliant 256-byte aligned row stride and minimum staging buffer size
+ * for `GPUCommandEncoder.copyTextureToBuffer`.
+ * Works around three@0.175.0 `WebGPUTextureUtils.copyTextureToBuffer` allocating only
+ * `width * height * bytesPerTexel` (which fails WebGPU validation for widths like 1440 or 800
+ * where `width * bytesPerTexel` is not divisible by 256, leaving readback buffers zero-filled).
+ */
+export function computeWebGpuCopyLayout(
+  width: number,
+  height: number,
+  bytesPerTexel: number,
+): WebGpuCopyLayout {
+  const unpaddedBytesPerRow = width * bytesPerTexel;
+  const bytesPerRow = Math.ceil(unpaddedBytesPerRow / 256) * 256;
+  const bufferSize = bytesPerRow * height;
+  return { unpaddedBytesPerRow, bytesPerRow, bufferSize };
+}
+
+/** Resolve bytes-per-texel and element kind from a WebGPU texture format or Three.js texture type. */
+export function resolveWebGpuTexelFormat(
+  gpuFormat: string | undefined,
+  textureType: THREE.TextureDataType,
+): WebGpuTexelFormatInfo {
+  switch (gpuFormat) {
+    case 'rgba8unorm':
+    case 'rgba8unorm-srgb':
+    case 'rgba8uint':
+      return { bytesPerTexel: 4, kind: 'u8', isBgra: false };
+    case 'bgra8unorm':
+    case 'bgra8unorm-srgb':
+      return { bytesPerTexel: 4, kind: 'u8', isBgra: true };
+    case 'rgba16float':
+    case 'rgba16uint':
+      return { bytesPerTexel: 8, kind: 'u16', isBgra: false };
+    case 'rgba32float':
+      return { bytesPerTexel: 16, kind: 'f32', isBgra: false };
+    default:
+      if (textureType === THREE.FloatType) {
+        return { bytesPerTexel: 16, kind: 'f32', isBgra: false };
+      }
+      if (textureType === THREE.HalfFloatType) {
+        return { bytesPerTexel: 8, kind: 'u16', isBgra: false };
+      }
+      return { bytesPerTexel: 4, kind: 'u8', isBgra: false };
+  }
+}
+
+/**
+ * Unpack 256-byte row-aligned WebGPU `copyTextureToBuffer` bytes into a tightly packed
+ * destination buffer (`width * height * bytesPerTexel`), optionally swapping BGRA -> RGBA.
+ */
+export function unpackAlignedWebGpuRows(
+  srcBytes: Uint8Array,
+  dstBytes: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+  bytesPerTexel: number,
+  bytesPerRow: number,
+  swapBgra = false,
+): void {
+  if (width <= 0 || height <= 0 || bytesPerTexel <= 0) return;
+  const unpaddedRowBytes = width * bytesPerTexel;
+  const requiredSrcBytes = bytesPerRow * (height - 1) + unpaddedRowBytes;
+  if (srcBytes.byteLength < requiredSrcBytes || dstBytes.byteLength < unpaddedRowBytes * height) {
+    return;
+  }
+
+  if (!swapBgra && bytesPerRow === unpaddedRowBytes) {
+    dstBytes.set(srcBytes.subarray(0, unpaddedRowBytes * height), 0);
+    return;
+  }
+
+  for (let y = 0; y < height; y++) {
+    const srcOffset = y * bytesPerRow;
+    const dstOffset = y * unpaddedRowBytes;
+    if (!swapBgra) {
+      dstBytes.set(srcBytes.subarray(srcOffset, srcOffset + unpaddedRowBytes), dstOffset);
+    } else {
+      for (let i = 0; i < unpaddedRowBytes; i += 4) {
+        dstBytes[dstOffset + i] = srcBytes[srcOffset + i + 2];
+        dstBytes[dstOffset + i + 1] = srcBytes[srcOffset + i + 1];
+        dstBytes[dstOffset + i + 2] = srcBytes[srcOffset + i];
+        dstBytes[dstOffset + i + 3] = srcBytes[srcOffset + i + 3];
+      }
+    }
+  }
+}
+
 export interface WebGpuOffscreenCaptureHandle {
   canvas: HTMLCanvasElement;
   renderer: {
     toneMapping: THREE.ToneMapping;
     toneMappingExposure: number;
-    backend?: { isWebGPUBackend?: boolean };
+    backend?: WebGpuBackendLike;
     getRenderTarget?: () => THREE.RenderTarget | null;
     setRenderTarget?: (target: THREE.RenderTarget | null) => void;
     render: (scene: THREE.Scene, camera: THREE.Camera) => unknown;
@@ -275,16 +422,22 @@ export function toneMapLinearHdrToSrgbRgba(
   height: number,
   flipY: boolean,
   params: IndustrialGradingParams,
+  srcRowStrideElems?: number,
 ): void {
+  if (width <= 0 || height <= 0) return;
   const rowElems = width * 4;
-  if (src.length < rowElems * height || dst.length < rowElems * height) return;
+  const strideElems =
+    srcRowStrideElems !== undefined && srcRowStrideElems >= rowElems
+      ? srcRowStrideElems
+      : rowElems;
+  if (src.length < strideElems * (height - 1) + rowElems || dst.length < rowElems * height) return;
 
   const isHalfFloat = src instanceof Uint16Array;
   const isByte = src instanceof Uint8Array || src instanceof Uint8ClampedArray;
   const invByte = 1 / 255;
 
   for (let y = 0; y < height; y++) {
-    const srcRow = (flipY ? height - 1 - y : y) * rowElems;
+    const srcRow = (flipY ? height - 1 - y : y) * strideElems;
     const dstRow = y * rowElems;
     for (let i = 0; i < rowElems; i += 4) {
       let r: number;
@@ -471,6 +624,10 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private webGpuPostPassFailed = false;
   private webGpuPostPassSeq = 0;
   private webGpuOffscreenFailed = false;
+  private webGpuReadbackBuffer: WebGpuBufferLike | null = null;
+  private webGpuReadbackBufferSize = 0;
+  private webGpuReadbackBufferDevice: WebGpuDeviceLike | null = null;
+  private webGpuReadbackBufferInUse = false;
 
   private pixelBuf: Uint8Array | null = null;
   private flippedBuf: Uint8ClampedArray | null = null;
@@ -675,13 +832,19 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.ensureCaptureBuffers(w, h, true);
     const r = handle.renderer;
     const isRealWebGpuBackend = r.backend?.isWebGPUBackend === true;
+    const hasDirectWebGpuReadback =
+      isRealWebGpuBackend &&
+      Boolean(r.backend?.device) &&
+      typeof r.backend?.get === 'function';
+    const canReadOffscreen =
+      hasDirectWebGpuReadback || typeof r.readRenderTargetPixelsAsync === 'function';
 
     // Prefer native WebGPU offscreen HalfFloatType RenderTarget + post-pass/async readback
     if (
       !this.webGpuOffscreenFailed &&
       this.webGpuHdrTarget &&
       typeof r.setRenderTarget === 'function' &&
-      typeof r.readRenderTargetPixelsAsync === 'function'
+      canReadOffscreen
     ) {
       if (isRealWebGpuBackend && !this.webGpuPostPassFailed) {
         this.ensureWebGpuPostPass(this.webGpuHdrTarget.texture);
@@ -737,50 +900,118 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       if (!this.webGpuOffscreenFailed) {
         const epoch = this.captureEpoch;
         this.encodingInFlight = true;
-        void r
-          .readRenderTargetPixelsAsync(readTarget, 0, 0, w, h)
-          .then((view) => {
-            if (
-              this.disposed ||
-              epoch !== this.captureEpoch ||
-              !this.flippedBuf ||
-              this.config.width !== w ||
-              this.config.height !== h
-            ) {
-              if (epoch === this.captureEpoch) {
+
+        // Direct aligned WebGPU staging readback: bypasses three@0.175.0 copyTextureToBuffer's
+        // under-allocated buffer bug (solid-black frames when width * bytesPerTexel % 256 !== 0,
+        // e.g. 1440x1080 rgba8unorm) and eliminates per-frame unmapped GPUBuffer VRAM leaks.
+        const directReadPromise = hasDirectWebGpuReadback
+          ? this.tryReadWebGpuRenderTargetAligned(
+              r.backend!,
+              readTarget,
+              w,
+              h,
+              usedGpuPostPass,
+              grading,
+              epoch,
+            )
+          : null;
+
+        if (directReadPromise) {
+          void directReadPromise
+            .then((ready) => {
+              if (!ready || this.disposed || epoch !== this.captureEpoch) {
+                if (epoch === this.captureEpoch) {
+                  this.encodingInFlight = false;
+                }
+                return;
+              }
+              const handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
+              if (!handedOffAsync && epoch === this.captureEpoch) {
                 this.encodingInFlight = false;
               }
-              return;
-            }
-            let handedOffAsync = false;
-            if (usedGpuPostPass) {
-              const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-              // WebGPU RenderTarget readback is top-down (no vertical flip)
-              handedOffAsync = this.processLdrRgbaRowsAndEmit(
-                bytes,
-                false,
-                w,
-                h,
-                nowMs,
-                timestampNs,
-              );
-            } else {
-              const hdrView = normalizeHdrReadbackView(view, w, h);
-              toneMapLinearHdrToSrgbRgba(hdrView, this.flippedBuf, w, h, false, grading);
-              handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
-            }
-            if (!handedOffAsync && epoch === this.captureEpoch) {
+            })
+            .catch(() => {
+              if (this.disposed || epoch !== this.captureEpoch) {
+                return;
+              }
+              this.webGpuOffscreenFailed = true;
               this.encodingInFlight = false;
-            }
-          })
-          .catch(() => {
-            if (this.disposed || epoch !== this.captureEpoch) {
-              return;
-            }
-            this.webGpuOffscreenFailed = true;
-            this.encodingInFlight = false;
-          });
-        return;
+            });
+          return;
+        }
+
+        if (typeof r.readRenderTargetPixelsAsync === 'function') {
+          void r
+            .readRenderTargetPixelsAsync(readTarget, 0, 0, w, h)
+            .then((view) => {
+              if (
+                this.disposed ||
+                epoch !== this.captureEpoch ||
+                !this.flippedBuf ||
+                this.config.width !== w ||
+                this.config.height !== h
+              ) {
+                if (epoch === this.captureEpoch) {
+                  this.encodingInFlight = false;
+                }
+                return;
+              }
+              let handedOffAsync = false;
+              if (usedGpuPostPass) {
+                const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+                const ldrLayout = computeWebGpuCopyLayout(w, h, 4);
+                if (
+                  ldrLayout.bytesPerRow > ldrLayout.unpaddedBytesPerRow &&
+                  bytes.byteLength >= ldrLayout.bytesPerRow * (h - 1) + ldrLayout.unpaddedBytesPerRow
+                ) {
+                  unpackAlignedWebGpuRows(bytes, this.flippedBuf, w, h, 4, ldrLayout.bytesPerRow);
+                  handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
+                } else {
+                  // WebGPU RenderTarget readback is top-down (no vertical flip)
+                  handedOffAsync = this.processLdrRgbaRowsAndEmit(
+                    bytes,
+                    false,
+                    w,
+                    h,
+                    nowMs,
+                    timestampNs,
+                  );
+                }
+              } else {
+                const hdrView = normalizeHdrReadbackView(view, w, h);
+                const hdrBytesPerTexel = hdrView.BYTES_PER_ELEMENT * 4;
+                const hdrLayout = computeWebGpuCopyLayout(w, h, hdrBytesPerTexel);
+                const srcStrideElems =
+                  hdrLayout.bytesPerRow > hdrLayout.unpaddedBytesPerRow &&
+                  view.byteLength >= hdrLayout.bytesPerRow * (h - 1) + hdrLayout.unpaddedBytesPerRow
+                    ? hdrLayout.bytesPerRow / hdrView.BYTES_PER_ELEMENT
+                    : undefined;
+                toneMapLinearHdrToSrgbRgba(
+                  hdrView,
+                  this.flippedBuf,
+                  w,
+                  h,
+                  false,
+                  grading,
+                  srcStrideElems,
+                );
+                handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
+              }
+              if (!handedOffAsync && epoch === this.captureEpoch) {
+                this.encodingInFlight = false;
+              }
+            })
+            .catch(() => {
+              if (this.disposed || epoch !== this.captureEpoch) {
+                return;
+              }
+              this.webGpuOffscreenFailed = true;
+              this.encodingInFlight = false;
+            });
+          return;
+        }
+
+        this.encodingInFlight = false;
       }
     }
 
@@ -1287,6 +1518,176 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.postCamera = null;
   }
 
+  private acquireWebGpuReadbackBuffer(
+    device: WebGpuDeviceLike,
+    requiredSize: number,
+  ): { buffer: WebGpuBufferLike; pooled: boolean } {
+    if (this.webGpuReadbackBufferInUse) {
+      return {
+        buffer: device.createBuffer({
+          label: 'SimMaster.IndustrialCamReadbackTemp',
+          size: requiredSize,
+          usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ,
+        }),
+        pooled: false,
+      };
+    }
+
+    if (
+      this.webGpuReadbackBuffer &&
+      this.webGpuReadbackBufferDevice === device &&
+      this.webGpuReadbackBufferSize >= requiredSize &&
+      this.webGpuReadbackBufferSize <= requiredSize * 1.5
+    ) {
+      this.webGpuReadbackBufferInUse = true;
+      return { buffer: this.webGpuReadbackBuffer, pooled: true };
+    }
+
+    if (this.webGpuReadbackBuffer) {
+      try {
+        this.webGpuReadbackBuffer.destroy();
+      } catch {
+        // ignore already-destroyed GPUBuffer
+      }
+      this.webGpuReadbackBuffer = null;
+      this.webGpuReadbackBufferSize = 0;
+      this.webGpuReadbackBufferDevice = null;
+    }
+
+    const buffer = device.createBuffer({
+      label: 'SimMaster.IndustrialCamReadback',
+      size: requiredSize,
+      usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ,
+    });
+    this.webGpuReadbackBuffer = buffer;
+    this.webGpuReadbackBufferSize = requiredSize;
+    this.webGpuReadbackBufferDevice = device;
+    this.webGpuReadbackBufferInUse = true;
+    return { buffer, pooled: true };
+  }
+
+  private tryReadWebGpuRenderTargetAligned(
+    backend: WebGpuBackendLike,
+    readTarget: THREE.RenderTarget,
+    w: number,
+    h: number,
+    usedGpuPostPass: boolean,
+    grading: IndustrialGradingParams,
+    epoch: number,
+  ): Promise<boolean> | null {
+    const device = backend.device;
+    if (!device || typeof backend.get !== 'function') return null;
+
+    const textureData = backend.get(readTarget.texture);
+    const textureGPU = textureData?.texture;
+    if (!textureGPU) return null;
+
+    const gpuFormat =
+      textureData.textureDescriptorGPU?.format ?? textureData.format ?? textureGPU.format;
+    const fmt = resolveWebGpuTexelFormat(gpuFormat, readTarget.texture.type);
+    const layout = computeWebGpuCopyLayout(w, h, fmt.bytesPerTexel);
+
+    const { buffer: readBuf, pooled } = this.acquireWebGpuReadbackBuffer(device, layout.bufferSize);
+    const releaseBuffer = () => {
+      if (pooled && this.webGpuReadbackBuffer === readBuf) {
+        this.webGpuReadbackBufferInUse = false;
+      } else {
+        try {
+          readBuf.destroy();
+        } catch {
+          // ignore already-destroyed GPUBuffer
+        }
+      }
+    };
+
+    try {
+      const encoder = device.createCommandEncoder({ label: 'SimMaster.IndustrialCamCopy' });
+      encoder.copyTextureToBuffer(
+        { texture: textureGPU, origin: { x: 0, y: 0, z: 0 } },
+        { buffer: readBuf, offset: 0, bytesPerRow: layout.bytesPerRow, rowsPerImage: h },
+        { width: w, height: h, depthOrArrayLayers: 1 },
+      );
+      device.queue.submit([encoder.finish()]);
+    } catch (err) {
+      releaseBuffer();
+      return Promise.reject(err);
+    }
+
+    return (async () => {
+      let mapped = false;
+      try {
+        await readBuf.mapAsync(GPU_MAP_MODE_READ);
+        mapped = true;
+        if (
+          this.disposed ||
+          epoch !== this.captureEpoch ||
+          !this.flippedBuf ||
+          this.config.width !== w ||
+          this.config.height !== h
+        ) {
+          return false;
+        }
+
+        const mappedRange = readBuf.getMappedRange(0, layout.bufferSize);
+        if (usedGpuPostPass && fmt.kind === 'u8') {
+          const srcBytes = new Uint8Array(mappedRange, 0, layout.bufferSize);
+          unpackAlignedWebGpuRows(
+            srcBytes,
+            this.flippedBuf,
+            w,
+            h,
+            fmt.bytesPerTexel,
+            layout.bytesPerRow,
+            fmt.isBgra,
+          );
+        } else if (fmt.kind === 'f32') {
+          const f32 = new Float32Array(mappedRange, 0, layout.bufferSize / 4);
+          toneMapLinearHdrToSrgbRgba(
+            f32,
+            this.flippedBuf,
+            w,
+            h,
+            false,
+            grading,
+            layout.bytesPerRow / 4,
+          );
+        } else if (fmt.kind === 'u16') {
+          const u16 = new Uint16Array(mappedRange, 0, layout.bufferSize / 2);
+          toneMapLinearHdrToSrgbRgba(
+            u16,
+            this.flippedBuf,
+            w,
+            h,
+            false,
+            grading,
+            layout.bytesPerRow / 2,
+          );
+        } else {
+          const u8 = new Uint8Array(mappedRange, 0, layout.bufferSize);
+          toneMapLinearHdrToSrgbRgba(
+            u8,
+            this.flippedBuf,
+            w,
+            h,
+            false,
+            grading,
+            layout.bytesPerRow,
+          );
+        }
+        return true;
+      } finally {
+        if (mapped) {
+          try {
+            readBuf.unmap();
+          } catch {
+            // ignore if buffer was destroyed during resize/dispose
+          }
+        }
+        releaseBuffer();
+      }
+    })();
+  }
+
   private disposeCaptureBuffers(): void {
     this.captureEpoch++;
     this.encodingInFlight = false;
@@ -1294,6 +1695,18 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.webGpuPostPassLoading = false;
     this.webGpuPostPass?.dispose();
     this.webGpuPostPass = null;
+
+    if (this.webGpuReadbackBuffer) {
+      try {
+        this.webGpuReadbackBuffer.destroy();
+      } catch {
+        // ignore already-destroyed GPUBuffer
+      }
+      this.webGpuReadbackBuffer = null;
+      this.webGpuReadbackBufferSize = 0;
+      this.webGpuReadbackBufferDevice = null;
+      this.webGpuReadbackBufferInUse = false;
+    }
 
     this.hdrRenderTarget?.dispose();
     this.hdrRenderTarget = null;
