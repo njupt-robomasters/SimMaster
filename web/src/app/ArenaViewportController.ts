@@ -6,6 +6,7 @@ import {
 } from '@/contracts';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { McuHilPosePayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
 import {
   createRenderBackendAsync,
@@ -38,7 +39,14 @@ let lastConfirmedWorkingBackendId: RenderBackendId | null = null;
 const failedBackendsSinceSuccess = new Set<RenderBackendId>();
 
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
-  1: '1 第一人称 (FPV)', 2: '2 第三人称 (TPV)', 3: '3 导播视角', 4: '4 俯视视角', 5: '5 自由飞行',
+  1: '第一人称 (FPV)', 2: '第三人称 (TPV)', 3: '导播视角', 4: '俯视视角', 5: '自由视角',
+};
+
+const RENDER_BACKEND_LABELS: Record<RenderBackendId, string> = {
+  'three-webgpu': 'WebGPU',
+  'three-webgl2': 'WebGL2',
+  'simrender-shm': '本地渲染器',
+  'wgpu-native': 'WebGPU 原生',
 };
 
 const PENALTY_ROLE_LABELS: Record<number, string> = {
@@ -1788,11 +1796,18 @@ export class ArenaViewportController {
         failedBackendsSinceSuccess.add(backendId);
         const rollbackTarget = this.resolveRollbackBackendId(backendId);
         const st = useAppStore.getState();
+        const localizedErr = localizeRuntimeError(err, '请检查显卡驱动或刷新页面');
         if (rollbackTarget) {
-          st.pushToast('error', `渲染后端切换失败，已回退至 ${rollbackTarget}: ${errMsg}`);
+          const targetLabel = RENDER_BACKEND_LABELS[rollbackTarget] ?? rollbackTarget;
+          st.pushToast(
+            'error',
+            `渲染切换失败，已回退至 ${targetLabel}（${localizedErr}）`,
+            4800,
+            'render:backend-error',
+          );
           st.setActiveRenderBackendId(rollbackTarget);
         } else {
-          st.pushToast('error', `渲染后端初始化失败: ${errMsg}`);
+          st.pushToast('error', `渲染初始化失败：${localizedErr}`, 4800, 'render:backend-error');
           st.setRenderStats({ ...st.renderStats, fps: 0, frameTimeMs: 0 });
           this.commitVisualReady(st.arenaId, st.venueId);
         }

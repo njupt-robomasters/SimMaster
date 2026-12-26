@@ -1,6 +1,7 @@
 import type { ArenaId, AssetLoadProgress, CameraMode, VenueId } from '@/contracts';
 import { assetManager, type AssetManager, type BundleLoadResult } from '@/assets';
 import { audioManager, readPersistedAudioSettings } from '@/audio';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
 import {
@@ -803,7 +804,9 @@ export class SimMasterRuntime {
       if ((err as Error)?.name !== 'AbortError') {
         const msg = err instanceof Error ? err.message : String(err);
         offlineLogger.error('ARENA', `Failed to enter arena: ${msg}`);
-        useAppStore.getState().pushToast('error', `进入赛场失败: ${msg}`);
+        useAppStore
+          .getState()
+          .pushToast('error', `进入赛场失败：${localizeRuntimeError(err, '请稍后重试')}`);
       }
     } finally {
       this.resolveArenaSwitchSession();

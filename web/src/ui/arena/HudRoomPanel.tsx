@@ -262,10 +262,10 @@ export function HudRoomPanel({
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(val);
       setCopiedKey(key);
-      pushToast('success', toastMessage ?? `已复制${label}`);
+      pushToast('success', toastMessage ?? `已复制${label}`, 2200, `room:copy:${key}`);
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
     } catch {
-      pushToast('info', `${label}: ${val}`);
+      pushToast('info', `${label}：${val}`, 3200, `room:copy:${key}`);
     }
   };
 
@@ -375,14 +375,14 @@ export function HudRoomPanel({
       activeMultiplayer?.updateStartingFormations?.(nextAll, targetTeam);
       if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
       if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
-      pushToast('info', '已恢复默认出生阵型排布');
+      pushToast('info', '已恢复默认出生排布', 2400, 'room:formation');
       return;
     }
     const nextAll = activeSession.resetTeamFormation(targetTeam);
     if (!targetTeam || targetTeam === 'red') onFormationChange?.('red', nextAll.red);
     if (!targetTeam || targetTeam === 'blue') onFormationChange?.('blue', nextAll.blue);
     syncFormationsToRoom(nextAll);
-    pushToast('info', '已恢复默认出生阵型排布');
+    pushToast('info', '已恢复默认出生排布', 2400, 'room:formation');
   };
 
   const handleToggleAdmin = (peerId: string, nextAdmin: boolean) => {
@@ -397,7 +397,12 @@ export function HudRoomPanel({
     }
     onToggleAdmin?.(peerId, nextAdmin);
     syncRulesToCommands({ ...lobbyRules });
-    pushToast('info', nextAdmin ? `已将 ${target.displayName} 设为管理员` : `已撤销 ${target.displayName} 管理员权限`);
+    pushToast(
+      'info',
+      nextAdmin ? `已将 ${target.displayName} 设为管理员` : `已撤销 ${target.displayName} 管理员权限`,
+      3000,
+      `room:admin:${target.peerId}`,
+    );
   };
 
   const handleTransferHost = (peerId: string) => {
@@ -430,7 +435,7 @@ export function HudRoomPanel({
     }
     if (roomMembers.length > 0) setRoomMembers(roomMembers.filter((m) => m.peerId !== peerId));
     if (selectedPeerId === peerId) setSelectedPeerId(null);
-    pushToast('info', `已将 ${target.displayName} 移出房间`);
+    pushToast('warning', `已将 ${target.displayName} 移出房间`, 3000, `room:kick:${peerId}`);
   };
 
   const handleKickBatch = (spectatorsOnly: boolean) => {
@@ -446,7 +451,12 @@ export function HudRoomPanel({
     const ids = new Set(targetIds);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.filter((m) => !ids.has(m.peerId)));
     if (selectedPeerId && ids.has(selectedPeerId)) setSelectedPeerId(null);
-    pushToast('info', spectatorsOnly ? `已移除 ${targetIds.length} 名普通观众` : `已移除 ${targetIds.length} 名普通成员`);
+    pushToast(
+      'warning',
+      spectatorsOnly ? `已移除 ${targetIds.length} 名普通观众` : `已移除 ${targetIds.length} 名普通成员`,
+      3000,
+      'room:kick-batch',
+    );
   };
 
   const handleRevokeAllAdmins = () => {
@@ -464,7 +474,7 @@ export function HudRoomPanel({
     }
     for (const peerId of targetIds) onToggleAdmin?.(peerId, false);
     syncRulesToCommands({ ...lobbyRules });
-    pushToast('info', `已撤销 ${targetIds.length} 名管理员权限`);
+    pushToast('warning', `已撤销 ${targetIds.length} 名管理员权限`, 3000, 'room:admin-revoke-all');
   };
 
   const handleSaveRemark = () => {
@@ -472,7 +482,7 @@ export function HudRoomPanel({
     if (!nextName) return;
     void commands.renameIdentity?.(nextName);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === selfPeerId ? { ...m, displayName: nextName } : m)));
-    pushToast('success', `已更新昵称：${nextName}`);
+    pushToast('success', `已更新昵称：${nextName}`, 2600, 'identity:nickname');
   };
 
   const otherOnlineCount = effectiveMembers.filter((m) => m.isOnline && m.peerId !== selfPeerId).length;

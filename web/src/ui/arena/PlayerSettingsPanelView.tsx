@@ -561,7 +561,7 @@ export function PlayerSettingsPanelView({
     if (loggedIn && !perfLocked) {
       applyLivePerformance(selectedRobotId, 'health', 'cooling');
     }
-    pushToast('info', '已一键重置所有设置项');
+    pushToast('info', '已重置选手设置', 2400, 'settings:player-reset');
   };
 
   const handleChassisChange = (next: ChassisPriority) => {
@@ -925,7 +925,7 @@ export function PlayerSettingsPanelView({
                   type="button"
                   onClick={() => {
                     onClearCustomUi?.();
-                    pushToast('info', '已清除当前自定义 UI 图层');
+                    pushToast('info', '已清除自定义 UI 图层', 2400, 'hud:clear-custom-ui');
                   }}
                   className="h-[32px] rounded-[3px] border border-[#495160] bg-[#2C313A] hover:border-[#6A7688] text-[12.2px] text-[#E6ECF2] transition-colors cursor-pointer"
                 >

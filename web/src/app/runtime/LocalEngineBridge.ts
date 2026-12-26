@@ -14,6 +14,7 @@ import {
   type SimPropSyncPayload,
 } from '@/contracts';
 import { VT13_KEY_BITMASK_MAP } from '@/input';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
 import { defaultRenderBackendRegistry } from '@/render';
@@ -34,6 +35,19 @@ import {
   type DesktopHandoffTargetFeature,
 } from '../desktopHandoff';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+
+const MCU_BOARD_LABELS_ZH: Readonly<Record<string, string>> = {
+  chassis: '底盘板',
+  gimbal: '云台板',
+  main: '主控板',
+  turret: '云台板',
+  base: '底盘板',
+};
+
+function formatMcuBoardLabelZh(boardId: string): string {
+  const key = boardId.trim().toLowerCase();
+  return MCU_BOARD_LABELS_ZH[key] ?? boardId;
+}
 
 const VT13_SHORT_KEY_ALIASES: Readonly<Record<string, number>> = {
   W: 1 << 0,
@@ -518,7 +532,7 @@ export class LocalEngineBridge {
               this.lastNonSimRenderBackendId ??
               (s.capabilities.hasWebGpu ? 'three-webgpu' : 'three-webgl2');
             s.setActiveRenderBackendId(fallbackBackend);
-            s.pushToast('error', '本地渲染器异常退出，已自动切回浏览器 GPU 渲染');
+            s.pushToast('error', '本地渲染器异常退出，已切回浏览器 GPU 渲染', 4800, 'render:simrender-status');
           }
         }
       }
@@ -712,7 +726,14 @@ export class LocalEngineBridge {
           this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
         } else if (status?.error) {
           offlineLogger.warn('MCU', `MCU HIL start reported error: ${status.error}`);
-          useAppStore.getState().pushToast('warning', `单片机仿真启动异常: ${status.error}`);
+          useAppStore
+            .getState()
+            .pushToast(
+              'warning',
+              `单片机仿真启动异常：${localizeRuntimeError(status.error, '请检查固件与桌面端状态')}`,
+              4500,
+              'mcu:hil-status',
+            );
         }
       })
       .catch((err) => {
@@ -728,7 +749,14 @@ export class LocalEngineBridge {
           loadPct: -1,
           error: msg,
         });
-        useAppStore.getState().pushToast('error', `单片机仿真启动失败: ${msg}`);
+        useAppStore
+          .getState()
+          .pushToast(
+            'error',
+            `单片机仿真启动失败：${localizeRuntimeError(err, '请确认桌面端运行正常')}`,
+            4800,
+            'mcu:hil-status',
+          );
       });
   }
 
@@ -1089,7 +1117,7 @@ export class LocalEngineBridge {
             } else {
               useAppStore
                 .getState()
-                .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
+                .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`, 3000, 'engine:connected');
             }
           } else {
             this.scheduleWakeupFollowup(attempt + 1);
@@ -1121,7 +1149,9 @@ export class LocalEngineBridge {
     if (this.shell.isElectron()) {
       const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
       if (welcome) {
-        useAppStore.getState().pushToast('success', `已连接桌面端 v${welcome.engineVersion}`);
+        useAppStore
+          .getState()
+          .pushToast('success', `已连接桌面端 v${welcome.engineVersion}`, 3000, 'engine:connected');
         return;
       }
       void this.probeElectronEngineWithBackoff(0);
@@ -1219,9 +1249,9 @@ export class LocalEngineBridge {
       .getState()
       .pushToast(
         'info',
-        isEn
-          ? 'Opened SimMaster Desktop download page for MCU simulation, sensors & native renderer.'
-          : '已打开 SimMaster 桌面端下载页，安装后即可使用硬件电控、传感器接入与本地渲染器。',
+        isEn ? 'Opened SimMaster Desktop download page' : '已打开 SimMaster 桌面端下载页',
+        3600,
+        'desktop:download',
       );
   }
 
@@ -1230,11 +1260,11 @@ export class LocalEngineBridge {
       await this.localEngine.requestTakeover('User requested seamless takeover');
       useAppStore
         .getState()
-        .pushToast('success', '已接管桌面端会话（单片机/WSL/联机不断开）');
+        .pushToast('success', '已无缝接管桌面端会话', 3200, 'engine:takeover');
     } catch (err) {
       useAppStore
         .getState()
-        .pushToast('error', `接管失败: ${err instanceof Error ? err.message : String(err)}`);
+        .pushToast('error', `接管失败：${localizeRuntimeError(err, '请稍后重试')}`, 4200, 'engine:takeover');
     }
   }
 
@@ -1254,7 +1284,9 @@ export class LocalEngineBridge {
       .setGpuPreferenceAndRestart(quality.gpuPreference, quality.selectedAdapterId)
       .then((res) => {
         if (res?.relaunching) {
-          useAppStore.getState().pushToast('info', '已保存显卡配置，正在重启桌面客户端使其生效...');
+          useAppStore
+            .getState()
+            .pushToast('info', '显卡配置已保存，正在重启桌面端…', 4000, 'engine:gpu-restart');
         }
       })
       .catch((err) => {
@@ -1360,11 +1392,11 @@ export class LocalEngineBridge {
 
     if (backendId === 'simrender-shm') {
       if (!store.capabilities.canUseNativeSimRender) {
-        store.pushToast('warning', '本地渲染器需使用桌面端');
+        store.pushToast('warning', '本地渲染器需使用桌面端', 3200, 'render:simrender-status');
         return;
       }
       if (this.simRenderSwitchInFlight) {
-        store.pushToast('info', '本地渲染器正在启动中，请稍候…');
+        store.pushToast('info', '本地渲染器正在启动中，请稍候…', 3000, 'render:simrender-status');
         return;
       }
 
@@ -1374,7 +1406,12 @@ export class LocalEngineBridge {
       }
       const alreadyRunning = Boolean(store.simRenderStatus.running && store.simRenderStatus.shmName);
       if (!alreadyRunning && this.shell.hasSimRenderShmBridge()) {
-        store.pushToast('info', '正在启动本地渲染器，首次启动编译着色器可能需要 10–25 秒…');
+        store.pushToast(
+          'info',
+          '正在启动本地渲染器，首次编译可能需要 10–25 秒…',
+          5000,
+          'render:simrender-status',
+        );
       }
 
       try {
@@ -1447,7 +1484,9 @@ export class LocalEngineBridge {
             .getState()
             .pushToast(
               'error',
-              `本地渲染器启动失败: ${err instanceof Error ? err.message : String(err)}`,
+              `本地渲染器启动失败：${localizeRuntimeError(err, '请检查桌面端状态')}`,
+              4800,
+              'render:simrender-status',
             );
         }
         return;
@@ -1487,13 +1526,17 @@ export class LocalEngineBridge {
         .pushToast(
           'success',
           enabled ? `局域网网页共享已开启（端口 ${status.port}）` : '局域网网页共享已关闭',
+          3200,
+          'engine:lan-web',
         );
     } catch (err) {
       useAppStore
         .getState()
         .pushToast(
           'error',
-          `局域网服务切换失败: ${err instanceof Error ? err.message : String(err)}`,
+          `局域网共享切换失败：${localizeRuntimeError(err, '请检查端口占用')}`,
+          4200,
+          'engine:lan-web',
         );
     }
   }
@@ -1507,7 +1550,14 @@ export class LocalEngineBridge {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       offlineLogger.warn('MCU', `mcu.openOcdToggle failed (${boardId}, ${enabled}): ${msg}`);
-      useAppStore.getState().pushToast('error', `SWD 调试开关切换失败: ${msg}`);
+      useAppStore
+        .getState()
+        .pushToast(
+          'error',
+          `SWD 调试切换失败：${localizeRuntimeError(err, '请检查调试端口')}`,
+          4200,
+          `mcu:gdb:${boardId}`,
+        );
     }
   }
 
@@ -1520,7 +1570,15 @@ export class LocalEngineBridge {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       offlineLogger.warn('MCU', `mcu.resetBoard failed (${boardId}): ${msg}`);
-      useAppStore.getState().pushToast('error', `板卡重启失败 (${boardId}): ${msg}`);
+      const label = formatMcuBoardLabelZh(boardId);
+      useAppStore
+        .getState()
+        .pushToast(
+          'error',
+          `${label}重启失败：${localizeRuntimeError(err, '请稍后重试')}`,
+          4200,
+          `mcu:board:${boardId}`,
+        );
     }
   }
 
@@ -1532,6 +1590,7 @@ export class LocalEngineBridge {
   ): Promise<McuBoardTelemetry[] | null> {
     const trimmedPath = firmwarePath.trim();
     if (!trimmedPath || !this.localEngine.isConnected()) return null;
+    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.localEngine.mcuLoadFirmware({
         profileId,
@@ -1544,52 +1603,82 @@ export class LocalEngineBridge {
         useAppStore.getState().setMcuBoards(boards);
         const updated = boards.find((b) => b.boardId === boardId);
         if (updated?.faultText) {
-          useAppStore.getState().pushToast('error', `固件校验失败 (${boardId}): ${updated.faultText}`);
+          useAppStore
+            .getState()
+            .pushToast(
+              'error',
+              `${label}固件校验失败：${localizeRuntimeError(updated.faultText, '请确认固件格式与板卡匹配')}`,
+              4800,
+              `mcu:board:${boardId}`,
+            );
         } else {
-          useAppStore.getState().pushToast('success', `已刷入固件 (${boardId})`);
+          useAppStore
+            .getState()
+            .pushToast('success', `${label}固件已刷入`, 3000, `mcu:board:${boardId}`);
         }
       }
       return boards;
     } catch (err) {
       useAppStore
         .getState()
-        .pushToast('error', `刷入固件失败: ${err instanceof Error ? err.message : String(err)}`);
+        .pushToast(
+          'error',
+          `${label}固件刷入失败：${localizeRuntimeError(err, '请确认固件文件有效')}`,
+          4500,
+          `mcu:board:${boardId}`,
+        );
       return null;
     }
   }
 
   async restoreDefaultMcuFirmware(boardId: string): Promise<McuBoardTelemetry[] | null> {
     if (!this.localEngine.isConnected()) return null;
+    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.localEngine.mcuRestoreDefaultFirmware(boardId);
       const boards = Array.isArray(resp?.boards) ? resp.boards : null;
       if (boards) {
         useAppStore.getState().setMcuBoards(boards);
-        useAppStore.getState().pushToast('success', `已恢复默认固件 (${boardId})`);
+        useAppStore
+          .getState()
+          .pushToast('success', `${label}已恢复默认固件`, 3000, `mcu:board:${boardId}`);
       }
       return boards;
     } catch (err) {
       useAppStore
         .getState()
-        .pushToast('error', `恢复默认固件失败: ${err instanceof Error ? err.message : String(err)}`);
+        .pushToast(
+          'error',
+          `${label}恢复默认固件失败：${localizeRuntimeError(err, '请稍后重试')}`,
+          4200,
+          `mcu:board:${boardId}`,
+        );
       return null;
     }
   }
 
   async clearMcuBoardStorage(boardId: string): Promise<McuBoardTelemetry[] | null> {
     if (!this.localEngine.isConnected()) return null;
+    const label = formatMcuBoardLabelZh(boardId);
     try {
       const resp = await this.localEngine.mcuClearStorage(boardId);
       const boards = Array.isArray(resp?.boards) ? resp.boards : null;
       if (boards) {
         useAppStore.getState().setMcuBoards(boards);
-        useAppStore.getState().pushToast('info', `已清除板载存储 (${boardId})`);
+        useAppStore
+          .getState()
+          .pushToast('info', `${label}已清除板载存储`, 3000, `mcu:board:${boardId}`);
       }
       return boards;
     } catch (err) {
       useAppStore
         .getState()
-        .pushToast('error', `清除板载存储失败: ${err instanceof Error ? err.message : String(err)}`);
+        .pushToast(
+          'error',
+          `${label}清除存储失败：${localizeRuntimeError(err, '请稍后重试')}`,
+          4200,
+          `mcu:board:${boardId}`,
+        );
       return null;
     }
   }
@@ -1643,10 +1732,7 @@ export class LocalEngineBridge {
       if (notifyToast) {
         useAppStore
           .getState()
-          .pushToast(
-            'success',
-            `已导出诊断包 ${res.fileName}（含 ${res.includedFiles.join(', ')}）`,
-          );
+          .pushToast('success', `已导出诊断日志包：${res.fileName}`, 3600, 'logs:export');
       }
       return {
         sizeBytes: res.zipBytes.byteLength,
@@ -1657,7 +1743,7 @@ export class LocalEngineBridge {
       if (notifyToast) {
         useAppStore
           .getState()
-          .pushToast('error', `日志导出失败: ${err instanceof Error ? err.message : String(err)}`);
+          .pushToast('error', `日志导出失败：${localizeRuntimeError(err, '请稍后重试')}`, 4200, 'logs:export');
       }
       return null;
     }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import type { ArenaId, LobbyRules } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
 import {
@@ -150,7 +151,7 @@ export function SoloSetupPanel() {
         rules: lobbyRules,
       });
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '创建房间失败，请稍后重试'));
     } finally {
       setLaunching(false);
     }
@@ -179,7 +180,7 @@ export function SoloSetupPanel() {
         setScreen('arena');
       }
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '进入赛场失败，请稍后重试'));
     } finally {
       setLaunching(false);
     }

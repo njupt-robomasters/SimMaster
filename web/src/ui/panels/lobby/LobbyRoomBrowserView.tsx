@@ -10,6 +10,7 @@ import {
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
@@ -190,7 +191,7 @@ export function LobbyRoomBrowserView({
     try {
       await refreshRoomsCmd?.();
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '刷新房间列表失败，请稍后重试'));
     } finally {
       setRefreshing(false);
     }
@@ -241,7 +242,7 @@ export function LobbyRoomBrowserView({
         );
       }
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '更新昵称失败，请稍后重试'));
     } finally {
       setSavingNickname(false);
     }
@@ -264,7 +265,7 @@ export function LobbyRoomBrowserView({
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
           useAppStore
             .getState()
-            .pushToast('error', err instanceof Error ? err.message : String(err));
+            .pushToast('error', localizeRuntimeError(err, '加入房间失败，请稍后重试'));
         }
       } finally {
         if (joiningKeyRef.current === rowKey) {
@@ -291,7 +292,7 @@ export function LobbyRoomBrowserView({
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
           useAppStore
             .getState()
-            .pushToast('error', err instanceof Error ? err.message : String(err));
+            .pushToast('error', localizeRuntimeError(err, '加入房间失败，请稍后重试'));
         }
       } finally {
         if (joiningKeyRef.current === '__code__') {

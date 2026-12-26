@@ -1,5 +1,11 @@
 export { formatTemplate } from './format';
 export {
+  formatRefereeNotice,
+  formatRefereeRobotLabel,
+  type FormatRefereeNoticeContext,
+  type RefereeNoticePayload,
+} from './formatRefereeNotice';
+export {
   BUILTIN_FALLBACK_DICTIONARIES,
   BUILTIN_FALLBACK_EN,
   BUILTIN_FALLBACK_ZH,

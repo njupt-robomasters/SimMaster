@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { ArenaId } from '@/contracts';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
 import {
@@ -137,7 +138,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
         reload: true,
       });
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
       setClearingCache(false);
       setConfirmClearCache(false);
     }

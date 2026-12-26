@@ -8,6 +8,7 @@ import {
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { audioManager } from '@/audio';
+import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
@@ -58,85 +59,6 @@ const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['KeyG', 'G'], ['KeyZ', 'Z'], ['KeyX', 'X'], ['KeyC', 'C'],
   ['KeyV', 'V'], ['KeyB', 'B'],
 ];
-
-const REFEREE_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
-  start: '开始比赛',
-  'start-match': '开始比赛',
-  'self-check': '进入自检阶段',
-  'countdown-5s': '进入 5 秒倒计时',
-  'start-running': '直接进入正式比赛',
-  'skip-to-match': '直接进入正式比赛',
-  pause: '暂停比赛',
-  resume: '继续比赛',
-  reset: '重置比赛',
-  'reset-match': '重置比赛',
-  reset_match: '重置比赛',
-  abort: '中止并结算比赛',
-  'yellow-card': '判罚黄牌',
-  'red-card': '判罚红牌',
-  'yellow-both': '全员黄牌',
-  'eject-all': '全员红牌罚下',
-  revive: '裁判复活',
-  'revive-all': '全员复活',
-  overpower: '触发底盘超功率',
-  damage: '施加测试伤害',
-  'full-hp': '恢复满血',
-  full_hp: '恢复满血',
-  'set-hp': '调整血量',
-  set_hp: '调整血量',
-  'adjust-hp': '调整血量',
-  adjust_hp: '调整血量',
-  'set-max-hp': '调整血量上限',
-  set_max_hp: '调整血量上限',
-  'adjust-max-hp': '调整血量上限',
-  adjust_max_hp: '调整血量上限',
-  'set-power-limit': '调整功率上限',
-  set_power_limit: '调整功率上限',
-  'adjust-power-limit': '调整功率上限',
-  adjust_power_limit: '调整功率上限',
-  'set-level': '调整等级',
-  set_level: '调整等级',
-  'reset-robot': '重置战车状态',
-  reset_robot: '重置战车状态',
-  'teleport-spawn': '传回出生点',
-  teleport_spawn: '传回出生点',
-  'force-login-robot': '强制上线',
-  force_login_robot: '强制上线',
-  'add-gold': '调整队伍金币',
-  'trigger-rune': '触发能量机关',
-  'set-base-shield': '切换基地无敌护盾',
-  'destroy-outpost': '摧毁前哨站',
-  'set-red-base-hp': '调整红方基地血量',
-  'set-blue-base-hp': '调整蓝方基地血量',
-  'set-red-outpost-hp': '调整红方前哨站血量',
-  'set-blue-outpost-hp': '调整蓝方前哨站血量',
-  'set-red-gold': '调整红方金币',
-  'set-blue-gold': '调整蓝方金币',
-  'set-red-control': '调整红方控制度',
-  'set-blue-control': '调整蓝方控制度',
-  'set-red-score': '调整红方比分',
-  'set-blue-score': '调整蓝方比分',
-  'set-rounds': '调整比赛局数',
-  'set-match-time': '调整比赛倒计时',
-};
-
-function formatRefereeActionToastZh(action: string, targetRobotId?: number): string {
-  const label = REFEREE_ACTION_LABELS_ZH[action] ?? '执行裁判操作';
-  if (
-    targetRobotId !== undefined &&
-    targetRobotId > 0 &&
-    action !== 'add-gold' &&
-    action !== 'set-base-shield' &&
-    action !== 'destroy-outpost' &&
-    action !== 'set-rounds' &&
-    action !== 'set-match-time' &&
-    !action.startsWith('set-red-') &&
-    !action.startsWith('set-blue-')
-  ) {
-    return `裁判指令：${getRobotFullLabel(targetRobotId)} · ${label}`;
-  }
-  return `裁判指令：${label}`;
-}
 
 function formatActiveControlText(activeKeys: Record<string, boolean>): string {
   const keys: string[] = [];
@@ -256,7 +178,6 @@ export function ArenaViewport() {
   });
   const [customUiCleared, setCustomUiCleared] = useState(false);
   const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
-  const freeFlyToastIdRef = useRef<string | null>(null);
 
   const pushNotice = useCallback(
     (message: string, tone: HudNoticeEntry['tone'] = 'info', includeClock = false) => {
@@ -280,7 +201,9 @@ export function ArenaViewport() {
       }
       audioManager.playSfx('ui-confirm');
       if (action === 'upright-robot' && st.lobbyRules.allowRobotUpright) {
-        st.pushToast('success', '已执行战车扶正');
+        useAppStore.getState().pushToast('success', '战车已扶正', 2200, 'player:upright');
+      } else if (action === 'return-to-spawn' && st.lobbyRules.allowReturnToSpawn) {
+        useAppStore.getState().pushToast('info', '已返回出生点', 2200, 'player:return-spawn');
       } else if (action === 'trigger-power-rune') {
         pushNotice('已触发能量机关激活', 'success', true);
       }
@@ -288,12 +211,14 @@ export function ArenaViewport() {
     [pushNotice],
   );
 
-  const handleSelectCameraMode = useCallback((mode: CameraMode) => {
+  const handleSelectCameraMode = useCallback((mode: CameraMode, silent = false) => {
     inputRef.current?.setCameraMode(mode);
     simMasterRuntime.session.setCameraMode(mode);
     const st = useAppStore.getState();
     st.setCameraMode(mode);
-    st.pushToast('info', `视角已切换至 ${CAMERA_MODE_NAMES[mode]}`);
+    if (!silent) {
+      st.pushToast('info', `已切换至${CAMERA_MODE_NAMES[mode]}`, 2000, 'camera:mode');
+    }
   }, []);
 
   const inputAdapter = useMemo(() => {
@@ -310,7 +235,7 @@ export function ArenaViewport() {
           simMasterRuntime.session.setCameraMode(mode);
           const st = useAppStore.getState();
           st.setCameraMode(mode);
-          st.pushToast('info', `视角已切换至 ${CAMERA_MODE_NAMES[mode]}`);
+          st.pushToast('info', `已切换至${CAMERA_MODE_NAMES[mode]}`, 2000, 'camera:mode');
         },
         onCycleSpectatorTarget: () => {
           const st = useAppStore.getState();
@@ -319,7 +244,7 @@ export function ArenaViewport() {
           if (simMasterRuntime.session.cycleSpectatorTarget()) {
             const obs = simMasterRuntime.session.getObservedRobotId();
             st.setCameraMode(simMasterRuntime.session.getCameraStateMachine().currentMode as CameraMode);
-            st.pushToast('info', `导播已切换观察目标至 #${obs}`);
+            st.pushToast('info', `已切换观战目标：${getRobotFullLabel(obs)}`, 2200, 'camera:spectator-target');
           }
         },
         onAction: handlePlayerAction,
@@ -349,8 +274,7 @@ export function ArenaViewport() {
           if (st.screen !== 'arena' || inputRef.current?.getCameraMode() !== 5) return;
           const nextSpeed = computeNextFreeFlySpeedMps(freeFlySpeedRef.current, deltaNotches);
           freeFlySpeedRef.current = nextSpeed;
-          if (freeFlyToastIdRef.current) st.dismissToast(freeFlyToastIdRef.current);
-          freeFlyToastIdRef.current = st.pushToast('info', `自由视角速度：${nextSpeed} m/s`, 1600);
+          st.pushToast('info', `自由视角速度：${nextSpeed} m/s`, 1600, 'camera:freefly-speed');
         },
         onRuneHoldProgress: (p) => { setRuneHoldProgress(p); simMasterRuntime.session.setPowerRuneKeyHeld(p > 0.01); },
         onVt13KeysChange: (_keyMask, pressed) => {
@@ -690,7 +614,12 @@ export function ArenaViewport() {
     const st = useAppStore.getState();
     const cur = st.renderQuality.previewAimbotCamera;
     st.patchRenderQuality({ previewAimbotCamera: !cur });
-    st.pushToast('info', !cur ? '已切换主视口至自瞄工业相机预览（海康低曝光）' : '已切回主视角画面');
+    st.pushToast(
+      'info',
+      !cur ? '已开启自瞄工业相机预览' : '已切回主视角',
+      2400,
+      'camera:aimbot-preview',
+    );
   }, []);
 
   const handleApplyPlayerConfig = useCallback(
@@ -756,7 +685,15 @@ export function ArenaViewport() {
       } else {
         st.commands.applyRefereeCommand?.(`set-${target}`, undefined, value);
       }
-      st.pushToast('info', formatRefereeActionToastZh(`set-${target}`));
+      if (!cmds.editScoreboardField && !st.commands.applyRefereeCommand) {
+        const notice = formatRefereeNotice(
+          target === 'rounds' ? 'set-rounds' : `set-${target}`,
+          target === 'rounds' ? value : undefined,
+          target === 'rounds' ? extra : value,
+          { language: st.language },
+        );
+        if (notice) st.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
+      }
     },
     [],
   );
@@ -768,7 +705,7 @@ export function ArenaViewport() {
         st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId && m.isOnline) ??
         st.roomMembers.find((m) => m.role === 0 && m.robotId === robotId);
       if (!member) {
-        st.pushToast('warning', '该席位暂无在线联机成员');
+        st.pushToast('warning', '该席位暂无在线成员', 2800, 'room:member-action');
         return;
       }
       const cmds = st.commands as unknown as {
@@ -784,7 +721,7 @@ export function ArenaViewport() {
         } else {
           simMasterRuntime.multiplayer.kickMember(member.peerId);
         }
-        st.pushToast('warning', `已请求移出成员：${member.displayName}`);
+        st.pushToast('warning', `已将 ${member.displayName} 移出房间`, 3000, `room:kick:${member.peerId}`);
         return;
       }
       const nextAdmin =
@@ -801,8 +738,10 @@ export function ArenaViewport() {
       st.pushToast(
         'info',
         nextAdmin
-          ? `已设为管理员：${member.displayName}`
-          : `已撤销管理员：${member.displayName}`,
+          ? `已将 ${member.displayName} 设为管理员`
+          : `已撤销 ${member.displayName} 管理员权限`,
+        3000,
+        `room:admin:${member.peerId}`,
       );
     },
     [],
@@ -928,8 +867,20 @@ export function ArenaViewport() {
               canManageRoom
                 ? (a, t, v) => {
                     const st = useAppStore.getState();
-                    st.commands.applyRefereeCommand?.(a, t, v);
-                    st.pushToast('info', formatRefereeActionToastZh(a, t));
+                    if (st.commands.applyRefereeCommand) {
+                      st.commands.applyRefereeCommand(a, t, v);
+                    } else {
+                      simMasterRuntime.session.applyRefereeCommand(a, t, v);
+                      const latest = simMasterRuntime.session.getLatestMatchSnapshot();
+                      st.setMatchSnapshot(latest);
+                      const notice = formatRefereeNotice(a, t, v, {
+                        snapshot: latest,
+                        language: st.language,
+                      });
+                      if (notice) {
+                        st.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
+                      }
+                    }
                   }
                 : undefined
             }
@@ -942,14 +893,21 @@ export function ArenaViewport() {
               } else {
                 simMasterRuntime.session.selectPracticeRune(large);
               }
-              st.pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`);
+              st.pushToast(
+                'info',
+                `已切换为${large ? '大能量机关' : '小能量机关'}练习`,
+                2400,
+                'referee:practice-rune',
+              );
             }}
             onAttachRobot={
               isSpectator
                 ? (id) => {
                     simMasterRuntime.session.setObservedRobotId(id);
-                    if (cameraMode !== 1 && cameraMode !== 2) handleSelectCameraMode(2);
-                    useAppStore.getState().pushToast('info', `已切换观战视角至 #${id}`);
+                    if (cameraMode !== 1 && cameraMode !== 2) handleSelectCameraMode(2, true);
+                    useAppStore
+                      .getState()
+                      .pushToast('info', `已切换观战目标：${getRobotFullLabel(id)}`, 2200, 'camera:spectator-target');
                   }
                 : undefined
             }
@@ -967,10 +925,17 @@ export function ArenaViewport() {
                 st.commands.applyRefereeCommand('reset');
               } else {
                 simMasterRuntime.session.applyRefereeCommand('reset');
-                st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
+                const latest = simMasterRuntime.session.getLatestMatchSnapshot();
+                st.setMatchSnapshot(latest);
+                const notice = formatRefereeNotice('reset', undefined, undefined, {
+                  snapshot: latest,
+                  language: st.language,
+                });
+                if (notice) {
+                  st.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
+                }
               }
               setSupplyModal('none');
-              st.pushToast('success', st.currentRoom ? '已重置房间对局' : '已重新开始本局仿真');
             }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
             topLeftSlot={<HudRoomPanel inline hostMigration={hudHostMigration} localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}

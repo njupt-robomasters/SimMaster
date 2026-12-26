@@ -18,19 +18,29 @@ const ACCENT_BY_KIND: Record<ToastKind, ChamferAccent> = {
   error: 'red',
 };
 
-const HEX_BY_KIND: Record<ToastKind, string> = {
+/**
+ * Strict 4-level semantic toast color palette (never team-colored):
+ * - `info`: Blue (general/informational)
+ * - `success`: Green (positive/succeeded)
+ * - `warning`: Yellow/Amber (negative/cautionary/penalties/expiring/denied)
+ * - `error`: Red (critical errors & room disconnects/reconnecting ONLY)
+ */
+export const TOAST_SEMANTIC_HEX: Readonly<Record<ToastKind, string>> = {
   info: '#38B6FF',
   success: '#36D97C',
   warning: '#F6C84C',
   error: '#E95661',
 };
 
-const ARENA_TEXT_BY_KIND: Record<ToastKind, string> = {
+export const TOAST_ARENA_TEXT_HEX: Readonly<Record<ToastKind, string>> = {
   info: '#7CE0FF',
   success: '#7AF0AA',
   warning: '#FDE08D',
   error: '#FFA2AA',
 };
+
+const HEX_BY_KIND = TOAST_SEMANTIC_HEX;
+const ARENA_TEXT_BY_KIND = TOAST_ARENA_TEXT_HEX;
 
 function ToastRow({
   item,
@@ -45,7 +55,7 @@ function ToastRow({
     if (item.durationMs <= 0) return;
     const timer = window.setTimeout(() => onDismiss(item.id), item.durationMs);
     return () => window.clearTimeout(timer);
-  }, [item.id, item.durationMs, onDismiss]);
+  }, [item.id, item.message, item.createdAtMs, item.durationMs, onDismiss]);
 
   if (arenaBanner) {
     return (

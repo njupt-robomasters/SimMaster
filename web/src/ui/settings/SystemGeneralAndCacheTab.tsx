@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
 import { useI18n, type LanguagePreference } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import {
   LOG_MAX_BYTES_OPTIONS,
   LOG_RETENTION_DAY_OPTIONS,
@@ -101,7 +102,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     try {
       await commands.exportDiagnosticLogsZip?.();
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '导出日志失败，请稍后重试'));
     } finally {
       setExportingLogs(false);
     }
@@ -112,9 +113,9 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     try {
       await offlineLogger.clear();
       setLogStats(await offlineLogger.getStats());
-      pushToast('info', t('web.system.logsClearedToast'));
+      pushToast('info', t('web.system.logsClearedToast'), 2600, 'logs:clear');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '清理日志失败，请稍后重试'));
     } finally {
       setClearingLogs(false);
     }
@@ -125,7 +126,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       await offlineLogger.setRetentionDays(days);
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '保存日志保留天数失败'));
     }
   };
 
@@ -134,7 +135,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
       await offlineLogger.setMaxBytes(maxBytes);
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '保存日志容量上限失败'));
     }
   };
 
@@ -146,7 +147,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
         reload: true,
       });
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      pushToast('error', localizeRuntimeError(err, '清理缓存失败，请稍后重试'));
       setClearingAllCaches(false);
     }
   };
