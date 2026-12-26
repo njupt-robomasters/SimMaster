@@ -48,6 +48,7 @@ message HelloReq {
   string room_code = 7;
   string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
   string resume_room_id = 9; // Pin an automatic reconnect to the original room instance.
+  bool supports_password_proof = 10; // Negotiates the signed SMA1 HMAC-SHA256 challenge.
 }
 
 message HelloResp {

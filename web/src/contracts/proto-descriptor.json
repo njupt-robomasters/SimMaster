@@ -136,6 +136,10 @@
             "resumeRoomId": {
               "type": "string",
               "id": 9
+            },
+            "supportsPasswordProof": {
+              "type": "bool",
+              "id": 10
             }
           }
         },

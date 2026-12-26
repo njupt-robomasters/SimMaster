@@ -852,6 +852,43 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     await polite.close();
   });
 
+  it('joins a protected room through the normal MQTT signaling and signed SMA1 response', async () => {
+    const network = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    const roomCode = '672319';
+    const password = 'local-fixture';
+    const client = async (name: string) => {
+      const identityService = new IdentityService({ storage: new MemoryStorage() });
+      await identityService.createIdentity(name);
+      return new UnifiedMultiplayerManager({
+        identityService,
+        relayPool: new RelayPool([{
+          id: 'mqtt-test', kind: 'mqtt', url: 'wss://test-emqx.local:8084/mqtt', enabled: true,
+          latencyMs: null, status: 'unknown',
+        }], false),
+        localEngineClient: new LocalEngineClient(), enableBroadcastChannel: false,
+        mqttWebSocketImpl: network.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+        hostMigrationConfig: { enableTimers: false },
+      });
+    };
+    const host = await client('RoomHost');
+    const guest = await client('RoomGuest');
+    try {
+      const created = await host.hostRoom({
+        roomName: 'Protected', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
+        roomCode, password, broadcastInLobby: false,
+      });
+      await guest.joinRoomByCode(roomCode, { password });
+      await settle(250);
+      expect(guest.getSnapshot()).toMatchObject({ status: 'connected', roomId: created.roomId, hasPassword: true });
+      expect(host.getSnapshot().members.find(m => m.displayName === 'RoomGuest')?.isVerifiedIdentity).toBe(true);
+      expect(guest.getConnectedPeerIds()).toEqual([host.getSelfPeerId()]);
+    } finally {
+      await guest.dispose();
+      await host.dispose();
+    }
+  });
+
   it('UnifiedMultiplayerManager.joinRoomByCode stays joining until Host HelloResp, never self-elects, and reports exact NO_SIGNALING / HOST_NOT_FOUND / ICE_FAILED diagnostics', async () => {
     const brokerNet = new InMemoryMqttBrokerNetwork();
     const rtcFabric = new MockTrickleRtcFabric();

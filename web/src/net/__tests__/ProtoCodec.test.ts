@@ -22,6 +22,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
       ['BA03060A044E415433', { memberNetworkUpdate: { natType: 'NAT3' } }],
       ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
       ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
+      ['0A0A0A06302E31332E305001', { helloReq: { appVersion: APP_VERSION, supportsPasswordProof: true } }],
       ['9202020805', { joinRejected: { code: JoinRejectCode.ROOM_CHANGED } }],
     ];
     for (const [hex, payload] of vectors) {
