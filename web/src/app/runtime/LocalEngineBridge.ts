@@ -5,7 +5,9 @@ import {
   type GpuPreference,
   type MatchSnapshot,
   type McuBoardTelemetry,
+  type McuTriggerHitPayload,
   type McuVt13Payload,
+  type RemoteRobotPosePayload,
   type RenderBackendId,
   type RenderPropState,
   type RenderQualityConfig,
@@ -89,7 +91,185 @@ function clampUnitAxis(value: number): number {
 
 function clampInt16(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return 0;
-  return Math.max(-32768, Math.min(32767, Math.trunc(value)));
+  const clamped = Math.max(-32768, Math.min(32767, Math.trunc(value)));
+  return Object.is(clamped, -0) ? 0 : clamped;
+}
+
+/**
+ * 1:1 port of native `SimRenderViewportControl.Input.cs:48-50` VT13 mouse scaling:
+ * - Screen +Y is down; VT13 uses +Y for mouse-up (`-dyPx`) and +X for mouse-right (`+dxPx`).
+ * - X uses floating scaling `dx * 0.1 * 60 * sensitivity / 100`.
+ * - Y uses integer multiplier `Math.trunc(60 * sensitivity / 100)` (`-dy * 0.1 * Math.trunc(60 * sensitivity / 100)`).
+ * - Z uses scroll wheel `wheel * 100` (+scroll up / -scroll down).
+ */
+export function computeVt13MouseCounts(
+  dxPx: number,
+  dyPx: number,
+  wheelDelta: number,
+  sensitivitySlider: number,
+): { mouseX: number; mouseY: number; mouseZ: number } {
+  const sens = Number.isFinite(sensitivitySlider)
+    ? Math.max(0, Math.min(100, Math.round(sensitivitySlider)))
+    : 36;
+  const safeDx = Number.isFinite(dxPx) ? dxPx : 0;
+  const safeDy = Number.isFinite(dyPx) ? dyPx : 0;
+  const safeWheel = Number.isFinite(wheelDelta) ? wheelDelta : 0;
+  const yMultiplier = Math.trunc((60 * sens) / 100);
+  return {
+    mouseX: clampInt16((safeDx * 0.1 * 60 * sens) / 100),
+    mouseY: clampInt16(-safeDy * 0.1 * yMultiplier),
+    mouseZ: clampInt16(safeWheel * 100),
+  };
+}
+
+function safeFinite(value: number | undefined, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function safeInt(value: number | undefined, fallback = 0): number {
+  return Math.round(safeFinite(value, fallback));
+}
+
+function safeUint32(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return (Math.trunc(value) >>> 0);
+}
+
+/**
+ * Sanitizes a `MatchSnapshot` for C# `sim.refereeSync` JSON deserialization so `NaN`/`Infinity`
+ * or accidental floating-point values on integer DTO fields NEVER throw `JsonException`.
+ */
+export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): MatchSnapshot {
+  return {
+    ...snapshot,
+    sequence: safeInt(snapshot.sequence),
+    resetSequence: safeInt(snapshot.resetSequence),
+    stage: safeInt(snapshot.stage),
+    phaseRemainingSeconds: Math.max(0, safeFinite(snapshot.phaseRemainingSeconds)),
+    elapsedSeconds: Math.max(0, safeFinite(snapshot.elapsedSeconds)),
+    redGold: Math.max(0, safeInt(snapshot.redGold)),
+    blueGold: Math.max(0, safeInt(snapshot.blueGold)),
+    redBaseHp: Math.max(0, safeInt(snapshot.redBaseHp)),
+    blueBaseHp: Math.max(0, safeInt(snapshot.blueBaseHp)),
+    redOutpostHp: Math.max(0, safeInt(snapshot.redOutpostHp)),
+    blueOutpostHp: Math.max(0, safeInt(snapshot.blueOutpostHp)),
+    redScore: Math.max(0, safeInt(snapshot.redScore)),
+    blueScore: Math.max(0, safeInt(snapshot.blueScore)),
+    redControl: Math.max(0, safeInt(snapshot.redControl)),
+    blueControl: Math.max(0, safeInt(snapshot.blueControl)),
+    winnerTeam: (safeInt(snapshot.winnerTeam) === 1 ? 1 : safeInt(snapshot.winnerTeam) === 2 ? 2 : 0) as 0 | 1 | 2,
+    winReasonCode: Math.max(0, safeInt(snapshot.winReasonCode)),
+    currentRound: Math.max(1, safeInt(snapshot.currentRound, 1)),
+    totalRounds: Math.max(1, safeInt(snapshot.totalRounds, 1)),
+    muzzleSpeedMps: Math.max(0, safeFinite(snapshot.muzzleSpeedMps, 25)),
+    ...(snapshot.pausedFromStage !== undefined ? { pausedFromStage: safeInt(snapshot.pausedFromStage) } : {}),
+    ...(snapshot.redDamageDealt !== undefined ? { redDamageDealt: Math.max(0, safeInt(snapshot.redDamageDealt)) } : {}),
+    ...(snapshot.blueDamageDealt !== undefined ? { blueDamageDealt: Math.max(0, safeInt(snapshot.blueDamageDealt)) } : {}),
+    ...(snapshot.redAmmoPurchased !== undefined ? { redAmmoPurchased: Math.max(0, safeInt(snapshot.redAmmoPurchased)) } : {}),
+    ...(snapshot.blueAmmoPurchased !== undefined ? { blueAmmoPurchased: Math.max(0, safeInt(snapshot.blueAmmoPurchased)) } : {}),
+    ...(snapshot.redDartWindowSeconds !== undefined
+      ? {
+          redDartWindowSeconds:
+            snapshot.redDartWindowSeconds === null
+              ? null
+              : Math.max(0, safeFinite(snapshot.redDartWindowSeconds)),
+        }
+      : {}),
+    ...(snapshot.blueDartWindowSeconds !== undefined
+      ? {
+          blueDartWindowSeconds:
+            snapshot.blueDartWindowSeconds === null
+              ? null
+              : Math.max(0, safeFinite(snapshot.blueDartWindowSeconds)),
+        }
+      : {}),
+    ...(snapshot.redDartInfo !== undefined ? { redDartInfo: Math.max(0, safeInt(snapshot.redDartInfo)) } : {}),
+    ...(snapshot.blueDartInfo !== undefined ? { blueDartInfo: Math.max(0, safeInt(snapshot.blueDartInfo)) } : {}),
+    robots: (snapshot.robots ?? []).map((r) => ({
+      ...r,
+      robotId: safeInt(r.robotId),
+      hp: Math.max(0, safeInt(r.hp)),
+      maxHp: Math.max(1, safeInt(r.maxHp, 200)),
+      level: Math.max(1, safeInt(r.level, 1)),
+      experience: Math.max(0, safeFinite(r.experience)),
+      ammoRemaining: safeInt(r.ammoRemaining),
+      ammoReserve: Math.max(0, safeInt(r.ammoReserve)),
+      currentHeat: Math.max(0, safeFinite(r.currentHeat)),
+      heatLimit: Math.max(0, safeInt(r.heatLimit)),
+      coolingRate: Math.max(0, safeFinite(r.coolingRate)),
+      ...(r.baseCoolingRate !== undefined ? { baseCoolingRate: Math.max(0, safeFinite(r.baseCoolingRate)) } : {}),
+      chassisPowerWatts: Math.max(0, safeFinite(r.chassisPowerWatts)),
+      chassisPowerLimitWatts: Math.max(0, safeFinite(r.chassisPowerLimitWatts)),
+      superCapEnergyRatio: Math.max(0, Math.min(1, safeFinite(r.superCapEnergyRatio, 1))),
+      chassisCutSeconds: Math.max(0, safeFinite(r.chassisCutSeconds)),
+      overpowerRemainingSeconds: Math.max(0, safeFinite(r.overpowerRemainingSeconds)),
+      respawnRemainingSeconds: Math.max(0, safeFinite(r.respawnRemainingSeconds)),
+      respawnTotalSeconds: Math.max(0, safeFinite(r.respawnTotalSeconds)),
+      invulnerableSeconds: Math.max(0, safeFinite(r.invulnerableSeconds)),
+      weaknessRemainingSeconds: Math.max(0, safeFinite(r.weaknessRemainingSeconds)),
+      fireLockRemainingSeconds: Math.max(0, safeFinite(r.fireLockRemainingSeconds)),
+      yellowCards: Math.max(0, safeInt(r.yellowCards)),
+      damageDealt: Math.max(0, safeInt(r.damageDealt)),
+      kills: Math.max(0, safeInt(r.kills)),
+      rfidMask1: safeUint32(r.rfidMask1),
+      rfidMask2: safeUint32(r.rfidMask2),
+      ...(r.outOfCombatSeconds !== undefined ? { outOfCombatSeconds: Math.max(0, safeFinite(r.outOfCombatSeconds)) } : {}),
+      buffs: (r.buffs ?? []).map((b) => ({
+        ...b,
+        kind: safeInt(b.kind),
+        value: safeFinite(b.value),
+        remainingSeconds: Math.max(0, safeFinite(b.remainingSeconds)),
+        totalSeconds: Math.max(0, safeFinite(b.totalSeconds)),
+        ...(b.sourceCode !== undefined ? { sourceCode: safeInt(b.sourceCode) } : {}),
+      })),
+    })),
+    territories: (snapshot.territories ?? []).map((t) => ({
+      ...t,
+      kind: safeInt(t.kind),
+      captureProgressSeconds: Math.max(0, safeFinite(t.captureProgressSeconds)),
+      fullControlProgressSeconds: Math.max(0, safeFinite(t.fullControlProgressSeconds)),
+    })),
+    ...(snapshot.controlZones
+      ? {
+          controlZones: snapshot.controlZones.map((z) => ({
+            ...z,
+            id: safeInt(z.id),
+            redCaptureProgressSeconds: Math.max(0, safeFinite(z.redCaptureProgressSeconds)),
+            blueCaptureProgressSeconds: Math.max(0, safeFinite(z.blueCaptureProgressSeconds)),
+          })),
+        }
+      : {}),
+    rune: {
+      ...snapshot.rune,
+      angleRad: safeFinite(snapshot.rune?.angleRad),
+      direction: safeInt(snapshot.rune?.direction, 1),
+      redStage: safeInt(snapshot.rune?.redStage),
+      blueStage: safeInt(snapshot.rune?.blueStage),
+      redLitMask: safeInt(snapshot.rune?.redLitMask),
+      blueLitMask: safeInt(snapshot.rune?.blueLitMask),
+      redRemainingSec: Math.max(0, safeFinite(snapshot.rune?.redRemainingSec)),
+      blueRemainingSec: Math.max(0, safeFinite(snapshot.rune?.blueRemainingSec)),
+      ...(snapshot.rune?.redOpportunities !== undefined ? { redOpportunities: Math.max(0, safeInt(snapshot.rune.redOpportunities)) } : {}),
+      ...(snapshot.rune?.blueOpportunities !== undefined ? { blueOpportunities: Math.max(0, safeInt(snapshot.rune.blueOpportunities)) } : {}),
+    },
+    customUiGraphics: (snapshot.customUiGraphics ?? []).map((g) => ({
+      ...g,
+      name: safeUint32(g.name),
+      type: safeInt(g.type),
+      layer: safeInt(g.layer),
+      color: safeInt(g.color),
+      width: safeInt(g.width),
+      x: safeInt(g.x),
+      y: safeInt(g.y),
+      endX: safeInt(g.endX),
+      endY: safeInt(g.endY),
+      radius: safeInt(g.radius),
+      startAngle: safeInt(g.startAngle),
+      endAngle: safeInt(g.endAngle),
+      fontSize: safeInt(g.fontSize),
+      text: typeof g.text === 'string' ? g.text : '',
+    })),
+  };
 }
 
 /**
@@ -268,6 +448,7 @@ export class LocalEngineBridge {
   private mcuWheelFriction: number | null = null;
   private mcuConfigDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPropSyncMs = 0;
+  private lastRemotePosesSyncMs = 0;
   private lastRefereeSyncMs = 0;
   private lastSyncedRefereeStage: number | null = null;
   private lastSyncedRefereeResetSeq: number | null = null;
@@ -480,6 +661,7 @@ export class LocalEngineBridge {
         this.activeHilKey = null;
         this.clearMcuConfigDebounceTimer();
         this.lastPropSyncMs = 0;
+        this.lastRemotePosesSyncMs = 0;
         this.lastRefereeSyncMs = 0;
         this.lastSyncedRefereeStage = null;
         this.lastSyncedRefereeResetSeq = null;
@@ -839,7 +1021,16 @@ export class LocalEngineBridge {
     this.lastRefereeSyncMs = now;
     this.lastSyncedRefereeStage = snapshot.stage;
     this.lastSyncedRefereeResetSeq = snapshot.resetSequence;
-    return this.localEngine.sendRefereeSync(snapshot);
+    return this.localEngine.sendRefereeSync(sanitizeMatchSnapshotForRefereeSync(snapshot));
+  }
+
+  /** Throttled fire-and-forget `sim.remotePoses` while MCU HIL is active (remote obstacles + 0x020B sentry ally positions). */
+  syncRemotePoses(robots: readonly RemoteRobotPosePayload[], force = false): boolean {
+    if (!this.isMcuHilActive()) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - this.lastRemotePosesSyncMs < PROP_SYNC_MIN_INTERVAL_MS) return false;
+    this.lastRemotePosesSyncMs = now;
+    return this.localEngine.sendRemotePoses({ robots: [...robots] });
   }
 
   /** Fetches available WSL2 distros from local engine and populates `sensorsStatus`. */
@@ -1696,6 +1887,23 @@ export class LocalEngineBridge {
   sendVt13Input(vt: Vt13ControlState, mouse?: Vt13MouseInputOverride): boolean {
     if (!this.localEngine.isConnected()) return false;
     return this.localEngine.sendVt13(mapVt13ControlStateToPayload(vt, mouse));
+  }
+
+  /** Fire-and-forget 0x0206 hurt_data notification into active MCU HIL RefereeLink. */
+  sendMcuTriggerHit(payload: McuTriggerHitPayload): boolean {
+    if (!this.isMcuHilActive()) return false;
+    return this.localEngine.sendMcuTriggerHit({
+      armorId: Math.max(0, Math.min(15, Math.trunc(payload.armorId))),
+      reason: Math.max(0, Math.min(15, Math.trunc(payload.reason ?? 0))),
+      hitPosXMm: clampInt16(payload.hitPosXMm),
+      hitPosYMm: clampInt16(payload.hitPosYMm),
+    });
+  }
+
+  /** Fire-and-forget 0x0301 Custom UI graphics clear command into active MCU HIL RefereeLink. */
+  sendMcuClearCustomUi(): boolean {
+    if (!this.localEngine.isConnected()) return false;
+    return this.localEngine.sendMcuClearCustomUi();
   }
 
   sendMid360Frame(frame: Uint8Array | Mid360FrameBatch): boolean {

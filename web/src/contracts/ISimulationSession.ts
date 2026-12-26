@@ -45,6 +45,8 @@ export interface MatchRobotSnapshot {
   currentHeat: number;
   heatLimit: number;
   coolingRate: number;
+  /** Unbuffed base barrel cooling rate (/s) for exact 0x0201 & 0x0204 cooling_buff delta parity. */
+  baseCoolingRate?: number;
   chassisPowerWatts: number;
   chassisPowerLimitWatts: number;
   superCapEnergyRatio: number; // 0..1
@@ -128,6 +130,10 @@ export interface MatchRuneSnapshot {
   blueRemainingSec: number;
   isLarge: boolean;
   isStopped: boolean;
+  redOpportunities?: number;
+  blueOpportunities?: number;
+  redLarge?: boolean;
+  blueLarge?: boolean;
 }
 
 export interface SightGraphicPrimitive {
@@ -189,6 +195,15 @@ export interface MatchSnapshot {
   rune: MatchRuneSnapshot;
   customUiGraphics: SightGraphicPrimitive[];
   muzzleSpeedMps: number;
+  pausedFromStage?: MatchStage;
+  redDamageDealt?: number;
+  blueDamageDealt?: number;
+  redAmmoPurchased?: number;
+  blueAmmoPurchased?: number;
+  redDartWindowSeconds?: number | null;
+  blueDartWindowSeconds?: number | null;
+  redDartInfo?: number;
+  blueDartInfo?: number;
 }
 
 export interface McuBoardTelemetry {

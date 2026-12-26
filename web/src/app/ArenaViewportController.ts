@@ -21,6 +21,7 @@ import {
 import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
 import { useAppStore, type RobotCatalogEntry } from '@/store';
 import { getArenaDisplayLabel, waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
+import { computeVt13MouseCounts } from './runtime/LocalEngineBridge';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
 
 interface RenderBackendExtended extends IRenderBackend {
@@ -523,6 +524,7 @@ export class ArenaViewportController {
   private unsubArenaReady: (() => void) | null = null;
   private unsubViewportDriver: (() => void) | null = null;
   private unsubMcuHilPose: (() => void) | null = null;
+  private unsubMcuHilStatus: (() => void) | null = null;
   private unsubMcuCaptureGuard: (() => void) | null = null;
   private onVisibilityChange: (() => void) | null = null;
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
@@ -540,6 +542,7 @@ export class ArenaViewportController {
   private lastVt13SendMs = 0;
   private lastVt13Signature = '';
   private mcuCaptureOverrideActive = false;
+  private lastMcuCutActive = false;
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
@@ -568,6 +571,10 @@ export class ArenaViewportController {
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
+    this.unsubMcuHilStatus =
+      this.runtime.localEngine?.onMcuHilStatus?.((status) => {
+        if (!status.running) this.clearLatestMcuHilPose();
+      }) ?? null;
     const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
     if (existingPose?.running && useAppStore.getState().controlSource === 'mcu') {
       this.latestMcuHilPose = existingPose;
@@ -609,6 +616,7 @@ export class ArenaViewportController {
     this.unsubArenaReady?.(); this.unsubArenaReady = null;
     this.unsubViewportDriver?.(); this.unsubViewportDriver = null;
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
+    this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
     if (this.robotPrewarmTimer !== null) {
       clearTimeout(this.robotPrewarmTimer);
@@ -760,6 +768,25 @@ export class ArenaViewportController {
           isKill: false,
           relativeAngleRad,
         });
+
+        // Forward real armor impacts on our MCU-controlled robot into 0x0206 hurt_data + immediate refereeSync!
+        const st = useAppStore.getState();
+        if (
+          st.controlSource === 'mcu' &&
+          hit.surfaceKind === 'robot-armor' &&
+          this.runtime.engineBridge.isMcuHilActive()
+        ) {
+          this.runtime.engineBridge.sendMcuTriggerHit({
+            armorId: hit.armorId,
+            reason: 0,
+            hitPosXMm: Math.round(hit.hitPosXMm),
+            hitPosYMm: Math.round(hit.hitPosYMm),
+          });
+          this.runtime.engineBridge.syncRefereeSnapshot(
+            this.runtime.session.getLatestMatchSnapshot(),
+            true,
+          );
+        }
       }
     };
     return () => { this.runtime.session.onArmorHit = undefined; };
@@ -784,6 +811,9 @@ export class ArenaViewportController {
   clearLatestMcuHilPose(): void {
     this.latestMcuHilPose = null;
     this.ignoreSeededLocalEnginePose = true;
+    this.lastMcuCutActive = false;
+    this.runtime.session.setExternalChassisEnergy?.(null);
+    this.runtime.session.clearMcuCustomUiGraphics?.();
   }
 
   private syncMultiplayerSeatIfConnected(
@@ -1021,6 +1051,14 @@ export class ArenaViewportController {
 
     if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
       this.runtime.engineBridge.syncPropState(frame.props);
+      const remoteRobots = frame.robots
+        .filter((r) => r.robotId !== st.selectedRobotId)
+        .map((r) => ({
+          robotId: r.robotId,
+          position: r.position,
+          orientation: r.orientation,
+        }));
+      this.runtime.engineBridge.syncRemotePoses(remoteRobots);
     }
 
     if (
@@ -1069,16 +1107,22 @@ export class ArenaViewportController {
       st.selectedRobotId > 0;
     if (isMcuDriver) {
       this.mcuCaptureOverrideActive = true;
-      this.inputAdapter.setDriverContext({ allowDirectDrive: true });
+      this.inputAdapter.setDriverContext({ allowDirectDrive: true, isMcuMode: true });
     } else if (this.mcuCaptureOverrideActive) {
       this.mcuCaptureOverrideActive = false;
-      this.inputAdapter.setDriverContext({ allowDirectDrive: st.lobbyRules.allowDirectControl });
+      this.inputAdapter.setDriverContext({
+        allowDirectDrive: st.lobbyRules.allowDirectControl,
+        isMcuMode: false,
+      });
     }
   }
 
   private handleMcuHilPose(pose: McuHilPosePayload): void {
     if (!pose.running) {
       this.latestMcuHilPose = null;
+      this.lastMcuCutActive = false;
+      this.runtime.session.setExternalChassisEnergy?.(null);
+      this.runtime.session.clearMcuCustomUiGraphics?.();
       return;
     }
     this.ignoreSeededLocalEnginePose = false;
@@ -1086,23 +1130,68 @@ export class ArenaViewportController {
 
     this.applyHilPoseToFallbackWorld(pose);
 
-    if (Array.isArray(pose.shots) && pose.shots.length > 0) {
-      const ballistics = this.runtime.session.getBallisticsEngine();
-      const ammoType = pose.robotId % 100 === 1 ? '42mm' : '17mm';
-      for (const shot of pose.shots) {
-        const vx = shot.velocity?.x ?? 0;
-        const vy = shot.velocity?.y ?? 0;
-        const vz = shot.velocity?.z ?? 0;
-        const speed = Math.hypot(vx, vy, vz);
-        if (!Number.isFinite(speed) || speed <= 0.1) continue;
-        ballistics.spawnProjectile(
-          pose.robotId,
-          { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z },
-          { x: vx / speed, y: vy / speed, z: vz / speed },
-          speed,
-          ammoType,
-        );
+    let refereeStateMutated = false;
+
+    if (pose.energy && typeof this.runtime.session.setExternalChassisEnergy === 'function') {
+      const capacityJ = Number.isFinite(pose.energy.capacityJ) && pose.energy.capacityJ > 0
+        ? pose.energy.capacityJ
+        : 2000;
+      const capacitorJ = Number.isFinite(pose.energy.capacitorJ) ? Math.max(0, pose.energy.capacitorJ) : 0;
+      const capRatio = capacityJ > 0 ? Math.max(0, Math.min(1, capacitorJ / capacityJ)) : 0;
+      const cutSeconds = Number.isFinite(pose.energy.cutSeconds) ? Math.max(0, pose.energy.cutSeconds) : 0;
+      this.runtime.session.setExternalChassisEnergy({
+        robotId: pose.robotId,
+        powerW: Number.isFinite(pose.energy.powerW) ? Math.max(0, pose.energy.powerW) : 0,
+        bufferJ: Number.isFinite(pose.energy.bufferJ) ? Math.max(0, pose.energy.bufferJ) : 60,
+        capacitorJ,
+        capacityJ,
+        capacitorRatio: capRatio,
+        cutSeconds,
+        capacitorEnabled: Boolean(pose.energy.capacitorEnabled),
+        limitEnabled: Boolean(pose.energy.limitEnabled),
+        limitW: Number.isFinite(pose.energy.limitW) ? Math.max(0, pose.energy.limitW) : 60,
+      });
+      const cutActive = cutSeconds > 0.05;
+      if (cutActive && !this.lastMcuCutActive) {
+        this.runtime.session.getRefereeEngine().applyChassisOverpower(pose.robotId);
+        refereeStateMutated = true;
       }
+      this.lastMcuCutActive = cutActive;
+    }
+
+    if (Array.isArray(pose.customUiGraphics) && typeof this.runtime.session.setMcuCustomUiGraphics === 'function') {
+      this.runtime.session.setMcuCustomUiGraphics(pose.customUiGraphics);
+    }
+
+    if (Array.isArray(pose.shots) && pose.shots.length > 0) {
+      for (const shot of pose.shots) {
+        if (typeof this.runtime.session.applyMcuDischargedShot === 'function') {
+          if (this.runtime.session.applyMcuDischargedShot(pose.robotId, shot.origin, shot.velocity)) {
+            refereeStateMutated = true;
+          }
+        } else {
+          const ballistics = this.runtime.session.getBallisticsEngine();
+          const ammoType = pose.robotId % 100 === 1 ? '42mm' : '17mm';
+          const vx = shot.velocity?.x ?? 0;
+          const vy = shot.velocity?.y ?? 0;
+          const vz = shot.velocity?.z ?? 0;
+          const speed = Math.hypot(vx, vy, vz);
+          if (!Number.isFinite(speed) || speed <= 0.1) continue;
+          ballistics.spawnProjectile(
+            pose.robotId,
+            { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z },
+            { x: vx / speed, y: vy / speed, z: vz / speed },
+            speed,
+            ammoType,
+          );
+        }
+      }
+    }
+
+    if (refereeStateMutated) {
+      const latestSnap = this.runtime.session.getLatestMatchSnapshot();
+      useAppStore.getState().setMatchSnapshot(latestSnap);
+      this.runtime.engineBridge.syncRefereeSnapshot(latestSnap, true);
     }
   }
 
@@ -1212,16 +1301,32 @@ export class ArenaViewportController {
     const st = useAppStore.getState();
     if (!this.runtime.localEngine.isConnected() || !st.lease.isSelfActiveController) return;
     const adapter = this.inputAdapter;
-    const sens = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
-    const mouseX = isDrivingCam ? Math.round(input.gimbalYawDeltaRad / sens) : 0;
-    const mouseY = isDrivingCam ? Math.round(-input.gimbalPitchDeltaRad / sens) : 0;
-    const mouseZ = isDrivingCam ? Math.round((input.wheelDelta ?? 0) * 10) : 0;
+    const effRadPerPx = adapter ? Math.max(1e-6, adapter.getEffectiveMouseSensitivityRadPerPx()) : 0.00377;
+    const sensitivitySlider = adapter ? adapter.getOfficialSensitivitySlider() : 36;
+    const rawDxPx =
+      typeof input.mouseDxPx === 'number' && Number.isFinite(input.mouseDxPx)
+        ? input.mouseDxPx
+        : input.gimbalYawDeltaRad / effRadPerPx;
+    // Note: PointerCaptureController negates dyPx into gimbalPitchDeltaRad (mouse-up -> +pitch),
+    // so fallback conversion back to screen dyPx (+down) negates gimbalPitchDeltaRad once.
+    const rawDyPx =
+      typeof input.mouseDyPx === 'number' && Number.isFinite(input.mouseDyPx)
+        ? input.mouseDyPx
+        : -input.gimbalPitchDeltaRad / effRadPerPx;
+    const { mouseX, mouseY, mouseZ } = isDrivingCam
+      ? computeVt13MouseCounts(rawDxPx, rawDyPx, input.wheelDelta ?? 0, sensitivitySlider)
+      : { mouseX: 0, mouseY: 0, mouseZ: 0 };
+
     const buttons = adapter ? adapter.getMouseButtons() : { left: false, middle: false, right: false };
+    const leftSuppressed = Boolean(adapter?.getPointerButtonState().isLeftSuppressedUntilRelease);
+    const effectiveLeft = isDrivingCam && buttons.left && !leftSuppressed;
+    const effectiveRight = isDrivingCam && buttons.right;
+    const effectiveMiddle = isDrivingCam && buttons.middle;
     const keysMask = adapter ? adapter.getVt13KeyboardMask() : 0;
 
     const hasMotion = mouseX !== 0 || mouseY !== 0 || mouseZ !== 0;
     const vt = st.vt13State;
-    const sig = `${vt.modeSwitch}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${buttons.left ? 1 : 0}${buttons.right ? 1 : 0}${buttons.middle ? 1 : 0}|${keysMask}`;
+    const sig = `${vt.modeSwitch}|${vt.leftX}|${vt.leftY}|${vt.rightX}|${vt.rightY}|${vt.wheel}|${vt.pause ? 1 : 0}${vt.fn1 ? 1 : 0}${vt.fn2 ? 1 : 0}${vt.trigger ? 1 : 0}${vt.power ? 1 : 0}|${effectiveLeft ? 1 : 0}${effectiveRight ? 1 : 0}${effectiveMiddle ? 1 : 0}|${keysMask}`;
 
     if (!hasMotion && sig === this.lastVt13Signature && nowMs - this.lastVt13SendMs < 33) {
       return;
@@ -1232,9 +1337,9 @@ export class ArenaViewportController {
       mouseX,
       mouseY,
       mouseZ,
-      mouseLeft: buttons.left,
-      mouseRight: buttons.right,
-      mouseMiddle: buttons.middle,
+      mouseLeft: effectiveLeft,
+      mouseRight: effectiveRight,
+      mouseMiddle: effectiveMiddle,
       keysMask,
     });
   }
@@ -1379,15 +1484,49 @@ export class ArenaViewportController {
         selfFrame?.gimbalPitchRad ??
         selfPhys?.gimbalPitchRad ??
         0;
-      const headingDeg = ((((gimbalYawRad * 180) / Math.PI) % 360) + 360) % 360;
+      // Exact native RefereeLink.Downlink.cs 0x0203 / 0x020B coordinate & heading mapping:
+      // glTF XZ = (posMj.x, -posMj.y); refX = width/2 - posMj.x; refY = depth/2 - posMj.y;
+      // angle = (270 - gimbalYawDeg) mod 360.
+      const refArenaWidth =
+        snap.arenaId === 'rmuc2027_7v7'
+          ? 28
+          : snap.arenaId === 'rmul2027_3v3'
+            ? 12
+            : snap.arenaId === 'rmul2027_1v1'
+              ? 5
+              : 32;
+      const refArenaDepth =
+        snap.arenaId === 'rmuc2027_7v7'
+          ? 15
+          : snap.arenaId === 'rmul2027_3v3'
+            ? 8
+            : snap.arenaId === 'rmul2027_1v1'
+              ? 5
+              : 32;
+      const toRefPos = (p: Vec3Tuple | undefined) =>
+        p ? { x: refArenaWidth * 0.5 - p.x, y: refArenaDepth * 0.5 - p.y } : { x: 0, y: 0 };
+      const selfRefPos = toRefPos(pos);
+      const headingDeg = ((((270 - (gimbalYawRad * 180) / Math.PI) % 360) + 360) % 360);
 
-      const chassisPowerW = localEnergy?.powerW ?? selfMatch.chassisPowerWatts;
-      const capRatio = Math.max(0, Math.min(1, localEnergy?.capacitorRatio ?? selfMatch.superCapEnergyRatio));
-      const bufferEnergyJ = localEnergy?.bufferJ ?? capRatio * 60;
-      const capEnergyJ = localEnergy?.capacitorJ ?? capRatio * (localEnergy?.capacityJ ?? 2000);
-      const capTerminalV = 23.85 * Math.sqrt(capRatio);
-      const busVoltageV = 24.0 - Math.min(2.4, chassisPowerW * 0.0085);
-      const busCurrentA = busVoltageV > 0.1 ? chassisPowerW / busVoltageV : 0;
+      const hilEnergy = activeHilPose?.energy ?? null;
+      const hilBattery = activeHilPose?.battery ?? null;
+      const hilCap = activeHilPose?.capacitor ?? null;
+      const chassisPowerW = hilEnergy?.powerW ?? localEnergy?.powerW ?? selfMatch.chassisPowerWatts;
+      const capCapacityJ = hilCap?.capacityJ ?? hilEnergy?.capacityJ ?? localEnergy?.capacityJ ?? 2000;
+      const capEnergyJ =
+        hilCap?.energyJ ??
+        hilEnergy?.capacitorJ ??
+        localEnergy?.capacitorJ ??
+        Math.max(0, Math.min(1, selfMatch.superCapEnergyRatio)) * capCapacityJ;
+      const capRatio = capCapacityJ > 0 ? Math.max(0, Math.min(1, capEnergyJ / capCapacityJ)) : 0;
+      const bufferEnergyJ = hilEnergy?.bufferJ ?? localEnergy?.bufferJ ?? capRatio * 60;
+      const capTerminalV = hilCap?.terminalV ?? 23.85 * Math.sqrt(capRatio);
+      const capVirtualBufferJ = hilCap?.virtualBufferJ ?? bufferEnergyJ;
+      const capTargetPowerW = hilCap?.targetPowerW ?? hilEnergy?.limitW ?? localEnergy?.limitW ?? selfMatch.chassisPowerLimitWatts;
+      const busVoltageV = hilBattery?.voltageV ?? 24.0 - Math.min(2.4, chassisPowerW * 0.0085);
+      const busCurrentA = hilBattery?.currentA ?? (busVoltageV > 0.1 ? chassisPowerW / busVoltageV : 0);
+      const busPowerW = hilBattery?.powerW ?? chassisPowerW;
+      const busDropV = hilBattery?.dropV ?? Math.max(0, 24.0 - busVoltageV);
 
       const radSToRpm = 60 / (Math.PI * 2);
       const hilMotors = activeHilPose?.motors ?? null;
@@ -1429,7 +1568,16 @@ export class ArenaViewportController {
           : prevAmmo !== undefined && selfMatch.ammoRemaining < prevAmmo
             ? prevAmmo - selfMatch.ammoRemaining
             : 0;
-      const launchingFreqHz = shotsInStep > 0 ? Math.min(30, Math.round(shotsInStep / dtSec)) : 0;
+      const launchingFreqHz =
+        typeof activeHilPose?.launcherRateHz === 'number' && Number.isFinite(activeHilPose.launcherRateHz) && activeHilPose.launcherRateHz > 0
+          ? Math.round(activeHilPose.launcherRateHz)
+          : shotsInStep > 0
+            ? Math.min(30, Math.round(shotsInStep / dtSec))
+            : 0;
+      const resolvedInitialSpeed =
+        typeof activeHilPose?.lastShotSpeedMps === 'number' && Number.isFinite(activeHilPose.lastShotSpeedMps) && activeHilPose.lastShotSpeedMps > 0
+          ? activeHilPose.lastShotSpeedMps
+          : snap.muzzleSpeedMps;
       const feederRpm = mFeeder ? mFeeder.speedRadS * radSToRpm : launchingFreqHz * 7.5;
       const frictionWheelRpm = mFriction
         ? mFriction.speedRadS * radSToRpm
@@ -1480,6 +1628,10 @@ export class ArenaViewportController {
       const ally3Pos = allyPosBySlot(3);
       const ally4Pos = allyPosBySlot(4);
 
+      const ally1Ref = toRefPos(ally1Pos);
+      const ally3Ref = toRefPos(ally3Pos);
+      const ally4Ref = toRefPos(ally4Pos);
+
       st.pushOscilloscopeSample({
         timestampS: sampleT,
         values: {
@@ -1489,8 +1641,8 @@ export class ArenaViewportController {
           'referee.hp': selfMatch.hp,
           'motor.gimbal_yaw': gimbalYawRad * (180 / Math.PI),
           'sim.local_scale': effectivePerf.localRobotTimeScale * 100,
-          'robot_pos.x': pos?.x ?? 0,
-          'robot_pos.y': pos?.y ?? 0,
+          'robot_pos.x': selfRefPos.x,
+          'robot_pos.y': selfRefPos.y,
           'chassis.speed_mps': chassisSpeedMps,
           stage_remain_time: snap.phaseRemainingSeconds,
           current_HP: selfMatch.hp,
@@ -1502,8 +1654,8 @@ export class ArenaViewportController {
           shooter_42mm_barrel_heat: isHeavy ? selfMatch.currentHeat : 0,
           projectile_allowance_17mm: isHeavy ? 0 : selfMatch.ammoRemaining,
           projectile_allowance_42mm: isHeavy ? selfMatch.ammoRemaining : 0,
-          x: pos?.x ?? 0,
-          y: pos?.y ?? 0,
+          x: selfRefPos.x,
+          y: selfRefPos.y,
           angle: headingDeg,
           armor_id: armorId,
           HP_deduction_reason: hpDeductReason,
@@ -1513,13 +1665,13 @@ export class ArenaViewportController {
           dart_remaining_time: dartRemainingTime,
           dart_info: dartInfoBits,
           launching_frequency: launchingFreqHz,
-          initial_speed: snap.muzzleSpeedMps,
-          heavyengineer_x: ally1Pos?.x ?? 0,
-          heavyengineer_y: ally1Pos?.y ?? 0,
-          standard_3_x: ally3Pos?.x ?? 0,
-          standard_3_y: ally3Pos?.y ?? 0,
-          standard_4_x: ally4Pos?.x ?? 0,
-          standard_4_y: ally4Pos?.y ?? 0,
+          initial_speed: resolvedInitialSpeed,
+          heavyengineer_x: ally1Ref.x,
+          heavyengineer_y: ally1Ref.y,
+          standard_3_x: ally3Ref.x,
+          standard_3_y: ally3Ref.y,
+          standard_4_x: ally4Ref.x,
+          standard_4_y: ally4Ref.y,
           chassis_speed_mps: chassisSpeedMps,
           wheel_left_rpm: wheelLeftRpm,
           wheel_right_rpm: wheelRightRpm,
@@ -1531,13 +1683,13 @@ export class ArenaViewportController {
           friction_wheel_rpm: frictionWheelRpm,
           battery_bus_voltage_v: busVoltageV,
           battery_bus_current_a: busCurrentA,
-          battery_bus_power_w: chassisPowerW,
-          battery_voltage_drop_v: Math.max(0, 24.0 - busVoltageV),
+          battery_bus_power_w: busPowerW,
+          battery_voltage_drop_v: busDropV,
           cap_energy_pct: capRatio * 100,
           cap_energy_j: capEnergyJ,
           cap_terminal_v: capTerminalV,
-          cap_virtual_buffer_j: bufferEnergyJ,
-          cap_target_power_w: localEnergy?.limitW ?? selfMatch.chassisPowerLimitWatts,
+          cap_virtual_buffer_j: capVirtualBufferJ,
+          cap_target_power_w: capTargetPowerW,
           ...(activeHilPose
             ? {
                 SyncTimeStamp: Math.round(activeHilPose.simTimeSec * 1000),

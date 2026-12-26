@@ -91,71 +91,254 @@ internal static class McuHilBridgeSupport
             MuzzleSpeedMps: 25.0);
     }
 
+    private static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0.0;
+    private static double FiniteNonNeg(double value) => double.IsFinite(value) && value > 0.0 ? value : 0.0;
+
+    private static MatchPhase MapMatchStage(int stage) => stage switch
+    {
+        1 => MatchPhase.Preparation,
+        2 => MatchPhase.SelfCheck,
+        3 => MatchPhase.Countdown,
+        4 => MatchPhase.Running,
+        5 => MatchPhase.Finished,
+        6 => MatchPhase.Paused,
+        _ => MatchPhase.Waiting
+    };
+
+    private static RefereeTeam? ParseOptionalTeam(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (string.Equals(raw, "red", StringComparison.OrdinalIgnoreCase)) return RefereeTeam.Red;
+        if (string.Equals(raw, "blue", StringComparison.OrdinalIgnoreCase)) return RefereeTeam.Blue;
+        return null;
+    }
+
+    private static RuneStage MapRuneStage(int stage) => stage switch
+    {
+        1 => RuneStage.Activating,
+        2 => RuneStage.Active,
+        _ => RuneStage.Idle
+    };
+
     public static RefereeState MapMatchSnapshotToRefereeState(
         MatchSnapshotDto dto,
         ArenaMapId mapId,
         RobotSlotId slot,
         Vector3 posGltf,
-        float yawRad)
+        float yawRad,
+        IReadOnlyDictionary<RobotSlotId, Vector3>? positionsGltf = null,
+        ulong? unixTimeUs = null)
     {
-        var phase = dto.Stage switch
-        {
-            1 => MatchPhase.Preparation,
-            2 => MatchPhase.SelfCheck,
-            3 => MatchPhase.Countdown,
-            4 => MatchPhase.Running,
-            5 => MatchPhase.Finished,
-            6 => MatchPhase.Paused,
-            _ => MatchPhase.Waiting
-        };
+        var phase = MapMatchStage(dto.Stage);
+        var pausedFromPhase = dto.PausedFromStage.HasValue
+            ? MapMatchStage(dto.PausedFromStage.Value)
+            : MatchPhase.Running;
         var format = ArenaMapMetadata.GetLockedFormat(mapId);
-        var units = new List<RobotMatchUnitState>(dto.Robots.Count);
-        foreach (var r in dto.Robots)
+
+        var robots = dto.Robots ?? [];
+        var units = new List<RobotMatchUnitState>(robots.Count);
+        long summedRedDamage = 0;
+        long summedBlueDamage = 0;
+
+        foreach (var r in robots)
         {
             var rSlot = Enum.IsDefined(typeof(RobotSlotId), r.RobotId) ? (RobotSlotId)r.RobotId : slot;
+            bool isBlueRobot = (int)rSlot >= 100 || string.Equals(r.Team, "blue", StringComparison.OrdinalIgnoreCase);
+            if (isBlueRobot) summedBlueDamage += Math.Max(0, r.DamageDealt);
+            else summedRedDamage += Math.Max(0, r.DamageDealt);
+
+            var mappedBuffs = r.Buffs is { Count: > 0 }
+                ? r.Buffs
+                    .Where(b => Enum.IsDefined(typeof(RefereeBuffKind), b.Kind))
+                    .Select(b => new RefereeBuff(
+                        Kind: (RefereeBuffKind)b.Kind,
+                        Value: FiniteOrZero(b.Value),
+                        RemainingSeconds: FiniteNonNeg(b.RemainingSeconds),
+                        Source: string.Empty,
+                        SourceCode: Enum.IsDefined(typeof(RefereeBuffSource), (uint)Math.Max(0, b.SourceCode))
+                            ? (RefereeBuffSource)(uint)Math.Max(0, b.SourceCode)
+                            : RefereeBuffSource.None,
+                        TotalDurationSeconds: FiniteNonNeg(b.TotalSeconds),
+                        IsSustainedActive: b.IsSustainedActive))
+                    .ToArray()
+                : Array.Empty<RefereeBuff>();
+
+            double powerLimitW = FiniteNonNeg(r.ChassisPowerLimitWatts > 0 ? r.ChassisPowerLimitWatts : r.ChassisPowerWatts);
+            double baseCooling = FiniteNonNeg(r.BaseCoolingRate ?? r.CoolingRate);
+            bool isWeak = FiniteNonNeg(r.WeaknessRemainingSeconds) > 0;
+            bool isFireLocked = FiniteNonNeg(r.FireLockRemainingSeconds) > 0 || r.IsHeatLocked || isWeak;
+
             units.Add(new RobotMatchUnitState(
                 Slot: rSlot,
-                Hp: r.Hp,
+                Hp: Math.Max(0, r.Hp),
                 MaxHp: Math.Max(1, r.MaxHp),
-                YellowCards: r.YellowCards,
+                YellowCards: Math.Max(0, r.YellowCards),
                 IsRedCardEjected: r.IsRedCardEjected,
                 IsOnline: r.IsOnline,
                 Level: Math.Max(1, r.Level),
-                HasEverJoined: true,
-                ChassisCutSeconds: r.ChassisCutSeconds)
+                HasEverJoined: r.HasParticipated ?? r.IsOnline,
+                ChassisCutSeconds: FiniteNonNeg(r.ChassisCutSeconds))
             {
-                Heat = r.CurrentHeat,
-                HeatLimit = r.HeatLimit,
-                CoolingPerSecond = r.CoolingRate,
+                Heat = FiniteNonNeg(r.CurrentHeat),
+                HeatLimit = Math.Max(0, r.HeatLimit),
+                CoolingPerSecond = baseCooling,
                 AllowedAmmo = r.AmmoRemaining,
-                ReserveAmmo = r.AmmoReserve,
-                ChassisPowerWatts = r.ChassisPowerLimitWatts > 0 ? r.ChassisPowerLimitWatts : r.ChassisPowerWatts,
-                IsFireLocked = r.FireLockRemainingSeconds > 0,
+                ReserveAmmo = Math.Max(0, r.AmmoReserve),
+                ChassisPowerWatts = (int)Math.Round(powerLimitW, MidpointRounding.AwayFromZero),
+                IsFireLocked = isFireLocked,
                 IsHeatLocked = r.IsHeatLocked,
-                IsLoggedOut = !r.IsOnline || r.IsDisabled,
-                RfidMask = r.RfidMask1 | ((ulong)r.RfidMask2 << 32)
+                IsLoggedOut = !r.IsOnline,
+                IsWeak = isWeak,
+                WeaknessRemainingSeconds = FiniteNonNeg(r.WeaknessRemainingSeconds),
+                RespawnRemainingSeconds = FiniteNonNeg(r.RespawnRemainingSeconds),
+                RespawnTotalSeconds = FiniteNonNeg(r.RespawnTotalSeconds),
+                InvulnerableRemainingSeconds = FiniteNonNeg(r.InvulnerableSeconds),
+                OutOfCombatRemainingSeconds = FiniteNonNeg(r.OutOfCombatSeconds ?? 0),
+                DamageDealt = Math.Max(0, r.DamageDealt),
+                Kills = Math.Max(0, r.Kills),
+                Experience = FiniteNonNeg(r.Experience),
+                RfidMask = r.RfidMask1 | ((ulong)r.RfidMask2 << 32),
+                Buffs = mappedBuffs
             });
         }
 
+        var territories = dto.Territories is { Count: > 0 }
+            ? dto.Territories.Select(t =>
+            {
+                var team = ParseOptionalTeam(t.Team) ?? RefereeTeam.Red;
+                var fullOwner = ParseOptionalTeam(t.FullOwner) ?? team;
+                var tempOwner = ParseOptionalTeam(t.TemporaryOwner);
+                var highGroundHolder = ParseOptionalTeam(t.HighGroundHolder);
+                var kind = t.Kind == (int)RefereeTerritoryKind.Base
+                    ? RefereeTerritoryKind.Base
+                    : RefereeTerritoryKind.Outpost;
+                return new RefereeTerritorySnapshot(
+                    Team: team,
+                    Kind: kind,
+                    FullOwner: fullOwner,
+                    TemporaryOwner: tempOwner,
+                    CaptureProgressSeconds: FiniteNonNeg(t.CaptureProgressSeconds),
+                    FullControlProgressSeconds: FiniteNonNeg(t.FullControlProgressSeconds),
+                    RedActive: t.RedActive,
+                    BlueActive: t.BlueActive,
+                    HighGroundHolder: highGroundHolder);
+            }).ToArray()
+            : Array.Empty<RefereeTerritorySnapshot>();
+
+        var controlZones = dto.ControlZones is { Count: > 0 }
+            ? dto.ControlZones.Select(z => new RefereeControlZoneSnapshot(
+                Id: z.Id,
+                Owner: ParseOptionalTeam(z.Owner),
+                RedCaptureProgressSeconds: FiniteNonNeg(z.RedCaptureProgressSeconds),
+                BlueCaptureProgressSeconds: FiniteNonNeg(z.BlueCaptureProgressSeconds),
+                RedActive: z.RedActive,
+                BlueActive: z.BlueActive)).ToArray()
+            : Array.Empty<RefereeControlZoneSnapshot>();
+
+        PowerRuneState? runeState = null;
+        if (dto.Rune is { } runeDto)
+        {
+            var motion = new RuneMotion(FiniteOrZero(runeDto.AngleRad), runeDto.Direction < 0 ? -1 : 1);
+            var redSide = new RuneSide
+            {
+                Stage = MapRuneStage(runeDto.RedStage),
+                Large = runeDto.RedLarge || runeDto.IsLarge,
+                Lit = runeDto.RedLitMask,
+                Remaining = FiniteNonNeg(runeDto.RedRemainingSec),
+                Opportunities = Math.Max(0, runeDto.RedOpportunities)
+            };
+            var blueSide = new RuneSide
+            {
+                Stage = MapRuneStage(runeDto.BlueStage),
+                Large = runeDto.BlueLarge || runeDto.IsLarge,
+                Lit = runeDto.BlueLitMask,
+                Remaining = FiniteNonNeg(runeDto.BlueRemainingSec),
+                Opportunities = Math.Max(0, runeDto.BlueOpportunities)
+            };
+            runeState = new PowerRuneState(motion, redSide, blueSide, Stopped: runeDto.IsStopped);
+        }
+
+        RefereeTeam? winner = dto.WinnerTeam switch
+        {
+            1 => RefereeTeam.Red,
+            2 => RefereeTeam.Blue,
+            _ => null
+        };
+        var winReason = Enum.IsDefined(typeof(MatchWinReason), dto.WinReasonCode)
+            ? (MatchWinReason)dto.WinReasonCode
+            : MatchWinReason.None;
+
+        var redTeam = new RefereeTeamSnapshot(
+            Team: RefereeTeam.Red,
+            Gold: Math.Max(0, dto.RedGold),
+            Control: Math.Max(0, dto.RedControl),
+            BaseHp: Math.Max(0, dto.RedBaseHp),
+            OutpostHp: Math.Max(0, dto.RedOutpostHp),
+            DamageDealt: Math.Max(0, dto.RedDamageDealt ?? summedRedDamage),
+            AmmoFired: 0,
+            LivingInfantryHp: 0,
+            FirstDamageTimeSeconds: null,
+            FirstShotTimeSeconds: null,
+            AmmoPurchased: Math.Max(0, dto.RedAmmoPurchased ?? 0))
+        {
+            DartWindowSeconds = dto.RedDartWindowSeconds.HasValue && double.IsFinite(dto.RedDartWindowSeconds.Value)
+                ? Math.Max(0, dto.RedDartWindowSeconds.Value)
+                : null
+        };
+
+        var blueTeam = new RefereeTeamSnapshot(
+            Team: RefereeTeam.Blue,
+            Gold: Math.Max(0, dto.BlueGold),
+            Control: Math.Max(0, dto.BlueControl),
+            BaseHp: Math.Max(0, dto.BlueBaseHp),
+            OutpostHp: Math.Max(0, dto.BlueOutpostHp),
+            DamageDealt: Math.Max(0, dto.BlueDamageDealt ?? summedBlueDamage),
+            AmmoFired: 0,
+            LivingInfantryHp: 0,
+            FirstDamageTimeSeconds: null,
+            FirstShotTimeSeconds: null,
+            AmmoPurchased: Math.Max(0, dto.BlueAmmoPurchased ?? 0))
+        {
+            DartWindowSeconds = dto.BlueDartWindowSeconds.HasValue && double.IsFinite(dto.BlueDartWindowSeconds.Value)
+                ? Math.Max(0, dto.BlueDartWindowSeconds.Value)
+                : null
+        };
+
         var match = new MatchStateSnapshot(
             Phase: phase,
-            RemainingSeconds: dto.PhaseRemainingSeconds,
+            RemainingSeconds: FiniteNonNeg(dto.PhaseRemainingSeconds),
             TotalSeconds: ArenaMapMetadata.GetDefaultDurationSeconds(format),
-            RedScore: dto.RedScore,
-            BlueScore: dto.BlueScore,
+            PausedFromPhase: pausedFromPhase,
+            RedScore: Math.Max(0, dto.RedScore),
+            BlueScore: Math.Max(0, dto.BlueScore),
             Sequence: dto.Sequence,
             CurrentRound: Math.Max(1, dto.CurrentRound),
             TotalRounds: Math.Max(1, dto.TotalRounds),
             ResetSequence: dto.ResetSequence)
         {
             Format = format,
-            MatchElapsedSeconds = dto.ElapsedSeconds,
+            MatchElapsedSeconds = FiniteNonNeg(dto.ElapsedSeconds),
             Robots = units,
-            Red = new RefereeTeamSnapshot(RefereeTeam.Red, dto.RedGold, dto.RedControl, dto.RedBaseHp, dto.RedOutpostHp, 0, 0, 0, null, null),
-            Blue = new RefereeTeamSnapshot(RefereeTeam.Blue, dto.BlueGold, dto.BlueControl, dto.BlueBaseHp, dto.BlueOutpostHp, 0, 0, 0, null, null)
+            Red = redTeam,
+            Blue = blueTeam,
+            Territories = territories,
+            ControlZones = controlZones,
+            Rune = runeState,
+            Winner = winner,
+            WinReason = winReason
         };
 
-        return RefereeState.From(match, slot, posGltf, yawRad);
+        bool isBlueSlot = (int)slot >= 100;
+        int? rawDartInfo = isBlueSlot ? dto.BlueDartInfo : dto.RedDartInfo;
+        ushort dartInfo = rawDartInfo.HasValue ? (ushort)Math.Clamp(rawDartInfo.Value, 0, ushort.MaxValue) : (ushort)0;
+
+        var state = RefereeState.From(match, slot, posGltf, yawRad);
+        return state with
+        {
+            UnixTimeUs = unixTimeUs ?? (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000UL,
+            PositionsGltf = positionsGltf,
+            DartInfo = dartInfo
+        };
     }
 
     public static McuInputs BuildMcuInputs(
@@ -164,7 +347,9 @@ internal static class McuHilBridgeSupport
         double voltage,
         double friction,
         string debugBoard,
-        double batteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm)
+        double batteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm,
+        ReadOnlySpan<RemoteRobotObstacle> remoteObstacles = default,
+        HilRobotPoseSnapshot? preCapturedPose = null)
     {
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0
             ? (RobotSlotId)ctx.RobotId
@@ -172,24 +357,51 @@ internal static class McuHilBridgeSupport
 
         Vector3 posGltf = Vector3.Zero;
         float yawRad = 0f;
-        if (world is not null)
+        if (preCapturedPose is { } pSnap)
+        {
+            posGltf = new Vector3(pSnap.PositionMj.X, pSnap.PositionMj.Z, -pSnap.PositionMj.Y);
+            // 0x0203 robot_pos angle reports the robot's barrel/gimbal orientation (matches native ArenaMcu.cs:130).
+            yawRad = pSnap.GimbalWorldYawRad;
+        }
+        else if (world is not null)
         {
             try
             {
                 var p = world.CapturePoseSnapshot();
                 posGltf = new Vector3(p.PositionMj.X, p.PositionMj.Z, -p.PositionMj.Y);
-                yawRad = p.ChassisYawRad;
+                yawRad = p.GimbalWorldYawRad;
             }
             catch (ObjectDisposedException) { }
         }
 
-        var refereeState = MapMatchSnapshotToRefereeState(ctx.MatchSnapshot, ctx.ArenaMapId, slot, posGltf, yawRad);
+        IReadOnlyDictionary<RobotSlotId, Vector3>? positionsGltf = null;
+        if (RobotRoster2027.FindDescriptor(slot)?.IsSentry == true)
+        {
+            var map = new Dictionary<RobotSlotId, Vector3> { [slot] = posGltf };
+            for (int i = 0; i < remoteObstacles.Length; i++)
+            {
+                var obs = remoteObstacles[i];
+                if (!Enum.IsDefined(typeof(RobotSlotId), obs.RobotId) || obs.RobotId <= 0) continue;
+                var obsSlot = (RobotSlotId)obs.RobotId;
+                map[obsSlot] = new Vector3(obs.PositionMj.X, obs.PositionMj.Z, -obs.PositionMj.Y);
+            }
+            positionsGltf = map;
+        }
+
+        var refereeState = MapMatchSnapshotToRefereeState(
+            ctx.MatchSnapshot, ctx.ArenaMapId, slot, posGltf, yawRad, positionsGltf);
+        var effectivePhase = refereeState.Match.Phase == MatchPhase.Paused
+            ? refereeState.Match.PausedFromPhase
+            : refereeState.Match.Phase;
+        bool tripEnabled = refereeState.Match.Format != MatchFormat.FreeRoam
+            && effectivePhase is MatchPhase.Preparation or MatchPhase.Running;
+
         var powerProfile = new PowerControlProfile(
             Enabled: true,
             MaxPowerW: refereeState.PowerLimitW > 0 ? refereeState.PowerLimitW : 60,
             SuperCapEnabled: true,
             WheelFriction: friction,
-            TripEnabled: true,
+            TripEnabled: tripEnabled,
             DrivePowered: refereeState.Ports.Chassis);
 
         return new McuInputs(
@@ -198,7 +410,7 @@ internal static class McuHilBridgeSupport
             Dispersion: new BallisticDispersion(0f, 0),
             Voltage: voltage,
             Friction: friction,
-            WorldFrozen: false,
+            WorldFrozen: refereeState.Match.Phase == MatchPhase.Paused,
             DebugBoard: debugBoard,
             ResistanceMilliOhm: double.IsFinite(batteryResistanceMilliOhm) && batteryResistanceMilliOhm >= 0
                 ? batteryResistanceMilliOhm
@@ -255,6 +467,63 @@ internal static class McuHilBridgeSupport
         double loadPct = double.IsFinite(sim.CpuLoadPct) && sim.CpuLoadPct >= 0 ? sim.CpuLoadPct : 0.0;
         double hostCpu = double.IsFinite(systemCpuPct) && systemCpuPct >= 0 ? Math.Round(systemCpuPct, 1) : 0.0;
         bool gdbEnabled = !string.IsNullOrEmpty(debugBoard);
+        IReadOnlyList<SightGraphicPrimitiveDto>? customUiGraphics = snap?.Graphics is { } graphics
+            ? graphics.Select(g => new SightGraphicPrimitiveDto(
+                Name: unchecked((uint)g.Name),
+                Type: g.Type,
+                Layer: g.Layer,
+                Color: g.Color,
+                Width: g.Width,
+                X: g.X,
+                Y: g.Y,
+                EndX: g.EndX,
+                EndY: g.EndY,
+                Radius: g.Radius,
+                StartAngle: g.StartAngle,
+                EndAngle: g.EndAngle,
+                FontSize: g.FontSize,
+                Text: g.Text ?? string.Empty)).ToArray()
+            : null;
+
+        McuEnergyTelemetryDto? energyDto = snap is not null
+            ? new McuEnergyTelemetryDto(
+                PowerW: FiniteOrZero(snap.Energy.PowerW),
+                BufferJ: FiniteOrZero(snap.Energy.BufferJ),
+                CapacitorJ: FiniteOrZero(snap.Energy.CapacitorJ),
+                CapacityJ: FiniteOrZero(snap.Energy.CapacityJ),
+                ThrustScale: FiniteOrZero(snap.Energy.ThrustScale),
+                CutSeconds: FiniteNonNeg(snap.Energy.CutSeconds),
+                CapacitorEnabled: snap.Energy.CapacitorEnabled,
+                LimitEnabled: snap.Energy.LimitEnabled,
+                LimitW: FiniteNonNeg(snap.Energy.LimitW))
+            : null;
+
+        McuBatteryTelemetryDto? batteryDto = snap is not null
+            ? new McuBatteryTelemetryDto(
+                OpenCircuitV: FiniteOrZero(snap.Battery.OpenCircuitV),
+                ResistanceMilliOhm: FiniteOrZero(snap.Battery.ResistanceMilliOhm),
+                VoltageV: FiniteOrZero(snap.Battery.VoltageV),
+                CurrentA: FiniteOrZero(snap.Battery.CurrentA),
+                DropV: FiniteOrZero(snap.Battery.DropV),
+                PowerW: FiniteOrZero(snap.Battery.PowerW))
+            : null;
+
+        McuCapacitorTelemetryDto? capDto = snap is not null
+            ? new McuCapacitorTelemetryDto(
+                Connected: snap.Capacitor.Connected,
+                ConverterEnabled: snap.Capacitor.ConverterEnabled,
+                BusVoltageV: FiniteOrZero(snap.Capacitor.BusVoltageV),
+                BusCurrentA: FiniteOrZero(snap.Capacitor.BusCurrentA),
+                OutputCurrentA: FiniteOrZero(snap.Capacitor.OutputCurrentA),
+                TerminalV: FiniteOrZero(snap.Capacitor.TerminalV),
+                OpenCircuitV: FiniteOrZero(snap.Capacitor.OpenCircuitV),
+                CurrentA: FiniteOrZero(snap.Capacitor.CurrentA),
+                EnergyJ: FiniteOrZero(snap.Capacitor.EnergyJ),
+                CapacityJ: FiniteOrZero(snap.Capacitor.CapacityJ),
+                VirtualBufferJ: FiniteOrZero(snap.Capacitor.VirtualBufferJ),
+                TargetPowerW: FiniteOrZero(snap.Capacitor.TargetPowerW))
+            : null;
+
         return new(
             Running: sim.IsRunning,
             RobotId: pose.RobotId,
@@ -287,7 +556,14 @@ internal static class McuHilBridgeSupport
             CpuUsagePct: hostCpu,
             GdbEnabled: gdbEnabled,
             GdbBoardId: gdbEnabled ? debugBoard : null,
-            GdbPort: gdbEnabled ? openOcdGdbPort : 0);
+            GdbPort: gdbEnabled ? openOcdGdbPort : 0,
+            CustomUiGraphics: customUiGraphics,
+            Energy: energyDto,
+            Battery: batteryDto,
+            Capacitor: capDto,
+            LauncherSpeedMps: snap is not null && float.IsFinite(snap.SpeedMps) ? snap.SpeedMps : null,
+            LauncherRateHz: snap is not null && float.IsFinite(snap.RateHz) ? snap.RateHz : null,
+            LastShotSpeedMps: snap?.LastShotSpeedMps is { } lastSpeed && float.IsFinite(lastSpeed) ? lastSpeed : null);
     }
 
     public static IReadOnlyList<McuMotorTelemetryDto>? ApplySnapshotToBoardsLocked(

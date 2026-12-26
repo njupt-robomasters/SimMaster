@@ -12,7 +12,7 @@ import {
 
 export interface CustomUiCanvasProps {
   graphics: readonly SightGraphicPrimitive[];
-  /** Shown only in FPV (cameraMode === 2) for possessed robot */
+  /** Shown only in FPV (cameraMode === 1) for possessed robot */
   visible: boolean;
   isBlueTeam: boolean;
 }
@@ -141,12 +141,13 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
           case 7: {
             // Float / Int / Char text
             if (g.fontSize <= 0 || !g.text) break;
-            // Wire position is top-left of capital box (capHeight ≈ 0.70 em)
+            // Wire position is top-left of capital box (capHeight ≈ 0.70 em);
+            // placing alphabetic baseline at start.y + fontSize matches native OfficialCustomUiLayer.cs:82.
             const em = g.fontSize / 0.7;
             ctx.font = `600 ${em.toFixed(1)}px "Chakra Petch", "Consolas", "Microsoft YaHei", sans-serif`;
             ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            ctx.fillText(g.text, start.x, start.y);
+            ctx.textBaseline = 'alphabetic';
+            ctx.fillText(g.text, start.x, start.y + g.fontSize);
             break;
           }
           default:
@@ -167,6 +168,8 @@ export function CustomUiCanvas({ graphics, visible, isBlueTeam }: CustomUiCanvas
   return (
     <canvas
       ref={canvasRef}
+      data-custom-ui-canvas
+      data-custom-ui-count={graphics.length}
       className="pointer-events-none fixed inset-0 z-[12] h-full w-full"
       aria-label="0x0301 Custom UI"
     />

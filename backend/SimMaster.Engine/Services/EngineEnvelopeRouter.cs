@@ -30,6 +30,8 @@ public sealed class EngineEnvelopeRouter
         "mcu.resetBoard",
         "mcu.openOcdToggle",
         "mcu.vt13",
+        "mcu.triggerHit",
+        "mcu.clearCustomUi",
         "sensors.configure",
         "sensors.wslList",
         "lan.discover",
@@ -220,6 +222,16 @@ public sealed class EngineEnvelopeRouter
                 case "mcu.vt13":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleVt13(DeserializeOrDefault<McuVt13Payload>(envelope.Payload));
+                    break;
+
+                case "mcu.triggerHit":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    _mcu.HandleTriggerHit(DeserializeOrDefault<McuTriggerHitPayload>(envelope.Payload));
+                    break;
+
+                case "mcu.clearCustomUi":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    _mcu.HandleClearCustomUi();
                     break;
 
                 case "sensors.configure":

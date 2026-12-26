@@ -26,17 +26,22 @@ import {
   type LanWebServerStatus,
   type LocalEngineEnvelope,
   type MatchSnapshot,
+  type McuBatteryTelemetry,
   type McuBoardTelemetry,
+  type McuCapacitorTelemetry,
+  type McuEnergyTelemetry,
   type McuLoadFirmwarePayload,
   type McuOpenOcdTogglePayload,
   type McuResetBoardPayload,
   type McuStartHilPayload,
   type McuTelemetryEventPayload,
+  type McuTriggerHitPayload,
   type McuVt13Payload,
   type QuatTuple,
   type RoomDirectoryEntry,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
+  type SightGraphicPrimitive,
   type SimPropSyncPayload,
   type SimRemotePosesPayload,
   type SimRenderStatus,
@@ -272,6 +277,13 @@ export interface McuHilPosePayload {
   motors?: McuMotorTelemetry[] | null;
   shots?: HilShotEvent[] | null;
   error?: string | null;
+  customUiGraphics?: SightGraphicPrimitive[] | null;
+  energy?: McuEnergyTelemetry | null;
+  battery?: McuBatteryTelemetry | null;
+  capacitor?: McuCapacitorTelemetry | null;
+  launcherSpeedMps?: number | null;
+  launcherRateHz?: number | null;
+  lastShotSpeedMps?: number | null;
 }
 
 export interface McuHilStatusPayload {
@@ -913,6 +925,16 @@ export class LocalEngineClient {
   /** Fire-and-forget VT13 remote/keyboard/mouse frame (no request ID or timeout timer). */
   sendVt13(payload: McuVt13Payload): boolean {
     return this.sendEnvelope({ type: 'mcu.vt13', payload });
+  }
+
+  /** Fire-and-forget 0x0206 hurt_data trigger into native MCU RefereeLink. */
+  sendMcuTriggerHit(payload: McuTriggerHitPayload): boolean {
+    return this.sendEnvelope({ type: 'mcu.triggerHit', payload });
+  }
+
+  /** Fire-and-forget 0x0301 Custom UI clear command into native MCU RefereeLink. */
+  sendMcuClearCustomUi(): boolean {
+    return this.sendEnvelope({ type: 'mcu.clearCustomUi', payload: {} });
   }
 
   /** Fire-and-forget dynamic arena prop sync for native MCU HIL physics. */

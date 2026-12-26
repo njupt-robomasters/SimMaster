@@ -117,6 +117,7 @@ export interface DriverContext {
   allowExtraCameras?: boolean;
   allowRobotUpright?: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
+  isMcuMode?: boolean;
   canActivatePowerRune?: boolean;
   robotCapabilities?: RobotInputCapabilities;
 }
@@ -171,6 +172,7 @@ export class InputAdapter {
   private allowExtraCameras: boolean;
   private allowRobotUpright: boolean;
   private autoAimMode: 'off' | 'enemy' | 'both';
+  private isMcuMode = false;
   private canActivatePowerRune: boolean;
   private lastVt13KeyMask = 0;
   private activeDevice: InputDeviceKind = 'keyboard-mouse';
@@ -290,6 +292,7 @@ export class InputAdapter {
     if (ctx.allowExtraCameras !== undefined) this.allowExtraCameras = ctx.allowExtraCameras;
     if (ctx.allowRobotUpright !== undefined) this.allowRobotUpright = ctx.allowRobotUpright;
     if (ctx.autoAimMode !== undefined) this.autoAimMode = ctx.autoAimMode;
+    if (ctx.isMcuMode !== undefined) this.isMcuMode = ctx.isMcuMode;
     if (ctx.canActivatePowerRune !== undefined) {
       this.canActivatePowerRune = ctx.canActivatePowerRune;
       if (!ctx.canActivatePowerRune) this.latch.endRuneHold(this.latchCallbacks());
@@ -324,6 +327,7 @@ export class InputAdapter {
     this.pointer.setOfficialMouseSensitivity(slider0To100, targetFps, actualFps);
   }
   public updateFrameTiming(actualFps: number, targetFps?: number): void { this.pointer.updateFrameTiming(actualFps, targetFps); }
+  public getOfficialSensitivitySlider(): number { return this.pointer.getOfficialSensitivitySlider(); }
   public getEffectiveMouseSensitivityRadPerPx(): number { return this.pointer.getEffectiveMouseSensitivityRadPerPx(); }
 
   public setSensitivity(opts: {
@@ -467,7 +471,8 @@ export class InputAdapter {
         jump: false, jumpJustPressed: false, crouchOrFold: false,
         wantFold: this.latch.getWantFold(), legStance: this.latch.getLegStance(),
         boostCap: false, cameraMode: this.cameraMode, freeFlyUp, freeFlyFast,
-        wheelDelta: deltas.wheelDelta, topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
+        wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
+        topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
       };
     }
 
@@ -488,7 +493,8 @@ export class InputAdapter {
       crouchOrFold, wantFold: crouchOrFold, legStance: this.latch.getLegStance(),
       boostCap: this.isCodePressed(kb.superCap) || gp.boostCap || ts.boostCap, cameraMode: this.cameraMode,
       freeFlyUp: 0, freeFlyFast: false,
-      wheelDelta: deltas.wheelDelta, topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
+      wheelDelta: deltas.wheelDelta, mouseDxPx: deltas.mouseDxPx, mouseDyPx: deltas.mouseDyPx,
+      topDownPanDeltaPx: deltas.topDownPanDeltaPx, isDragLook: deltas.isDragLook,
     };
   }
 
@@ -521,7 +527,7 @@ export class InputAdapter {
     return {
       cameraMode: this.cameraMode, isLoggedInPlayer: this.isLoggedInPlayer,
       robotActiveOnline: this.robotActiveOnline, allowDirectDrive: this.allowDirectDrive,
-      autoAimMode: this.autoAimMode,
+      autoAimMode: this.autoAimMode, isMcuMode: this.isMcuMode,
     };
   }
   private pointerCallbacks(): PointerCaptureCallbacks {
