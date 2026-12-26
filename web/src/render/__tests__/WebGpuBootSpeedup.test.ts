@@ -18,6 +18,7 @@ import {
 } from '../ArenaEnvironmentAndLighting';
 import { AssetModelLoader, detectWebpSupportOnce } from '../AssetModelLoader';
 import {
+  MAX_PROP_COMPILE_BATCH_NODES,
   ThreeJsRenderBackend,
   normalizeRenderPropState,
 } from '../ThreeJsRenderBackend';
@@ -997,5 +998,91 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
         selectedProfileId: prevState.selectedProfileId,
       });
     }
+  });
+
+  it('prewarmSceneAsync coalesces 7V7 props into ~3-4 batches and emits ONLY human-readable labels with ZERO internal scene graph names', async () => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: vi.fn() },
+    });
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    await backend.init(createMockCanvas(), { ...DEFAULT_RENDER_QUALITY, msaa: true });
+
+    const scene = (backend as unknown as { scene: THREE.Scene }).scene;
+    const arenaRoot = scene.getObjectByName('ArenaRoot')!;
+    const venueRoot = scene.getObjectByName('VenueRoot')!;
+    const propsRoot = scene.getObjectByName('PropsRoot')!;
+    const robotsRoot = scene.getObjectByName('RobotsRoot')!;
+
+    const fieldGroup = new THREE.Group();
+    fieldGroup.name = 'field';
+    fieldGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+    const perimeterGroup = new THREE.Group();
+    perimeterGroup.name = 'perimeter';
+    perimeterGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+    const decalsMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial());
+    decalsMesh.name = 'FloorPrintDecals';
+    arenaRoot.add(fieldGroup, perimeterGroup, decalsMesh);
+
+    const venueMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 2), new THREE.MeshStandardMaterial());
+    venueMesh.name = 'VenueGrandstand';
+    venueRoot.add(venueMesh);
+
+    const lamp = new THREE.PointLight(0xfff0dd, 0, 1.25, 2.0);
+    lamp.name = 'StationChamberLamp_Red';
+    propsRoot.add(lamp);
+    // Realistic 7V7 prop count (~58 wrappers) should coalesce into 4 smooth batches instead of 10 tiny ones
+    for (let i = 0; i < 58; i += 1) {
+      const wrapper = new THREE.Group();
+      wrapper.name = `PropGroup_${i}`;
+      wrapper.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshStandardMaterial()));
+      propsRoot.add(wrapper);
+    }
+
+    const robotMesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial());
+    robotMesh.name = 'Robot_3';
+    robotsRoot.add(robotMesh);
+
+    const customInternalGroup = new THREE.Group();
+    customInternalGroup.name = 'InternalDebugRoot';
+    customInternalGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial()));
+    scene.add(customInternalGroup);
+
+    const stages: Array<{ fraction: number; label: string; file?: string }> = [];
+    await backend.prewarmSceneAsync({
+      onStage: (fraction, label, file) => stages.push({ fraction, label, file }),
+    });
+
+    const expectedPropBatches = Math.ceil(58 / MAX_PROP_COMPILE_BATCH_NODES);
+    expect(expectedPropBatches).toBeGreaterThanOrEqual(3);
+    expect(expectedPropBatches).toBeLessThanOrEqual(4);
+
+    const propStages = stages.filter((s) => s.label === '编译赛场道具着色器');
+    expect(propStages).toHaveLength(expectedPropBatches);
+    expect(propStages[0].file).toBe(`编译赛场道具材质 · 1 / ${expectedPropBatches}`);
+    expect(propStages[propStages.length - 1].file).toBe(
+      `编译赛场道具材质 · ${expectedPropBatches} / ${expectedPropBatches}`,
+    );
+
+    const allFiles = stages.map((s) => s.file ?? '');
+    const allLabels = stages.map((s) => s.label);
+    expect(allFiles).toContain('编译赛场几何与贴图');
+    expect(allFiles).toContain('编译围栏与结构材质');
+    expect(allFiles).toContain('上传赛场地贴与贴花');
+    expect(allFiles).toContain('编译体育馆光照管线');
+    expect(allFiles).toContain('编译战车材质管线');
+
+    // Strictly ZERO internal Three.js scene graph names leaked into ANY stageLabel or currentFile!
+    const internalNameRe = /PropsRoot|VenueRoot|RobotsRoot|ArenaRoot|FloorPrintDecals|PropGroup_|InternalDebugRoot|\[\d+\/\d+\]/i;
+    for (const text of [...allLabels, ...allFiles]) {
+      expect(text).not.toMatch(internalNameRe);
+    }
+
+    backend.dispose();
   });
 });

@@ -151,7 +151,8 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       'assets/audio/sfx/hit_17mm.mp3',
     );
     expect(resolveSplashAssetPath('NVIDIA GeForce RTX 4090')).toBeNull();
-    expect(resolveSplashAssetPath('PropsRoot[1/3]')).toBeNull();
+    expect(resolveSplashAssetPath('编译赛场道具材质 · 1 / 4')).toBeNull();
+    expect(resolveSplashAssetPath('编译体育馆光照管线')).toBeNull();
 
     const assetHtml = renderSplash(
       React.createElement(SplashView, {
@@ -176,12 +177,15 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
       React.createElement(SplashView, {
         progress: {
           ...BLOCKING_PROGRESS,
-          currentFile: 'PropsRoot[1/3]',
+          phaseLabel: '编译赛场道具着色器 · RMUC 2027 7V7',
+          currentFile: '编译赛场道具材质 · 1 / 4',
         },
       }),
     );
     expect(nonAssetHtml).not.toContain('data-splash-asset-path');
-    expect(nonAssetHtml).toContain('PropsRoot[1/3]');
+    expect(nonAssetHtml).not.toContain('<a ');
+    expect(nonAssetHtml).toContain('编译赛场道具材质 · 1 / 4');
+    expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
   });
 
   it('preserves zero-splash instant-restore fast-boot suppression when skipSplash is true', () => {

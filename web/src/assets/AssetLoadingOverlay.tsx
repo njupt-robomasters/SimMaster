@@ -182,9 +182,14 @@ export function AssetLoadingOverlay({
     /装配|3D|初始化|着色器|管线|纹理|预热|切换|校验/i.test(progress.phaseLabel);
   const isComplete = !hasError && percent >= 100;
   const isNetworkTransfer = !hasError && progress.totalBytes > 0;
-  const fileBasename = progress.currentFile
-    ? progress.currentFile.split('/').filter(Boolean).pop() ?? progress.currentFile
-    : '';
+  const rawCurrentFile = progress.currentFile?.trim() ?? '';
+  const looksLikeFilePath =
+    Boolean(rawCurrentFile) &&
+    !/\s/.test(rawCurrentFile) &&
+    /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(rawCurrentFile);
+  const fileBasename = looksLikeFilePath
+    ? rawCurrentFile.split('/').filter(Boolean).pop() ?? rawCurrentFile
+    : rawCurrentFile;
   const showSpeed = isNetworkTransfer && progress.speedBytesPerSec > 0;
 
   return (

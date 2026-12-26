@@ -75,6 +75,16 @@ export interface PrefetchAudioOptions {
   concurrency?: number;
 }
 
+export interface DownloadAllBundlesOptions {
+  signal?: AbortSignal;
+  /** Re-fetch manifest before checking hashes (default: false when manifest already loaded). */
+  forceManifestRefresh?: boolean;
+  /** Concurrency limit for full-cache download (default: manager concurrency). */
+  concurrency?: number;
+  /** Dedicated inline progress callback (never disturbs global Splash/Switch overlays). */
+  onProgress?: (progress: AssetLoadProgress) => void;
+}
+
 export interface BundleLoadResult {
   bundleIds: string[];
   totalFileCount: number;
@@ -190,6 +200,11 @@ export class AssetManager {
   private readonly progressListeners = new Set<ProgressListener>();
   private currentProgress: AssetLoadProgress | null = null;
   private activeLoadController: AbortController | null = null;
+
+  private readonly downloadAllProgressListeners = new Set<ProgressListener>();
+  private currentDownloadAllProgress: AssetLoadProgress | null = null;
+  private activeDownloadAllController: AbortController | null = null;
+  private activeDownloadAllPromise: Promise<BundleLoadResult> | null = null;
 
   private readonly objectUrls = new Map<string, ObjectUrlRecord>();
   private readonly speedSamples: SpeedSample[] = [];
@@ -606,6 +621,118 @@ export class AssetManager {
     return run();
   }
 
+  getDownloadAllProgress(): AssetLoadProgress | null {
+    return this.currentDownloadAllProgress;
+  }
+
+  onDownloadAllProgress(listener: ProgressListener): () => void {
+    this.downloadAllProgressListeners.add(listener);
+    listener(this.currentDownloadAllProgress);
+    return () => {
+      this.downloadAllProgressListeners.delete(listener);
+    };
+  }
+
+  cancelDownloadAll(): void {
+    if (this.activeDownloadAllController && !this.activeDownloadAllController.signal.aborted) {
+      this.activeDownloadAllController.abort(createAbortError('Cancelled by user'));
+    }
+  }
+
+  private notifyDownloadAllProgress(progress: AssetLoadProgress | null): void {
+    this.currentDownloadAllProgress = progress;
+    for (const listener of this.downloadAllProgressListeners) {
+      listener(progress);
+    }
+  }
+
+  /**
+   * Incrementally downloads all uncached/outdated files across every bundle in `manifest.json`.
+   * Skips already-cached files matching SHA-256, reports progress via `options.onProgress` and
+   * `onDownloadAllProgress` without disturbing global Splash/Switch overlays, and supports clean
+   * cancellation via `options.signal` or `cancelDownloadAll()` without corrupting cache entries.
+   */
+  async downloadAllBundles(
+    options: DownloadAllBundlesOptions = {},
+  ): Promise<BundleLoadResult> {
+    if (this.activeDownloadAllPromise) {
+      return this.activeDownloadAllPromise;
+    }
+
+    const controller = new AbortController();
+    const unlinkExternal = linkAbortSignals(options.signal, controller);
+    this.activeDownloadAllController = controller;
+
+    const run = (async (): Promise<BundleLoadResult> => {
+      try {
+        if (!this.localBundledMode) {
+          await this.storage.init();
+        }
+        const manifest = await this.loadManifest(
+          options.forceManifestRefresh ?? false,
+          controller.signal,
+        );
+        const allBundleIds = Object.keys(manifest.bundles);
+        if (allBundleIds.length === 0) {
+          return {
+            bundleIds: [],
+            totalFileCount: 0,
+            cachedFileCount: 0,
+            updatedFileCount: 0,
+            downloadedFileCount: 0,
+            downloadedBytes: 0,
+            cachedBytes: 0,
+            totalBytes: 0,
+            cancelled: false,
+            failedFiles: [],
+          };
+        }
+
+        const orderedIds = this.resolveBundlesDependencies(allBundleIds);
+        return await this.loadBundleIds(orderedIds, {
+          blocking: false,
+          signal: controller.signal,
+          phaseLabel: '下载全部资源',
+          concurrency: options.concurrency ?? this.concurrency,
+          silent: false,
+          primaryBundleId: 'all',
+          canCancel: true,
+          emitProgress: false,
+          onProgress: (progress) => {
+            this.notifyDownloadAllProgress(progress);
+            options.onProgress?.(progress);
+          },
+        });
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) {
+          return {
+            bundleIds: this.manifest ? Object.keys(this.manifest.bundles) : [],
+            totalFileCount: this.manifest?.files.length ?? 0,
+            cachedFileCount: 0,
+            updatedFileCount: 0,
+            downloadedFileCount: 0,
+            downloadedBytes: 0,
+            cachedBytes: 0,
+            totalBytes: this.manifest?.totalBytes ?? 0,
+            cancelled: true,
+            failedFiles: [],
+          };
+        }
+        throw err;
+      } finally {
+        unlinkExternal();
+        if (this.activeDownloadAllController === controller) {
+          this.activeDownloadAllController = null;
+          this.activeDownloadAllPromise = null;
+        }
+        this.notifyDownloadAllProgress(null);
+      }
+    })();
+
+    this.activeDownloadAllPromise = run;
+    return run;
+  }
+
   private async loadBundleIds(
     bundleIds: string[],
     opts: {
@@ -617,15 +744,59 @@ export class AssetManager {
       primaryBundleId: string;
       canCancel: boolean;
       emitProgress?: boolean;
+      onProgress?: (progress: AssetLoadProgress) => void;
       maxPercent?: number;
       clearOnComplete?: boolean;
       skipEmitWhenFullyCached?: boolean;
     },
   ): Promise<BundleLoadResult> {
     const emitProgress = opts.emitProgress ?? true;
+    const customOnProgress = opts.onProgress;
     const maxPercent = Math.max(1, Math.min(100, opts.maxPercent ?? 100));
     const clearOnComplete = opts.clearOnComplete ?? true;
     const skipEmitWhenFullyCached = opts.skipEmitWhenFullyCached ?? false;
+
+    const localSpeedSamples: SpeedSample[] = [];
+    let lastCustomProgressEmitMs = 0;
+    const recordSpeed = (bytes: number) => {
+      if (emitProgress) {
+        this.recordSpeedSample(bytes);
+      }
+      if (customOnProgress) {
+        const now = performance.now();
+        localSpeedSamples.push({ t: now, bytes });
+        const cutoff = now - this.speedWindowMs;
+        while (localSpeedSamples.length > 0 && localSpeedSamples[0].t < cutoff) {
+          localSpeedSamples.shift();
+        }
+      }
+    };
+    const computeCurrentSpeed = (): number => {
+      if (emitProgress) return this.computeSpeed();
+      if (localSpeedSamples.length === 0) return 0;
+      const now = performance.now();
+      const cutoff = now - this.speedWindowMs;
+      while (localSpeedSamples.length > 0 && localSpeedSamples[0].t < cutoff) {
+        localSpeedSamples.shift();
+      }
+      if (localSpeedSamples.length === 0) return 0;
+      const sampleBytes = localSpeedSamples.reduce((sum, s) => sum + s.bytes, 0);
+      const spanMs = Math.max(100, now - localSpeedSamples[0].t);
+      return (sampleBytes * 1000) / spanMs;
+    };
+    const dispatchProgress = (progress: AssetLoadProgress, force: boolean) => {
+      if (emitProgress) {
+        this.emitProgress(progress, force);
+      }
+      if (customOnProgress) {
+        const now = performance.now();
+        if (!force && now - lastCustomProgressEmitMs < PROGRESS_THROTTLE_MS) {
+          return;
+        }
+        lastCustomProgressEmitMs = now;
+        customOnProgress(progress);
+      }
+    };
 
     // Collect unique file entries preserving bundle order.
     const uniqueFiles: AssetFileEntry[] = [];
@@ -733,8 +904,8 @@ export class AssetManager {
         'AssetManager',
         `Bundle [${bundleIds.join(', ')}] ready from cache (${cachedFileCount}/${totalFileCount} hits, 0 B transferred)`,
       );
-      if (emitProgress && !skipEmitWhenFullyCached) {
-        this.emitProgress(
+      if ((emitProgress && !skipEmitWhenFullyCached) || customOnProgress) {
+        dispatchProgress(
           {
             phaseLabel: opts.phaseLabel,
             bundleId: opts.primaryBundleId,
@@ -752,7 +923,7 @@ export class AssetManager {
           },
           true,
         );
-        if (clearOnComplete) {
+        if (emitProgress && clearOnComplete) {
           this.clearProgress();
         }
       }
@@ -773,6 +944,22 @@ export class AssetManager {
     // Abort previous active load only when emitting foreground progress.
     const controller = new AbortController();
     const unlinkExternal = linkAbortSignals(opts.signal, controller);
+    if (controller.signal.aborted) {
+      unlinkExternal();
+      return {
+        bundleIds,
+        totalFileCount,
+        cachedFileCount,
+        updatedFileCount: 0,
+        downloadedFileCount: 0,
+        downloadedBytes: 0,
+        cachedBytes,
+        totalBytes: totalBundleBytes,
+        cancelled: true,
+        failedFiles: [],
+      };
+    }
+
     const ownsActiveController = emitProgress;
     if (ownsActiveController) {
       this.cancelActiveLoad();
@@ -783,7 +970,7 @@ export class AssetManager {
 
     let currentFile = toFetch[0].entry.path;
     const pushProgress = (force = false, error: string | null = null) => {
-      if (!emitProgress) return;
+      if (!emitProgress && !customOnProgress) return;
       const clampedTotal = Math.max(totalBytesToDownload, downloadedBytes);
       const bytePercent = clampedTotal > 0 ? (downloadedBytes / clampedTotal) * 100 : 0;
       const filePercent =
@@ -793,7 +980,7 @@ export class AssetManager {
       const rawPercent = clampedTotal > 0 ? bytePercent : filePercent;
       const percent = Math.min(maxPercent, Math.round(rawPercent * (maxPercent / 100) * 10) / 10);
 
-      this.emitProgress(
+      dispatchProgress(
         {
           phaseLabel: opts.phaseLabel,
           bundleId: opts.primaryBundleId,
@@ -801,7 +988,7 @@ export class AssetManager {
           downloadedBytes,
           totalBytes: clampedTotal,
           percent,
-          speedBytesPerSec: this.computeSpeed(),
+          speedBytesPerSec: computeCurrentSpeed(),
           cachedFileCount,
           totalFileCount,
           updatedFileCount,
@@ -835,7 +1022,7 @@ export class AssetManager {
         try {
           const bytes = await this.downloadWithStreaming(entry, controller.signal, (deltaBytes) => {
             downloadedBytes += deltaBytes;
-            this.recordSpeedSample(deltaBytes);
+            recordSpeed(deltaBytes);
             pushProgress(false);
           });
 
@@ -926,8 +1113,8 @@ export class AssetManager {
       `Bundle [${bundleIds.join(', ')}] loaded: ${downloadedFileCount} fetched, ${updatedFileCount} updated, ${cachedFileCount} cached (${downloadedBytes} B)`,
     );
 
-    if (emitProgress) {
-      this.emitProgress(
+    if (emitProgress || customOnProgress) {
+      dispatchProgress(
         {
           phaseLabel: opts.phaseLabel,
           bundleId: opts.primaryBundleId,
@@ -935,7 +1122,7 @@ export class AssetManager {
           downloadedBytes,
           totalBytes: Math.max(totalBytesToDownload, downloadedBytes),
           percent: maxPercent,
-          speedBytesPerSec: this.computeSpeed(),
+          speedBytesPerSec: computeCurrentSpeed(),
           cachedFileCount,
           totalFileCount,
           updatedFileCount,
@@ -945,7 +1132,7 @@ export class AssetManager {
         },
         true,
       );
-      if (clearOnComplete) {
+      if (emitProgress && clearOnComplete) {
         this.clearProgress();
       }
     }
@@ -1503,10 +1690,12 @@ export class AssetManager {
 
   dispose(): void {
     this.cancelActiveLoad();
+    this.cancelDownloadAll();
     for (const path of Array.from(this.objectUrls.keys())) {
       this.revokeObjectUrl(path);
     }
     this.progressListeners.clear();
+    this.downloadAllProgressListeners.clear();
     this.storage.dispose();
   }
 }
