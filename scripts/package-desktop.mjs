@@ -29,11 +29,6 @@ import {
   resolveMujocoDownloadSpec,
   resolvePortableMujocoDir,
 } from './build-engine.mjs';
-import {
-  makeRenodeStageFilter,
-  pruneStagedRenodeDir,
-  stagePrunedRenodeDir,
-} from './prune-renode.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1422,14 +1417,8 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
   if (sources.simRenderDir) {
     await copyDir(sources.simRenderDir, simRenderDst);
   }
-  let renodePruneStats = { removedFiles: 0, removedBytes: 0, copiedFiles: 0, depsEntriesPruned: 0 };
   if (sources.renodeDir) {
-    renodePruneStats = await stagePrunedRenodeDir(sources.renodeDir, renodeDst, spec.platformDir);
-    if (renodePruneStats.removedFiles > 0) {
-      console.log(
-        `[package-desktop] Pruned ${renodePruneStats.removedFiles} unused Renode files (saved ${formatMB(renodePruneStats.removedBytes)} raw; synced ${renodePruneStats.depsEntriesPruned} deps.json entries)`,
-      );
-    }
+    await copyDir(sources.renodeDir, renodeDst);
   }
   if (sources.usbipAttachScript) {
     await fs.mkdir(sensorsDst, { recursive: true });
@@ -1444,7 +1433,6 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     sensorsDst,
     mujocoDst,
     engineBundled,
-    renodePruneStats,
   };
 }
 
@@ -1745,15 +1733,6 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     }
 
     await fs.rename(unpackedSrc, stageDir);
-    const renodeDst = path.join(stageDir, 'resources', 'runtime', 'renode');
-    if (exists(renodeDst)) {
-      const renodePrune = await pruneStagedRenodeDir(renodeDst, spec.platformDir);
-      if (renodePrune.removedFiles > 0) {
-        console.log(
-          `[package-desktop] Pruned ${renodePrune.removedFiles} unused Renode files (saved ${formatMB(renodePrune.removedBytes)} raw; synced ${renodePrune.depsEntriesPruned} deps.json entries)`,
-        );
-      }
-    }
     await copyMujocoFiles(
       sources.mujocoDir,
       path.join(stageDir, 'resources', 'runtime', 'mujoco'),
@@ -1830,7 +1809,6 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       sensorsDst,
       mujocoDst,
       engineBundled,
-      renodePruneStats,
     } = await stageDesktopRuntimes({ stageDir, sources, spec });
 
     // 5. Compliance notices & Windows quick launcher
@@ -1925,8 +1903,6 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           simRenderBundled: renderTotal.files > 0,
           simRenderSharedAssets: renderTotal.files > 0,
           renodeBundled: renodeTotal.files > 0,
-          renodePrunedFiles: renodePruneStats.removedFiles,
-          renodePrunedBytes: renodePruneStats.removedBytes,
           mujocoBundled: mujocoTotal.files > 0,
           deduplicatedRuntime: true,
           keptLocales: trimStats.keptFiles,
@@ -2111,15 +2087,7 @@ async function main() {
       ? await measureDir(sources.engineSource, makeEngineStageFilter(sources.engineSource, opts.spec))
       : { bytes: 0, files: 0 };
     const rSize = sources.simRenderDir ? await measureDir(sources.simRenderDir) : { bytes: 0, files: 0 };
-    const renodeFullSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
-    const renodeSize = sources.renodeDir
-      ? await measureDir(sources.renodeDir, makeRenodeStageFilter(sources.renodeDir, opts.spec.platformDir))
-      : { bytes: 0, files: 0 };
-    if (renodeFullSize.files > renodeSize.files) {
-      console.log(
-        `[package-desktop] Renode prune estimate: remove ${renodeFullSize.files - renodeSize.files} files (save ${formatMB(Math.max(0, renodeFullSize.bytes - renodeSize.bytes))} raw)`,
-      );
-    }
+    const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
     const sensorSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
       : { bytes: 0, files: 0 };
@@ -2135,7 +2103,7 @@ async function main() {
       { name: 'Shared Assets', bytes: aSize.bytes, zipEst: Math.round(aSize.bytes * 0.90), files: aSize.files },
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
       { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
-      { name: 'Portable Renode (pruned)', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.41), files: renodeSize.files },
+      { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
       { name: 'Sensor Runtime Helpers', bytes: sensorSize.bytes, zipEst: Math.round(sensorSize.bytes * 0.35), files: sensorSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },
     ]);
