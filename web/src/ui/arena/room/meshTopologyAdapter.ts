@@ -1,4 +1,4 @@
-import type { PeerConnectionPath, RoomMemberView } from '@/contracts';
+import type { HostMigrationSnapshot, PeerConnectionPath, RoomMemberView } from '@/contracts';
 import {
   LinkStateRouter,
   computeNodeTag16,
@@ -11,6 +11,7 @@ import {
   type RoutingTableEntry,
   type TopologyGraphSnapshot,
 } from '@/net/mesh';
+import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
 import { SM_THEME } from '../arenaTheme';
 
 export interface SeatBadgeInfo {
@@ -477,4 +478,290 @@ export function getHighlightedRouteElements(
     if (i < route.path.length - 1) edgeKeys.add(undirectedEdgeKey(route.path[i], route.path[i + 1]));
   }
   return { edgeKeys, nodeIds };
+}
+
+/**
+ * Resolves the local user's `RoomMemberView` from a room member list without ever falsely
+ * falling back to another player (e.g. Host) when multiplayer identity hasn't matched yet.
+ */
+export function resolveSelfRoomMember(
+  members: readonly RoomMemberView[],
+  options: {
+    localPublicPlayerId?: string | null;
+    activeMpSelfPeerId?: string | null;
+    fallbackFirstWhenSingle?: boolean;
+  } = {},
+): RoomMemberView | undefined {
+  if (members.length === 0) return undefined;
+  const { localPublicPlayerId, activeMpSelfPeerId, fallbackFirstWhenSingle = false } = options;
+  if (localPublicPlayerId) {
+    const byPub = members.find((m) => m.publicPlayerId === localPublicPlayerId);
+    if (byPub) return byPub;
+  }
+  if (activeMpSelfPeerId && activeMpSelfPeerId !== 'local') {
+    const byPeer = members.find((m) => m.peerId === activeMpSelfPeerId);
+    if (byPeer) return byPeer;
+  }
+  const byLocalSelf = members.find((m) => m.peerId === 'local-self');
+  if (byLocalSelf) return byLocalSelf;
+  return fallbackFirstWhenSingle && members.length === 1 ? members[0] : undefined;
+}
+
+export function resolveActingHostPeerId(
+  members: readonly RoomMemberView[],
+  hostMigration?: HostMigrationSnapshot | null,
+): string | null {
+  if (hostMigration?.actingHostPeerId) return hostMigration.actingHostPeerId;
+  return members.find((m) => m.isActingHost)?.peerId ?? null;
+}
+
+export interface HoverPeerLinkDisplay {
+  /** Human-readable Chinese link relation label (zero internal English enum keys). */
+  relationLabel: string;
+  tone: PeerLinkBadgeTone;
+  color: string;
+  bg: string;
+  border: string;
+  /** Formatted RTT text to self: `<1 ms`, `12 ms`, or `--`. */
+  rttText: string;
+  /** Numeric RTT in ms when available (0 for self, null when unavailable). */
+  rttMs: number | null;
+  rttColor: string;
+}
+
+const CONNECTING_STYLE = {
+  color: '#F4A261',
+  bg: 'rgba(244, 162, 97, 0.14)',
+  border: 'rgba(244, 162, 97, 0.44)',
+} as const;
+
+function formatHoverRttValue(rttMs: number | null, isSelf: boolean): { text: string; color: string } {
+  if (isSelf) return { text: '<1 ms', color: '#34D399' };
+  if (rttMs === null || !Number.isFinite(rttMs) || rttMs < 0) {
+    return { text: '--', color: '#8B9AAC' };
+  }
+  const text = rttMs < 1 ? '<1 ms' : `${Math.round(rttMs)} ms`;
+  const color = rttMs >= 150 ? '#FF6B77' : rttMs >= 80 ? '#F4A261' : '#36D97C';
+  return { text, color };
+}
+
+function formatMultiHopRelationLabel(badge: PeerLinkBadge): string {
+  const hopDetail = badge.label.replace(/\s+\d+\s*ms$/i, '').trim();
+  if (hopDetail.startsWith('经[')) {
+    return `多跳中继 · ${hopDetail}`;
+  }
+  return badge.relayCount > 0 ? `多跳中继 (${badge.relayCount}跳)` : '多跳中继';
+}
+
+/**
+ * Single source of truth converting topology `PeerLinkBadge` / `PeerConnectionPath` into
+ * human-readable Chinese connection relation & RTT display for the scoreboard hover card.
+ * Guarantees 1:1 parity with `HudRoomPanel` / `MeshTopologyWindow` and ZERO internal enum names.
+ */
+export function resolveHoverMemberLinkInfo(input: {
+  isSelf?: boolean;
+  isOnline?: boolean;
+  connectionPath?: PeerConnectionPath;
+  rttMs?: number;
+  linkBadge?: PeerLinkBadge;
+}): HoverPeerLinkDisplay {
+  const isSelf = Boolean(input.isSelf || input.linkBadge?.tone === 'self');
+  if (isSelf) {
+    const rtt = formatHoverRttValue(0, true);
+    return {
+      relationLabel: '本机',
+      tone: 'self',
+      ...BADGE_STYLES.self,
+      rttText: rtt.text,
+      rttMs: 0,
+      rttColor: rtt.color,
+    };
+  }
+
+  if (input.isOnline === false) {
+    const rtt = formatHoverRttValue(null, false);
+    return {
+      relationLabel: '离线',
+      tone: 'offline',
+      ...BADGE_STYLES.offline,
+      rttText: rtt.text,
+      rttMs: null,
+      rttColor: rtt.color,
+    };
+  }
+
+  const measuredRtt =
+    typeof input.rttMs === 'number' && Number.isFinite(input.rttMs) && input.rttMs >= 0
+      ? input.rttMs
+      : null;
+
+  const badge = input.linkBadge;
+  if (badge) {
+    if (badge.tone === 'offline') {
+      const isConnecting = input.connectionPath === 'connecting';
+      const rtt = formatHoverRttValue(null, false);
+      return {
+        relationLabel: isConnecting ? '连接中' : '未直连',
+        tone: 'offline',
+        ...(isConnecting ? CONNECTING_STYLE : BADGE_STYLES.offline),
+        rttText: rtt.text,
+        rttMs: null,
+        rttColor: rtt.color,
+      };
+    }
+
+    const effectiveRtt =
+      badge.tone === 'multihop'
+        ? (badge.rttMs ?? measuredRtt)
+        : (measuredRtt ?? badge.rttMs);
+    const rtt = formatHoverRttValue(effectiveRtt, false);
+    const relationLabel =
+      badge.tone === 'lan'
+        ? '局域网直连'
+        : badge.tone === 'ipv6'
+          ? 'IPv6 直连'
+          : badge.tone === 'ipv4'
+            ? 'P2P 直连'
+            : badge.tone === 'relay'
+              ? 'TURN 中继'
+              : formatMultiHopRelationLabel(badge);
+
+    return {
+      relationLabel,
+      tone: badge.tone,
+      color: badge.color,
+      bg: badge.bg,
+      border: badge.border,
+      rttText: rtt.text,
+      rttMs: effectiveRtt,
+      rttColor: rtt.color,
+    };
+  }
+
+  // Fallback when caller provides `connectionPath` directly without a precomputed `PeerLinkBadge`
+  const path = input.connectionPath;
+  if (!path || path === 'connecting') {
+    const isConnecting = path === 'connecting';
+    const rtt = formatHoverRttValue(null, false);
+    return {
+      relationLabel: isConnecting ? '连接中' : '未直连',
+      tone: 'offline',
+      ...(isConnecting ? CONNECTING_STYLE : BADGE_STYLES.offline),
+      rttText: rtt.text,
+      rttMs: null,
+      rttColor: rtt.color,
+    };
+  }
+
+  const transport = mapConnectionPathToTransport(path);
+  const tone: PeerLinkBadgeTone =
+    transport === 'lan'
+      ? 'lan'
+      : transport === 'ipv6'
+        ? 'ipv6'
+        : transport === 'ipv4-direct'
+          ? 'ipv4'
+          : 'relay';
+  const relationLabel =
+    tone === 'lan'
+      ? '局域网直连'
+      : tone === 'ipv6'
+        ? 'IPv6 直连'
+        : tone === 'ipv4'
+          ? 'P2P 直连'
+          : 'TURN 中继';
+  const rtt = formatHoverRttValue(measuredRtt, false);
+  return {
+    relationLabel,
+    tone,
+    ...BADGE_STYLES[tone],
+    rttText: rtt.text,
+    rttMs: measuredRtt,
+    rttColor: rtt.color,
+  };
+}
+
+export interface BuildHudMembersByRobotIdInput {
+  members: readonly RoomMemberView[];
+  localPublicPlayerId?: string | null;
+  activeMpSelfPeerId?: string | null;
+  hostMigration?: HostMigrationSnapshot | null;
+  topologyOverride?: TopologyGraphSnapshot | null;
+  meshLinks?: readonly MeshEdgeHint[];
+}
+
+/**
+ * Builds the `Map<robotId, ArenaHudMemberInfo>` for `TopScoreboardBar` using the EXACT same
+ * `buildRoomTopologyModel` / `LinkStateRouter` source of truth as `HudRoomPanel` and `MeshTopologyWindow`.
+ */
+export function buildHudMembersByRobotId(
+  input: BuildHudMembersByRobotIdInput,
+): Map<number, ArenaHudMemberInfo> {
+  const map = new Map<number, ArenaHudMemberInfo>();
+  const { members, localPublicPlayerId, activeMpSelfPeerId, hostMigration, topologyOverride, meshLinks } = input;
+  if (members.length === 0) return map;
+
+  const selfMember = resolveSelfRoomMember(members, {
+    localPublicPlayerId,
+    activeMpSelfPeerId,
+  });
+  const selfPeerId = selfMember?.peerId ?? activeMpSelfPeerId ?? 'local-self';
+  const actingHostPeerId = resolveActingHostPeerId(members, hostMigration);
+  const effectiveTopologyOverride =
+    topologyOverride && topologyOverride.selfId === selfPeerId && topologyOverride.nodes.length > 1
+      ? topologyOverride
+      : null;
+
+  const topologyModel = buildRoomTopologyModel({
+    members,
+    selfPeerId,
+    actingHostPeerId,
+    topologyOverride: effectiveTopologyOverride,
+    meshLinks,
+    unreachablePeerIds: hostMigration?.unreachablePeerIds,
+  });
+
+  for (const m of members) {
+    if (m.role !== 0 || m.robotId <= 0) continue;
+    const existing = map.get(m.robotId);
+    if (existing && existing.isOnline && !m.isOnline) continue;
+
+    const isSelf =
+      m.peerId === selfPeerId ||
+      Boolean(localPublicPlayerId && m.publicPlayerId === localPublicPlayerId);
+    const isActingHost = Boolean(
+      (m.isActingHost || actingHostPeerId === m.peerId) && !m.isOwner,
+    );
+    const linkBadge = topologyModel.linkBadges[m.peerId];
+    const hasMeasuredRtt = Number.isFinite(m.rttMs) && m.rttMs >= 0;
+    const resolvedRttMs = isSelf
+      ? 0
+      : !m.isOnline || linkBadge?.tone === 'offline'
+        ? undefined
+        : linkBadge?.tone === 'multihop' && linkBadge.rttMs !== null
+          ? linkBadge.rttMs
+          : hasMeasuredRtt
+            ? m.rttMs
+            : effectiveTopologyOverride && linkBadge && linkBadge.rttMs !== null
+              ? linkBadge.rttMs
+              : undefined;
+
+    map.set(m.robotId, {
+      robotId: m.robotId,
+      peerId: m.peerId,
+      publicPlayerId: m.publicPlayerId,
+      displayName: m.displayName,
+      isOnline: m.isOnline,
+      isOwner: Boolean(m.isOwner),
+      isActingHost,
+      isHost: Boolean(m.isOwner || m.isActingHost || actingHostPeerId === m.peerId),
+      isAdmin: Boolean(m.isAdmin),
+      isSelf,
+      connectionPath: m.connectionPath,
+      rttMs: resolvedRttMs,
+      linkBadge,
+    });
+  }
+
+  return map;
 }

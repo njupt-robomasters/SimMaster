@@ -48,6 +48,9 @@ import {
   type RoundEditorState,
   type ValueEditorState,
 } from './scoreboard/ScoreboardPopovers';
+import { HOVER_POPUP_WIDTH } from './scoreboard/RobotHoverPopup';
+
+const HOVER_LEAVE_DELAY_MS = 180;
 
 export interface TopScoreboardBarProps {
   snapshot: MatchSnapshot;
@@ -78,13 +81,16 @@ export interface TopScoreboardBarProps {
 }
 
 /**
- * Strict robot hover inspection permission gate:
+ * Strict private combat telemetry gate for the robot hover card:
+ * Hover cards themselves are visible to ALL users (showing player nickname, copyable UID, RTT,
+ * and connection relation). This gate controls ONLY whether private referee combat telemetry
+ * (HP / Heat / Cooling / Chassis Power / Ammo / Level) is included in the hover card:
  * - Solo mode (`canManageRoom === true`): allowed
  * - Multiplayer Host / Acting Host / Admin (`canManageRoom === true`): allowed
  * - Spectator (`isSpectator === true` / `viewerTeam === 'spectator'` / `localRobotId <= 0`): allowed
- * - Regular logged-in player in multiplayer (`canManageRoom === false` && seated on a robot): DENIED
+ * - Regular seated player in multiplayer (`canManageRoom === false` && seated on a robot): DENIED
  */
-export function deriveCanInspectRobotHover(params: {
+export function deriveCanInspectRobotTelemetry(params: {
   canManageRoom: boolean;
   isSpectator?: boolean;
   viewerTeam?: TeamSide;
@@ -97,6 +103,9 @@ export function deriveCanInspectRobotHover(params: {
   }
   return params.viewerTeam === 'spectator';
 }
+
+/** Alias for `deriveCanInspectRobotTelemetry` preserved for callers/tests. */
+export const deriveCanInspectRobotHover = deriveCanInspectRobotTelemetry;
 
 export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   snapshot,
@@ -129,12 +138,24 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const [valEditor, setValEditor] = useState<ValueEditorState | null>(null);
   const [roundEditor, setRoundEditor] = useState<RoundEditorState | null>(null);
 
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const cancelHoverCloseTimer = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
   const closeAllFloating = useCallback(() => {
+    cancelHoverCloseTimer();
     setHoverInfo(null);
     setCtxMenu(null);
     setValEditor(null);
     setRoundEditor(null);
-  }, []);
+  }, [cancelHoverCloseTimer]);
+
+  useEffect(() => () => cancelHoverCloseTimer(), [cancelHoverCloseTimer]);
 
   const hasFloatingOpenRef = useRef(false);
   hasFloatingOpenRef.current = Boolean(ctxMenu || valEditor || roundEditor);
@@ -224,18 +245,14 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         ? localRobotId === null || localRobotId <= 0
         : viewerTeam === 'spectator';
   const resolvedLocalRobotId = resolvedIsSpectator ? null : (localRobotId ?? attachedRobotId);
-  const canInspectRobotHover = deriveCanInspectRobotHover({
+  const canInspectTelemetry = deriveCanInspectRobotTelemetry({
     canManageRoom,
     isSpectator: resolvedIsSpectator,
     viewerTeam,
     localRobotId,
   });
-  const canInspectRobotHoverRef = useRef(canInspectRobotHover);
-  canInspectRobotHoverRef.current = canInspectRobotHover;
-
-  useEffect(() => {
-    if (!canInspectRobotHover) setHoverInfo(null);
-  }, [canInspectRobotHover]);
+  const canInspectTelemetryRef = useRef(canInspectTelemetry);
+  canInspectTelemetryRef.current = canInspectTelemetry;
 
   const dispatchReferee = onRefereeAction ?? onRefereeCommand;
 
@@ -307,14 +324,38 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
     [closeAllFloating],
   );
 
-  const handleRosterHoverStart = useCallback((meta: RosterSlotMeta, rect: DOMRect) => {
-    if (hasFloatingOpenRef.current || !canInspectRobotHoverRef.current) return;
-    setHoverInfo({ meta, pos: computeAnchoredPos(rect, 224) });
-  }, []);
+  const handleRosterHoverStart = useCallback(
+    (meta: RosterSlotMeta, rect: DOMRect) => {
+      if (hasFloatingOpenRef.current) return;
+      cancelHoverCloseTimer();
+      const estHeight = canInspectTelemetryRef.current ? 224 : 164;
+      setHoverInfo({ meta, pos: computeAnchoredPos(rect, HOVER_POPUP_WIDTH, estHeight) });
+    },
+    [cancelHoverCloseTimer],
+  );
 
-  const handleRosterHoverEnd = useCallback((robotId: number) => {
-    setHoverInfo((prev) => (prev?.meta.robotId === robotId ? null : prev));
-  }, []);
+  const handleRosterHoverEnd = useCallback(
+    (robotId: number) => {
+      cancelHoverCloseTimer();
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        setHoverInfo((prev) => (prev?.meta.robotId === robotId ? null : prev));
+        hoverCloseTimerRef.current = null;
+      }, HOVER_LEAVE_DELAY_MS);
+    },
+    [cancelHoverCloseTimer],
+  );
+
+  const handleHoverPopupEnter = useCallback(() => {
+    cancelHoverCloseTimer();
+  }, [cancelHoverCloseTimer]);
+
+  const handleHoverPopupLeave = useCallback(() => {
+    cancelHoverCloseTimer();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoverInfo(null);
+      hoverCloseTimerRef.current = null;
+    }, HOVER_LEAVE_DELAY_MS);
+  }, [cancelHoverCloseTimer]);
 
   const handleRosterRightClick = useCallback(
     (meta: RosterSlotMeta, rect: DOMRect) => {
@@ -497,12 +538,14 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         snapshot={snapshot}
         membersByRobotId={membersByRobotId}
         canManageRoom={canManageRoom}
-        canInspectRobotHover={canInspectRobotHover}
+        canInspectTelemetry={canInspectTelemetry}
         localRobotId={resolvedLocalRobotId}
-        hoverInfo={canInspectRobotHover ? hoverInfo : null}
+        hoverInfo={hoverInfo}
         ctxMenu={ctxMenu}
         valEditor={valEditor}
         roundEditor={roundEditor}
+        onHoverPopupEnter={handleHoverPopupEnter}
+        onHoverPopupLeave={handleHoverPopupLeave}
         onCloseCtxMenu={() => setCtxMenu(null)}
         onCloseValEditor={() => setValEditor(null)}
         onCloseRoundEditor={() => setRoundEditor(null)}

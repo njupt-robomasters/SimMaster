@@ -27,7 +27,12 @@ import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME, useHudScale } from './arenaTheme';
-import { buildRoomTopologyModel, formatSeatBadge, type MeshEdgeHint } from './room/meshTopologyAdapter';
+import {
+  buildRoomTopologyModel,
+  formatSeatBadge,
+  resolveSelfRoomMember,
+  type MeshEdgeHint,
+} from './room/meshTopologyAdapter';
 import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
@@ -189,15 +194,10 @@ export function HudRoomPanel({
     // SECURITY: in multiplayer (`roomMembers.length > 0`), NEVER fall back to `effectiveMembers[0]`
     // (which is typically the Host!) or `connectionPath === 'local-host'` when identity has not matched yet!
     if (roomMembers.length > 0) {
-      if (identity?.publicPlayerId) {
-        const byPub = roomMembers.find((m) => m.publicPlayerId === identity.publicPlayerId);
-        if (byPub) return byPub;
-      }
-      if (activeMpSelfPeerId && activeMpSelfPeerId !== 'local') {
-        const byPeer = roomMembers.find((m) => m.peerId === activeMpSelfPeerId);
-        if (byPeer) return byPeer;
-      }
-      return roomMembers.find((m) => m.peerId === 'local-self');
+      return resolveSelfRoomMember(roomMembers, {
+        localPublicPlayerId: identity?.publicPlayerId,
+        activeMpSelfPeerId,
+      });
     }
     return effectiveMembers[0];
   }, [roomMembers, effectiveMembers, identity?.publicPlayerId, activeMpSelfPeerId]);
@@ -216,13 +216,30 @@ export function HudRoomPanel({
     return effectiveMembers.find((m) => m.isActingHost)?.peerId ?? null;
   }, [hostMigrationSnap?.actingHostPeerId, migration, effectiveMembers]);
 
-  const topologyModel = useMemo(
-    () => buildRoomTopologyModel({
-      members: effectiveMembers, selfPeerId, actingHostPeerId, topologyOverride, meshLinks,
+  const liveOverlayTopology = activeMultiplayer?.getOverlayTopologySnapshot?.() ?? null;
+  const liveOverlayRevisionKey = liveOverlayTopology
+    ? `${liveOverlayTopology.selfId}:${liveOverlayTopology.revision}`
+    : null;
+  const liveOverlayRef = useRef(liveOverlayTopology);
+  liveOverlayRef.current = liveOverlayTopology;
+
+  const topologyModel = useMemo(() => {
+    const liveSnap = liveOverlayRevisionKey ? liveOverlayRef.current : null;
+    const effectiveTopologyOverride =
+      topologyOverride !== undefined
+        ? topologyOverride
+        : liveSnap && liveSnap.selfId === selfPeerId && liveSnap.nodes.length > 1
+          ? liveSnap
+          : null;
+    return buildRoomTopologyModel({
+      members: effectiveMembers, selfPeerId, actingHostPeerId,
+      topologyOverride: effectiveTopologyOverride, meshLinks,
       unreachablePeerIds: hostMigrationSnap?.unreachablePeerIds,
-    }),
-    [effectiveMembers, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, hostMigrationSnap?.unreachablePeerIds]
-  );
+    });
+  }, [
+    effectiveMembers, selfPeerId, actingHostPeerId, topologyOverride,
+    liveOverlayRevisionKey, meshLinks, hostMigrationSnap?.unreachablePeerIds,
+  ]);
 
   const playerCount = effectiveMembers.filter((m) => !isRoomMemberSpectator(m)).length;
   const specCount = effectiveMembers.filter((m) => isRoomMemberSpectator(m)).length;
