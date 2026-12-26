@@ -8,6 +8,7 @@ import {
   ChamferPanel,
   ControlHintStrip,
   DesktopClientActions,
+  DesktopMenuUpdateSlot,
   isRunningInsideDesktopApp,
   SegmentedControl,
 } from '@/ui/common';
@@ -321,12 +322,14 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
               </div>
             )}
 
-            {/* Web-only compact desktop launch / download buttons (hidden inside Desktop App) */}
-            {!isDesktopApp && (
-              <div className="pt-4 pl-0.5">
+            {/* Web: compact desktop launch / download buttons; Desktop: persistent update & refresh slot */}
+            <div className="pt-4 pl-0.5">
+              {!isDesktopApp ? (
                 <DesktopClientActions size="sm" />
-              </div>
-            )}
+              ) : (
+                <DesktopMenuUpdateSlot />
+              )}
+            </div>
           </nav>
 
           {/* Bottom-Left Diagnostics Stamp (Version · Build Time · Browser) */}
