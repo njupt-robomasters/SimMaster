@@ -1117,7 +1117,9 @@ export class MultiplayerSessionBridge {
 
     const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
     const robotId = typeof req.robotId === 'number' && req.robotId > 0 ? req.robotId : sender.robotId;
-    if (!isValidRobotSeatForArena(this.session.getArenaId(), robotId)) return;
+    if (!Number.isInteger(robotId) || robotId <= 0 || !isValidRobotSeatForArena(this.session.getArenaId(), robotId)) {
+      return;
+    }
     if (!isPrivileged && (sender.role !== 0 || sender.robotId <= 0 || sender.robotId !== robotId)) {
       return;
     }

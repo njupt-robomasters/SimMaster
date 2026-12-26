@@ -949,9 +949,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(
       derivePenaltyScreenState({ ...baseRobot, screenBlockSeconds: 5.0 }),
     ).toMatchObject({ kind: 'yellow', penaltyPercent: 15, remainingSeconds: 5.0, offenderLabel: 'R3' });
+    // Red Card ejection (including 3rd-yellow escalation) NEVER produces a blocking vision screen state.
     expect(
-      derivePenaltyScreenState({ ...baseRobot, isRedCardEjected: true }),
-    ).toMatchObject({ kind: 'red', penaltyPercent: 100, offenderLabel: 'R3' });
+      derivePenaltyScreenState({ ...baseRobot, isRedCardEjected: true, screenBlockSeconds: 5.0 }),
+    ).toBeNull();
+    expect(
+      derivePenaltyScreenState({ ...baseRobot, yellowCards: 3, screenBlockSeconds: 5.0 }),
+    ).toBeNull();
   });
 
   it('renders persistent arena oscilloscope chip and MCU-only VT13 chip in ControlHintStrip while forwarding VT13 state', () => {

@@ -180,6 +180,7 @@ export interface ArenaHudMemberInfo {
   isOnline: boolean;
   isHost?: boolean;
   isAdmin?: boolean;
+  isSelf?: boolean;
   rttMs?: number;
 }
 
