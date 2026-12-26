@@ -427,7 +427,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
     localEnergy?.cutSeconds ?? 0,
   );
 
-  const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#00F68C' };
+  const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#1CE08A' };
   const isInCombat = Boolean(
     robot &&
       robot.isAlive &&

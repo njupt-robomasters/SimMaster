@@ -13,6 +13,10 @@ import {
   mujocoPosToThree,
   mujocoQuatToThree,
 } from './CoordinateTransform';
+import {
+  OUT_OF_COMBAT_GREEN_HEX,
+  UNIFIED_GREEN_LED,
+} from './props/arenaPropTextures';
 
 interface RobotManifestJson {
   profileId: string;
@@ -166,14 +170,22 @@ export const ROBOT_LED_EMISSIVE = {
   },
 } as const;
 
-/** Low-hanging overhead 3D HP bar center clearance above the turret roof (0.22–0.32 m). */
-export const OVERHEAD_BAR_ROOF_CLEARANCE_M = 0.24;
+/** Snug low-hanging overhead 3D HP bar center clearance above the turret roof (bottom edge 0.088 m, matching Native 0.082 m). */
+export const OVERHEAD_BAR_ROOF_CLEARANCE_M = 0.12;
+/** Compact 5.0:1 overhead 3D HP bar world dimensions (~30% sleeker than legacy 0.45 × 0.092 m). */
+export const OVERHEAD_BAR_WIDTH_M = 0.32;
+export const OVERHEAD_BAR_HEIGHT_M = 0.064;
+/** Unified `已脱战` crisp emerald green palette (`#1CE08A`) shared by overhead bar & green LED strips. */
+export const OVERHEAD_BAR_GREEN_HEX = OUT_OF_COMBAT_GREEN_HEX;
+export const OVERHEAD_BAR_GREEN_BRIGHT_HEX = '#4DF2A8';
+export const OVERHEAD_BAR_GREEN_BORDER = 'rgba(28, 224, 138, 0.88)';
 
-// Exact linear team & LI01 indicator colors matching SimRender/shaders/props.hlsli:75-85
+// Exact linear team & LI01 indicator colors matching SimRender/shaders/props.hlsli:75-85,
+// with green LI01 strip unified to the HUD `已脱战` (#1CE08A) crisp emerald palette.
 const COL_TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 const COL_TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
 const COL_REAR_YELLOW = new THREE.Color(1.0, 0.69, 0.001);
-const COL_REAR_GREEN = new THREE.Color(0.002, 1.0, 0.005);
+export const COL_REAR_GREEN = UNIFIED_GREEN_LED.clone();
 const COL_WHITE = new THREE.Color(1.0, 1.0, 1.0);
 const COL_OFF = new THREE.Color(0.0, 0.0, 0.0);
 const COL_DIFFUSER_UNLIT = new THREE.Color(0.014, 0.016, 0.021);
@@ -755,7 +767,7 @@ function tuneRobotMaterial(
 }
 
 function createOverheadBar(): OverheadBarHandle {
-  const canvas = createCanvas2D(256, 56);
+  const canvas = createCanvas2D(320, 64);
   const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -773,8 +785,8 @@ function createOverheadBar(): OverheadBarHandle {
   sprite.name = 'RobotOverheadHealthBar';
   sprite.userData.isOverheadHealthBar = true;
   sprite.userData.excludeFromIndustrialCamera = true;
-  // Compact 4.9:1 low-profile broadcast bar matching SimRender/shaders/overhead.hlsl
-  sprite.scale.set(0.45, 0.092, 1);
+  // Compact 5.0:1 low-profile broadcast bar matching SimRender/shaders/overhead.hlsl proportions
+  sprite.scale.set(OVERHEAD_BAR_WIDTH_M, OVERHEAD_BAR_HEIGHT_M, 1);
   sprite.renderOrder = 20;
 
   return { sprite, canvas, ctx, texture, lastKey: '' };
@@ -808,21 +820,21 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
   const primary = offline
     ? '#5b6472'
     : isRespawning
-      ? '#16d660'
+      ? OVERHEAD_BAR_GREEN_HEX
       : isBlue
         ? '#1898f6'
         : '#eb343d';
   const bright = offline
     ? '#768294'
     : isRespawning
-      ? '#5ef58f'
+      ? OVERHEAD_BAR_GREEN_BRIGHT_HEX
       : isBlue
         ? '#52c8ff'
         : '#ff5c62';
   const border = offline
     ? 'rgba(130, 144, 165, 0.65)'
     : isRespawning
-      ? 'rgba(72, 238, 128, 0.9)'
+      ? OVERHEAD_BAR_GREEN_BORDER
       : isBlue
         ? 'rgba(105, 194, 250, 0.85)'
         : 'rgba(245, 112, 118, 0.85)';
@@ -838,7 +850,7 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
 
   const badgeX = 9;
   const badgeY = 9;
-  const badgeW = 46;
+  const badgeW = 56;
   const badgeH = h - 18;
   const gradBadge = ctx.createLinearGradient(badgeX, badgeY, badgeX, badgeY + badgeH);
   gradBadge.addColorStop(0, bright);
@@ -849,16 +861,16 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
   ctx.fill();
 
   ctx.fillStyle = offline ? '#cbd5e1' : '#ffffff';
-  ctx.font = 'bold 24px ui-sans-serif, system-ui, -apple-system, sans-serif';
+  ctx.font = 'bold 28px ui-sans-serif, system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const badgeText = unit === 7 ? 'AI' : String(unit);
   ctx.fillText(badgeText, badgeX + badgeW * 0.5, badgeY + badgeH * 0.54);
 
-  const trackX = 63;
-  const trackY = 12;
+  const trackX = 74;
+  const trackY = 13;
   const trackW = w - trackX - 11;
-  const trackH = h - 24;
+  const trackH = h - 26;
 
   ctx.fillStyle = 'rgba(24, 32, 46, 0.95)';
   ctx.beginPath();
@@ -877,8 +889,8 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
   }
 
   const segments = Math.max(4, Math.min(10, Math.round(Math.max(100, robot.maxHp) / 100)));
-  ctx.strokeStyle = 'rgba(8, 12, 20, 0.72)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(8, 12, 20, 0.78)';
+  ctx.lineWidth = 2.5;
   for (let i = 1; i < segments; i++) {
     const sx = trackX + (trackW * i) / segments;
     ctx.beginPath();

@@ -7,11 +7,22 @@ export const RUNE_ACROSS_MAX = 0.18;
 const RUNE_TARGET_CENTER_ALONG = 0.698;
 const RUNE_TARGET_RADIUS_MAX = 0.151;
 
-// Pure saturated linear LED primaries matching SimRender/shaders/props.hlsli:75-77
+/** Unified crisp emerald green matching HUD `已脱战` status (`robotRosterMeta.ts`). */
+export const OUT_OF_COMBAT_GREEN_HEX = '#1CE08A';
+
+function peakNormalizedSrgbColor(hex: string): THREE.Color {
+  const c = new THREE.Color(hex);
+  const peak = Math.max(c.r, c.g, c.b, 1e-6);
+  return c.multiplyScalar(1 / peak);
+}
+
+// Pure saturated linear LED primaries matching SimRender/shaders/props.hlsli:75-77,
+// with green LED strips unified to the HUD `已脱战` (#1CE08A) crisp emerald palette.
 export const TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 export const TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
-export const DART_GREEN = new THREE.Color(0.02, 1.0, 0.08);
-export const CORE_ALIGN_GREEN = new THREE.Color(0.01, 1.0, 0.02);
+export const UNIFIED_GREEN_LED = peakNormalizedSrgbColor(OUT_OF_COMBAT_GREEN_HEX);
+export const DART_GREEN = UNIFIED_GREEN_LED.clone();
+export const CORE_ALIGN_GREEN = UNIFIED_GREEN_LED.clone();
 export const WHITE = new THREE.Color(1.0, 1.0, 1.0);
 export const OFF = new THREE.Color(0.0, 0.0, 0.0);
 
