@@ -427,6 +427,12 @@ export class MultiplayerStateSync {
     this.audioClock.receive(tick, this.latestRoomMeta, authority);
   }
 
+  /** Command-driven snapshots and periodic bridge ticks share one outgoing sequence. */
+  nextHostTickSequence(sequence: number, resetSequence: number): number {
+    return resetSequence === this.lastMatchResetSequence
+      ? Math.max(this.lastMatchTickSequence + 1, sequence) : sequence;
+  }
+
   syncCheckpointAudio(checkpoint: AuthoritativeRoomCheckpoint, authority: string): void {
     const { roomMeta, matchTick } = checkpoint;
     if (!roomMeta || roomMeta !== this.latestRoomMeta || !matchTick || !this.latestMatchTick) return;

@@ -1108,6 +1108,9 @@ export class UnifiedMultiplayerManager {
         fence.arenaEpoch,
       ),
     };
+    if (this.snapshot.isHost && stampedTick.sequence !== undefined) {
+      stampedTick.sequence = this.stateSync.nextHostTickSequence(stampedTick.sequence, stampedTick.resetSequence!);
+    }
     const changedTrack = this.snapshot.isHost && !this.hostMigration.isMutationFrozen()
       && this.stateSync.audioClock.publish(stampedTick, fence.authorityEpoch);
     // Increment the shared revision once per track change, never on clock samples.
