@@ -2,6 +2,11 @@ import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssetCacheSummary, EngineLogsBundleResp } from '@/contracts';
 import {
+  clampLogMaxMb,
+  clampLogRetentionDays,
+  DEFAULT_LOG_MAX_BYTES,
+  DEFAULT_LOG_RETENTION_DAYS,
+  formatLogEventJsonLine,
   formatLogLine,
   LEGACY_LOG_LEVEL_STORAGE_KEY,
   LOG_LEVEL_STORAGE_KEY,
@@ -9,6 +14,7 @@ import {
   LOG_RETENTION_DAYS_STORAGE_KEY,
   OfflineLogger,
 } from '../OfflineLogger';
+import { APP_BUILD_VERSION } from '@/version';
 import { LOG_DB_NAME, LOG_DB_SCHEMA_VERSION, LogStore } from '../logDb';
 
 describe('OfflineLogger', () => {
@@ -41,13 +47,37 @@ describe('OfflineLogger', () => {
 
     const fatalRec = records.find((r) => r.fatal);
     expect(fatalRec).toBeDefined();
-    expect(formatLogLine(fatalRec!)).toContain('[ERROR][FATAL][SimMaster] [WebGL]');
+    const fatalLine = formatLogLine(fatalRec!);
+    expect(fatalLine).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} ERROR \[FATAL\] \[WebGL\] context lost permanently$/);
+    expect(fatalLine).not.toContain('[SimMaster]');
+
+    const infoRec = records.find((r) => r.category === 'Boot')!;
+    expect(formatLogLine(infoRec)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  \[Boot\] app started$/);
+    const warnRec = records.find((r) => r.category === 'Assets')!;
+    expect(formatLogLine(warnRec)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} WARN  \[Assets\] slow download$/);
+    const errRec = records.find((r) => r.category === 'Physics')!;
+    expect(formatLogLine(errRec)).toContain('ERROR [Physics] step error | {"dt":0.002}');
 
     // Switching level to Debug starts capturing Debug records.
     logger.setLevel('Debug');
     logger.debug('Net', 'debug now enabled');
     const updated = await logger.getRecords();
-    expect(updated.some((r) => r.category === 'Net' && r.message === 'debug now enabled')).toBe(true);
+    const dbgRec = updated.find((r) => r.category === 'Net' && r.message === 'debug now enabled');
+    expect(dbgRec).toBeDefined();
+    expect(formatLogLine(dbgRec!)).toMatch(/DEBUG \[Net\] debug now enabled$/);
+
+    // Defaults aligned: 10 MB, 7 days, real APP_BUILD_VERSION
+    expect(DEFAULT_LOG_MAX_BYTES).toBe(10 * 1024 * 1024);
+    expect(DEFAULT_LOG_RETENTION_DAYS).toBe(7);
+    expect(logger.getMaxBytes()).toBe(10 * 1024 * 1024);
+    expect(logger.getRetentionDays()).toBe(7);
+    expect(logger.getEnvironment().appVersion).toBe(APP_BUILD_VERSION);
+    expect(clampLogRetentionDays(0)).toBe(1);
+    expect(clampLogRetentionDays(999)).toBe(365);
+    expect(clampLogRetentionDays(Number.NaN)).toBe(7);
+    expect(clampLogMaxMb(0)).toBe(1);
+    expect(clampLogMaxMb(2048)).toBe(1024);
+    expect(clampLogMaxMb(Number.NaN)).toBe(10);
 
     logger.dispose();
   });
@@ -107,7 +137,7 @@ describe('OfflineLogger', () => {
     logger.dispose();
   });
 
-  it('exports pure Web ZIP and merged Local Engine ZIP containing frontend.log and backend logs', async () => {
+  it('exports AI-friendly pure Web ZIP and merged Local Engine ZIP with summary.md, events.jsonl, logs/*, and redacted state/*', async () => {
     const mockCacheSummary: AssetCacheSummary = {
       totalCachedBytes: 2048,
       totalCachedFiles: 2,
@@ -129,9 +159,34 @@ describe('OfflineLogger', () => {
       persistLevel: false,
       mirrorConsole: false,
       getAssetCacheSummary: async () => mockCacheSummary,
+      getRuntimeState: () => ({
+        screen: 'arena',
+        arenaId: 'rmuc2027_7v7',
+        venueId: 'default_studio',
+        selectedProfileId: 'wheel_leg',
+        selectedTeam: 'red',
+        selectedRobotId: 3,
+        controlSource: 'direct',
+        cameraMode: 1,
+        renderPreset: 'high',
+        matchStage: 'InProgress',
+        matchTimeRemainingSec: 185,
+        room: {
+          roomCode: '654321',
+          format: '7V7',
+          memberCount: 4,
+          maxMembers: 14,
+          hasPassword: true,
+        },
+        // Deliberately inject secrets to verify strict redaction
+        privateKeyB64: 'super-secret-private-key',
+        identityCode: '-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----',
+        password: 'room-password-123',
+        token: 'bearer-tok-999',
+      }),
       environment: {
         platform: 'Win32',
-        userAgent: 'Vitest',
+        userAgent: 'Mozilla/5.0 Chrome/134.0.0.0',
         isSecureContext: true,
         renderBackend: 'three-webgl2',
         gpuName: 'NVIDIA RTX 4090',
@@ -143,45 +198,120 @@ describe('OfflineLogger', () => {
     });
 
     logger.info('Boot', 'ready for export');
+    // Log 35 user actions (with sensitive keys on one) and 25 warns/errors to verify tail-30 / tail-20 slicing + redaction
+    for (let i = 1; i <= 35; i += 1) {
+      logger.userAction(`action.${i}`, {
+        step: i,
+        hasPassword: true,
+        password: `pw-${i}`,
+        pem: '-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----',
+      });
+    }
+    for (let i = 1; i <= 24; i += 1) {
+      logger.warn('Assets', `warn-item-${i}`);
+    }
     logger.fatal('Render', 'simulated fatal');
 
     // Pure Web export
     const webBundle = await logger.exportDiagnosticBundle(null, { autoDownload: false });
-    expect(webBundle.fileName).toMatch(/^simmaster-diag-\d{8}-\d{6}\.zip$/);
-    expect(webBundle.includedFiles).toEqual(['frontend.log', 'environment.json', 'asset-cache.json']);
+    expect(webBundle.fileName).toMatch(/^SimMaster-diag-\d{8}-\d{6}\.zip$/);
+    expect(webBundle.includedFiles).toEqual([
+      'summary.md',
+      'events.jsonl',
+      'logs/frontend.log',
+      'state/environment.json',
+      'state/runtime-state.json',
+      'state/asset-cache.json',
+    ]);
 
     const webZip = unzipSync(webBundle.zipBytes);
-    const frontendLog = strFromU8(webZip['frontend.log']);
+    const summaryMd = strFromU8(webZip['summary.md']);
+    expect(summaryMd).toContain('# SimMaster Diagnostic Summary');
+    expect(summaryMd).toContain('NVIDIA RTX 4090');
+    expect(summaryMd).toContain('Chrome 134');
+    expect(summaryMd).toContain('rmuc2027_7v7 / default_studio');
+    expect(summaryMd).toContain('code=654321 (4/14 members');
+    expect(summaryMd).toContain('Recent Errors & Warnings (Last 20)');
+    expect(summaryMd).toContain('ERROR [FATAL] [Render] simulated fatal');
+    expect(summaryMd).toContain('warn-item-24');
+    expect(summaryMd).not.toContain('warn-item-1\n');
+    expect(summaryMd).toContain('Recent User Actions (Last 30)');
+    expect(summaryMd).toContain('INFO  [USER] action.35');
+    expect(summaryMd).not.toContain('INFO  [USER] action.1 ');
+    // Zero secret leakage across summary, jsonl, text log, and runtime-state.json
+    expect(summaryMd).not.toContain('super-secret-private-key');
+    expect(summaryMd).not.toContain('room-password-123');
+    expect(summaryMd).not.toContain('BEGIN PRIVATE KEY');
+    expect(summaryMd).not.toContain('pw-35');
+
+    const eventsJsonl = strFromU8(webZip['events.jsonl']).trim().split('\n');
+    expect(eventsJsonl.length).toBeGreaterThanOrEqual(61);
+    const parsedEvents = eventsJsonl.map((line) => JSON.parse(line));
+    const lastUserEvent = parsedEvents.filter((e) => e.cat === 'USER').at(-1);
+    expect(lastUserEvent.lvl).toBe('INFO');
+    expect(lastUserEvent.msg).toBe('action.35');
+    expect(lastUserEvent.ctx.step).toBe(35);
+    expect(lastUserEvent.ctx.hasPassword).toBe(true);
+    expect(lastUserEvent.ctx.password).toBe('[REDACTED]');
+    expect(lastUserEvent.ctx.pem).toBe('[REDACTED]');
+
+    const fatalEvent = parsedEvents.find((e) => e.fatal === true);
+    expect(fatalEvent).toMatchObject({ lvl: 'ERROR', fatal: true, cat: 'Render', msg: 'simulated fatal' });
+    expect(() => JSON.parse(formatLogEventJsonLine({
+      timestampMs: 1_766_680_000_000,
+      level: 'Info',
+      category: 'USER',
+      message: 'ping',
+      sessionId: 's',
+    }))).not.toThrow();
+
+    const frontendLog = strFromU8(webZip['logs/frontend.log']);
     expect(frontendLog).toContain('SimMaster v0.13.0 Diagnostic Log');
     expect(frontendLog).toContain('gpu=NVIDIA RTX 4090');
-    expect(frontendLog).toContain('[ERROR][FATAL][SimMaster] [Render] simulated fatal');
+    expect(frontendLog).toContain('ERROR [FATAL] [Render] simulated fatal');
+    expect(frontendLog).not.toContain('[SimMaster]');
 
-    const envJson = JSON.parse(strFromU8(webZip['environment.json']));
+    const envJson = JSON.parse(strFromU8(webZip['state/environment.json']));
     expect(envJson.localEngineAttached).toBe(false);
     expect(envJson.cachedBundlesCount).toBe(1);
+    expect(envJson.browser).toBe('Chrome 134.0');
+
+    const runtimeStateText = strFromU8(webZip['state/runtime-state.json']);
+    expect(runtimeStateText).not.toContain('super-secret-private-key');
+    expect(runtimeStateText).not.toContain('room-password-123');
+    expect(runtimeStateText).not.toContain('bearer-tok-999');
+    expect(runtimeStateText).not.toContain('BEGIN PRIVATE KEY');
+    const runtimeStateJson = JSON.parse(runtimeStateText);
+    expect(runtimeStateJson.state.screen).toBe('arena');
+    expect(runtimeStateJson.state.room.hasPassword).toBe(true);
+    expect(runtimeStateJson.state.privateKeyB64).toBe('[REDACTED]');
+    expect(runtimeStateJson.state.password).toBe('[REDACTED]');
 
     // Merged Local Engine export
     const backendLogs: EngineLogsBundleResp = {
-      engineLogText: '[INFO] SimMaster.Engine online\n',
-      renodeLogText: '[INFO] Renode 1.17.1 booted\n',
-      renderLogText: '[INFO] Render D3D12 initialized\n',
+      engineLogText: '2026-12-25 17:40:12.000 INFO  [BOOT] SimMaster.Engine online\n',
+      renodeLogText: '2026-12-25 17:40:12.000 INFO  [RENODE] Renode 1.17.1 booted\n',
+      renderLogText: '2026-12-25 17:40:12.000 INFO  [RENDER] Render D3D12 initialized\n',
       generatedAtIso: '2026-12-25T17:40:12.000Z',
     };
 
     const mergedBundle = await logger.exportDiagnosticBundle(backendLogs, { autoDownload: false });
     expect(mergedBundle.includedFiles).toEqual([
-      'frontend.log',
-      'environment.json',
-      'asset-cache.json',
-      'engine.log',
-      'renode.log',
-      'render.log',
+      'summary.md',
+      'events.jsonl',
+      'logs/frontend.log',
+      'logs/engine.log',
+      'logs/render.log',
+      'logs/renode.log',
+      'state/environment.json',
+      'state/runtime-state.json',
+      'state/asset-cache.json',
     ]);
 
     const mergedZip = unzipSync(mergedBundle.zipBytes);
-    expect(strFromU8(mergedZip['engine.log'])).toContain('SimMaster.Engine online');
-    expect(strFromU8(mergedZip['renode.log'])).toContain('Renode 1.17.1 booted');
-    expect(strFromU8(mergedZip['render.log'])).toContain('Render D3D12 initialized');
+    expect(strFromU8(mergedZip['logs/engine.log'])).toContain('SimMaster.Engine online');
+    expect(strFromU8(mergedZip['logs/renode.log'])).toContain('Renode 1.17.1 booted');
+    expect(strFromU8(mergedZip['logs/render.log'])).toContain('Render D3D12 initialized');
 
     logger.dispose();
   });
@@ -538,11 +668,11 @@ describe('OfflineLogger', () => {
       // Export must succeed cleanly without throwing JSON errors
       const exported = await logger.exportDiagnosticBundle(null, { autoDownload: false });
       const zip = unzipSync(exported.zipBytes);
-      const frontendLog = strFromU8(zip['frontend.log']);
+      const frontendLog = strFromU8(zip['logs/frontend.log']);
       expect(frontendLog).toContain('[Circular]');
       expect(frontendLog).toContain('12345678901234567890');
       expect(frontendLog).toContain('truncated');
-      expect(() => JSON.parse(strFromU8(zip['environment.json']))).not.toThrow();
+      expect(() => JSON.parse(strFromU8(zip['state/environment.json']))).not.toThrow();
 
       // Automatic rolling prune triggers during flush without calling pruneNow() once bytesSincePrune >= 4096 B
       const tightLogger = new OfflineLogger({

@@ -40,8 +40,16 @@ public sealed class RollingLogBuffer
     public void AppendFormatted(string level, string category, string message)
     {
         var ts = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
-        var cat = string.IsNullOrWhiteSpace(category) ? string.Empty : $"[{category}] ";
-        Append($"[{ts}][{level.ToUpperInvariant()}] {cat}{message}");
+        var lvl = (level ?? "INFO").Trim().ToUpperInvariant() switch
+        {
+            "ERROR" => "ERROR",
+            "WARN" or "WARNING" => "WARN ",
+            "INFO" => "INFO ",
+            "DEBUG" => "DEBUG",
+            var other => other.PadRight(5)
+        };
+        var cat = string.IsNullOrWhiteSpace(category) ? "ENGINE" : category;
+        Append($"{ts} {lvl} [{cat}] {message}");
     }
 
     public string SnapshotText(int maxTailChars = 512 * 1024)

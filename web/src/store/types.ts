@@ -278,6 +278,7 @@ export interface AppCommandBus {
   refreshAssetManifest?: () => Promise<void> | void;
   clearAssetCache?: () => Promise<void> | void;
   setLogLevel?: (level: LogLevel) => void;
+  syncLogPolicy?: (policy: { level?: LogLevel; maxBytes?: number; retentionDays?: number }) => void;
   exportDiagnosticLogsZip?: () => Promise<void> | void;
   syncKeyBindings?: (bindings: NativeKeyBindingsConfig) => void;
   syncAudioConfig?: (audio: AudioConfig) => void;

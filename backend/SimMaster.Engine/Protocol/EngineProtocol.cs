@@ -348,6 +348,11 @@ public sealed record EngineLogsBundleResp(
     string RenderLogText,
     string GeneratedAtIso);
 
+public sealed record EngineLogsSetPolicyPayload(
+    string? Level = null,
+    long? MaxTotalBytes = null,
+    int? RetentionDays = null);
+
 public sealed record MatchBuffDto(
     int Kind,
     double Value,

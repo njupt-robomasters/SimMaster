@@ -128,8 +128,8 @@ struct PanelState {
 struct ReadOnlyHostSettings {
     bool found = false;
     LogLevel logLevel = LogLevel::Info;
-    int logMaxTotalMb = 100;
-    int logRetentionDays = 0;
+    int logMaxTotalMb = 10;
+    int logRetentionDays = 7;
     bool hasRenderSettings = false;
     json::Value renderSettings;
 };

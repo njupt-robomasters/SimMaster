@@ -385,11 +385,12 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
 describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () => {
   it('renders clean sections without graphics/audio/keybind bloat or redundant asset info boxes, and expands recursive indented folders', async () => {
     const exportLogsSpy = vi.fn().mockResolvedValue(undefined);
+    const syncLogPolicySpy = vi.fn();
     const clearLoggerSpy = vi.spyOn(offlineLogger, 'clear').mockResolvedValue(undefined);
     vi.spyOn(offlineLogger, 'getStats').mockResolvedValue({
       totalRecords: 0,
       estimatedBytes: 0,
-      maxBytes: 50 * 1024 * 1024,
+      maxBytes: 10 * 1024 * 1024,
       retentionDays: 7,
       currentLevel: 'Info',
       oldestTimestampMs: null,
@@ -464,11 +465,14 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
       ],
     });
 
-    useAppStore.getState().registerCommands({ exportDiagnosticLogsZip: exportLogsSpy });
+    useAppStore.getState().registerCommands({
+      exportDiagnosticLogsZip: exportLogsSpy,
+      syncLogPolicy: syncLogPolicySpy,
+    });
     useAppStore.getState().setLogStats({
       totalRecords: 128,
       estimatedBytes: 42_000,
-      maxBytes: 50 * 1024 * 1024,
+      maxBytes: 10 * 1024 * 1024,
       retentionDays: 7,
       currentLevel: 'Info',
       oldestTimestampMs: null,
@@ -500,7 +504,7 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(networkTab?.textContent).toContain('工具与网络');
     expect(generalTab?.getAttribute('aria-selected')).toBe('true');
 
-    // Tab 1 (`常规与缓存`): clean sections with updated terminology & editable log retention/size cap
+    // Tab 1 (`常规与缓存`): clean sections with updated terminology & numeric log retention/size cap inputs
     expect(text).toContain('界面语言');
     expect(text).toContain('跟随系统');
     expect(text).toContain('简体中文');
@@ -508,21 +512,15 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(text).toContain('资源缓存');
     expect(text).toContain('运行日志');
     expect(text).toContain('日志级别');
-    expect(text).toContain('保存周期');
-    expect(text).toContain('1 天');
-    expect(text).toContain('3 天');
-    expect(text).toContain('7 天');
-    expect(text).toContain('30 天');
+    expect(text).toContain('保留周期');
+    expect(text).toContain('天');
     expect(text).toContain('大小上限');
-    expect(text).toContain('5 MB');
-    expect(text).toContain('20 MB');
-    expect(text).toContain('50 MB');
-    expect(text).toContain('100 MB');
+    expect(text).toContain('MB');
     expect(text).toContain('Error');
     expect(text).toContain('Warn');
     expect(text).toContain('Info');
     expect(text).toContain('Debug');
-    expect(text).toContain('已占 41.0 KB / 50 MB');
+    expect(text).toContain('已占 41.0 KB / 10 MB');
     expect(text).toContain('导出诊断包 (ZIP)');
     expect(text).toContain('清空日志');
 
@@ -551,26 +549,70 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     click(container.querySelector('[data-cancel-clear-cache-btn]'));
     expect(container.querySelector('[data-cache-clear-confirm]')).toBeNull();
 
-    // Editable retention days & size limit update offlineLogger policy
+    // Numeric retention days (1..365) & size limit MB (1..1024) inputs sanitize/clamp, persist & sync to engine
     const setRetentionDaysSpy = vi.spyOn(offlineLogger, 'setRetentionDays').mockResolvedValue(0);
     const setMaxBytesSpy = vi.spyOn(offlineLogger, 'setMaxBytes').mockResolvedValue(0);
-    const retention30Btn = Array.from(
-      container.querySelectorAll('[data-log-retention-selector] button[role="tab"]'),
-    ).find((b) => b.textContent?.trim() === '30 天') ?? null;
+    const retentionInput = container.querySelector<HTMLInputElement>('[data-log-retention-input]');
+    const sizeLimitInput = container.querySelector<HTMLInputElement>('[data-log-size-limit-input]');
+    expect(retentionInput).not.toBeNull();
+    expect(sizeLimitInput).not.toBeNull();
+    expect(retentionInput!.value).toBe('7');
+    expect(sizeLimitInput!.value).toBe('10');
+
+    const setNumVal = (input: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        setter?.call(input, val);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+
+    // Valid retention days via Enter
+    setNumVal(retentionInput!, '30');
     await act(async () => {
-      retention30Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      retentionInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await Promise.resolve();
     });
     expect(setRetentionDaysSpy).toHaveBeenCalledWith(30);
+    expect(syncLogPolicySpy).toHaveBeenCalledWith({ retentionDays: 30 });
 
-    const limit100Btn = Array.from(
-      container.querySelectorAll('[data-log-size-limit-selector] button[role="tab"]'),
-    ).find((b) => b.textContent?.trim() === '100 MB') ?? null;
+    // Out-of-range retention days clamps to 365 on blur
+    setNumVal(retentionInput!, '999');
     await act(async () => {
-      limit100Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      retentionInput!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
       await Promise.resolve();
     });
-    expect(setMaxBytesSpy).toHaveBeenCalledWith(100 * 1024 * 1024);
+    expect(setRetentionDaysSpy).toHaveBeenCalledWith(365);
+    expect(retentionInput!.value).toBe('365');
+
+    // Empty / invalid retention input reverts cleanly without persisting garbage
+    const callsBeforeInvalid = setRetentionDaysSpy.mock.calls.length;
+    setNumVal(retentionInput!, '');
+    await act(async () => {
+      retentionInput!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(setRetentionDaysSpy).toHaveBeenCalledTimes(callsBeforeInvalid);
+    expect(retentionInput!.value).toBe('365');
+
+    // Valid size limit MB via blur
+    setNumVal(sizeLimitInput!, '64');
+    await act(async () => {
+      sizeLimitInput!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(setMaxBytesSpy).toHaveBeenCalledWith(64 * 1024 * 1024);
+    expect(syncLogPolicySpy).toHaveBeenCalledWith({ maxBytes: 64 * 1024 * 1024 });
+
+    // Out-of-range size limit clamps to 1024 on Enter
+    setNumVal(sizeLimitInput!, '2048');
+    await act(async () => {
+      sizeLimitInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(setMaxBytesSpy).toHaveBeenCalledWith(1024 * 1024 * 1024);
+    expect(sizeLimitInput!.value).toBe('1024');
 
     // Recursive multi-level indented tree: arenas/ -> rmuc2027_7v7/ -> props/ -> base.glb
     const arenasFolder = container.querySelector<HTMLElement>('[data-asset-folder="arenas/"]');

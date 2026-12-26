@@ -22,13 +22,14 @@ const char *logLevelName(LogLevel level);
 
 class RollingLogger {
   public:
-    static constexpr uint64_t kDefaultMaxFileBytes = 10ull * 1024ull * 1024ull;
-    static constexpr uint64_t kDefaultMaxTotalBytes = 100ull * 1024ull * 1024ull;
+    static constexpr uint64_t kDefaultMaxFileBytes = 2ull * 1024ull * 1024ull;
+    static constexpr uint64_t kDefaultMaxTotalBytes = 10ull * 1024ull * 1024ull;
+    static constexpr int kDefaultRetentionDays = 7;
 
     void configure(const std::filesystem::path &logDir, LogLevel level,
                    uint64_t maxTotalBytes = kDefaultMaxTotalBytes,
                    uint64_t maxFileBytes = kDefaultMaxFileBytes,
-                   int retentionDays = 0);
+                   int retentionDays = kDefaultRetentionDays);
     void setGraphicsInfo(const std::string &name, const std::string &driver);
     void setLevel(LogLevel level);
     LogLevel level() const { return static_cast<LogLevel>(minLevel_.load(std::memory_order_relaxed)); }
@@ -52,7 +53,7 @@ class RollingLogger {
     uint64_t currentBytes_ = 0;
     uint64_t maxFileBytes_ = kDefaultMaxFileBytes;
     uint64_t maxTotalBytes_ = kDefaultMaxTotalBytes;
-    int retentionDays_ = 0;
+    int retentionDays_ = kDefaultRetentionDays;
     int sequence_ = 0;
     std::string sessionStamp_;
     std::string graphics_ = "gpu=pending driver=pending";

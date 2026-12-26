@@ -40,3 +40,35 @@ export interface DiagnosticEnvironmentInfo {
   webrtcPath: string;
   cachedBundlesCount: number;
 }
+
+export interface DiagnosticRuntimeRoomSummary {
+  roomCode?: string;
+  roomName?: string;
+  format?: string;
+  memberCount?: number;
+  maxMembers?: number;
+  hasPassword?: boolean;
+  source?: string;
+}
+
+export interface DiagnosticRuntimeState {
+  screen?: string;
+  arenaId?: string;
+  venueId?: string;
+  selectedProfileId?: string;
+  selectedTeam?: string;
+  selectedRobotId?: number;
+  controlSource?: string;
+  cameraMode?: number;
+  activeRenderBackendId?: string;
+  renderPreset?: string;
+  matchStage?: string | number | null;
+  matchTimeRemainingSec?: number | null;
+  room?: DiagnosticRuntimeRoomSummary | null;
+  localEngineConnected?: boolean;
+  isElectronShell?: boolean;
+  mcuPhase?: string;
+  sensorsEnabled?: boolean;
+  physicsError?: string | null;
+  [key: string]: unknown;
+}

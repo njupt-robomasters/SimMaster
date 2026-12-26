@@ -81,6 +81,7 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'net.relayFrame',
   'render.configure',
   'logs.bundleRequest',
+  'logs.setPolicy',
 ] as const;
 
 export type LocalEngineClientMessageType =
@@ -487,6 +488,12 @@ export interface EngineLogsBundleResp {
   generatedAtIso: string;
 }
 
+export interface EngineLogsSetPolicyPayload {
+  level?: 'Error' | 'Warn' | 'Info' | 'Debug';
+  maxTotalBytes?: number;
+  retentionDays?: number;
+}
+
 export interface EngineRenderConfigurePayload {
   enabled: boolean;
   width: number;
@@ -530,6 +537,7 @@ export interface LocalEngineClientPayloadMap {
   'net.relayFrame': EngineNetRelayPayload;
   'render.configure': EngineRenderConfigurePayload;
   'logs.bundleRequest': Record<string, never>;
+  'logs.setPolicy': EngineLogsSetPolicyPayload;
 }
 
 export interface LocalEngineServerPayloadMap {

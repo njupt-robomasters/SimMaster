@@ -987,6 +987,16 @@ public sealed class RenderProcessManager : IAsyncDisposable
         psi.ArgumentList.Add(_paths.ConfigDir);
         psi.ArgumentList.Add("--log-dir");
         psi.ArgumentList.Add(_paths.LogsDir);
+        psi.ArgumentList.Add("--log-level");
+        psi.ArgumentList.Add(_logger.MinLevel.ToString().ToLowerInvariant());
+        var maxTotalBytes = _logger.MaxTotalBytes;
+        var maxTotalMb = maxTotalBytes <= 0
+            ? 0
+            : (int)Math.Clamp((maxTotalBytes + (512L * 1024L)) / (1024L * 1024L), 1, 65536);
+        psi.ArgumentList.Add("--log-max-mb");
+        psi.ArgumentList.Add(maxTotalMb.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--log-retention-days");
+        psi.ArgumentList.Add(_logger.RetentionDays.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (!string.IsNullOrWhiteSpace(_paths.CacheDir))
         {
             psi.ArgumentList.Add("--cache-dir");
@@ -1293,6 +1303,29 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 }
             }
         }
+    }
+
+    public async Task NotifyLogPolicyChangedAsync(
+        SimMaster.Core.LogLevel level,
+        long maxTotalBytes,
+        int retentionDays,
+        CancellationToken ct = default)
+    {
+        if (!_running || _stream is null) return;
+        var maxTotalMb = maxTotalBytes <= 0
+            ? 0
+            : (int)Math.Clamp((maxTotalBytes + (512L * 1024L)) / (1024L * 1024L), 1, 65536);
+        try
+        {
+            var prm = new JsonObject
+            {
+                ["level"] = level.ToString().ToLowerInvariant(),
+                ["maxTotalMb"] = maxTotalMb,
+                ["retentionDays"] = Math.Clamp(retentionDays, 0, 3650)
+            };
+            await SendNotificationUnlockedAsync("log.setLevel", prm, ct).ConfigureAwait(false);
+        }
+        catch { }
     }
 
     private async Task SendNotificationsBatchUnlockedAsync(

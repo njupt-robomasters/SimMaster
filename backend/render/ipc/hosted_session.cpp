@@ -535,14 +535,14 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
                         logMsg(LogLevel::Info, "Log level updated via RPC to ", logLevelName(nextLvl));
                     }
                     if (auto *mb = params.find("maxTotalMb")) {
-                        const int rawMb = mb->asInt(100);
+                        const int rawMb = mb->asInt(10);
                         const uint64_t capBytes = rawMb <= 0
                                                       ? 0ull
-                                                      : static_cast<uint64_t>(std::clamp(rawMb, 10, 65536)) * 1024ull * 1024ull;
+                                                      : static_cast<uint64_t>(std::clamp(rawMb, 1, 65536)) * 1024ull * 1024ull;
                         logger().setMaxTotalBytes(capBytes);
                     }
                     if (auto *rd = params.find("retentionDays")) {
-                        logger().setRetentionDays(std::clamp(rd->asInt(0), 0, 3650));
+                        logger().setRetentionDays(std::clamp(rd->asInt(7), 0, 3650));
                     }
                     if (id) rpc.sendResult(*id, json::Object{{"ok", true}, {"level", logLevelName(logger().level())}});
                 } else if (method == "frame.capture") {

@@ -415,18 +415,18 @@ ReadOnlyHostSettings readHostSettingsReadOnly(const fs::path &configDir, const f
             else if (auto *lvl2 = root.find("logLevel"); lvl2 && lvl2->isString())
                 parseLogLevel(lvl2->asString(), res.logLevel);
 
-            auto parseCap = [](int v) { return v <= 0 ? 0 : std::clamp(v, 10, 65536); };
+            auto parseCap = [](int v) { return v <= 0 ? 0 : std::clamp(v, 1, 65536); };
             bool sizeLimitEnabled = true;
             if (auto *se = root.find("LogSizeLimitEnabled")) sizeLimitEnabled = se->asBool(true);
             else if (auto *se2 = root.find("logSizeLimitEnabled")) sizeLimitEnabled = se2->asBool(true);
 
-            if (auto *mb = root.find("LogMaxTotalMb")) res.logMaxTotalMb = parseCap(mb->asInt(100));
-            else if (auto *mb2 = root.find("logMaxTotalMb")) res.logMaxTotalMb = parseCap(mb2->asInt(100));
+            if (auto *mb = root.find("LogMaxTotalMb")) res.logMaxTotalMb = parseCap(mb->asInt(10));
+            else if (auto *mb2 = root.find("logMaxTotalMb")) res.logMaxTotalMb = parseCap(mb2->asInt(10));
             if (!sizeLimitEnabled) res.logMaxTotalMb = 0;
 
-            bool retentionEnabled = false;
-            if (auto *re = root.find("LogRetentionLimitEnabled")) retentionEnabled = re->asBool(false);
-            else if (auto *re2 = root.find("logRetentionLimitEnabled")) retentionEnabled = re2->asBool(false);
+            bool retentionEnabled = true;
+            if (auto *re = root.find("LogRetentionLimitEnabled")) retentionEnabled = re->asBool(true);
+            else if (auto *re2 = root.find("logRetentionLimitEnabled")) retentionEnabled = re2->asBool(true);
             int days = 7;
             if (auto *rd = root.find("LogRetentionDays")) days = std::clamp(rd->asInt(7), 1, 3650);
             else if (auto *rd2 = root.find("logRetentionDays")) days = std::clamp(rd2->asInt(7), 1, 3650);

@@ -40,7 +40,8 @@ public sealed class EngineEnvelopeRouter
         "sensors.wslList",
         "net.relayFrame",
         "render.configure",
-        "logs.bundleRequest"
+        "logs.bundleRequest",
+        "logs.setPolicy"
     };
 
     public static readonly IReadOnlySet<string> CanonicalServerMessageTypes = new HashSet<string>(StringComparer.Ordinal)
@@ -260,6 +261,10 @@ public sealed class EngineEnvelopeRouter
 
                 case "logs.bundleRequest":
                     await _host.HandleLogsBundleRequestAsync(connectionClientId, reqId, ct).ConfigureAwait(false);
+                    break;
+
+                case "logs.setPolicy":
+                    await _host.HandleLogsSetPolicyAsync(DeserializeOrDefault<EngineLogsSetPolicyPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
                 default:

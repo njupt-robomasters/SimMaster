@@ -15,6 +15,7 @@ import {
   type EngineControlTakeoverReq,
   type EngineHelloPayload,
   type EngineLogsBundleResp,
+  type EngineLogsSetPolicyPayload,
   type EngineNetRelayPayload,
   type EngineSimInputPayload,
   type EngineRenderConfigurePayload,
@@ -904,6 +905,10 @@ export class LocalEngineClient {
 
   async requestLogsBundle(): Promise<EngineLogsBundleResp> {
     return this.sendRequest<Record<string, never>, EngineLogsBundleResp>('logs.bundleRequest', {});
+  }
+
+  setLogsPolicy(policy: EngineLogsSetPolicyPayload): boolean {
+    return this.sendEnvelope({ type: 'logs.setPolicy', payload: policy });
   }
 
   /**

@@ -159,11 +159,35 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
 
-        // 6. Verify logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure + net.relayFrame
+        // 6. Verify logs.setPolicy + logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure + net.relayFrame
+        Assert.Equal(2L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxFileBytes);
+        Assert.Equal(10L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxTotalBytes);
+        Assert.Equal(7, SimMaster.Core.RollingLogger.DefaultRetentionDays);
+        Assert.Equal(10L * 1024L * 1024L, server.Session.Logger.MaxTotalBytes);
+        Assert.Equal(7, server.Session.Logger.RetentionDays);
+
+        await SendEnvelopeAsync(ws2, null, "logs.setPolicy", new EngineLogsSetPolicyPayload(
+            Level: "Debug",
+            MaxTotalBytes: 25L * 1024L * 1024L,
+            RetentionDays: 14));
+        var policyDeadline = DateTime.UtcNow.AddSeconds(2);
+        while ((server.Session.Logger.MinLevel != SimMaster.Core.LogLevel.Debug
+                || server.Session.Logger.MaxTotalBytes != 25L * 1024L * 1024L
+                || server.Session.Logger.RetentionDays != 14)
+               && DateTime.UtcNow < policyDeadline)
+        {
+            await Task.Delay(15);
+        }
+        Assert.Equal(SimMaster.Core.LogLevel.Debug, server.Session.Logger.MinLevel);
+        Assert.Equal(25L * 1024L * 1024L, server.Session.Logger.MaxTotalBytes);
+        Assert.Equal(14, server.Session.Logger.RetentionDays);
+
         await SendEnvelopeAsync(ws2, "req-logs", "logs.bundleRequest", new { });
         var logsResp = (await ReceiveTypeAsync(ws2, "logs.bundleResponse", e => e.Id == "req-logs"))
             .Payload.Deserialize<EngineLogsBundleResp>(EngineJson.Options)!;
         Assert.Contains("SimMaster.Engine", logsResp.EngineLogText);
+        Assert.Contains("INFO  [BOOT]", logsResp.EngineLogText);
+        Assert.DoesNotContain("[SimMaster]", logsResp.EngineLogText);
         Assert.False(string.IsNullOrWhiteSpace(logsResp.GeneratedAtIso));
 
         await SendEnvelopeAsync(ws2, "req-wsl", "sensors.wslList", new { });

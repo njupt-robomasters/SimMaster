@@ -695,6 +695,28 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
+    internal async Task HandleLogsSetPolicyAsync(EngineLogsSetPolicyPayload? req, CancellationToken ct)
+    {
+        if (req is null) return;
+        if (!string.IsNullOrWhiteSpace(req.Level)
+            && Enum.TryParse<SimMaster.Core.LogLevel>(req.Level.Trim(), ignoreCase: true, out var parsedLevel))
+        {
+            _logger.MinLevel = parsedLevel;
+        }
+        if (req.MaxTotalBytes.HasValue)
+        {
+            var requested = req.MaxTotalBytes.Value;
+            _logger.MaxTotalBytes = requested <= 0 ? 0L : Math.Clamp(requested, 1024L * 1024L, 1024L * 1024L * 1024L);
+        }
+        if (req.RetentionDays.HasValue)
+        {
+            _logger.RetentionDays = req.RetentionDays.Value <= 0 ? 0 : Math.Clamp(req.RetentionDays.Value, 1, 365);
+        }
+
+        LogInfo("LOGS", $"Updated log policy: level={_logger.MinLevel} maxBytes={_logger.MaxTotalBytes} retentionDays={_logger.RetentionDays}");
+        await _render.NotifyLogPolicyChangedAsync(_logger.MinLevel, _logger.MaxTotalBytes, _logger.RetentionDays, ct).ConfigureAwait(false);
+    }
+
     internal Task SendReplyAsync<T>(string clientId, string type, T payload, string? reqId, CancellationToken ct) =>
         _messenger is null ? Task.CompletedTask : _messenger.SendToClientAsync(clientId, type, payload, reqId, ct);
 

@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
 import { useI18n, type LanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import {
-  LOG_MAX_BYTES_OPTIONS,
-  LOG_RETENTION_DAY_OPTIONS,
+  clampLogMaxMb,
+  clampLogRetentionDays,
+  LOG_MAX_MB_MAX,
+  LOG_MAX_MB_MIN,
+  LOG_RETENTION_DAYS_MAX,
+  LOG_RETENTION_DAYS_MIN,
+  logUserAction,
   offlineLogger,
 } from '@/logging';
 import { useAppStore } from '@/store';
@@ -27,9 +32,10 @@ const LOG_LEVEL_OPTIONS: ReadonlyArray<{ value: LogLevel; label: string }> = [
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
+const BYTES_PER_MB = 1024 * 1024;
 
 function formatLogSizeCap(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
+  const mb = bytes / BYTES_PER_MB;
   if (Number.isInteger(mb) && mb >= 1) return `${mb} MB`;
   return formatByteSize(bytes);
 }
@@ -59,6 +65,28 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const [clearingLogs, setClearingLogs] = useState(false);
   const [clearingAllCaches, setClearingAllCaches] = useState(false);
 
+  const usedBytes = logStats?.estimatedBytes ?? 0;
+  const activeMaxBytes = logStats?.maxBytes ?? offlineLogger.getMaxBytes();
+  const activeMaxMb = clampLogMaxMb(activeMaxBytes / BYTES_PER_MB);
+  const activeRetentionDays = clampLogRetentionDays(
+    logStats?.retentionDays ?? offlineLogger.getRetentionDays(),
+  );
+
+  const [retentionDraft, setRetentionDraft] = useState(() => String(activeRetentionDays));
+  const [maxMbDraft, setMaxMbDraft] = useState(() => String(activeMaxMb));
+  const lastCommittedRetentionRef = useRef(activeRetentionDays);
+  const lastCommittedMaxMbRef = useRef(activeMaxMb);
+
+  useEffect(() => {
+    lastCommittedRetentionRef.current = activeRetentionDays;
+    setRetentionDraft(String(activeRetentionDays));
+  }, [activeRetentionDays]);
+
+  useEffect(() => {
+    lastCommittedMaxMbRef.current = activeMaxMb;
+    setMaxMbDraft(String(activeMaxMb));
+  }, [activeMaxMb]);
+
   useEffect(() => {
     if (logStats !== null) return;
     let alive = true;
@@ -81,19 +109,6 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     { value: 'en-US', label: 'English' },
   ];
 
-  const retentionOptions = LOG_RETENTION_DAY_OPTIONS.map((days) => ({
-    value: days,
-    label: t('web.system.logsRetentionDay', days),
-  }));
-
-  const sizeLimitOptions = LOG_MAX_BYTES_OPTIONS.map((bytes) => ({
-    value: bytes,
-    label: formatLogSizeCap(bytes),
-  }));
-
-  const usedBytes = logStats?.estimatedBytes ?? 0;
-  const activeMaxBytes = logStats?.maxBytes ?? offlineLogger.getMaxBytes();
-  const activeRetentionDays = logStats?.retentionDays ?? offlineLogger.getRetentionDays();
   const usagePct =
     activeMaxBytes > 0 ? Math.min(100, Math.max(0, (usedBytes / activeMaxBytes) * 100)) : 0;
 
@@ -121,18 +136,51 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
     }
   };
 
-  const handleRetentionDaysChange = async (days: number) => {
+  const commitRetentionDraft = async (rawOverride?: string) => {
+    const raw = (rawOverride ?? retentionDraft).trim();
+    if (!raw) {
+      setRetentionDraft(String(lastCommittedRetentionRef.current));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      setRetentionDraft(String(lastCommittedRetentionRef.current));
+      return;
+    }
+    const clamped = clampLogRetentionDays(parsed);
+    setRetentionDraft(String(clamped));
+    if (clamped === lastCommittedRetentionRef.current) return;
+    lastCommittedRetentionRef.current = clamped;
     try {
-      await offlineLogger.setRetentionDays(days);
+      await offlineLogger.setRetentionDays(clamped);
+      commands.syncLogPolicy?.({ retentionDays: clamped });
+      logUserAction('logs.policy', { retentionDays: clamped });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '保存日志保留天数失败'));
     }
   };
 
-  const handleMaxBytesChange = async (maxBytes: number) => {
+  const commitMaxMbDraft = async (rawOverride?: string) => {
+    const raw = (rawOverride ?? maxMbDraft).trim();
+    if (!raw) {
+      setMaxMbDraft(String(lastCommittedMaxMbRef.current));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      setMaxMbDraft(String(lastCommittedMaxMbRef.current));
+      return;
+    }
+    const clampedMb = clampLogMaxMb(parsed);
+    setMaxMbDraft(String(clampedMb));
+    if (clampedMb === lastCommittedMaxMbRef.current) return;
+    lastCommittedMaxMbRef.current = clampedMb;
+    const maxBytes = clampedMb * BYTES_PER_MB;
     try {
       await offlineLogger.setMaxBytes(maxBytes);
+      commands.syncLogPolicy?.({ maxBytes });
+      logUserAction('logs.policy', { maxMb: clampedMb });
       setLogStats(await offlineLogger.getStats());
     } catch (err) {
       pushToast('error', localizeRuntimeError(err, '保存日志容量上限失败'));
@@ -142,6 +190,7 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
   const handleClearAllWebCaches = async () => {
     setClearingAllCaches(true);
     try {
+      logUserAction('cache.clear', { scope: 'all-non-identity' });
       await clearNonIdentityWebCaches({
         beforeClear: () => commands.clearAssetCache?.(),
         reload: true,
@@ -227,28 +276,82 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
               />
             </div>
 
-            <div className="space-y-1" data-log-retention-selector>
-              <div className="text-[11px] font-medium text-[#95ABC6]">
-                {t('web.system.logsRetention')}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1" data-log-retention-selector>
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <span className="font-medium text-[#95ABC6]">
+                    {t('web.system.logsRetention')}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#607A99] sm-tabular">
+                    {LOG_RETENTION_DAYS_MIN}–{LOG_RETENTION_DAYS_MAX}
+                  </span>
+                </div>
+                <div className="h-[30px] px-2.5 rounded bg-[#070E1A] border border-[#2A3F5B] focus-within:border-[#38C8E8] flex items-center justify-between gap-2 transition-colors">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={LOG_RETENTION_DAYS_MIN}
+                    max={LOG_RETENTION_DAYS_MAX}
+                    step={1}
+                    value={retentionDraft}
+                    onChange={(e) => setRetentionDraft(e.target.value)}
+                    onBlur={(e) => void commitRetentionDraft(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        void commitRetentionDraft(e.currentTarget.value);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        setRetentionDraft(String(lastCommittedRetentionRef.current));
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    aria-label={t('web.system.logsRetention')}
+                    data-log-retention-input
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#F1F6FC] sm-tabular focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="text-[11px] font-mono text-[#7D95B3] select-none shrink-0">
+                    {t('web.system.logsUnitDays')}
+                  </span>
+                </div>
               </div>
-              <NativeSegmentedSelector<number>
-                height={28}
-                value={activeRetentionDays}
-                options={retentionOptions}
-                onChange={(days) => void handleRetentionDaysChange(days)}
-              />
-            </div>
 
-            <div className="space-y-1" data-log-size-limit-selector>
-              <div className="text-[11px] font-medium text-[#95ABC6]">
-                {t('web.system.logsSizeLimit')}
+              <div className="space-y-1" data-log-size-limit-selector>
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <span className="font-medium text-[#95ABC6]">
+                    {t('web.system.logsSizeLimit')}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#607A99] sm-tabular">
+                    {LOG_MAX_MB_MIN}–{LOG_MAX_MB_MAX}
+                  </span>
+                </div>
+                <div className="h-[30px] px-2.5 rounded bg-[#070E1A] border border-[#2A3F5B] focus-within:border-[#38C8E8] flex items-center justify-between gap-2 transition-colors">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={LOG_MAX_MB_MIN}
+                    max={LOG_MAX_MB_MAX}
+                    step={1}
+                    value={maxMbDraft}
+                    onChange={(e) => setMaxMbDraft(e.target.value)}
+                    onBlur={(e) => void commitMaxMbDraft(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        void commitMaxMbDraft(e.currentTarget.value);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        setMaxMbDraft(String(lastCommittedMaxMbRef.current));
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    aria-label={t('web.system.logsSizeLimit')}
+                    data-log-size-limit-input
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#F1F6FC] sm-tabular focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="text-[11px] font-mono text-[#7D95B3] select-none shrink-0">
+                    MB
+                  </span>
+                </div>
               </div>
-              <NativeSegmentedSelector<number>
-                height={28}
-                value={activeMaxBytes}
-                options={sizeLimitOptions}
-                onChange={(bytes) => void handleMaxBytesChange(bytes)}
-              />
             </div>
           </div>
 
