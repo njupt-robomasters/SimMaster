@@ -9,6 +9,15 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import {
+  MUJOCO_DOWNLOADS,
+  MUJOCO_VERSION,
+  isPortableMujocoInstalled,
+  parseArgs as parseBuildEngineArgs,
+  resolveMujocoDownloadSpec,
+  resolvePortableMujocoDir,
+  stageExtractedMujoco,
+} from '../build-engine.mjs';
+import {
   formatLocalBuildTimestamp,
   isReleaseTagString,
   parseArgs as parsePackagerArgs,
@@ -458,5 +467,78 @@ test('SimMaster.sh passes bash -n syntax validation (and LF check on POSIX)', as
     }
   } finally {
     await fsp.rm(tmpCheckDir, { recursive: true, force: true });
+  }
+});
+
+test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation work cleanly for Windows and Linux', async () => {
+  assert.equal(MUJOCO_VERSION, '3.17.0');
+  for (const rid of ['win-x64', 'linux-x64', 'linux-arm64']) {
+    const spec = MUJOCO_DOWNLOADS[rid];
+    assert.ok(spec, `Expected MuJoCo download spec for ${rid}`);
+    assert.match(spec.url, /^https:\/\/github\.com\/google-deepmind\/mujoco\/releases\/download\/3\.17\.0\/mujoco-3\.17\.0-/);
+    assert.match(spec.sha256, /^[0-9a-f]{64}$/);
+  }
+  assert.equal(resolveMujocoDownloadSpec('windows')?.fileName, 'mujoco-3.17.0-windows-x86_64.zip');
+  assert.equal(resolveMujocoDownloadSpec('linux')?.fileName, 'mujoco-3.17.0-linux-x86_64.tar.gz');
+  assert.equal(resolveMujocoDownloadSpec('linux-arm64')?.fileName, 'mujoco-3.17.0-linux-aarch64.tar.gz');
+  assert.equal(resolveMujocoDownloadSpec('osx-arm64'), null);
+
+  const parsedArgs = parseBuildEngineArgs(['--rid', 'linux-x64', '--ensure-mujoco', '--no-download-mujoco']);
+  assert.equal(parsedArgs.ensureMujocoOnly, true);
+  assert.equal(parsedArgs.noDownloadMujoco, true);
+  assert.equal(parsedArgs.platInfo.mujocoLib, 'libmujoco.so');
+
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-mujoco-stage-test-'));
+  try {
+    // 1. Windows staging from extracted zip layout (bin/mujoco.dll + top-level LICENSE vs nested LICENSE)
+    const winExtract = path.join(tmpRoot, 'win-extract');
+    const winStage = path.join(tmpRoot, 'win-stage');
+    await fsp.mkdir(path.join(winExtract, 'bin'), { recursive: true });
+    await fsp.mkdir(path.join(winExtract, 'include', 'third_party'), { recursive: true });
+    await fsp.writeFile(path.join(winExtract, 'bin', 'mujoco.dll'), Buffer.from('MZ-FAKE-MUJOCO-DLL'));
+    await fsp.writeFile(path.join(winExtract, 'LICENSE'), 'Apache-2.0 root license', 'utf8');
+    await fsp.writeFile(path.join(winExtract, 'include', 'third_party', 'LICENSE'), 'Nested license', 'utf8');
+
+    stageExtractedMujoco(winExtract, winStage, 'windows', 'mujoco.dll');
+    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), true);
+    assert.equal(await fsp.readFile(path.join(winStage, 'VERSION'), 'utf8'), '3.17.0');
+    assert.equal(await fsp.readFile(path.join(winStage, 'LICENSE'), 'utf8'), 'Apache-2.0 root license');
+
+    // Reject mismatched VERSION or empty library
+    await fsp.writeFile(path.join(winStage, 'VERSION'), '3.3.8', 'utf8');
+    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), false);
+    await fsp.writeFile(path.join(winStage, 'VERSION'), '3.17.0', 'utf8');
+    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), true);
+
+    // 2. Linux staging materializes libmujoco.so as a real regular file from libmujoco.so.3.17.0
+    const linuxExtract = path.join(tmpRoot, 'linux-extract', 'mujoco-3.17.0');
+    const linuxStage = path.join(tmpRoot, 'linux-stage');
+    await fsp.mkdir(path.join(linuxExtract, 'lib'), { recursive: true });
+    await fsp.writeFile(path.join(linuxExtract, 'lib', 'libmujoco.so.3.17.0'), Buffer.from('\x7fELF-FAKE-MUJOCO-SO'));
+    await fsp.writeFile(path.join(linuxExtract, 'LICENSE'), 'Apache-2.0 linux license', 'utf8');
+
+    stageExtractedMujoco(path.join(tmpRoot, 'linux-extract'), linuxStage, 'linux', 'libmujoco.so');
+    assert.equal(isPortableMujocoInstalled(linuxStage, 'libmujoco.so'), true);
+    assert.equal(fs.lstatSync(path.join(linuxStage, 'libmujoco.so')).isFile(), true);
+    assert.equal(fs.lstatSync(path.join(linuxStage, 'libmujoco.so.3.17.0')).isFile(), true);
+    assert.equal(await fsp.readFile(path.join(linuxStage, 'VERSION'), 'utf8'), '3.17.0');
+    assert.equal(await fsp.readFile(path.join(linuxStage, 'LICENSE'), 'utf8'), 'Apache-2.0 linux license');
+
+    // 3. Resolution order: repo tools/<platform>/mujoco takes precedence over ../SimMaster/tools/<platform>/mujoco
+    const fakeRepo = path.join(tmpRoot, 'repo');
+    const fakeRef = path.join(tmpRoot, 'ref');
+    const refDir = path.join(fakeRef, 'tools', 'windows', 'mujoco');
+    const repoDir = path.join(fakeRepo, 'tools', 'windows', 'mujoco');
+    await fsp.mkdir(refDir, { recursive: true });
+    await fsp.writeFile(path.join(refDir, 'mujoco.dll'), Buffer.from('REF'));
+    await fsp.writeFile(path.join(refDir, 'VERSION'), '3.17.0', 'utf8');
+    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo, refRoot: fakeRef }), refDir);
+
+    await fsp.mkdir(repoDir, { recursive: true });
+    await fsp.writeFile(path.join(repoDir, 'mujoco.dll'), Buffer.from('REPO'));
+    await fsp.writeFile(path.join(repoDir, 'VERSION'), '3.17.0', 'utf8');
+    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo, refRoot: fakeRef }), repoDir);
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });

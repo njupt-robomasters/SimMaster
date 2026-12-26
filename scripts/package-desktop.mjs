@@ -22,6 +22,13 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  MUJOCO_VERSION,
+  ensurePortableMujoco,
+  isPortableMujocoInstalled,
+  resolveMujocoDownloadSpec,
+  resolvePortableMujocoDir,
+} from './build-engine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -531,40 +538,51 @@ function isInsideEngineRenodeSubdir(engineRoot, fullPath) {
   return fullPath === renodeSubdir || fullPath.startsWith(`${renodeSubdir}${path.sep}`);
 }
 
-function ensureSelfContainedEngineAndRuntimes(opts, sources) {
+async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const renodeReady = !sources.portableRenodeDir || isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
-  if (engineReady && renodeReady) {
-    return sources;
-  }
+  let currentSources = sources;
 
-  const reasons = [];
-  if (!engineReady) reasons.push('self-contained .NET 8 engine');
-  if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
-  console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
+  if (!engineReady || !renodeReady) {
+    const reasons = [];
+    if (!engineReady) reasons.push('self-contained .NET 8 engine');
+    if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
+    console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
 
-  const buildScript = path.join(REPO_ROOT, 'scripts', 'build-engine.mjs');
-  const res = spawnSync(
-    process.execPath,
-    [buildScript, '--rid', opts.rid, '--configuration', 'Release', '--self-contained'],
-    { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
-  );
-  if (res.status !== 0) {
-    throw new Error(`scripts/build-engine.mjs --rid ${opts.rid} --self-contained failed (exit=${res.status}).`);
-  }
-
-  const refreshed = resolveSources(opts.rid, opts.spec);
-  if (!isSelfContainedEngineDir(refreshed.engineSource, opts.spec)) {
-    throw new Error(
-      `Published engine at ${refreshed.engineSource || '(missing)'} is still not self-contained (missing ${opts.spec.hostfxrLib} or includedFrameworks).`,
+    const buildScript = path.join(REPO_ROOT, 'scripts', 'build-engine.mjs');
+    const res = spawnSync(
+      process.execPath,
+      [buildScript, '--rid', opts.rid, '--configuration', 'Release', '--self-contained'],
+      { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
     );
+    if (res.status !== 0) {
+      throw new Error(`scripts/build-engine.mjs --rid ${opts.rid} --self-contained failed (exit=${res.status}).`);
+    }
+
+    currentSources = resolveSources(opts.rid, opts.spec);
+    if (!isSelfContainedEngineDir(currentSources.engineSource, opts.spec)) {
+      throw new Error(
+        `Published engine at ${currentSources.engineSource || '(missing)'} is still not self-contained (missing ${opts.spec.hostfxrLib} or includedFrameworks).`,
+      );
+    }
+    if (currentSources.portableRenodeDir && !isCompleteRenodeRuntimeDir(currentSources.renodeDir, opts.spec)) {
+      throw new Error(
+        `Staged Renode runtime at ${currentSources.renodeDir || '(missing)'} is missing SimMaster.RenodePlugins.dll, f407.repl, or h723.repl.`,
+      );
+    }
   }
-  if (refreshed.portableRenodeDir && !isCompleteRenodeRuntimeDir(refreshed.renodeDir, opts.spec)) {
-    throw new Error(
-      `Staged Renode runtime at ${refreshed.renodeDir || '(missing)'} is missing SimMaster.RenodePlugins.dll, f407.repl, or h723.repl.`,
-    );
+
+  if (!isPortableMujocoInstalled(currentSources.mujocoDir, opts.spec.mujocoLib)) {
+    const ensuredMujocoDir = await ensurePortableMujoco(opts.spec.platformDir, opts.spec.mujocoLib, {
+      rid: opts.rid,
+      autoDownload: true,
+    });
+    if (ensuredMujocoDir) {
+      currentSources = { ...currentSources, mujocoDir: ensuredMujocoDir };
+    }
   }
-  return refreshed;
+
+  return currentSources;
 }
 
 function resolveSimRenderDir(rid, spec) {
@@ -636,10 +654,7 @@ function resolveSources(rid, spec) {
     usbipAttachScript: firstExistingFile([
       path.join(REPO_ROOT, 'backend', 'SimMaster.Sensors', 'runtime', 'usbip_attach.py'),
     ]),
-    mujocoDir: firstExistingDir([
-      path.join(REPO_ROOT, 'tools', spec.platformDir, 'mujoco'),
-      path.join(REF_SIMMASTER_ROOT, 'tools', spec.platformDir, 'mujoco'),
-    ]),
+    mujocoDir: resolvePortableMujocoDir(spec.platformDir, spec.mujocoLib),
     licenseFile: firstExistingFile([
       path.join(REPO_ROOT, 'LICENSE'),
       path.join(REF_SIMMASTER_ROOT, 'LICENSE'),
@@ -1543,6 +1558,18 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   if (!exists(stagedAttachPy)) {
     throw new Error(`Standalone verification failed: missing ${stagedAttachPy}`);
   }
+  if (sources.mujocoDir) {
+    const stagedMujocoLib = path.join(stageDir, 'resources', 'runtime', 'mujoco', spec.mujocoLib);
+    if (!exists(stagedMujocoLib) || fsSync.statSync(stagedMujocoLib).size === 0) {
+      throw new Error(`Standalone verification failed: missing non-empty ${stagedMujocoLib}`);
+    }
+    if (exists(stagedEngineDir)) {
+      const stagedEngineMujocoLib = path.join(stagedEngineDir, spec.mujocoLib);
+      if (!exists(stagedEngineMujocoLib) || fsSync.statSync(stagedEngineMujocoLib).size === 0) {
+        throw new Error(`Standalone verification failed: missing non-empty ${stagedEngineMujocoLib}`);
+      }
+    }
+  }
   const stagedSimRenderBin = path.join(
     stageDir,
     'resources',
@@ -1987,7 +2014,7 @@ async function main() {
   }
   let sources = resolveSources(opts.rid, opts.spec);
   if (!opts.webOnly && !opts.dryRun) {
-    sources = ensureSelfContainedEngineAndRuntimes(opts, sources);
+    sources = await ensureSelfContainedEngineAndRuntimes(opts, sources);
   }
   const ebBin = opts.noElectronBuilder ? null : resolveElectronBuilderBin();
   const distDir = path.join(opts.releaseDir, 'dist');
@@ -2019,7 +2046,10 @@ async function main() {
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
   );
   console.log(`[package-desktop] Sensors:   ${sources.usbipAttachScript || '(missing usbip_attach.py)'}`);
-  console.log(`[package-desktop] MuJoCo:    ${sources.mujocoDir || '(not found; skipped)'}`);
+  const mujocoAutoSpec = resolveMujocoDownloadSpec(opts.rid);
+  console.log(
+    `[package-desktop] MuJoCo:    ${sources.mujocoDir || (mujocoAutoSpec ? `(not found -> will auto-download MuJoCo ${MUJOCO_VERSION} into ${path.join(REPO_ROOT, 'tools', opts.spec.platformDir, 'mujoco')})` : '(not found; skipped)')}`,
+  );
 
   if (opts.dryRun) {
     // Verify Python zipfile availability even in dry-run

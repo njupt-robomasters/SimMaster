@@ -39,6 +39,7 @@ import {
   computeHeatRingState,
   computeReticleBoxLayout,
   computeReticleConcaveLeftX,
+  shouldShowReticleFireLock,
 } from '../HeatReticleCanvas';
 import {
   MinimapOverlay,
@@ -860,5 +861,94 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     expect(fireLocked.color).toBe(RETICLE_HEAT_NORMAL_COLOR);
     expect(fireLocked.texts).toContain('已超限，锁定 18s');
     expect(fireLocked.texts).not.toContain('热量超限');
+  });
+
+  it('suppresses fire-lock label (已超限，锁定 Xs) and outer r=90 lock arc for red-card ejected or dead robots', () => {
+    expect(
+      shouldShowReticleFireLock(makeRobot({ isAlive: true, isRedCardEjected: false, fireLockRemainingSeconds: 420 })),
+    ).toBe(true);
+    expect(
+      shouldShowReticleFireLock(makeRobot({ isAlive: false, isRedCardEjected: true, fireLockRemainingSeconds: 420 })),
+    ).toBe(false);
+    expect(
+      shouldShowReticleFireLock(makeRobot({ isAlive: true, isRedCardEjected: true, fireLockRemainingSeconds: 420 })),
+    ).toBe(false);
+    expect(
+      shouldShowReticleFireLock(makeRobot({ isAlive: false, isRedCardEjected: false, fireLockRemainingSeconds: 25 })),
+    ).toBe(false);
+
+    const renderWithLockCheck = (overrides: Partial<MatchRobotSnapshot>) => {
+      if (mountedRoot) {
+        act(() => {
+          mountedRoot!.unmount();
+        });
+        mountedRoot = null;
+      }
+      if (mountedContainer) {
+        mountedContainer.remove();
+        mountedContainer = null;
+      }
+      const recorder = createRecordingCanvasContext();
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+      Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
+
+      mountElement(
+        React.createElement(HeatReticleCanvas, {
+          robot: makeRobot(overrides),
+          muzzleSpeedMps: 0,
+          visible: true,
+          showOuterArcs: false,
+        }),
+      );
+
+      const hasFireLockArc = recorder.draws.some(
+        (d) =>
+          d.op === 'stroke' &&
+          d.path.some((p) => p.kind === 'ellipse' && p.rx === 90 && p.ry === 90),
+      );
+      return {
+        texts: recorder.texts.map((t) => t.text),
+        hasFireLockArc,
+      };
+    };
+
+    // Red-Card Ejected robot with fireLockRemainingSeconds = 420: NO 已超限，锁定 text or r=90 fire-lock arc
+    const ejectedDead = renderWithLockCheck({
+      hp: 0,
+      isAlive: false,
+      isRedCardEjected: true,
+      fireLockRemainingSeconds: 420,
+    });
+    expect(ejectedDead.texts.some((t) => t.includes('已超限，锁定'))).toBe(false);
+    expect(ejectedDead.hasFireLockArc).toBe(false);
+
+    // Even if isAlive flag hasn't flipped yet while isRedCardEjected is true, suppress cleanly
+    const ejectedFlagOnly = renderWithLockCheck({
+      isAlive: true,
+      isRedCardEjected: true,
+      fireLockRemainingSeconds: 420,
+    });
+    expect(ejectedFlagOnly.texts.some((t) => t.includes('已超限，锁定'))).toBe(false);
+    expect(ejectedFlagOnly.hasFireLockArc).toBe(false);
+
+    // Dead robot (awaiting respawn) with stale fireLockRemainingSeconds > 0: suppress cleanly
+    const deadRobot = renderWithLockCheck({
+      hp: 0,
+      isAlive: false,
+      isRedCardEjected: false,
+      fireLockRemainingSeconds: 30,
+    });
+    expect(deadRobot.texts.some((t) => t.includes('已超限，锁定'))).toBe(false);
+    expect(deadRobot.hasFireLockArc).toBe(false);
+
+    // Alive, non-ejected robot with active fire lock STILL renders 已超限，锁定 and r=90 arc
+    const aliveLocked = renderWithLockCheck({
+      isAlive: true,
+      isRedCardEjected: false,
+      fireLockRemainingSeconds: 18,
+    });
+    expect(aliveLocked.texts).toContain('已超限，锁定 18s');
+    expect(aliveLocked.hasFireLockArc).toBe(true);
   });
 });

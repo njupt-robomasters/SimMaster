@@ -295,6 +295,21 @@ function drawArc(
   ctx.stroke();
 }
 
+/**
+ * Suppresses fire-lock outer ring & `已超限，锁定 Xs` readout whenever the match has ended,
+ * the robot has been red-card ejected (showing the official `罚下` plaque), or the robot is dead.
+ */
+export function shouldShowReticleFireLock(
+  robot:
+    | Pick<MatchRobotSnapshot, 'fireLockRemainingSeconds' | 'isRedCardEjected' | 'isAlive'>
+    | undefined,
+  isMatchFinished = false,
+): boolean {
+  if (!robot || isMatchFinished) return false;
+  if (robot.isRedCardEjected || !robot.isAlive) return false;
+  return Math.max(0, robot.fireLockRemainingSeconds) > 0.05;
+}
+
 function areHeatReticlePropsEqual(
   prev: HeatReticleCanvasProps,
   next: HeatReticleCanvasProps,
@@ -337,8 +352,8 @@ function areHeatReticlePropsEqual(
   const nextHeatState = computeHeatRingState(nr.currentHeat, nr.heatLimit, Boolean(next.isMatchFinished));
   const prevFireLock = Math.max(0, pr.fireLockRemainingSeconds);
   const nextFireLock = Math.max(0, nr.fireLockRemainingSeconds);
-  const prevLocked = prevFireLock > 0.05;
-  const nextLocked = nextFireLock > 0.05;
+  const prevLocked = shouldShowReticleFireLock(pr, Boolean(prev.isMatchFinished));
+  const nextLocked = shouldShowReticleFireLock(nr, Boolean(next.isMatchFinished));
   return (
     Math.round(prevHeatState.sweepRatio * 1000) === Math.round(nextHeatState.sweepRatio * 1000) &&
     prevHeatState.tier === nextHeatState.tier &&
@@ -346,6 +361,8 @@ function areHeatReticlePropsEqual(
     Math.trunc(pr.ammoRemaining) === Math.trunc(nr.ammoRemaining) &&
     Math.max(0, Math.trunc(pr.ammoReserve)) === Math.max(0, Math.trunc(nr.ammoReserve)) &&
     pr.isHeatLocked === nr.isHeatLocked &&
+    pr.isAlive === nr.isAlive &&
+    pr.isRedCardEjected === nr.isRedCardEjected &&
     prevLocked === nextLocked &&
     (prevLocked ? Math.round(prevFireLock * 10) : 0) ===
       (nextLocked ? Math.round(nextFireLock * 10) : 0) &&
@@ -565,7 +582,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
   const ammoReserve = Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
   const rawFireLock = Math.max(0, robot?.fireLockRemainingSeconds ?? 0);
-  const isFireLocked = !isMatchFinished && rawFireLock > 0.05;
+  const isFireLocked = shouldShowReticleFireLock(robot, isMatchFinished);
   const fireLockQ = isFireLocked ? Math.round(rawFireLock * 10) : 0;
   const fireLockSec = isFireLocked ? Math.ceil(rawFireLock) : 0;
   const muzzleQ =

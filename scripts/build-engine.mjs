@@ -14,6 +14,7 @@
  *                                 [--test] [--publish [<dir>]] [--no-publish]
  *                                 [--self-contained | --framework-dependent]
  *                                 [--ensure-renode] [--no-download-renode]
+ *                                 [--ensure-mujoco] [--no-download-mujoco]
  */
 
 import crypto from 'node:crypto';
@@ -67,13 +68,35 @@ export const RENODE_DOWNLOADS = {
   },
 };
 
+export const MUJOCO_VERSION = '3.17.0';
+export const MUJOCO_DOWNLOADS = {
+  'win-x64': {
+    url: `https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-windows-x86_64.zip`,
+    fileName: `mujoco-${MUJOCO_VERSION}-windows-x86_64.zip`,
+    archiveType: 'zip',
+    sha256: '84d92054e767d0b24b7a8a5c7f3e34e883eb8e4bf7e8eefd7604dd09d999a517',
+  },
+  'linux-x64': {
+    url: `https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz`,
+    fileName: `mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz`,
+    archiveType: 'tar.gz',
+    sha256: 'b3246fc698ca27e05ce36047fe2b6866fe23c9e95a26b3a84dd48f011b85e3e4',
+  },
+  'linux-arm64': {
+    url: `https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-aarch64.tar.gz`,
+    fileName: `mujoco-${MUJOCO_VERSION}-linux-aarch64.tar.gz`,
+    archiveType: 'tar.gz',
+    sha256: '55467a37b74e7d943899768aee820e6754a66811ae5ffa17d2768f0c40fc983a',
+  },
+};
+
 const RID_PLATFORMS = {
-  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
+  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
 };
 
 function detectHostRid() {
@@ -93,6 +116,8 @@ export function parseArgs(argv) {
   let buildSimRender = false;
   let ensureRenodeOnly = false;
   let noDownloadRenode = false;
+  let ensureMujocoOnly = false;
+  let noDownloadMujoco = false;
   let showHelp = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -107,6 +132,10 @@ export function parseArgs(argv) {
       ensureRenodeOnly = true;
     } else if (arg === '--no-download-renode') {
       noDownloadRenode = true;
+    } else if (arg === '--ensure-mujoco') {
+      ensureMujocoOnly = true;
+    } else if (arg === '--no-download-mujoco') {
+      noDownloadMujoco = true;
     } else if (arg === '--no-publish') {
       shouldPublish = false;
     } else if (arg === '--self-contained') {
@@ -152,6 +181,8 @@ export function parseArgs(argv) {
     buildSimRender,
     ensureRenodeOnly,
     noDownloadRenode,
+    ensureMujocoOnly,
+    noDownloadMujoco,
     showHelp,
   };
 }
@@ -408,6 +439,187 @@ export async function ensurePortableRenode(platformDir, renodeBin, { autoDownloa
     }
 
     console.log(`[build-engine] Installed portable Renode ${RENODE_VERSION} -> ${targetDir}`);
+    return targetDir;
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+export function resolveMujocoDownloadSpec(ridOrPlatform) {
+  if (MUJOCO_DOWNLOADS[ridOrPlatform]) return MUJOCO_DOWNLOADS[ridOrPlatform];
+  if (ridOrPlatform === 'windows') return MUJOCO_DOWNLOADS['win-x64'];
+  if (ridOrPlatform === 'linux') return MUJOCO_DOWNLOADS['linux-x64'];
+  return null;
+}
+
+export function isPortableMujocoInstalled(dir, mujocoLib) {
+  if (!dir || !fs.existsSync(dir)) return false;
+  const libPath = path.join(dir, mujocoLib);
+  if (!fs.existsSync(libPath)) return false;
+  try {
+    const libStat = fs.statSync(libPath);
+    if (!libStat.isFile() || libStat.size <= 0) return false;
+    const versionPath = path.join(dir, 'VERSION');
+    if (!fs.existsSync(versionPath) || !fs.statSync(versionPath).isFile()) {
+      return false;
+    }
+    return fs.readFileSync(versionPath, 'utf8').trim() === MUJOCO_VERSION;
+  } catch {
+    return false;
+  }
+}
+
+export function resolvePortableMujocoDir(
+  platformDir,
+  mujocoLib,
+  { repoRoot = REPO_ROOT, refRoot = REF_SIMMASTER_ROOT } = {},
+) {
+  const candidates = [
+    path.join(repoRoot, 'tools', platformDir, 'mujoco'),
+    path.join(refRoot, 'tools', platformDir, 'mujoco'),
+  ];
+  for (const dir of candidates) {
+    if (isPortableMujocoInstalled(dir, mujocoLib)) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+export function stageExtractedMujoco(extractDir, stageDir, platformDir, mujocoLib) {
+  fs.mkdirSync(stageDir, { recursive: true });
+  let licenseSrc = null;
+  let licenseDepth = Number.POSITIVE_INFINITY;
+  const libSources = new Map();
+
+  function walk(dir, depth) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      if (entry.name === 'LICENSE' && depth < licenseDepth) {
+        licenseSrc = full;
+        licenseDepth = depth;
+      } else if (platformDir === 'windows') {
+        if (entry.name.toLowerCase() === mujocoLib.toLowerCase() && !libSources.has(mujocoLib)) {
+          libSources.set(mujocoLib, full);
+        }
+      } else if (platformDir === 'linux') {
+        if (entry.name === mujocoLib || entry.name.startsWith(`${mujocoLib}.`)) {
+          if (!libSources.has(entry.name)) {
+            libSources.set(entry.name, full);
+          }
+        }
+      } else if (entry.name === mujocoLib && !libSources.has(mujocoLib)) {
+        libSources.set(mujocoLib, full);
+      }
+    }
+  }
+
+  walk(extractDir, 0);
+
+  for (const [name, src] of libSources.entries()) {
+    const dst = path.join(stageDir, name);
+    fs.copyFileSync(src, dst);
+    if (platformDir !== 'windows' && process.platform !== 'win32') {
+      fs.chmodSync(dst, 0o755);
+    }
+  }
+
+  // On Linux tarballs, `libmujoco.so` is typically a symlink to `libmujoco.so.<ver>`.
+  // Mirror SimMaster/scripts/toolchain.py by materializing `libmujoco.so` as a real file so
+  // both runtime loaders and regular-file packager filters always include it.
+  if (platformDir === 'linux' && !fs.existsSync(path.join(stageDir, mujocoLib))) {
+    const versionedName = Array.from(libSources.keys())
+      .filter((n) => n.startsWith(`${mujocoLib}.`))
+      .sort((a, b) => b.length - a.length)[0];
+    if (versionedName) {
+      const dst = path.join(stageDir, mujocoLib);
+      fs.copyFileSync(path.join(stageDir, versionedName), dst);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(dst, 0o755);
+      }
+    }
+  }
+
+  const mainLibPath = path.join(stageDir, mujocoLib);
+  if (!fs.existsSync(mainLibPath) || !fs.statSync(mainLibPath).isFile() || fs.statSync(mainLibPath).size <= 0) {
+    throw new Error(`Extracted MuJoCo ${MUJOCO_VERSION} archive is missing non-empty ${mujocoLib}.`);
+  }
+
+  if (licenseSrc) {
+    fs.copyFileSync(licenseSrc, path.join(stageDir, 'LICENSE'));
+  }
+  fs.writeFileSync(path.join(stageDir, 'VERSION'), MUJOCO_VERSION, 'ascii');
+  return stageDir;
+}
+
+export async function ensurePortableMujoco(platformDir, mujocoLib, { rid = null, autoDownload = true } = {}) {
+  const existing = resolvePortableMujocoDir(platformDir, mujocoLib);
+  if (existing) {
+    return existing;
+  }
+  if (!autoDownload) {
+    return null;
+  }
+
+  const downloadSpec = resolveMujocoDownloadSpec(rid || platformDir);
+  if (!downloadSpec) {
+    console.warn(
+      `[build-engine] WARNING: Portable MuJoCo ${MUJOCO_VERSION} auto-download is not available for ${rid || platformDir}; place a portable distribution in ${path.join(REPO_ROOT, 'tools', platformDir, 'mujoco')}.`,
+    );
+    return null;
+  }
+
+  const platformToolsDir = path.join(REPO_ROOT, 'tools', platformDir);
+  const targetDir = path.join(platformToolsDir, 'mujoco');
+  const tmpRoot = path.join(platformToolsDir, `.mujoco-download-${process.pid}-${Date.now()}`);
+  const archivePath = path.join(tmpRoot, downloadSpec.fileName);
+  const extractDir = path.join(tmpRoot, 'extracted');
+  const stagedDir = path.join(tmpRoot, 'staged');
+
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  try {
+    console.log(
+      `[build-engine] Downloading portable MuJoCo ${MUJOCO_VERSION} (${rid || platformDir}) from ${downloadSpec.url}...`,
+    );
+    await downloadFileAtomic(downloadSpec.url, archivePath);
+    if (downloadSpec.sha256) {
+      const digest = await verifyFileSha256(archivePath, downloadSpec.sha256, downloadSpec.fileName);
+      console.log(`[build-engine] Verified SHA-256 for ${downloadSpec.fileName} (${digest})`);
+    }
+
+    extractArchive(archivePath, downloadSpec.archiveType, extractDir);
+    stageExtractedMujoco(extractDir, stagedDir, platformDir, mujocoLib);
+
+    const backupDir = path.join(platformToolsDir, `.mujoco-old-${process.pid}-${Date.now()}`);
+    let movedOld = false;
+    try {
+      if (fs.existsSync(targetDir)) {
+        fs.renameSync(targetDir, backupDir);
+        movedOld = true;
+      }
+      fs.renameSync(stagedDir, targetDir);
+      if (movedOld) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      if (movedOld && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
+        fs.renameSync(backupDir, targetDir);
+      }
+      throw err;
+    }
+
+    if (!isPortableMujocoInstalled(targetDir, mujocoLib)) {
+      throw new Error(`Post-install verification failed for portable MuJoCo ${MUJOCO_VERSION} at ${targetDir}`);
+    }
+
+    console.log(`[build-engine] Installed portable MuJoCo ${MUJOCO_VERSION} -> ${targetDir}`);
     return targetDir;
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -901,6 +1113,8 @@ async function main() {
         '  --framework-dependent       Dev-only publish requiring system .NET 8 ASP.NET Core runtime',
         `  --ensure-renode             Ensure portable Renode ${RENODE_VERSION} is installed (auto-downloads with SHA-256) and exit`,
         '  --no-download-renode        Disable automatic Renode download when local portable distribution is absent',
+        `  --ensure-mujoco             Ensure portable MuJoCo ${MUJOCO_VERSION} is installed (auto-downloads with SHA-256) and exit`,
+        '  --no-download-mujoco        Disable automatic MuJoCo download when local portable distribution is absent',
         '  --build-simrender           Compile native SimRender C++17 binary into build/render/<rid>/',
         '  --help, -h                  Show this help message',
       ].join('\n'),
@@ -922,6 +1136,21 @@ async function main() {
     process.exit(0);
   }
 
+  if (opts.ensureMujocoOnly) {
+    const dir = await ensurePortableMujoco(opts.platInfo.platformDir, opts.platInfo.mujocoLib, {
+      rid: opts.rid,
+      autoDownload: !opts.noDownloadMujoco,
+    });
+    if (!dir) {
+      console.error(
+        `[build-engine] Portable MuJoCo ${MUJOCO_VERSION} is not available for ${opts.rid}.`,
+      );
+      process.exit(1);
+    }
+    console.log(`[build-engine] Portable MuJoCo ${MUJOCO_VERSION} ready -> ${dir}`);
+    process.exit(0);
+  }
+
   const dotnet = resolveDotnetExecutable();
   const ridArtifactsDir = path.join(BACKEND_BUILD_ROOT, opts.rid);
   const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
@@ -932,6 +1161,13 @@ async function main() {
 
   if (opts.buildSimRender) {
     buildSimRenderNative(opts);
+  }
+
+  if (opts.runTests || opts.shouldPublish) {
+    await ensurePortableMujoco(opts.platInfo.platformDir, opts.platInfo.mujocoLib, {
+      rid: opts.rid,
+      autoDownload: !opts.noDownloadMujoco,
+    });
   }
 
   runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
