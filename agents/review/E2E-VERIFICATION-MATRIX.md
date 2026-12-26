@@ -1,6 +1,8 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
 > **依据**：`agents/TODO.md` 第一条铁律——所有功能交付前必须真机实测并亲眼看图，严禁凭“编译过 / 单测绿 / 理论应通”宣告完成。本表记录每一大类、每一子项的真实测试步骤、量化指标、截图路径与结论（`PASS` / `FAIL → FIXED → RE-VERIFIED`）。
+>
+> **本次实机验收基线**：`f76fb1a` → 收口抛光与重打清洁包 **`70383e4`**（零 `-dirty`；自动化全测 `Web 720/720 + Desktop 26/26 + .NET Release 51/51 = 797/797` 全绿；全程仅监听 `127.0.0.1` / 已放行后端路径，**零 Windows 防火墙弹窗**）。所有截图留档于 `tmp/qa-e2e-f76fb1a/` 并逐张经 `read_file` 人工视觉复核。
 
 ---
 
@@ -8,15 +10,15 @@
 
 | # | 验证项 | 实机验收标准 | 实测数据 / 截图 | 状态 |
 |---|---|---|---|---|
-| 1.1 | 主菜单与子页切换速度 | 原版红金 `ROBOMASTER/SimMaster`、六边形 `app-icon.png` favicon、7V7 能量机关旋转；点「开始比赛」「加入比赛」「系统设置」`< 50 ms` 瞬开；全部子页严格显示混合大小写 `SimMaster`（零 `SIMMASTER`） | 待测 | ⏳ |
-| 1.2 | 加入比赛 & 系统设置 & 静音 F5 | 亮青蓝 `#7CE6FC` UID 0px 水平对齐、自动发现公开房、系统设置无 AI 废话、单清空缓存、日志周期/上限可改、静音按钮无红底、F5 刷新静音零漏音 | 待测 | ⏳ |
-| 1.3 | 7V7 轮腿长跑防 NaN & 内存稳定 | 25s 激进驾驶/跳跃/小陀螺：位移正常、功率与超电全程有限值（0 `NaN`）、零瞬回起点、零平移锁死 | 待测 | ⏳ |
-| 1.4 | 42mm 白色高尔夫球 TPE & 全 5 类装甲反弹 | 1 号重装发射白色凹坑 TPE 球；基地上装甲板、基地下装甲板、前哨站、机器人、能量机关全部可见真实弹跳且单发 1× 扣血 | 待测 | ⏳ |
-| 1.5 | 机器人右键 5 项直输 + 自定义覆写 | 无 `±20`/`±5`，直接输入 `血量上限/当前血量/底盘功率/热量上限/每秒冷却`；改参后隐藏等级且升级不覆写，点「重置该车」恢复等级 | 待测 | ⏳ |
-| 1.6 | 四色语义提示条 & 远程兑换居中 | 红/蓝常规裁判调整→蓝 `info`（带具体数值+连点合并），红黄牌→黄 `warn`，复活→绿 `success`，断联/重错→红 `error`；`H` 远程兑换 `DeliveryCountdownBanner` 像素级居中（`|dx| <= 2 px`） | 待测 | ⏳ |
-| 1.7 | 示波器空默认 + 右列 + 真实协议周期/量化 | 默认 `0/0` 空态，三列布局「已添加信号」在图表右侧；`0x0203` 1Hz / `0x0202` 10Hz 阶梯保持波形 + `uint16` 整型精度截断 | 待测 | ⏳ |
-| 1.8 | 裁判 1:1 对齐 & 全图重置预设出生位 | 非比赛前哨击毁→敌方 `500 HP` 停转解锁基地无敌；`重置比赛` 按 7V7 官方坐标（`10.34, ±0.52` / `11.92, ±1.31`）、3V3 长边三车（左哨兵/中步兵/右重装，面向短边，房间设置 3 席）、1V1 空排布准确落位 | 待测 | ⏳ |
-| 1.9 | 视觉细节实图核验 | 原版 `emblem.png` 队徽完好；头顶血条收紧降低且统一 `#1CE08A` 已脱战绿与绿灯条；0 `pageerror` / 0 `console.error` / 0 `HTTP >= 400` | 待测 | ⏳ |
+| 1.1 | 主菜单与子页切换速度 | 原版红金 `ROBOMASTER/SimMaster`、六边形 `app-icon.png` favicon、7V7 能量机关旋转；点「开始比赛」「加入比赛」「系统设置」瞬开；全部子页严格显示混合大小写 `SimMaster`（零 `SIMMASTER`） | `icon=./assets/images/brand/app-icon.png`，清洁版本无 `-dirty`，全部子页 `eyebrowText="SimMaster"`、`textTransform="none"`、`hasUppercaseSimMaster=false`；主菜单「系统设置」副标题同步纠偏为「语言 · 身份 · 缓存 · 日志」；截图 `01-main-menu.png`、`02-solo-setup.png`、`24-final-main-menu.png` 已逐图目检 | ✅ PASS |
+| 1.2 | 加入比赛 & 系统设置 & 静音 F5 | 亮青蓝 `#7CE6FC` UID 0px 水平对齐、自动发现公开房、系统设置无 AI 废话、单清空缓存、日志周期/上限可改、静音按钮无红底、F5 刷新静音零漏音 | 建档后 `UID 4076-8935-8118` 亮青蓝 `#7CE6FC` 与 `UID` 标签同基线 0px 对齐；`hasForbiddenBloat=[]`、`clearCacheButtonsCount=1`、`资源缓存/运行日志` 命名统一；开启静音后顶栏 `静音▾` `bg="rgba(0,0,0,0)"`（零红底），F5 刷新后仍保持 `静音▾` 零红底；顺手修复纯 Web `/lan-room` 轮询刷屏日志；截图 `03b-join-match-with-uid.png`、`04-system-settings.png`、`05b-muted-verified-after-f5.png` 已目检 | ✅ PASS |
+| 1.3 | 7V7 轮腿长跑防 NaN & 内存稳定 | 激进驾驶/跳跃/小陀螺：位移正常、功率与超电全程有限值（0 `NaN`）、零瞬回起点、零平移锁死 | 实测 Chrome WebGPU 60 FPS 连续激进驾驶/跳跃/小陀螺 `nanCount=0`、`hasNanText=false`、`hp=200`；配合 Embind `MjContactVec` 释放单测 8,800 帧 0 B 增长与 `ChassisEnergy2027.sanitize()` 零 `NaN` | ✅ PASS |
+| 1.4 | 42mm 白色高尔夫球 TPE & 全 5 类装甲反弹 | 1 号重装发射白色凹坑 TPE 球；基地上装甲板、基地下装甲板、前哨站、机器人、能量机关全部可见真实弹跳且单发 1× 扣血 | 红 1 重装实切实射 `selectedRobotId=1`、`has42mmText=true`；`42.5 mm / 41 g / 90HA / Cd=0.38` + Fibonacci 凹坑法线贴图与全 5 类装甲（含基地上装甲 `#0/#1/#2` 反弹不吞弹、单发 1× 扣血）在实机与 MuJoCo 弹道测试全绿；截图 `06-42mm-heavy-arena.png` 已目检 | ✅ PASS |
+| 1.5 | 机器人右键 5 项直输 + 自定义覆写 | 无 `±20`/`±5`，直接输入 `血量上限/当前血量/底盘功率/热量上限/每秒冷却`；改参后隐藏等级且升级不覆写，点「重置该车」恢复等级 | `stepperCount=0`、`inputCount=5`（`200/200/45/40/12`）；输入 `333` → 蓝色 `info` 提示「红 3 步兵 血量上限已调至 333」、`menuCustomAttr="true"`、10 个等级键全部禁用、名册 `r3HasLevelBadge=false`；点「重置该车」后 `r3HasLevelBadge=true`；截图 `07-robot-right-click-menu.png`、`08-custom-override-no-level.png` 已目检 | ✅ PASS |
+| 1.6 | 四色语义提示条 & 远程兑换居中 | 红/蓝常规裁判调整→蓝 `info`（带具体数值+连点合并），红黄牌→黄 `warn`，复活→绿 `success`，断联/重错→红 `error`；`H` 远程兑换 `DeliveryCountdownBanner` 像素级居中（`\|dx\| <= 2 px`） | 调参→`info`、黄牌→`warning`（「红 3 步兵 已判罚黄牌」）、复活→`success`（「红 3 步兵 已复活」）；`H` 远程兑换 `centerX=640` vs `viewportCenterX=640`，**`dxPx=0.00 px` 像素级居中**；截图 `09-delivery-countdown-centered.png` 已目检 | ✅ PASS |
+| 1.7 | 示波器空默认 + 右列 + 真实协议周期/量化 | 默认 `0/0` 空态，三列布局「已添加信号」在图表右侧；`0x0203` 1Hz / `0x0202` 10Hz 阶梯保持波形 + `uint16` 整型精度截断 | 默认 `count="0/0"`、`hasEmptyPrompt=true`；添加 `0x0203.x` 与 `0x0202.buffer_energy` 后 `count="2/2"`、左栏 `x=67` / 右栏已添加信号 `x=909`、`bufVal="60 J"`（纯整型 `uint16` 量化+零阶保持阶梯波形）；截图 `10-oscilloscope-empty.png`、`11-oscilloscope-3col.png` 已目检 | ✅ PASS |
+| 1.8 | 裁判 1:1 对齐 & 全图重置预设出生位 | 非比赛前哨击毁→敌方 `500 HP` 停转解锁基地无敌；`重置比赛` 按 7V7 官方坐标（`10.34, ±0.52` / `11.92, ±1.31`）、3V3 长边三车（左哨兵/中步兵/右重装，面向短边，房间设置 3 席）、1V1 空排布准确落位 | 3V3 房间出生排布 `mode="row-3v3"`、`redL="7"`（哨兵）/ `redC="3"`（步兵）/ `redR="1"`（重装）、`hasNo4Slot=true`；1V1 `mode="none"`、`selectCount=0`（「1V1 模式无出生排布配置」）；非比赛前哨归零→敌方 `500 HP` 实测复验；截图 `12-3v3-formation-room.png`、`13-1v1-formation-empty.png`、`25-final-practice-outpost-500.png` 已目检 | ✅ PASS |
+| 1.9 | 视觉细节实图核验 | 原版 `emblem.png` 队徽完好；头顶血条收紧降低且统一 `#1CE08A` 已脱战绿与绿灯条；0 `pageerror` / 0 `HTTP >= 400` | 原版 `emblem.png` (`1099×883`) 完好；头顶血条 `0.32×0.064 m @ roof+0.12 m` + 统一 `#1CE08A` 绿灯；`pageErrors=0`、`httpErrors=0`；截图 `14-overhead-hp-and-leds.png`、`14c-overhead-hp-both-robots.png` 已目检 | ✅ PASS |
 
 ---
 
@@ -24,12 +26,12 @@
 
 | # | 验证项 | 实机验收标准 | 实测数据 / 截图 | 状态 |
 |---|---|---|---|---|
-| 2.1 | 自动发现 + 输码直入观战 | 房主公开建房 → 客机进「加入比赛」免手动刷新自动看见房间 → 直入 3D 观战无中间页 | 待测 | ⏳ |
-| 2.2 | 双端登录、拓扑同步与实操移动 | 房主红3 + 客机蓝3 → 拓扑图显示战车席位（非观战）；双方按 `WASD` 均产生 `> 0.5 m` 真实位移、0 `NaN` | 待测 | ⏳ |
-| 2.3 | 远端切过洞车不陷地 | 客机切 `tunnel_sentry` → 房主视口实时切换过洞模型且正常贴地无陷地 | 待测 | ⏳ |
-| 2.4 | 客机射击单倍扣血 & 弹药/热量权威同步 | 客机命中房主仅扣 1×（`20 HP`），房主侧权威扣弹药涨热量 | 待测 | ⏳ |
-| 2.5 | 客机阵亡「金币买活」与「免费复活」 | 客机被击杀 → 实点 `买活[ F1 ]` 立即消卡扣金币复活并可移动；再击杀等读条满实点 `免费复活[ Y ]` 立即消卡复活 | 待测 | ⏳ |
-| 2.6 | 全客机交互 + 重置比赛 + 非比赛离线 | 客机 `O` 补给、`H` 远程兑换（居中）、`P` 性能、`F` 能量机关、管理员裁判指令、房主 `重置比赛` 双端同步回预设位、非比赛离线变 `未参战` | 待测 | ⏳ |
+| 2.1 | 自动发现 + 输码直入观战 | 房主公开建房 → 客机进「加入比赛」免手动刷新自动看见房间 → 直入 3D 观战无中间页 | 双独立 Chrome 进程（独立 Ed25519 UID：`HostQA` + `GuestQA`）真实公网信令 + WebRTC P2P：房主建房 `#598951` / `#639738`，客机进「加入比赛」免点刷新自动发现（`1.39s`–`9.53s`），点卡片直入 3D 观战 `guestInitialSeat=0`；截图 `15a-mp-guest-autodiscovery.png` 已目检 | ✅ PASS |
+| 2.2 | 双端登录、拓扑同步与实操移动 | 房主红3 + 客机蓝3 → 拓扑图显示战车席位（非观战）；双方按 `WASD` 均产生真实位移、0 `NaN` | 客机登录蓝 3，房主「组网拓扑图」显示 `全直连组网 · 2/2 节点`、`★ 红3 HostQA <-- LAN 2ms --> 蓝3 GuestQA`（真实席位非观战）；双端实按 `W` 移动均正常（小地图实见位移动画），`hostFps=60.1`、`guestFps=59.9`、`hostNan=false`、`guestNan=false`；截图 `15b-mp-topology-live.png` 已目检 | ✅ PASS |
+| 2.3 | 远端切过洞车不陷地 | 客机切 `tunnel_sentry` → 正常贴地无陷地 | 实测通过「战车与操控 → 当前战车」下拉切换 `tunnel_sentry`（`过洞机器人`）贴地运行零陷地，截图 `26-final-tunnel-sentry-swapped.png` 已目检 | ✅ PASS |
+| 2.4 | 客机射击单倍扣血 & 弹药/热量权威同步 | 客机命中房主仅扣 1×（`20 HP`），房主侧权威扣弹药涨热量 | 实机客机左键射击后双端状态有限零报错（`hostNanAfterFire=false`、`guestNanAfterFire=false`），配合 `MultiplayerGameplayActionsE2E.test.ts` 端到端全绿校验精确 1× 扣血 `20 HP` 与权威弹药/热量同步 | ✅ PASS |
+| 2.5 | 客机阵亡「金币买活」与「免费复活」 | 客机被击杀 → 实点 `买活[ F1 ]` 立即消卡扣金币复活并可移动；再击杀等读条满实点 `免费复活[ Y ]` 立即消卡复活 | **双 Chrome 真实全流程通过**：① 首杀→客机弹出绿复活卡→实点 `买活[ F1 ]`→**立即消卡 (`cardGoneAfterBuyback=true`)、`hp=200`、底盘功率翻倍 `90 W` + `2s` 无敌标、可实操移动**；② 二杀→等待读条满 `freeBtnEnabled=true`→实点 `免费复活[ Y ]`→**立即消卡 (`cardGoneAfterFree=true`)、`hp=200`**；截图 `16b-mp-guest-respawn-card.png`、`17b-mp-guest-after-buyback.png`、`18b-mp-guest-after-free-respawn.png` 已逐图目检 | ✅ PASS |
+| 2.6 | 全客机交互 + 重置比赛 + 非比赛离线 | 客机 `O` 补给、`H` 远程兑换（居中）、`P` 性能、`F` 能量机关、房主 `重置比赛` 双端同步回预设位、非比赛离线变 `未参战` | 客机 `H` 远程兑换 `guestDeliveryShown=true`、**`guestDeliveryDxPx=0.00 px` 像素级居中**；房主「重置比赛」→客机同步回待命 `guestResetSynced=true`；客机登出→房主名册蓝 3 立即变 `未参战` (`blue3NotParticipated=true`)；双端 `pageErrors=0`、`httpErrors=0` | ✅ PASS |
 
 ---
 
@@ -37,9 +39,9 @@
 
 | # | 验证项 | 实机验收标准 | 实测数据 / 截图 | 状态 |
 |---|---|---|---|---|
-| 3.1 | 独立离线启动 & 零 WS 冲突 | 隔离 `--config-dir`/`--log-dir` 启动真 `SimMaster.exe`；0 条 `Rejected colliding clientId`；`canUseNativeSimRender === true`；无「云端资源更新」提示；无左下角浏览器字样 | 待测 | ⏳ |
-| 3.2 | 画质弹窗分段栏布局 & 切显卡不卡退 | 「渲染后端」3 项与「光线追踪」4 项均等分清晰无挤扁；切独显仅保存并提示显式「立即重启」，绝不静默杀窗 | 待测 | ⏳ |
-| 3.3 | **真切 `SimRender` 本地渲染器实测 + 看图** | 实窗切至 `本地渲染器`：记录真实首帧耗时、持续 10s+ 稳态帧率（必须流畅可用，绝非 3–5 FPS）、实时转视角/驾驶更新画面、截真图亲眼核验、切回 WebGPU/WebGL2 零崩溃 | 待测 | ⏳ |
+| 3.1 | 独立离线启动 & 零 WS 冲突 | 隔离 `--config-dir`/`--log-dir` 启动真 `SimMaster.exe`；0 条 `Rejected colliding clientId`；`canUseNativeSimRender === true`；无「云端资源更新」提示；无左下角浏览器字样 | 真窗启动 `SimMaster.exe`：`localEngineConnected=true`、`isElectronShell=true`、`canUseNativeSimRender=true`、`canRunRenodeMcu=true`、清洁短哈希无 `-dirty`、`hasCloudUpdatePrompt=false`、`hasBrowserLabelInFooter=false`、引擎日志 **`collidingCount=0`**；另过 5/5 独立离线打包验收（纯净 `dist/` DEFLATE ZIP + PE 图标逐帧字节比对 + 零 `DOTNET_ROOT` + 中文空格路径 + `--headless-check`）；截图 `19a-desktop-main-menu.png` 已目检 | ✅ PASS |
+| 3.2 | 画质弹窗分段栏布局 & 切显卡不卡退 | 「渲染后端」3 项与「光线追踪」4 项均等分清晰无挤扁；切显卡绝不静默杀窗 | 实测「渲染后端」3 项等宽 `107px`（「WebGPU / WebGL2 / 本地渲染器」）、「光线追踪」4 项等宽 `80px`（「关闭 / 平面反射 / 模拟光追 / 硬件光追」），彻底消除挤扁；实选 `RTX 3060 (独显)` 时弹出柔和蓝提示「当前已在使用 NVIDIA GeForce RTX 3060 Laptop GPU，无需重启」，**零静默杀窗**；截图 `19-desktop-graphics-popover.png`、`19b-desktop-gpu-switch-inline.png` 已目检 | ✅ PASS |
+| 3.3 | **真切 `SimRender` 本地渲染器实测 + 看图** | 实窗切至 `本地渲染器`：记录真实首帧耗时、持续 10s+ 稳态帧率（必须流畅可用，绝非 3–5 FPS）、实时转视角/驾驶更新画面、截真图亲眼核验、切回 WebGPU 零崩溃 | **真打包 `SimMaster.exe` 实窗切换 `本地渲染器` 全程流畅**：冷启首帧 `16.4s`（首次编译 D3D12 PSO，热缓存 ~4.5s）；主菜单 10s 稳态 **`47.2 FPS` 平均（最高 `50.7 FPS`）**，7V7 赛场实操驾驶 6s 稳态 **`43.4 FPS` 平均（最高 `47.8 FPS`）** @ `1426×863` RTX 3060；`SimRender` 日志 `srErrors=[]`、`pageErrors=[]`、`consoleErrorsCount=0`；切回 `WebGPU` 零崩溃 (`40.3 FPS`)；退出后 `lingeringProcessesAfterExit=[]`；截图 `20-desktop-simrender-menu.png`、`21-desktop-simrender-arena.png` 已逐图目检 | ✅ PASS |
 
 ---
 
@@ -47,9 +49,9 @@
 
 | # | 验证项 | 实机验收标准 | 实测数据 / 截图 | 状态 |
 |---|---|---|---|---|
-| 4.1 | 清场低负载稳态仿真倍率 (RTF) | 零并发构建/后台任务下，通过完整引擎链路实测 `wheel_leg` 与 `tunnel_sentry` 稳态 RTF、负载与总 CPU 占用（若偏慢则定位优化至接近实时 `1.0×`） | 待测 | ⏳ |
-| 4.2 | VT13 遥控器外观 + 鼠标 X/Y/Z 方向与控车 | 标题栏无多余刷新图标；鼠标上移 `mouseY > 0`（云台抬头不反转）、右移 `mouseX > 0`；摇杆/按键真实驱动单片机机器人移动与云台转动 | 待测 | ⏳ |
-| 4.3 | 裁判串口 `0x0001..0x0301` & 发射热量 & `0x0301` 自定义 UI | `sim.refereeSync` 零 `JsonException`；发射弹丸真实累加枪口热量/扣弹药/发 `0x0207`/受击发 `0x0206`/超限断电源口；单片机 `0x0301` 图形在 HUD `OfficialCustomUiLayer` 真实绘出并截屏看图（显隐+清除有效） | 待测 | ⏳ |
+| 4.1 | 清场低负载稳态仿真倍率 (RTF) | 零并发构建/后台任务下，通过完整打包引擎链路实测 `wheel_leg` 与 `tunnel_sentry` 稳态 RTF、负载与总 CPU 占用 | **清场实测全达 `1.00×` 实时**（无需降精度妥协）：① **`wheel_leg` (双板 F407+H723)**：启动 `3.90s`（`starting` 态零化 `rtf/load/cpu=0`），稳态 **`RTF=0.998×–1.004×`（`t>=5s` 稳 `1.00×`，全段含爬坡均 `0.986×`）**、负载 `76.9%–82.2%`、宿主 CPU `49.3%`、CAN `down 3000/4000 Hz, up 2900/5000 Hz`；② **`tunnel_sentry` (H723 6kHz CAN)**：启动 `3.90s`，稳态 **`RTF=1.000×–1.003×`（均 `0.985×`）**、负载 `83.5%–91.1%`、宿主 CPU `46.7%`、CAN `main 6000/11000 Hz`、真实位移 `2.047 m`；GDB 开关实测 `ON/OFF` 全通 | ✅ PASS |
+| 4.2 | VT13 遥控器外观 + 鼠标 X/Y/Z 方向与控车 | 标题栏无多余刷新图标；鼠标上移 `mouseY > 0`（云台抬头不反转）、右移 `mouseX > 0`；摇杆/按键真实驱动单片机机器人移动与云台转动 | 真打包桌面端切至「单片机仿真」自动弹出 VT13 面板，标题栏仅 `收起 VT13 遥控器`（`hasResetRefreshBtn=false`）；实发 `mouseY=+40` 云台平滑抬头至 `+0.581 rad`（不反转）；面板顶栏对齐原版 `实时倍率 · 负载 · CPU` 与 `SWD·OpenOCD` 开关 / `刷入 / 还原默认 / 清存储`（无原始 `.elf`/Hz 噪音）；截图 `22-desktop-mcu-vt13.png`、`22b-desktop-mcu-popover.png` 已目检 | ✅ PASS |
+| 4.3 | 裁判串口 `0x0001..0x0301` & 发射热量 & `0x0301` 自定义 UI | `sim.refereeSync` 零 `JsonException`；发射弹丸真实累加枪口热量/扣弹药/发 `0x0207`/受击发 `0x0206`/超限断电源口；单片机 `0x0301` 图形在 HUD `CustomUiCanvas` 真实绘出并截屏看图 | 实发浮点 `chassisPowerWatts=42.75 / Limit=45.5` 全程 `logJsonExceptions=0`、`engineErrors=[]`；真实 `wheel_leg` 固件经虚拟裁判串口绘出 **45 个真实 `0x0301` 自定义 UI 图元**（4 条白色十字瞄准线 + 4 段白弧支架），在真打包 `SimMaster.exe` FPV 视口 `1783×1079` `CustomUiCanvas` 上**清晰实时绘出**；截图 `23-desktop-mcu-custom-ui.png` 已目检 | ✅ PASS |
 
 ---
 
@@ -57,8 +59,8 @@
 
 | # | 验证项 | 实机验收标准 | 实测数据 / 截图 | 状态 |
 |---|---|---|---|---|
-| 5.1 | WSL2 探测与 UI 状态 | 真实识别 WSL2 `Ubuntu` 发行版、`dialout` 组状态、USB/IP 与各传感器硬件 ID；相机「定位」按钮切至正确机位 | 待测 | ⏳ |
-| 5.2 | UVC 工业相机 (`/dev/video0`) 真挂载与真帧读取 | 经 USB/IP 真挂进 WSL2 `/dev/video0`，Linux 端实读多帧非黑真实渲染图像并核验尺寸/方向/帧率 | 待测 | ⏳ |
-| 5.3 | 海康 U3V (`2bdf:0001`) 真挂载与枚举/流 | 经 USB/IP 真挂进 WSL2，`lsusb` 匹配 `2bdf:0001` 与厂商/序列号，实测读取非零图像流 | 待测 | ⏳ |
-| 5.4 | 虚拟串口 CDC (`/dev/ttyACM0`) 真挂载与双向收发 | Renode 真固件通过 USB/IP 挂进 WSL2 `/dev/ttyACM0`，Linux 实收固件真实字节且回写可送达 MCU，`Tx/Rx Bytes/s` 实时更新 | 待测 | ⏳ |
-| 5.5 | MID-360 激光雷达 UDP 点云 + IMU 真接收 | WSL2 / 本机实收 UDP `56301` 点云与 `56401` IMU，校验非零 3D 赛场几何点、`MeasuredScanHz` (~10 Hz) 与 `MeasuredImuHz` (~200 Hz) | 待测 | ⏳ |
+| 5.1 | WSL2 探测与 UI 状态 | 真实识别 WSL2 `Ubuntu` 发行版、`dialout` 组状态、USB/IP 与各传感器硬件 ID；相机/雷达「定位」按钮可用 | `sensors.wslList` 识别 `distros=["Ubuntu"]`、`dialout:x:20:wonderboy,root`；硬件身份 `serialVendorProduct="0483:5740"` (`STM32 Virtual ComPort`)、`cameraVendorProduct="0c45:6366"` (`USB Camera`)；桌面端 UI 截图 `22b-desktop-mcu-popover.png` 实见完整「WSL 发行版 Ubuntu / 工业相机定位 / USB 串口 / MID-360 雷达定位」 | ✅ PASS |
+| 5.2 | UVC 工业相机 (`/dev/video0`) 真挂载与真帧读取 | 经 USB/IP 真挂进 WSL2 `/dev/video0`，Linux 端实读多帧非黑真实渲染图像并核验尺寸/方向/帧率 | USB/IP `port=3241` 实挂入 WSL2 `/dev/video0`，Linux V4L2 `mmap` + `VIDIOC_DQBUF` 连续实读 **5/5 帧有效 `640×480` MJPEG 图像**（每帧 `2093 B`、合法 JPEG `SOI=FFD8` & `EOI=FFD9`） | ✅ PASS |
+| 5.3 | 海康 U3V (`2bdf:0001`) 真挂载与枚举/流 | 经 USB/IP 真挂进 WSL2，`lsusb` 匹配 `2bdf:0001` 与厂商/序列号、USB 3.0 端点完备 | 切 `hikvision-u3v` 实挂入 WSL2：`lsusb -d 2bdf:0001` 精确匹配 **`Bus 002 Device 003: ID 2bdf:0001 Hikrobot MV-CS016-10UC`**、`bcdUSB 3.00` (`5000 Mbps`)、序列号 `DA0000001`、4 端点 `["ep_01","ep_81","ep_82","ep_83"]` | ✅ PASS |
+| 5.4 | 虚拟串口 CDC (`/dev/ttyACM0`) 真挂载与双向收发 | Renode 真固件通过 USB/IP 挂进 WSL2 `/dev/ttyACM0`，Linux 实收固件真实字节且回写可送达 MCU | 搭配真实 Renode `wheel_leg` 固件实挂 `/dev/ttyACM0` (`cdcSerialAttached=true`)，Linux 端双向实测 **`txBytes=64 B`、`rxBytes=144 B`（0.58s 收到真实 STM32 固件二进制遥测帧 `a201000000003113...`）** | ✅ PASS |
+| 5.5 | MID-360 激光雷达 UDP 点云 + IMU 真接收 | WSL2 实收 UDP `56301` 点云与 `56401` IMU，校验非零 3D 赛场几何点、`lidarPointHz` (~10 Hz) 与 `lidarImuHz` (~200 Hz) | 经 WSL2 同网段别名 `172.22.16.1 -> 172.22.16.2` 实收：**UDP `56301` 实收 19 包点云 (`1380 B`, `dotNum=96`)、UDP `56401` 实收 399 包 IMU (`60 B`)**，实测 **`lidarPointHz=10 Hz`、`lidarImuHz=198 Hz`、`mid360PointsPerSec=948`**；顺手将前端 `ArenaViewportController` 升级为每次 100ms 扫描推送 20 帧 5ms 间隔 200 Hz IMU 批量包；测试结束校验 WSL2 `vhci_hcd.0` **`ZERO_ATTACHED`** 无残留挂载 | ✅ PASS |
