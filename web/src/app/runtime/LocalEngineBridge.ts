@@ -2278,8 +2278,6 @@ export class LocalEngineBridge {
         if (!sr) return;
         if (sr.running && sr.shmName) {
           finish(() => resolve(sr));
-        } else if (!sr.running) {
-          finish(() => reject(new Error('光追渲染器启动中断，请检查日志')));
         }
       });
     });

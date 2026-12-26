@@ -900,7 +900,8 @@ export class LocalEngineClient {
   ): Promise<RenderStatus> {
     const status = await this.sendRequest<EngineRenderConfigurePayload, RenderStatus>(
       'render.configure',
-      config
+      config,
+      config.enabled ? 30_000 : 10_000
     );
     this.updateSnapshot({ render: status });
     return status;
