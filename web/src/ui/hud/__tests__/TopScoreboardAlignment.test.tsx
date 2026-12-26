@@ -506,4 +506,70 @@ describe('RMUL 2027 1V1 Standby Clock & Arena ToastStack Clearance', () => {
     );
     expect(unlockedHtml).not.toContain('data-base-invincible="true"');
   });
+
+  it('renders a rebuilt 7V7 outpost (500 HP) at exact 50.00% half-bar width with flipped owner color (NOT 100%)', () => {
+    const rebuiltHtml = renderToStaticMarkup(
+      React.createElement(TopScoreboardBar, {
+        snapshot: makeSnapshot({
+          arenaId: 'rmuc2027_7v7',
+          redOutpostHp: 1000,
+          blueOutpostHp: 500,
+          redOutpostRebuilds: 0,
+          blueOutpostRebuilds: 1,
+          territories: [
+            {
+              team: 'red',
+              kind: 0,
+              fullOwner: 'red',
+              temporaryOwner: 'none',
+              captureProgressSeconds: 0,
+              fullControlProgressSeconds: 0,
+              highGroundHolder: 'none',
+              redActive: false,
+              blueActive: false,
+            },
+            {
+              team: 'blue',
+              kind: 0,
+              fullOwner: 'red', // Blue outpost destroyed & rebuilt as Red's outpost at 500 HP
+              temporaryOwner: 'none',
+              captureProgressSeconds: 0,
+              fullControlProgressSeconds: 0,
+              highGroundHolder: 'none',
+              redActive: false,
+              blueActive: false,
+            },
+          ],
+        }),
+        viewerTeam: 'red',
+        localRobotId: 3,
+        renderStats: BASE_RENDER_STATS,
+        perf: BASE_PERF,
+        collapsed: false,
+        onToggleCollapse: () => {},
+      }),
+    );
+
+    const doc = new DOMParser().parseFromString(rebuiltHtml, 'text/html');
+    const redOutpostBar = doc.querySelector<HTMLElement>('[data-outpost-bar="red"]');
+    const blueOutpostBar = doc.querySelector<HTMLElement>('[data-outpost-bar="blue"]');
+    expect(redOutpostBar).not.toBeNull();
+    expect(blueOutpostBar).not.toBeNull();
+
+    // Intact Red Outpost (1000/1000) -> 100% full bar
+    const redFill = redOutpostBar!.querySelector<HTMLElement>('[data-bar-fill="true"]');
+    expect(redOutpostBar!.getAttribute('data-outpost-hp')).toBe('1000');
+    expect(redOutpostBar!.getAttribute('data-outpost-max-hp')).toBe('1000');
+    expect(redFill?.getAttribute('data-bar-ratio')).toBe('1.0000');
+    expect(Number.parseFloat(redFill?.style.width ?? '0')).toBeCloseTo(100, 2);
+
+    // Rebuilt Blue Outpost (500/1000, now owned by Red) -> EXACT 50% half-bar width & Red fill color
+    const blueFill = blueOutpostBar!.querySelector<HTMLElement>('[data-bar-fill="true"]');
+    expect(blueOutpostBar!.getAttribute('data-outpost-hp')).toBe('500');
+    expect(blueOutpostBar!.getAttribute('data-outpost-max-hp')).toBe('1000');
+    expect(blueOutpostBar!.getAttribute('data-outpost-owner')).toBe('red');
+    expect(blueFill?.getAttribute('data-bar-ratio')).toBe('0.5000');
+    expect(Number.parseFloat(blueFill?.style.width ?? '0')).toBeCloseTo(50, 2);
+    expect(blueFill?.getAttribute('style')).toContain('#D93B43');
+  });
 });

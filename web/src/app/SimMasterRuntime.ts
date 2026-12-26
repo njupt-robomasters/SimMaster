@@ -1254,9 +1254,13 @@ export class SimMasterRuntime {
   }
 
   /**
-   * Aligns BGM with native SimMaster: default everywhere to `robot_heart` (机甲之心),
-   * switching only when an active match starts (`prep_3min` / `countdown_5s` + `match_loop`),
-   * and returning to `robot_heart` upon settlement or outside the arena.
+   * Aligns BGM & cue timing with native `RoomAudioClock.Track` + `WavLoopPlayer.StreamTrackSequence`:
+   *  - Outside arena / NotStarted: `robot_heart`
+   *  - Preparation (1) & SelfCheck (2): `prep_3min`
+   *  - Countdown5s (3): NO BGM (stop immediately) + `countdown_5s` SFX cue only
+   *  - InProgress (4): `match_loop` (starting only after countdown finishes & any active `countdown_5s` completes)
+   *  - Settlement (5): stop BGM immediately, play `match_end` SFX to completion, THEN resume `robot_heart`
+   *  - Paused (6): pause active BGM in place without switching tracks
    */
   private syncBgmForCurrentContext(): void {
     const s = useAppStore.getState();
@@ -1264,24 +1268,63 @@ export class SimMasterRuntime {
     const key = `${s.screen}:${stage}`;
     if (key === this.lastBgmStageKey) return;
     const prevKey = this.lastBgmStageKey;
+    const prevParts = prevKey ? prevKey.split(':') : null;
+    const prevScreen = prevParts ? prevParts[0] : null;
+    const prevStage = prevParts ? Number(prevParts[1]) : null;
     this.lastBgmStageKey = key;
 
     if (s.screen !== 'arena') {
+      audioManager.stopCue();
       void audioManager.playBgm('robot_heart');
       return;
     }
 
     // MatchStage: 0=NotStarted, 1=Preparation, 2=SelfCheck, 3=Countdown5s, 4=InProgress, 5=Settlement, 6=Paused
-    if (stage === 1) {
-      void audioManager.playBgm('prep_3min');
-    } else if (stage === 3) {
-      if (prevKey !== null) void audioManager.playCue('countdown_5s');
-      void audioManager.playBgm('match_loop');
-    } else if (stage === 4) {
-      void audioManager.playBgm('match_loop');
-    } else if (stage === 5) {
-      if (prevKey !== null) void audioManager.playCue('match_end');
-      void audioManager.playBgm('robot_heart');
+    if (stage === 6) {
+      audioManager.pauseBgm();
+      return;
+    }
+
+    if (stage === 1 || stage === 2) {
+      if (prevStage === 6 && audioManager.getState().activeBgm === 'prep_3min') {
+        audioManager.resumeBgm();
+      } else {
+        void audioManager.playBgm('prep_3min');
+      }
+      return;
+    }
+
+    if (stage === 3) {
+      // Strictly NO BGM during 5-second countdown; only countdown_5s cue plays.
+      audioManager.stopBgm(0);
+      if (prevKey !== null && prevScreen === 'arena') {
+        void audioManager.playCue('countdown_5s');
+      }
+      return;
+    }
+
+    if (stage === 4) {
+      if (prevStage === 6 && audioManager.getState().activeBgm === 'match_loop') {
+        audioManager.resumeBgm();
+      } else if (prevStage === 3) {
+        void audioManager.playBgmAfterActiveCue('countdown_5s', 'match_loop', { fadeMs: 0 });
+      } else {
+        void audioManager.playBgm('match_loop');
+      }
+      return;
+    }
+
+    if (stage === 5) {
+      if (prevKey !== null && prevScreen === 'arena') {
+        void audioManager.playCueThenBgm('match_end', 'robot_heart', { fadeMs: 250 });
+      } else {
+        void audioManager.playBgm('robot_heart');
+      }
+      return;
+    }
+
+    if (prevStage === 6 && audioManager.getState().activeBgm === 'robot_heart') {
+      audioManager.resumeBgm();
     } else {
       void audioManager.playBgm('robot_heart');
     }

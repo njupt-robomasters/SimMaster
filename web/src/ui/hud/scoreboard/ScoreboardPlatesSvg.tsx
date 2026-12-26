@@ -101,6 +101,8 @@ export function SlantedGlossBar({
       >
         <div
           className="absolute top-0 bottom-0 transition-[width] duration-150"
+          data-bar-fill="true"
+          data-bar-ratio={clamped.toFixed(4)}
           style={{
             width: pct,
             [fillFromRight ? 'right' : 'left']: 0,

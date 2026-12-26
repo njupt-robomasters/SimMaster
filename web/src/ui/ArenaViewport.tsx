@@ -906,6 +906,7 @@ export function ArenaViewport() {
             activeSupplyModal={supplyModal}
             penaltyState={penaltyState}
             canManageRoom={canManageRoom}
+            isMultiplayer={Boolean(currentRoom)}
             isLocalController={lease.isSelfActiveController || !capabilities.localEngineConnected}
             onPlayerAction={handlePlayerAction}
             onOpenPlayerSettings={() => useAppStore.getState().openOverlay('playerSettings')}

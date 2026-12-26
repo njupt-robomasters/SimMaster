@@ -61,13 +61,18 @@ export function resolveEffectivePropLightRole(mesh: THREE.Mesh, lightRole: numbe
   return lightRole;
 }
 
-function tagDynamicEmissiveCacheKey(mat: THREE.Material): void {
+function tagDynamicEmissiveCacheKey(mat: THREE.MeshStandardMaterial): void {
   const prevCacheKey = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey();
-    if (!base) return DYNAMIC_EMISSIVE_MAP_CACHE_TAG;
-    if (base.includes(DYNAMIC_EMISSIVE_MAP_CACHE_TAG)) return base;
-    return `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}|${base}`;
+    // Include active emissiveMap.id so three@0.175.0 WebGPU RenderObjects (whose material cache key
+    // hashes only texture.mapping) never shares a stale 100%-HP bind group across Red/Blue outposts
+    // or across ping-pong DataTexture swaps (e.g. destroyed -> rebuilt 500/1000 = 50% HP bar).
+    const emapId = mat.emissiveMap ? mat.emissiveMap.id : 0;
+    const tag = `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:${emapId}`;
+    if (!base) return tag;
+    if (base.includes(`${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:`)) return base;
+    return `${tag}|${base}`;
   };
 }
 

@@ -121,7 +121,9 @@ export function updateHpDataStrip(
   team: 0 | 1,
 ): THREE.DataTexture | null {
   const clamped = THREE.MathUtils.clamp(fraction, 0, 1);
-  const bucket = Math.round(clamped * 64) + (withHotCore ? (team === 0 ? 1000 : 2000) : 0);
+  // Encode both fraction bucket and owning team so owner flips (e.g. enemy outpost destroyed and
+  // rebuilt at 500/1000 = 50% HP) ALWAYS swap the ping-pong DataTexture and refresh WebGPU bindings.
+  const bucket = Math.round(clamped * 64) + (team === 0 ? 0 : 1000) + (withHotCore ? 2000 : 0);
   if (bucket === strip.lastBucket) return null;
   strip.lastBucket = bucket;
 

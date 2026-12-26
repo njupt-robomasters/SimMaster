@@ -537,10 +537,12 @@ export function updateArenaPropEmissiveMaterials(
     hpTracker.baseMaxHp = Math.max(hpTracker.baseMaxHp, props.redBaseHp, props.blueBaseHp, 10000);
   }
   if (props.redOutpostHp > hpTracker.outpostMaxHp || props.blueOutpostHp > hpTracker.outpostMaxHp) {
-    hpTracker.outpostMaxHp = Math.max(hpTracker.outpostMaxHp, props.redOutpostHp, props.blueOutpostHp);
+    hpTracker.outpostMaxHp = Math.max(hpTracker.outpostMaxHp, props.redOutpostHp, props.blueOutpostHp, 1000);
   }
   const baseMaxHp = Math.max(1, hpTracker.baseMaxHp);
-  const outpostMaxHp = Math.max(1, hpTracker.outpostMaxHp);
+  // 2027 RMUC 7V7 Outpost denominator is strictly >= 1000 (matching native SimRender frame.cpp:165
+  // `float(outpost.hp) / 1000.f`), so a rebuilt 500 HP outpost ALWAYS renders at 50% height.
+  const outpostMaxHp = Math.max(1000, hpTracker.outpostMaxHp);
 
   const redRuneVis = resolveTeamRuneVisual(props, 0);
   const blueRuneVis = resolveTeamRuneVisual(props, 1);

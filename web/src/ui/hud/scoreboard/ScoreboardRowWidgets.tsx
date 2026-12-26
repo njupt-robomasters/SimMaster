@@ -141,6 +141,8 @@ export function TopScoreboardCornerChrome({
   );
 }
 
+const OUTPOST_HP_BAR_MAX = 1000;
+
 export function OutpostCluster({
   team,
   hp,
@@ -156,6 +158,7 @@ export function OutpostCluster({
 }) {
   const isRed = team === 'red';
   const fullOwner = territory?.fullOwner;
+  const resolvedOwner = fullOwner ?? team;
   const tempOwner =
     territory && territory.temporaryOwner !== 'none' ? territory.temporaryOwner : null;
   const barColor = isRed
@@ -188,6 +191,9 @@ export function OutpostCluster({
     <div
       className={`relative ${isRed ? 'ml-[5px] mr-0' : 'ml-0 mr-[5px]'} w-[108px] shrink-0`}
       data-outpost-bar={team}
+      data-outpost-hp={hp}
+      data-outpost-max-hp={OUTPOST_HP_BAR_MAX}
+      data-outpost-owner={resolvedOwner}
     >
       {/* Floating outpost label sits cleanly above the bar so Outpost HP and Base HP share exact y=24..56 */}
       <div
@@ -213,7 +219,7 @@ export function OutpostCluster({
         title={canEdit ? (isRed ? '右键编辑红方前哨站血量' : '右键编辑蓝方前哨站血量') : undefined}
       >
         <SlantedGlossBar
-          ratio={hp / 1000}
+          ratio={hp / OUTPOST_HP_BAR_MAX}
           barColor={barColor}
           trackColor="rgba(26, 31, 40, 0.62)"
           fillFromRight={isRed}

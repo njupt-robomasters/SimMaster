@@ -676,8 +676,10 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(html).toContain('data-base-invincible="true"');
     expect(html).not.toContain('>无敌<');
     expect(html).toContain('远程回血');
-    expect(html).toContain('再来一局');
-    expect(html).toContain('返回大厅');
+    expect(html).toContain('按下 ESC 关闭该面板');
+    expect(html).not.toContain('再来一局');
+    expect(html).not.toContain('返回赛场');
+    expect(html).not.toContain('返回大厅');
     expect(html).toContain('离线');
     // P0/P1 visual parity regressions: clearance >= 42px above 36px ControlHintStrip, real Blue gold, nowrap 控制, zero height="auto" SVGs
     expect(html).toContain('bottom:42px');

@@ -241,7 +241,6 @@ function buildSessionAndArenaCommands(
         useAppStore.getState().setCurrentRoom(null);
       }
       useAppStore.getState().setScreen('menu');
-      audioManager.stopBgm();
     },
 
     importRobotZip: async (file) => {
