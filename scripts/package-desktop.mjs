@@ -1627,7 +1627,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
       );
     }
   }
-  console.log('[package-desktop] Verified standalone engine, pruned Renode, deduplicated runtimes, usbip_attach.py, and zero repo scripts bundled.');
+  console.log('[package-desktop] Verified standalone engine, complete Renode, deduplicated runtimes, usbip_attach.py, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
   if (!skipZip) {
@@ -1949,7 +1949,7 @@ async function main() {
   }
 
   const pkgJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  const appVersion = pkgJson.version || '0.13.0';
+  const appVersion = pkgJson.version || '0.1.0';
   const versionInfo = resolveReleaseVersionInfo(appVersion, {
     versionOverride: opts.versionOverride,
   });

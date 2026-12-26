@@ -9,7 +9,7 @@ export interface GitBuildVersionOptions {
   fallbackPackageVersion?: string | null;
 }
 
-export const FALLBACK_PACKAGE_VERSION = '0.13.0';
+export const FALLBACK_PACKAGE_VERSION = '0.1.0';
 
 /**
  * Formats the software build version string from Git metadata:

@@ -139,7 +139,7 @@ function getCurrentAppVersion() {
   } catch {
     // Fall back to default version
   }
-  return '0.13.0';
+  return '0.1.0';
 }
 
 function resolveInstallDir() {

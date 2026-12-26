@@ -7,7 +7,7 @@
     <Product>SimMaster</Product>
     <AssemblyTitle>SimMaster</AssemblyTitle>
     <Company>SimMaster Contributors</Company>
-    <Version>0.1.7</Version>
+    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
@@ -26,7 +26,7 @@
       <_FallbackVersionLines Include="namespace SimMaster.Core%3B" />
       <_FallbackVersionLines Include="public static class AppVersionInfo" />
       <_FallbackVersionLines Include="{" />
-      <_FallbackVersionLines Include="    public static string Version =&gt; &quot;0.13.0&quot;%3B" />
+      <_FallbackVersionLines Include="    public static string Version =&gt; &quot;0.1.0&quot;%3B" />
       <_FallbackVersionLines Include="}" />
     </ItemGroup>
     <WriteLinesToFile Condition="!Exists('$(BuildVersionScript)')" File="$(VersionSource)" Lines="@(_FallbackVersionLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
