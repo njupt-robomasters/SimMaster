@@ -32,6 +32,21 @@ export interface DirectControlInput {
   freeFlyFast: boolean;
 }
 
+export interface MatchRobotDamageBreakdownSnapshot {
+  /** Official Tilde diagnostics modal 5 rows */
+  projectile17mm: number;
+  projectile42mm: number;
+  collision: number;
+  moduleOffline: number;
+  penalty: number;
+  /** Per-source referee attribution counters */
+  armorHit: number;
+  overspeed: number;
+  overheat: number;
+  overpower: number;
+  offline: number;
+}
+
 export interface MatchRobotSnapshot {
   robotId: number;
   team: 'red' | 'blue';
@@ -101,6 +116,8 @@ export interface MatchRobotSnapshot {
   pendingHealAmount?: number;
   /** Remaining seconds for the active remote delivery (max of ammo / heal delivery countdowns). */
   deliverySeconds?: number;
+  /** Cumulative per-source HP loss attribution (reset on respawn / match reset). */
+  damageBreakdown?: MatchRobotDamageBreakdownSnapshot;
   buffs: Array<{
     kind: number;
     value: number;

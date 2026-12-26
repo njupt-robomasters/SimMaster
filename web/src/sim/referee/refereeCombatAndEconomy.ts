@@ -42,6 +42,7 @@ import {
   type RobotInternalState,
   type ShotPermission,
 } from './refereeInternalTypes';
+import type { MatchRobotDamageBreakdownSnapshot } from '@/contracts';
 import { runeDefense } from './refereePowerRune';
 import { checkImmediateWinnerState } from './refereeSnapshots';
 import {
@@ -52,20 +53,7 @@ import {
   type ZoneFieldCallbacks,
 } from './refereeTerritoriesAndFortress';
 
-export interface RobotDamageBreakdownSnapshot {
-  /** Official Tilde diagnostics modal 5 rows */
-  projectile17mm: number;
-  projectile42mm: number;
-  collision: number;
-  moduleOffline: number;
-  penalty: number;
-  /** Per-source referee attribution counters */
-  armorHit: number;
-  overspeed: number;
-  overheat: number;
-  overpower: number;
-  offline: number;
-}
+export type RobotDamageBreakdownSnapshot = MatchRobotDamageBreakdownSnapshot;
 
 export type RobotDamageSourceKind =
   | 'projectile17mm'

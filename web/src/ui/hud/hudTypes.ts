@@ -65,6 +65,10 @@ export interface HitMarkerState {
   /** Monotonic timestamp (ms) when hit occurred */
   timestampMs: number;
   isKill?: boolean;
+  /** True when locally possessed robot received an incoming hit; false for outgoing shooter hits */
+  incoming?: boolean;
+  /** Incoming hit source kind */
+  hitKind?: '17mm' | '42mm' | 'collision';
   /** Incoming damage direction relative to forward (rad, 0 = front, +pi/2 = right, pi = back, -pi/2 = left) */
   relativeAngleRad?: number;
 }

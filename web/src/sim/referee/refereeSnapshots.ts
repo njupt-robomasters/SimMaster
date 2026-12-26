@@ -6,10 +6,7 @@ import type {
   MatchTerritorySnapshot,
 } from '@/contracts';
 import { MatchWinReasonCode, splitRfidMask } from './RuleSet2027';
-import {
-  getRobotDamageBreakdown,
-  type RobotDamageBreakdownSnapshot,
-} from './refereeCombatAndEconomy';
+import { getRobotDamageBreakdown } from './refereeCombatAndEconomy';
 import {
   computeRobotPowerRails,
   effectiveChassisPowerLimit,
@@ -178,7 +175,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         r,
         reserve,
       );
-      const robotSnap: MatchRobotSnapshot & { damageBreakdown: RobotDamageBreakdownSnapshot } = {
+      const robotSnap: MatchRobotSnapshot = {
         robotId: r.id,
         team: r.team,
         profileId: r.profileId,
