@@ -90,9 +90,22 @@ export interface WorkerDisposeRequest {
   type: 'dispose';
 }
 
+export interface WorkerPropSyncRequest {
+  type: 'sync-props';
+  props: RenderPropState;
+  requestId: number;
+}
+
+export interface WorkerPropSyncResponse {
+  type: 'prop-transforms';
+  requestId: number;
+  dynamicPropTransforms?: Float32Array;
+}
+
 export type MujocoWorkerInbound =
   | WorkerLoadSceneRequest
   | WorkerStepRequest
+  | WorkerPropSyncRequest
   | WorkerResetPoseRequest
   | WorkerDisposeRequest;
 
@@ -135,7 +148,7 @@ export interface WorkerStateResponse {
   circuitBreakerTrips: number;
 }
 
-export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse;
+export type MujocoWorkerOutbound = WorkerSceneLoadedResponse | WorkerStateResponse | WorkerPropSyncResponse;
 
 // MuJoCo 3.x mjtObj enum values (matches mujoco_wasm.d.ts)
 export const MJ_OBJ_BODY = 1;

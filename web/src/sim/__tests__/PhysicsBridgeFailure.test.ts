@@ -355,8 +355,10 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       session.stepFrame(0.05);
       expect(defense()?.remainingSeconds).toBeCloseTo(crossingTime - 0.1);
       expect(defense()?.sustained).toBe(false);
+      expect(worker.posted.at(-1)).toMatchObject({ type: 'sync-props' });
       session.setExternalLocalPose(null);
       expect(worker.posted.at(-1)).toMatchObject({ type: 'set-pose', position: { x: 0, y: 0 } });
+      worker.emitMessage({ type: 'prop-transforms', requestId: load.requestId });
       session.stepFrame(0.05);
       expect(worker.posted.at(-1)).toMatchObject({ type: 'step' });
       worker.emitMessage(workerBase);

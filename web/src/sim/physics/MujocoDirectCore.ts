@@ -1,5 +1,5 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from 'mujoco-js';
-import type { ArenaId, Vec3Tuple } from '@/contracts';
+import type { ArenaId, RenderPropState, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD, mujocoQuatToTuple, wrapAngleRad } from '../math3d';
 import { getArenaPlayableBounds, type ArenaPlayableBounds } from '../referee/RuleSet2027';
@@ -386,6 +386,26 @@ export class MujocoDirectEngine {
     captureSafeSnapshot(this.data.qpos, this.bindings, this.guard);
   }
 
+  /** During HIL only field geometry is needed for local projectile collision queries. */
+  syncPropTransforms(props: RenderPropState): Float32Array | undefined {
+    if (!this.mujoco || !this.model || !this.data || !this.dynamicPropGeomIds.length) return;
+    updatePropTargets(this.bindings.propJoints, props);
+    restorePropJoints(this.bindings.propJoints, this.data.qpos, this.data.qvel);
+    this.mujoco.mj_fwdPosition(this.model, this.data);
+    return this.changedPropTransforms(this.data);
+  }
+
+  private changedPropTransforms(data: MjData): Float32Array | undefined {
+    if (!this.dynamicPropGeomIds.length) return;
+    const current = packDynamicPropTransforms(data, this.dynamicPropGeomIds);
+    const previous = this.lastDynamicPropTransforms;
+    if (previous && previous.length === current.length &&
+        current.every((value, i) => Math.abs(value - previous[i]) <= 1e-5)) return;
+    // The worker transfers the outgoing buffer and must keep an independent copy.
+    this.lastDynamicPropTransforms = current.slice();
+    return current;
+  }
+
   step(req: WorkerStepRequest): WorkerStateResponse | null {
     if (!this.mujoco || !this.model || !this.data || !this.activeManifest) return null;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -710,25 +730,6 @@ export class MujocoDirectEngine {
       };
     }
 
-    let dynamicPropTransforms: Float32Array | undefined;
-    if (this.dynamicPropGeomIds.length > 0) {
-      const current = packDynamicPropTransforms(data, this.dynamicPropGeomIds);
-      const prev = this.lastDynamicPropTransforms;
-      let changed = !prev || prev.length !== current.length;
-      if (!changed && prev) {
-        for (let i = 0; i < current.length; i++) {
-          if (Math.abs(current[i] - prev[i]) > 1e-5) {
-            changed = true;
-            break;
-          }
-        }
-      }
-      if (changed) {
-        this.lastDynamicPropTransforms = new Float32Array(current);
-        dynamicPropTransforms = current;
-      }
-    }
-
     return {
       type: 'state',
       position: {
@@ -752,7 +753,7 @@ export class MujocoDirectEngine {
       isFolded: this.controller.foldState.folded,
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
-      dynamicPropTransforms,
+      dynamicPropTransforms: this.changedPropTransforms(data),
       ...(pushedObstacles && pushedObstacles.length > 0 ? { pushedObstacles } : {}),
       chassisPowerWatts: energySnap.powerW,
       bufferEnergyJ: energySnap.bufferJ,

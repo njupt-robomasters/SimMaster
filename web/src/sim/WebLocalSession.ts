@@ -6,7 +6,8 @@ import {
   FORMATION_3V3_SLOT_KEYS, FORMATION_SLOT_KEYS,
   formations3v3Equal, normalizeTeam3v3Formation, normalizeTeamFormation,
   resolveRobotPowerRails, resolveTeam3v3Formation,
-  type ArenaId, type CameraMode, type ControlLeaseState, type DirectControlInput,
+  type ArenaId, type CameraMode, type ControlLeaseState, type ControlSource, type DirectControlInput,
+  type McuHilPosePayload,
   type EngineCapabilities, type ExtendedDirectControlInput,
   type Formation3v3SlotKey, type FormationSlotKey,
   type FormationTeam, type ISimulationSession, type MatchStage, type MatchStartingFormations,
@@ -36,6 +37,10 @@ import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { RemoteRobotMotionTarget, RobotSpawnPose } from './physics/KinematicFallbackWorld';
 import { PhysicsBridge, type ExternalLocalPose, type PhysicsErrorInfo } from './physics/PhysicsBridge';
+import { DirectControlProvider } from './control/DirectControlProvider';
+import { McuHilControlProvider } from './control/McuHilControlProvider';
+import { RemotePeerControlProvider } from './control/RemotePeerControlProvider';
+import type { ControlInputSink, LocalControlProvider } from './control/RobotControlProvider';
 import {
   CameraStateMachine,
   computePropLocateCameraPose,
@@ -55,7 +60,7 @@ import {
 import { normalizeAutoAimFovDeg } from './autoaim/AutoAimProjection';
 import { createIdleAutoAimTelemetry, WebSimpleAutoAim, type WebAutoAimTelemetry } from './autoaim/WebSimpleAutoAim';
 import {
-  applyArmorHitsToReferee, applyDrivingModeGate, assembleCombatTargets, assembleRenderFrameState,
+  applyArmorHitsToReferee, assembleCombatTargets, assembleRenderFrameState,
   assembleWebMatchSnapshot, buildAutoAimUpdateParams,
   collectOnlineRobotPositions, computeBallisticsWorldBounds, consumePendingDirectInput,
   EMPTY_DIRECT_INPUT, isSemiAutoLauncher, mergeDirectControlInput,
@@ -76,7 +81,14 @@ export type {
 };
 export { ArenaPropController, arenaPropCommandToProto };
 
+interface SessionControlProviders {
+  direct: LocalControlProvider;
+  mcu: Pick<McuHilControlProvider, 'step' | 'reset' | 'routeInput' | 'ingest' | 'setPose' | 'hasPose' | 'getTelemetry'>;
+  remote: Pick<RemotePeerControlProvider, 'step' | 'reset' | 'bind'>;
+}
+
 export interface WebLocalSessionOptions {
+  controlProviders?: Partial<SessionControlProviders>;
   assetBaseUrl?: string;
   enableWasmWorker?: boolean;
   /** Explicitly allow `KinematicFallbackWorld` stepping (headless unit tests only). */
@@ -114,7 +126,7 @@ export interface StepFrameOptions {
 
 /**
  * Browser-local complete simulation engine implementing `ISimulationSession`:
- * - Authoritative MuJoCo WASM (`PhysicsBridge`) with zero dual-stepping fighting
+ * - One local control provider plus the room's remote peer provider
  * - 1:1 2027 Official Referee (`RefereeEngine2027`)
  * - 1 ms Ballistics (`BallisticsEngine`) & Web Simple Auto-Aim (`WebSimpleAutoAim`)
  * - Slow-Host Local-Only Clock Isolator (`LocalClockIsolator`)
@@ -144,7 +156,8 @@ export class WebLocalSession implements ISimulationSession {
   private readonly armorHitListeners = new Set<(hit: ArmorHitEvent0x0206) => void>();
   private readonly overpowerTrippedListeners = new Set<(robotId: number) => void>();
   private readonly lastShotSpeedByRobot = new Map<number, number>();
-  private remoteMotionProvider: (() => readonly RemoteRobotMotionTarget[]) | null = null;
+  private readonly providers: SessionControlProviders;
+  private controlSource: ControlSource = 'direct';
   private authoritativeOnlineSeatsProvider: (() => ReadonlySet<number> | null) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
   private monotonicResetSequence = 0;
@@ -185,7 +198,6 @@ export class WebLocalSession implements ISimulationSession {
   private lastAutoAimTelemetry: WebAutoAimTelemetry = createIdleAutoAimTelemetry();
   private lastArmorHits: ArmorHitEvent0x0206[] = [];
   private armorHitFilter: ((hit: ArmorHitEvent0x0206) => boolean) | null = null;
-  private externalChassisEnergy: LocalChassisEnergyTelemetry | null = null;
   private lastPhysicsError: PhysicsErrorInfo | null = null;
   private readonly onPhysicsErrorCallback?: (error: PhysicsErrorInfo) => void;
   private readonly reportPhysicsErrorsToStore: boolean;
@@ -199,6 +211,11 @@ export class WebLocalSession implements ISimulationSession {
   public onArmorHit?: (hit: ArmorHitEvent0x0206) => void;
 
   constructor(options: WebLocalSessionOptions = {}) {
+    this.providers = {
+      direct: options.controlProviders?.direct ?? new DirectControlProvider(),
+      mcu: options.controlProviders?.mcu ?? new McuHilControlProvider(),
+      remote: options.controlProviders?.remote ?? new RemotePeerControlProvider(),
+    };
     this.rng = options.rng ?? Math.random;
     this.registry = new RobotManifestRegistry(options.assetBaseUrl);
     const enableWasmWorker = options.enableWasmWorker ?? true;
@@ -472,7 +489,8 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setRemoteMotionProvider(provider: (() => readonly RemoteRobotMotionTarget[]) | null): void {
-    this.remoteMotionProvider = provider;
+    if (provider) this.providers.remote.bind(provider);
+    else this.providers.remote.reset();
   }
 
   /**
@@ -544,15 +562,69 @@ export class WebLocalSession implements ISimulationSession {
     this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
 
-  setExternalLocalPose(pose: ExternalLocalPose | null): void {
-    const matches = pose && !this.isSpectator && pose.robotId === this.localRobotId &&
+  setControlSource(source: ControlSource): void {
+    if (this.controlSource === source) return;
+    this.resetLocalControl();
+    this.controlSource = source;
+    this.physics.setExternalLocalPose(null, source === 'mcu');
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
+  }
+
+  private resetLocalControl(): void {
+    this.providers[this.controlSource].reset?.();
+    if (this.controlSource === 'mcu') {
+      this.physics.setExternalEnergy(null);
+      this.referee.clearCustomUiGraphics();
+    }
+    this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: this.camera.currentMode };
+    this.autoAimer.release();
+    this.lastAutoAim = null;
+    this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    this.fireTriggerBufferSec = 0;
+    this.powerRuneKeyHeld = false;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
+    this.wasAutoAimActiveLastStep = false;
+    this.pendingRuneMask = 0;
+    this.runeRetryClockSec = 0;
+  }
+
+  clearMcuHilPose(): void {
+    if (this.controlSource !== 'mcu') return;
+    this.providers.mcu.reset();
+    this.physics.setExternalLocalPose(null, true);
+    this.physics.setExternalEnergy(null);
+    this.clearMcuCustomUiGraphics();
+  }
+
+  getMcuHilTelemetry(): McuHilPosePayload | null {
+    return this.providers.mcu.getTelemetry();
+  }
+
+  private matchesLocalSeat(pose: ExternalLocalPose): boolean {
+    return !this.disposed && !this.isSpectator && pose.robotId === this.localRobotId &&
       pose.profileId === this.localProfileId && pose.arenaId === this.arenaId;
-    this.physics.setExternalLocalPose(matches ? pose : null);
+  }
+
+  setExternalLocalPose(pose: ExternalLocalPose | null): void {
+    if (pose && !this.matchesLocalSeat(pose)) return;
+    this.setControlSource(pose ? 'mcu' : 'direct');
+    if (pose) this.providers.mcu.setPose(pose);
+  }
+
+  ingestMcuHilPose(pose: McuHilPosePayload, seed = false): boolean {
+    if (this.controlSource !== 'mcu' || !this.matchesLocalSeat(pose)) return false;
+    if (!pose.running) {
+      this.clearMcuHilPose();
+      return false;
+    }
+    return this.providers.mcu.ingest(pose, this, seed);
   }
 
   /** Overrides local chassis energy telemetry with authoritative MCU HIL EnergySnapshot (null clears). */
   setExternalChassisEnergy(energy: LocalChassisEnergyTelemetry | null): void {
-    this.externalChassisEnergy = energy ? { ...energy } : null;
+    if (energy && energy.robotId !== this.localRobotId) return;
+    this.physics.setExternalEnergy(energy);
     if (energy && energy.robotId > 0) {
       this.referee.setRobotChassisTelemetry(energy.robotId, energy.powerW, energy.capacitorRatio);
     }
@@ -797,6 +869,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setSpectatorMode(spectator: boolean): void {
+    if (spectator) this.setControlSource('direct');
     this.isSpectator = spectator;
     if (spectator) {
       this.autoAimer.release();
@@ -1332,7 +1405,9 @@ export class WebLocalSession implements ISimulationSession {
 
   private syncOnlinePositions(): void {
     this.syncCollidableRobotsToPhysics();
-    this.referee.updateField(collectOnlineRobotPositions(this.physics.getAllRobotStates(), this.referee));
+    const positions = collectOnlineRobotPositions(this.physics.getAllRobotStates(), this.referee);
+    if (this.controlSource === 'mcu' && !this.providers.mcu.hasPose()) positions.delete(this.localRobotId);
+    this.referee.updateField(positions);
   }
 
   private syncCollidableRobotsToPhysics(): void {
@@ -1614,6 +1689,8 @@ export class WebLocalSession implements ISimulationSession {
     const localManifest = await this.registry.resolve(profileId);
     if (token !== this.transitionToken) return;
 
+    this.resetLocalControl();
+    if (robotId <= 0) this.controlSource = 'direct';
     this.arenaId = arenaId;
     this.venueId = venueId;
     this.isSpectator = robotId <= 0;
@@ -1636,7 +1713,6 @@ export class WebLocalSession implements ISimulationSession {
     this.ballistics.clear();
     this.lastShotSpeedByRobot.clear();
     this.clockIsolator.reset();
-    this.autoAimer.release();
 
     const roster = getRosterForArena(arenaId);
     const aliveOnlineIds = sortRobotIdsOfficial(
@@ -1668,11 +1744,6 @@ export class WebLocalSession implements ISimulationSession {
     this.programmaticCameraLock = null;
 
     this.fireCooldownSec = 0;
-    this.fireTriggerBufferSec = 0;
-    this.wasFirePrimaryHeld = false;
-    this.semiAutoAutoAimArmed = false;
-    this.pendingRuneMask = 0;
-    this.runeRetryClockSec = 0;
     this.propController.matchReset();
     this.wasPropsAnimating = false;
     this.lastPropNotifyWorldSec = -1;
@@ -1680,7 +1751,6 @@ export class WebLocalSession implements ISimulationSession {
     this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
     this.lastArmorHits = [];
-    this.externalChassisEnergy = null;
     this.lastPhysicsError = null;
     this.authoritativeMatchTick = null;
     if (this.reportPhysicsErrorsToStore) {
@@ -1707,6 +1777,7 @@ export class WebLocalSession implements ISimulationSession {
       customPkg ? { robotXml: customPkg.robotXml, collisionMeshes: customPkg.collisionMeshes } : undefined,
     );
     if (token !== this.transitionToken) return;
+    this.physics.setExternalLocalPose(null, this.controlSource === 'mcu');
 
     if (this.isSpectator) {
       this.physics.getFallbackWorld().removeRobot(primaryPhysicsId);
@@ -1763,17 +1834,9 @@ export class WebLocalSession implements ISimulationSession {
     const prevRobotId = this.localRobotId;
     const prevIsSpectator = this.isSpectator;
 
-    this.autoAimer.release();
-    this.lastAutoAim = null;
-    this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    if (nextIsSpectator && this.controlSource === 'mcu') this.setControlSource('direct');
+    else this.resetLocalControl();
     this.fireCooldownSec = 0;
-    this.fireTriggerBufferSec = 0;
-    this.wasFirePrimaryHeld = false;
-    this.semiAutoAutoAimArmed = false;
-    this.pendingRuneMask = 0;
-    this.runeRetryClockSec = 0;
-    this.setExternalLocalPose(null);
-    this.externalChassisEnergy = null;
     this.referee.clearCustomUiGraphics();
 
     if (nextIsSpectator) {
@@ -1802,6 +1865,8 @@ export class WebLocalSession implements ISimulationSession {
 
     const nextManifest = await this.registry.resolve(nextProfileId);
     if (this.disposed || token !== this.transitionToken) return;
+    // An old HIL packet can arrive while loading a replacement vehicle asynchronously.
+    if (this.providers.mcu.hasPose()) this.clearMcuHilPose();
     const currentPrevRobotId = this.localRobotId;
     const currentPrevIsSpectator = this.isSpectator;
     const existingAllStates = this.physics.getAllRobotStates();
@@ -1906,6 +1971,7 @@ export class WebLocalSession implements ISimulationSession {
     } else {
       this.physics.activateLocalRobot(nextRobotId, nextManifest, targetSpawn);
     }
+    this.physics.setExternalLocalPose(null, this.controlSource === 'mcu');
 
     const localRef = this.referee
       .getSnapshot()
@@ -1940,7 +2006,7 @@ export class WebLocalSession implements ISimulationSession {
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
   }
 
-  pushInput(input: DirectControlInput): void {
+  pushInput(input: DirectControlInput, sink?: ControlInputSink): void {
     const incomingMode = input.cameraMode;
     this.lastExternalInputCameraMode = incomingMode;
     let resolvedInput = input;
@@ -1957,7 +2023,8 @@ export class WebLocalSession implements ISimulationSession {
         this.programmaticCameraLock = null;
       }
     }
-    this.pendingInput = mergeDirectControlInput(this.pendingInput, resolvedInput);
+    const routed = this.providers[this.controlSource].routeInput(resolvedInput, sink);
+    this.pendingInput = mergeDirectControlInput(this.pendingInput, routed);
   }
 
   sendPlayerAction(action: PlayerActionKind, amount?: number): void {
@@ -2109,29 +2176,13 @@ export class WebLocalSession implements ISimulationSession {
     );
     const screenBlocked = Boolean(localRef && (localRef.screenBlockSeconds ?? 0) > 0);
 
-    // 3. Driving Mode Gate: ONLY Modes 1 (FPV) & 2 (TPV) while logged in, unblocked, and not in Settlement!
     const canDriveRobot =
+      this.controlSource === 'direct' &&
       !this.isSpectator &&
       this.localRobotId > 0 &&
       !screenBlocked &&
       stage !== MATCH_STAGE.Settlement &&
       (rawInput.cameraMode === 1 || rawInput.cameraMode === 2);
-    const basePhysicsInput = applyDrivingModeGate(rawInput, canDriveRobot);
-    // Enforce per-rail direct-control cutoffs (1:1 legacy ArenaSimulationHost + RobotHardware):
-    // - Chassis rail OFF: zero traction/spin/jump/boost while keeping gimbal aim if gimbal rail is ON.
-    // - Gimbal rail OFF: zero gimbal mouse look deltas and fold intent (actuator unpowered).
-    const physicsInput: ExtendedDirectControlInput = {
-      ...basePhysicsInput,
-      moveForward: powerPolicy.drivePowered ? basePhysicsInput.moveForward : 0,
-      moveRight: powerPolicy.drivePowered ? basePhysicsInput.moveRight : 0,
-      spinTop: powerPolicy.drivePowered ? basePhysicsInput.spinTop : false,
-      spinDirection: powerPolicy.drivePowered ? basePhysicsInput.spinDirection : 0,
-      jump: powerPolicy.drivePowered ? basePhysicsInput.jump : false,
-      jumpJustPressed: powerPolicy.drivePowered ? basePhysicsInput.jumpJustPressed : false,
-      boostCap: powerPolicy.drivePowered ? basePhysicsInput.boostCap : false,
-      gimbalYawDeltaRad: powerPolicy.gimbalPowered ? basePhysicsInput.gimbalYawDeltaRad : 0,
-      gimbalPitchDeltaRad: powerPolicy.gimbalPowered ? basePhysicsInput.gimbalPitchDeltaRad : 0,
-    };
     if (localRef) {
       this.physics.setChassisPowerLimit(
         this.localRobotId,
@@ -2147,27 +2198,21 @@ export class WebLocalSession implements ISimulationSession {
 
     // 4. Step PhysicsBridge (local robot at localRobotDtSec, remote robots at worldDtSec!)
     const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : 0;
-    const rawRemoteMotion = options?.remoteMotion ?? this.remoteMotionProvider?.();
-    const safeRemoteMotion =
-      rawRemoteMotion && rawRemoteMotion.length > 0 && activePhysicsId > 0
-        ? rawRemoteMotion.filter((t) => t.robotId !== activePhysicsId)
-        : rawRemoteMotion;
-    const physOut = this.physics.step(
-      activePhysicsId, this.localRobotId > 0 ? localRobotDtSec : 0, worldDtSec,
-      physicsInput, powerPolicy.powerLimitEnabled, powerPolicy.powerTripEnabled, safeRemoteMotion,
-    );
+    const remoteMotion = this.providers.remote.step({ localRobotId: activePhysicsId, remoteMotion: options?.remoteMotion });
+    const physOut = this.providers[this.controlSource].step({
+      physics: this.physics, robotId: activePhysicsId, localDtSec: localRobotDtSec, worldDtSec,
+      input: rawInput, canDrive: canDriveRobot, power: powerPolicy, remoteMotion,
+    });
     if (options?.measuredStepMs === undefined) {
       this.clockIsolator.recordStepDuration(physOut.measuredStepMs, worldDtSec);
     }
 
-    const localState = this.localRobotId > 0 ? this.physics.getRobotState(this.localRobotId) : null;
-    if (this.externalChassisEnergy && this.externalChassisEnergy.robotId === this.localRobotId) {
-      this.referee.setRobotChassisTelemetry(
-        this.localRobotId,
-        this.externalChassisEnergy.powerW,
-        this.externalChassisEnergy.capacitorRatio,
-      );
-    } else if (localState && this.localRobotId > 0) {
+    const localState = physOut.state;
+    if (physOut.telemetryExpired) {
+      this.physics.setExternalEnergy(null);
+      this.referee.clearCustomUiGraphics();
+    }
+    if (localState && this.localRobotId > 0) {
       this.referee.setRobotChassisTelemetry(
         this.localRobotId, localState.chassisPowerWatts, localState.superCapEnergyRatio,
       );
@@ -2413,12 +2458,8 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private buildMatchSnapshot(): WebMatchSnapshot {
-    const localEnergy =
-      !this.isSpectator && this.localRobotId > 0
-        ? (this.externalChassisEnergy && this.externalChassisEnergy.robotId === this.localRobotId
-            ? this.externalChassisEnergy
-            : this.physics.getLocalEnergyTelemetry(this.localRobotId))
-        : null;
+    const localEnergy = !this.isSpectator && this.localRobotId > 0
+      ? this.physics.getLocalEnergyTelemetry(this.localRobotId) : null;
     const rawBase = assembleWebMatchSnapshot(
       this.referee.getSnapshot(),
       this.lastAutoAimTelemetry,
@@ -2642,6 +2683,9 @@ export class WebLocalSession implements ISimulationSession {
    */
   stopArena(): void {
     this.transitionToken += 1;
+    this.resetLocalControl();
+    this.controlSource = 'direct';
+    this.providers.remote.reset();
     if (this.rafHandle !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafHandle);
       this.rafHandle = null;
@@ -2654,18 +2698,9 @@ export class WebLocalSession implements ISimulationSession {
     this.ballistics.clear();
     this.lastShotSpeedByRobot.clear();
     this.clockIsolator.reset();
-    this.autoAimer.release();
-    this.lastAutoAim = null;
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
     this.lastArmorHits = [];
-    this.externalChassisEnergy = null;
     this.fireCooldownSec = 0;
-    this.fireTriggerBufferSec = 0;
-    this.wasFirePrimaryHeld = false;
-    this.semiAutoAutoAimArmed = false;
-    this.pendingRuneMask = 0;
-    this.runeRetryClockSec = 0;
-    this.powerRuneKeyHeld = false;
     this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: 3 };
     this.lastExternalInputCameraMode = 3;
     this.programmaticCameraLock = null;
@@ -2681,6 +2716,8 @@ export class WebLocalSession implements ISimulationSession {
 
   dispose(): void {
     this.disposed = true;
+    this.resetLocalControl();
+    this.providers.remote.reset();
     if (this.rafHandle !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafHandle);
       this.rafHandle = null;

@@ -4,6 +4,10 @@ export * from './RobotManifestRegistry';
 export * from './RobotZipLoader';
 export * from './CameraStateMachine';
 export * from './WebLocalSession';
+export * from './control/RobotControlProvider';
+export * from './control/DirectControlProvider';
+export * from './control/McuHilControlProvider';
+export * from './control/RemotePeerControlProvider';
 
 export {
   AUTO_AIM_SENSOR_VERTICAL_RATIO,

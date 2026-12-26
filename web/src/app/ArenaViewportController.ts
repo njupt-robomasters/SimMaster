@@ -1,6 +1,6 @@
 import {
   MatchStage,
-  type ArenaId, type CameraMode, type ControlSource, type DirectControlInput, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
+  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
   type MatchSnapshot, type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
@@ -17,7 +17,7 @@ import { packSmicFrameInto } from '@/render/SmicPacker';
 import {
   computeMenuOrbitPose, getArenaPlayableBounds, RobotManifestRegistry, sampleArenaFloorZ,
   yawFromQuat as yawFromQuatZUp,
-  type AutoAimMode, type ChassisPriority, type PhysicsRobotState, type WeaponPriority,
+  type AutoAimMode, type ChassisPriority, type ControlInputSink, type WeaponPriority,
 } from '@/sim';
 import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
 import { useAppStore, type RobotCatalogEntry } from '@/store';
@@ -652,8 +652,6 @@ export class ArenaViewportController {
   private lastAppliedIndustrialKey = '';
   private smicPackBuffer: Uint8Array | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
-  private latestMcuHilPose: McuHilPosePayload | null = null;
-  private ignoreSeededLocalEnginePose = false;
   private robotPrewarmScheduled = false;
   private robotPrewarmTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly manifestRegistry = new RobotManifestRegistry();
@@ -665,7 +663,6 @@ export class ArenaViewportController {
   private lastVt13SendMs = 0;
   private lastVt13Signature = '';
   private mcuCaptureOverrideActive = false;
-  private lastMcuCutActive = false;
 
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
@@ -687,22 +684,25 @@ export class ArenaViewportController {
     this.loadedArenaKey = null;
     this.queuedArenaCommit = null;
     this.pendingVisualNotify = null;
-    this.ignoreSeededLocalEnginePose = false;
     this.robotPrewarmScheduled = false;
     this.callbacks.onVisualReadyKeyChange?.(null);
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
-    this.unsubMcuHilStatus =
-      this.runtime.localEngine?.onMcuHilStatus?.((status) => {
-        if (!status.running) this.clearLatestMcuHilPose();
-      }) ?? null;
+    this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.((status) => {
+      if (!status.running) this.clearLatestMcuHilPose();
+    }) ?? null;
+    this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
+      if (state.selectedRobotId !== previous.selectedRobotId || state.selectedProfileId !== previous.selectedProfileId ||
+          state.arenaId !== previous.arenaId || (previous.capabilities.localEngineConnected && !state.capabilities.localEngineConnected)) {
+        this.clearLatestMcuHilPose();
+      }
+      this.syncMcuInputCapturePolicy();
+    });
+    this.syncMcuInputCapturePolicy();
     const existingPose = this.runtime.localEngine?.getLatestMcuHilPose?.();
-    if (existingPose?.running && useAppStore.getState().controlSource === 'mcu') {
-      this.latestMcuHilPose = existingPose;
-    }
-    this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
+    if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
     this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
       if (this.disposed) return;
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
@@ -738,7 +738,6 @@ export class ArenaViewportController {
         }
       }
     });
-    this.syncMcuInputCapturePolicy();
     this.bindGameplaySfx();
     if (typeof document !== 'undefined') {
       this.onVisibilityChange = () => {
@@ -799,8 +798,7 @@ export class ArenaViewportController {
       this.robotPrewarmTimer = null;
     }
     this.robotPrewarmScheduled = false;
-    this.latestMcuHilPose = null;
-    this.ignoreSeededLocalEnginePose = false;
+    if (this.mcuCaptureOverrideActive) this.runtime.session.setControlSource('direct');
     this.prevMid360LinVel = null;
     this.lastVt13Signature = '';
     this.mcuCaptureOverrideActive = false;
@@ -1065,12 +1063,10 @@ export class ArenaViewportController {
 
   /** Clears any cached MCU HIL pose so stale RTF/pose never leaks across mode/robot switches. */
   clearLatestMcuHilPose(): void {
-    this.latestMcuHilPose = null;
-    this.ignoreSeededLocalEnginePose = true;
-    this.lastMcuCutActive = false;
-    this.runtime.session?.setExternalLocalPose?.(null);
-    this.runtime.session?.setExternalChassisEnergy?.(null);
-    this.runtime.session?.clearMcuCustomUiGraphics?.();
+    this.lastVt13Signature = '';
+    this.lastVt13SendMs = 0;
+    this.prevMid360LinVel = null;
+    this.runtime.session.clearMcuHilPose?.();
   }
 
   private syncMultiplayerSeatIfConnected(
@@ -1259,54 +1255,13 @@ export class ArenaViewportController {
       return;
     }
 
-    const isMcuControl =
-      st.controlSource === 'mcu' &&
-      st.selectedTeam !== 'spectator' &&
-      st.selectedRobotId > 0;
-    if (isMcuControl) {
-      this.syncMcuInputCapturePolicy();
-    }
+    const isMcuControl = this.mcuCaptureOverrideActive;
 
     const input = this.inputAdapter?.poll(dtSec, nowMs);
-    if (input) {
-      if (isMcuControl) {
-        const isDrivingCam = input.cameraMode === 1 || input.cameraMode === 2;
-        const isolatedInput: DirectControlInput = isDrivingCam
-          ? {
-              moveForward: 0,
-              moveRight: 0,
-              gimbalYawDeltaRad: 0,
-              gimbalPitchDeltaRad: 0,
-              firePrimary: false,
-              fireSecondary: false,
-              spinTop: false,
-              jump: false,
-              crouchOrFold: false,
-              boostCap: false,
-              cameraMode: input.cameraMode,
-              freeFlyUp: 0,
-              freeFlyFast: false,
-            }
-          : input;
-        this.runtime.session.pushInput(isolatedInput);
-        this.forwardMcuVt13Frame(nowMs, input, isDrivingCam);
-      } else {
-        this.runtime.session.pushInput(input);
-        if (this.runtime.localEngine.isConnected() && st.lease.isSelfActiveController) {
-          this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
-        }
-      }
-    }
-
-    const activeHilPose = this.getActiveMcuHilPose(st);
-    this.runtime.session.setExternalLocalPose(activeHilPose);
-
+    if (input) this.runtime.session.pushInput(input, this.controlInputSink);
     this.runtime.session.stepFrame(dtSec, this.runtime.isTestSlowdownEnabled() ? { measuredStepMs: 55 } : undefined);
-
-    let frame = this.runtime.session.getLatestRenderFrame();
-    if (activeHilPose) {
-      frame = this.applyAuthoritativeHilPoseToFrame(frame, activeHilPose, input?.cameraMode ?? frame.cameraMode);
-    }
+    const frame = this.runtime.session.getLatestRenderFrame();
+    const activeHilPose = isMcuControl ? this.runtime.session.getMcuHilTelemetry() : null;
 
     if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
       this.runtime.engineBridge.syncPropState(frame.props);
@@ -1364,174 +1319,39 @@ export class ArenaViewportController {
 
   private syncMcuInputCapturePolicy(): void {
     const st = useAppStore.getState();
-    if (st.controlSource !== 'mcu') {
-      this.clearLatestMcuHilPose();
-    }
     if (!this.inputAdapter) return;
-    const isMcuDriver =
-      st.screen === 'arena' &&
-      st.controlSource === 'mcu' &&
-      st.selectedTeam !== 'spectator' &&
-      st.selectedRobotId > 0;
-    if (isMcuDriver) {
-      this.mcuCaptureOverrideActive = true;
-      this.inputAdapter.setDriverContext({ allowDirectDrive: true, isMcuMode: true });
-    } else if (this.mcuCaptureOverrideActive) {
-      this.mcuCaptureOverrideActive = false;
+    const isMcuDriver = st.screen === 'arena' && st.controlSource === 'mcu' &&
+      st.selectedTeam !== 'spectator' && st.selectedRobotId > 0;
+    if (this.mcuCaptureOverrideActive !== isMcuDriver) {
+      this.mcuCaptureOverrideActive = isMcuDriver;
+      this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
+      this.lastVt13Signature = '';
+      this.prevMid360LinVel = null;
       this.inputAdapter.setDriverContext({
-        allowDirectDrive: st.lobbyRules.allowDirectControl,
-        isMcuMode: false,
+        allowDirectDrive: isMcuDriver || st.lobbyRules.allowDirectControl,
+        isMcuMode: isMcuDriver,
       });
     }
   }
 
-  private handleMcuHilPose(pose: McuHilPosePayload): void {
-    if (!pose.running) {
-      this.clearLatestMcuHilPose();
-      return;
-    }
-    this.ignoreSeededLocalEnginePose = false;
-    this.latestMcuHilPose = pose;
-
-    let refereeStateMutated = false;
-
-    if (pose.energy && typeof this.runtime.session.setExternalChassisEnergy === 'function') {
-      const capacityJ = Number.isFinite(pose.energy.capacityJ) && pose.energy.capacityJ > 0
-        ? pose.energy.capacityJ
-        : 2000;
-      const capacitorJ = Number.isFinite(pose.energy.capacitorJ) ? Math.max(0, pose.energy.capacitorJ) : 0;
-      const capRatio = capacityJ > 0 ? Math.max(0, Math.min(1, capacitorJ / capacityJ)) : 0;
-      const cutSeconds = Number.isFinite(pose.energy.cutSeconds) ? Math.max(0, pose.energy.cutSeconds) : 0;
-      this.runtime.session.setExternalChassisEnergy({
-        robotId: pose.robotId,
-        powerW: Number.isFinite(pose.energy.powerW) ? Math.max(0, pose.energy.powerW) : 0,
-        bufferJ: Number.isFinite(pose.energy.bufferJ) ? Math.max(0, pose.energy.bufferJ) : 60,
-        capacitorJ,
-        capacityJ,
-        capacitorRatio: capRatio,
-        cutSeconds,
-        capacitorEnabled: Boolean(pose.energy.capacitorEnabled),
-        limitEnabled: Boolean(pose.energy.limitEnabled),
-        limitW: Number.isFinite(pose.energy.limitW) ? Math.max(0, pose.energy.limitW) : 60,
-      });
-      const cutActive = cutSeconds > 0.05;
-      if (cutActive && !this.lastMcuCutActive) {
-        this.runtime.session.getRefereeEngine().applyChassisOverpower(pose.robotId);
-        refereeStateMutated = true;
+  private readonly controlInputSink: ControlInputSink = {
+    sendDirect: (input) => {
+      if (this.runtime.localEngine.isConnected() && useAppStore.getState().lease.isSelfActiveController) {
+        this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
       }
-      this.lastMcuCutActive = cutActive;
-    }
+    },
+    sendVt13: (input, driving) => this.forwardMcuVt13Frame(this.lastTickMs, input, driving),
+  };
 
-    if (Array.isArray(pose.customUiGraphics) && typeof this.runtime.session.setMcuCustomUiGraphics === 'function') {
-      this.runtime.session.setMcuCustomUiGraphics(pose.customUiGraphics);
-    }
-
-    if (Array.isArray(pose.shots) && pose.shots.length > 0) {
-      for (const shot of pose.shots) {
-        if (typeof this.runtime.session.applyMcuDischargedShot === 'function') {
-          if (this.runtime.session.applyMcuDischargedShot(pose.robotId, shot.origin, shot.velocity)) {
-            refereeStateMutated = true;
-          }
-        } else {
-          const ballistics = this.runtime.session.getBallisticsEngine();
-          const ammoType = pose.robotId % 100 === 1 ? '42mm' : '17mm';
-          const vx = shot.velocity?.x ?? 0;
-          const vy = shot.velocity?.y ?? 0;
-          const vz = shot.velocity?.z ?? 0;
-          const speed = Math.hypot(vx, vy, vz);
-          if (!Number.isFinite(speed) || speed <= 0.1) continue;
-          ballistics.spawnProjectile(
-            pose.robotId,
-            { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z },
-            { x: vx / speed, y: vy / speed, z: vz / speed },
-            speed,
-            ammoType,
-          );
-        }
-      }
-    }
-
-    if (refereeStateMutated) {
+  private handleMcuHilPose(pose: McuHilPosePayload, seed = false): void {
+    if (!this.mcuCaptureOverrideActive) return;
+    const st = useAppStore.getState();
+    if (pose.robotId !== st.selectedRobotId || pose.profileId !== st.selectedProfileId || pose.arenaId !== st.arenaId) return;
+    if (this.runtime.session.ingestMcuHilPose(pose, seed)) {
       const latestSnap = this.runtime.session.getLatestMatchSnapshot();
-      useAppStore.getState().setMatchSnapshot(latestSnap);
+      st.setMatchSnapshot(latestSnap);
       this.runtime.engineBridge.syncRefereeSnapshot(latestSnap, true);
     }
-  }
-
-  private getActiveMcuHilPose(st: ReturnType<typeof useAppStore.getState>): McuHilPosePayload | null {
-    if (st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
-      return null;
-    }
-    const pose =
-      this.latestMcuHilPose ??
-      (this.ignoreSeededLocalEnginePose ? null : this.runtime.localEngine?.getLatestMcuHilPose?.());
-    if (!pose || !pose.running) return null;
-    if (pose.robotId > 0 && pose.robotId !== st.selectedRobotId) return null;
-    if (pose.profileId && st.selectedProfileId && pose.profileId !== st.selectedProfileId) return null;
-    if (pose.arenaId && st.arenaId && pose.arenaId !== st.arenaId) return null;
-    return pose;
-  }
-
-  private applyAuthoritativeHilPoseToFrame(
-    frame: RenderFrameState,
-    pose: McuHilPosePayload,
-    cameraMode: CameraMode,
-  ): RenderFrameState {
-    const robots = frame.robots.map((r) =>
-      r.robotId === pose.robotId
-        ? {
-            ...r,
-            position: { ...pose.position },
-            orientation: { ...pose.orientation },
-            joints: { ...r.joints, ...pose.joints },
-            gimbalYawRad: pose.gimbalYawRad,
-            gimbalPitchRad: pose.gimbalPitchRad,
-          }
-        : r,
-    );
-
-    let mainCamera = frame.mainCamera;
-    let industrialCamera = frame.industrialCamera;
-    if (cameraMode === 1 || cameraMode === 2) {
-      const physState: PhysicsRobotState =
-        this.runtime.session.getPhysicsBridge().getRobotState(pose.robotId) ?? {
-          robotId: pose.robotId,
-          team: pose.robotId < 100 ? 'red' : 'blue',
-          profileId: pose.profileId,
-          position: { ...pose.position },
-          orientation: { ...pose.orientation },
-          linearVelocity: { ...pose.linearVelocity },
-          angularVelocity: { ...pose.angularVelocity },
-          gimbalWorldYawRad: pose.gimbalYawRad,
-          gimbalPitchRad: pose.gimbalPitchRad,
-          joints: { ...pose.joints },
-          isGrounded: pose.isGrounded,
-          isFolded: false,
-          legHeightM: 0.14,
-          chassisPowerWatts: 0,
-          superCapEnergyRatio: 1,
-          bufferEnergyJ: 60,
-          chassisCutSeconds: 0,
-        };
-      const manifest = this.manifestRegistry.getSync(pose.profileId);
-      const neutralCamInput: DirectControlInput = {
-        moveForward: 0, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
-        firePrimary: false, fireSecondary: false, spinTop: false, jump: false,
-        crouchOrFold: false, boostCap: false, cameraMode, freeFlyUp: 0, freeFlyFast: false,
-      };
-      const camOut = this.runtime.session
-        .getCameraStateMachine()
-        .update(0, neutralCamInput, physState, manifest, { isSpectator: false });
-      mainCamera = camOut.mainCamera;
-      industrialCamera = camOut.industrialCamera ?? industrialCamera;
-    }
-
-    return {
-      ...frame,
-      robots,
-      mainCamera,
-      ...(industrialCamera ? { industrialCamera } : {}),
-    };
   }
 
   private forwardMcuVt13Frame(
@@ -1636,14 +1456,8 @@ export class ArenaViewportController {
     const st = useAppStore.getState();
     const snap = this.runtime.session.getLatestMatchSnapshot();
     const perf = this.runtime.session.getPerformanceStats();
-    if (st.controlSource !== 'mcu') {
-      this.clearLatestMcuHilPose();
-    }
-    const isMcuDriver =
-      st.controlSource === 'mcu' &&
-      st.selectedTeam !== 'spectator' &&
-      st.selectedRobotId > 0;
-    const activeHilPose = isMcuDriver ? this.getActiveMcuHilPose(st) : null;
+    const isMcuDriver = this.mcuCaptureOverrideActive;
+    const activeHilPose = isMcuDriver ? this.runtime.session.getMcuHilTelemetry() : null;
     let effectivePerf: SimPerformanceStats;
     if (isMcuDriver) {
       if (activeHilPose) {
@@ -1674,6 +1488,7 @@ export class ArenaViewportController {
           error: null,
         });
       } else {
+        if (st.mcuRuntime.phase === 'running') st.resetMcuRuntime('starting');
         effectivePerf = {
           ...perf,
           localRobotTimeScale: 0,

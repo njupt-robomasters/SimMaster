@@ -28,6 +28,7 @@ import type {
   WorkerStateResponse,
   WorkerStepRequest,
 } from './mujoco.worker';
+import type { WorkerPropSyncRequest } from './mujocoWorkerTypes';
 import {
   ArenaBallisticsCollider,
   registerArenaBallisticsCollider,
@@ -136,6 +137,8 @@ export class PhysicsBridge {
   private lastWorkerStepMs = 0;
   private latestWorkerState: WorkerStateResponse | null = null;
   private externalLocalPose: ExternalLocalPose | null = null;
+  private externalDriveActive = false;
+  private externalEnergy: LocalChassisEnergySnapshot | null = null;
   private pendingWorkerOverpowerTripped = false;
   private pendingWorkerPushedObstacles: WorkerObstaclePush[] = [];
   private lastAuthoritativeRemoteIds = new Set<number>();
@@ -175,7 +178,7 @@ export class PhysicsBridge {
   }
 
   get engineBackend(): SimPerformanceStats['engineBackend'] {
-    if (this.externalLocalPose) return 'local-dotnet-mujoco';
+    if (this.externalDriveActive) return 'local-dotnet-mujoco';
     if (this.wasmReady) return 'mujoco-wasm';
     if (this.allowKinematicFallback) return 'fallback-kinematic';
     return 'mujoco-wasm';
@@ -255,21 +258,23 @@ export class PhysicsBridge {
     return this.latestWorkerState?.pitchPivotWorld;
   }
 
-  setExternalLocalPose(pose: ExternalLocalPose | null): void {
-    const previous = this.externalLocalPose;
+  setExternalLocalPose(pose: ExternalLocalPose | null, enabled = pose !== null): void {
     this.externalLocalPose = pose;
-    if (Boolean(previous) === Boolean(pose)) return;
+    if (enabled === this.externalDriveActive) return;
+    this.externalDriveActive = enabled;
+    if (!enabled) this.externalEnergy = null;
     this.latestWorkerState = null;
     this.pendingWorkerDtSec = 0;
     this.pendingWorkerJumpEdge = false;
     this.pendingWorkerOverpowerTripped = false;
     this.pendingWorkerPushedObstacles = [];
     this.discardInFlightState = this.workerBusy;
-    if (previous && this.enableWasmWorker && previous.robotId === this.localRobotId) {
+    const previous = !enabled && this.enableWasmWorker ? this.fallback.getRobotState(this.localRobotId) : null;
+    if (previous) {
       // Hand direct control back at the final HIL pose, even while the scene is compiling.
       const resume = {
         position: previous.position, yawRad: yawFromQuat(previous.orientation),
-        gimbalWorldYawRad: previous.gimbalYawRad, gimbalPitchRad: previous.gimbalPitchRad,
+        gimbalWorldYawRad: previous.gimbalWorldYawRad, gimbalPitchRad: previous.gimbalPitchRad,
       };
       if (this.wasmReady) this.postWorkerSpawnPose(resume);
       else this.pendingSpawnPoses.set(previous.robotId, resume);
@@ -308,7 +313,14 @@ export class PhysicsBridge {
     }
   }
 
+  setExternalEnergy(energy: LocalChassisEnergySnapshot | null): void {
+    this.externalEnergy = energy ? { ...energy } : null;
+  }
+
   getLocalEnergyTelemetry(robotId: number): LocalChassisEnergySnapshot | null {
+    if (this.externalDriveActive && robotId === this.localRobotId) {
+      return this.externalEnergy ? { ...this.externalEnergy } : null;
+    }
     const finiteOr = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
     if (this.wasmReady && this.latestWorkerState && robotId === this.localRobotId) {
       const ws = this.latestWorkerState;
@@ -490,6 +502,8 @@ export class PhysicsBridge {
     }
     this.localRobotId = robotId;
     this.externalLocalPose = null;
+    this.externalDriveActive = false;
+    this.externalEnergy = null;
     this.localManifest = manifest;
     this.localPowerLimitW = manifest.directDrive.powerLimit?.maxPowerW ?? 80;
     this.localExternalCutSeconds = 0;
@@ -543,6 +557,8 @@ export class PhysicsBridge {
     this.arenaCollider = null;
     this.activeArenaId = arenaId;
     this.externalLocalPose = null;
+    this.externalDriveActive = false;
+    this.externalEnergy = null;
     this.loadedArenaId = arenaId;
     this.loadedProfileId = localManifest.profileId;
     this.loadedCustomRobotXml = customPhysicsAssets?.robotXml ?? null;
@@ -638,13 +654,21 @@ export class PhysicsBridge {
     this.lastAuthoritativeRemoteIds = authoritativeRemoteIds;
 
     const external = this.externalLocalPose;
-    if (external && external.robotId === localRobotId) {
-      this.fallback.setGimbalAngles(localRobotId, external.gimbalYawRad, external.gimbalPitchRad);
-      this.fallback.setRobotPoseDirect(
-        localRobotId, external.position, external.orientation, external.joints,
-        external.linearVelocity, external.angularVelocity, { isGrounded: external.isGrounded },
-      );
+    if (this.externalDriveActive) {
+      if (external && external.robotId === localRobotId) {
+        this.fallback.setGimbalAngles(localRobotId, external.gimbalYawRad, external.gimbalPitchRad);
+        this.fallback.setRobotPoseDirect(
+          localRobotId, external.position, external.orientation, external.joints,
+          external.linearVelocity, external.angularVelocity, { isGrounded: external.isGrounded },
+        );
+      }
       this.fallback.stepRemoteRobotsOnly(localRobotId, worldDtSec, remoteMotion);
+      if (this.worker && this.wasmReady && !this.workerBusy && this.latestProps) {
+        const message: WorkerPropSyncRequest = {
+          type: 'sync-props', props: this.latestProps, requestId: this.activeLoadRequestId,
+        };
+        this.dispatchWorkerStep(message);
+      }
     } else if (this.wasmReady && this.worker) {
       // 1. Apply latest authoritative WASM pose/velocities/joints cleanly
       if (this.latestWorkerState) {
@@ -719,7 +743,6 @@ export class PhysicsBridge {
             localRobotId,
             authoritativeRemoteIds,
           );
-          this.workerBusy = true;
           const stepMsg: WorkerStepRequest = {
             type: 'step',
             dtSec: dispatchDtSec,
@@ -749,15 +772,7 @@ export class PhysicsBridge {
             props: this.latestProps,
             remoteObstacles,
           };
-          try {
-            this.worker.postMessage(stepMsg);
-          } catch (err) {
-            this.reportPhysicsError(
-              'WORKER_RUNTIME_ERROR',
-              err instanceof Error ? err.message : String(err),
-              this.activeArenaId,
-            );
-          }
+          this.dispatchWorkerStep(stepMsg);
         }
       }
     } else if (this.allowKinematicFallback) {
@@ -782,13 +797,23 @@ export class PhysicsBridge {
     }
 
     const localMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-    const measuredStepMs = this.wasmReady && !external ? Math.max(localMs, this.lastWorkerStepMs) : localMs;
+    const measuredStepMs = this.wasmReady && !this.externalDriveActive ? Math.max(localMs, this.lastWorkerStepMs) : localMs;
     return {
       localOverpowerTripped,
       measuredStepMs,
       engineBackend: this.engineBackend,
       physicsError: this.lastError,
     };
+  }
+
+  private dispatchWorkerStep(message: WorkerStepRequest | WorkerPropSyncRequest): void {
+    if (!this.worker) return;
+    this.workerBusy = true;
+    try {
+      this.worker.postMessage(message);
+    } catch (err) {
+      this.reportPhysicsError('WORKER_RUNTIME_ERROR', err instanceof Error ? err.message : String(err), this.activeArenaId);
+    }
   }
 
   getRobotState(robotId: number): PhysicsRobotState | null {
@@ -804,6 +829,14 @@ export class PhysicsBridge {
   }
 
   private applyAuthoritativeEnergyOverlay(state: PhysicsRobotState): PhysicsRobotState {
+    const energy = this.externalEnergy;
+    if (this.externalDriveActive && energy && state.robotId === this.localRobotId) {
+      return {
+        ...state,
+        chassisPowerWatts: energy.powerW, superCapEnergyRatio: energy.capacitorRatio,
+        bufferEnergyJ: energy.bufferJ, chassisCutSeconds: Math.max(this.localExternalCutSeconds, energy.cutSeconds),
+      };
+    }
     if (!this.wasmReady || !this.latestWorkerState || state.robotId !== this.localRobotId) {
       return state;
     }
@@ -843,6 +876,8 @@ export class PhysicsBridge {
     this.arenaCollider = null;
     this.activeArenaId = undefined;
     this.externalLocalPose = null;
+    this.externalDriveActive = false;
+    this.externalEnergy = null;
     this.loadedArenaId = null;
     this.loadedProfileId = null;
     this.loadedCustomRobotXml = null;
@@ -928,13 +963,18 @@ export class PhysicsBridge {
               );
             }
           }
+        } else if (msg.type === 'prop-transforms') {
+          if (msg.requestId !== this.activeLoadRequestId) return;
+          this.workerBusy = false;
+          this.discardInFlightState = false;
+          if (msg.dynamicPropTransforms) this.arenaCollider?.updateDynamicPropTransforms(msg.dynamicPropTransforms);
         } else if (msg.type === 'state') {
           this.workerBusy = false;
           this.lastWorkerStepMs = msg.stepDurationMs;
           if (msg.dynamicPropTransforms && this.arenaCollider) {
             this.arenaCollider.updateDynamicPropTransforms(msg.dynamicPropTransforms);
           }
-          if (this.discardInFlightState || this.externalLocalPose) {
+          if (this.discardInFlightState || this.externalDriveActive) {
             this.discardInFlightState = false;
           } else {
             this.latestWorkerState = msg;
