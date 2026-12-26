@@ -162,7 +162,7 @@ export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): Ma
     winReasonCode: Math.max(0, safeInt(snapshot.winReasonCode)),
     currentRound: Math.max(1, safeInt(snapshot.currentRound, 1)),
     totalRounds: Math.max(1, safeInt(snapshot.totalRounds, 1)),
-    muzzleSpeedMps: Math.max(0, safeFinite(snapshot.muzzleSpeedMps, 25)),
+    muzzleSpeedMps: Math.max(0, safeFinite(snapshot.muzzleSpeedMps, 0)),
     ...(snapshot.pausedFromStage !== undefined ? { pausedFromStage: safeInt(snapshot.pausedFromStage) } : {}),
     ...(snapshot.redDamageDealt !== undefined ? { redDamageDealt: Math.max(0, safeInt(snapshot.redDamageDealt)) } : {}),
     ...(snapshot.blueDamageDealt !== undefined ? { blueDamageDealt: Math.max(0, safeInt(snapshot.blueDamageDealt)) } : {}),

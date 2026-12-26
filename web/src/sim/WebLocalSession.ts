@@ -16,7 +16,7 @@ import {
 } from '@/contracts';
 import type { MatchTickMsg, PropPoseStateMsg } from '@/net/ProtoCodec';
 import { DEFAULT_ROBOT_PARAMETERS, type RobotManifest, type RobotParameters } from './types';
-import { clamp, yawFromQuat } from './math3d';
+import { clamp, lengthVec3, yawFromQuat } from './math3d';
 import { RobotManifestRegistry } from './RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
@@ -25,6 +25,7 @@ import {
 import { MATCH_STAGE, RefereeEngine2027, type RefereeEvent } from './referee/RefereeEngine2027';
 import {
   BallisticsEngine,
+  sampleDispersedVelocity,
   type ArmorHitEvent0x0206,
   type AutoAimSolution,
   type ProjectileAmmoType,
@@ -141,6 +142,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly shotFiredListeners = new Set<(shot: ProjectileInstance) => void>();
   private readonly armorHitListeners = new Set<(hit: ArmorHitEvent0x0206) => void>();
   private readonly overpowerTrippedListeners = new Set<(robotId: number) => void>();
+  private readonly lastShotSpeedByRobot = new Map<number, number>();
   private remoteMotionProvider: (() => readonly RemoteRobotMotionTarget[]) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
   private monotonicResetSequence = 0;
@@ -526,8 +528,9 @@ export class WebLocalSession implements ISimulationSession {
     const vx = Number.isFinite(velocity.x) ? velocity.x : 0;
     const vy = Number.isFinite(velocity.y) ? velocity.y : 0;
     const vz = Number.isFinite(velocity.z) ? velocity.z : 0;
-    const speed = Math.hypot(vx, vy, vz);
-    if (!Number.isFinite(speed) || speed <= 0.1) return null;
+    const rawSpeed = Math.hypot(vx, vy, vz);
+    if (!Number.isFinite(rawSpeed) || rawSpeed <= 0.1) return null;
+    const speed = Math.round(rawSpeed * 10000) / 10000;
 
     const isHeavy = robotId % 100 === 1;
     const ammoType: ProjectileAmmoType = isHeavy ? '42mm' : '17mm';
@@ -536,12 +539,15 @@ export class WebLocalSession implements ISimulationSession {
       protectHeat: false,
       measuredDischarge: true,
     });
+    if (robotId > 0) {
+      this.lastShotSpeedByRobot.set(robotId, speed);
+    }
 
     const shot = this.ballistics.spawnProjectile(
       robotId,
       { x: origin.x, y: origin.y, z: origin.z },
-      { x: vx / speed, y: vy / speed, z: vz / speed },
-      speed,
+      { x: vx / rawSpeed, y: vy / rawSpeed, z: vz / rawSpeed },
+      rawSpeed,
       ammoType,
     );
     shot.velocity = { x: vx, y: vy, z: vz };
@@ -564,6 +570,10 @@ export class WebLocalSession implements ISimulationSession {
     ammoType: ProjectileAmmoType;
   }): ProjectileInstance {
     const speed = Math.hypot(params.velocity.x, params.velocity.y, params.velocity.z);
+    const roundedSpeed = Math.round(speed * 10000) / 10000;
+    if (params.shooterId > 0 && Number.isFinite(roundedSpeed) && roundedSpeed > 0.1) {
+      this.lastShotSpeedByRobot.set(params.shooterId, roundedSpeed);
+    }
     const forward: Vec3Tuple =
       speed > 1e-6
         ? { x: params.velocity.x / speed, y: params.velocity.y / speed, z: params.velocity.z / speed }
@@ -576,6 +586,7 @@ export class WebLocalSession implements ISimulationSession {
       params.ammoType,
     );
     shot.velocity = { ...params.velocity };
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
     return shot;
   }
@@ -648,6 +659,7 @@ export class WebLocalSession implements ISimulationSession {
    * exact stage, clock, scores, HP, territories, zones, power rune, and monotonic `resetSequence`.
    */
   applyAuthoritativeMatchTick(tick: MatchTickMsg | null): void {
+    const prevStage = this.referee.currentStage;
     this.authoritativeMatchTick = tick;
     if (tick) {
       const preserveOnlineRobotId =
@@ -672,6 +684,9 @@ export class WebLocalSession implements ISimulationSession {
         }
       }
       this.referee.hydrateFromMatchTick(tick, { preserveOnlineRobotId });
+      if (prevStage !== MATCH_STAGE.InProgress && tick.stage === MATCH_STAGE.InProgress) {
+        this.clearRecordedShotSpeeds();
+      }
       if (typeof tick.resetSequence === 'number' && Number.isSafeInteger(tick.resetSequence)) {
         this.monotonicResetSequence = Math.max(this.monotonicResetSequence, tick.resetSequence);
       }
@@ -768,6 +783,7 @@ export class WebLocalSession implements ISimulationSession {
     if (this.isSpectator && robotId > 0 && (this.camera.currentMode === 1 || this.camera.currentMode === 2)) {
       this.spectatorCamera.recordAttachment(false, robotId, this.camera.currentMode);
     }
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
 
   getArenaPropController(): ArenaPropController {
@@ -1125,6 +1141,7 @@ export class WebLocalSession implements ISimulationSession {
       this.placeRobotAtSpawn(resolvedTarget, true);
       this.syncOnlinePositions();
     } else if (normalizedAction === 'reset_robot' || normalizedAction === 'reset-robot') {
+      this.lastShotSpeedByRobot.delete(resolvedTarget);
       this.referee.resetRobot(resolvedTarget, { isPilotedPlayer: this.pilotedRobotIds.has(resolvedTarget) });
       if (!this.referee.getRobotInternal(resolvedTarget)?.isOnline) {
         this.physics.getFallbackWorld().removeRobot(resolvedTarget);
@@ -1191,8 +1208,23 @@ export class WebLocalSession implements ISimulationSession {
     this.notifyArenaPropListeners();
   }
 
+  private clearRecordedShotSpeeds(): void {
+    this.lastShotSpeedByRobot.clear();
+    this.referee.clearRecordedShotSpeeds();
+  }
+
+  private resolveRobotLastShotSpeed(robotId: number, fallbackSpeed?: number): number {
+    if (this.lastShotSpeedByRobot.has(robotId)) {
+      return this.lastShotSpeedByRobot.get(robotId) ?? 0;
+    }
+    return typeof fallbackSpeed === 'number' && Number.isFinite(fallbackSpeed) && fallbackSpeed > 0
+      ? fallbackSpeed
+      : 0;
+  }
+
   private resetTransientFieldRuntime(clearPropOverrides: boolean): void {
     this.ballistics.clear();
+    this.clearRecordedShotSpeeds();
     this.autoAimer.release();
     this.lastAutoAim = null;
     this.lastAutoAimTelemetry = this.autoAimer.telemetry;
@@ -1255,6 +1287,7 @@ export class WebLocalSession implements ISimulationSession {
     this.observedRobotId = res.targetRobotId;
     this.camera.setMode(res.targetMode);
     this.pendingInput.cameraMode = res.targetMode;
+    this.latestMatchSnapshot = this.buildMatchSnapshot();
     return true;
   }
 
@@ -1335,6 +1368,7 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     this.ballistics.clear();
+    this.lastShotSpeedByRobot.clear();
     this.clockIsolator.reset();
     this.autoAimer.release();
 
@@ -1448,6 +1482,8 @@ export class WebLocalSession implements ISimulationSession {
 
     if (nextIsSpectator) {
       if (prevRobotId > 0) {
+        this.lastShotSpeedByRobot.delete(prevRobotId);
+        this.referee.clearRecordedShotSpeeds(prevRobotId);
         this.pilotedRobotIds.delete(prevRobotId);
         this.referee.setRobotOnline(prevRobotId, false);
         this.physics.getFallbackWorld().removeRobot(prevRobotId);
@@ -1471,6 +1507,8 @@ export class WebLocalSession implements ISimulationSession {
         : null;
 
     if (prevRobotId > 0 && prevRobotId !== nextRobotId) {
+      this.lastShotSpeedByRobot.delete(prevRobotId);
+      this.referee.clearRecordedShotSpeeds(prevRobotId);
       this.pilotedRobotIds.delete(prevRobotId);
       this.referee.setRobotOnline(prevRobotId, false);
       this.physics.getFallbackWorld().removeRobot(prevRobotId);
@@ -1862,17 +1900,30 @@ export class WebLocalSession implements ISimulationSession {
       autoAimFireAllowed
     ) {
       const isHeavy = this.localRobotId % 100 === 1;
-      const speed = resolveMuzzleSpeedMps(isHeavy, this.parameters);
-      const perm = this.referee.tryFire(this.localRobotId, speed, {
+      const nominalSpeed = resolveMuzzleSpeedMps(isHeavy, this.parameters);
+      const sampledVelocity = sampleDispersedVelocity(
+        camOut.mounts.muzzleForward,
+        nominalSpeed,
+        this.parameters,
+        this.rng,
+      );
+      // 1:1 native RoomCombat.cs:453 — round actual sampled speed to 4 decimals before referee check/recording.
+      const actualSpeedMps = Math.round(lengthVec3(sampledVelocity) * 10000) / 10000;
+      const perm = this.referee.tryFire(this.localRobotId, actualSpeedMps, {
         heavy: isHeavy,
         protectHeat: this.parameters.directControlHeatProtectionEnabled,
       });
       if (perm.allowed) {
         this.fireTriggerBufferSec = 0;
+        this.lastShotSpeedByRobot.set(this.localRobotId, actualSpeedMps);
         const spawnedShot = this.ballistics.spawnProjectile(
-          this.localRobotId, camOut.mounts.muzzlePosition, camOut.mounts.muzzleForward,
-          speed, isHeavy ? '42mm' : '17mm', this.parameters, this.rng,
+          this.localRobotId,
+          camOut.mounts.muzzlePosition,
+          sampledVelocity,
+          actualSpeedMps,
+          isHeavy ? '42mm' : '17mm',
         );
+        spawnedShot.velocity = { ...sampledVelocity };
         for (const listener of this.shotFiredListeners) {
           try { listener(spawnedShot); } catch { /* isolate */ }
         }
@@ -1924,12 +1975,28 @@ export class WebLocalSession implements ISimulationSession {
             ? this.externalChassisEnergy
             : this.physics.getLocalEnergyTelemetry(this.localRobotId))
         : null;
-    const base = assembleWebMatchSnapshot(
+    const rawBase = assembleWebMatchSnapshot(
       this.referee.getSnapshot(),
       this.lastAutoAimTelemetry,
       this.localRobotId,
       localEnergy,
     );
+    const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
+    const enrichedBaseRobots = rawBase.robots.map((r) => ({
+      ...r,
+      lastShotSpeedMps: this.resolveRobotLastShotSpeed(r.robotId, r.lastShotSpeedMps),
+    }));
+    const viewedRobotBase =
+      viewedRobotId > 0 ? enrichedBaseRobots.find((r) => r.robotId === viewedRobotId) : undefined;
+    const resolvedMuzzleSpeedMps =
+      viewedRobotId > 0
+        ? (viewedRobotBase?.lastShotSpeedMps ?? this.lastShotSpeedByRobot.get(viewedRobotId) ?? 0)
+        : 0;
+    const base: WebMatchSnapshot = {
+      ...rawBase,
+      robots: enrichedBaseRobots,
+      muzzleSpeedMps: resolvedMuzzleSpeedMps,
+    };
     const tick = this.authoritativeMatchTick;
     if (!tick) return base;
 

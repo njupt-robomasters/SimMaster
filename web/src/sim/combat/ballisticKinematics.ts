@@ -260,7 +260,9 @@ export function sampleDispersedVelocity(
     ? clamp(params.projectileSpeedRangeMps, 0, 5.0)
     : 0;
   const speedSigma = clampedRange / 6.0;
-  const distanceM = clamp(Math.round(params.dispersionDistanceM), 0, 20);
+  const distanceM = Number.isFinite(params.dispersionDistanceM)
+    ? clamp(Math.round(params.dispersionDistanceM), 0, 20)
+    : 0;
   const angleSigma = distanceM === 0 ? 0 : Math.atan(0.0675 / distanceM) / 3.0;
 
   let speed = nominalSpeedMps;

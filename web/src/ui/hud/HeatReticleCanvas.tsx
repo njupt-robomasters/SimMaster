@@ -205,7 +205,7 @@ export function formatReticleTelemetry(
 ): ReticleTelemetryDisplay {
   const validSpeed = Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0;
   const overspeed = validSpeed && muzzleSpeedMps > RM_17MM_SPEED_LIMIT_MPS + 0.001;
-  const speedText = validSpeed ? muzzleSpeedMps.toFixed(1) : '0.0';
+  const speedText = validSpeed ? muzzleSpeedMps.toFixed(1) : '-';
   const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
   const reserveValue = isMatchFinished ? 0 : Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
 

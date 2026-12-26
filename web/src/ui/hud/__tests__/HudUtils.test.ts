@@ -985,9 +985,9 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(hiddenEyeHtml).toContain('data-hidden-gold-eye="blue"');
     expect(hiddenEyeHtml).not.toContain('>—<');
 
-    // 3. FPV Reticle telemetry: 0.0 default speed, always 允许发弹量 (never 欠弹量), green +N reserve
+    // 3. FPV Reticle telemetry: '-' default speed when unfired/reset, always 允许发弹量 (never 欠弹量), green +N reserve
     const idleReticle = formatReticleTelemetry(makeRobot({ ammoRemaining: -12, ammoReserve: 1000 }), 0);
-    expect(idleReticle.speedText).toBe('0.0');
+    expect(idleReticle.speedText).toBe('-');
     expect(idleReticle.ammoLabel).toBe('允许发弹量');
     expect(idleReticle.ammoText).toBe('-12');
     expect(idleReticle.ammoAlert).toBe(true);

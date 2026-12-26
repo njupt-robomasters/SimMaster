@@ -68,6 +68,8 @@ export interface MatchRobotSnapshot {
   isRedCardEjected: boolean;
   yellowCards: number;
   screenBlockSeconds?: number;
+  /** Last sampled projectile muzzle speed (m/s) fired by this robot; 0 / omitted when unfired or after reset. */
+  lastShotSpeedMps?: number;
   inSupplyZone: boolean;
   damageDealt: number;
   kills: number;

@@ -671,4 +671,28 @@ describe('Wave 6C Sweep A — Hit Direction Azimuth, Outpost 1000 HP Seed, BigMa
     expect(recorder.ctx.arc).toHaveBeenCalled();
     expect(recorder.texts.map((t) => t.text)).toEqual(['3', '3']);
   });
+
+  it('draws a single dash (-) for 射击初速度 on HeatReticleCanvas when unfired or reset (muzzleSpeedMps <= 0)', () => {
+    const recorder = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+    Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
+
+    mountElement(
+      React.createElement(HeatReticleCanvas, {
+        robot: makeRobot({ ammoRemaining: 50, ammoReserve: 0 }),
+        muzzleSpeedMps: 0,
+        visible: true,
+        showOuterArcs: true,
+      }),
+    );
+
+    expect(recorder.texts.map((t) => t.text)).toEqual([
+      '射击初速度',
+      '-',
+      '允许发弹量',
+      '50',
+    ]);
+    expect(recorder.texts[1].fillStyle).toBe(RETICLE_VALUE_COLOR);
+  });
 });

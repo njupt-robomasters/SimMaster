@@ -242,6 +242,11 @@ export function resetRobotToRuleDefaultsState(
   fresh.forcedLogin = false;
   state.robots.set(robotId, fresh);
 
+  if (state.lastShooterRobotId === robotId) {
+    state.lastMuzzleSpeedMps = 0;
+    state.lastShooterRobotId = null;
+  }
+
   state.crossings.delete(robotId);
   state.lastCard.delete(robotId);
   state.roadCooldown.delete(robotId);
