@@ -36,6 +36,11 @@ const SettingsOverlay = lazy(loadSettingsOverlay);
 const OscilloscopeOverlay = lazy(() =>
   import('@/ui/panels/OscilloscopeOverlay').then((m) => ({ default: m.OscilloscopeOverlay })),
 );
+const PositionIndicatorsOverlay = lazy(() =>
+  import('@/ui/panels/PositionIndicatorsOverlay').then((m) => ({
+    default: m.PositionIndicatorsOverlay,
+  })),
+);
 const Vt13Overlay = lazy(() =>
   import('@/ui/panels/Vt13Overlay').then((m) => ({ default: m.Vt13Overlay })),
 );
@@ -79,6 +84,9 @@ type DesktopShellUpdateBridge = {
 
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
+  const isLoggedInRobot = useAppStore(
+    (s) => s.selectedTeam !== 'spectator' && s.selectedRobotId > 0,
+  );
   const isMcuVt13DockEligible = useAppStore(
     (s) =>
       s.screen === 'arena' &&
@@ -259,6 +267,12 @@ function SimMasterShell() {
       }
 
       // Priority 4: z-40 non-blocking diagnostic windows
+      if (st.openOverlays.positionIndicators) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        st.closeOverlay('positionIndicators');
+        return;
+      }
       if (st.openOverlays.oscilloscope) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -364,6 +378,7 @@ function SimMasterShell() {
         st.openOverlays.settings ||
         st.openOverlays.playerSettings ||
         st.openOverlays.oscilloscope ||
+        st.openOverlays.positionIndicators ||
         st.openOverlays.vt13 ||
         st.openOverlays.identityModal ||
         st.openOverlays.touchEditor
@@ -484,8 +499,9 @@ function SimMasterShell() {
           />
         )}
         {openOverlays.identityModal && <IdentityModal />}
-        {(openOverlays.vt13 || isMcuVt13DockEligible) && <Vt13Overlay />}
-        {openOverlays.oscilloscope && <OscilloscopeOverlay />}
+        {(openOverlays.vt13 || isMcuVt13DockEligible) && isLoggedInRobot && <Vt13Overlay />}
+        {openOverlays.oscilloscope && isLoggedInRobot && <OscilloscopeOverlay />}
+        {openOverlays.positionIndicators && isLoggedInRobot && <PositionIndicatorsOverlay />}
         {openOverlays.touchEditor && (
           <TouchLayoutEditor
             open={openOverlays.touchEditor}

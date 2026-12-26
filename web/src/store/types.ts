@@ -110,6 +110,7 @@ export type OverlayId =
   | 'settings'
   | 'playerSettings'
   | 'oscilloscope'
+  | 'positionIndicators'
   | 'vt13'
   | 'touchEditor'
   | 'identityModal'

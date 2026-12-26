@@ -17,6 +17,7 @@ import {
   projectRobotMarkersTo2D,
 } from '@/ui/hud/Robot3dMarkerOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
+import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
 import {
   ROBOT_ORIGIN_MARKER_ID,
   clearMarkers,
@@ -524,11 +525,9 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     // Zero chamfer clip-path polygon anywhere inside OscilloscopeOverlay
     expect(container.innerHTML).not.toContain('polygon(');
 
-    // Strictly 2 tabs — zero peripheral tab
-    const tabs = Array.from(container.querySelectorAll('[data-scope-tab]')).map((el) =>
-      el.textContent?.trim(),
-    );
-    expect(tabs).toEqual(['实时波形', '3D 位置指示']);
+    // Standalone OscilloscopeOverlay — zero tab switcher or peripheral tab
+    expect(container.querySelectorAll('[data-scope-tab]')).toHaveLength(0);
+    expect(container.textContent).not.toContain('3D 位置指示');
     expect(container.textContent).not.toContain('外设与链路');
 
     // Verify 3-column layout DOM order: Left sidebar -> Center plot -> Right added-signals manager
@@ -1178,11 +1177,12 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(parseFloat(scopeEl.style.height)).toBe(380);
   });
 
-  it('switches to Tab 2 (3D 位置指示), organizes 3 clean categories (裁判系统/电机与机构/电控与传感), keeps unchecked rows compact, expands 6-DOF pose when checked, and remembers selection across close/reopen', () => {
+  it('renders standalone PositionIndicatorsOverlay (3D 位置指示), organizes 3 clean categories (裁判系统/电机与机构/电控与传感), keeps unchecked rows compact, expands 6-DOF pose when checked, and remembers selection across close/reopen', () => {
     act(() => {
-      root.render(<OscilloscopeOverlay isOpen defaultTab="indicators" />);
+      root.render(<PositionIndicatorsOverlay isOpen />);
     });
 
+    expect(container.querySelector('[data-position-indicators-view]')).toBeTruthy();
     expect(container.querySelector('[data-scope-3d-marker-tab]')).toBeTruthy();
 
     // Verify 3 clean categories in order
@@ -1252,14 +1252,14 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     expect(poseBlock.textContent).toContain('Pitch');
     expect(poseBlock.textContent).toContain('Yaw');
 
-    // Close & reopen Oscilloscope -> remembers checked camera AND robot origin toggle!
+    // Close & reopen PositionIndicatorsOverlay -> remembers checked camera AND robot origin toggle!
     act(() => {
-      root.render(<OscilloscopeOverlay isOpen={false} defaultTab="indicators" />);
+      root.render(<PositionIndicatorsOverlay isOpen={false} />);
     });
     expect(container.querySelector('[data-scope-3d-marker-tab]')).toBeNull();
 
     act(() => {
-      root.render(<OscilloscopeOverlay isOpen defaultTab="indicators" />);
+      root.render(<PositionIndicatorsOverlay isOpen />);
     });
     expect(
       container.querySelector('[data-marker-origin-toggle]')?.getAttribute('aria-checked'),

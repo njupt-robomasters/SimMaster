@@ -462,7 +462,10 @@ export class SpectatorCameraStateMachine {
       };
     }
 
-    if (aliveOnlineRobotIdsOrdered.length === 0) {
+    if (
+      currentObservedRobotId <= 0 ||
+      !aliveOnlineRobotIdsOrdered.includes(currentObservedRobotId)
+    ) {
       return {
         allowed: false,
         targetMode: currentMode,
@@ -472,17 +475,11 @@ export class SpectatorCameraStateMachine {
       };
     }
 
-    const chosen =
-      currentObservedRobotId > 0 && aliveOnlineRobotIdsOrdered.includes(currentObservedRobotId)
-        ? currentObservedRobotId
-        : this.lastAttachedRobotId !== null && aliveOnlineRobotIdsOrdered.includes(this.lastAttachedRobotId)
-          ? this.lastAttachedRobotId
-          : aliveOnlineRobotIdsOrdered[0];
-    this.recordAttachment(false, chosen, nextMode);
+    this.recordAttachment(false, currentObservedRobotId, nextMode);
     return {
       allowed: true,
       targetMode: nextMode,
-      targetObservedRobotId: chosen,
+      targetObservedRobotId: currentObservedRobotId,
       clearCardSelection: false,
       resetTpvOrbit: nextMode === 2,
     };

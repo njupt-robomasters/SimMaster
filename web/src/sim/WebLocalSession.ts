@@ -229,8 +229,12 @@ export class WebLocalSession implements ISimulationSession {
       this.observedRobotId = this.isSpectator ? 0 : this.localRobotId;
     }
 
-    const initialCameraMode: CameraMode =
+    const rawInitialCameraMode: CameraMode =
       options.initialCameraMode ?? (this.isSpectator ? 3 : 1);
+    const initialCameraMode: CameraMode =
+      this.isSpectator && (rawInitialCameraMode === 1 || rawInitialCameraMode === 2)
+        ? 3
+        : rawInitialCameraMode;
     this.camera.configureArena(this.arenaId, initialCameraMode);
     this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: initialCameraMode };
     this.lastExternalInputCameraMode = initialCameraMode;
@@ -751,8 +755,35 @@ export class WebLocalSession implements ISimulationSession {
       }
     }
     this.syncCollidableRobotsToPhysics();
+    this.reconcileSpectatorCamera();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+  }
+
+  private isRobotOnlineForCamera(robotId: number): boolean {
+    if (!Number.isInteger(robotId) || robotId <= 0) return false;
+    const tickRobot = this.authoritativeMatchTick?.robots?.find((r) => r.robotId === robotId);
+    if (tickRobot !== undefined) {
+      return Boolean(tickRobot.online);
+    }
+    return Boolean(this.referee.getRobotInternal(robotId)?.isOnline);
+  }
+
+  private reconcileSpectatorCamera(): void {
+    if (!this.isSpectator) return;
+    if (this.observedRobotId > 0 && !this.isRobotOnlineForCamera(this.observedRobotId)) {
+      this.observedRobotId = 0;
+      if (this.camera.currentMode === 1 || this.camera.currentMode === 2) {
+        this.camera.setMode(3);
+        this.pendingInput.cameraMode = 3;
+      }
+    } else if (
+      this.observedRobotId <= 0 &&
+      (this.camera.currentMode === 1 || this.camera.currentMode === 2)
+    ) {
+      this.camera.setMode(3);
+      this.pendingInput.cameraMode = 3;
+    }
   }
 
   getObservedRobotId(): number {
@@ -774,6 +805,16 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setCameraMode(mode: CameraMode): void {
+    if (this.isSpectator) {
+      if (mode === 1 || mode === 2) {
+        if (!this.isRobotOnlineForCamera(this.observedRobotId)) {
+          this.reconcileSpectatorCamera();
+          return;
+        }
+      } else {
+        this.observedRobotId = 0;
+      }
+    }
     this.camera.setMode(mode);
     this.pendingInput.cameraMode = mode;
     if (this.lastExternalInputCameraMode !== mode) {
@@ -823,9 +864,12 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   setObservedRobotId(robotId: number): void {
-    this.observedRobotId = robotId;
-    if (this.isSpectator && robotId > 0 && (this.camera.currentMode === 1 || this.camera.currentMode === 2)) {
-      this.spectatorCamera.recordAttachment(false, robotId, this.camera.currentMode);
+    if (this.isSpectator && robotId > 0 && !this.isRobotOnlineForCamera(robotId)) {
+      return;
+    }
+    this.observedRobotId = robotId > 0 ? robotId : 0;
+    if (this.isSpectator && this.observedRobotId > 0 && (this.camera.currentMode === 1 || this.camera.currentMode === 2)) {
+      this.spectatorCamera.recordAttachment(false, this.observedRobotId, this.camera.currentMode);
     }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
@@ -1129,6 +1173,7 @@ export class WebLocalSession implements ISimulationSession {
       this.syncAuthoritativeTickRobotPresence(robotId, false, Boolean(refRobot?.participated));
     }
     this.syncOnlinePositions();
+    this.reconcileSpectatorCamera();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
   }
@@ -1241,6 +1286,7 @@ export class WebLocalSession implements ISimulationSession {
 
     if (changed) {
       this.syncOnlinePositions();
+      this.reconcileSpectatorCamera();
       this.latestMatchSnapshot = this.buildMatchSnapshot();
       this.latestRenderFrame = this.buildRenderFrame(Date.now());
     }
@@ -1406,6 +1452,7 @@ export class WebLocalSession implements ISimulationSession {
       );
     }
     this.syncCollidableRobotsToPhysics();
+    this.reconcileSpectatorCamera();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
     this.notifyArenaPropListeners();
@@ -1600,8 +1647,14 @@ export class WebLocalSession implements ISimulationSession {
       aliveOnlineIds,
     );
     this.observedRobotId = this.isSpectator ? switchRes.targetObservedRobotId : this.localRobotId;
-    const initialMode: CameraMode =
+    const rawInitialMode: CameraMode =
       initialCameraMode ?? (this.isSpectator ? switchRes.targetMode : 1); // 1=FPV for player, 3=Broadcast for spectator
+    const initialMode: CameraMode =
+      this.isSpectator &&
+      (rawInitialMode === 1 || rawInitialMode === 2) &&
+      !this.isRobotOnlineForCamera(this.observedRobotId)
+        ? 3
+        : rawInitialMode;
     this.camera.setOrbitMenuActive(false);
     this.camera.configureArena(arenaId, initialMode);
     this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: initialMode };
@@ -1981,6 +2034,20 @@ export class WebLocalSession implements ISimulationSession {
     if (this.disposed || realDtSec <= 0 || !Number.isFinite(realDtSec)) return;
 
     const rawInput = consumePendingDirectInput(this.pendingInput);
+    if (this.isSpectator) {
+      this.reconcileSpectatorCamera();
+      if (
+        (rawInput.cameraMode === 1 || rawInput.cameraMode === 2) &&
+        !this.isRobotOnlineForCamera(this.observedRobotId)
+      ) {
+        const fallbackMode: CameraMode =
+          this.camera.currentMode === 4 || this.camera.currentMode === 5
+            ? this.camera.currentMode
+            : 3;
+        rawInput.cameraMode = fallbackMode;
+        this.pendingInput.cameraMode = fallbackMode;
+      }
+    }
 
     // Official Match Pause freezes simulation (physics, referee, ballistics, props, firing)
     // while keeping camera navigation responsive for Broadcast / TopDown / FreeFly inspection.

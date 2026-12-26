@@ -532,9 +532,48 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     });
     const popup = playerContainer.querySelector<HTMLElement>('[data-robot-hover-popup]')!;
     expect(popup).not.toBeNull();
-    expect(popup.querySelector('[data-hover-unoccupied="true"]')?.textContent).toContain('未登录（空闲席位）');
+    const unocc = popup.querySelector<HTMLElement>('[data-hover-unoccupied="true"]');
+    expect(unocc?.textContent).toBe('暂无操作手');
+    expect(unocc?.className).not.toContain('border');
+    expect(popup.textContent).not.toContain('未登录（空闲席位）');
+    expect(popup.querySelector('[data-hover-seat-status]')?.textContent).toBe('空闲');
     expect(popup.querySelector('[data-hover-copy-uid]')).toBeNull();
     expect(popup.querySelector('[data-hover-referee-telemetry]')).toBeNull();
+
+    act(() => {
+      root!.unmount();
+    });
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+
+    // Host/Spectator hovering unoccupied Blue 6 goes straight from header (`空闲`) to stats with ZERO unoccupied box
+    const specContainer = mount(
+      React.createElement(TopScoreboardBar, {
+        snapshot,
+        viewerTeam: 'spectator',
+        localRobotId: null,
+        isSpectator: true,
+        canManageRoom: true,
+        membersByRobotId,
+        renderStats: TEST_RENDER_STATS,
+        perf: TEST_PERF,
+        collapsed: false,
+        onToggleCollapse: () => {},
+      }),
+    );
+    const specBlue6Card = specContainer.querySelector<HTMLButtonElement>('[data-roster-card="106"]')!;
+    act(() => {
+      specBlue6Card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    const specPopup = specContainer.querySelector<HTMLElement>('[data-robot-hover-popup]')!;
+    expect(specPopup).not.toBeNull();
+    expect(specPopup.querySelector('[data-hover-seat-status]')?.textContent).toBe('空闲');
+    expect(specPopup.querySelector('[data-hover-unoccupied]')).toBeNull();
+    expect(specPopup.textContent).not.toContain('未登录（空闲席位）');
+    const telemetry = specPopup.querySelector<HTMLElement>('[data-hover-referee-telemetry="true"]');
+    expect(telemetry).not.toBeNull();
+    expect(telemetry!.className).not.toContain('border-t');
   });
 
   it('clamps hover card horizontally inside the viewport for left/right edge robots and formats offline/connecting/unreachable states cleanly', () => {

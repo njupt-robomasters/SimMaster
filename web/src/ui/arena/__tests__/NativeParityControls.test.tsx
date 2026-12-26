@@ -11,7 +11,7 @@ import { QuickGraphicsPopover } from '../QuickGraphicsPopover';
 import { PlayerSettingsPanelView } from '../PlayerSettingsPanelView';
 import { QuickSimPopover } from '../QuickSimPopover';
 import { AlgorithmPeripheralsSection } from '../AlgorithmPeripheralsSection';
-import { clearMarkers, getSelectedMarkerIds } from '@/ui/panels/oscilloscope/markerSelectionStore';
+import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -214,8 +214,7 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(startHilSpy).not.toHaveBeenCalled();
   });
 
-  it('5. AlgorithmPeripheralsSection renders 定位 buttons (camera & lidar) and USB 串口 dialout hint + copy command + mount error', () => {
-    const locateSpy = vi.fn();
+  it('5. AlgorithmPeripheralsSection omits 定位 buttons (camera & lidar) and renders USB 串口 dialout hint + copy command + mount error', () => {
     const copySpy = vi.fn();
     const writeTextSpy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -236,23 +235,15 @@ describe('Native Parity UI & Controls Suite', () => {
         unlocked
         profileId="wheel_leg"
         onConfigure={() => {}}
-        onLocateSensor={locateSpy}
         onCopyNotice={copySpy}
       />,
     );
 
-    const camLocate = container.querySelector<HTMLButtonElement>('[data-sensor-locate-btn="camera"]');
-    const lidarLocate = container.querySelector<HTMLButtonElement>('[data-sensor-locate-btn="lidar"]');
-    expect(camLocate?.textContent?.trim()).toBe('定位');
-    expect(lidarLocate?.textContent?.trim()).toBe('定位');
-
-    click(camLocate);
-    expect(locateSpy).toHaveBeenCalledWith('camera', true);
-    expect(Array.from(getSelectedMarkerIds()).some((id) => id.startsWith('sensor_cam_'))).toBe(true);
-
-    click(lidarLocate);
-    expect(locateSpy).toHaveBeenCalledWith('lidar', true);
-    expect(Array.from(getSelectedMarkerIds()).some((id) => id.startsWith('sensor_lidar_'))).toBe(true);
+    // 工业相机 & MID-360 雷达 no longer render 定位 buttons (users locate sensors in 3D 位置指示 window)
+    expect(container.querySelector('[data-sensor-locate-btn="camera"]')).toBeNull();
+    expect(container.querySelector('[data-sensor-locate-btn="lidar"]')).toBeNull();
+    expect(container.querySelector('[data-sensor-card="camera"]')?.textContent).not.toContain('定位');
+    expect(container.querySelector('[data-sensor-card="lidar"]')?.textContent).not.toContain('定位');
 
     // USB serial dialout hint + copy command + mount error hint
     const dialoutRow = container.querySelector('[data-serial-dialout-row]');

@@ -1570,17 +1570,33 @@ export class ArenaViewportController {
     st.setPerfStats(effectivePerf);
     st.setRenderStats(backend.getStats());
 
+    const isSpectatorNow = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
+    if (isSpectatorNow) {
+      const sessionCamMode = this.runtime.session.getCameraStateMachine().currentMode as CameraMode;
+      const sessionObsId = this.runtime.session.getObservedRobotId();
+      if (st.cameraMode !== sessionCamMode) {
+        st.setCameraMode(sessionCamMode);
+        this.inputAdapter?.setCameraMode(sessionCamMode);
+      }
+      this.inputAdapter?.setDriverContext({
+        hasSpectatorFollowTarget:
+          sessionObsId > 0 && (sessionCamMode === 1 || sessionCamMode === 2),
+      });
+    }
+
     const poses: ViewportMinimapRobotPose[] = frame.robots.map((r) => ({
       robotId: r.robotId, team: r.team, x: r.position.x, y: r.position.y,
       yawRad: yawFromQuatZUp(r.orientation), gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
     }));
-    const selfPose = poses.find((p) => p.robotId === st.selectedRobotId) ?? poses[0];
+    const selfPose = !isSpectatorNow ? poses.find((p) => p.robotId === st.selectedRobotId) : undefined;
     this.callbacks.onHudFrameSync?.({
       minimapRobots: poses,
       observerPose: selfPose ? { x: selfPose.x, y: selfPose.y, yawRad: selfPose.gimbalYawRad ?? selfPose.yawRad } : undefined,
     });
 
-    const selfMatch = snap.robots.find((r) => r.robotId === st.selectedRobotId) ?? snap.robots[0];
+    const selfMatch = !isSpectatorNow
+      ? snap.robots.find((r) => r.robotId === st.selectedRobotId)
+      : undefined;
     if (selfMatch && st.openOverlays.oscilloscope) {
       const sampleT = snap.elapsedSeconds || nowMs / 1000;
       const prevSample = st.oscilloscopeSamples[st.oscilloscopeSamples.length - 1];

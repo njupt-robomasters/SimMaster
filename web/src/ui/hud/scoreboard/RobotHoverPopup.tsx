@@ -138,6 +138,9 @@ export function RobotHoverPopup({
           : null
     : null;
 
+  const hasPlayerSection = Boolean(effectiveMember && linkDisplay);
+  const showTelemetrySection = Boolean(canInspectTelemetry && unit);
+
   return (
     <div
       className="pointer-events-auto fixed z-50 rounded-[5px] border px-2.5 py-2 shadow-xl select-none"
@@ -187,8 +190,8 @@ export function RobotHoverPopup({
         </span>
       </div>
 
-      {/* Player & Network Info Block (Shown to ALL users) */}
-      {effectiveMember && linkDisplay ? (
+      {/* Player & Network Info Block (Shown to ALL users when occupied; compact single line only when unoccupied & no telemetry below) */}
+      {hasPlayerSection && effectiveMember && linkDisplay ? (
         <div className="mt-1.5 space-y-1.5 text-[11px]" data-hover-player-section>
           {/* Logged-in player nickname + role / self badges */}
           <div className="flex items-center justify-between gap-2">
@@ -282,21 +285,23 @@ export function RobotHoverPopup({
             </span>
           </div>
         </div>
-      ) : (
+      ) : !showTelemetrySection ? (
         <div
-          className="mt-1.5 rounded-[4px] border border-slate-700/50 bg-[#0A1320]/85 px-2 py-1.5 text-center text-[11px] text-[#8B9AAC]"
+          className="mt-1.5 text-[11px] leading-tight text-[#7D95B0]"
           data-hover-unoccupied="true"
         >
-          {unit && unit.hasParticipated !== false && !unit.isOnline
-            ? '未登录（已离线）'
-            : '未登录（空闲席位）'}
+          {unit && unit.hasParticipated !== false && !unit.isOnline ? '操作手已离线' : '暂无操作手'}
         </div>
-      )}
+      ) : null}
 
       {/* Referee Combat Telemetry Section: STRICTLY Host / ActingHost / Admin / Spectator / Solo ONLY (ZERO buffs!) */}
-      {canInspectTelemetry && unit && (
+      {showTelemetrySection && unit && (
         <div
-          className="mt-2 space-y-1 border-t border-slate-700/60 pt-1.5 font-mono text-[10.5px] text-slate-400"
+          className={
+            hasPlayerSection
+              ? 'mt-2 space-y-1 border-t border-slate-700/60 pt-1.5 font-mono text-[10.5px] text-slate-400'
+              : 'mt-1.5 space-y-1 font-mono text-[10.5px] text-slate-400'
+          }
           data-hover-referee-telemetry="true"
         >
           <div className="flex items-center justify-between gap-2">

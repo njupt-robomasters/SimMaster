@@ -120,7 +120,7 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  * with unobtrusive corner collapse control and zero bulky title-bar chrome.
  */
 export function MinimapOverlay({
-  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose, pings = [],
+  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose, pings = [],
   collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
   onPing, onTacticalMove, onToggleBigMap, embedded = false,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
@@ -288,17 +288,6 @@ export function MinimapOverlay({
       ctx.fillText(String(getRobotNumber(r.robotId)), pt.x, pt.y + 0.5);
     }
 
-    if (observerPose && !visibleRobots.some((r) => r.isLocalPlayer)) {
-      const pt = worldToMinimapPixel(observerPose.x, observerPose.y, arenaId, rect);
-      const a = worldYawToMinimapAngleRad(observerPose.yawRad);
-      ctx.beginPath(); ctx.moveTo(pt.x, pt.y);
-      ctx.lineTo(pt.x + Math.cos(a - 0.44) * 20, pt.y + Math.sin(a - 0.44) * 20);
-      ctx.lineTo(pt.x + Math.cos(a + 0.44) * 20, pt.y + Math.sin(a + 0.44) * 20);
-      ctx.closePath(); ctx.fillStyle = 'rgba(0,219,255,0.28)'; ctx.fill();
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.8, 0, Math.PI * 2);
-      ctx.fillStyle = '#00DBFF'; ctx.fill(); ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.1; ctx.stroke();
-    }
-
     const now = Date.now();
     for (const ping of allPings) {
       const age = now - ping.createdAtMs, ttl = ping.ttlMs ?? 3200;
@@ -313,7 +302,7 @@ export function MinimapOverlay({
 
     ctx.strokeStyle = 'rgba(130,150,174,0.34)'; ctx.lineWidth = 1; ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }, [
-    arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility, observerPose,
+    arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility,
     allPings, pingAnimTick, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
     snapshot.redBaseHp, snapshot.redOutpostHp, snapshot.territories, spottedRobotIds, viewerTeam,
   ]);

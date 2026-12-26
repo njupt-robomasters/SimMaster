@@ -73,7 +73,7 @@ function progressArc(cx: number, cy: number, r: number, ratio: number, stroke: s
  * Reuses our crisp self-rendered 2027 arena minimap asset & pure projection/fairness helpers.
  */
 export function BigMapOverlay({
-  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose,
+  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose,
   pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -155,7 +155,6 @@ export function BigMapOverlay({
     const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
     return Boolean(ft && (ft.captureProgressSeconds > 0 || ft.temporaryOwner !== 'none'));
   };
-  const showObserver = Boolean(observerPose && !visibleRobots.some((r) => r.isLocalPlayer));
 
   return (
     <div
@@ -309,17 +308,6 @@ export function BigMapOverlay({
                     </g>
                   );
                 })}
-
-                {showObserver && observerPose && (() => {
-                  const pt = worldToMinimapPixel(observerPose.x, observerPose.y, arenaId, rect);
-                  const ang = worldYawToMinimapAngleRad(observerPose.yawRad);
-                  return (
-                    <g data-bigmap-observer="true">
-                      <polygon points={fovPts(pt.x, pt.y, ang, 32)} fill="rgba(0,219,255,0.26)" />
-                      <circle cx={pt.x} cy={pt.y} r={5.2} fill="#00DBFF" stroke="#FFFFFF" strokeWidth={1.4} />
-                    </g>
-                  );
-                })()}
 
                 {allPings.map((ping) => {
                   const renderNow = Math.max(nowMs, Date.now());

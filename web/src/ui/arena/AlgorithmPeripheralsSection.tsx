@@ -1,12 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { SensorsBridgeStatus } from '@/contracts';
-import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
-import {
-  resolveManifestMarkers,
-  setMarkerSelected,
-  useSelected3dMarkers,
-} from '@/ui/panels/oscilloscope/markerSelectionStore';
 import { TacticalToggleSwitch } from './arenaTheme';
 
 export interface AlgorithmPeripheralsSectionProps {
@@ -16,7 +10,6 @@ export interface AlgorithmPeripheralsSectionProps {
   showWslRow?: boolean;
   refreshingWslDistros?: boolean;
   onConfigure: (patch: Partial<SensorsBridgeStatus>) => void;
-  onLocateSensor?: (sensor: 'camera' | 'lidar', active: boolean) => void;
   onRefreshWslDistros?: () => void;
   onWakeupDesktop?: () => void;
   onDownloadDesktop?: () => void;
@@ -49,7 +42,6 @@ const DEFAULT_LIDAR_SOURCE_IP = '192.168.1.12';
 const DEFAULT_EXPOSURE_MS = 2.0;
 const DEFAULT_GAIN_DB = 0.0;
 const DEFAULT_DIALOUT_COMMAND = 'sudo usermod -aG dialout $USER';
-const SENSOR_LOCATE_TOOLTIP = '在 3D 视口中显示或隐藏该传感器的安装位置与朝向';
 
 const VID_PID_RE = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/;
 const LINUX_SYMLINK_RE = /^\/dev\/[A-Za-z0-9._-]+$/;
@@ -90,13 +82,6 @@ const COPY_CHIP_CLASS =
 const ADV_TOGGLE_CLASS =
   'inline-flex items-center py-0.5 text-[10.5px] text-[#8CBCE0] hover:text-[#BEE7FF] cursor-pointer transition-colors';
 
-const LOCATE_BTN_BASE_CLASS =
-  'h-[22px] px-2 rounded-[3px] border text-[10.5px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed';
-
-const LOCATE_BTN_IDLE_CLASS = `${LOCATE_BTN_BASE_CLASS} bg-[#12263A] border-[#2C4766] text-[#9ED7F5] hover:bg-[#1A3550] hover:border-[#4D89BA] hover:text-[#D8F2FF]`;
-
-const LOCATE_BTN_ACTIVE_CLASS = `${LOCATE_BTN_BASE_CLASS} bg-[#144963] border-[#3CEBFF] text-[#E6FCFF]`;
-
 const CARD_CLASS =
   'bg-[#070C15]/85 border border-[#2C425E] rounded-[4px] px-2.5 py-2 space-y-2';
 
@@ -115,11 +100,9 @@ const ADV_PANEL_CLASS =
 export function AlgorithmPeripheralsSection({
   sensorsStatus,
   unlocked,
-  profileId,
   showWslRow,
   refreshingWslDistros = false,
   onConfigure,
-  onLocateSensor,
   onRefreshWslDistros,
   onWakeupDesktop,
   onDownloadDesktop,
@@ -130,23 +113,6 @@ export function AlgorithmPeripheralsSection({
   serialError,
   className = '',
 }: AlgorithmPeripheralsSectionProps) {
-  const storeProfileId = useAppStore((s) => s.selectedProfileId);
-  const resolvedProfileId = profileId ?? storeProfileId;
-  const selectedMarkers = useSelected3dMarkers();
-
-  const { cameraMarkerIds, lidarMarkerIds } = useMemo(() => {
-    const markers = resolveManifestMarkers(resolvedProfileId);
-    const camIds = markers.filter((m) => m.id.startsWith('sensor_cam_')).map((m) => m.id);
-    const lidIds = markers.filter((m) => m.id.startsWith('sensor_lidar_')).map((m) => m.id);
-    return {
-      cameraMarkerIds: camIds.length > 0 ? camIds : ['sensor_cam_0'],
-      lidarMarkerIds: lidIds.length > 0 ? lidIds : ['sensor_lidar_0'],
-    };
-  }, [resolvedProfileId]);
-
-  const cameraLocateActive = cameraMarkerIds.some((id) => selectedMarkers.has(id));
-  const lidarLocateActive = lidarMarkerIds.some((id) => selectedMarkers.has(id));
-
   const [cameraAdvOpen, setCameraAdvOpen] = useState(false);
   const [serialAdvOpen, setSerialAdvOpen] = useState(false);
   const [lidarAdvOpen, setLidarAdvOpen] = useState(false);
@@ -311,32 +277,6 @@ export function AlgorithmPeripheralsSection({
       }
     },
     [onCopyNotice, showNotice],
-  );
-
-  const handleToggleSensorLocate = useCallback(
-    (sensor: 'camera' | 'lidar') => {
-      const ids = sensor === 'camera' ? cameraMarkerIds : lidarMarkerIds;
-      const currentlyActive = ids.some((id) => selectedMarkers.has(id));
-      const nextActive = !currentlyActive;
-      for (const id of ids) {
-        setMarkerSelected(id, nextActive);
-      }
-      if (nextActive) {
-        const st = useAppStore.getState();
-        if (st.screen === 'arena' && !st.openOverlays.oscilloscope) {
-          st.openOverlay('oscilloscope');
-        }
-      }
-      onLocateSensor?.(sensor, nextActive);
-      showNotice(
-        nextActive
-          ? sensor === 'camera'
-            ? '已在 3D 视口高亮工业相机安装位置'
-            : '已在 3D 视口高亮 MID-360 雷达安装位置'
-          : '已隐藏传感器 3D 位置指示',
-      );
-    },
-    [cameraMarkerIds, lidarMarkerIds, selectedMarkers, onLocateSensor, showNotice],
   );
 
   const handleCommitOnEnter = (commit: () => void) => (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -590,25 +530,13 @@ export function AlgorithmPeripheralsSection({
 
       {/* Card 1: 工业相机 */}
       <div className={CARD_CLASS} data-sensor-card="camera">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">
-          <TacticalToggleSwitch
-            compact
-            title="工业相机"
-            checked={cameraOn}
-            disabled={!unlocked}
-            onChange={(enabled) => onConfigure({ enabled })}
-          />
-          <button
-            type="button"
-            aria-pressed={cameraLocateActive}
-            title={SENSOR_LOCATE_TOOLTIP}
-            onClick={() => handleToggleSensorLocate('camera')}
-            className={cameraLocateActive ? LOCATE_BTN_ACTIVE_CLASS : LOCATE_BTN_IDLE_CLASS}
-            data-sensor-locate-btn="camera"
-          >
-            定位
-          </button>
-        </div>
+        <TacticalToggleSwitch
+          compact
+          title="工业相机"
+          checked={cameraOn}
+          disabled={!unlocked}
+          onChange={(enabled) => onConfigure({ enabled })}
+        />
 
         {cameraOn && (
           <div className="space-y-2" data-sensor-camera-body>
@@ -1051,25 +979,13 @@ export function AlgorithmPeripheralsSection({
 
       {/* Card 3: MID-360 雷达 */}
       <div className={CARD_CLASS} data-sensor-card="lidar">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">
-          <TacticalToggleSwitch
-            compact
-            title="MID-360 雷达"
-            checked={lidarOn}
-            disabled={!unlocked}
-            onChange={(mid360UdpEnabled) => onConfigure({ mid360UdpEnabled })}
-          />
-          <button
-            type="button"
-            aria-pressed={lidarLocateActive}
-            title={SENSOR_LOCATE_TOOLTIP}
-            onClick={() => handleToggleSensorLocate('lidar')}
-            className={lidarLocateActive ? LOCATE_BTN_ACTIVE_CLASS : LOCATE_BTN_IDLE_CLASS}
-            data-sensor-locate-btn="lidar"
-          >
-            定位
-          </button>
-        </div>
+        <TacticalToggleSwitch
+          compact
+          title="MID-360 雷达"
+          checked={lidarOn}
+          disabled={!unlocked}
+          onChange={(mid360UdpEnabled) => onConfigure({ mid360UdpEnabled })}
+        />
 
         {lidarOn && (
           <div className="space-y-2" data-sensor-lidar-body>

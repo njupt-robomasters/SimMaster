@@ -109,6 +109,7 @@ export interface OpenOverlaysState {
   settings: boolean;
   playerSettings: boolean;
   oscilloscope: boolean;
+  positionIndicators: boolean;
   vt13: boolean;
   touchEditor: boolean;
   identityModal: boolean;
@@ -119,6 +120,7 @@ const INITIAL_OVERLAYS: OpenOverlaysState = {
   settings: false,
   playerSettings: false,
   oscilloscope: false,
+  positionIndicators: false,
   vt13: false,
   touchEditor: false,
   identityModal: false,
@@ -526,6 +528,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             openOverlays: {
               ...s.openOverlays,
               oscilloscope: false,
+              positionIndicators: false,
               vt13: false,
               playerSettings: false,
               touchEditor: false,
@@ -558,12 +561,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }),
 
   openOverlay: (overlay) =>
-    set((s) => ({
-      openOverlays: { ...s.openOverlays, [overlay]: true },
-      ...(overlay === 'settings'
-        ? { settingsOverlayMode: s.screen === 'arena' ? 'esc-confirm' : 'system-preferences' }
-        : {}),
-    })),
+    set((s) => {
+      const isLoggedInRobot = s.selectedTeam !== 'spectator' && s.selectedRobotId > 0;
+      if (
+        (overlay === 'oscilloscope' || overlay === 'positionIndicators' || overlay === 'vt13') &&
+        !isLoggedInRobot
+      ) {
+        return {};
+      }
+      return {
+        openOverlays: { ...s.openOverlays, [overlay]: true },
+        ...(overlay === 'settings'
+          ? { settingsOverlayMode: s.screen === 'arena' ? 'esc-confirm' : 'system-preferences' }
+          : {}),
+      };
+    }),
 
   closeOverlay: (overlay) =>
     set((s) => ({
@@ -575,6 +587,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   toggleOverlay: (overlay) =>
     set((s) => {
       const nextOpen = !s.openOverlays[overlay];
+      const isLoggedInRobot = s.selectedTeam !== 'spectator' && s.selectedRobotId > 0;
+      if (
+        nextOpen &&
+        (overlay === 'oscilloscope' || overlay === 'positionIndicators' || overlay === 'vt13') &&
+        !isLoggedInRobot
+      ) {
+        return {};
+      }
       return {
         openOverlays: { ...s.openOverlays, [overlay]: nextOpen },
         ...(overlay === 'settings' && nextOpen
@@ -934,9 +954,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         s.controlSource === 'mcu' &&
         s.screen === 'arena' &&
         s.selectedTeam !== 'spectator';
+      const closeRobotTools =
+        (s.selectedTeam === 'spectator' || nextRobotId <= 0) &&
+        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
+          ? {
+              openOverlays: {
+                ...s.openOverlays,
+                oscilloscope: false,
+                positionIndicators: false,
+                vt13: false,
+              },
+            }
+          : {};
       return {
         arenaId,
         selectedRobotId: nextRobotId,
+        ...closeRobotTools,
         ...(resetMcu
           ? {
               mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
@@ -976,11 +1009,24 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setSelectedTeam: (selectedTeam) =>
     set((s) => {
       const nextRobotId = pickDefaultSeat(s.arenaCatalog, s.arenaId, selectedTeam);
+      const closeRobotTools =
+        (selectedTeam === 'spectator' || nextRobotId <= 0) &&
+        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
+          ? {
+              openOverlays: {
+                ...s.openOverlays,
+                oscilloscope: false,
+                positionIndicators: false,
+                vt13: false,
+              },
+            }
+          : {};
       if (selectedTeam !== s.selectedTeam && s.controlSource === 'mcu' && s.screen === 'arena') {
         if (selectedTeam === 'spectator') {
           return {
             selectedTeam,
             selectedRobotId: nextRobotId,
+            ...closeRobotTools,
             mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
             perfStats: {
               ...s.perfStats,
@@ -993,6 +1039,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return {
           selectedTeam,
           selectedRobotId: nextRobotId,
+          ...closeRobotTools,
           mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
           perfStats: {
             ...s.perfStats,
@@ -1005,19 +1052,33 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return {
         selectedTeam,
         selectedRobotId: nextRobotId,
+        ...closeRobotTools,
       };
     }),
 
   setSelectedRobotId: (selectedRobotId) =>
     set((s) => {
+      const closeRobotTools =
+        selectedRobotId <= 0 &&
+        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
+          ? {
+              openOverlays: {
+                ...s.openOverlays,
+                oscilloscope: false,
+                positionIndicators: false,
+                vt13: false,
+              },
+            }
+          : {};
       const resetMcu =
         selectedRobotId !== s.selectedRobotId &&
         s.controlSource === 'mcu' &&
         s.screen === 'arena' &&
         s.selectedTeam !== 'spectator';
-      if (!resetMcu) return { selectedRobotId };
+      if (!resetMcu) return { selectedRobotId, ...closeRobotTools };
       return {
         selectedRobotId,
+        ...closeRobotTools,
         mcuRuntime: {
           ...DEFAULT_MCU_RUNTIME,
           phase: selectedRobotId > 0 ? 'starting' : 'idle',
@@ -1184,8 +1245,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setKeyBinding: (action, code) => {
+    const defaults: Partial<Record<keyof NativeKeyBindingsConfig, string>> = NATIVE_KEY_BINDINGS;
     const current: NativeKeyBindingsConfig = { ...NATIVE_KEY_BINDINGS, ...get().keyBindings };
-    const prevCode = current[action] ?? NATIVE_KEY_BINDINGS[action];
+    const prevCode = current[action] ?? defaults[action];
     const actionAlias = KEYBIND_ALIAS_MAP[action];
     const next: NativeKeyBindingsConfig = { ...current, [action]: code };
     if (actionAlias) {
@@ -1193,10 +1255,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     let swappedWith: keyof NativeKeyBindingsConfig | null = null;
-    if (prevCode !== code) {
+    if (prevCode && prevCode !== code) {
       for (const key of Object.keys(NATIVE_KEY_BINDINGS) as Array<keyof NativeKeyBindingsConfig>) {
         if (key === action || key === actionAlias) continue;
-        const keyCode = current[key] ?? NATIVE_KEY_BINDINGS[key];
+        const keyCode = current[key] ?? defaults[key];
         if (keyCode === code) {
           next[key] = prevCode;
           const conflictAlias = KEYBIND_ALIAS_MAP[key];
