@@ -517,7 +517,8 @@ describe('Official Buff formatting, 3V3 Control Zones, Settlement & Roster helpe
   it('formats render backend badge labels and RTT floor consistently', () => {
     expect(formatRenderBackendBadge('three-webgpu')).toBe('Three.js · WebGPU');
     expect(formatRenderBackendBadge('three-webgl2')).toBe('Three.js · WebGL2');
-    expect(formatRenderBackendBadge('simrender-shm', 'D3D12')).toBe('SimRender · D3D12');
+    expect(formatRenderBackendBadge('simrender-shm', 'D3D12')).toBe('本地渲染器 · D3D12');
+    expect(formatRenderBackendBadge('simrender-shm', 'SimRender · D3D12')).toBe('本地渲染器 · D3D12');
     expect(formatRttMs(0.4)).toBe('<1 ms');
     expect(formatRttMs(42.7)).toBe('43 ms');
     expect(formatRttMs(undefined)).toBe('-- ms');

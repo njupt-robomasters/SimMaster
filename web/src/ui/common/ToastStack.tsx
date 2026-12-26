@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { useAppStore, type ToastItem, type ToastKind } from '@/store';
 import { ChamferPanel, type ChamferAccent } from './ChamferPanel';
 import { useViewportHudScale } from './ScaledAnchorBox';
@@ -45,10 +46,12 @@ const ARENA_TEXT_BY_KIND = TOAST_ARENA_TEXT_HEX;
 function ToastRow({
   item,
   onDismiss,
+  closeLabel,
   arenaBanner = false,
 }: {
   item: ToastItem;
   onDismiss: (id: string) => void;
+  closeLabel: string;
   arenaBanner?: boolean;
 }) {
   useEffect(() => {
@@ -95,7 +98,7 @@ function ToastRow({
         type="button"
         onClick={() => onDismiss(item.id)}
         className="text-[#9BB0C9] hover:text-white transition-colors cursor-pointer"
-        aria-label="Close"
+        aria-label={closeLabel}
       >
         <X className="w-3.5 h-3.5" />
       </button>
@@ -104,10 +107,12 @@ function ToastRow({
 }
 
 export function ToastStack({ className = '' }: { className?: string }) {
+  const { t } = useI18n();
   const screen = useAppStore((s) => s.screen);
   const toasts = useAppStore((s) => s.toastNotifications);
   const dismissToast = useAppStore((s) => s.dismissToast);
   const hudScale = useViewportHudScale(1920, 1080, 0.5, 2.0);
+  const closeLabel = t('web.common.close');
 
   if (toasts.length === 0) return null;
 
@@ -119,7 +124,7 @@ export function ToastStack({ className = '' }: { className?: string }) {
         className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 ${className}`}
       >
         {toasts.map((item) => (
-          <ToastRow key={item.id} item={item} onDismiss={dismissToast} arenaBanner />
+          <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} arenaBanner />
         ))}
       </div>
     );
@@ -131,7 +136,7 @@ export function ToastStack({ className = '' }: { className?: string }) {
       className={`pointer-events-none fixed bottom-12 right-4 z-[90] flex flex-col gap-2 items-end ${className}`}
     >
       {toasts.map((item) => (
-        <ToastRow key={item.id} item={item} onDismiss={dismissToast} />
+        <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} />
       ))}
     </div>
   );

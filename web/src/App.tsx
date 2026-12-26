@@ -7,7 +7,6 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
 import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
-import { VersionUpdatedModal } from '@/ui/common/VersionUpdatedModal';
 import { APP_BUILD_VERSION } from '@/version';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import {
@@ -90,8 +89,6 @@ function SimMasterShell() {
   const openOverlays = useAppStore((s) => s.openOverlays);
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);
-  const versionUpdatedModalOpen = useAppStore((s) => s.versionUpdatedModalOpen);
-  const setVersionUpdatedModalOpen = useAppStore((s) => s.setVersionUpdatedModalOpen);
   const desktopUpdateState = useAppStore((s) => s.desktopUpdateState);
   const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
@@ -199,13 +196,6 @@ function SimMasterShell() {
       }
 
       const st = useAppStore.getState();
-
-      // Priority -1: z-[130] VersionUpdatedModal blocks Escape from leaking underneath
-      if (st.versionUpdatedModalOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
 
       // Priority 0: z-[120] Desktop handoff overlay blocks ESC from leaking into arena/menu modals
       if (st.desktopHandoffState.status !== 'idle') {
@@ -515,8 +505,8 @@ function SimMasterShell() {
         progress={loadProgress}
         bootDecision={bootDecision}
         updateReason={
-          bootDecision?.mode === 'full-reload-updated'
-            ? '检测到版本或云端资源更新，正在同步最新资源包'
+          bootDecision?.mode === 'full-reload-updated' && !bootDecision.silent
+            ? '检测到版本更新，正在刷新缓存'
             : undefined
         }
         onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
@@ -532,12 +522,6 @@ function SimMasterShell() {
 
       {/* Global Toast Notifications */}
       <ToastStack />
-
-      {/* Clean-Slate Version Update Confirmation Modal (root-mounted above all screens) */}
-      <VersionUpdatedModal
-        open={versionUpdatedModalOpen}
-        onConfirm={() => setVersionUpdatedModalOpen(false)}
-      />
     </div>
   );
 }

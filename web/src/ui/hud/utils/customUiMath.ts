@@ -162,14 +162,16 @@ export function formatRenderBackendBadge(
   backendId: RenderBackendId,
   customBadge?: string,
 ): string {
-  if (customBadge && customBadge.includes('·')) return customBadge;
+  if (customBadge && customBadge.includes('·')) {
+    return customBadge.replace(/\bSimRender\b/gi, '本地渲染器');
+  }
   switch (backendId) {
     case 'three-webgpu':
       return 'Three.js · WebGPU';
     case 'three-webgl2':
       return 'Three.js · WebGL2';
     case 'simrender-shm':
-      return customBadge ? `SimRender · ${customBadge}` : 'SimRender · D3D12';
+      return customBadge ? `本地渲染器 · ${customBadge}` : '本地渲染器 · D3D12';
     case 'wgpu-native':
       return 'wgpu · Native';
   }

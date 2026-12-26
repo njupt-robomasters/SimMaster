@@ -160,6 +160,10 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
   return shader;
 }
 
+function sanitizeNativeBackendBadge(name: string): string {
+  return name.replace(/\bSimRender\b/gi, '本地渲染器');
+}
+
 function cloneQuality(quality: RenderQualityConfig): RenderQualityConfig {
   return {
     ...quality,
@@ -207,8 +211,8 @@ export class SimRenderShmBackend implements IRenderBackend {
   private viewportWidth = 1280;
   private viewportHeight = 720;
 
-  private backendBadge = 'SimRender · D3D12/Vulkan';
-  private gpuName = 'Native SimRender GPU';
+  private backendBadge = '本地渲染器 · D3D12/Vulkan';
+  private gpuName = '本地渲染器 GPU';
   private smoothedFps = 0;
   private smoothedFrameMs = 0;
   private lastDrawCalls = 0;
@@ -280,7 +284,7 @@ export class SimRenderShmBackend implements IRenderBackend {
       this.unsubscribeEnginePush = this.engineClient.onStatePush((push) => {
         const sr = push?.simRender as SimRenderStatusWithFallback | undefined;
         if (!sr) return;
-        if (sr.backendName) this.backendBadge = sr.backendName;
+        if (sr.backendName) this.backendBadge = sanitizeNativeBackendBadge(sr.backendName);
         if (sr.activeGpu) this.gpuName = sr.activeGpu;
         if (sr.rayFallback) {
           this.handleRayFallback(sr.rayFallback, /* fromDesktopIpc */ false);
@@ -383,7 +387,7 @@ export class SimRenderShmBackend implements IRenderBackend {
       this.lastFrameArrivalMs = now;
       this.receivedFrameCount++;
 
-      if (frame.backendName) this.backendBadge = frame.backendName;
+      if (frame.backendName) this.backendBadge = sanitizeNativeBackendBadge(frame.backendName);
       if (frame.gpuName) this.gpuName = frame.gpuName;
       if (typeof frame.frameTimeMs === 'number' && Number.isFinite(frame.frameTimeMs)) {
         this.smoothedFrameMs = frame.frameTimeMs;

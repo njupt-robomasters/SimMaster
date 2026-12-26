@@ -316,6 +316,11 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     expect(soloModal!.textContent).not.toContain('系统设置');
     expect(soloModal!.textContent).not.toContain('示波器');
     expect(soloModal!.textContent).not.toContain('VT13');
+    // Non-host solo exit uses calm blue accent & primary confirm button (never scary red danger)
+    expect(soloModal!.innerHTML).toContain('#00B4D8');
+    expect(soloModal!.innerHTML).not.toContain('#E63946');
+    const soloConfirmBtn = soloModal!.querySelector<HTMLButtonElement>('[data-arena-esc-confirm]');
+    expect(soloConfirmBtn?.style.backgroundColor).toBe('rgb(0, 158, 192)');
 
     // 7. Pressing ESC a second time immediately dismisses modal back to arena
     pressEscape();
@@ -342,6 +347,9 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     const hostModal = container.querySelector('[data-arena-esc-modal]');
     expect(hostModal).not.toBeNull();
     expect(hostModal!.textContent).toContain('确认返回主菜单？退出后房主权限将移交其他成员。');
+    // Host handover exit keeps amber warning accent & amber confirm button
+    const hostConfirmBtn = hostModal!.querySelector<HTMLButtonElement>('[data-arena-esc-confirm]');
+    expect(hostConfirmBtn?.style.backgroundColor).toBe('rgb(238, 155, 82)');
 
     click(hostModal!.querySelector('[data-arena-esc-confirm]'));
     expect(leaveSpy).toHaveBeenCalledTimes(1);
@@ -1234,6 +1242,20 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     expect(arenaHost!.className).toContain('pointer-events-none');
     expect(arenaHost!.textContent).toContain('已登录成功：R3 - 红 3 步兵');
     expect(arenaHost!.querySelector('[data-toast-kind="success"]')).not.toBeNull();
+
+    act(() => root!.unmount());
+    root = null;
+    hostEl!.remove();
+    hostEl = null;
+
+    // 1b. Non-arena ToastStack close button uses localized Chinese aria-label (never hardcoded "Close")
+    act(() => {
+      useAppStore.getState().setScreen('menu');
+      useAppStore.getState().pushToast('info', '系统提示');
+    });
+    const menuToastContainer = mount(React.createElement(ToastStack));
+    const closeToastBtn = menuToastContainer.querySelector<HTMLButtonElement>('button[aria-label]');
+    expect(closeToastBtn?.getAttribute('aria-label')).toBe('关闭');
 
     act(() => root!.unmount());
     root = null;

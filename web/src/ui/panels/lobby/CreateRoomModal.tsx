@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { ChamferPanel, TacticalButton } from '@/ui/common';
+import { classifyLobbyActionErrorKind } from './lobbyBadges';
 
 export interface JoinPasswordModalProps {
   room: RoomDirectoryEntry | null;
@@ -21,12 +22,14 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
   const [passwordDraft, setPasswordDraft] = useState('');
   const [joining, setJoining] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<'warning' | 'error'>('warning');
 
   useEffect(() => {
     setPasswordDraft('');
     joiningRef.current = false;
     setJoining(false);
     setErrorMsg(null);
+    setErrorKind('warning');
     if (room) {
       queueMicrotask(() => inputRef.current?.focus());
     }
@@ -65,9 +68,11 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
         onClose();
       } catch (err) {
         const msg = localizeRuntimeError(err, '房间密码错误或连接失败，请重试');
+        const kind = classifyLobbyActionErrorKind(err);
         setErrorMsg(msg);
+        setErrorKind(kind);
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
-          useAppStore.getState().pushToast('error', msg);
+          useAppStore.getState().pushToast(kind, msg);
         }
       } finally {
         joiningRef.current = false;
@@ -136,7 +141,12 @@ export function JoinPasswordModal({ room, onClose, onRequireIdentity }: JoinPass
             <div
               role="alert"
               data-join-password-error
-              className="px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]"
+              data-error-kind={errorKind}
+              className={
+                errorKind === 'error'
+                  ? 'px-3 py-2 rounded-[3px] bg-[#E63946]/15 border border-[#E63946]/50 text-xs text-[#FF9BA4]'
+                  : 'px-3 py-2 rounded-[3px] bg-[#F6C84C]/15 border border-[#F6C84C]/50 text-xs text-[#FDE08D]'
+              }
             >
               {errorMsg}
             </div>

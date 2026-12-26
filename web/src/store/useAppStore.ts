@@ -182,7 +182,6 @@ export interface AppStoreState {
   desktopSystemUsername: string | null;
   cameraMode: CameraMode;
   bootDecision: BootRestoreDecision | null;
-  versionUpdatedModalOpen: boolean;
 
   // Localization
   language: LanguagePreference;
@@ -257,7 +256,6 @@ export interface AppStoreState {
   openArenaEscModal: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
-  setVersionUpdatedModalOpen: (open: boolean) => void;
   setHostMigration: (migration: HostMigrationSnapshot | null) => void;
   enterMultiplayer: () => void;
   requestMultiplayerEntry: () => void;
@@ -435,7 +433,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     desktopSystemUsername: null as string | null,
     cameraMode: (hydrated?.cameraMode ?? 3) as CameraMode,
     bootDecision: null as BootRestoreDecision | null,
-    versionUpdatedModalOpen: false,
     language: detectInitialLanguagePreference(),
     capabilities: {
       ...DEFAULT_WEB_CAPABILITIES,
@@ -606,7 +603,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setBootDecision: (bootDecision) => set({ bootDecision }),
-  setVersionUpdatedModalOpen: (versionUpdatedModalOpen) => set({ versionUpdatedModalOpen }),
   setHostMigration: (hostMigration) => set({ hostMigration }),
 
   enterMultiplayer: () => {

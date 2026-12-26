@@ -33,7 +33,7 @@ export function ArenaEscConfirmModal({
       <ArenaChamferFrame
         cutSize={12}
         accentEdge="top"
-        accentColor={isHost ? SM_THEME.amber : SM_THEME.red}
+        accentColor={isHost ? SM_THEME.amber : SM_THEME.blue}
         showBrackets
         surfaceColor="rgba(11, 18, 31, 0.96)"
         borderColor="#3D597A"
@@ -45,7 +45,7 @@ export function ArenaEscConfirmModal({
             {isHost ? (
               <AlertTriangle className="w-4 h-4 text-[#F4A261] shrink-0" />
             ) : (
-              <LogOut className="w-4 h-4 text-[#FF6B77] shrink-0" />
+              <LogOut className="w-4 h-4 text-[#00B4D8] shrink-0" />
             )}
             <h2 className="text-[15px] font-bold tracking-wide text-[#F1F6FC]">返回主菜单</h2>
           </div>
@@ -77,7 +77,7 @@ export function ArenaEscConfirmModal({
             取消
           </TacticalActionBtn>
           <TacticalActionBtn
-            variant="danger"
+            variant={isHost ? 'amber' : 'primary'}
             className="min-w-[104px] py-2"
             onClick={onConfirm}
             data-arena-esc-confirm

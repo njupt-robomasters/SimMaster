@@ -3,18 +3,22 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
+  NATIVE_KEY_BINDINGS,
   type AssetLoadProgress,
   type AssetManifest,
   type IRenderBackend,
   type RenderFrameState,
 } from '@/contracts';
 import { AssetManager } from '@/assets';
+import { audioManager } from '@/audio';
 import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
 import type { InputAdapter } from '@/input';
 import { LocalEngineClient, type McuHilPosePayload } from '@/net';
 import { WebLocalSession } from '@/sim';
 import { DEFAULT_MCU_RUNTIME, useAppStore } from '@/store';
+import { DEFAULT_AUDIO_CONFIG } from '@/store/catalog';
 import { ArenaViewportController } from '../ArenaViewportController';
 import {
   clearPersistedSession,
@@ -244,7 +248,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       hadCompletedInitialLoad: true,
     });
 
-    // Simulate store previously sitting in arena with stale overlays/room state
+    // Simulate store previously sitting in arena with stale overlays/room state & customized in-memory prefs
     useAppStore.setState({
       screen: 'arena',
       arenaId: 'rmul2027_3v3',
@@ -253,6 +257,16 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       selectedTeam: 'blue',
       selectedRobotId: 103,
       identity: createdId,
+      renderQuality: {
+        ...DEFAULT_RENDER_QUALITY,
+        preset: 'ultra',
+        maxFps: 120,
+        mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
+        aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
+      },
+      audioConfig: { enabled: false, bgmVolume: 0.91, sfxVolume: 0.12 },
+      keyBindings: { ...NATIVE_KEY_BINDINGS, moveForward: 'KeyI' },
+      language: 'en-US',
       currentRoom: {
         roomId: 'old-room',
         roomCode: '999888',
@@ -302,12 +316,25 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     // Store returned directly to Main Menu with ZERO blocking confirmation modal and a lightweight info toast
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
+    if (st.bootDecision?.mode === 'full-reload-updated') {
+      expect(st.bootDecision.silent).toBe(false);
+    }
     expect(st.screen).toBe('menu');
     expect(st.currentRoom).toBeNull();
     expect(st.roomMembers).toEqual([]);
     expect(st.openOverlays.oscilloscope).toBe(false);
     expect(st.identity?.publicPlayerId).toBe(createdId.publicPlayerId);
-    expect(st.versionUpdatedModalOpen).toBe(false);
+    // In-memory prefs reset to defaults and audioManager re-synced without repopulating cleared storage
+    expect(st.renderQuality.preset).toBe(DEFAULT_RENDER_QUALITY.preset);
+    expect(st.renderQuality.maxFps).toBe(DEFAULT_RENDER_QUALITY.maxFps);
+    expect(st.audioConfig).toEqual(DEFAULT_AUDIO_CONFIG);
+    expect(st.keyBindings).toEqual(NATIVE_KEY_BINDINGS);
+    expect(st.language).toBe('auto');
+    expect(audioManager.getState().bgmVolume).toBeCloseTo(DEFAULT_AUDIO_CONFIG.bgmVolume, 4);
+    expect(audioManager.getState().sfxVolume).toBeCloseTo(DEFAULT_AUDIO_CONFIG.sfxVolume, 4);
+    expect(audioManager.getState().muted).toBe(!DEFAULT_AUDIO_CONFIG.enabled);
+    expect(window.localStorage.getItem('simmaster.prefs.v1')).toBeNull();
+    expect(window.localStorage.getItem('simmaster.audio.v1')).toBeNull();
     expect(st.toastNotifications.some((t) => t.message.includes('版本已更新'))).toBe(true);
 
     // Mount App root and verify NO blocking VersionUpdatedModal is shown
@@ -375,8 +402,10 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
 
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
+    if (st.bootDecision?.mode === 'full-reload-updated') {
+      expect(st.bootDecision.silent).toBe(true);
+    }
     expect(st.screen).toBe('menu');
-    expect(st.versionUpdatedModalOpen).toBe(false);
     expect(st.toastNotifications).toHaveLength(0);
 
     runtime.session.dispose();

@@ -202,6 +202,7 @@ export function evaluateBootRestore(
         previousVersion: baselineVersion,
         nextVersion: options.currentBuildVersion,
         manifestHash,
+        silent: persisted.screen === 'menu',
       };
     }
   }
@@ -220,6 +221,7 @@ export function evaluateBootRestore(
         previousVersion: persisted.appVersion,
         nextVersion: remoteManifest.appVersion,
         manifestHash,
+        silent: persisted.screen === 'menu',
       };
     }
   }
@@ -271,6 +273,7 @@ export function evaluateBootRestore(
           previousVersion: persisted.appVersion,
           nextVersion: remoteManifest.appVersion,
           manifestHash,
+          silent: persisted.screen === 'menu',
         };
       }
     }

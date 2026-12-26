@@ -207,12 +207,12 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const mcuRtf = mcuRuntimeOverride ? mcuRuntimeOverride.rtf : storeMcuRtfCentis / 100;
 
   let mcuRate: string | null = null;
-  let mcuRateColor: string = SM_THEME.gold;
+  let mcuRateColor: string = SM_THEME.textSecondary;
   if (controlSource === 'mcu') {
     if (mcuRuntimeOverride) {
       if (mcuPhase === 'starting') {
         mcuRate = t('web.topChrome.mcuStarting');
-        mcuRateColor = SM_THEME.gold;
+        mcuRateColor = SM_THEME.blueBright;
       } else if (mcuPhase === 'running') {
         mcuRate = `${mcuRtf.toFixed(2)}×`;
         mcuRateColor = getMcuRtfColor(mcuRtf);
@@ -221,7 +221,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         mcuRateColor = SM_THEME.red;
       } else {
         mcuRate = t('web.topChrome.mcuStopped');
-        mcuRateColor = SM_THEME.gold;
+        mcuRateColor = SM_THEME.textSecondary;
       }
     } else if (
       perfStatsOverride !== undefined &&
@@ -232,7 +232,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
       mcuRateColor = getMcuRtfColor(rtf);
     } else if (mcuPhase === 'starting') {
       mcuRate = t('web.topChrome.mcuStarting');
-      mcuRateColor = SM_THEME.gold;
+      mcuRateColor = SM_THEME.blueBright;
     } else if (mcuPhase === 'running') {
       mcuRate = `${mcuRtf.toFixed(2)}×`;
       mcuRateColor = getMcuRtfColor(mcuRtf);
@@ -246,7 +246,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         mcuRateColor = getMcuRtfColor(runningBoardOverride.simSpeedRatio);
       } else {
         mcuRate = t('web.topChrome.mcuStopped');
-        mcuRateColor = SM_THEME.gold;
+        mcuRateColor = SM_THEME.textSecondary;
       }
     }
   }

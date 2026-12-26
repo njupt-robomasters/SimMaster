@@ -97,4 +97,33 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
     expect(legacyWebHtml).toContain('版本已更新，正在刷新缓存');
     expect(legacyWebHtml).not.toContain('云端资源');
   });
+
+  it('suppresses the amber update badge completely when bootDecision.silent is true (already on Main Menu)', () => {
+    const silentDecision: BootRestoreDecision = { ...UPDATE_DECISION, silent: true };
+
+    const silentWebHtml = renderSplash(
+      React.createElement(SplashView, {
+        bootDecision: silentDecision,
+        progress: BLOCKING_PROGRESS,
+        updateReason: '检测到版本更新，正在刷新缓存',
+      }),
+    );
+    expect(silentWebHtml).not.toContain('版本已更新');
+    expect(silentWebHtml).not.toContain('检测到版本');
+    expect(silentWebHtml).not.toContain('云端资源');
+    expect(silentWebHtml).not.toContain('已升级至新版本');
+
+    (window as { simmasterDesktop?: unknown }).simmasterDesktop = {
+      isElectron: true,
+      platform: 'win32',
+    };
+    const silentElectronHtml = renderSplash(
+      React.createElement(SplashView, {
+        bootDecision: silentDecision,
+        progress: BLOCKING_PROGRESS,
+      }),
+    );
+    expect(silentElectronHtml).not.toContain('已升级至新版本');
+    expect(silentElectronHtml).not.toContain('版本已更新');
+  });
 });
