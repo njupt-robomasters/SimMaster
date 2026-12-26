@@ -119,7 +119,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
     private bool _sensorsEnabled;
     private bool _nativeRenderCameraActive;
-    private string _cameraMode = "uvc-mjpeg";
+    private string _cameraMode = "hikvision-u3v";
     private string _cameraSource = "threejs-stream";
     private bool _cdcSerialEnabled;
     private bool _mid360UdpEnabled;

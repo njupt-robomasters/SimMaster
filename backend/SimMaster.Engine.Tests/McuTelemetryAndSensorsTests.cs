@@ -198,11 +198,13 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h3"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
 
-        // Idle lidar rates must be 0 (never hardcoded 200_000 or 200) and default noise is 0 mm.
+        // Idle lidar rates must be 0 (never hardcoded 200_000 or 200), default noise is 0 mm,
+        // and default industrial camera protocol is Hikvision USB3 Vision unless changed by user.
         Assert.Equal(0, welcome.Sensors.LidarPointHz);
         Assert.Equal(0, welcome.Sensors.LidarImuHz);
         Assert.Equal(0.0, welcome.Sensors.LidarNoiseMm);
-        Assert.Equal("USB Camera", welcome.Sensors.CameraDeviceName);
+        Assert.Equal("hikvision-u3v", welcome.Sensors.CameraMode);
+        Assert.Equal("Hikrobot", welcome.Sensors.CameraDeviceName);
 
         // 1. Configure UVC USB identity fields + symlink and verify both DTO echo AND live UvcDevice descriptor!
         await SendEnvelopeAsync(ws, "uvc-id", "sensors.configure", new SensorsConfigurePayload(

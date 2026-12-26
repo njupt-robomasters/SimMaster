@@ -976,8 +976,8 @@ export function AlgorithmPeripheralsSection({
                 className={SELECT_CLASS}
                 data-camera-protocol-select
               >
-                <option value="uvc-mjpeg">标准 USB 相机</option>
                 <option value="hikvision-u3v">海康 USB3 Vision</option>
+                <option value="uvc-mjpeg">标准 USB 相机</option>
               </select>
 
               <select

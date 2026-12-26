@@ -51,7 +51,7 @@ public sealed partial class SensorSettings
     public bool LidarEnabled { get; set; } = false;
 
     public string WslDistro { get; set; } = string.Empty;
-    public string CameraProtocol { get; set; } = "Uvc";
+    public string CameraProtocol { get; set; } = "Usb3Vision";
     public int CameraWidth { get; set; } = 1440;
     public int CameraHeight { get; set; } = 1080;
     public int CameraFps { get; set; } = 120;
@@ -95,9 +95,9 @@ public sealed partial class SensorSettings
     public void Normalize()
     {
         WslDistro = (WslDistro ?? string.Empty).Trim();
-        CameraProtocol = string.Equals(CameraProtocol, "Usb3Vision", StringComparison.OrdinalIgnoreCase)
-            ? "Usb3Vision"
-            : "Uvc";
+        CameraProtocol = string.Equals(CameraProtocol, "Uvc", StringComparison.OrdinalIgnoreCase)
+            ? "Uvc"
+            : "Usb3Vision";
         CameraWidth = Math.Clamp(CameraWidth & ~1, 64, 1440);
         CameraHeight = Math.Clamp(CameraHeight & ~1, 64, 1080);
         CameraFps = Math.Clamp(CameraFps, 10, 240);
