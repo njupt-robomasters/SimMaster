@@ -3,17 +3,20 @@
 仓库级工程编排、声明式资产管线、协议生成、发布打包与自动化验证脚本目录。**严禁打入发布归档或被运行时代码调用。**
 
 ## 关键入口文件
+- `ci-check.mjs`：本地推送前 CI 门禁编排器，串联 `web`（`tsc`/Vitest/构建）、`desktop` 与 `scripts` 单测、`.NET 8` 测试及可选 `--with-render` 原生渲染器构建，输出分步耗时汇总。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
-- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `nir905` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
-- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `build/backend/<rid>/publish/`，并可选编译原生 `render` 至 `build/render/<rid>/`。
+- `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
+- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `build/backend/<rid>/publish/`，并可选联动原生 `render` 构建。
+- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `win-x64`（D3D12）/ `linux-x64`（Vulkan）输出至 `build/render/<rid>/`。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-*-web/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
 - `package-desktop.mjs`：统一发布打包器（暂存归 `build/desktop/`），生成对称两目录成品 `release/dist/`（`SimMaster-<ver>-*.zip` 与 `SHA256SUMS.txt`）与 `release/unpacked/`（`SimMaster-<ver>-web/` 与 `SimMaster-<ver>-<rid>/`），内置真 ZIP 校验与构建脚本零泄漏强校验。
 - `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：随机端口 `0` 端到端 Chrome CDP + 实时 `.NET 8 Engine` 验收与视觉对比拼图脚本。
+- `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
 
 ## 契约与不变量
 - 由顶层入口 `SimMaster.ps1` / `SimMaster.sh` 与根 `package.json` 统一编排调用。
 - `package-desktop.mjs` 在发布前强校验归档中不含 `scripts/` 及任何 `.mjs`/`.py` 构建脚本。
 
 ## 依赖边界
-- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `webp_worker.py` / 拼图）、`.NET 8 SDK`。
+- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `assets/webp_worker.py` / 拼图）、`.NET 8 SDK`。
 - **禁止被引用**：`web/`、`desktop/`、`backend/` 生产代码不得导入本目录任何文件。

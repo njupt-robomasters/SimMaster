@@ -3,10 +3,12 @@
 纯 TypeScript 无头仿真核心，涵盖浏览器端 MuJoCo WASM 物理、2027 官方裁判引擎、弹道命中、网页简化自瞄、视角状态机与自定义战车 `.zip` 校验。
 
 ## 关键入口文件
-- `WebLocalSession.ts`：实现 `ISimulationSession`，协调物理步进、2027 裁判规则、弹道、自瞄与相机生成纯数据 `RenderFrameState` 和 `MatchSnapshot`。
-- `physics/`：`PhysicsBridge.ts`（主线程桥接与错误上报）、`mujoco.worker.ts` & `MujocoDirectCore.ts`（Web Worker `mujoco-js` 步进）、`LocalClockIsolator.ts`（慢机仅降速本车隔离器）、`KinematicFallbackWorld.ts`（无头单测运动学环境）。
-- `referee/`：`RefereeEngine2027.ts`、`RuleSet2027.ts`、`ChassisEnergy2027.ts` 与子模块 `referee{ZonesAndRfid,PowerRune,Snapshots,InternalTypes}.ts`（7V7/3V3/1V1/平地完整 2027 赛规、功率缓冲、热控、RFID、能量机关、增益、判罚与结算）。
-- `combat/BallisticsEngine.ts` & `autoaim/WebSimpleAutoAim.ts`：17mm/42mm 弹道物理、装甲板命中判定与网页简化自瞄预测。
+- `WebLocalSession.ts`：实现 `ISimulationSession`，协调物理步进、2027 裁判规则、弹道、自瞄、场地道具与相机生成纯数据 `RenderFrameState` 和 `MatchSnapshot`。
+- `ArenaPropController.ts` & `coreIk.ts`：RMUC 2027 7V7 五大交互场地道具驱动（基地、补给/飞镖闸门、能量机关、前哨站与 6-DOF IK + OBB 净空科技核心）。
+- `sessionFrameAssembler.ts`：纯函数帧装配模块，组装 `RenderFrameState`、机器人灯效状态及建筑/能量机关战斗目标。
+- `physics/`：`physics/PhysicsBridge.ts`（主线程桥接与错误上报）、`physics/mujoco.worker.ts` & `physics/MujocoDirectCore.ts`（Web Worker `mujoco-js` 步进）、`physics/ArenaBallisticsCollider.ts` & `physics/ArenaColliderXmlParser.ts`（基于 MuJoCo 几何/凸包半空间的弹道墙体碰撞）、`physics/LocalClockIsolator.ts`（慢机仅降速本车隔离器）、`physics/KinematicFallbackWorld.ts`（无头单测运动学环境）。
+- `referee/`：`referee/RefereeEngine2027.ts`、`referee/RuleSet2027.ts`、`referee/ChassisEnergy2027.ts`、`referee/refereeCombatAndEconomy.ts`（伤害归因、击杀/复活、经验升级、金币经济与补给）及子模块 `referee/referee{Commands,InternalTypes,Lifecycle,PowerRune,Snapshots,StateFactory,TerritoriesAndFortress,TimersAndHeat,ZonesAndRfid}.ts`。
+- `combat/BallisticsEngine.ts` & `autoaim/WebSimpleAutoAim.ts`：17mm/42mm 弹道物理、装甲板命中判定与网页简化自瞄预测；[`sensors/`](sensors/MODULE.md)：MID-360 905 nm 光学反射率模型。
 - `RobotManifestRegistry.ts` / `RobotZipLoader.ts` / `CameraStateMachine.ts` / `math3d.ts` / `types.ts`：战车清单注册、`.zip` 战车包全套 Schema/MJCF/GLB 校验、1–5 视角与主菜单环绕相机状态机。
 
 ## 契约与不变量
@@ -15,4 +17,4 @@
 ## 依赖边界与测试
 - **上游依赖**：`@/contracts`、`@/logging`、`@/store`、`mujoco-js`、`fflate`。
 - **禁止依赖**：不依赖 `render/`（Three.js）或任何 DOM / React 视图。
-- **测试**：`__tests__/{BallisticsAndClock,CameraAndAutoAim,PhysicsBridgeFailure,RefereeEngine2027,RobotZipLoader}.test.ts` 与 `physics/__tests__/`。
+- **测试**：`__tests__/`、`physics/__tests__/` 与 `sensors/__tests__/`（`pnpm --filter @simmaster/web test`）。

@@ -1,9 +1,9 @@
 # SimMaster.OpenOcd
 
 - 共用 runtime/app 的 .NET 运行时，入口在 simmaster-openocd/bin。
-- interface/simmaster.cfg 选中仿真板。其他硬件探针调用系统 OpenOCD。
+- `scripts/interface/simmaster.cfg` 选中仿真板。其他硬件探针调用系统 OpenOCD。
 - 本地 SWD 通过 user_data/swd 发现，可指定 SIMMASTER_CONFIG_DIR 或 SIMMASTER_MEM_PORT。
 - 监控命令和波形并行，GDB 入站连接到达时才创建板内调试器。
 - program 使用保留调试信息的完整 ELF。GDB vFlash 只传输可加载的段，保留各段地址与间隔。
 - 默认监听本机 Tcl 6666、GDB 3333，自动验收用端口 0。断开 SWD 或仿真停止时返回 `TARGET_NOT_CONNECTED`。
-- 调试器选项见[电控指南](../../docs/mcu.md)。双端 [McuDebugBridge](../../tests/SimMaster.Tests/McuDebugBridge.cs) 使用发布原生入口验证烧录、波形与 GDB 握手。
+- 调试器选项见[电控与外设指南](../../docs/mcu-and-sensors-guide.md)。多板 OpenOCD 启停、切换与无端口冲突集成验收见 [`EngineWebSocketIntegrationTests.cs`](../SimMaster.Engine.Tests/EngineWebSocketIntegrationTests.cs)（位于 [`SimMaster.Engine.Tests/`](../SimMaster.Engine.Tests/)）。
