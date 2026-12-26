@@ -16,6 +16,8 @@ import {
   type DesktopHandoffPayload,
   type DesktopHandoffStatus,
 } from '@/app/desktopHandoff';
+import { useAppStore } from '@/store';
+import { DESKTOP_CLIENT_DOWNLOAD_TOAST } from '@/ui/settings/graphicsPresetUtils';
 
 export interface DesktopHandoffOverlayProps {
   status: DesktopHandoffStatus;
@@ -77,9 +79,15 @@ export function DesktopHandoffOverlay({
       onDownloadDesktop();
       return;
     }
-    if (typeof window !== 'undefined' && downloadUrl) {
+    const st = useAppStore.getState();
+    if (st.commands.openDesktopDownload) {
+      st.commands.openDesktopDownload();
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function' && downloadUrl) {
       window.open(downloadUrl, '_blank', 'noopener,noreferrer');
     }
+    st.pushToast('info', DESKTOP_CLIENT_DOWNLOAD_TOAST);
   };
 
   const handleContinueWeb = () => {
@@ -117,7 +125,7 @@ export function DesktopHandoffOverlay({
               id="sm-desktop-handoff-title"
               className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
             >
-              正在将当前会话移交至桌面端…
+              正在唤起桌面端…
             </h2>
 
             <p className="mt-2 text-[12.5px] leading-relaxed text-[#9BB0C9]">
@@ -126,7 +134,16 @@ export function DesktopHandoffOverlay({
                 : '正在唤起本地桌面端并同步当前会话状态，请在系统提示中允许打开 SimMaster。'}
             </p>
 
-            <div className="mt-5 flex justify-center">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownload}
+                data-handoff-action="download-desktop"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold bg-[#00B4D8]/16 hover:bg-[#00B4D8]/26 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white transition-colors cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-[#38C8E8]" />
+                <span>尚未安装？前往下载</span>
+              </button>
               <button
                 type="button"
                 onClick={onCancel}

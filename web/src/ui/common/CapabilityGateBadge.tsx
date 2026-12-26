@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Download, Lock, Zap } from 'lucide-react';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import type { EngineCapabilities } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore, type EngineCapabilityKey } from '@/store';
@@ -35,8 +36,8 @@ export function triggerDesktopDownload(downloadFn?: () => void): void {
     downloadFn();
     return;
   }
-  if (typeof window !== 'undefined') {
-    window.open('https://github.com/SimMaster/SimMaster-Web/releases/latest', '_blank', 'noopener,noreferrer');
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
   }
 }
 

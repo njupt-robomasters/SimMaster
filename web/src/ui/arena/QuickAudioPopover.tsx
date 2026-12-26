@@ -41,7 +41,7 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
     <ArenaChamferFrame
       cutSize={10}
       accentEdge="top"
-      accentColor={isMuted ? SM_THEME.red : SM_THEME.blue}
+      accentColor={SM_THEME.blue}
       showBrackets
       className={`w-[368px] max-w-[92vw] p-3 flex flex-col gap-2.5 ${className}`}
       data-quick-audio-popover
@@ -50,7 +50,7 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <div className="flex items-center gap-1.5">
           {isMuted ? (
-            <VolumeX className="w-3.5 h-3.5 text-[#FF5C6A]" />
+            <VolumeX className="w-3.5 h-3.5 text-[#E8848E]" />
           ) : (
             <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           )}

@@ -1,22 +1,49 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, Folder, FolderOpen, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Folder,
+  FolderOpen,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { AssetCacheSummary } from '@/contracts';
 import { assetManager } from '@/assets';
+import { useI18n } from '@/i18n';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena';
 
 export interface AssetTreeFile {
-  path: string; name: string; sizeBytes: number; sha256: string; compression: string; cached: boolean; fullUrl: string;
+  path: string;
+  name: string;
+  sizeBytes: number;
+  sha256: string;
+  compression: string;
+  cached: boolean;
+  fullUrl: string;
 }
 
 export interface AssetTreeFolder {
-  path: string; name: string; depth: number;
-  cachedFiles: number; totalFiles: number; cachedBytes: number; totalBytes: number;
-  subfolders: AssetTreeFolder[]; files: AssetTreeFile[];
+  path: string;
+  name: string;
+  depth: number;
+  cachedFiles: number;
+  totalFiles: number;
+  cachedBytes: number;
+  totalBytes: number;
+  subfolders: AssetTreeFolder[];
+  files: AssetTreeFile[];
 }
 
 export interface AssetDirTreeRoot {
-  subfolders: AssetTreeFolder[]; files: AssetTreeFile[];
-  cachedFiles: number; totalFiles: number; cachedBytes: number; totalBytes: number;
+  subfolders: AssetTreeFolder[];
+  files: AssetTreeFile[];
+  cachedFiles: number;
+  totalFiles: number;
+  cachedBytes: number;
+  totalBytes: number;
 }
 
 type RawFile = Omit<AssetTreeFile, 'name'>;
@@ -25,7 +52,6 @@ export interface AssetCacheInspectorProps {
   assetCacheSummary: AssetCacheSummary | null;
   clearingAllCaches: boolean;
   onRefreshManifest: () => void;
-  onClearAssetCache: () => void;
   onClearAllWebCaches: () => void;
   onCopyUrl?: (url: string) => void;
 }
@@ -40,24 +66,44 @@ function formatBytes(bytes: number): string {
 /** Builds a recursive nested directory tree from manifest relative file paths. */
 export function buildAssetDirTree(rawFiles: ReadonlyArray<RawFile>): AssetDirTreeRoot {
   interface Node {
-    path: string; name: string; depth: number;
-    cachedFiles: number; totalFiles: number; cachedBytes: number; totalBytes: number;
-    subMap: Map<string, Node>; files: AssetTreeFile[];
+    path: string;
+    name: string;
+    depth: number;
+    cachedFiles: number;
+    totalFiles: number;
+    cachedBytes: number;
+    totalBytes: number;
+    subMap: Map<string, Node>;
+    files: AssetTreeFile[];
   }
   const makeNode = (path: string, name: string, depth: number): Node => ({
-    path, name, depth, cachedFiles: 0, totalFiles: 0, cachedBytes: 0, totalBytes: 0,
-    subMap: new Map(), files: [],
+    path,
+    name,
+    depth,
+    cachedFiles: 0,
+    totalFiles: 0,
+    cachedBytes: 0,
+    totalBytes: 0,
+    subMap: new Map(),
+    files: [],
   });
   const root = makeNode('', '', -1);
 
   for (const file of rawFiles) {
-    const parts = file.path.replace(/^\/+/, '').replace(/\/+/g, '/').split('/').filter(Boolean);
+    const parts = file.path
+      .replace(/^\/+/, '')
+      .replace(/\/+/g, '/')
+      .split('/')
+      .filter(Boolean);
     if (parts.length === 0) continue;
     const bytes = Math.max(0, file.sizeBytes || 0);
     const bump = (n: Node) => {
       n.totalFiles += 1;
       n.totalBytes += bytes;
-      if (file.cached) { n.cachedFiles += 1; n.cachedBytes += bytes; }
+      if (file.cached) {
+        n.cachedFiles += 1;
+        n.cachedBytes += bytes;
+      }
     };
     bump(root);
     let cur = root;
@@ -76,18 +122,28 @@ export function buildAssetDirTree(rawFiles: ReadonlyArray<RawFile>): AssetDirTre
   }
 
   const finalize = (n: Node): AssetTreeFolder => ({
-    path: n.path, name: n.name, depth: n.depth,
-    cachedFiles: n.cachedFiles, totalFiles: n.totalFiles,
-    cachedBytes: n.cachedBytes, totalBytes: n.totalBytes,
-    subfolders: Array.from(n.subMap.values()).map(finalize).sort((a, b) => a.name.localeCompare(b.name)),
+    path: n.path,
+    name: n.name,
+    depth: n.depth,
+    cachedFiles: n.cachedFiles,
+    totalFiles: n.totalFiles,
+    cachedBytes: n.cachedBytes,
+    totalBytes: n.totalBytes,
+    subfolders: Array.from(n.subMap.values())
+      .map(finalize)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     files: [...n.files].sort((a, b) => a.name.localeCompare(b.name)),
   });
 
   return {
-    subfolders: Array.from(root.subMap.values()).map(finalize).sort((a, b) => a.name.localeCompare(b.name)),
+    subfolders: Array.from(root.subMap.values())
+      .map(finalize)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     files: [...root.files].sort((a, b) => a.name.localeCompare(b.name)),
-    cachedFiles: root.cachedFiles, totalFiles: root.totalFiles,
-    cachedBytes: root.cachedBytes, totalBytes: root.totalBytes,
+    cachedFiles: root.cachedFiles,
+    totalFiles: root.totalFiles,
+    cachedBytes: root.cachedBytes,
+    totalBytes: root.totalBytes,
   };
 }
 
@@ -96,16 +152,31 @@ function DepthGuides({ depth }: { depth: number }) {
   return (
     <>
       {Array.from({ length: depth }, (_, i) => (
-        <span key={i} aria-hidden="true" className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#21354D]/80" style={{ left: `${i * 14 + 14}px` }} />
+        <span
+          key={i}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#21354D]/80"
+          style={{ left: `${i * 14 + 14}px` }}
+        />
       ))}
     </>
   );
 }
 
 function AssetFileRow({
-  file, depth, copiedPath, onCopy,
+  file,
+  depth,
+  copiedPath,
+  copyTitle,
+  copyAria,
+  onCopy,
 }: {
-  file: AssetTreeFile; depth: number; copiedPath: string | null; onCopy: (p: string, url: string) => void;
+  file: AssetTreeFile;
+  depth: number;
+  copiedPath: string | null;
+  copyTitle: string;
+  copyAria: string;
+  onCopy: (p: string, url: string) => void;
 }) {
   return (
     <div
@@ -116,10 +187,18 @@ function AssetFileRow({
     >
       <DepthGuides depth={depth} />
       <div className="flex items-center gap-1.5 min-w-0">
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${file.cached ? 'bg-[#36D97C]' : 'bg-[#465E79]'}`} />
-        <span className="text-[#C8DAEC] truncate" title={file.path}>{file.name}</span>
+        <span
+          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            file.cached ? 'bg-[#36D97C]' : 'bg-[#465E79]'
+          }`}
+        />
+        <span className="text-[#C8DAEC] truncate" title={file.path}>
+          {file.name}
+        </span>
         {file.compression !== 'none' && (
-          <span className="px-1 rounded bg-[#142336] text-[#7CE6FC] text-[9.5px] shrink-0">{file.compression}</span>
+          <span className="px-1 rounded bg-[#142336] text-[#7CE6FC] text-[9.5px] shrink-0">
+            {file.compression}
+          </span>
         )}
       </div>
       <div className="flex items-center gap-2 shrink-0 text-[#7F98B5]">
@@ -129,10 +208,14 @@ function AssetFileRow({
           type="button"
           onClick={() => onCopy(file.path, file.fullUrl)}
           className="p-0.5 rounded hover:bg-[#192B40] text-[#8DA6C2] hover:text-[#7CE6FC] cursor-pointer"
-          title={`复制下载地址：${file.fullUrl}`}
-          aria-label={`复制 ${file.name} 地址`}
+          title={copyTitle}
+          aria-label={copyAria}
         >
-          {copiedPath === file.path ? <Check className="w-3 h-3 text-[#36D97C]" /> : <Copy className="w-3 h-3" />}
+          {copiedPath === file.path ? (
+            <Check className="w-3 h-3 text-[#36D97C]" />
+          ) : (
+            <Copy className="w-3 h-3" />
+          )}
         </button>
       </div>
     </div>
@@ -140,13 +223,27 @@ function AssetFileRow({
 }
 
 function AssetFolderNode({
-  folder, expandedDirs, copiedPath, onToggle, onCopy,
+  folder,
+  expandedDirs,
+  copiedPath,
+  formatCopyTitle,
+  formatCopyAria,
+  onToggle,
+  onCopy,
 }: {
-  folder: AssetTreeFolder; expandedDirs: Record<string, boolean>; copiedPath: string | null;
-  onToggle: (dirPath: string) => void; onCopy: (p: string, url: string) => void;
+  folder: AssetTreeFolder;
+  expandedDirs: Record<string, boolean>;
+  copiedPath: string | null;
+  formatCopyTitle: (url: string) => string;
+  formatCopyAria: (name: string) => string;
+  onToggle: (dirPath: string) => void;
+  onCopy: (p: string, url: string) => void;
 }) {
   const isOpen = Boolean(expandedDirs[folder.path]);
-  const pct = folder.totalBytes > 0 ? Math.min(100, Math.round((folder.cachedBytes / folder.totalBytes) * 100)) : 100;
+  const pct =
+    folder.totalBytes > 0
+      ? Math.min(100, Math.round((folder.cachedBytes / folder.totalBytes) * 100))
+      : 100;
   const complete = folder.totalFiles > 0 && folder.cachedFiles === folder.totalFiles;
 
   return (
@@ -162,13 +259,31 @@ function AssetFolderNode({
       >
         <DepthGuides depth={folder.depth} />
         <span className="flex items-center gap-1.5 min-w-0 font-mono text-[11.2px] text-[#DCE8F5]">
-          {isOpen ? <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#7CE6FC]" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F88A6]" />}
-          {isOpen ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#F4A261]" /> : <Folder className="w-3.5 h-3.5 shrink-0 text-[#F4A261]" />}
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#7CE6FC]" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F88A6]" />
+          )}
+          {isOpen ? (
+            <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#F4A261]" />
+          ) : (
+            <Folder className="w-3.5 h-3.5 shrink-0 text-[#F4A261]" />
+          )}
           <span className="truncate font-semibold">{folder.name}</span>
         </span>
         <span className="flex items-center gap-2 shrink-0 font-mono text-[10.5px]">
-          <span className="text-[#8FA5BF]">{formatBytes(folder.cachedBytes)} / {formatBytes(folder.totalBytes)}</span>
-          <span className={`px-1.5 py-0.5 rounded-[2px] text-[10px] ${complete ? 'bg-[#2ECC71]/16 text-[#7CF0A8]' : folder.cachedFiles > 0 ? 'bg-[#00B4D8]/16 text-[#7CE6FC]' : 'bg-[#1B293D] text-[#7D95B2]'}`}>
+          <span className="text-[#8FA5BF]">
+            {formatBytes(folder.cachedBytes)} / {formatBytes(folder.totalBytes)}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded-[2px] text-[10px] ${
+              complete
+                ? 'bg-[#2ECC71]/16 text-[#7CF0A8]'
+                : folder.cachedFiles > 0
+                  ? 'bg-[#00B4D8]/16 text-[#7CE6FC]'
+                  : 'bg-[#1B293D] text-[#7D95B2]'
+            }`}
+          >
             {folder.cachedFiles}/{folder.totalFiles} · {pct}%
           </span>
         </span>
@@ -176,10 +291,27 @@ function AssetFolderNode({
       {isOpen && (
         <div>
           {folder.subfolders.map((sub) => (
-            <AssetFolderNode key={sub.path} folder={sub} expandedDirs={expandedDirs} copiedPath={copiedPath} onToggle={onToggle} onCopy={onCopy} />
+            <AssetFolderNode
+              key={sub.path}
+              folder={sub}
+              expandedDirs={expandedDirs}
+              copiedPath={copiedPath}
+              formatCopyTitle={formatCopyTitle}
+              formatCopyAria={formatCopyAria}
+              onToggle={onToggle}
+              onCopy={onCopy}
+            />
           ))}
           {folder.files.map((file) => (
-            <AssetFileRow key={file.path} file={file} depth={folder.depth + 1} copiedPath={copiedPath} onCopy={onCopy} />
+            <AssetFileRow
+              key={file.path}
+              file={file}
+              depth={folder.depth + 1}
+              copiedPath={copiedPath}
+              copyTitle={formatCopyTitle(file.fullUrl)}
+              copyAria={formatCopyAria(file.name)}
+              onCopy={onCopy}
+            />
           ))}
         </div>
       )}
@@ -188,73 +320,154 @@ function AssetFolderNode({
 }
 
 export function AssetCacheInspector({
-  assetCacheSummary, clearingAllCaches, onRefreshManifest, onClearAssetCache, onClearAllWebCaches, onCopyUrl,
+  assetCacheSummary,
+  clearingAllCaches,
+  onRefreshManifest,
+  onClearAllWebCaches,
+  onCopyUrl,
 }: AssetCacheInspectorProps) {
+  const { t } = useI18n();
   const [rawFiles, setRawFiles] = useState<RawFile[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    void assetManager.getAssetDirectorySnapshot().then((snap) => {
-      if (alive) setRawFiles(snap.folders.flatMap((f) => f.files));
-    }).catch(() => {});
-    return () => { alive = false; };
+    void assetManager
+      .getAssetDirectorySnapshot()
+      .then((snap) => {
+        if (alive) setRawFiles(snap.folders.flatMap((f) => f.files));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [assetCacheSummary]);
 
   const tree = useMemo(() => buildAssetDirTree(rawFiles), [rawFiles]);
-  const toggleDir = (dirPath: string) => setExpandedDirs((prev) => ({ ...prev, [dirPath]: !prev[dirPath] }));
+  const toggleDir = (dirPath: string) =>
+    setExpandedDirs((prev) => ({ ...prev, [dirPath]: !prev[dirPath] }));
   const handleCopy = (filePath: string, fullUrl: string) => {
     if (onCopyUrl) onCopyUrl(fullUrl);
-    else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) void navigator.clipboard.writeText(fullUrl).catch(() => {});
+    else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText)
+      void navigator.clipboard.writeText(fullUrl).catch(() => {});
     setCopiedPath(filePath);
     window.setTimeout(() => setCopiedPath((cur) => (cur === filePath ? null : cur)), 1400);
   };
 
   const cachedBytes = assetCacheSummary?.totalCachedBytes ?? tree.cachedBytes;
   const cachedFiles = assetCacheSummary?.totalCachedFiles ?? tree.cachedFiles;
+  const formatCopyTitle = (url: string) => t('web.cache.copyUrlTitle', url);
+  const formatCopyAria = (name: string) => t('web.cache.copyUrlAria', name);
 
   return (
-    <ArenaChamferFrame cutSize={10} accentEdge="left" accentColor={SM_THEME.blue} surfaceColor="rgba(12, 20, 33, 0.84)" borderColor="#2B405A" className="p-4 flex flex-col gap-3 flex-1 min-h-0" data-asset-cache-inspector>
+    <ArenaChamferFrame
+      cutSize={10}
+      accentEdge="left"
+      accentColor={SM_THEME.blue}
+      surfaceColor="rgba(12, 20, 33, 0.84)"
+      borderColor="#2B405A"
+      className="p-4 flex flex-col gap-3 flex-1 min-h-0"
+      data-asset-cache-inspector
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div>
-          <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">离线资产</h2>
-          <div className="font-mono text-[11px] text-[#95ABC6]">{`已缓存 ${formatBytes(cachedBytes)} · ${cachedFiles} 个文件`}</div>
+          <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">{t('web.cache.title')}</h2>
+          <div className="font-mono text-[11px] text-[#95ABC6]">
+            {t('web.cache.summary', formatBytes(cachedBytes), cachedFiles)}
+          </div>
         </div>
         <div className="flex items-center gap-2">
-          <TacticalActionBtn variant="ghost" className="py-1 px-2.5 text-[11px]" onClick={onRefreshManifest}>
-            <RefreshCw className="w-3 h-3" />校验更新
+          <TacticalActionBtn
+            variant="ghost"
+            className="py-1 px-2.5 text-[11px]"
+            onClick={onRefreshManifest}
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>{t('web.cache.checkUpdates')}</span>
           </TacticalActionBtn>
-          <TacticalActionBtn variant="danger" className="py-1 px-2.5 text-[11px]" onClick={onClearAssetCache}>
-            <Trash2 className="w-3 h-3" />清空资产
+          <TacticalActionBtn
+            variant="danger"
+            className="py-1 px-2.5 text-[11px]"
+            disabled={clearingAllCaches}
+            onClick={() => setConfirmClear((v) => !v)}
+            data-clear-all-web-caches-btn
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>{clearingAllCaches ? t('web.cache.clearing') : t('web.cache.clearBtn')}</span>
           </TacticalActionBtn>
         </div>
       </div>
 
-      <div className="flex-1 min-h-[180px] overflow-y-auto sm-scroll rounded-[4px] border border-[#22354D] bg-[#070C15]/85" data-asset-tree>
+      {/* Inline 2-step confirmation preserving Ed25519 identity & UID */}
+      {confirmClear && (
+        <div
+          className="shrink-0 px-3 py-2 rounded-[3px] bg-[#1D0F16]/90 border border-[#E63946]/55 flex flex-wrap items-center justify-between gap-2"
+          data-cache-clear-confirm
+        >
+          <div className="flex items-center gap-1.5 text-[11.2px] text-[#FFD4D8] min-w-0">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#36D97C]" />
+            <span>{t('web.cache.confirmPrompt')}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <TacticalActionBtn
+              variant="danger"
+              className="py-1 px-2.5 text-[11px]"
+              disabled={clearingAllCaches}
+              onClick={onClearAllWebCaches}
+              data-confirm-clear-cache-btn
+            >
+              <span>{clearingAllCaches ? t('web.cache.clearing') : t('web.cache.confirmAction')}</span>
+            </TacticalActionBtn>
+            <TacticalActionBtn
+              variant="ghost"
+              className="py-1 px-2 text-[11px]"
+              disabled={clearingAllCaches}
+              onClick={() => setConfirmClear(false)}
+              data-cancel-clear-cache-btn
+            >
+              <span>{t('web.common.cancel')}</span>
+            </TacticalActionBtn>
+          </div>
+        </div>
+      )}
+
+      <div
+        className="flex-1 min-h-[180px] overflow-y-auto sm-scroll rounded-[4px] border border-[#22354D] bg-[#070C15]/85"
+        data-asset-tree
+      >
         {tree.subfolders.length === 0 && tree.files.length === 0 ? (
-          <div className="px-3 py-6 text-center text-[11.5px] text-[#7D95B2]">暂无离线资产清单条目</div>
+          <div className="px-3 py-6 text-center text-[11.5px] text-[#7D95B2]">
+            {t('web.cache.empty')}
+          </div>
         ) : (
           <>
             {tree.subfolders.map((folder) => (
-              <AssetFolderNode key={folder.path} folder={folder} expandedDirs={expandedDirs} copiedPath={copiedPath} onToggle={toggleDir} onCopy={handleCopy} />
+              <AssetFolderNode
+                key={folder.path}
+                folder={folder}
+                expandedDirs={expandedDirs}
+                copiedPath={copiedPath}
+                formatCopyTitle={formatCopyTitle}
+                formatCopyAria={formatCopyAria}
+                onToggle={toggleDir}
+                onCopy={handleCopy}
+              />
             ))}
             {tree.files.map((file) => (
-              <AssetFileRow key={file.path} file={file} depth={0} copiedPath={copiedPath} onCopy={handleCopy} />
+              <AssetFileRow
+                key={file.path}
+                file={file}
+                depth={0}
+                copiedPath={copiedPath}
+                copyTitle={formatCopyTitle(file.fullUrl)}
+                copyAria={formatCopyAria(file.name)}
+                onCopy={handleCopy}
+              />
             ))}
           </>
         )}
-      </div>
-
-      <div className="pt-2.5 border-t border-[#22354D] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 text-[11.2px] text-[#B8CCE0] min-w-0">
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#36D97C]" />
-          <span className="truncate">清空网页缓存并刷新（保留选手身份）</span>
-        </div>
-        <TacticalActionBtn variant="danger" className="py-1.5 px-3 text-[11px] shrink-0" disabled={clearingAllCaches} onClick={onClearAllWebCaches} data-clear-all-web-caches-btn>
-          <RefreshCw className={`w-3 h-3 ${clearingAllCaches ? 'animate-spin' : ''}`} />
-          <span>{clearingAllCaches ? '正在清理…' : '清空全部网页缓存'}</span>
-        </TacticalActionBtn>
       </div>
     </ArenaChamferFrame>
   );

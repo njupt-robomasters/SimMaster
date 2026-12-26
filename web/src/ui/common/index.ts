@@ -10,4 +10,5 @@ export * from './TacticalToggleRow';
 export * from './ControlHintStrip';
 export * from './PageBreadcrumbBar';
 export * from './TacticalNumberSlider';
+export * from './DesktopClientActions';
 export * from './DesktopClientHoverTip';

@@ -56,9 +56,18 @@ type LogListener = (record: LogRecord) => void;
 
 export const LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level';
 export const LEGACY_LOG_LEVEL_STORAGE_KEY = 'simmaster.log.level.v1';
+export const LOG_RETENTION_DAYS_STORAGE_KEY = 'simmaster.log.retentionDays';
+export const LOG_MAX_BYTES_STORAGE_KEY = 'simmaster.log.maxBytes';
+export const LOG_RETENTION_DAY_OPTIONS = [1, 3, 7, 30] as const;
+export const LOG_MAX_BYTES_OPTIONS = [
+  5 * 1024 * 1024,
+  20 * 1024 * 1024,
+  50 * 1024 * 1024,
+  100 * 1024 * 1024,
+] as const;
 
 const DEFAULT_APP_VERSION = '0.13.0';
-const DEFAULT_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
+const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 const DEFAULT_RETENTION_DAYS = 7;
 const DEFAULT_FLUSH_INTERVAL_MS = 250;
 const DEFAULT_MAX_BATCH_SIZE = 50;
@@ -199,6 +208,18 @@ function readPersistedLevel(key: string): LogLevel | null {
   }
 }
 
+function readPersistedPositiveInt(key: string): number | null {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return null;
+    const raw = globalThis.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function detectPlatform(): string {
   if (typeof navigator === 'undefined') return 'node';
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
@@ -281,9 +302,15 @@ export class OfflineLogger {
     this.now = options.now ?? (() => Date.now());
 
     const persisted = this.persistLevel ? readPersistedLevel(this.levelStorageKey) : null;
+    const persistedMaxBytes = this.persistLevel
+      ? readPersistedPositiveInt(LOG_MAX_BYTES_STORAGE_KEY)
+      : null;
+    const persistedRetentionDays = this.persistLevel
+      ? readPersistedPositiveInt(LOG_RETENTION_DAYS_STORAGE_KEY)
+      : null;
     this.minLevel = options.initialLevel ?? persisted ?? 'Info';
-    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    this.retentionDays = options.retentionDays ?? DEFAULT_RETENTION_DAYS;
+    this.maxBytes = options.maxBytes ?? persistedMaxBytes ?? DEFAULT_MAX_BYTES;
+    this.retentionDays = options.retentionDays ?? persistedRetentionDays ?? DEFAULT_RETENTION_DAYS;
 
     this.env = {
       appVersion: options.appVersion ?? DEFAULT_APP_VERSION,
@@ -323,10 +350,39 @@ export class OfflineLogger {
     }
   }
 
-  setRetentionPolicy(maxBytes: number, retentionDays: number): void {
+  getMaxBytes(): number {
+    return this.maxBytes;
+  }
+
+  getRetentionDays(): number {
+    return this.retentionDays;
+  }
+
+  setRetentionPolicy(maxBytes: number, retentionDays: number): Promise<number> {
     this.maxBytes = Math.max(0, maxBytes);
     this.retentionDays = Math.max(0, retentionDays);
-    void this.pruneNow();
+    if (this.persistLevel) {
+      try {
+        if (typeof globalThis.localStorage !== 'undefined') {
+          globalThis.localStorage.setItem(LOG_MAX_BYTES_STORAGE_KEY, String(this.maxBytes));
+          globalThis.localStorage.setItem(
+            LOG_RETENTION_DAYS_STORAGE_KEY,
+            String(this.retentionDays),
+          );
+        }
+      } catch {
+        // Ignore storage quota/privacy failures.
+      }
+    }
+    return this.pruneNow();
+  }
+
+  setRetentionDays(retentionDays: number): Promise<number> {
+    return this.setRetentionPolicy(this.maxBytes, retentionDays);
+  }
+
+  setMaxBytes(maxBytes: number): Promise<number> {
+    return this.setRetentionPolicy(maxBytes, this.retentionDays);
   }
 
   getEnvironment(): DiagnosticEnvironmentInfo {

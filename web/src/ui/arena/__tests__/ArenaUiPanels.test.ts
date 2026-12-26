@@ -574,8 +574,13 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(systemPageHtml).toContain('跟随系统');
     expect(systemPageHtml).toContain('简体中文');
     expect(systemPageHtml).toContain('English');
-    expect(systemPageHtml).toContain('离线资产');
-    expect(systemPageHtml).toContain('清空全部网页缓存');
+    expect(systemPageHtml).toContain('资源缓存');
+    expect(systemPageHtml).toContain('运行日志');
+    expect(systemPageHtml).toContain('清空缓存');
+    expect(systemPageHtml).not.toContain('离线资产');
+    expect(systemPageHtml).not.toContain('离线日志');
+    expect(systemPageHtml).not.toContain('清空资产');
+    expect(systemPageHtml).not.toContain('清空全部网页缓存');
     expect(systemPageHtml).not.toContain('资产源地址');
     expect(systemPageHtml).not.toContain('simmaster://');
 

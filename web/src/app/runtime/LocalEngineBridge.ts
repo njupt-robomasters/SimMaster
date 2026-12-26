@@ -1214,11 +1214,14 @@ export class LocalEngineBridge {
 
   openDesktopDownload(): void {
     this.openManualDownload(DEFAULT_DESKTOP_RELEASES_URL);
+    const isEn = useAppStore.getState().language === 'en-US';
     useAppStore
       .getState()
       .pushToast(
         'info',
-        '已打开 SimMaster 桌面端下载页，安装后即可使用硬件电控、传感器接入与本地渲染器。',
+        isEn
+          ? 'Opened SimMaster Desktop download page for MCU simulation, sensors & native renderer.'
+          : '已打开 SimMaster 桌面端下载页，安装后即可使用硬件电控、传感器接入与本地渲染器。',
       );
   }
 

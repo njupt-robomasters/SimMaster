@@ -217,13 +217,15 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     expect(previewBgmSpy).toHaveBeenCalledTimes(1);
     previewBgmSpy.mockRestore();
 
-    // Toggle Global Mute ON -> audioConfig.enabled becomes false
+    // Toggle Global Mute ON -> audioConfig.enabled becomes false & zero red background fill!
     const muteSwitch = popover!.querySelector('button[role="switch"]');
     expect(muteSwitch?.getAttribute('aria-checked')).toBe('false');
     click(muteSwitch);
     expect(useAppStore.getState().audioConfig.enabled).toBe(false);
     expect(muteSwitch?.getAttribute('aria-checked')).toBe('true');
     expect(audioBtn?.textContent).toContain('静音');
+    expect(audioBtn?.className).not.toContain('bg-[#E63946]');
+    expect(popover!.innerHTML).not.toContain('#E63946');
 
     // Pressing ESC closes QuickAudioPopover
     pressEscape();
@@ -481,23 +483,38 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(networkTab?.textContent).toContain('工具与网络');
     expect(generalTab?.getAttribute('aria-selected')).toBe('true');
 
-    // Tab 1 (`常规与缓存`): clean sections present
+    // Tab 1 (`常规与缓存`): clean sections with updated terminology & editable log retention/size cap
     expect(text).toContain('界面语言');
     expect(text).toContain('跟随系统');
     expect(text).toContain('简体中文');
     expect(text).toContain('English');
-    expect(text).toContain('离线资产');
-    expect(text).toContain('离线日志');
+    expect(text).toContain('资源缓存');
+    expect(text).toContain('运行日志');
+    expect(text).toContain('日志级别');
+    expect(text).toContain('保存周期');
+    expect(text).toContain('1 天');
+    expect(text).toContain('3 天');
+    expect(text).toContain('7 天');
+    expect(text).toContain('30 天');
+    expect(text).toContain('大小上限');
+    expect(text).toContain('5 MB');
+    expect(text).toContain('20 MB');
+    expect(text).toContain('50 MB');
+    expect(text).toContain('100 MB');
     expect(text).toContain('Error');
     expect(text).toContain('Warn');
     expect(text).toContain('Info');
     expect(text).toContain('Debug');
-    expect(text).toContain('本地日志条数');
-    expect(text).toContain('128');
+    expect(text).toContain('已占 41.0 KB / 50 MB');
     expect(text).toContain('导出诊断包 (ZIP)');
     expect(text).toContain('清空日志');
 
-    // Removed bloat strictly absent
+    // Removed bloat & legacy terminology strictly absent
+    expect(text).not.toContain('离线资产');
+    expect(text).not.toContain('离线日志');
+    expect(text).not.toContain('本地日志条数');
+    expect(text).not.toContain('清空资产');
+    expect(text).not.toContain('清空全部网页缓存');
     expect(text).not.toContain('资产源地址');
     expect(text).not.toContain('资产清单');
     expect(text).not.toContain('本地存储引擎');
@@ -505,6 +522,38 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(text).not.toContain('触控布局编辑器');
     expect(text).not.toContain('音效与裁判提示音');
     expect(text).not.toContain('战车板材');
+
+    // Single top-right Clear Cache button opens 2-step inline confirmation preserving identity
+    const clearCacheButtons = container.querySelectorAll('[data-clear-all-web-caches-btn]');
+    expect(clearCacheButtons.length).toBe(1);
+    expect(container.querySelector('[data-cache-clear-confirm]')).toBeNull();
+    click(clearCacheButtons[0]);
+    const confirmBar = container.querySelector('[data-cache-clear-confirm]');
+    expect(confirmBar).not.toBeNull();
+    expect(confirmBar!.textContent).toContain('不会清除选手身份与 UID');
+    click(container.querySelector('[data-cancel-clear-cache-btn]'));
+    expect(container.querySelector('[data-cache-clear-confirm]')).toBeNull();
+
+    // Editable retention days & size limit update offlineLogger policy
+    const setRetentionDaysSpy = vi.spyOn(offlineLogger, 'setRetentionDays').mockResolvedValue(0);
+    const setMaxBytesSpy = vi.spyOn(offlineLogger, 'setMaxBytes').mockResolvedValue(0);
+    const retention30Btn = Array.from(
+      container.querySelectorAll('[data-log-retention-selector] button[role="tab"]'),
+    ).find((b) => b.textContent?.trim() === '30 天') ?? null;
+    await act(async () => {
+      retention30Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(setRetentionDaysSpy).toHaveBeenCalledWith(30);
+
+    const limit100Btn = Array.from(
+      container.querySelectorAll('[data-log-size-limit-selector] button[role="tab"]'),
+    ).find((b) => b.textContent?.trim() === '100 MB') ?? null;
+    await act(async () => {
+      limit100Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(setMaxBytesSpy).toHaveBeenCalledWith(100 * 1024 * 1024);
 
     // Recursive multi-level indented tree: arenas/ -> rmuc2027_7v7/ -> props/ -> base.glb
     const arenasFolder = container.querySelector<HTMLElement>('[data-asset-folder="arenas/"]');
@@ -561,7 +610,7 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
       await Promise.resolve();
     });
     expect(clearLoggerSpy).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[data-log-record-count]')?.textContent).toBe('0');
+    expect(container.querySelector('[data-log-storage-usage]')?.textContent).toContain('0 B');
   });
 
   it('switches cleanly across 常规与缓存 | 选手身份 | 工具与网络 tabs, edits nickname/PEM/relays/LAN share, and keeps Arena ESC untouched', async () => {
@@ -660,13 +709,22 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
     expect(renameIdentitySpy).toHaveBeenCalledWith('CaptainHero');
     expect(useAppStore.getState().identity?.displayName).toBe('CaptainHero');
 
-    // Switch to Tab 3: 工具与网络 -> relay list, TURN config, desktop LAN web share, local network status
+    // Switch to Tab 3: 工具与网络 -> Signaling servers, collapsible TURN relay, LAN web share (NO bloated status card or lecture bullets!)
     click(container.querySelector('[data-system-tab="network"]'));
     expect(container.querySelector('[data-system-tab="network"]')?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-system-relays-section]')).not.toBeNull();
     expect(container.querySelector('[data-system-turn-section]')).not.toBeNull();
     expect(container.querySelector('[data-system-lan-share-section]')).not.toBeNull();
-    expect(container.querySelector('[data-system-network-status-section]')).not.toBeNull();
+    expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
+    const networkText = container.querySelector('[data-system-tab-panel="network"]')?.textContent ?? '';
+    expect(networkText).toContain('信令服务器');
+    expect(networkText).toContain('TURN 中继配置');
+    expect(networkText).toContain('局域网网页共享');
+    expect(networkText).not.toContain('中继服务器列表');
+    expect(networkText).not.toContain('本机联机网络状态');
+    expect(networkText).not.toContain('已启用中继');
+    expect(networkText).not.toContain('公网直连与穿透');
+    expect(networkText).not.toContain('6 位房间号直连');
 
     // Add a custom relay & click Save
     setTextVal(container.querySelector<HTMLInputElement>('[data-relay-url-input]'), 'wss://custom.relay.example/mqtt');
