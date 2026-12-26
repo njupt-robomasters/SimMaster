@@ -28,13 +28,14 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
   const handleTestSfx = () => {
     audioManager.setSfxVolume(audioConfig.sfxVolume);
     audioManager.setMuted(!audioConfig.enabled);
-    audioManager.playSfx('ui-confirm');
+    void audioManager.playSfx('level_up');
   };
 
   const handleTestBgm = () => {
     audioManager.setBgmVolume(audioConfig.bgmVolume);
     audioManager.setMuted(!audioConfig.enabled);
-    audioManager.previewBgm();
+    if (!audioConfig.enabled || audioConfig.bgmVolume <= 0) return;
+    void audioManager.playBgm(audioManager.getState().activeBgm ?? 'robot_heart', { fadeMs: 0 });
   };
 
   return (

@@ -8,7 +8,6 @@ import {
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
-import { audioManager } from '@/audio';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
@@ -218,7 +217,6 @@ export function ArenaViewport() {
         simMasterRuntime.session.sendPlayerAction(action, amount);
         st.setMatchSnapshot(simMasterRuntime.session.getLatestMatchSnapshot());
       }
-      audioManager.playSfx('ui-confirm');
       if (action === 'upright-robot' && st.lobbyRules.allowRobotUpright) {
         useAppStore.getState().pushToast('success', '战车已扶正', 2200, 'player:upright');
       } else if (action === 'return-to-spawn' && st.lobbyRules.allowReturnToSpawn) {
@@ -626,7 +624,6 @@ export function ArenaViewport() {
   const handleMinimapPing = useCallback(
     (worldX: number, worldY: number, _arenaId: ArenaId) => {
       setMinimapPings((p) => [...p.slice(-4), { id: Date.now(), x: worldX, y: worldY, team: selectedTeam, label: '标记', createdAtMs: Date.now(), ttlMs: 5000 }]);
-      audioManager.playSfx('ui-click');
     },
     [selectedTeam],
   );

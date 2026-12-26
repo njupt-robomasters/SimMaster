@@ -666,7 +666,6 @@ export function PlayerSettingsPanelView({
                 onClick={onClose}
                 data-player-settings-close
                 aria-label="关闭设置面板"
-                title="关闭设置面板 (P / ESC)"
                 className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-[3px] border border-[#3B424E] bg-[#252A33] text-[#C4D0DF] hover:border-[#6A7688] hover:bg-[#313743] hover:text-white transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />

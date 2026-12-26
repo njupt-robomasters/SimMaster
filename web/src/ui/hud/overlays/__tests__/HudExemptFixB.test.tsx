@@ -174,14 +174,18 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
       }),
     );
     expect(heavyHtml).toContain('42mm弹丸补给面板');
-    expect(heavyHtml).toContain('I键关闭面板');
+    expect(heavyHtml).not.toContain('I键关闭面板');
     expect(heavyHtml).toContain('已有/可兑换允许发弹量');
+    expect(heavyHtml).toContain('10/53');
     expect(heavyHtml).toContain('>-1<');
     expect(heavyHtml).toContain('>+1<');
     expect(heavyHtml).toContain('>-5<');
     expect(heavyHtml).toContain('>+5<');
-    expect(heavyHtml).toContain('5 发');
-    expect(heavyHtml).toContain('消耗 75 金币');
+    expect(heavyHtml).toContain('>5<');
+    expect(heavyHtml).not.toContain('5 发');
+    expect(heavyHtml).not.toContain('消耗 75 金币');
+    expect(heavyHtml).not.toContain('确认后立即发放允许发弹量');
+    expect(heavyHtml).not.toContain('ESC');
 
     const infHtml = renderToStaticMarkup(
       React.createElement(SupplyExchangeModals, {
@@ -192,13 +196,16 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
       }),
     );
     expect(infHtml).toContain('17mm弹丸补给面板');
-    expect(infHtml).toContain('O键关闭面板');
+    expect(infHtml).not.toContain('O键关闭面板');
     expect(infHtml).toContain('已有/可兑换允许发弹量');
     expect(infHtml).toContain('>-100<');
     expect(infHtml).toContain('>+100<');
+    expect(infHtml).not.toContain('单价');
+    expect(infHtml).not.toContain('剩余配额');
+    expect(infHtml).not.toContain('ESC');
   });
 
-  it('renders official 3-card H-key remote exchange (CTRL+1 HP, CTRL+2 17mm, CTRL+3 42mm) with caliber gating', () => {
+  it('renders official 3-card H-key remote exchange (CTRL+1 HP, CTRL+2 17mm, CTRL+3 42mm) with caliber gating and zero extra text', () => {
     const snap = makeSnapshot({ redGold: 800 });
     const heavy = snap.robots[0];
     const infantry = snap.robots[1];
@@ -211,11 +218,19 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
         activeModal: 'hp',
       }),
     );
+    expect(heavyRemoteHtml).toContain('60%血量');
+    expect(heavyRemoteHtml).toContain('17mm弹丸');
+    expect(heavyRemoteHtml).toContain('42mm弹丸');
     expect(heavyRemoteHtml).toContain('CTRL + 1');
     expect(heavyRemoteHtml).toContain('CTRL + 2');
     expect(heavyRemoteHtml).toContain('CTRL + 3');
-    expect(heavyRemoteHtml).toContain('10 发 · 150 金币');
-    expect(heavyRemoteHtml).toContain('100 发 · 150 金币');
+    expect(heavyRemoteHtml).toContain('按&quot;H&quot;关闭远程兑换面板');
+    expect(heavyRemoteHtml).not.toContain('脱战就绪');
+    expect(heavyRemoteHtml).not.toContain('确认后 6 秒生效');
+    expect(heavyRemoteHtml).not.toContain('H键关闭面板');
+    expect(heavyRemoteHtml).not.toContain('10 发 · 150 金币');
+    expect(heavyRemoteHtml).not.toContain('100 发 · 150 金币');
+    expect(heavyRemoteHtml).not.toContain('ESC');
     // For Heavy: CTRL+2 (ammo17) disabled, CTRL+3 (ammo42) enabled
     expect(heavyRemoteHtml).toContain('data-remote-card="ammo17" disabled=""');
     expect(heavyRemoteHtml).not.toContain('data-remote-card="ammo42" disabled=""');

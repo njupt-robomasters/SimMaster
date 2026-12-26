@@ -730,7 +730,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     expect(closeBigMap).toHaveBeenCalledTimes(1);
     unmount();
 
-    // SupplyExchangeModals H Remote Exchange has 取消 button, × button, and backdrop dismiss
+    // SupplyExchangeModals H Remote Exchange ignores backdrop click and dismisses via × / official bottom hint / silent Escape
     const onModalChange = vi.fn();
     const se = mount(
       React.createElement(SupplyExchangeModals, {
@@ -741,11 +741,17 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
         onModalChange,
       }),
     );
-    expect(se.querySelector('[data-remote-exchange-close-btn]')).not.toBeNull();
-    const cancelBtn = se.querySelector<HTMLButtonElement>('[data-remote-exchange-cancel-btn]')!;
-    expect(cancelBtn.textContent).toBe('取消');
     act(() => {
-      cancelBtn.click();
+      se.querySelector('[data-supply-backdrop="hp"]')!.dispatchEvent(
+        new MouseEvent('click', { bubbles: true }),
+      );
+    });
+    expect(onModalChange).not.toHaveBeenCalled();
+    expect(se.querySelector('[data-remote-exchange-close-btn]')).not.toBeNull();
+    const hintCloseBtn = se.querySelector<HTMLButtonElement>('[data-remote-exchange-hint-close]')!;
+    expect(hintCloseBtn.textContent).toBe('按"H"关闭远程兑换面板');
+    act(() => {
+      hintCloseBtn.click();
     });
     expect(onModalChange).toHaveBeenCalledWith('none');
     unmount();

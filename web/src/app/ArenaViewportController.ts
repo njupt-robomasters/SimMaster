@@ -1,9 +1,10 @@
 import {
   MatchStage,
   type ArenaId, type CameraMode, type ControlSource, type DirectControlInput, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
-  type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
+  type MatchSnapshot, type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
+import { GameplaySfxController } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -538,6 +539,10 @@ export class ArenaViewportController {
   private unsubMcuHilPose: (() => void) | null = null;
   private unsubMcuHilStatus: (() => void) | null = null;
   private unsubMcuCaptureGuard: (() => void) | null = null;
+  private unsubShotFiredSfx: (() => void) | null = null;
+  private unsubMatchSnapshotSfx: (() => void) | null = null;
+  private lastSfxSnapshotRef: MatchSnapshot | null = null;
+  private readonly gameplaySfx = new GameplaySfxController();
   private onVisibilityChange: (() => void) | null = null;
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
@@ -593,6 +598,7 @@ export class ArenaViewportController {
     }
     this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
     this.syncMcuInputCapturePolicy();
+    this.bindGameplaySfx();
     if (typeof document !== 'undefined') {
       this.onVisibilityChange = () => {
         if (!document.hidden && !this.disposed) {
@@ -630,6 +636,10 @@ export class ArenaViewportController {
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
     this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
+    this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
+    this.lastSfxSnapshotRef = null;
+    this.gameplaySfx.dispose();
     if (this.robotPrewarmTimer !== null) {
       clearTimeout(this.robotPrewarmTimer);
       this.robotPrewarmTimer = null;
@@ -780,6 +790,7 @@ export class ArenaViewportController {
           isKill: false,
           relativeAngleRad,
         });
+        this.gameplaySfx.handleArmorHit(hit, selectedRobotId);
 
         // Forward real armor impacts on our MCU-controlled robot into 0x0206 hurt_data + immediate refereeSync!
         const st = useAppStore.getState();
@@ -802,6 +813,44 @@ export class ArenaViewportController {
       }
     };
     return () => { this.runtime.session.onArmorHit = undefined; };
+  }
+
+  private bindGameplaySfx(): void {
+    this.unsubShotFiredSfx?.();
+    this.unsubShotFiredSfx = null;
+    this.unsubMatchSnapshotSfx?.();
+    this.unsubMatchSnapshotSfx = null;
+    this.gameplaySfx.dispose();
+    this.lastSfxSnapshotRef = null;
+
+    const getSfxContext = () => {
+      const st = useAppStore.getState();
+      const localRobotId = st.selectedTeam === 'spectator' ? 0 : st.selectedRobotId;
+      const openBaseBitmask = this.runtime.session?.getRefereeEngine?.()?.openBaseBitmask;
+      return { localRobotId, viewerTeam: st.selectedTeam, openBaseBitmask };
+    };
+
+    const initialSnap =
+      useAppStore.getState().matchSnapshot ?? this.runtime.session?.getLatestMatchSnapshot?.() ?? null;
+    if (initialSnap) {
+      this.lastSfxSnapshotRef = initialSnap;
+      this.gameplaySfx.handleMatchSnapshot(initialSnap, getSfxContext());
+    }
+
+    this.unsubShotFiredSfx =
+      this.runtime.session?.subscribeShotFired?.((shot) => {
+        const st = useAppStore.getState();
+        if (st.screen !== 'arena') return;
+        const localRobotId = st.selectedTeam === 'spectator' ? 0 : st.selectedRobotId;
+        this.gameplaySfx.handleShotFired(shot, localRobotId);
+      }) ?? null;
+
+    this.unsubMatchSnapshotSfx = useAppStore.subscribe((st) => {
+      if (st.screen !== 'arena' || !st.matchSnapshot) return;
+      if (st.matchSnapshot === this.lastSfxSnapshotRef) return;
+      this.lastSfxSnapshotRef = st.matchSnapshot;
+      this.gameplaySfx.handleMatchSnapshot(st.matchSnapshot, getSfxContext());
+    });
   }
 
   applyRobotPerformance(

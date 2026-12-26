@@ -312,10 +312,9 @@ describe('AudioManager F5 persistence & strict zero-leak mute gate', () => {
     expect(await afterRefresh.playBgm('robot_heart')).toBe(false);
     expect(await afterRefresh.playBgm('match_loop')).toBe(false);
     expect(await afterRefresh.unlock()).toBe(false);
-    afterRefresh.playSfx('ui-confirm');
-    afterRefresh.playSfx('launch-17mm');
+    expect(await afterRefresh.playSfx('level_up')).toBe(false);
+    expect(await afterRefresh.playSfx('fire_17mm')).toBe(false);
     await afterRefresh.playCue('countdown_5s');
-    expect(afterRefresh.previewBgm()).toBe(false);
 
     // STRICT GUARANTEE: ZERO Audio elements, ZERO play() calls, ZERO AudioContext wakeups, ZERO nodes!
     expect(mocks.audioCtorCalls).toBe(0);

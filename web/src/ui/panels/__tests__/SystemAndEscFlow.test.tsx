@@ -179,7 +179,8 @@ afterEach(() => {
 
 describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
   it('opens audio dropdown with global mute toggle, SFX/BGM TacticalNumberSliders, test buttons, and closes cleanly', () => {
-    const playSfxSpy = vi.spyOn(audioManager, 'playSfx').mockImplementation(() => {});
+    const playSfxSpy = vi.spyOn(audioManager, 'playSfx').mockResolvedValue(true);
+    const playBgmSpy = vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
     const container = mount(
       React.createElement(GlobalTopChromeView, { showRobotPill: false, inline: true }),
     );
@@ -209,13 +210,12 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     expect(useAppStore.getState().audioConfig.sfxVolume).toBeCloseTo(0.42, 2);
     expect(useAppStore.getState().audioConfig.bgmVolume).toBeCloseTo(0.65, 2);
 
-    // Click test sound buttons (SFX uses ui-confirm, BGM uses previewBgm on bgmGain)
-    const previewBgmSpy = vi.spyOn(audioManager, 'previewBgm').mockReturnValue(true);
+    // Click test sound buttons (SFX auditions official level_up, BGM auditions real official BGM — ZERO fake synth)
     click(popover!.querySelector('[data-audio-test="sfx"]'));
     click(popover!.querySelector('[data-audio-test="bgm"]'));
-    expect(playSfxSpy).toHaveBeenCalledWith('ui-confirm');
-    expect(previewBgmSpy).toHaveBeenCalledTimes(1);
-    previewBgmSpy.mockRestore();
+    expect(playSfxSpy).toHaveBeenCalledWith('level_up');
+    expect(playBgmSpy).toHaveBeenCalledWith('robot_heart', { fadeMs: 0 });
+    playBgmSpy.mockRestore();
 
     // Toggle Global Mute ON -> audioConfig.enabled becomes false & zero red background fill!
     const muteSwitch = popover!.querySelector('button[role="switch"]');

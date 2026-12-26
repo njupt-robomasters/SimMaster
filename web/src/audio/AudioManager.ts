@@ -2,16 +2,29 @@ import type { AssetManager } from '@/assets/AssetManager';
 
 export type BgmTrackId = 'prep_3min' | 'match_loop' | 'robot_heart';
 export type CueTrackId = 'countdown_5s' | 'match_end';
-export type AudioTrackId = BgmTrackId | CueTrackId;
-
-export type SynthSfxKind =
-  | 'ui-click'
-  | 'ui-confirm'
-  | 'ui-cancel'
-  | 'launch-17mm'
-  | 'launch-42mm'
-  | 'countdown-tick'
-  | 'match-end';
+export type SfxTrackId =
+  | 'fire_17mm'
+  | 'fire_42mm'
+  | 'hit_17mm'
+  | 'hit_42mm'
+  | 'rune_activate'
+  | 'base_alarm'
+  | 'base_destroyed'
+  | 'base_unfold'
+  | 'level_up'
+  | 'robot_death'
+  | 'firstblood'
+  | 'doublekill'
+  | 'triplekill'
+  | 'quadrakill'
+  | 'pentakill'
+  | 'ace'
+  | 'enemy_killed'
+  | 'ally_killed'
+  | 'self_killed'
+  | 'dart_hit'
+  | 'missile';
+export type AudioTrackId = BgmTrackId | CueTrackId | SfxTrackId;
 
 export interface AudioState {
   bgmVolume: number; // 0..1
@@ -59,6 +72,132 @@ export const AUDIO_TRACKS: Record<AudioTrackId, AudioTrackDescriptor> = {
     channel: 'sfx',
     defaultLoop: false,
   },
+  fire_17mm: {
+    id: 'fire_17mm',
+    path: 'audio/sfx/fire_17mm.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  fire_42mm: {
+    id: 'fire_42mm',
+    path: 'audio/sfx/fire_42mm.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  hit_17mm: {
+    id: 'hit_17mm',
+    path: 'audio/sfx/hit_17mm.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  hit_42mm: {
+    id: 'hit_42mm',
+    path: 'audio/sfx/hit_42mm.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  rune_activate: {
+    id: 'rune_activate',
+    path: 'audio/sfx/rune_activate.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  base_alarm: {
+    id: 'base_alarm',
+    path: 'audio/sfx/base_alarm.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  base_destroyed: {
+    id: 'base_destroyed',
+    path: 'audio/sfx/base_destroyed.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  base_unfold: {
+    id: 'base_unfold',
+    path: 'audio/sfx/base_unfold.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  level_up: {
+    id: 'level_up',
+    path: 'audio/sfx/level_up.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  robot_death: {
+    id: 'robot_death',
+    path: 'audio/sfx/robot_death.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  firstblood: {
+    id: 'firstblood',
+    path: 'audio/sfx/firstblood.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  doublekill: {
+    id: 'doublekill',
+    path: 'audio/sfx/doublekill.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  triplekill: {
+    id: 'triplekill',
+    path: 'audio/sfx/triplekill.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  quadrakill: {
+    id: 'quadrakill',
+    path: 'audio/sfx/quadrakill.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  pentakill: {
+    id: 'pentakill',
+    path: 'audio/sfx/pentakill.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  ace: {
+    id: 'ace',
+    path: 'audio/sfx/ace.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  enemy_killed: {
+    id: 'enemy_killed',
+    path: 'audio/sfx/enemy_killed.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  ally_killed: {
+    id: 'ally_killed',
+    path: 'audio/sfx/ally_killed.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  self_killed: {
+    id: 'self_killed',
+    path: 'audio/sfx/self_killed.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  dart_hit: {
+    id: 'dart_hit',
+    path: 'audio/sfx/dart_hit.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
+  missile: {
+    id: 'missile',
+    path: 'audio/sfx/missile.mp3',
+    channel: 'sfx',
+    defaultLoop: false,
+  },
 };
 
 export interface AudioManagerOptions {
@@ -81,6 +220,7 @@ export interface AudioMutationOptions {
 }
 
 type AudioStateListener = (state: AudioState) => void;
+type SfxClipTrackId = CueTrackId | SfxTrackId;
 
 export const AUDIO_STORAGE_KEY = 'simmaster.audio.v1';
 const DEFAULT_STORAGE_KEY = AUDIO_STORAGE_KEY;
@@ -141,8 +281,8 @@ function saveSettings(storageKey: string, settings: PersistedAudioSettings): voi
 }
 
 /**
- * Dual-channel WebAudio engine (BGM + SFX) with independent volumes, mute persistence,
- * first-gesture AudioContext unlock, AssetManager-backed playback, and procedural SFX fallback.
+ * Dual-channel WebAudio engine (BGM + official gameplay SFX) with independent volumes,
+ * mute persistence, first-gesture AudioContext unlock, and AssetManager-backed playback.
  */
 export class AudioManager {
   private readonly storageKey: string;
@@ -165,7 +305,8 @@ export class AudioManager {
   private bgmFadeTimer: ReturnType<typeof setInterval> | null = null;
   private bgmRequestToken = 0;
 
-  private readonly decodedBuffers = new Map<CueTrackId, AudioBuffer>();
+  private readonly decodedBuffers = new Map<SfxClipTrackId, AudioBuffer>();
+  private readonly decodingPromises = new Map<SfxClipTrackId, Promise<AudioBuffer | null>>();
   private readonly listeners = new Set<AudioStateListener>();
   private uninstallUnlock: (() => void) | null = null;
 
@@ -648,31 +789,58 @@ export class AudioManager {
     }
   }
 
-  /**
-   * Plays an official SFX cue (`countdown_5s`, `match_end`) from AssetManager.
-   * Automatically falls back to procedural WebAudio synthesis if not yet loaded or unavailable.
-   */
-  async playCue(cueId: CueTrackId): Promise<void> {
-    if (this.muted || this.sfxVolume <= 0) return;
-    const track = AUDIO_TRACKS[cueId];
-    const ctx = this.ensureContext();
+  private async loadDecodedBuffer(
+    ctx: AudioContext,
+    trackId: SfxClipTrackId,
+    track: AudioTrackDescriptor,
+  ): Promise<AudioBuffer | null> {
+    const cached = this.decodedBuffers.get(trackId);
+    if (cached) return cached;
 
-    if (ctx && this.sfxGain) {
-      let buffer = this.decodedBuffers.get(cueId) ?? null;
-      if (!buffer && this.assetManager) {
-        try {
-          const bytes = await this.assetManager.getArrayBuffer(track.path);
-          if (this.muted || this.sfxVolume <= 0) return;
-          if (bytes) {
-            buffer = await ctx.decodeAudioData(bytes.slice(0));
-            this.decodedBuffers.set(cueId, buffer);
+    const pending = this.decodingPromises.get(trackId);
+    if (pending) return pending;
+
+    let promise: Promise<AudioBuffer | null> | null = null;
+    promise = (async (): Promise<AudioBuffer | null> => {
+      try {
+        let bytes: ArrayBuffer | null = null;
+        if (this.assetManager) {
+          bytes = await this.assetManager.getArrayBuffer(track.path);
+        } else if (typeof globalThis.fetch === 'function') {
+          const res = await globalThis.fetch(`./assets/${track.path}`);
+          if (res.ok) {
+            bytes = await res.arrayBuffer();
           }
-        } catch {
-          buffer = null;
+        }
+        if (!bytes || bytes.byteLength === 0) return null;
+        const decoded = await ctx.decodeAudioData(bytes.slice(0));
+        this.decodedBuffers.set(trackId, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        if (this.decodingPromises.get(trackId) === promise) {
+          this.decodingPromises.delete(trackId);
         }
       }
+    })();
 
-      if (this.muted || this.sfxVolume <= 0) return;
+    this.decodingPromises.set(trackId, promise);
+    return promise;
+  }
+
+  private async playAudioClip(trackId: SfxClipTrackId): Promise<boolean> {
+    if (this.muted || this.sfxVolume <= 0) return false;
+    const track = AUDIO_TRACKS[trackId];
+    if (!track || track.channel !== 'sfx') return false;
+
+    const ctx = this.ensureContext();
+    if (ctx && this.sfxGain) {
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const buffer = await this.loadDecodedBuffer(ctx, trackId, track);
+      if (this.muted || this.sfxVolume <= 0) return false;
 
       if (buffer) {
         try {
@@ -680,164 +848,53 @@ export class AudioManager {
           source.buffer = buffer;
           source.connect(this.sfxGain);
           source.start(0);
-          return;
+          return true;
         } catch {
-          // Fall through to synthesized cue.
+          // Fall through to HTMLAudioElement playback of the official MP3 asset.
         }
       }
     }
 
-    // Fallback to HTMLAudioElement if available and URL resolves.
     if (typeof Audio !== 'undefined' && this.assetManager) {
       try {
         const url = await this.assetManager.getObjectUrl(track.path);
-        if (this.muted || this.sfxVolume <= 0) return;
+        if (this.muted || this.sfxVolume <= 0) return false;
         if (url) {
           const el = new Audio(url);
           el.muted = false;
           el.volume = this.sfxVolume;
           await el.play();
-          return;
+          return true;
         }
       } catch {
-        // Fall through to procedural synthesis.
+        return false;
       }
     }
 
-    if (this.muted || this.sfxVolume <= 0) return;
-    this.playSfx(cueId === 'countdown_5s' ? 'countdown-tick' : 'match-end');
+    return false;
   }
 
   /**
-   * Plays a brief melodic preview routed strictly through the BGM channel (`bgmGain` / `bgmVolume` / `muted`)
-   * so BGM volume and mute settings accurately govern BGM auditioning without using SFX.
+   * Plays an official match cue (`countdown_5s`, `match_end`) from AssetManager.
+   * Respects SFX volume and mute state with zero synthesized fallback.
    */
-  previewBgm(): boolean {
-    if (this.muted || this.bgmVolume <= 0) return false;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.bgmGain) return false;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-
-    const t = ctx.currentTime;
-    this.playTone(ctx, this.bgmGain, 'triangle', 220.0, 220.0, t, 0.22, 0.14);
-    this.playTone(ctx, this.bgmGain, 'triangle', 277.18, 277.18, t + 0.085, 0.24, 0.14);
-    this.playTone(ctx, this.bgmGain, 'triangle', 329.63, 329.63, t + 0.17, 0.26, 0.15);
-    this.playTone(ctx, this.bgmGain, 'sine', 440.0, 440.0, t + 0.255, 0.34, 0.16);
-    return true;
+  async playCue(cueId: CueTrackId): Promise<void> {
+    await this.playAudioClip(cueId);
   }
 
   /**
-   * Procedural WebAudio synthesized SFX. Works immediately without waiting for Stage 3 downloads.
+   * Plays an official RoboMaster gameplay SFX clip (`assets/audio/sfx/*.mp3`).
+   * Respects SFX volume and mute state; unknown IDs are ignored silently.
    */
-  playSfx(kind: SynthSfxKind): void {
-    if (this.muted || this.sfxVolume <= 0) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxGain) return;
-
-    const t = ctx.currentTime;
-    switch (kind) {
-      case 'ui-click':
-        this.playTone(ctx, this.sfxGain, 'triangle', 980, 520, t, 0.045, 0.16);
-        break;
-      case 'ui-confirm':
-        this.playTone(ctx, this.sfxGain, 'sine', 660, 880, t, 0.08, 0.18);
-        this.playTone(ctx, this.sfxGain, 'sine', 990, 1180, t + 0.055, 0.11, 0.15);
-        break;
-      case 'ui-cancel':
-        this.playTone(ctx, this.sfxGain, 'triangle', 460, 290, t, 0.09, 0.15);
-        break;
-      case 'launch-17mm':
-        this.playTone(ctx, this.sfxGain, 'sawtooth', 320, 95, t, 0.075, 0.18);
-        this.playNoiseBurst(ctx, this.sfxGain, t, 0.05, 1800, 0.22);
-        break;
-      case 'launch-42mm':
-        this.playTone(ctx, this.sfxGain, 'sine', 165, 42, t, 0.22, 0.34);
-        this.playNoiseBurst(ctx, this.sfxGain, t, 0.12, 650, 0.3);
-        break;
-      case 'countdown-tick':
-        this.playTone(ctx, this.sfxGain, 'sine', 880, 880, t, 0.11, 0.22);
-        break;
-      case 'match-end':
-        this.playTone(ctx, this.sfxGain, 'triangle', 523.25, 523.25, t, 0.28, 0.16);
-        this.playTone(ctx, this.sfxGain, 'triangle', 659.25, 659.25, t + 0.08, 0.32, 0.15);
-        this.playTone(ctx, this.sfxGain, 'triangle', 783.99, 783.99, t + 0.16, 0.48, 0.18);
-        break;
-    }
-  }
-
-  private playTone(
-    ctx: AudioContext,
-    dest: AudioNode,
-    type: OscillatorType,
-    startFreq: number,
-    endFreq: number,
-    startTime: number,
-    durationSec: number,
-    peakGain: number,
-  ): void {
-    try {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(startFreq, startTime);
-      if (endFreq !== startFreq) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + durationSec);
-      }
-      gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.006, durationSec * 0.25));
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
-      osc.connect(gain);
-      gain.connect(dest);
-      osc.start(startTime);
-      osc.stop(startTime + durationSec + 0.01);
-    } catch {
-      // Never throw on audio synthesis issues.
-    }
-  }
-
-  private playNoiseBurst(
-    ctx: AudioContext,
-    dest: AudioNode,
-    startTime: number,
-    durationSec: number,
-    filterHz: number,
-    peakGain: number,
-  ): void {
-    try {
-      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
-      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < sampleCount; i += 1) {
-        data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(filterHz, startTime);
-      filter.Q.setValueAtTime(0.9, startTime);
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(peakGain, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
-
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(dest);
-      src.start(startTime);
-      src.stop(startTime + durationSec + 0.01);
-    } catch {
-      // Ignore synthesis issues.
-    }
+  async playSfx(sfxId: SfxTrackId): Promise<boolean> {
+    return this.playAudioClip(sfxId);
   }
 
   dispose(): void {
     this.uninstallUnlock?.();
     this.teardownBgmElement();
     this.decodedBuffers.clear();
+    this.decodingPromises.clear();
     this.listeners.clear();
     if (this.ctx) {
       try {
