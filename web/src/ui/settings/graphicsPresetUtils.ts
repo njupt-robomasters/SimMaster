@@ -325,11 +325,15 @@ export interface SegmentedCapabilityOption<T extends string | number> {
   label: string;
   disabled?: boolean;
   requiresDesktopClient?: boolean;
+  title?: string;
 }
 
 export function getRenderBackendOptions(
   capabilities: EngineCapabilities
 ): Array<SegmentedCapabilityOption<RenderBackendId>> {
+  const electronEngineConnecting = Boolean(
+    capabilities.isElectronShell && !capabilities.localEngineConnected,
+  );
   return [
     {
       value: 'three-webgpu',
@@ -344,14 +348,16 @@ export function getRenderBackendOptions(
     {
       value: 'simrender-shm',
       label: '本地渲染器',
-      disabled: !capabilities.canUseNativeSimRender,
-      requiresDesktopClient: !capabilities.canUseNativeSimRender,
+      disabled: !capabilities.canUseNativeSimRender && !electronEngineConnecting,
+      requiresDesktopClient: !capabilities.canUseNativeSimRender && !capabilities.isElectronShell,
+      ...(electronEngineConnecting ? { title: '桌面端引擎连接中… 点击立即尝试连接' } : {}),
     },
   ];
 }
 
 export function getRayTracingOptions(
-  hasHardwareRt: boolean
+  hasHardwareRt: boolean,
+  isElectronShell = false,
 ): Array<SegmentedCapabilityOption<RayTracingMode>> {
   return [
     { value: 'off', label: '关闭' },
@@ -361,7 +367,7 @@ export function getRayTracingOptions(
       value: 'hw',
       label: '硬件光追',
       disabled: !hasHardwareRt,
-      requiresDesktopClient: !hasHardwareRt,
+      requiresDesktopClient: !hasHardwareRt && !isElectronShell,
     },
   ];
 }

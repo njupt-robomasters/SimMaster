@@ -48,7 +48,6 @@ const DEFAULT_SERIAL_DEVICE_NAME = 'STM32 Virtual ComPort';
 const DEFAULT_LIDAR_SOURCE_IP = '192.168.1.12';
 const DEFAULT_EXPOSURE_MS = 2.0;
 const DEFAULT_GAIN_DB = 0.0;
-const DEFAULT_DIALOUT_COMMAND = 'sudo usermod -aG dialout $USER';
 const SENSOR_LOCATE_TOOLTIP = '在 3D 视口中显示或隐藏该传感器的安装位置与朝向';
 
 const VID_PID_RE = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/;
@@ -66,6 +65,57 @@ function formatBytesPerSec(bytesPerSec: number): string {
 function formatNumberDraft(value: number, maxDecimals: number): string {
   if (!Number.isFinite(value)) return '0';
   return Number(value.toFixed(maxDecimals)).toString();
+}
+
+export function formatSerialBoardLabel(boardName: string, peripheralName?: string): string {
+  const localizeBoardToken = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const normalized = trimmed.toLowerCase();
+    if (
+      normalized === 'up' ||
+      normalized === 'upper' ||
+      normalized === 'upper board' ||
+      normalized === 'gimbal' ||
+      normalized === 'gimbal board' ||
+      normalized === 'turret' ||
+      normalized === 'turret board'
+    ) {
+      return '上板';
+    }
+    if (
+      normalized === 'down' ||
+      normalized === 'lower' ||
+      normalized === 'lower board' ||
+      normalized === 'chassis' ||
+      normalized === 'chassis board' ||
+      normalized === 'base' ||
+      normalized === 'base board'
+    ) {
+      return '下板';
+    }
+    if (normalized === 'main' || normalized === 'main board') {
+      return '主控板';
+    }
+    return trimmed.replace(
+      /^(up|upper|gimbal|turret|down|lower|chassis|base|main)\b/i,
+      (tok) => {
+        const k = tok.toLowerCase();
+        if (k === 'up' || k === 'upper' || k === 'gimbal' || k === 'turret') return '上板';
+        if (k === 'down' || k === 'lower' || k === 'chassis' || k === 'base') return '下板';
+        return '主控板';
+      },
+    );
+  };
+
+  const localizedBoard = localizeBoardToken(boardName || '');
+  const localizedPeripheral = (peripheralName || '').trim()
+    ? localizeBoardToken(peripheralName || '')
+    : '';
+  if (localizedBoard && localizedPeripheral) {
+    return `${localizedBoard} ${localizedPeripheral}`;
+  }
+  return localizedBoard || localizedPeripheral;
 }
 
 function isWindowsHost(): boolean {
@@ -126,7 +176,6 @@ export function AlgorithmPeripheralsSection({
   onCopyNotice,
   cameraMountCommand,
   serialMountCommand,
-  serialDialoutHint,
   serialError,
   className = '',
 }: AlgorithmPeripheralsSectionProps) {
@@ -511,17 +560,8 @@ export function AlgorithmPeripheralsSection({
 
   const serialNodes = sensorsStatus.serialNodes ?? [];
   const sensorsStatusExt = sensorsStatus as SensorsBridgeStatus & {
-    serialDialoutHint?: string | null;
     serialError?: string | null;
   };
-  const resolvedDialoutHint = (
-    serialDialoutHint ??
-    sensorsStatusExt.serialDialoutHint ??
-    ''
-  ).trim();
-  const resolvedDialoutCommand = resolvedDialoutHint.includes('usermod')
-    ? resolvedDialoutHint.match(/sudo\s+usermod[^\n（(]*/)?.[0]?.trim() || DEFAULT_DIALOUT_COMMAND
-    : DEFAULT_DIALOUT_COMMAND;
   const resolvedSerialError = (
     serialError ??
     sensorsStatusExt.serialError ??
@@ -918,7 +958,7 @@ export function AlgorithmPeripheralsSection({
                         {node.opened ? '已打开' : '已挂载'}
                       </span>
                       <span className="text-[11px] text-[#B4C6DA] truncate">
-                        {node.boardName} · {node.peripheralName}
+                        {formatSerialBoardLabel(node.boardName, node.peripheralName)}
                       </span>
                       {node.devicePath && (
                         <button
@@ -948,22 +988,6 @@ export function AlgorithmPeripheralsSection({
                 </span>
               </div>
             )}
-
-            {/* Native dialout permission hint + one-click copy command */}
-            <div className="space-y-1" data-serial-dialout-row>
-              <div className="text-[10.5px] text-[#F4C461] leading-snug break-words">
-                {resolvedDialoutHint ||
-                  `若普通用户无串口读写权限，请执行 ${resolvedDialoutCommand}（重新登录后生效）`}
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCopy(resolvedDialoutCommand)}
-                className="h-[23px] px-2.5 rounded-[3px] bg-[#142338] border border-[#385371] text-[10.5px] text-[#7CE6FC] hover:bg-[#1B2F4B] hover:border-[#4E83B5] cursor-pointer transition-colors"
-                data-copy-dialout-btn
-              >
-                复制加组命令
-              </button>
-            </div>
 
             {/* Conditional Serial Mount Error Row */}
             {resolvedSerialError && (

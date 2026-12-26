@@ -63,7 +63,7 @@ export const SMIC_CODEC = {
 } as const;
 export type SmicCodecValue = (typeof SMIC_CODEC)[keyof typeof SMIC_CODEC];
 
-export const MCU_LONG_REQUEST_TIMEOUT_MS = 20_000;
+export const MCU_LONG_REQUEST_TIMEOUT_MS = 35_000;
 
 export const SMLD_FLAGS = {
   XyzFloat32: 0,
@@ -455,6 +455,7 @@ export class LocalEngineClient {
   private seqCounter = 0;
   private pending = new Map<string, PendingRequest>();
   private activeProbePromise: Promise<EngineWelcomePayload | null> | null = null;
+  private probingActive = false;
   private activeConnectPromise: Promise<EngineWelcomePayload> | null = null;
   private activeConnectPort: number | null = null;
   private lastWelcome: EngineWelcomePayload | null = null;
@@ -536,6 +537,7 @@ export class LocalEngineClient {
     return (
       this.activeConnectPromise !== null ||
       this.activeProbePromise !== null ||
+      this.probingActive ||
       this.snapshot.status === 'probing' ||
       this.snapshot.status === 'handshaking'
     );
@@ -669,7 +671,9 @@ export class LocalEngineClient {
       return null;
     };
 
+    this.probingActive = true;
     this.activeProbePromise = runProbe().finally(() => {
+      this.probingActive = false;
       this.activeProbePromise = null;
     });
     return this.activeProbePromise;
@@ -711,52 +715,63 @@ export class LocalEngineClient {
       const url = `ws://${this.host}:${port}${this.wsPath}`;
       this.updateSnapshot({ status: 'handshaking', lastError: null });
 
-      const socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            try {
-              ws.close();
-            } catch {
-              // ignore
+      let socket: EngineWebSocketLike;
+      try {
+        socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try {
+                ws.close();
+              } catch {
+                // ignore
+              }
+              reject(new Error(`Timeout connecting to ${url}`));
             }
-            reject(new Error(`Timeout connecting to ${url}`));
-          }
-        }, timeoutMs);
+          }, timeoutMs);
 
-        let ws: EngineWebSocketLike;
-        try {
-          ws = new WsCtor(url);
-          ws.binaryType = 'arraybuffer';
-        } catch (err) {
-          clearTimeout(timer);
-          reject(err instanceof Error ? err : new Error(String(err)));
-          return;
+          let ws: EngineWebSocketLike;
+          try {
+            ws = new WsCtor(url);
+            ws.binaryType = 'arraybuffer';
+          } catch (err) {
+            clearTimeout(timer);
+            reject(err instanceof Error ? err : new Error(String(err)));
+            return;
+          }
+
+          ws.onopen = () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(ws);
+            }
+          };
+          ws.onerror = () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(new Error(`Failed to connect to ${url}`));
+            }
+          };
+          ws.onclose = () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(new Error(`Connection closed before open on ${url}`));
+            }
+          };
+        });
+      } catch (err) {
+        if (myEpoch === this.connectEpoch && !this.ws) {
+          this.updateSnapshot({
+            status: this.probingActive ? 'probing' : 'disconnected',
+            lastError: err instanceof Error ? err.message : String(err),
+          });
         }
-
-        ws.onopen = () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            resolve(ws);
-          }
-        };
-        ws.onerror = () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            reject(new Error(`Failed to connect to ${url}`));
-          }
-        };
-        ws.onclose = () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            reject(new Error(`Connection closed before open on ${url}`));
-          }
-        };
-      });
+        throw err;
+      }
 
       if (myEpoch !== this.connectEpoch) {
         try {

@@ -41,11 +41,15 @@ import {
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
 
 const MCU_BOARD_LABELS_ZH: Readonly<Record<string, string>> = {
-  chassis: '底盘板',
-  gimbal: '云台板',
+  up: '上板',
+  upper: '上板',
+  down: '下板',
+  lower: '下板',
+  chassis: '下板',
+  gimbal: '上板',
   main: '主控板',
-  turret: '云台板',
-  base: '底盘板',
+  turret: '上板',
+  base: '下板',
 };
 
 function formatMcuBoardLabelZh(boardId: string): string {
@@ -397,6 +401,10 @@ type ExtendedDesktopBridge = {
 };
 
 const ELECTRON_BOOT_RETRY_DELAYS_MS = [250, 500, 1000, 1500, 2000, 2500] as const;
+const ELECTRON_SLOW_POLL_DELAY_MS = 2000;
+const ELECTRON_SLOW_POLL_MAX_ATTEMPTS = 30;
+const ELECTRON_READY_CONNECT_TIMEOUT_MS = 2000;
+const ELECTRON_BOOT_FAST_PROBE_TIMEOUT_MS = 600;
 const WAKEUP_RETRY_DELAYS_MS = [1200, 1400, 1600, 1600] as const;
 
 function resolveComparableWebVersion(appVersionOverride?: string): string {
@@ -446,8 +454,14 @@ export class LocalEngineBridge {
   private readonly handoffTimeoutMs: number;
   private readonly triggerProtocolUriFn: (uri: string) => void;
   private cleanupFns: Array<() => void> = [];
+  private activeEnsureCancels = new Set<() => void>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private handoffTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private knownReadyEnginePort: number | null = null;
+  private pendingReadyEndpointPort: number | null = null;
+  private pendingReadyDrainScheduled = false;
+  private reconnectAfterDisconnectScheduled = false;
+  private electronProbeCompletedOnce = false;
   private handledHandoffIds = new Set<string>();
   private parkedAudioByHandoff = false;
   private gpuInfoSynced = false;
@@ -582,10 +596,18 @@ export class LocalEngineBridge {
       }
       if (rawBridge?.onEngineEndpoint) {
         const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
-          if (this.disposed || this.isEngineConnectedOrConnecting()) return;
-          if (typeof ep?.port === 'number' && ep.port > 0) {
+          if (this.disposed) return;
+          if (typeof ep?.port === 'number' && ep.port > 0 && ep.ready) {
+            this.knownReadyEnginePort = ep.port;
+            if (this.localEngine.isConnected()) return;
+            if (this.isEngineConnectedOrConnecting()) {
+              // Preserve ready notification while an in-flight probe/connect settles.
+              this.pendingReadyEndpointPort = ep.port;
+              return;
+            }
+            this.pendingReadyEndpointPort = null;
             this.clearRetryTimer();
-            void this.localEngine.connectToPort(ep.port).catch(() => {});
+            void this.connectToReadyEnginePort(ep.port);
           }
         });
         this.cleanupFns.push(unsubEndpoint);
@@ -624,6 +646,10 @@ export class LocalEngineBridge {
       const s = useAppStore.getState();
       if (snap.status === 'connected') {
         this.clearRetryTimer();
+        this.pendingReadyEndpointPort = null;
+        if (typeof snap.connectedPort === 'number' && snap.connectedPort > 0) {
+          this.knownReadyEnginePort = snap.connectedPort;
+        }
         if (!this.wasEngineConnected) {
           this.wasEngineConnected = true;
           const mergedCaps: EngineCapabilities = {
@@ -680,6 +706,7 @@ export class LocalEngineBridge {
           s.setLease(snap.lease);
         }
       } else if (snap.status === 'disconnected') {
+        const wasPreviouslyConnected = this.wasEngineConnected;
         this.wasEngineConnected = false;
         this.wslListFetchedForConnection = false;
         this.activeHilKey = null;
@@ -694,6 +721,13 @@ export class LocalEngineBridge {
           s.clearLocalEngineConnection();
           offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
         }
+        if (!this.disposed && this.shell.isElectron()) {
+          if (this.pendingReadyEndpointPort !== null) {
+            this.schedulePendingReadyEndpointDrain();
+          } else if (wasPreviouslyConnected) {
+            this.scheduleElectronReconnectAfterDisconnect();
+          }
+        }
       }
     });
     this.cleanupFns.push(unsubEngine);
@@ -707,7 +741,12 @@ export class LocalEngineBridge {
       if (push.lanWebServer) s.setLanWebServerStatus(push.lanWebServer);
       if (push.simRender) {
         s.setSimRenderStatus(push.simRender);
-        if (push.simRender.running && push.simRender.shmName && this.shell.hasSimRenderShmBridge()) {
+        if (
+          !this.simRenderSwitchInFlight &&
+          push.simRender.running &&
+          push.simRender.shmName &&
+          this.shell.hasSimRenderShmBridge()
+        ) {
           const w = push.simRender.width || 1280;
           const h = push.simRender.height || 720;
           const nextKey = `${push.simRender.shmName}|${w}|${h}`;
@@ -944,6 +983,7 @@ export class LocalEngineBridge {
       return;
     }
 
+    this.activeHilKey = null;
     this.clearCachedMcuHilPose();
     if (status.error && status.error.trim().length > 0) {
       st.setMcuRuntime({
@@ -998,6 +1038,9 @@ export class LocalEngineBridge {
       .then((status) => {
         if (this.disposed || seq !== this.hilSyncSeq) return;
         this.applyMcuHilStatusToRuntime(status);
+        if (!status?.running && this.activeHilKey === desiredKey) {
+          this.activeHilKey = null;
+        }
         if (status?.running && useAppStore.getState().matchSnapshot) {
           this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
         } else if (status?.error) {
@@ -1152,6 +1195,17 @@ export class LocalEngineBridge {
     }
   }
 
+  getBootElectronGpuConfig(): {
+    gpuPreference: GpuPreference;
+    selectedAdapterId: string | null;
+  } | null {
+    if (!this.gpuInfoSynced || !this.bootElectronGpuPref) return null;
+    return {
+      gpuPreference: this.bootElectronGpuPref,
+      selectedAdapterId: this.bootElectronAdapterId,
+    };
+  }
+
   probeSilently(): void {
     // Pure Web and Desktop App run completely independently; never silently auto-connect
     // to a running localhost Desktop engine on Web page boot (connect only during explicit handoff).
@@ -1173,39 +1227,323 @@ export class LocalEngineBridge {
     return status === 'handshaking' || status === 'probing';
   }
 
+  private schedulePendingReadyEndpointDrain(): void {
+    if (this.pendingReadyDrainScheduled || this.disposed) return;
+    this.pendingReadyDrainScheduled = true;
+    // Wait two microtasks so LocalEngineClient's .finally() clears activeProbePromise/activeConnectPromise.
+    void Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(() => {
+        this.pendingReadyDrainScheduled = false;
+        if (this.disposed || this.localEngine.isConnected()) {
+          this.pendingReadyEndpointPort = null;
+          return;
+        }
+        if (this.isEngineConnectedOrConnecting()) return;
+        const nextPort = this.pendingReadyEndpointPort;
+        if (nextPort === null) return;
+        this.pendingReadyEndpointPort = null;
+        void this.connectToReadyEnginePort(nextPort);
+      });
+  }
+
+  private scheduleElectronReconnectAfterDisconnect(): void {
+    if (this.reconnectAfterDisconnectScheduled || this.disposed || !this.shell.isElectron()) return;
+    this.reconnectAfterDisconnectScheduled = true;
+    void Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(async () => {
+        this.reconnectAfterDisconnectScheduled = false;
+        if (this.disposed || this.isEngineConnectedOrConnecting()) return;
+        const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+        let ep: { port?: number; ready?: boolean; running?: boolean } | null | undefined = null;
+        try {
+          ep = await rawBridge?.getEngineEndpoint?.();
+        } catch {
+          ep = null;
+        }
+        if (this.disposed || this.isEngineConnectedOrConnecting()) return;
+        if (ep && ep.running === false) return;
+        void this.probeElectronEngineWithBackoff(0);
+      });
+  }
+
+  private async connectToReadyEnginePort(port: number): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.localEngine.isConnected()) return true;
+    if (this.isEngineConnectedOrConnecting()) {
+      this.pendingReadyEndpointPort = port;
+      return false;
+    }
+
+    this.clearRetryTimer();
+    try {
+      await this.localEngine.connectToPort(port, ELECTRON_READY_CONNECT_TIMEOUT_MS);
+      return true;
+    } catch {
+      if (this.disposed || this.localEngine.isConnected()) {
+        return this.localEngine.isConnected();
+      }
+      if (this.pendingReadyEndpointPort !== null) {
+        this.schedulePendingReadyEndpointDrain();
+        return false;
+      }
+      this.scheduleNextElectronRetry(0, true);
+      return false;
+    }
+  }
+
+  private scheduleNextElectronRetry(attempt: number, engineRunningOrUnknown: boolean): void {
+    if (this.disposed || this.localEngine.isConnected()) return;
+    let delayMs: number | null = null;
+    if (attempt < ELECTRON_BOOT_RETRY_DELAYS_MS.length) {
+      delayMs = ELECTRON_BOOT_RETRY_DELAYS_MS[attempt];
+    } else if (
+      engineRunningOrUnknown &&
+      attempt < ELECTRON_BOOT_RETRY_DELAYS_MS.length + ELECTRON_SLOW_POLL_MAX_ATTEMPTS
+    ) {
+      delayMs = ELECTRON_SLOW_POLL_DELAY_MS;
+    }
+    if (delayMs === null) return;
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.probeElectronEngineWithBackoff(attempt + 1);
+    }, delayMs);
+  }
+
   private async probeElectronEngineWithBackoff(attempt: number): Promise<void> {
     if (this.disposed || this.isEngineConnectedOrConnecting()) return;
 
     const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    let ep: { port?: number; ready?: boolean; running?: boolean } | null | undefined = null;
     try {
-      const ep = await rawBridge?.getEngineEndpoint?.();
-      if (this.disposed || this.isEngineConnectedOrConnecting()) return;
-      if (ep && typeof ep.port === 'number' && ep.port > 0) {
-        try {
-          await this.localEngine.connectToPort(ep.port);
+      ep = await rawBridge?.getEngineEndpoint?.();
+    } catch {
+      ep = null;
+    }
+    if (this.disposed || this.isEngineConnectedOrConnecting()) return;
+
+    if (ep?.ready && typeof ep.port === 'number' && ep.port > 0) {
+      this.knownReadyEnginePort = ep.port;
+    }
+
+    // 1. Always try a known-ready port directly first (no multi-port scan delay).
+    const readyPort =
+      this.pendingReadyEndpointPort ??
+      (ep?.ready && typeof ep.port === 'number' && ep.port > 0 ? ep.port : null) ??
+      this.knownReadyEnginePort;
+
+    if (readyPort !== null) {
+      if (this.pendingReadyEndpointPort === readyPort) {
+        this.pendingReadyEndpointPort = null;
+      }
+      try {
+        await this.localEngine.connectToPort(readyPort, ELECTRON_READY_CONNECT_TIMEOUT_MS);
+        return;
+      } catch {
+        if (this.disposed || this.localEngine.isConnected()) return;
+        if (this.pendingReadyEndpointPort !== null) {
+          this.schedulePendingReadyEndpointDrain();
           return;
-        } catch {
-          // Engine may still be booting or bound another fallback port; scan range below.
+        }
+        if (!ep?.ready && this.knownReadyEnginePort === readyPort) {
+          this.knownReadyEnginePort = null;
         }
       }
-    } catch {
-      // Ignore IPC failures and fall back to port range scan.
     }
 
     if (this.disposed || this.isEngineConnectedOrConnecting()) return;
-    const welcome = await this.localEngine
-      .probeAndConnect({ mode: attempt === 0 ? 'auto-silent' : 'manual-full' })
-      .catch(() => null);
-    if (welcome || this.disposed || this.isEngineConnectedOrConnecting()) return;
 
-    if (attempt < ELECTRON_BOOT_RETRY_DELAYS_MS.length) {
-      const delayMs = ELECTRON_BOOT_RETRY_DELAYS_MS[attempt];
-      this.clearRetryTimer();
-      this.retryTimer = setTimeout(() => {
-        this.retryTimer = null;
-        void this.probeElectronEngineWithBackoff(attempt + 1);
-      }, delayMs);
+    const engineRunningOrUnknown = ep ? Boolean(ep.running) : true;
+    const isPeriodicFallbackScan =
+      attempt >= ELECTRON_BOOT_RETRY_DELAYS_MS.length &&
+      (attempt - ELECTRON_BOOT_RETRY_DELAYS_MS.length) % 5 === 0;
+
+    // 2. While the embedded engine is running and still cold-booting, run a fast single-port check
+    //    (600ms) instead of scanning all 5 closed ports and starving onEngineEndpoint notifications.
+    if (ep && ep.running && !ep.ready && !isPeriodicFallbackScan) {
+      if (typeof ep.port === 'number' && ep.port > 0) {
+        try {
+          await this.localEngine.connectToPort(ep.port, ELECTRON_BOOT_FAST_PROBE_TIMEOUT_MS);
+          return;
+        } catch {
+          // Expected while cold-booting; wait for onEngineEndpoint or next retry.
+        }
+      }
+      if (this.disposed || this.localEngine.isConnected()) return;
+      if (this.pendingReadyEndpointPort !== null) {
+        this.schedulePendingReadyEndpointDrain();
+        return;
+      }
+      this.scheduleNextElectronRetry(attempt, true);
+      return;
     }
+
+    // 3. Fallback port-range scan (when endpoint IPC is unavailable, engine isn't marked running, or periodic late check).
+    const probeMode =
+      attempt === 0 && !this.electronProbeCompletedOnce ? 'auto-silent' : 'manual-full';
+    this.electronProbeCompletedOnce = true;
+    const welcome = await this.localEngine
+      .probeAndConnect({ mode: probeMode })
+      .catch(() => null);
+    if (welcome || this.disposed || this.localEngine.isConnected()) return;
+
+    if (this.pendingReadyEndpointPort !== null) {
+      this.schedulePendingReadyEndpointDrain();
+      return;
+    }
+
+    if (this.isEngineConnectedOrConnecting()) return;
+    this.scheduleNextElectronRetry(attempt, engineRunningOrUnknown);
+  }
+
+  /**
+   * Attempts an on-demand connection to the embedded Electron `SimMaster.Engine` within `timeoutMs`,
+   * cooperating with any in-flight boot probe or incoming `onEngineEndpoint` ready event.
+   */
+  async ensureElectronEngineConnected(timeoutMs = 8000): Promise<boolean> {
+    if (this.disposed || !this.shell.isElectron()) return false;
+    if (this.localEngine.isConnected()) return true;
+
+    const effectiveTimeoutMs = Math.max(250, timeoutMs);
+    const deadlineMs = Date.now() + effectiveTimeoutMs;
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let unsubClient: (() => void) | null = null;
+      let triedDirectNonReadyPort = false;
+
+      const finish = (connected: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(overallTimer);
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        unsubClient?.();
+        this.activeEnsureCancels.delete(cancelOnDispose);
+        resolve(connected);
+      };
+
+      const cancelOnDispose = () => finish(false);
+      this.activeEnsureCancels.add(cancelOnDispose);
+
+      const overallTimer = setTimeout(() => {
+        finish(this.localEngine.isConnected());
+      }, effectiveTimeoutMs);
+
+      unsubClient = this.localEngine.subscribe((snap) => {
+        if (this.disposed) {
+          finish(false);
+          return;
+        }
+        if (snap.status === 'connected') {
+          finish(true);
+        }
+      });
+
+      const tryStep = async () => {
+        if (settled || this.disposed) return;
+        if (this.localEngine.isConnected()) {
+          finish(true);
+          return;
+        }
+        if (Date.now() >= deadlineMs) {
+          finish(false);
+          return;
+        }
+
+        if (!this.isEngineConnectedOrConnecting()) {
+          const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
+          let ep: { port?: number; ready?: boolean; running?: boolean } | null | undefined = null;
+          try {
+            ep = await rawBridge?.getEngineEndpoint?.();
+          } catch {
+            ep = null;
+          }
+          if (settled || this.disposed) return;
+          if (this.localEngine.isConnected()) {
+            finish(true);
+            return;
+          }
+
+          if (ep?.ready && typeof ep.port === 'number' && ep.port > 0) {
+            this.knownReadyEnginePort = ep.port;
+          }
+
+          const readyPort =
+            this.pendingReadyEndpointPort ??
+            (ep?.ready && typeof ep.port === 'number' && ep.port > 0 ? ep.port : null) ??
+            this.knownReadyEnginePort;
+
+          if (!this.isEngineConnectedOrConnecting()) {
+            if (readyPort !== null) {
+              if (this.pendingReadyEndpointPort === readyPort) {
+                this.pendingReadyEndpointPort = null;
+              }
+              const stepTimeout = Math.min(
+                ELECTRON_READY_CONNECT_TIMEOUT_MS,
+                Math.max(250, deadlineMs - Date.now()),
+              );
+              try {
+                await this.localEngine.connectToPort(readyPort, stepTimeout);
+                finish(true);
+                return;
+              } catch {
+                if (!ep?.ready && this.knownReadyEnginePort === readyPort) {
+                  this.knownReadyEnginePort = null;
+                }
+              }
+            } else if (
+              typeof ep?.port === 'number' &&
+              ep.port > 0 &&
+              (ep.running || !triedDirectNonReadyPort)
+            ) {
+              triedDirectNonReadyPort = true;
+              const stepTimeout = Math.min(
+                ELECTRON_BOOT_FAST_PROBE_TIMEOUT_MS,
+                Math.max(250, deadlineMs - Date.now()),
+              );
+              try {
+                await this.localEngine.connectToPort(ep.port, stepTimeout);
+                finish(true);
+                return;
+              } catch {
+                // Engine still starting; keep waiting until deadline.
+              }
+            } else {
+              const welcome = await this.localEngine
+                .probeAndConnect({ mode: 'manual-full' })
+                .catch(() => null);
+              if (welcome || this.localEngine.isConnected()) {
+                finish(true);
+                return;
+              }
+            }
+          }
+        }
+
+        if (settled || this.disposed) return;
+        if (this.localEngine.isConnected()) {
+          finish(true);
+          return;
+        }
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs <= 0) {
+          finish(false);
+          return;
+        }
+        pollTimer = setTimeout(() => {
+          pollTimer = null;
+          void tryStep();
+        }, Math.min(350, remainingMs));
+      };
+
+      void tryStep();
+    });
   }
 
   private applyDesktopUpdateStateFromShell(nextState: DesktopUpdateState): void {
@@ -1442,12 +1780,10 @@ export class LocalEngineBridge {
     offlineLogger.info('ENGINE', `Attempting desktop handoff / connection (feature=${targetFeature})`);
 
     if (this.shell.isElectron()) {
-      const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
-      if (welcome) {
-        offlineLogger.info('ENGINE', `Connected to local desktop engine v${welcome.engineVersion}`);
-        return;
+      const connected = await this.ensureElectronEngineConnected(5000);
+      if (!connected) {
+        void this.probeElectronEngineWithBackoff(0);
       }
-      void this.probeElectronEngineWithBackoff(0);
       return;
     }
 
@@ -1784,20 +2120,11 @@ export class LocalEngineBridge {
   }
 
   async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
-    const store = useAppStore.getState();
+    let store = useAppStore.getState();
     const prevBackendId = store.activeRenderBackendId;
-    const resolved = defaultRenderBackendRegistry.selectBestBackend(backendId, store.capabilities);
-
-    if (
-      resolved === prevBackendId &&
-      (resolved !== 'simrender-shm' || store.simRenderStatus.running)
-    ) {
-      return;
-    }
 
     if (backendId === 'simrender-shm') {
-      if (!store.capabilities.canUseNativeSimRender) {
-        store.pushToast('warning', '本地渲染器需使用桌面端', 3200, 'render:simrender-status');
+      if (prevBackendId === 'simrender-shm' && store.simRenderStatus.running) {
         return;
       }
       if (this.simRenderSwitchInFlight) {
@@ -1806,20 +2133,37 @@ export class LocalEngineBridge {
       }
 
       this.simRenderSwitchInFlight = true;
-      if (prevBackendId !== 'simrender-shm') {
-        this.lastNonSimRenderBackendId = prevBackendId;
-      }
-      const alreadyRunning = Boolean(store.simRenderStatus.running && store.simRenderStatus.shmName);
-      if (!alreadyRunning && this.shell.hasSimRenderShmBridge()) {
-        store.pushToast(
-          'info',
-          '正在启动本地渲染器，首次编译可能需要 10–25 秒…',
-          5000,
-          'render:simrender-status',
-        );
-      }
-
       try {
+        if (this.shell.isElectron() && !this.localEngine.isConnected()) {
+          store.pushToast('info', '正在连接桌面端本地引擎…', 3500, 'render:simrender-status');
+          await this.ensureElectronEngineConnected(8000);
+          if (this.disposed) return;
+          store = useAppStore.getState();
+        }
+
+        if (!store.capabilities.canUseNativeSimRender) {
+          const msg = this.shell.isElectron()
+            ? (store.capabilities.localEngineConnected
+                ? '当前桌面端未启用本地渲染器，请确认原生渲染组件完整'
+                : '桌面端本地引擎尚未就绪，请稍候重试')
+            : '本地渲染器需使用桌面端';
+          store.pushToast('warning', msg, 3200, 'render:simrender-status');
+          return;
+        }
+
+        if (prevBackendId !== 'simrender-shm') {
+          this.lastNonSimRenderBackendId = prevBackendId;
+        }
+        const alreadyRunning = Boolean(store.simRenderStatus.running && store.simRenderStatus.shmName);
+        if (!alreadyRunning && this.shell.hasSimRenderShmBridge()) {
+          store.pushToast(
+            'info',
+            '正在启动本地渲染器，首次编译可能需要 10–25 秒…',
+            5000,
+            'render:simrender-status',
+          );
+        }
+
         const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
         const cssWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
         const cssHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
@@ -1898,7 +2242,26 @@ export class LocalEngineBridge {
       } finally {
         this.simRenderSwitchInFlight = false;
       }
-    } else if (prevBackendId === 'simrender-shm') {
+
+      const resolved = defaultRenderBackendRegistry.selectBestBackend(
+        backendId,
+        useAppStore.getState().capabilities,
+      );
+      const latestStore = useAppStore.getState();
+      if (latestStore.activeRenderBackendId !== resolved) {
+        latestStore.setActiveRenderBackendId(resolved);
+      }
+      offlineLogger.info('RENDER', `Render backend switched -> ${resolved}`);
+      return;
+    }
+
+    const resolved = defaultRenderBackendRegistry.selectBestBackend(backendId, store.capabilities);
+
+    if (resolved === prevBackendId) {
+      return;
+    }
+
+    if (prevBackendId === 'simrender-shm') {
       this.intentionalSimRenderStop = true;
       this.openedShmKey = null;
       try {
@@ -2202,6 +2565,16 @@ export class LocalEngineBridge {
   dispose(): void {
     this.disposed = true;
     this.wasEngineConnected = false;
+    this.knownReadyEnginePort = null;
+    this.pendingReadyEndpointPort = null;
+    this.pendingReadyDrainScheduled = false;
+    this.reconnectAfterDisconnectScheduled = false;
+    this.electronProbeCompletedOnce = false;
+    this.gpuInfoSynced = false;
+    this.bootElectronGpuPref = null;
+    this.bootElectronAdapterId = null;
+    this.appliedElectronGpuPref = null;
+    this.appliedElectronAdapterId = null;
     this.activeHilKey = null;
     this.wslListFetchedForConnection = false;
     this.parkedAudioByHandoff = false;
@@ -2212,6 +2585,10 @@ export class LocalEngineBridge {
     this.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.clearMcuConfigDebounceTimer();
+    for (const cancel of Array.from(this.activeEnsureCancels)) {
+      cancel();
+    }
+    this.activeEnsureCancels.clear();
     const fns = this.cleanupFns.splice(0);
     for (const fn of fns) {
       try {

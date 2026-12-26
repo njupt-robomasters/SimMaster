@@ -1242,6 +1242,9 @@ function registerIpcHandlers() {
     flushPendingDeepLinks();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('simmaster:update-state', desktopUpdateState);
+      if (engineEndpoint.ready && engineEndpoint.port > 0) {
+        mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
+      }
     }
     triggerStartupUpdateCheckOnce();
   });

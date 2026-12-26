@@ -867,7 +867,7 @@ describe('LocalEngineClient & SMIC framing', () => {
       await client.mcuStartHil({ arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 });
       await client.mcuLoadFirmware({ profileId: 'wheel_leg', boardId: 'up', firmwarePath: 'C:\\fw\\up.elf' });
       expect(seenTimeoutMs).toEqual([MCU_LONG_REQUEST_TIMEOUT_MS, MCU_LONG_REQUEST_TIMEOUT_MS]);
-      expect(MCU_LONG_REQUEST_TIMEOUT_MS).toBe(20_000);
+      expect(MCU_LONG_REQUEST_TIMEOUT_MS).toBe(35_000);
 
       await client.mcuRestoreDefaultFirmware('up');
       await client.mcuClearStorage('up');

@@ -154,6 +154,7 @@ function CapabilitySegmentedBar<T extends string>({
             aria-selected={active}
             aria-disabled={opt.disabled ? true : undefined}
             disabled={opt.disabled && !opt.requiresDesktopClient}
+            title={opt.title}
             onClick={() => {
               if (!opt.disabled) onChange(opt.value);
             }}
@@ -401,7 +402,14 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
           </div>
 
           <div className="space-y-1">
-            <div className="text-[11px] text-[#B4C6DA]">渲染后端</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#B4C6DA]">渲染后端</span>
+              {capabilities.isElectronShell && !capabilities.localEngineConnected && (
+                <span className="text-[10px] text-[#7CE6FC]" data-electron-engine-connecting>
+                  桌面端引擎连接中…
+                </span>
+              )}
+            </div>
             <CapabilitySegmentedBar<RenderBackendId>
               height={25}
               value={activeRenderBackendId}
@@ -604,7 +612,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               height={25}
               accentColor={SM_THEME.amber}
               value={rtMode}
-              options={getRayTracingOptions(hasHardwareRt)}
+              options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell)}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
                 if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'simrender-shm') {

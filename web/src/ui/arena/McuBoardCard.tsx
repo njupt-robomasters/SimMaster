@@ -23,6 +23,111 @@ type ConfirmAction = 'restore' | 'clear';
 
 const CONFIRM_WINDOW_MS = 4000;
 
+function getBoardSortRank(board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'>): number {
+  const id = (board.boardId || '').trim().toLowerCase();
+  const name = (board.boardName || '').trim().toLowerCase();
+  if (
+    id === 'up' ||
+    id === 'upper' ||
+    id === 'gimbal' ||
+    id === 'turret' ||
+    id.includes('upper') ||
+    id.includes('gimbal') ||
+    id.includes('turret') ||
+    name.includes('上板') ||
+    name.includes('upper') ||
+    name.includes('gimbal') ||
+    name.includes('turret')
+  ) {
+    return 0;
+  }
+  if (
+    id === 'down' ||
+    id === 'lower' ||
+    id === 'chassis' ||
+    id === 'base' ||
+    id.includes('lower') ||
+    id.includes('chassis') ||
+    id.includes('base') ||
+    name.includes('下板') ||
+    name.includes('lower') ||
+    name.includes('chassis') ||
+    name.includes('base')
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+/**
+ * Sorts MCU boards so Upper Board (上板: up/upper/gimbal/turret) ALWAYS appears before
+ * Lower Board (下板: down/lower/chassis/base), preserving relative order for other boards.
+ */
+export function sortMcuBoardsUpperFirst(
+  boards: readonly McuBoardTelemetry[],
+): McuBoardTelemetry[] {
+  if (boards.length <= 1) return [...boards];
+  return boards
+    .map((board, idx) => ({ board, idx, rank: getBoardSortRank(board) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((entry) => entry.board);
+}
+
+export function formatMcuBoardName(
+  board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'>,
+): string {
+  const id = (board.boardId || '').trim().toLowerCase();
+  const name = (board.boardName || '').trim();
+  const lowerName = name.toLowerCase();
+  if (
+    id === 'up' ||
+    id === 'upper' ||
+    id === 'gimbal' ||
+    id === 'turret' ||
+    lowerName === 'up' ||
+    lowerName === 'upper' ||
+    lowerName === 'upper board' ||
+    lowerName === 'gimbal' ||
+    lowerName === 'gimbal board' ||
+    lowerName === 'turret' ||
+    lowerName === 'turret board'
+  ) {
+    return '上板';
+  }
+  if (
+    id === 'down' ||
+    id === 'lower' ||
+    id === 'chassis' ||
+    id === 'base' ||
+    lowerName === 'down' ||
+    lowerName === 'lower' ||
+    lowerName === 'lower board' ||
+    lowerName === 'chassis' ||
+    lowerName === 'chassis board' ||
+    lowerName === 'base' ||
+    lowerName === 'base board'
+  ) {
+    return '下板';
+  }
+  if (id === 'main' || lowerName === 'main' || lowerName === 'main board') {
+    return '主控板';
+  }
+  return name || board.boardId;
+}
+
+export function formatMcuBoardType(rawType: string | null | undefined): string {
+  const trimmed = (rawType ?? '').trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.toLowerCase().replace(/[\s-]+/g, '_');
+  if (normalized === 'c_board' || normalized === 'cboard' || normalized === 'robomaster_c_board') {
+    return 'C板';
+  }
+  if (normalized === 'dm_mc02' || normalized === 'dmmc02') {
+    return 'DM-MC02';
+  }
+  return trimmed.replace(/\bc[_ -]?board\b/gi, 'C板');
+}
+
 /**
  * Formats microsecond MCU uptime into `HH:MM:SS` matching native `McuTelemetryTracker.FormatUptime`.
  */
@@ -96,7 +201,10 @@ export function McuBoardCard({
     else onClearStorage(board.boardId);
   };
 
-  const titleText = `${board.boardName} · ${board.role}`;
+  const boardExt = board as McuBoardTelemetry & { boardType?: string; chip?: string };
+  const displayName = formatMcuBoardName(board);
+  const displayType = formatMcuBoardType(boardExt.boardType || board.role || boardExt.chip);
+  const titleText = displayType ? `${displayName} · ${displayType}` : displayName;
   const firmwareSourceText = board.userFirmware ? '自定义固件' : '出厂固件';
   const uptimeText = formatBoardUptime(isStarting || !board.running ? 0 : (board.uptimeUs ?? 0));
   const statusText = isStarting ? '启动中' : board.running ? '运行中' : '已停核';

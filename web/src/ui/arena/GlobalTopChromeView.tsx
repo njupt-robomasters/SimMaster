@@ -294,8 +294,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
             <span
               className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
               style={{
-                backgroundColor:
-                  controlSource === 'mcu' ? SM_THEME.greenBright : SM_THEME.blue,
+                backgroundColor: SM_THEME.blue,
               }}
             />
             <span>{robotControlsLabel}</span>
