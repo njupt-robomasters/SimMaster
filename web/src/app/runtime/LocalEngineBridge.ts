@@ -1,6 +1,7 @@
 import { audioManager } from '@/audio';
 import {
   DEFAULT_WEB_CAPABILITIES,
+  type CameraLiveSettings,
   type EngineCapabilities,
   type GpuPreference,
   type LogLevel,
@@ -435,6 +436,52 @@ export interface LocalEngineBridgeOptions {
   triggerProtocolUri?: (uri: string) => void;
 }
 
+export interface NormalizedCameraLiveSettings {
+  width: number;
+  height: number;
+  frameRate: number;
+  exposureMs: number;
+  gainDb: number;
+  autoExposure: boolean;
+  exposureEv: number;
+  streaming: boolean;
+  revision: number;
+}
+
+/**
+ * Normalizes authoritative device-side GenICam / UVC live camera settings
+ * received from `SimMaster.Engine` for one-way sync into Three.js industrial camera imaging & capture.
+ */
+export function normalizeCameraLiveSettings(
+  live: CameraLiveSettings,
+): NormalizedCameraLiveSettings {
+  const rawW = Number.isFinite(live.width) && live.width > 0 ? Math.round(live.width) : 640;
+  const rawH = Number.isFinite(live.height) && live.height > 0 ? Math.round(live.height) : 480;
+  const width = Math.max(64, Math.min(1920, rawW)) & ~1;
+  const height = Math.max(64, Math.min(1920, rawH)) & ~1;
+  const rawFps = Number.isFinite(live.frameRate) && live.frameRate > 0 ? live.frameRate : 30;
+  const frameRate = Math.max(10, Math.min(60, Math.round(rawFps)));
+  const rawExposureMs =
+    Number.isFinite(live.exposureUs) && live.exposureUs > 0 ? live.exposureUs / 1000 : 2.0;
+  const exposureMs = Number(Math.max(0.01, Math.min(1000, rawExposureMs)).toFixed(3));
+  const rawGainDb = Number.isFinite(live.gainDb) ? live.gainDb : 0;
+  const gainDb = Number(Math.max(0, Math.min(48, rawGainDb)).toFixed(2));
+  const autoExposure = Boolean(live.autoExposure);
+  const exposureEv = Number((Math.log2(exposureMs / 16.0) + gainDb / 6.0206).toFixed(3));
+  const revision = Number.isFinite(live.revision) ? Math.max(0, Math.trunc(live.revision)) : 0;
+  return {
+    width,
+    height,
+    frameRate,
+    exposureMs,
+    gainDb,
+    autoExposure,
+    exposureEv,
+    streaming: Boolean(live.streaming),
+    revision,
+  };
+}
+
 /**
  * Coordinates LocalEngineClient lifecycle, Electron desktop shell GPU/deep-link/SHM bindings,
  * native render toggle, MCU/sensor commands, and diagnostic log bundling.
@@ -488,6 +535,8 @@ export class LocalEngineBridge {
   private intentionalRenderStop = false;
   private pendingRenderStopPromise: Promise<void> | null = null;
   private manualUpdateCheckInFlight = false;
+  private lastAppliedCameraLiveRevision = 0;
+  private lastAppliedCameraLiveSignature = '';
   private bound = false;
   private disposed = false;
 
@@ -711,6 +760,9 @@ export class LocalEngineBridge {
             sensors: snap.sensors ?? s.sensorsStatus,
             mcuBoards: snap.mcuBoards,
           });
+          if (snap.sensors) {
+            this.syncCameraLiveSettingsFromEngine(snap.sensors);
+          }
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.syncLogPolicyToEngine();
           if (!this.shell.isElectron() && !mergedCaps.isElectronShell) {
@@ -744,6 +796,8 @@ export class LocalEngineBridge {
         this.lastSyncedRefereeStage = null;
         this.lastSyncedRefereeResetSeq = null;
         this.openedShmKey = null;
+        this.lastAppliedCameraLiveRevision = 0;
+        this.lastAppliedCameraLiveSignature = '';
         if (s.capabilities.localEngineConnected) {
           s.clearLocalEngineConnection();
           offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
@@ -764,7 +818,10 @@ export class LocalEngineBridge {
       const s = useAppStore.getState();
       if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
       if (push.mcuBoards) s.setMcuBoards(push.mcuBoards);
-      if (push.sensors) s.setSensorsStatus(push.sensors);
+      if (push.sensors) {
+        s.setSensorsStatus(push.sensors);
+        this.syncCameraLiveSettingsFromEngine(push.sensors);
+      }
       if (push.render) {
         s.setRenderStatus(push.render);
         if (
@@ -2681,6 +2738,35 @@ export class LocalEngineBridge {
     }
   }
 
+  /**
+   * One-way back-propagation from external GenICam / UVC device register updates (`sensors.status`)
+   * into the live industrial camera `aimbotImaging` parameters without ever bouncing back `sensors.configure`.
+   */
+  private syncCameraLiveSettingsFromEngine(sensors: SensorsBridgeStatus): void {
+    const live = sensors.cameraLiveSettings;
+    if (!live) return;
+    const norm = normalizeCameraLiveSettings(live);
+    if (norm.revision <= 0) return;
+
+    const sig = `${norm.width}x${norm.height}@${norm.frameRate}|${norm.exposureMs}|${norm.gainDb}|${norm.autoExposure ? 1 : 0}|${norm.streaming ? 1 : 0}`;
+    if (
+      norm.revision <= this.lastAppliedCameraLiveRevision &&
+      sig === this.lastAppliedCameraLiveSignature
+    ) {
+      return;
+    }
+
+    this.lastAppliedCameraLiveRevision = Math.max(this.lastAppliedCameraLiveRevision, norm.revision);
+    this.lastAppliedCameraLiveSignature = sig;
+
+    useAppStore.getState().applyCameraLiveImaging({
+      exposureMs: norm.exposureMs,
+      gainDb: norm.gainDb,
+      autoExposure: norm.autoExposure,
+      exposureEv: norm.exposureEv,
+    });
+  }
+
   async updateSensorsConfig(patch: Partial<SensorsBridgeStatus>): Promise<void> {
     const detail: Record<string, unknown> = {};
     if (patch.enabled !== undefined) detail.enabled = patch.enabled;
@@ -2845,6 +2931,8 @@ export class LocalEngineBridge {
     this.intentionalRenderStop = false;
     this.pendingRenderStopPromise = null;
     this.manualUpdateCheckInFlight = false;
+    this.lastAppliedCameraLiveRevision = 0;
+    this.lastAppliedCameraLiveSignature = '';
     useAppStore.getState().setRenderStarting(false);
     setDefaultRenderEngineTransport(null);
     this.clearRetryTimer();

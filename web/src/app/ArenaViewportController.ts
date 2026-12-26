@@ -212,6 +212,61 @@ export interface ViewportIndustrialCameraConfig {
   exposureEv: number;
 }
 
+/**
+ * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..60`
+ * for Three.js offscreen capture parity with GenICam / UVC negotiated settings.
+ */
+export function normalizeIndustrialCameraConfig(
+  cfg: ViewportIndustrialCameraConfig,
+): ViewportIndustrialCameraConfig {
+  const rawW = Number.isFinite(cfg.width) && cfg.width > 0 ? Math.round(cfg.width) : 640;
+  const rawH = Number.isFinite(cfg.height) && cfg.height > 0 ? Math.round(cfg.height) : 480;
+  const width = Math.max(64, Math.min(1920, rawW)) & ~1;
+  const height = Math.max(64, Math.min(1920, rawH)) & ~1;
+  const rawFps = Number.isFinite(cfg.targetFps) && cfg.targetFps > 0 ? cfg.targetFps : 30;
+  const targetFps = Math.max(10, Math.min(60, Math.round(rawFps)));
+  const exposureEv = Number.isFinite(cfg.exposureEv) ? cfg.exposureEv : -3.0;
+  return {
+    enabled: Boolean(cfg.enabled),
+    width,
+    height,
+    targetFps,
+    exposureEv,
+  };
+}
+
+/**
+ * Resolves live industrial camera capture settings from store state, preferring authoritative
+ * device-driven `sensorsStatus.cameraLiveSettings` (GenICam/UVC) when present.
+ */
+export function resolveIndustrialCameraConfigFromState(
+  st: Pick<
+    ReturnType<typeof useAppStore.getState>,
+    'capabilities' | 'sensorsStatus' | 'renderQuality'
+  >,
+): ViewportIndustrialCameraConfig {
+  const live = st.sensorsStatus.cameraLiveSettings;
+  const width =
+    live && Number.isFinite(live.width) && live.width > 0
+      ? live.width
+      : st.sensorsStatus.cameraWidth || 640;
+  const height =
+    live && Number.isFinite(live.height) && live.height > 0
+      ? live.height
+      : st.sensorsStatus.cameraHeight || 480;
+  const targetFps =
+    live && Number.isFinite(live.frameRate) && live.frameRate > 0
+      ? live.frameRate
+      : st.sensorsStatus.cameraFps || 30;
+  return normalizeIndustrialCameraConfig({
+    enabled: Boolean(st.capabilities.localEngineConnected && st.sensorsStatus.enabled),
+    width,
+    height,
+    targetFps,
+    exposureEv: st.renderQuality.aimbotImaging.exposureEv,
+  });
+}
+
 function invertCameraPoseUp(pose: RenderCameraPose): RenderCameraPose {
   const ux = Number.isFinite(pose.up?.x) ? pose.up.x : 0;
   const uy = Number.isFinite(pose.up?.y) ? pose.up.y : 0;
@@ -580,6 +635,7 @@ export class ArenaViewportController {
   private unsubMcuHilPose: (() => void) | null = null;
   private unsubMcuHilStatus: (() => void) | null = null;
   private unsubMcuCaptureGuard: (() => void) | null = null;
+  private unsubIndustrialSync: (() => void) | null = null;
   private unsubHandoffPause: (() => void) | null = null;
   private renderLoopFn: ((nowMs: number) => void) | null = null;
   private unsubShotFiredSfx: (() => void) | null = null;
@@ -589,6 +645,8 @@ export class ArenaViewportController {
   private readonly gameplaySfx = new GameplaySfxController();
   private onVisibilityChange: (() => void) | null = null;
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
+  private lastAppliedIndustrialBackend: IRenderBackend | null = null;
+  private lastAppliedIndustrialKey = '';
   private videoOrientation: ViewportVideoOrientation = 'normal';
   private latestMcuHilPose: McuHilPosePayload | null = null;
   private ignoreSeededLocalEnginePose = false;
@@ -641,6 +699,23 @@ export class ArenaViewportController {
       this.latestMcuHilPose = existingPose;
     }
     this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
+    this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
+      if (this.disposed) return;
+      const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
+      const sensorsChanged =
+        state.sensorsStatus !== prevState.sensorsStatus ||
+        state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected;
+      if (aimbotChanged) {
+        this.applyRenderQuality({
+          ...state.renderQuality,
+          showOverheadHealthBars:
+            state.renderQuality.showOverheadHealthBars && state.lobbyRules.allowOverheadHealthBars,
+        });
+      }
+      if (sensorsChanged || aimbotChanged) {
+        this.configureIndustrialCamera(resolveIndustrialCameraConfigFromState(state));
+      }
+    });
     this.unsubHandoffPause = useAppStore.subscribe((state, prevState) => {
       const parked = state.desktopHandoffState.status === 'parked-in-desktop';
       const wasParked = prevState.desktopHandoffState.status === 'parked-in-desktop';
@@ -698,7 +773,10 @@ export class ArenaViewportController {
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
     this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    this.unsubIndustrialSync?.(); this.unsubIndustrialSync = null;
     this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
+    this.lastAppliedIndustrialBackend = null;
+    this.lastAppliedIndustrialKey = '';
     this.renderLoopFn = null;
     this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
     this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
@@ -799,12 +877,25 @@ export class ArenaViewportController {
   }
 
   configureIndustrialCamera(cfg: ViewportIndustrialCameraConfig): void {
-    this.lastIndustrialCameraCfg = { ...cfg };
-    const src = this.backend?.getIndustrialCameraSource?.();
-    if (!src) return;
+    const normalized = normalizeIndustrialCameraConfig(cfg);
+    this.lastIndustrialCameraCfg = normalized;
+    const backend = this.backend;
+    const src = backend?.getIndustrialCameraSource?.();
+    if (!src || !backend) return;
+    const key = `${normalized.enabled ? 1 : 0}|${normalized.width}x${normalized.height}@${normalized.targetFps}|${normalized.exposureEv}`;
+    if (this.lastAppliedIndustrialBackend === backend && this.lastAppliedIndustrialKey === key) {
+      return;
+    }
+    this.lastAppliedIndustrialBackend = backend;
+    this.lastAppliedIndustrialKey = key;
     src.configure({
-      enabled: cfg.enabled, width: cfg.width || 640, height: cfg.height || 480,
-      targetFps: Math.min(60, cfg.targetFps || 30), codec: 'mjpeg', jpegQuality: 0.78, exposureEv: cfg.exposureEv,
+      enabled: normalized.enabled,
+      width: normalized.width,
+      height: normalized.height,
+      targetFps: normalized.targetFps,
+      codec: 'mjpeg',
+      jpegQuality: 0.78,
+      exposureEv: normalized.exposureEv,
     });
   }
 
@@ -818,14 +909,7 @@ export class ArenaViewportController {
 
   private resolveCurrentIndustrialCameraConfig(): ViewportIndustrialCameraConfig {
     if (this.lastIndustrialCameraCfg) return this.lastIndustrialCameraCfg;
-    const st = useAppStore.getState();
-    return {
-      enabled: Boolean(st.capabilities.localEngineConnected && st.sensorsStatus.enabled),
-      width: st.sensorsStatus.cameraWidth || 640,
-      height: st.sensorsStatus.cameraHeight || 480,
-      targetFps: Math.min(60, st.sensorsStatus.cameraFps || 30),
-      exposureEv: st.renderQuality.aimbotImaging.exposureEv,
-    };
+    return resolveIndustrialCameraConfigFromState(useAppStore.getState());
   }
 
   syncOrbitMenuMode(isArenaScreen: boolean): void {

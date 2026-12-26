@@ -114,6 +114,16 @@ public sealed record SensorSerialNodeInfoDto(
     double? TxBytesPerSec = null,
     double? RxBytesPerSec = null);
 
+public sealed record CameraLiveSettingsDto(
+    int Width,
+    int Height,
+    double FrameRate,
+    double ExposureUs,
+    double GainDb,
+    bool AutoExposure,
+    bool Streaming,
+    long Revision);
+
 public sealed record SensorsBridgeStatusDto(
     bool Enabled,
     int UsbipPort,
@@ -150,7 +160,8 @@ public sealed record SensorsBridgeStatusDto(
     string? LidarSourceIp = null,
     int? LidarPointHz = null,
     int? LidarImuHz = null,
-    double? LidarNoiseMm = null);
+    double? LidarNoiseMm = null,
+    CameraLiveSettingsDto? CameraLiveSettings = null);
 
 public sealed record McuBoardTelemetryDto(
     string BoardId,

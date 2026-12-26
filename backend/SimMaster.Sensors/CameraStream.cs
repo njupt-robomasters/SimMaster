@@ -12,12 +12,14 @@ public sealed class CameraStream
     private readonly SemaphoreSlim ready = new(0, 1);
     private IndustrialFrame? pending;
     private IndustrialCameraSettings settings = new();
+    private bool autoExposure;
     private bool streaming;
     private bool preferRawMjpeg;
     private long sampleStart, lastFrame;
     private int count;
     private double fps;
     public event Action? Changed;
+    public bool AutoExposure { get { lock (gate) return autoExposure; } }
     public bool Streaming { get { lock (gate) return streaming; } }
     public bool PreferRawMjpeg { get { lock (gate) return preferRawMjpeg; } }
     public double MeasuredFps { get { lock (gate) return Environment.TickCount64 - lastFrame > 1200 ? 0 : fps; } }
@@ -35,8 +37,19 @@ public sealed class CameraStream
             var next = edit(settings);
             if (next == settings) return;
             next.Validate();
+            bool sizeChanged = next.Width != settings.Width || next.Height != settings.Height;
             settings = next;
-            ClearPending();
+            if (sizeChanged) ClearPending();
+        }
+        Changed?.Invoke();
+    }
+
+    public void SetAutoExposure(bool enabled)
+    {
+        lock (gate)
+        {
+            if (autoExposure == enabled) return;
+            autoExposure = enabled;
         }
         Changed?.Invoke();
     }

@@ -2526,6 +2526,12 @@ export class WebLocalSession implements ISimulationSession {
           tr.hasEverJoined !== undefined ? Boolean(tr.hasEverJoined) || isOnline : r.hasParticipated,
         isDisabled,
         isHeatLocked: tr.isHeatLocked !== undefined ? Boolean(tr.isHeatLocked) : r.isHeatLocked,
+        isMatchFireLocked:
+          tr.isMatchFireLocked !== undefined
+            ? Boolean(tr.isMatchFireLocked)
+            : tr.locked !== undefined
+              ? Boolean(tr.locked)
+              : r.isMatchFireLocked,
         isRedCardEjected,
         yellowCards: tr.yellowCards ?? r.yellowCards,
         screenBlockSeconds: isRedCardEjected ? 0 : (tr.screenBlockSeconds ?? r.screenBlockSeconds),

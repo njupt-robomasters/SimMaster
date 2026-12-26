@@ -96,6 +96,9 @@ internal sealed class U3vRegisters
         if (Get(RateEnable) != 0) SetFloat(FrameRate, current.Fps);
         SetFloat(Exposure, current.ExposureUs);
         SetFloat(Gain, current.GainDb);
+        bool streamAuto = stream.AutoExposure;
+        if (!streamAuto && Get(ExposureAuto) != 0) Set(ExposureAuto, 0);
+        else if (streamAuto && Get(ExposureAuto) == 0) Set(ExposureAuto, 2);
         SetFloat(RateMeasured, stream.MeasuredFps);
         int size = current.Width * current.Height * ((Format >> 16) & 255) / 8;
         Set64(Sirm + 8, size);
@@ -151,9 +154,18 @@ internal sealed class U3vRegisters
                     break;
                 case Exposure: stream.Update(s => s with { ExposureUs = number }); break;
                 case Gain: stream.Update(s => s with { GainDb = number }); break;
-                case ExposureAuto: case GainAuto:
+                case ExposureAuto:
                     if (value is < 0 or > 2) return InvalidParameter;
                     lastAdjustment = 0;
+                    Set(start, value);
+                    stream.SetAutoExposure(value != 0);
+                    return 0;
+                case GainAuto:
+                    if (value is < 0 or > 2) return InvalidParameter;
+                    lastAdjustment = 0;
+                    break;
+                case BalanceWhiteAuto:
+                    if (value is < 0 or > 2) return InvalidParameter;
                     break;
                 default: return ReadOnly;
             }
@@ -202,7 +214,11 @@ internal sealed class U3vRegisters
                 return s with { ExposureUs = adjusted, GainDb = db };
             });
         }
-        if (exposure == 1) Set(ExposureAuto, 0);
+        if (exposure == 1)
+        {
+            Set(ExposureAuto, 0);
+            stream.SetAutoExposure(false);
+        }
         if (gain == 1) Set(GainAuto, 0);
     }
 }

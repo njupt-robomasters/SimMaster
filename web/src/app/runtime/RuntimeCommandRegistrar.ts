@@ -273,7 +273,7 @@ function buildSessionAndArenaCommands(
             pkg.manifest.transmissions && Object.keys(pkg.manifest.transmissions).length > 0,
           ),
           isCustomImported: true,
-          boardCount: pkg.ecuJson ? 2 : 1,
+          boardCount: Array.isArray(pkg.ecuJson?.boards) ? pkg.ecuJson.boards.length : 1,
         };
         const st = useAppStore.getState();
         st.registerCustomRobot(entry);
