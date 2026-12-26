@@ -30,6 +30,7 @@ import {
   type AutoAimSolution,
   type BallisticsSettings,
   type CombatTarget,
+  type ProjectileAmmoType,
 } from '../combat/BallisticsEngine';
 
 /** Official 4:3 Auto-Aim default horizontal FOV (`AppSettings.DefaultAutoAimFovDeg = 45°`). */
@@ -83,6 +84,7 @@ export interface WillBallisticShotHitParams {
   muzzlePosition: Vec3Tuple;
   muzzleForward: Vec3Tuple;
   projectileSpeedMps: number;
+  ammoType?: ProjectileAmmoType;
   targets: readonly CombatTarget[];
   preferredTargetId?: number | null;
   mode?: AutoAimMode;
@@ -186,6 +188,7 @@ export function willBallisticShotHit(
   }
 
   const settings = params.settings ?? DEFAULT_BALLISTICS_SETTINGS;
+  const ammoType: ProjectileAmmoType = params.ammoType ?? '17mm';
   const maxFlightSec = params.maxFlightSec ?? AUTO_AIM_MAX_FLIGHT_SEC;
 
   const eligible: Array<{ target: CombatTarget; bound: number }> = [];
@@ -230,7 +233,7 @@ export function willBallisticShotHit(
   let elapsed = 0;
 
   for (let step = 0; step < maxSteps; step++) {
-    const stepped = stepBallisticKinematics(prevPos, velocity, FIXED_BALLISTIC_STEP_SEC, settings);
+    const stepped = stepBallisticKinematics(prevPos, velocity, FIXED_BALLISTIC_STEP_SEC, settings, ammoType);
     const nextPos = stepped.position;
     const nextVel = stepped.velocity;
     const nextTime = elapsed + FIXED_BALLISTIC_STEP_SEC;
@@ -318,6 +321,7 @@ export function willBallisticShotHit(
             plate.armorId,
             settings,
             params.hasClearLineOfSight,
+            ammoType,
           )
         ) {
           continue;
@@ -509,6 +513,7 @@ export class WebSimpleAutoAim {
     const halfHTan = Math.tan(halfFovRad);
     const halfVTan = 0.75 * halfHTan;
 
+    const ammoType: ProjectileAmmoType = params.isHeavy42mm ? '42mm' : '17mm';
     const settings = params.ballisticsSettings ?? DEFAULT_BALLISTICS_SETTINGS;
     const candidates: CandidateEntry[] = [];
 
@@ -553,6 +558,7 @@ export class WebSimpleAutoAim {
         gimbalPivot: params.gimbalPivot,
         barrelLengthM: params.barrelLengthM,
         projectileSpeedMps: muzzleSpeedMps,
+        ammoType,
         halfFovRad,
         minPitchRad: params.minPitchRad,
         maxPitchRad: params.maxPitchRad,
@@ -644,6 +650,7 @@ export class WebSimpleAutoAim {
       muzzlePosition: trackedMuzzle,
       muzzleForward: trackedAimDir,
       projectileSpeedMps: muzzleSpeedMps,
+      ammoType,
       targets: params.targets,
       preferredTargetId: this.lockedTargetId,
       mode,

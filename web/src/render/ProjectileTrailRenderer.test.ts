@@ -7,7 +7,17 @@ import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
   CAMERA_NEAR_MARGIN_M,
   FLYING_EMISSIVE_PEAK_17MM,
+  FLYING_EMISSIVE_PEAK_42MM,
+  HEAVY_42MM_METALNESS,
+  HEAVY_42MM_RESTING_EMISSIVE_INTENSITY,
+  HEAVY_42MM_RESTING_ROUGHNESS,
+  HEAVY_42MM_ROUGHNESS,
+  HEAVY_42MM_STREAK_OPACITY,
+  HEAVY_42MM_STREAK_RADIUS_SCALE,
+  HEAVY_42MM_TRAIL_CHROMA_RGB,
   MAX_ACTIVE_INSTANCES,
+  MAX_HEAVY_ACTIVE_INSTANCES,
+  MAX_HEAVY_RESTING_INSTANCES,
   MAX_RESTING_INSTANCES,
   PHOSPHOR_CHROMA_RGB,
   ProjectileTrailRenderer,
@@ -15,11 +25,13 @@ import {
   RADIUS_42MM_M,
   RESTING_EMISSIVE_PEAK,
   STREAK_EMISSIVE_PEAK_17MM,
+  STREAK_EMISSIVE_PEAK_42MM,
   STREAK_MAX_LENGTH_M,
   STREAK_MIN_LENGTH_M,
   computeAdaptiveBallRadius,
   computePhosphorCharge,
   computeStreakLengthM,
+  isHeavy42mmProjectile,
 } from './ProjectileTrailRenderer';
 import { DEFAULT_BLOOM_THRESHOLD, computePeakBloomExcess } from './ThreeJsRenderBackend';
 
@@ -61,7 +73,8 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
 
     // Real electric friction-wheel launchers produce zero muzzle flash (no screen white flash).
-    expect(renderer.group.children.length).toBe(3);
+    // 3 InstancedMeshes for 17mm UV phosphor + 3 InstancedMeshes for 42mm Heavy white golf-ball TPE.
+    expect(renderer.group.children.length).toBe(6);
     expect(renderer.group.getObjectByName('ProjectileMuzzleFlashes')).toBeUndefined();
     expect('muzzleFlashMesh' in renderer).toBe(false);
 
@@ -69,12 +82,20 @@ describe('ProjectileTrailRenderer', () => {
     // and starts hidden (visible = false, activeCount = 0) with all slots zero-scaled off-frustum.
     expect(MAX_ACTIVE_INSTANCES).toBe(512);
     expect(MAX_RESTING_INSTANCES).toBe(768);
+    expect(MAX_HEAVY_ACTIVE_INSTANCES).toBe(128);
+    expect(MAX_HEAVY_RESTING_INSTANCES).toBe(256);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
+    expect(renderer.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
     expect(renderer.activeFlyingCount).toBe(0);
     expect(renderer.activeStreakCount).toBe(0);
     expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.activeHeavyFlyingCount).toBe(0);
+    expect(renderer.activeHeavyStreakCount).toBe(0);
+    expect(renderer.activeHeavyRestingCount).toBe(0);
 
     for (const child of renderer.group.children) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
@@ -171,15 +192,21 @@ describe('ProjectileTrailRenderer', () => {
     });
     renderer.update([p17, p42], camNear, 1000);
 
-    expect(renderer.activeFlyingCount).toBe(2);
+    expect(renderer.activeFlyingCount).toBe(1);
     expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.activeHeavyFlyingCount).toBe(1);
+    expect(renderer.activeHeavyRestingCount).toBe(0);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
+    expect(renderer.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
 
     const inst17 = decomposeInstance(renderer.flyingBallMesh, 0);
-    const inst42 = decomposeInstance(renderer.flyingBallMesh, 1);
+    const inst42 = decomposeInstance(renderer.heavyFlyingBallMesh, 0);
     expect(inst17.scale.x).toBeCloseTo(RADIUS_17MM_M, 5);
     expect(inst42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
+    expect(RADIUS_42MM_M).toBeCloseTo(0.02125, 6);
+    expect(RADIUS_42MM_M / RADIUS_17MM_M).toBeCloseTo(2.5, 4);
 
     // Exact mint-cyan phosphor hue (Vec{48, 310, 178} -> G > B > R, NOT chartreuse yellow-green where R > B)
     const col17 = readInstanceColor(renderer.flyingBallMesh, 0);
@@ -408,6 +435,221 @@ describe('ProjectileTrailRenderer', () => {
     renderer.dispose();
   });
 
+  it('renders 42mm Heavy (重装) white dimpled golf-ball TPE projectiles & restrained cool-silver trail separately from 17mm UV phosphor with WebGPU UBO safety', () => {
+    const scene = new THREE.Scene();
+    const renderer = new ProjectileTrailRenderer(scene);
+    const camPos = new THREE.Vector3(0, 0.6, 0);
+
+    // Detection works across ammoType, explicit caliberMm, and physical radiusM >= 0.015 (airborne & resting)
+    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm' }))).toBe(false);
+    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '42mm' }))).toBe(true);
+    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', caliberMm: 42 }))).toBe(true);
+    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', radiusM: 0.02125 }))).toBe(true);
+
+    // 42mm matte-satin white dimpled golf-ball TPE PBR materials (both airborne & resting)
+    const heavyFlyMat = renderer.heavyFlyingBallMesh.material as THREE.MeshStandardMaterial;
+    const heavyRestMat = renderer.heavyRestingBallMesh.material as THREE.MeshStandardMaterial;
+    const heavyStreakMat = renderer.heavyStreakMesh.material as THREE.MeshBasicMaterial;
+
+    expect(heavyFlyMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(heavyRestMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(heavyFlyMat.roughness).toBeCloseTo(HEAVY_42MM_ROUGHNESS, 3);
+    expect(heavyRestMat.roughness).toBeCloseTo(HEAVY_42MM_RESTING_ROUGHNESS, 3);
+    expect(heavyFlyMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
+    expect(heavyRestMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
+    expect(heavyFlyMat.emissiveIntensity).toBeCloseTo(FLYING_EMISSIVE_PEAK_42MM, 3);
+    expect(heavyRestMat.emissiveIntensity).toBeCloseTo(HEAVY_42MM_RESTING_EMISSIVE_INTENSITY, 3);
+
+    // Zero bloom blowout on both airborne & resting 42mm white golf balls (and no neon green cast)
+    expect(
+      computePeakBloomExcess(
+        heavyFlyMat.emissive.r * heavyFlyMat.emissiveIntensity,
+        heavyFlyMat.emissive.g * heavyFlyMat.emissiveIntensity,
+        heavyFlyMat.emissive.b * heavyFlyMat.emissiveIntensity,
+        DEFAULT_BLOOM_THRESHOLD,
+      ),
+    ).toEqual([0, 0, 0]);
+    expect(
+      computePeakBloomExcess(
+        heavyRestMat.emissive.r * heavyRestMat.emissiveIntensity,
+        heavyRestMat.emissive.g * heavyRestMat.emissiveIntensity,
+        heavyRestMat.emissive.b * heavyRestMat.emissiveIntensity,
+        DEFAULT_BLOOM_THRESHOLD,
+      ),
+    ).toEqual([0, 0, 0]);
+
+    // Procedural golf-ball dimple albedo + tangent-space normal maps exist with authentic variation
+    expect(heavyFlyMat.map).toBeInstanceOf(THREE.DataTexture);
+    expect(heavyFlyMat.normalMap).toBeInstanceOf(THREE.DataTexture);
+    expect(heavyRestMat.map).toBe(heavyFlyMat.map);
+    expect(heavyRestMat.normalMap).toBe(heavyFlyMat.normalMap);
+    const albedoBytes = heavyFlyMat.map!.image.data as Uint8Array;
+    const normalBytes = heavyFlyMat.normalMap!.image.data as Uint8Array;
+    let minAlbedo = 255;
+    let maxAlbedo = 0;
+    let dimpleNormalPixels = 0;
+    for (let i = 0; i < albedoBytes.length; i += 4) {
+      const r = albedoBytes[i];
+      const g = albedoBytes[i + 1];
+      const b = albedoBytes[i + 2];
+      minAlbedo = Math.min(minAlbedo, r, g, b);
+      maxAlbedo = Math.max(maxAlbedo, r, g, b);
+      // Neutral crisp white (no fluorescent green tint: |g - r| <= 8)
+      expect(Math.abs(g - r)).toBeLessThanOrEqual(8);
+      if (Math.abs(normalBytes[i] - 128) > 10 || Math.abs(normalBytes[i + 1] - 128) > 10) {
+        dimpleNormalPixels++;
+      }
+    }
+    expect(minAlbedo).toBeGreaterThanOrEqual(215);
+    expect(maxAlbedo).toBeGreaterThanOrEqual(244);
+    expect(maxAlbedo - minAlbedo).toBeGreaterThanOrEqual(15);
+    expect(dimpleNormalPixels).toBeGreaterThan(1000);
+
+    // Restrained cool-silver-white flight trail material (NormalBlending, translucent, sub-bloom)
+    expect(heavyStreakMat.blending).toBe(THREE.NormalBlending);
+    expect(heavyStreakMat.transparent).toBe(true);
+    expect(heavyStreakMat.opacity).toBeCloseTo(HEAVY_42MM_STREAK_OPACITY, 3);
+
+    // Mixed live frame: 1 flying 17mm + 1 resting 17mm + 2 flying 42mm + 2 resting 42mm
+    const mixed: RenderProjectileState[] = [
+      makeProjectile({ id: 1, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.6 }, velocity: { x: 24, y: 0, z: 0 } }),
+      makeProjectile({ id: 2, ammoType: '17mm', position: { x: 1.8, y: 0.2, z: 0.0085 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 3, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.6, y: -0.2, z: 0.6 }, velocity: { x: 15.5, y: 0, z: 0 } }),
+      makeProjectile({ id: 4, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 2.0, y: 0.1, z: 0.55 }, velocity: { x: 14.0, y: 0, z: 0 } }),
+      makeProjectile({ id: 5, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.2, y: 0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 6, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.4, y: -0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+    ];
+
+    const heavyFlyMatBuf = renderer.heavyFlyingBallMesh.instanceMatrix.array;
+    const heavyRestMatBuf = renderer.heavyRestingBallMesh.instanceMatrix.array;
+    const heavyStreakMatBuf = renderer.heavyStreakMesh.instanceMatrix.array;
+    const heavyStreakColBuf = renderer.heavyStreakMesh.instanceColor!.array;
+
+    renderer.update(mixed, camPos, 1000);
+
+    // Clean separation: 17mm stays in 17mm meshes, 42mm stays in 42mm golf-ball meshes
+    expect(renderer.activeFlyingCount).toBe(1);
+    expect(renderer.activeRestingCount).toBe(1);
+    expect(renderer.activeStreakCount).toBe(1);
+    expect(renderer.activeHeavyFlyingCount).toBe(2);
+    expect(renderer.activeHeavyRestingCount).toBe(2);
+    expect(renderer.activeHeavyStreakCount).toBe(2);
+    expect(renderer.heavyFlyingBallMesh.visible).toBe(true);
+    expect(renderer.heavyRestingBallMesh.visible).toBe(true);
+    expect(renderer.heavyStreakMesh.visible).toBe(true);
+
+    // Physical 42.5mm diameter scale (radius = 0.02125m) on both airborne & resting instances
+    const fly42 = decomposeInstance(renderer.heavyFlyingBallMesh, 0);
+    const rest42 = decomposeInstance(renderer.heavyRestingBallMesh, 0);
+    const streak42 = decomposeInstance(renderer.heavyStreakMesh, 0);
+    expect(fly42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
+    expect(rest42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
+    expect(streak42.scale.x).toBeCloseTo(RADIUS_42MM_M * HEAVY_42MM_STREAK_RADIUS_SCALE, 5);
+    expect(streak42.scale.y).toBeGreaterThanOrEqual(STREAK_MIN_LENGTH_M);
+
+    // Cool-silver-white streak color: neutral-cool (B >= G >= R, strictly below default bloom threshold 1.85)
+    const streakCol42 = readInstanceColor(renderer.heavyStreakMesh, 0);
+    expect(streakCol42.b).toBeGreaterThanOrEqual(streakCol42.g);
+    expect(streakCol42.g).toBeGreaterThanOrEqual(streakCol42.r);
+    expect(streakCol42.r / streakCol42.b).toBeCloseTo(HEAVY_42MM_TRAIL_CHROMA_RGB[0] / HEAVY_42MM_TRAIL_CHROMA_RGB[2], 3);
+    expect(Math.max(streakCol42.r, streakCol42.g, streakCol42.b)).toBeLessThanOrEqual(STREAK_EMISSIVE_PEAK_42MM + 0.01);
+    expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, DEFAULT_BLOOM_THRESHOLD)).toEqual([0, 0, 0]);
+    expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, LIVE_BLOOM_THRESHOLD_REF)).toEqual([0, 0, 0]);
+
+    // Shrink 42mm counts and verify WebGPU fixed capacity invariance + zero-scaled inactive slots + zero buffer reallocation
+    renderer.update([mixed[2]], camPos, 1016);
+    expect(renderer.activeHeavyFlyingCount).toBe(1);
+    expect(renderer.activeHeavyRestingCount).toBe(0);
+    expect(renderer.activeHeavyStreakCount).toBe(1);
+    expect(renderer.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
+    expect(renderer.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyRestingBallMesh.visible).toBe(false);
+    expect(decomposeInstance(renderer.heavyFlyingBallMesh, 1).scale.lengthSq()).toBe(0);
+    expect(decomposeInstance(renderer.heavyRestingBallMesh, 0).scale.lengthSq()).toBe(0);
+    expect(decomposeInstance(renderer.heavyStreakMesh, 1).scale.lengthSq()).toBe(0);
+
+    // Ricochet continuity: when a 42mm golf ball bounces off an armor plate (reversing direction),
+    // it stays rendered with its cool-silver streak clamped at the bounce point, then transitions to resting.
+    renderer.update(
+      [
+        makeProjectile({
+          id: 99,
+          ammoType: '42mm',
+          caliberMm: 42,
+          radiusM: 0.02125,
+          position: { x: 3.0, y: 0, z: 0.8 },
+          velocity: { x: 16.0, y: 0, z: 0 },
+        }),
+      ],
+      camPos,
+      1100,
+    );
+    expect(renderer.activeHeavyFlyingCount).toBe(1);
+    expect(renderer.activeHeavyStreakCount).toBe(1);
+
+    // Rebound off armor plate along (-0.707, 0, +0.707) by 0.09m -> stays visible & streak length <= 0.09m!
+    renderer.update(
+      [
+        makeProjectile({
+          id: 99,
+          ammoType: '42mm',
+          caliberMm: 42,
+          radiusM: 0.02125,
+          position: { x: 3.0 - 0.0636, y: 0, z: 0.8 + 0.0636 },
+          velocity: { x: -5.66, y: 0, z: 5.66 },
+        }),
+      ],
+      camPos,
+      1116,
+    );
+    expect(renderer.activeHeavyFlyingCount).toBe(1);
+    expect(renderer.activeHeavyStreakCount).toBe(1);
+    const bounceStreak42 = decomposeInstance(renderer.heavyStreakMesh, 0);
+    expect(bounceStreak42.scale.y).toBeLessThanOrEqual(0.0905);
+    expect(bounceStreak42.scale.y).toBeGreaterThan(0.05);
+
+    // Settles on floor -> cleanly switches to heavyRestingBallMesh (never vanishes!)
+    renderer.update(
+      [
+        makeProjectile({
+          id: 99,
+          ammoType: '42mm',
+          caliberMm: 42,
+          radiusM: 0.02125,
+          position: { x: 2.2, y: 0, z: 0.02125 },
+          velocity: { x: 0, y: 0, z: 0 },
+          isResting: true,
+        }),
+      ],
+      camPos,
+      2500,
+    );
+    expect(renderer.activeHeavyFlyingCount).toBe(0);
+    expect(renderer.activeHeavyStreakCount).toBe(0);
+    expect(renderer.activeHeavyRestingCount).toBe(1);
+    expect(renderer.heavyRestingBallMesh.visible).toBe(true);
+
+    // Zero GPU typed-array reallocations
+    expect(renderer.heavyFlyingBallMesh.instanceMatrix.array).toBe(heavyFlyMatBuf);
+    expect(renderer.heavyRestingBallMesh.instanceMatrix.array).toBe(heavyRestMatBuf);
+    expect(renderer.heavyStreakMesh.instanceMatrix.array).toBe(heavyStreakMatBuf);
+    expect(renderer.heavyStreakMesh.instanceColor!.array).toBe(heavyStreakColBuf);
+
+    renderer.reset();
+    expect(renderer.activeHeavyFlyingCount).toBe(0);
+    expect(renderer.activeHeavyRestingCount).toBe(0);
+    expect(renderer.activeHeavyStreakCount).toBe(0);
+    expect(renderer.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
+    expect(renderer.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(renderer.heavyFlyingBallMesh.visible).toBe(false);
+    expect(renderer.heavyRestingBallMesh.visible).toBe(false);
+    expect(renderer.heavyStreakMesh.visible).toBe(false);
+
+    renderer.dispose();
+  });
+
   it('reuses pre-allocated buffers & tracking records with zero per-frame allocations', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
@@ -497,7 +739,10 @@ describe('ProjectileTrailRenderer', () => {
     expect(pr.activeStreakCount).toBe(1);
     expect(pr.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(pr.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
-    expect(pr.group.children.length).toBe(3);
+    expect(pr.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(pr.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
+    expect(pr.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
+    expect(pr.group.children.length).toBe(6);
 
     mgr.dispose();
     expect(scene.getObjectByName('ProjectilesRoot')).toBeUndefined();

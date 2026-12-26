@@ -514,7 +514,7 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     const outpostRes = fireAndTrace(engine, collider, outpostOrigin, outpostDir, 25, '17mm', 120, [redOutpost]);
     expect(outpostRes.hits.some((h) => h.targetId === 11 && h.armorId === 0)).toBe(true);
 
-    // 3. Red Base upper armor plate #0 MUST still register damage (group 5 core hull r=0.46m is excluded!)
+    // 3. Red Base upper armor plate #0 MUST register damage once AND rebound visibly outward/upward (never vanish into base!)
     const redBase = buildBaseTarget('red', 1.0, true);
     const baseFrame = predictArmorPlateFrame(redBase, redBase.armorPlates[0], 0);
     const baseOrigin = vec3(
@@ -524,7 +524,28 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     );
     const baseDir = vec3(-baseFrame.normal.x, -baseFrame.normal.y, -baseFrame.normal.z);
     const baseRes = fireAndTrace(engine, collider, baseOrigin, baseDir, 25, '17mm', 120, [redBase]);
-    expect(baseRes.hits.some((h) => h.targetId === 10 && h.armorId === 0)).toBe(true);
+    expect(baseRes.hits.filter((h) => h.targetId === 10 && h.armorId === 0)).toHaveLength(1);
+    expect(baseRes.shot.hasHitTarget).toBe(true);
+    expect(baseRes.shot.isExpired).toBe(false);
+    // Final position after rebound must move clear outward along base upper plate normal (not trapped inside base!)
+    const finalBasePt = baseRes.positions[baseRes.positions.length - 1];
+    const outwardClearance =
+      (finalBasePt.x - baseFrame.center.x) * baseFrame.normal.x +
+      (finalBasePt.y - baseFrame.center.y) * baseFrame.normal.y +
+      (finalBasePt.z - baseFrame.center.z) * baseFrame.normal.z;
+    expect(outwardClearance).toBeGreaterThan(0.3);
+
+    // Same verification for 42mm Heavy (90HA TPE) hitting Red Base upper armor plate #0
+    const baseRes42 = fireAndTrace(engine, collider, baseOrigin, baseDir, 16, '42mm', 150, [redBase]);
+    expect(baseRes42.hits.filter((h) => h.targetId === 10 && h.armorId === 0)).toHaveLength(1);
+    expect(baseRes42.shot.hasHitTarget).toBe(true);
+    expect(baseRes42.shot.isExpired).toBe(false);
+    const finalBasePt42 = baseRes42.positions[baseRes42.positions.length - 1];
+    const outwardClearance42 =
+      (finalBasePt42.x - baseFrame.center.x) * baseFrame.normal.x +
+      (finalBasePt42.y - baseFrame.center.y) * baseFrame.normal.y +
+      (finalBasePt42.z - baseFrame.center.z) * baseFrame.normal.z;
+    expect(outwardClearance42).toBeGreaterThan(0.3);
   });
 
   it('tracks live dynamic prop transforms (dart station door blocks when closed, opens cleanly when door=1)', async () => {
