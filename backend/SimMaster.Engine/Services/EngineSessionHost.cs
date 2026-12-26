@@ -118,6 +118,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
         _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease, getMessenger: () => _messenger);
+        _render.AttachIndustrialCamera(
+            _sensors.CameraBridge,
+            _sensors.CameraStream,
+            () => _sensors.IsCameraBridgeEnabled,
+            active => _sensors.SetNativeRenderCameraActive(active));
+        _sensors.CameraConfigChanged += OnSensorsCameraConfigChanged;
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _renodeDir, _logger, _renodeLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger);
@@ -125,6 +131,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
+    }
+
+    private void OnSensorsCameraConfigChanged()
+    {
+        if (_disposed) return;
+        _render.RequestIndustrialCameraSync();
     }
 
     private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
@@ -754,6 +766,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return;
 
         _disposed = true;
+        _sensors.CameraConfigChanged -= OnSensorsCameraConfigChanged;
         _mcu.CdcChannelsChanged -= OnMcuCdcChannelsChanged;
         CancelDisconnectGraceTimer();
 

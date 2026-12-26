@@ -81,6 +81,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private const int CameraLiveBroadcastCoalesceMs = 25;
 
     public event Action<SensorsBridgeStatusDto>? StatusChanged;
+    public event Action? CameraConfigChanged;
 
     private readonly SensorSettings _sensorSettings = new();
     private readonly SensorTrafficMeter _trafficMeter = new();
@@ -117,6 +118,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private bool _mid360HasExplicitTarget;
 
     private bool _sensorsEnabled;
+    private bool _nativeRenderCameraActive;
     private string _cameraMode = "uvc-mjpeg";
     private string _cameraSource = "threejs-stream";
     private bool _cdcSerialEnabled;
@@ -129,7 +131,21 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
     public IndustrialCameraBridge CameraBridge => _cameraBridge;
     public CameraStream CameraStream => _cameraStream;
+    public bool IsCameraBridgeEnabled { get { lock (_stateGate) return _sensorsEnabled; } }
     public Mid360Feed? Mid360Feed { get { lock (_stateGate) return _mid360Feed; } }
+
+    public void SetNativeRenderCameraActive(bool active)
+    {
+        bool changed;
+        lock (_stateGate)
+        {
+            changed = _nativeRenderCameraActive != active;
+            _nativeRenderCameraActive = active;
+            _cameraSource = active ? "render-shm" : "threejs-stream";
+        }
+        if (changed && !_disposed)
+            ScheduleCameraLiveStatusBroadcast();
+    }
     public Mid360Bridge? Mid360Bridge { get { lock (_stateGate) return _mid360Bridge; } }
     internal UsbIpServer? ActiveUsbIpServer { get { lock (_stateGate) return _usbIpServer; } }
     internal IPAddress? ActiveUsbIpBoundHost { get { lock (_stateGate) return _usbIpBoundHost; } }
@@ -342,6 +358,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         Interlocked.Increment(ref _cameraLiveRevision);
+        CameraConfigChanged?.Invoke();
         ScheduleCameraLiveStatusBroadcast();
     }
 
@@ -1087,6 +1104,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         if (_disposed) return;
+        CameraConfigChanged?.Invoke();
         var status = GetStatus();
         if (messenger is not null)
         {

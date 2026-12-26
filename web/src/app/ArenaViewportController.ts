@@ -13,7 +13,7 @@ import {
   createRenderBackendAsync,
   type RenderBackendFactoryOptions,
 } from '@/render/RenderBackendRegistry';
-import { packSmicFrame } from '@/render/SmicPacker';
+import { packSmicFrameInto } from '@/render/SmicPacker';
 import {
   computeMenuOrbitPose, getArenaPlayableBounds, RobotManifestRegistry, sampleArenaFloorZ,
   yawFromQuat as yawFromQuatZUp,
@@ -213,7 +213,7 @@ export interface ViewportIndustrialCameraConfig {
 }
 
 /**
- * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..60`
+ * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..120`
  * for Three.js offscreen capture parity with GenICam / UVC negotiated settings.
  */
 export function normalizeIndustrialCameraConfig(
@@ -224,7 +224,7 @@ export function normalizeIndustrialCameraConfig(
   const width = Math.max(64, Math.min(1920, rawW)) & ~1;
   const height = Math.max(64, Math.min(1920, rawH)) & ~1;
   const rawFps = Number.isFinite(cfg.targetFps) && cfg.targetFps > 0 ? cfg.targetFps : 30;
-  const targetFps = Math.max(10, Math.min(60, Math.round(rawFps)));
+  const targetFps = Math.max(10, Math.min(120, Math.round(rawFps)));
   const exposureEv = Number.isFinite(cfg.exposureEv) ? cfg.exposureEv : -3.0;
   return {
     enabled: Boolean(cfg.enabled),
@@ -647,6 +647,7 @@ export class ArenaViewportController {
   private lastIndustrialCameraCfg: ViewportIndustrialCameraConfig | null = null;
   private lastAppliedIndustrialBackend: IRenderBackend | null = null;
   private lastAppliedIndustrialKey = '';
+  private smicPackBuffer: Uint8Array | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
   private latestMcuHilPose: McuHilPosePayload | null = null;
   private ignoreSeededLocalEnginePose = false;
@@ -777,6 +778,7 @@ export class ArenaViewportController {
     this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
     this.lastAppliedIndustrialBackend = null;
     this.lastAppliedIndustrialKey = '';
+    this.smicPackBuffer = null;
     this.renderLoopFn = null;
     this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
     this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
@@ -893,9 +895,10 @@ export class ArenaViewportController {
       width: normalized.width,
       height: normalized.height,
       targetFps: normalized.targetFps,
-      codec: 'mjpeg',
+      codec: 'rgba',
       jpegQuality: 0.78,
       exposureEv: normalized.exposureEv,
+      reusePayloadBuffer: true,
     });
   }
 
@@ -2219,7 +2222,10 @@ export class ArenaViewportController {
         this.unsubIndustrial = null;
         this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
         this.unsubIndustrial = camSrc.subscribe((pkt) => {
-          if (this.runtime.localEngine.isConnected()) this.runtime.localEngine.sendSmicFrame(packSmicFrame(pkt));
+          if (!this.runtime.localEngine.isConnected()) return;
+          const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
+          this.smicPackBuffer = packed.buffer;
+          this.runtime.localEngine.sendSmicFrame(packed.packet);
         });
       }
     } catch (err) {

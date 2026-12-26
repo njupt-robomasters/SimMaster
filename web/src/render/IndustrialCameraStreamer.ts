@@ -217,6 +217,16 @@ interface WebGlPostUniforms {
   uGamma: THREE.IUniform<number>;
   uSaturation: THREE.IUniform<number>;
   uContrast: THREE.IUniform<number>;
+  uFlipY: THREE.IUniform<number>;
+}
+
+interface WebGlPboSlot {
+  buffer: WebGLBuffer;
+  sync: WebGLSync | null;
+  width: number;
+  height: number;
+  nowMs: number;
+  timestampNs: bigint;
 }
 
 interface WebGpuPostPassHandle {
@@ -484,6 +494,7 @@ export const INDUSTRIAL_POST_FRAGMENT_SHADER = /* glsl */ `
   uniform float uGamma;
   uniform float uSaturation;
   uniform float uContrast;
+  uniform float uFlipY;
 
   varying vec2 vUv;
 
@@ -519,7 +530,8 @@ export const INDUSTRIAL_POST_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    vec4 hdrSample = texture2D(tHdr, vUv);
+    vec2 sampleUv = uFlipY > 0.5 ? vec2(vUv.x, 1.0 - vUv.y) : vUv;
+    vec4 hdrSample = texture2D(tHdr, sampleUv);
     vec3 wbGain = vec3(1.0 + uTemperature, 1.0 - uTint, 1.0 - uTemperature);
     vec3 hdrBalanced = max(hdrSample.rgb, vec3(0.0)) * wbGain;
 
@@ -607,7 +619,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private readonly listeners = new Set<FrameListener>();
   private readonly camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.04, 150);
 
-  // WebGL2 HDR -> post-pass -> LDR readback resources
+  // WebGL2 HDR -> post-pass -> LDR readback resources (with double-buffered async PBO ring)
   private hdrRenderTarget: THREE.WebGLRenderTarget | null = null;
   private ldrRenderTarget: THREE.WebGLRenderTarget | null = null;
   private postScene: THREE.Scene | null = null;
@@ -615,6 +627,11 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private postQuadGeo: THREE.PlaneGeometry | null = null;
   private postMaterial: THREE.ShaderMaterial | null = null;
   private postUniforms: WebGlPostUniforms | null = null;
+  private webGlPboGl: WebGL2RenderingContext | null = null;
+  private webGlPboSlots: WebGlPboSlot[] = [];
+  private webGlPboWriteIdx = 0;
+  private webGlPboWidth = 0;
+  private webGlPboHeight = 0;
 
   // WebGPU HDR -> TSL post-pass -> LDR readback resources
   private webGpuHdrTarget: THREE.RenderTarget | null = null;
@@ -659,6 +676,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       codec: config.codec,
       jpegQuality: Math.max(0.5, Math.min(0.95, config.jpegQuality || 0.82)),
       exposureEv: Number.isFinite(config.exposureEv) ? config.exposureEv : -3.0,
+      reusePayloadBuffer: Boolean(config.reusePayloadBuffer),
     };
 
     this.camera.aspect = clampedW / clampedH;
@@ -710,10 +728,20 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     localRobotId?: number | null,
   ): void {
     if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
+
+    // Always poll any completed WebGL2 async PBO first so GPU DMA readbacks drain immediately
+    // with minimal latency (even on frames that do not start a new capture).
+    if (sharedWebGlRenderer && this.webGlPboSlots.length > 0) {
+      this.pollCompletedWebGl2Pbo(sharedWebGlRenderer);
+    }
+
     if (this.encodingInFlight) return;
 
     const minIntervalMs = 1000 / this.config.targetFps;
-    if (nowMs - this.lastCaptureTimeMs < minIntervalMs) return;
+    const jitterToleranceMs = Math.min(2.0, minIntervalMs * 0.08);
+    if (this.lastCaptureTimeMs > 0 && nowMs - this.lastCaptureTimeMs < minIntervalMs - jitterToleranceMs) {
+      return;
+    }
     this.lastCaptureTimeMs = nowMs;
 
     const w = this.config.width;
@@ -785,6 +813,20 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     const prevTarget = renderer.getRenderTarget();
     const prevExposure = renderer.toneMappingExposure;
     const prevToneMapping = renderer.toneMapping;
+    const gl2 = getWebGl2PboContext(renderer);
+    let pboSlot: WebGlPboSlot | null = null;
+    if (gl2) {
+      this.ensureWebGl2PboRing(gl2, w, h);
+      if (this.webGlPboSlots.length === 2) {
+        const candidate = this.webGlPboSlots[this.webGlPboWriteIdx];
+        if (candidate.sync !== null) {
+          // Both async PBO slots are still in flight on GPU; skip starting another to avoid stalling the main thread.
+          return;
+        }
+        pboSlot = candidate;
+      }
+    }
+
     const hidden = hideExcludedObjectsForIndustrialPass(scene, localRobotId);
 
     try {
@@ -795,7 +837,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
       renderer.render(scene, this.camera);
 
-      // Pass 2: Fullscreen post-pass applying independent aimbot exposure, ACES Filmic & Linear->sRGB
+      // Pass 2: Fullscreen post-pass applying independent aimbot exposure, ACES Filmic & Linear->sRGB.
+      // When reading via async WebGL2 PBO, flip Y on the GPU (0 ms) so rows arrive already top-down!
       this.postUniforms.tHdr.value = this.hdrRenderTarget.texture;
       this.postUniforms.uExposure.value = grading.exposure;
       this.postUniforms.uTemperature.value = grading.temperature;
@@ -803,12 +846,38 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.postUniforms.uGamma.value = grading.gamma;
       this.postUniforms.uSaturation.value = grading.saturation;
       this.postUniforms.uContrast.value = grading.contrast;
+      this.postUniforms.uFlipY.value = pboSlot ? 1.0 : 0.0;
 
       renderer.setRenderTarget(this.ldrRenderTarget);
       renderer.render(this.postScene, this.postCamera);
 
-      // Pass 3: Read back sRGB RGBA8 pixels from LDR target
-      renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
+      // Pass 3: Async double-buffered WebGL2 PBO DMA (zero pipeline stall) or sync fallback
+      if (gl2 && pboSlot) {
+        gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, pboSlot.buffer);
+        try {
+          gl2.readPixels(0, 0, w, h, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+        } finally {
+          gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, null);
+        }
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync) {
+          pboSlot.sync = sync;
+          pboSlot.width = w;
+          pboSlot.height = h;
+          pboSlot.nowMs = nowMs;
+          pboSlot.timestampNs = timestampNs;
+          this.webGlPboWriteIdx = 1 - this.webGlPboWriteIdx;
+          gl2.flush();
+        } else {
+          // Fallback if fenceSync returned null (e.g. context lost)
+          this.postUniforms.uFlipY.value = 0.0;
+          renderer.render(this.postScene, this.postCamera);
+          renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
+          pboSlot = null;
+        }
+      } else {
+        renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
+      }
     } finally {
       restoreHiddenObjects(hidden);
       renderer.setRenderTarget(prevTarget);
@@ -816,7 +885,101 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       renderer.toneMappingExposure = prevExposure;
     }
 
-    this.processLdrRgbaRowsAndEmit(this.pixelBuf, true, w, h, nowMs, timestampNs);
+    if (!pboSlot) {
+      this.processLdrRgbaRowsAndEmit(this.pixelBuf, true, w, h, nowMs, timestampNs);
+    }
+  }
+
+  private ensureWebGl2PboRing(gl: WebGL2RenderingContext, w: number, h: number): void {
+    if (
+      this.webGlPboGl === gl &&
+      this.webGlPboSlots.length === 2 &&
+      this.webGlPboWidth === w &&
+      this.webGlPboHeight === h
+    ) {
+      return;
+    }
+    this.disposeWebGl2PboRing();
+    const byteLength = w * h * 4;
+    const slots: WebGlPboSlot[] = [];
+    for (let i = 0; i < 2; i++) {
+      const buffer = gl.createBuffer();
+      if (!buffer) {
+        for (const created of slots) gl.deleteBuffer(created.buffer);
+        return;
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_READ);
+      slots.push({ buffer, sync: null, width: w, height: h, nowMs: 0, timestampNs: 0n });
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.webGlPboGl = gl;
+    this.webGlPboSlots = slots;
+    this.webGlPboWriteIdx = 0;
+    this.webGlPboWidth = w;
+    this.webGlPboHeight = h;
+  }
+
+  private pollCompletedWebGl2Pbo(renderer: THREE.WebGLRenderer): void {
+    const gl = getWebGl2PboContext(renderer);
+    if (!gl || gl !== this.webGlPboGl || this.webGlPboSlots.length !== 2) return;
+
+    // Poll oldest-submitted slot first (writeIdx points to the older slot when both are pending).
+    const order = [this.webGlPboWriteIdx, 1 - this.webGlPboWriteIdx];
+    for (const idx of order) {
+      const slot = this.webGlPboSlots[idx];
+      if (!slot.sync) continue;
+      const status = gl.clientWaitSync(slot.sync, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED) {
+        continue;
+      }
+      gl.deleteSync(slot.sync);
+      slot.sync = null;
+      if (status === gl.WAIT_FAILED) {
+        continue;
+      }
+      if (
+        this.disposed ||
+        this.encodingInFlight ||
+        !this.flippedBuf ||
+        slot.width !== this.config.width ||
+        slot.height !== this.config.height
+      ) {
+        continue;
+      }
+      const requiredBytes = slot.width * slot.height * 4;
+      if (this.flippedBuf.byteLength < requiredBytes) continue;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
+      try {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.flippedBuf, 0, requiredBytes);
+      } finally {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      }
+      this.emitEncodedFlippedBuffer(slot.width, slot.height, slot.nowMs, slot.timestampNs);
+    }
+  }
+
+  private disposeWebGl2PboRing(): void {
+    const gl = this.webGlPboGl;
+    if (gl && this.webGlPboSlots.length > 0) {
+      for (const slot of this.webGlPboSlots) {
+        try {
+          if (slot.sync) gl.deleteSync(slot.sync);
+        } catch {
+          // ignore context-lost sync deletion errors
+        }
+        try {
+          gl.deleteBuffer(slot.buffer);
+        } catch {
+          // ignore context-lost buffer deletion errors
+        }
+      }
+    }
+    this.webGlPboSlots = [];
+    this.webGlPboGl = null;
+    this.webGlPboWriteIdx = 0;
+    this.webGlPboWidth = 0;
+    this.webGlPboHeight = 0;
   }
 
   private captureWebGpu(
@@ -1082,7 +1245,13 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     if (!this.flippedBuf) return false;
 
     if (this.config.codec === 'rgba') {
-      const payload = new Uint8Array(this.flippedBuf.buffer.slice(0));
+      const payload = this.config.reusePayloadBuffer
+        ? new Uint8Array(
+            this.flippedBuf.buffer,
+            this.flippedBuf.byteOffset,
+            this.flippedBuf.byteLength,
+          )
+        : new Uint8Array(this.flippedBuf.buffer.slice(0));
       this.emitPacket({
         seq: ++this.seq,
         timestampNs,
@@ -1126,6 +1295,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       uGamma: { value: 1.0 },
       uSaturation: { value: 1.0 },
       uContrast: { value: 1.0 },
+      uFlipY: { value: 0.0 },
     };
 
     const geo = new THREE.PlaneGeometry(2, 2);
@@ -1708,6 +1878,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.webGpuReadbackBufferInUse = false;
     }
 
+    this.disposeWebGl2PboRing();
     this.hdrRenderTarget?.dispose();
     this.hdrRenderTarget = null;
     this.ldrRenderTarget?.dispose();
@@ -1731,6 +1902,30 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.disposeWebGlPostPass();
     this.bandwidthWindow.length = 0;
   }
+}
+
+function getWebGl2PboContext(renderer: THREE.WebGLRenderer): WebGL2RenderingContext | null {
+  if (typeof renderer.getContext !== 'function') return null;
+  const ctx = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
+  if (
+    !ctx ||
+    typeof ctx.PIXEL_PACK_BUFFER !== 'number' ||
+    typeof ctx.STREAM_READ !== 'number' ||
+    typeof ctx.SYNC_GPU_COMMANDS_COMPLETE !== 'number' ||
+    typeof ctx.fenceSync !== 'function' ||
+    typeof ctx.clientWaitSync !== 'function' ||
+    typeof ctx.deleteSync !== 'function' ||
+    typeof ctx.createBuffer !== 'function' ||
+    typeof ctx.bindBuffer !== 'function' ||
+    typeof ctx.bufferData !== 'function' ||
+    typeof ctx.deleteBuffer !== 'function' ||
+    typeof ctx.readPixels !== 'function' ||
+    typeof ctx.getBufferSubData !== 'function' ||
+    typeof ctx.flush !== 'function'
+  ) {
+    return null;
+  }
+  return ctx as WebGL2RenderingContext;
 }
 
 function normalizeHdrReadbackView(

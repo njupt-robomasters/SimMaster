@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
+using SimMaster.Sensors;
 
 namespace SimMaster.Engine.Services;
 
@@ -32,6 +33,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     private readonly bool _loopbackOnly;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly SemaphoreSlim _industrialSyncGate = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _syncJointsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _stateGate = new();
@@ -81,6 +83,18 @@ public sealed class RenderProcessManager : IAsyncDisposable
     private string _lastPropsSignature = string.Empty;
     private int _lastRestingCount;
 
+    // Diligent RT native zero-copy SHM industrial camera state
+    private RenderIndustrialCameraReader? _industrialReader;
+    private CameraStream? _industrialStream;
+    private Func<bool>? _isIndustrialCameraEnabled;
+    private Action<bool>? _onNativeIndustrialCameraActiveChanged;
+    private bool _industrialConfigured;
+    private string _industrialOwner = "none";
+    private double _industrialFovDeg = RenderIndustrialCameraProtocol.DefaultFovDeg;
+    private string _lastIndustrialConfigSig = string.Empty;
+    private int _industrialSyncScheduled;
+    private bool _mockSessionActive;
+
     public event Action<RenderStatusDto>? StatusChanged;
     public event Action<RenderRayFallbackEvent>? RayFallback;
 
@@ -105,6 +119,227 @@ public sealed class RenderProcessManager : IAsyncDisposable
     public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
 
     public bool HasCompatibleAssets => _hasCompatibleAssets;
+
+    public void AttachIndustrialCamera(
+        IndustrialCameraBridge bridge,
+        CameraStream stream,
+        Func<bool> isCameraEnabled,
+        Action<bool>? onNativeActiveChanged = null)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(isCameraEnabled);
+
+        RenderIndustrialCameraReader? oldReader;
+        lock (_stateGate)
+        {
+            oldReader = _industrialReader;
+            _industrialReader = new RenderIndustrialCameraReader(
+                bridge,
+                (cat, msg) => _logger.Info(cat, msg),
+                (cat, msg) => _logger.Warn(cat, msg));
+            _industrialStream = stream;
+            _isIndustrialCameraEnabled = isCameraEnabled;
+            _onNativeIndustrialCameraActiveChanged = onNativeActiveChanged;
+            _industrialConfigured = false;
+            _lastIndustrialConfigSig = string.Empty;
+        }
+        oldReader?.Dispose();
+        RequestIndustrialCameraSync();
+    }
+
+    public void RequestIndustrialCameraSync()
+    {
+        if (Interlocked.Exchange(ref _industrialSyncScheduled, 1) != 0)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await DrainIndustrialCameraSyncAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("RENDER", $"Industrial camera sync failed: {ex.Message}");
+            }
+        });
+    }
+
+    internal bool IsIndustrialCameraConfigured { get { lock (_stateGate) return _industrialConfigured; } }
+    internal string IndustrialCameraShmName => _industrialReader?.AttachedShmName ?? string.Empty;
+
+    internal async Task SyncIndustrialCameraNowForTestAsync(CancellationToken ct = default)
+    {
+        await SyncIndustrialCameraOnceAsync(ct).ConfigureAwait(false);
+    }
+
+    internal void AttachMockRpcSessionForTest(NetworkStream stream, string arenaId = "rmuc2027_7v7")
+    {
+        var cts = new CancellationTokenSource();
+        lock (_stateGate)
+        {
+            _sessionCts = cts;
+            _stream = stream;
+            _activeArenaId = arenaId;
+            _running = true;
+            _sceneReady = true;
+            _mockSessionActive = true;
+        }
+        _readLoopTask = Task.Run(() => ReadLoopAsync(stream, cts.Token), CancellationToken.None);
+    }
+
+    private async Task DrainIndustrialCameraSyncAsync()
+    {
+        while (true)
+        {
+            Interlocked.Exchange(ref _industrialSyncScheduled, 0);
+            CancellationToken ct;
+            lock (_stateGate)
+            {
+                var cts = _sessionCts;
+                if (cts is null)
+                {
+                    DetachIndustrialCameraLocked();
+                    return;
+                }
+                try { ct = cts.Token; }
+                catch (ObjectDisposedException)
+                {
+                    DetachIndustrialCameraLocked();
+                    return;
+                }
+            }
+
+            await SyncIndustrialCameraOnceAsync(ct).ConfigureAwait(false);
+            if (Volatile.Read(ref _industrialSyncScheduled) == 0)
+                return;
+        }
+    }
+
+    private async Task SyncIndustrialCameraOnceAsync(CancellationToken ct)
+    {
+        await _industrialSyncGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            bool activeProcess;
+            bool wasConfigured;
+            string arenaId;
+            string owner;
+            double fovDeg;
+            string prevSig;
+            RenderIndustrialCameraReader? reader;
+            CameraStream? camStream;
+            Func<bool>? isEnabledFn;
+            Action<bool>? onActiveChanged;
+
+            lock (_stateGate)
+            {
+                activeProcess = _running && _sceneReady && _stream is not null && (_mockSessionActive || _process is { HasExited: false });
+                wasConfigured = _industrialConfigured;
+                arenaId = _activeArenaId;
+                owner = _industrialOwner;
+                fovDeg = _industrialFovDeg;
+                prevSig = _lastIndustrialConfigSig;
+                reader = _industrialReader;
+                camStream = _industrialStream;
+                isEnabledFn = _isIndustrialCameraEnabled;
+                onActiveChanged = _onNativeIndustrialCameraActiveChanged;
+            }
+
+            if (reader is null || camStream is null || isEnabledFn is null)
+                return;
+
+            bool wantEnabled = activeProcess && (isEnabledFn() || camStream.Streaming);
+            if (!wantEnabled)
+            {
+                reader.Detach();
+                lock (_stateGate)
+                {
+                    _industrialConfigured = false;
+                    _lastIndustrialConfigSig = string.Empty;
+                }
+                if (wasConfigured)
+                {
+                    onActiveChanged?.Invoke(false);
+                    if (activeProcess)
+                    {
+                        try
+                        {
+                            await SendRequestUnlockedAsync(
+                                "industrial.configure",
+                                RenderIndustrialCameraProtocol.BuildDisableJson(),
+                                TimeSpan.FromSeconds(5),
+                                ct).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Warn("RENDER", $"industrial.configure(disable) warning: {ex.Message}");
+                        }
+                    }
+                }
+                return;
+            }
+
+            var settings = camStream.Settings;
+            bool autoExp = camStream.AutoExposure;
+            var cfgPayload = RenderIndustrialCameraProtocol.BuildConfigureJson(settings, autoExp, fovDeg, owner, arenaId);
+            var sig = cfgPayload.ToJsonString();
+            if (wasConfigured && reader.IsAttached && string.Equals(sig, prevSig, StringComparison.Ordinal))
+                return;
+
+            var resp = await SendRequestUnlockedAsync("industrial.configure", cfgPayload, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            if (!RenderIndustrialCameraProtocol.TryParseSharedMemoryDescriptor(resp, out var shmName, out var shmW, out var shmH, out var slotBytes))
+            {
+                _logger.Warn("RENDER", "industrial.configure succeeded without a valid sharedMemory descriptor.");
+                return;
+            }
+
+            if (reader.Attach(shmName, shmW, shmH, slotBytes, settings.Fps))
+            {
+                lock (_stateGate)
+                {
+                    _industrialConfigured = true;
+                    _lastIndustrialConfigSig = sig;
+                }
+                onActiveChanged?.Invoke(true);
+            }
+            else
+            {
+                lock (_stateGate)
+                {
+                    _industrialConfigured = false;
+                    _lastIndustrialConfigSig = string.Empty;
+                }
+                onActiveChanged?.Invoke(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.Warn("RENDER", $"industrial.configure RPC warning: {ex.Message}");
+        }
+        finally
+        {
+            _industrialSyncGate.Release();
+        }
+    }
+
+    private void DetachIndustrialCameraLocked()
+    {
+        bool wasConfigured = _industrialConfigured;
+        var reader = _industrialReader;
+        var cb = _onNativeIndustrialCameraActiveChanged;
+        _industrialConfigured = false;
+        _lastIndustrialConfigSig = string.Empty;
+        if (reader is not null)
+        {
+            _ = Task.Run(() => reader.Detach());
+        }
+        if (wasConfigured)
+        {
+            cb?.Invoke(false);
+        }
+    }
 
     public bool IsSceneReady
     {
@@ -602,6 +837,17 @@ public sealed class RenderProcessManager : IAsyncDisposable
         // 3. Robots state (MuJoCo Z-up -> render glTF Y-up)
         if (frame.TryGetProperty("robots", out var robotsEl) && robotsEl.ValueKind == JsonValueKind.Array)
         {
+            if (RenderIndustrialCameraProtocol.TryExtractLocalRobotOwnerId(robotsEl, out var detectedOwner))
+            {
+                bool ownerChanged;
+                lock (_stateGate)
+                {
+                    ownerChanged = !string.Equals(_industrialOwner, detectedOwner, StringComparison.Ordinal);
+                    if (ownerChanged) _industrialOwner = detectedOwner;
+                }
+                if (ownerChanged) RequestIndustrialCameraSync();
+            }
+
             var robotsParams = BuildRobotsSetStatesJson(robotsEl, cameraMode, showOverheadBars);
             var robotsSig = robotsParams.ToJsonString();
             if (!string.Equals(robotsSig, _lastRobotsSignature, StringComparison.Ordinal))
@@ -632,6 +878,36 @@ public sealed class RenderProcessManager : IAsyncDisposable
             {
                 _lastPropsSignature = sig;
                 batch.Add(("props.setState", propsParams));
+            }
+        }
+
+        // 6. Native zero-copy industrial camera pose (NEVER deduplicated so stationary robots still pump live frames)
+        if (frame.TryGetProperty("industrialCamera", out var indCamPose) && indCamPose.ValueKind == JsonValueKind.Object)
+        {
+            bool wantInd;
+            bool configured;
+            RenderIndustrialCameraReader? reader;
+            lock (_stateGate)
+            {
+                reader = _industrialReader;
+                configured = _industrialConfigured;
+                wantInd = reader is not null && ((_isIndustrialCameraEnabled?.Invoke() == true) || (_industrialStream?.Streaming == true));
+            }
+            if (wantInd && reader is not null)
+            {
+                if (RenderIndustrialCameraProtocol.TryBuildPoseJson(indCamPose, reader.NextPoseTimestampNs(), out var indPoseParams, out var fovDeg))
+                {
+                    bool fovChanged;
+                    lock (_stateGate)
+                    {
+                        fovChanged = Math.Abs(_industrialFovDeg - fovDeg) > 0.05;
+                        if (fovChanged) _industrialFovDeg = fovDeg;
+                    }
+                    if (!configured || fovChanged)
+                        RequestIndustrialCameraSync();
+                    if (configured)
+                        batch.Add(("industrial.pose", indPoseParams));
+                }
             }
         }
 
@@ -954,6 +1230,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
             _lastRestingCount = 0;
         }
         _logger.Info("RENDER", $"Hot-swapped render arena -> {arenaId}");
+        RequestIndustrialCameraSync();
     }
 
     private async Task StartAndHandshakeUnlockedAsync(
@@ -1057,6 +1334,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 _sceneReady = false;
                 _pendingConfig = null;
                 _shmName = string.Empty;
+                DetachIndustrialCameraLocked();
             }
             try { startupAbortCts.Cancel(); } catch { }
             _renderLogs.AppendFormatted("WARN", "render", $"render process exited (code={exitCode}).");
@@ -1207,6 +1485,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
             var pumpTask = Task.Run(() => DrainFrameQueueAsync(ct), CancellationToken.None);
             lock (_frameGate) _framePumpTask = pumpTask;
         }
+        RequestIndustrialCameraSync();
     }
 
     private string ExtractBestErrorMessage(Exception ex)
@@ -1313,6 +1592,11 @@ public sealed class RenderProcessManager : IAsyncDisposable
                             ApplyShmMetadataUnlocked(shmObj);
                         }
                     }
+                }
+                if (TryParseAdapterIndex(effectiveAdapterId, out var switchedIdx) && switchedIdx != currentDeviceIndex)
+                {
+                    lock (_stateGate) _lastIndustrialConfigSig = string.Empty;
+                    RequestIndustrialCameraSync();
                 }
             }
         }
@@ -1809,11 +2093,22 @@ public sealed class RenderProcessManager : IAsyncDisposable
     private async Task StopUnlockedAsync()
     {
         CancellationTokenSource? ctsToDispose;
+        RenderIndustrialCameraReader? indReader;
+        bool wasIndConfigured;
+        Action<bool>? indActiveCb;
         lock (_stateGate)
         {
             ctsToDispose = _sessionCts;
             _sessionCts = null;
+            indReader = _industrialReader;
+            wasIndConfigured = _industrialConfigured;
+            indActiveCb = _onNativeIndustrialCameraActiveChanged;
+            _industrialConfigured = false;
+            _lastIndustrialConfigSig = string.Empty;
+            _mockSessionActive = false;
         }
+        indReader?.Detach();
+        if (wasIndConfigured) indActiveCb?.Invoke(false);
         try { ctsToDispose?.Cancel(); } catch (ObjectDisposedException) { }
         try { _listener?.Stop(); } catch { }
         _listener = null;
@@ -1891,9 +2186,11 @@ public sealed class RenderProcessManager : IAsyncDisposable
         }
         finally
         {
+            _industrialReader?.Dispose();
             _lifecycleGate.Release();
             _lifecycleGate.Dispose();
             _writeGate.Dispose();
+            _industrialSyncGate.Dispose();
         }
     }
 }

@@ -317,7 +317,7 @@ public sealed class SharedFramebufferReader : IDisposable
     public bool TryReadLatestFrame(byte[] destBgra, out ulong frameSeq) =>
         TryReadLatestFrame(destBgra, out frameSeq, out _);
 
-    public bool TryReadLatestFrame(byte[] destBgra, out ulong frameSeq, out long timestampNs)
+    public unsafe bool TryReadLatestFrame(byte[] destBgra, out ulong frameSeq, out long timestampNs)
     {
         timestampNs = 0;
         frameSeq = _lastSeq;
@@ -326,28 +326,42 @@ public sealed class SharedFramebufferReader : IDisposable
         var needed = Stride * Height;
         if (destBgra.Length < needed) return false;
 
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var seqBefore = (ulong)_view.ReadInt64(32);
-            if (seqBefore == 0 || seqBefore == _lastSeq) return false;
-            Interlocked.MemoryBarrier();
-            var slot = _view.ReadUInt32(40) & 1u;
-            var offset = 64L + (long)slot * SlotBytes;
-            if (offset + needed > _mappedCapacity) return false;
+        byte* basePtr = null;
+        _view.SafeMemoryMappedViewHandle.AcquirePointer(ref basePtr);
+        if (basePtr == null) return false;
 
-            var time = _view.ReadInt64(48 + 8 * slot);
-            _view.ReadArray(offset, destBgra, 0, needed);
-            Interlocked.MemoryBarrier();
-            var seqAfter = (ulong)_view.ReadInt64(32);
-            if (seqAfter == seqBefore && (seqAfter & 1) == slot)
+        try
+        {
+            fixed (byte* dstPtr = destBgra)
             {
-                timestampNs = time;
-                _lastSeq = seqAfter;
-                frameSeq = seqAfter;
-                return true;
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    var seqBefore = (ulong)Volatile.Read(ref *(long*)(basePtr + 32));
+                    if (seqBefore == 0 || seqBefore == _lastSeq) return false;
+                    Interlocked.MemoryBarrier();
+                    var slot = (uint)Volatile.Read(ref *(int*)(basePtr + 40)) & 1u;
+                    var offset = 64L + (long)slot * SlotBytes;
+                    if (offset + needed > _mappedCapacity) return false;
+
+                    var time = Volatile.Read(ref *(long*)(basePtr + 48 + 8L * slot));
+                    Buffer.MemoryCopy(basePtr + offset, dstPtr, destBgra.Length, needed);
+                    Interlocked.MemoryBarrier();
+                    var seqAfter = (ulong)Volatile.Read(ref *(long*)(basePtr + 32));
+                    if (seqAfter == seqBefore && (seqAfter & 1u) == slot)
+                    {
+                        timestampNs = time;
+                        _lastSeq = seqAfter;
+                        frameSeq = seqAfter;
+                        return true;
+                    }
+                }
             }
+            return false;
         }
-        return false;
+        finally
+        {
+            _view.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
     }
 
     public void Close()

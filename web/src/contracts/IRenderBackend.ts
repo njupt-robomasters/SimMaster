@@ -293,6 +293,8 @@ export interface IndustrialCameraConfig {
   codec: 'mjpeg' | 'h264' | 'rgba';
   jpegQuality: number; // 0.5..0.95
   exposureEv: number;
+  /** When true in 'rgba' mode, subscribers consume packet.payload synchronously (zero 6 MB per-frame clone). */
+  reusePayloadBuffer?: boolean;
 }
 
 export interface IndustrialFramePacket {
