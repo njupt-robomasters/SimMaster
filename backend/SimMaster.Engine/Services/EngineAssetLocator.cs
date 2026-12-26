@@ -167,9 +167,10 @@ public static class EngineAssetLocator
     }
 
     /// <summary>
-    /// Selects a safe asset source for native SimRender (which parses GLB via cgltf without
-    /// EXT_meshopt_compression or EXT_texture_webp decoding). Logs a clean diagnostic if only
-    /// web-compressed GLBs are present alongside SimRender.
+    /// Resolves the asset root for native SimRender (which decodes standard, EXT_meshopt_compression,
+    /// KHR_mesh_quantization, and EXT_texture_webp GLBs natively). Honors SIMMASTER_SIMRENDER_ASSETS_DIR
+    /// when set, prefers primary assets when arena geometry is present, and falls back to sibling asset
+    /// directories otherwise.
     /// </summary>
     public static AssetSlotPaths ResolveSimRenderAssets(
         AssetSlotPaths primaryAssets,
@@ -188,18 +189,18 @@ public static class EngineAssetLocator
         }
 
         var probeGlb = primaryAssets.Rmuc2027FieldGlbPath ?? primaryAssets.LabFlatFieldGlbPath;
-        if (!HasWebCompressedGlbExtensions(probeGlb))
+        if (!string.IsNullOrWhiteSpace(probeGlb) && File.Exists(probeGlb))
             return primaryAssets;
 
-        var nativeCandidates = new List<string>();
+        var fallbackCandidates = new List<string>();
         void AddCandidate(string? dir)
         {
             if (string.IsNullOrWhiteSpace(dir)) return;
             try
             {
                 var full = Path.GetFullPath(dir);
-                if (!nativeCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
-                    nativeCandidates.Add(full);
+                if (!fallbackCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    fallbackCandidates.Add(full);
             }
             catch { }
         }
@@ -222,43 +223,23 @@ public static class EngineAssetLocator
         if (!string.IsNullOrWhiteSpace(appRootDir))
         {
             AddCandidate(Path.Combine(appRootDir, "runtime", "render", "assets"));
-            AddCandidate(Path.Combine(appRootDir, "app", "web", "assets-native"));
+            AddCandidate(Path.Combine(appRootDir, "app", "web", "assets"));
         }
 
-        var walkStart = primaryAssets.AssetsRootDir ?? primaryAssets.RepoRoot;
-        if (!string.IsNullOrWhiteSpace(walkStart))
-        {
-            var cur = new DirectoryInfo(walkStart);
-            for (int depth = 0; depth < 4 && cur is not null; depth++, cur = cur.Parent)
-            {
-                AddCandidate(Path.Combine(cur.FullName, "assets-native"));
-                AddCandidate(Path.Combine(cur.FullName, "runtime", "render", "assets"));
-                AddCandidate(Path.Combine(cur.FullName, "render", "assets"));
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(primaryAssets.RepoRoot))
-        {
-            AddCandidate(Path.Combine(primaryAssets.RepoRoot, "assets-native"));
-            var parent = Directory.GetParent(primaryAssets.RepoRoot)?.FullName;
-            if (!string.IsNullOrWhiteSpace(parent))
-                AddCandidate(Path.Combine(parent, "SimMaster", "assets"));
-        }
-
-        foreach (var candidate in nativeCandidates)
+        foreach (var candidate in fallbackCandidates)
         {
             if (!Directory.Exists(candidate)) continue;
             var candidateField = ExistingFile(candidate, "arenas", "rmuc2027_7v7", "field.glb")
                 ?? ExistingFile(candidate, "arenas", "lab_flat", "field.glb");
-            if (candidateField is not null && !HasWebCompressedGlbExtensions(candidateField))
+            if (candidateField is not null)
             {
-                var nativeAssets = BuildAssetSlotPaths(candidate);
-                logInfo("SIMRENDER", $"Selected uncompressed native assets for SimRender: {nativeAssets.AssetsRootDir}");
-                return nativeAssets;
+                var resolved = BuildAssetSlotPaths(candidate);
+                logInfo("SIMRENDER", $"Selected fallback assets for SimRender: {resolved.AssetsRootDir}");
+                return resolved;
             }
         }
 
-        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) contain web-compressed GLBs (EXT_meshopt_compression/EXT_texture_webp) and no uncompressed native asset directory was detected alongside them. Set SIMMASTER_SIMRENDER_ASSETS_DIR if launching native SimRender.";
+        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) do not contain arena field.glb. Set SIMMASTER_SIMRENDER_ASSETS_DIR if launching native SimRender.";
         if (simRenderAvailable)
             logWarn("SIMRENDER", message);
         else

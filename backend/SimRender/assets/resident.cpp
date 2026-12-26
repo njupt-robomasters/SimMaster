@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -49,6 +50,42 @@ fs::path packageFile(const fs::path &folder, const std::string &name) {
         throw std::runtime_error("Invalid relative robot asset path: " + name);
     if (!fs::is_regular_file(folder / path)) throw std::runtime_error("Missing robot asset: " + name);
     return folder / path;
+}
+
+// Parses MuJoCo <body name="..." pos="x y z"> pivots (converted Z-up -> glTF Y-up) so
+// KHR_mesh_quantization leaf nodes that folded bounding-box offsets into node.translation
+// preserve their exact mechanical joint pivot.
+std::map<std::string, std::array<float, 3>> readRobotXmlPivots(const fs::path &folder, const Value &profile) {
+    std::map<std::string, std::array<float, 3>> pivots;
+    const auto &physVal = field(profile, "physicsPath");
+    if (!physVal.isString() || physVal.asString().empty()) return pivots;
+    fs::path xmlPath;
+    try {
+        xmlPath = packageFile(folder, physVal.asString());
+    } catch (...) {
+        return pivots;
+    }
+    std::ifstream input(xmlPath, std::ios::binary);
+    if (!input) return pivots;
+    std::ostringstream ss;
+    ss << input.rdbuf();
+    const std::string xml = ss.str();
+
+    static const std::regex kBodyRe(R"(<body\b([^>]*?)>)");
+    static const std::regex kNameRe(R"(\bname\s*=\s*["']([^"']+)["'])");
+    static const std::regex kPosRe(R"(\bpos\s*=\s*["']([^"']+)["'])");
+    for (std::sregex_iterator it(xml.begin(), xml.end(), kBodyRe), end; it != end; ++it) {
+        const std::string attrs = (*it)[1].str();
+        std::smatch nm, pm;
+        if (!std::regex_search(attrs, nm, kNameRe) || !std::regex_search(attrs, pm, kPosRe)) continue;
+        std::istringstream ps(pm[1].str());
+        float x = 0.f, y = 0.f, z = 0.f;
+        if (ps >> x >> y >> z) {
+            // MuJoCo Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
+            pivots[nm[1].str()] = {x, z, -y};
+        }
+    }
+    return pivots;
 }
 
 void bindNode(const Value &profile, const Value &slots, RobotNodeAsset &node) {
@@ -100,11 +137,11 @@ void RobotReader::add(const fs::path &folder) {
     constexpr int defaultWhiteTex = 0, defaultFlatNormalTex = 1, defaultNeutralMrTex = 2;
 
     auto loadTexForFile = [&](const cgltf_texture_view &view, bool srgb, int fallbackTexIdx) {
-        if (!view.texture || !view.texture->image)
+        const auto *img = resolveTextureImage(view.texture);
+        if (!img)
             return fallbackTexIdx;
-        const auto *img = view.texture->image;
         if (img->uri) {
-            const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal();
+            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
             // Shared stickers live alongside complete profiles in robots/common.
             if (!isInside(folder, resolvedPath) && !isInside(folder.parent_path() / "common", resolvedPath))
                 throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
@@ -118,14 +155,15 @@ void RobotReader::add(const fs::path &folder) {
             cache.emplace(key, index);
             return index;
         }
-        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
-            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
-            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
-            if (auto found = cache.find(key); found != cache.end()) return found->second;
-            const auto index = static_cast<int>(textures.size());
-            textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
-            cache.emplace(key, index);
-            return index;
+        if (img->buffer_view) {
+            if (const auto *bytes = cgltf_buffer_view_data(img->buffer_view)) {
+                auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+                if (auto found = cache.find(key); found != cache.end()) return found->second;
+                const auto index = static_cast<int>(textures.size());
+                textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+                cache.emplace(key, index);
+                return index;
+            }
         }
         return fallbackTexIdx;
     };
@@ -139,11 +177,14 @@ void RobotReader::add(const fs::path &folder) {
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
     for (size_t i = 0; i < parsed->buffers_count; ++i)
         if (parsed->buffers[i].uri) throw std::runtime_error("External GLB buffer in robot: " + id);
-    if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success ||
-        cgltf_validate(parsed) != cgltf_result_success)
+    if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
+        throw std::runtime_error("Invalid robot GLB: " + name);
+    decodeMeshoptBuffers(parsed);
+    if (cgltf_validate(parsed) != cgltf_result_success)
         throw std::runtime_error("Invalid robot GLB: " + name);
     auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
     if (!scene || !scene->nodes_count) throw std::runtime_error("Empty robot scene: " + name);
+    const auto xmlPivots = readRobotXmlPivots(folder, profile);
 
     for (size_t i = 0; i < parsed->materials_count; ++i) {
         const auto &src = parsed->materials[i];
@@ -176,109 +217,162 @@ void RobotReader::add(const fs::path &folder) {
         materials.push_back(m);
     }
 
+    auto appendMeshToNode = [&](cgltf_mesh *mesh, RobotNodeAsset &targetNode, size_t targetNodeIdx,
+                                bool applyLocalTransform, const float localMat[16], const float normalMat[9]) {
+        const std::string &targetName = targetNode.name;
+        const bool isRootLink = targetNode.parent < 0;
+        for (size_t i = 0; i < mesh->primitives_count; ++i) {
+            auto &pr = mesh->primitives[i];
+            auto pos = cgltf_find_accessor(&pr, cgltf_attribute_type_position, 0);
+            auto normal = cgltf_find_accessor(&pr, cgltf_attribute_type_normal, 0);
+            auto uv = cgltf_find_accessor(&pr, cgltf_attribute_type_texcoord, 0);
+            if (!pos || !pos->count || !normal || !uv || !pr.indices || !pr.indices->count || !pr.material ||
+                pr.type != cgltf_primitive_type_triangles || pr.indices->count % 3)
+                throw std::runtime_error("Incomplete robot triangle attributes in " + targetName);
+            Uint32 base = static_cast<Uint32>(vertexData.size());
+            vertexData.resize(base + pos->count);
+            for (size_t j = 0; j < pos->count; ++j) {
+                auto &v = vertexData[base + j];
+                if (!cgltf_accessor_read_float(pos, j, v.position, 3) ||
+                    !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
+                    !cgltf_accessor_read_float(uv, j, v.uv, 2))
+                    throw std::runtime_error("Unreadable robot attributes in " + targetName);
+                if (applyLocalTransform) {
+                    transformVertexAffine(v.position, v.normal, localMat, normalMat);
+                }
+            }
+            Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count),
+                           firstMaterial + static_cast<Uint32>(pr.material - parsed->materials)};
+            for (unsigned axisIndex = 0; axisIndex < 3; ++axisIndex) {
+                float low = vertexData[base].position[axisIndex], high = low;
+                for (size_t vertex = base + 1; vertex < vertexData.size(); ++vertex) {
+                    low = std::min(low, vertexData[vertex].position[axisIndex]);
+                    high = std::max(high, vertexData[vertex].position[axisIndex]);
+                }
+                draw.center[axisIndex] = (high + low) * .5f;
+                draw.extent[axisIndex] = (high - low) * .5f + .0001f;
+            }
+            for (size_t j = 0; j < pr.indices->count; ++j) {
+                auto local = cgltf_accessor_read_index(pr.indices, j);
+                if (local >= pos->count) throw std::runtime_error("Invalid robot index");
+                indexData.push_back(base + static_cast<Uint32>(local));
+            }
+            auto &mat = materials[draw.material];
+            const auto role = mat.animation[1];
+            if (role == 19.f) {
+                // Link-local lateral glTF axis. Ray hits have positions but no UVs.
+                mat.animation[2] = draw.center[2];
+                // Exclude the 0.1 mm culling margin from the mechanical lamp width.
+                const float halfWidth = std::max(draw.extent[2] - .0001f, 1.e-6f);
+                mat.animation[3] = 1.f / halfWidth;
+                rig.localLights[4].halfWidth = halfWidth;
+            }
+            if (role == 19.f || role == 20.f) mat.factors[3] = -1.f;
+            if (mat.alphaBlend) targetNode.transparentDraws.push_back(draw);
+            else targetNode.draws.push_back(draw);
+            robot.triangleCount += draw.count / 3;
+
+            if ((isRootLink && role == 17.f) || role == 19.f || role == 20.f) {
+                for (unsigned idx = draw.first; idx < draw.first + draw.count; idx += 3) {
+                    const auto &a = vertexData[indexData[idx]].position;
+                    const auto &b = vertexData[indexData[idx + 1]].position;
+                    const auto &c = vertexData[indexData[idx + 2]].position;
+                    const float vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
+                    const float wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+                    const float area = .5f * std::hypot(vy * wz - vz * wy, vz * wx - vx * wz, vx * wy - vy * wx);
+                    if (area <= 1e-8f) continue;
+                    const float cx = (a[0] + b[0] + c[0]) / 3.f;
+                    const float cy = (a[1] + b[1] + c[1]) / 3.f;
+                    const float cz = (a[2] + b[2] + c[2]) / 3.f;
+                    unsigned channel = 4; // health
+                    if (role == 17.f)
+                        channel = std::abs(cx) > std::abs(cz) ? (cx > 0 ? 0u : 2u) : (cz < 0 ? 1u : 3u);
+                    else if (role == 20.f)
+                        channel = cz < draw.center[2] ? 5u : 6u;
+                    auto &l = rig.localLights[channel];
+                    l.nodeIndex = targetNodeIdx;
+                    l.area += area;
+                    l.position[0] += area * cx;
+                    l.position[1] += area * cy;
+                    l.position[2] += area * cz;
+                    if (channel >= 4)
+                        for (unsigned axis = 0; axis < 3; ++axis)
+                            l.outward[axis] += area * vertexData[indexData[idx]].normal[axis];
+                }
+            }
+
+            if (trace && !mat.alphaBlend) {
+                for (unsigned j = draw.first; j < draw.first + draw.count; j += 3) {
+                    const auto *ids = &indexData[j];
+                    const auto &a = vertexData[ids[0]], &b = vertexData[ids[1]], &c = vertexData[ids[2]];
+                    targetNode.rayMesh.indices.insert(targetNode.rayMesh.indices.end(), ids, ids + 3);
+                    HitSurface surface{{}, draw.material};
+                    for (unsigned k = 0; k < 3; ++k)
+                        surface.normal[k] = (a.normal[k] + b.normal[k] + c.normal[k]) / 3.f;
+                    targetNode.rayMesh.surfaces.push_back(surface);
+                }
+                robot.rayTriangleCount += draw.count / 3;
+            }
+        }
+    };
+
     std::function<void(cgltf_node *, int)> visitRobot = [&](cgltf_node *node, int parentIdx) {
-        const std::string nodeName = node->name ? node->name : "";
+        const bool hasName = node->name && node->name[0] != '\0';
+        const std::string nodeName = hasName ? std::string(node->name) : "";
+        // Unnamed mesh-only leaf nodes (created by KHR_mesh_quantization on branch links)
+        // merge directly into their parent link so bone counts and root-link LEDs stay intact.
+        if (!hasName && parentIdx >= 0 && node->children_count == 0) {
+            if (auto *mesh = node->mesh) {
+                float localMat[16], normalMat[9];
+                cgltf_node_transform_local(node, localMat);
+                if (!computeNormalMatrix(localMat, normalMat))
+                    throw std::runtime_error("Degenerate robot mesh transform in " + id);
+                const auto pIdx = static_cast<size_t>(parentIdx);
+                appendMeshToNode(mesh, robot.nodes[rig.firstNode + pIdx], pIdx, true, localMat, normalMat);
+            }
+            return;
+        }
+
         const int curIdx = static_cast<int>(robot.nodes.size() - rig.firstNode);
         if (curIdx >= int(MaxRobotBonesPerRobot)) throw std::runtime_error("Too many links in " + id);
         RobotNodeAsset rnode;
         rnode.name = nodeName;
         rnode.parent = parentIdx;
-        if (node->has_translation) {
-            rnode.restTranslation = {node->translation[0], node->translation[1], node->translation[2]};
+        std::array<float, 3> restT = node->has_translation
+            ? std::array<float, 3>{node->translation[0], node->translation[1], node->translation[2]}
+            : std::array<float, 3>{0.f, 0.f, 0.f};
+        const bool hasLocalScaleOrRot =
+            node->has_matrix || node->has_rotation ||
+            (node->has_scale && (std::abs(node->scale[0] - 1.f) > 1e-4f ||
+                                 std::abs(node->scale[1] - 1.f) > 1e-4f ||
+                                 std::abs(node->scale[2] - 1.f) > 1e-4f));
+        if (parentIdx >= 0 && hasName) {
+            if (auto it = xmlPivots.find(nodeName); it != xmlPivots.end()) {
+                const float dx = restT[0] - it->second[0];
+                const float dy = restT[1] - it->second[1];
+                const float dz = restT[2] - it->second[2];
+                if (hasLocalScaleOrRot || (dx * dx + dy * dy + dz * dz) > 1e-7f) {
+                    restT = it->second;
+                }
+            }
         }
+        rnode.restTranslation = restT;
         bindNode(profile, slots, rnode);
 
         if (auto *mesh = node->mesh) {
-            for (size_t i = 0; i < mesh->primitives_count; ++i) {
-                auto &pr = mesh->primitives[i];
-                auto pos = cgltf_find_accessor(&pr, cgltf_attribute_type_position, 0);
-                auto normal = cgltf_find_accessor(&pr, cgltf_attribute_type_normal, 0);
-                auto uv = cgltf_find_accessor(&pr, cgltf_attribute_type_texcoord, 0);
-                if (!pos || !pos->count || !normal || !uv || !pr.indices || !pr.indices->count || !pr.material ||
-                    pr.type != cgltf_primitive_type_triangles || pr.indices->count % 3)
-                    throw std::runtime_error("Incomplete robot triangle attributes in " + nodeName);
-                Uint32 base = static_cast<Uint32>(vertexData.size());
-                vertexData.resize(base + pos->count);
-                for (size_t j = 0; j < pos->count; ++j) {
-                    auto &v = vertexData[base + j];
-                    if (!cgltf_accessor_read_float(pos, j, v.position, 3) ||
-                        !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
-                        !cgltf_accessor_read_float(uv, j, v.uv, 2))
-                        throw std::runtime_error("Unreadable robot attributes in " + nodeName);
-                }
-                Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count),
-                               firstMaterial + static_cast<Uint32>(pr.material - parsed->materials)};
-                for (unsigned axisIndex = 0; axisIndex < 3; ++axisIndex) {
-                    float low = vertexData[base].position[axisIndex], high = low;
-                    for (size_t vertex = base + 1; vertex < vertexData.size(); ++vertex) {
-                        low = std::min(low, vertexData[vertex].position[axisIndex]);
-                        high = std::max(high, vertexData[vertex].position[axisIndex]);
-                    }
-                    draw.center[axisIndex] = (high + low) * .5f;
-                    draw.extent[axisIndex] = (high - low) * .5f + .0001f;
-                }
-                for (size_t j = 0; j < pr.indices->count; ++j) {
-                    auto local = cgltf_accessor_read_index(pr.indices, j);
-                    if (local >= pos->count) throw std::runtime_error("Invalid robot index");
-                    indexData.push_back(base + static_cast<Uint32>(local));
-                }
-                auto &mat = materials[draw.material];
-                const auto role = mat.animation[1];
-                if (role == 19.f) {
-                    // Link-local lateral glTF axis. Ray hits have positions but no UVs.
-                    mat.animation[2] = draw.center[2];
-                    // Exclude the 0.1 mm culling margin from the mechanical lamp width.
-                    const float halfWidth = std::max(draw.extent[2] - .0001f, 1.e-6f);
-                    mat.animation[3] = 1.f / halfWidth;
-                    rig.localLights[4].halfWidth = halfWidth;
-                }
-                if (role == 19.f || role == 20.f) mat.factors[3] = -1.f;
-                if (mat.alphaBlend) rnode.transparentDraws.push_back(draw);
-                else rnode.draws.push_back(draw);
-                robot.triangleCount += draw.count / 3;
-
-                if ((parentIdx < 0 && role == 17.f) || role == 19.f || role == 20.f) {
-                    for (unsigned idx = draw.first; idx < draw.first + draw.count; idx += 3) {
-                        const auto &a = vertexData[indexData[idx]].position;
-                        const auto &b = vertexData[indexData[idx + 1]].position;
-                        const auto &c = vertexData[indexData[idx + 2]].position;
-                        const float vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
-                        const float wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
-                        const float area = .5f * std::hypot(vy * wz - vz * wy, vz * wx - vx * wz, vx * wy - vy * wx);
-                        if (area <= 1e-8f) continue;
-                        const float cx = (a[0] + b[0] + c[0]) / 3.f;
-                        const float cy = (a[1] + b[1] + c[1]) / 3.f;
-                        const float cz = (a[2] + b[2] + c[2]) / 3.f;
-                        unsigned channel = 4; // health
-                        if (role == 17.f)
-                            channel = std::abs(cx) > std::abs(cz) ? (cx > 0 ? 0u : 2u) : (cz < 0 ? 1u : 3u);
-                        else if (role == 20.f)
-                            channel = cz < draw.center[2] ? 5u : 6u;
-                        auto &l = rig.localLights[channel];
-                        l.nodeIndex = static_cast<size_t>(curIdx);
-                        l.area += area;
-                        l.position[0] += area * cx;
-                        l.position[1] += area * cy;
-                        l.position[2] += area * cz;
-                        if (channel >= 4)
-                            for (unsigned axis = 0; axis < 3; ++axis)
-                                l.outward[axis] += area * vertexData[indexData[idx]].normal[axis];
-                    }
-                }
-
-                if (trace && !mat.alphaBlend) {
-                    for (unsigned j = draw.first; j < draw.first + draw.count; j += 3) {
-                        const auto *ids = &indexData[j];
-                        const auto &a = vertexData[ids[0]], &b = vertexData[ids[1]], &c = vertexData[ids[2]];
-                        rnode.rayMesh.indices.insert(rnode.rayMesh.indices.end(), ids, ids + 3);
-                        HitSurface surface{{}, draw.material};
-                        for (unsigned k = 0; k < 3; ++k)
-                            surface.normal[k] = (a.normal[k] + b.normal[k] + c.normal[k]) / 3.f;
-                        rnode.rayMesh.surfaces.push_back(surface);
-                    }
-                    robot.rayTriangleCount += draw.count / 3;
-                }
+            float localMat[16]{}, normalMat[9]{};
+            cgltf_node_transform_local(node, localMat);
+            if (parentIdx >= 0) {
+                localMat[12] -= restT[0];
+                localMat[13] -= restT[1];
+                localMat[14] -= restT[2];
             }
+            const bool applyMeshTransform =
+                hasLocalScaleOrRot ||
+                std::abs(localMat[12]) > 1e-7f || std::abs(localMat[13]) > 1e-7f || std::abs(localMat[14]) > 1e-7f;
+            if (applyMeshTransform && !computeNormalMatrix(localMat, normalMat))
+                throw std::runtime_error("Degenerate robot node transform: " + nodeName);
+            appendMeshToNode(mesh, rnode, static_cast<size_t>(curIdx), applyMeshTransform, localMat, normalMat);
         }
         robot.nodes.push_back(std::move(rnode));
         for (size_t child = 0; child < node->children_count; ++child)
@@ -368,25 +462,26 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     textures.push_back(createSolidTexture(device, "Venue default neutral mr", 255, 255, 255, 255));
 
     auto loadTexForFile = [&](const cgltf_texture_view &view, bool srgb, int fallbackTexIdx) {
-        if (!view.texture || !view.texture->image)
+        const auto *img = resolveTextureImage(view.texture);
+        if (!img)
             return fallbackTexIdx;
-        const auto *img = view.texture->image;
         if (img->uri) {
-            const auto resolvedPath = (file.parent_path() / simrender::pathFromUtf8(img->uri)).lexically_normal();
+            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
                 return fallbackTexIdx;
             auto key = std::make_pair(resolvedPath.u8string(), srgb);
             auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-            if (fresh) textures.push_back(loadImage(device, context, simrender::pathFromUtf8(key.first), srgb));
+            if (fresh) textures.push_back(loadImage(device, context, resolvedPath, srgb));
             return entry->second;
         }
-        if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
-            const auto *bytes = static_cast<const unsigned char *>(img->buffer_view->buffer->data) + img->buffer_view->offset;
-            auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
-            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-            if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
-            return entry->second;
+        if (img->buffer_view) {
+            if (const auto *bytes = cgltf_buffer_view_data(img->buffer_view)) {
+                auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
+                auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
+                if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
+                return entry->second;
+            }
         }
         return fallbackTexIdx;
     };
@@ -398,8 +493,10 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
         throw std::runtime_error("Cannot open venue GLB: " + name);
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
-    if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success ||
-        cgltf_validate(parsed) != cgltf_result_success)
+    if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
+        throw std::runtime_error("Invalid venue GLB: " + name);
+    decodeMeshoptBuffers(parsed);
+    if (cgltf_validate(parsed) != cgltf_result_success)
         throw std::runtime_error("Invalid venue GLB: " + name);
     auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
     if (!scene || !scene->nodes_count) throw std::runtime_error("Empty venue scene: " + name);
@@ -426,8 +523,11 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         for (size_t child = 0; child < node->children_count; ++child) visit(node->children[child]);
         auto *mesh = node->mesh;
         if (!mesh) return;
-        float world[16];
+        float world[16]{}, normalMat[9]{};
         cgltf_node_transform_world(node, world);
+        const bool applyTransform = node->parent || node->has_rotation || node->has_matrix || node->has_translation || node->has_scale;
+        if (applyTransform && !computeNormalMatrix(world, normalMat))
+            throw std::runtime_error("Degenerate venue node transform");
         for (size_t i = 0; i < mesh->primitives_count; ++i) {
             auto &pr = mesh->primitives[i];
             const std::string matName = pr.material && pr.material->name ? pr.material->name : "";
@@ -445,16 +545,8 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
                     !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
                     !cgltf_accessor_read_float(uv, j, v.uv, 2))
                     throw std::runtime_error("Unreadable venue attributes");
-                if (node->parent || node->has_rotation || node->has_matrix || node->has_translation || node->has_scale) {
-                    auto original = v;
-                    for (int row = 0; row < 3; ++row) {
-                        v.position[row] = world[12 + row];
-                        v.normal[row] = 0;
-                        for (int col = 0; col < 3; ++col) {
-                            v.position[row] += world[col * 4 + row] * original.position[col];
-                            v.normal[row] += world[col * 4 + row] * original.normal[col];
-                        }
-                    }
+                if (applyTransform) {
+                    transformVertexAffine(v.position, v.normal, world, normalMat);
                 }
             }
             Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count),

@@ -73,6 +73,20 @@ if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_IMGUI)
         set(FETCHCONTENT_SOURCE_DIR_IMGUI "${SIMRENDER_CACHE_ROOT}/imgui-1.91.9b" CACHE PATH "Cached Dear ImGui")
     endif()
 endif()
+if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_MESHOPTIMIZER)
+    if(EXISTS "${SIMRENDER_CACHE_ROOT}/meshoptimizer-0.22/src/vertexcodec.cpp")
+        set(FETCHCONTENT_SOURCE_DIR_MESHOPTIMIZER "${SIMRENDER_CACHE_ROOT}/meshoptimizer-0.22" CACHE PATH "Cached meshoptimizer")
+    elseif(EXISTS "${SIMRENDER_CACHE_ROOT}/meshoptimizer/src/vertexcodec.cpp")
+        set(FETCHCONTENT_SOURCE_DIR_MESHOPTIMIZER "${SIMRENDER_CACHE_ROOT}/meshoptimizer" CACHE PATH "Cached meshoptimizer")
+    endif()
+endif()
+if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBWEBP)
+    if(EXISTS "${SIMRENDER_CACHE_ROOT}/libwebp-1.5.0/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_LIBWEBP "${SIMRENDER_CACHE_ROOT}/libwebp-1.5.0" CACHE PATH "Cached libwebp")
+    elseif(EXISTS "${SIMRENDER_CACHE_ROOT}/libwebp/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_LIBWEBP "${SIMRENDER_CACHE_ROOT}/libwebp" CACHE PATH "Cached libwebp")
+    endif()
+endif()
 
 FetchContent_Declare(DiligentCore
     BINARY_DIR "${CMAKE_BINARY_DIR}/dc"
@@ -87,6 +101,40 @@ FetchContent_Declare(imgui
     URL https://codeload.github.com/ocornut/imgui/tar.gz/v1.91.9b
     URL_HASH SHA256=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb)
 FetchContent_MakeAvailable(imgui)
+
+# Minimal EXT_meshopt_compression decoder (compiled without warning-as-error).
+FetchContent_Declare(meshoptimizer
+    URL https://codeload.github.com/zeux/meshoptimizer/tar.gz/v0.22
+    URL_HASH SHA256=e296cf0685b6421f84bd8a44d0a3cca82a219500f11c793dfbb6087ec86bb1a3
+    SOURCE_SUBDIR src)
+FetchContent_MakeAvailable(meshoptimizer)
+add_library(simrender_meshopt STATIC
+    "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp")
+target_include_directories(simrender_meshopt PUBLIC "${meshoptimizer_SOURCE_DIR}/src")
+target_compile_features(simrender_meshopt PRIVATE cxx_std_17)
+
+# Minimal EXT_texture_webp decoder (static webpdecoder only, no CLI/encoder tools).
+set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "Disable libwebp anim utils" FORCE)
+set(WEBP_BUILD_CWEBP OFF CACHE BOOL "Disable cwebp" FORCE)
+set(WEBP_BUILD_DWEBP OFF CACHE BOOL "Disable dwebp" FORCE)
+set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "Disable gif2webp" FORCE)
+set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "Disable img2webp" FORCE)
+set(WEBP_BUILD_VWEBP OFF CACHE BOOL "Disable vwebp" FORCE)
+set(WEBP_BUILD_WEBPINFO OFF CACHE BOOL "Disable webpinfo" FORCE)
+set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "Disable libwebpmux" FORCE)
+set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "Disable webpmux" FORCE)
+set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "Disable libwebp extras" FORCE)
+set(WEBP_BUILD_WEBP_JS OFF CACHE BOOL "Disable libwebp js" FORCE)
+set(WEBP_BUILD_LIBWEBPDEMUX OFF CACHE BOOL "Disable libwebpdemux" FORCE)
+set(WEBP_BUILD_FUZZTEST OFF CACHE BOOL "Disable libwebp fuzztest" FORCE)
+set(WEBP_ENABLE_INSTALL OFF CACHE BOOL "Disable libwebp install" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static third-party libs" FORCE)
+FetchContent_Declare(libwebp
+    URL https://codeload.github.com/webmproject/libwebp/tar.gz/v1.5.0
+    URL_HASH SHA256=668c9aba45565e24c27e17f7aaf7060a399f7f31dba6c97a044e1feacb930f37)
+FetchContent_MakeAvailable(libwebp)
 
 # Header-only loaders (cgltf.h & stb_image.h). Reuse tools/cache/headers when present.
 if(EXISTS "${SIMRENDER_CACHE_ROOT}/headers/cgltf.h" AND EXISTS "${SIMRENDER_CACHE_ROOT}/headers/stb_image.h")
@@ -185,11 +233,13 @@ add_dependencies(SimRender SimRenderVersion)
 set_property(SOURCE core/logger.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/app_version.hpp")
 target_compile_features(SimRender PRIVATE cxx_std_17)
 target_compile_definitions(SimRender PRIVATE SIMRENDER_OS="${CMAKE_SYSTEM_NAME}")
+target_link_libraries(SimRender PRIVATE simrender_meshopt webpdecoder)
 target_include_directories(SimRender PRIVATE
     core ipc assets pipeline
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
     "${imgui_SOURCE_DIR}"
+    "${libwebp_SOURCE_DIR}/src"
     "${SIMRENDER_HEADERS}"
     "${diligentcore_SOURCE_DIR}")
 

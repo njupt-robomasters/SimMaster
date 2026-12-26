@@ -253,46 +253,60 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void SimRenderProcessManager_ResolvesPackagedNativeRenderAssets_AndFailsFastOnWebCompressedOnly()
+    public void SimRenderProcessManager_AcceptsCompressedPrimaryAssetsNatively_AndFailsFastWhenFieldMissing()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged-simrender", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
         var renderDir = Path.Combine(resourcesRoot, "runtime", "render");
-        var renderAssetsField = Path.Combine(renderDir, "assets", "arenas", "rmuc2027_7v7", "field.glb");
-        var webAssetsField = Path.Combine(resourcesRoot, "app", "web", "assets", "arenas", "rmuc2027_7v7", "field.glb");
+        var webAssetsRoot = Path.Combine(resourcesRoot, "app", "web", "assets");
+        var webAssetsField = Path.Combine(webAssetsRoot, "arenas", "rmuc2027_7v7", "field.glb");
 
         Directory.CreateDirectory(engineDir);
-        Directory.CreateDirectory(Path.GetDirectoryName(renderAssetsField)!);
+        Directory.CreateDirectory(renderDir);
         Directory.CreateDirectory(Path.GetDirectoryName(webAssetsField)!);
 
         var fakeExe = Path.Combine(renderDir, SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
         File.WriteAllText(fakeExe, "stub");
 
-        // Write a minimal valid GLB header declaring EXT_meshopt_compression + EXT_texture_webp (web-compressed)
-        WriteMinimalGlb(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
-        // Write a minimal valid GLB header with NO meshopt/webp extensions (uncompressed native)
-        WriteMinimalGlb(renderAssetsField, "{\"asset\":{\"version\":\"2.0\"}}");
+        // Primary compressed GLB declaring EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization
+        WriteMinimalGlb(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\",\"KHR_mesh_quantization\"]}");
 
-        var webAssets = EngineAssetLocator.BuildAssetSlotPaths(Path.Combine(resourcesRoot, "app", "web", "assets"));
+        var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
 
         var (resolved, compatible) = SimRenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
         Assert.True(compatible);
-        Assert.Equal(Path.GetFullPath(Path.Combine(renderDir, "assets")), Path.GetFullPath(resolved.AssetsRootDir!));
+        Assert.Equal(Path.GetFullPath(webAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
 
-        // Removing native assets alongside SimRender in an isolated temp root with no sibling SimMaster/assets must mark incompatible
-        Directory.Delete(Path.Combine(renderDir, "assets"), recursive: true);
+        // Explicit SIMMASTER_SIMRENDER_ASSETS_DIR override still takes precedence when configured
+        var customDir = Path.Combine(_tempRoot, "custom-simrender-assets");
+        var customField = Path.Combine(customDir, "arenas", "rmuc2027_7v7", "field.glb");
+        Directory.CreateDirectory(Path.GetDirectoryName(customField)!);
+        WriteMinimalGlb(customField, "{\"asset\":{\"version\":\"2.0\"}}");
+        var prevEnv = Environment.GetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR", customDir);
+            var (overrideResolved, overrideCompat) = SimRenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
+            Assert.True(overrideCompat);
+            Assert.Equal(Path.GetFullPath(customDir), Path.GetFullPath(overrideResolved.AssetsRootDir!));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR", prevEnv);
+        }
+
+        // Truly missing field.glb in an isolated directory must still report incompatible
         var isolatedRoot = Path.Combine(Path.GetTempPath(), $"sm-isolated-{Guid.NewGuid():N}");
         try
         {
-            var isoWebField = Path.Combine(isolatedRoot, "resources", "app", "web", "assets", "arenas", "rmuc2027_7v7", "field.glb");
+            var isoAssetsDir = Path.Combine(isolatedRoot, "resources", "app", "web", "assets");
             var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("SimRender"));
-            Directory.CreateDirectory(Path.GetDirectoryName(isoWebField)!);
+            Directory.CreateDirectory(isoAssetsDir);
             Directory.CreateDirectory(Path.GetDirectoryName(isoRenderExe)!);
-            WriteMinimalGlb(isoWebField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
             File.WriteAllText(isoRenderExe, "stub");
 
-            var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(Path.Combine(isolatedRoot, "resources", "app", "web", "assets"));
+            var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(isoAssetsDir);
             var isoPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: Path.Combine(isolatedRoot, "resources", "runtime", "engine"));
             var (_, isoCompat) = SimRenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
             Assert.False(isoCompat);
