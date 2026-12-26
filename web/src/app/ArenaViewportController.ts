@@ -1155,13 +1155,18 @@ export class ArenaViewportController {
 
     if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
       this.runtime.engineBridge.syncPropState(frame.props);
+      const physBridge = this.runtime.session.getPhysicsBridge();
       const remoteRobots = frame.robots
-        .filter((r) => r.robotId !== st.selectedRobotId)
-        .map((r) => ({
-          robotId: r.robotId,
-          position: r.position,
-          orientation: r.orientation,
-        }));
+        .filter((r) => r.robotId !== st.selectedRobotId && r.isAlive)
+        .map((r) => {
+          const obs = physBridge.buildRobotObstacle(r.robotId);
+          return {
+            robotId: r.robotId,
+            position: obs?.position ?? r.position,
+            orientation: obs?.orientation ?? r.orientation,
+            ...(obs ? { radiusM: obs.radiusM, halfHeightM: obs.halfHeightM } : {}),
+          };
+        });
       this.runtime.engineBridge.syncRemotePoses(remoteRobots);
     }
 

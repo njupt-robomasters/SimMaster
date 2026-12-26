@@ -720,6 +720,7 @@ export class WebLocalSession implements ISimulationSession {
         }
       }
     }
+    this.syncCollidableRobotsToPhysics();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
   }
@@ -1126,7 +1127,18 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private syncOnlinePositions(): void {
+    this.syncCollidableRobotsToPhysics();
     this.referee.updateField(collectOnlineRobotPositions(this.physics.getAllRobotStates(), this.referee));
+  }
+
+  private syncCollidableRobotsToPhysics(): void {
+    const collidableIds = new Set<number>();
+    for (const r of this.referee.getSnapshot().robots) {
+      if (r.isOnline && r.isAlive && !r.isRedCardEjected) {
+        collidableIds.add(r.robotId);
+      }
+    }
+    this.physics.setCollidableRobotIds(collidableIds);
   }
 
   private resolveViewedCameraTarget() {
@@ -1232,6 +1244,7 @@ export class WebLocalSession implements ISimulationSession {
         rails.gimbalPowerOn,
       );
     }
+    this.syncCollidableRobotsToPhysics();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
     this.notifyArenaPropListeners();
@@ -1286,6 +1299,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private placeRobotAtSpawn(robotId: number, avoidOverlap: boolean): void {
+    this.syncCollidableRobotsToPhysics();
     const spawn = resolveNonOverlappingSpawnPose(
       this.arenaId, robotId, this.resolveSpawnPose(robotId),
       avoidOverlap, this.physics.getAllRobotStates(), this.referee,
@@ -1822,8 +1836,15 @@ export class WebLocalSession implements ISimulationSession {
     const tick = this.clockIsolator.tick(realDtSec, options?.measuredStepMs);
     const { worldDtSec, localRobotDtSec } = tick;
 
-    // 2. Sync referee 3-rail power state, power limit, cut timer & live arena prop states before stepping
+    // 2. Sync referee 3-rail power state, power limit, cut timer, collidable robot mask & live arena prop states before stepping
     const preSnap = this.referee.getSnapshot();
+    const collidableIds = new Set<number>();
+    for (const r of preSnap.robots) {
+      if (r.isOnline && r.isAlive && !r.isRedCardEjected) {
+        collidableIds.add(r.robotId);
+      }
+    }
+    this.physics.setCollidableRobotIds(collidableIds);
     const localRef =
       this.localRobotId > 0 ? preSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
     const stage = this.referee.currentStage;

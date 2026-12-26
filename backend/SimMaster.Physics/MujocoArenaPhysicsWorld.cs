@@ -265,6 +265,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
             _remoteProxies = BindRemoteProxies();
 
             MujocoNative.mj_resetData(_model, _data);
+            SyncRemotePoses(ReadOnlySpan<RemoteRobotObstacle>.Empty);
             RestorePropJoints(
                 MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQpos),
                 MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQvel));

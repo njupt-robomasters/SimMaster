@@ -1,20 +1,24 @@
-import type { MainModule, MjModel } from 'mujoco-js';
+import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import type { RenderPropState, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD } from '../math3d';
 import {
+  MAX_REMOTE_ROBOT_PROXIES,
   MJ_OBJ_ACTUATOR,
   MJ_OBJ_BODY,
+  MJ_OBJ_GEOM,
   MJ_OBJ_JOINT,
   MJ_OBJ_TENDON,
   type FoldBinding,
   type JointMapping,
   type LegBinding,
   type PropJointBinding,
+  type RemoteProxyBinding,
   type RobotJointSlice,
   type RobotModelBindings,
   type WheelBinding,
   type WorkerLoadSceneRequest,
+  type WorkerRobotObstacle,
 } from './mujocoWorkerTypes';
 
 export function composeCombinedSceneXml(req: WorkerLoadSceneRequest, sceneDir: string): string {
@@ -23,11 +27,14 @@ export function composeCombinedSceneXml(req: WorkerLoadSceneRequest, sceneDir: s
   const propsAssets = req.propsXml ? extractInnerTag(req.propsXml, 'asset') : '';
   const propsWorld = req.propsXml ? extractInnerTag(req.propsXml, 'worldbody') : '';
   const robotAssets = prefixRobotMeshPaths(extractInnerTag(req.robotXml, 'asset'), sceneDir);
-  const robotWorld = applySpawnToBaseBody(
-    extractInnerTag(req.robotXml, 'worldbody'),
-    req.spawnPosition,
-    req.spawnYawRad,
+  const robotWorld = applyRobotCollisionBitmask(
+    applySpawnToBaseBody(
+      extractInnerTag(req.robotXml, 'worldbody'),
+      req.spawnPosition,
+      req.spawnYawRad,
+    ),
   );
+  const remoteProxiesWorld = buildRemoteRobotProxyBodiesXml(MAX_REMOTE_ROBOT_PROXIES);
   const rawTendon = extractInnerTag(req.robotXml, 'tendon');
   const robotTendon = rawTendon ? zeroDirectDriveLegTendonsXml(rawTendon, req.robotManifest) : '';
   const robotEquality = extractInnerTag(req.robotXml, 'equality');
@@ -50,6 +57,7 @@ export function composeCombinedSceneXml(req: WorkerLoadSceneRequest, sceneDir: s
     ${arenaWorld}
     ${propsWorld}
     ${robotWorld}
+    ${remoteProxiesWorld}
   </worldbody>
   ${robotContact ? `<contact>${robotContact}</contact>` : ''}
   ${robotTendon ? `<tendon>${robotTendon}</tendon>` : ''}
@@ -143,6 +151,48 @@ export function bindRobotModelMetadata(
     }
   }
 
+  const remoteProxies: RemoteProxyBinding[] = [];
+  const remoteProxyBodyIds = new Set<number>();
+  const remoteProxyByBodyId = new Map<number, RemoteProxyBinding>();
+  const bodyMocap = model.body_mocapid;
+  for (let i = 0; i < MAX_REMOTE_ROBOT_PROXIES; i++) {
+    const bid = mj.mj_name2id(model, MJ_OBJ_BODY, `remote_${i}`);
+    const gid = mj.mj_name2id(model, MJ_OBJ_GEOM, `remote_${i}_geom`);
+    const mocapId = bid >= 0 && bodyMocap ? (bodyMocap[bid] ?? -1) : -1;
+    if (bid >= 0 && gid >= 0 && mocapId >= 0) {
+      const binding: RemoteProxyBinding = {
+        index: i,
+        bodyId: bid,
+        mocapId,
+        geomId: gid,
+        activeRobotId: 0,
+        pushable: false,
+        radiusM: 0.28,
+        halfHeightM: 0.25,
+      };
+      remoteProxies.push(binding);
+      remoteProxyBodyIds.add(bid);
+      remoteProxyByBodyId.set(bid, binding);
+    }
+  }
+
+  // Ensure every active local robot collision geom accepts Bit 2 (remote robot obstacle proxies)
+  // while preserving arena bit 0 and any manifest-declared self-collision bit 1.
+  const geomBody = model.geom_bodyid;
+  const geomContype = model.geom_contype;
+  const geomConaffinity = model.geom_conaffinity;
+  if (geomBody && geomContype && geomConaffinity) {
+    const ngeom = model.ngeom | 0;
+    for (let g = 0; g < ngeom; g++) {
+      if (!ownedBodyIds.has(geomBody[g])) continue;
+      const ct = geomContype[g] | 0;
+      const ca = geomConaffinity[g] | 0;
+      if (ct === 0 && ca === 0) continue;
+      geomContype[g] = 2;
+      geomConaffinity[g] = ca | 4;
+    }
+  }
+
   const freeJointRootBodies = new Set<number>();
   for (let j = 0; j < model.njnt; j++) {
     if (model.jnt_type && model.jnt_type[j] === 0) {
@@ -152,7 +202,7 @@ export function bindRobotModelMetadata(
   }
   const propBodyIds = new Set<number>();
   for (let bid = 1; bid < model.nbody; bid++) {
-    if (ownedBodyIds.has(bid)) continue;
+    if (ownedBodyIds.has(bid) || remoteProxyBodyIds.has(bid)) continue;
     const rootBid = bodyRoot ? (bodyRoot[bid] ?? bid) : bid;
     if (freeJointRootBodies.has(rootBid)) continue;
     propBodyIds.add(bid);
@@ -315,6 +365,9 @@ export function bindRobotModelMetadata(
     yawInertiaKgM2,
     ownedBodyIds,
     propBodyIds,
+    remoteProxies,
+    remoteProxyBodyIds,
+    remoteProxyByBodyId,
     robotJointSlices,
     robotQposIndices,
     robotDofIndices,
@@ -404,6 +457,156 @@ export function restorePropJoints(
     qpos[pj.qposAdr] = pj.target;
     qvel[pj.dofAdr] = 0;
   }
+}
+
+/**
+ * Synchronizes active other-robot cylinder colliders into the zero-DOF mocap proxy pool
+ * (`remote_0..remote_12`) with exact 1:1 native HIL bitmask semantics:
+ * - Active proxy: `contype = 4` (Bit 2), `conaffinity = 2` (collides ONLY with local robot Bit 1).
+ * - Parked proxy: `contype = 0`, `conaffinity = 0`, parked at `z = 60 + 2 * i` (zero contact cost).
+ * Updates `geom_size`, `geom_rbound`, and `geom_aabb` so MuJoCo broadphase stays exact for any robot package.
+ */
+export function syncRemoteRobotProxies(
+  model: MjModel,
+  data: MjData,
+  bindings: RobotModelBindings,
+  obstacles: readonly WorkerRobotObstacle[],
+): number {
+  const proxies = bindings.remoteProxies;
+  if (proxies.length === 0) return 0;
+
+  const mocapPos = data.mocap_pos;
+  const mocapQuat = data.mocap_quat;
+  const contype = model.geom_contype;
+  const conaff = model.geom_conaffinity;
+  const geomSize = model.geom_size;
+  const geomRbound = model.geom_rbound;
+  const geomAabb = model.geom_aabb;
+  if (!mocapPos || !mocapQuat || !contype || !conaff || !geomSize) return 0;
+
+  let count = 0;
+  for (let i = 0; i < obstacles.length && count < proxies.length; i++) {
+    const obs = obstacles[i];
+    if (
+      !obs ||
+      !Number.isFinite(obs.position.x) ||
+      !Number.isFinite(obs.position.y) ||
+      !Number.isFinite(obs.position.z)
+    ) {
+      continue;
+    }
+
+    const proxy = proxies[count];
+    const q = obs.orientation;
+    const qx = Number.isFinite(q?.x) ? q.x : 0;
+    const qy = Number.isFinite(q?.y) ? q.y : 0;
+    const qz = Number.isFinite(q?.z) ? q.z : 0;
+    const qw = Number.isFinite(q?.w) ? q.w : 1;
+    const qLen = Math.hypot(qx, qy, qz, qw);
+    const invQ = qLen > 1e-6 ? 1 / qLen : 0;
+
+    const pOff = proxy.mocapId * 3;
+    mocapPos[pOff + 0] = obs.position.x;
+    mocapPos[pOff + 1] = obs.position.y;
+    mocapPos[pOff + 2] = obs.position.z;
+
+    const qOff = proxy.mocapId * 4;
+    if (invQ > 0) {
+      mocapQuat[qOff + 0] = qw * invQ;
+      mocapQuat[qOff + 1] = qx * invQ;
+      mocapQuat[qOff + 2] = qy * invQ;
+      mocapQuat[qOff + 3] = qz * invQ;
+    } else {
+      mocapQuat[qOff + 0] = 1;
+      mocapQuat[qOff + 1] = 0;
+      mocapQuat[qOff + 2] = 0;
+      mocapQuat[qOff + 3] = 0;
+    }
+
+    const radiusM = clamp(Number.isFinite(obs.radiusM) ? obs.radiusM : 0.28, 0.12, 0.65);
+    const halfHeightM = clamp(Number.isFinite(obs.halfHeightM) ? obs.halfHeightM : 0.25, 0.08, 0.6);
+
+    const sOff = proxy.geomId * 3;
+    geomSize[sOff + 0] = radiusM;
+    geomSize[sOff + 1] = halfHeightM;
+    geomSize[sOff + 2] = 0;
+    if (geomRbound) {
+      geomRbound[proxy.geomId] = Math.hypot(radiusM, halfHeightM);
+    }
+    if (geomAabb) {
+      const aOff = proxy.geomId * 6;
+      geomAabb[aOff + 0] = 0;
+      geomAabb[aOff + 1] = 0;
+      geomAabb[aOff + 2] = 0;
+      geomAabb[aOff + 3] = radiusM;
+      geomAabb[aOff + 4] = radiusM;
+      geomAabb[aOff + 5] = halfHeightM;
+    }
+
+    contype[proxy.geomId] = 4; // Bit 2: remote robot obstacle
+    conaff[proxy.geomId] = 2; // Collide ONLY with local robot (Bit 1)
+    proxy.activeRobotId = obs.robotId;
+    proxy.pushable = Boolean(obs.pushable);
+    proxy.radiusM = radiusM;
+    proxy.halfHeightM = halfHeightM;
+    count++;
+  }
+
+  for (let i = count; i < proxies.length; i++) {
+    const proxy = proxies[i];
+    const pOff = proxy.mocapId * 3;
+    mocapPos[pOff + 0] = 0;
+    mocapPos[pOff + 1] = 0;
+    mocapPos[pOff + 2] = 60.0 + i * 2.0;
+
+    const qOff = proxy.mocapId * 4;
+    mocapQuat[qOff + 0] = 1;
+    mocapQuat[qOff + 1] = 0;
+    mocapQuat[qOff + 2] = 0;
+    mocapQuat[qOff + 3] = 0;
+
+    contype[proxy.geomId] = 0;
+    conaff[proxy.geomId] = 0;
+    proxy.activeRobotId = 0;
+    proxy.pushable = false;
+  }
+
+  return count;
+}
+
+function applyRobotCollisionBitmask(robotWorldInner: string): string {
+  return robotWorldInner.replace(/<geom\b([^>]*?)(\/?)>/gi, (full, rawAttrs: string, slash: string) => {
+    const ctMatch = /\bcontype="([^"]*)"/i.exec(rawAttrs);
+    const caMatch = /\bconaffinity="([^"]*)"/i.exec(rawAttrs);
+    const parsedCt = ctMatch ? Number.parseInt(ctMatch[1], 10) : 1;
+    const parsedCa = caMatch ? Number.parseInt(caMatch[1], 10) : 1;
+    const ct = Number.isFinite(parsedCt) ? parsedCt : 1;
+    const ca = Number.isFinite(parsedCa) ? parsedCa : 1;
+    if (ct === 0 && ca === 0) return full;
+
+    const nextCa = ca | 4; // Preserve arena bit 0 & any self-collision bit 1, enable remote obstacle bit 2
+    let attrs = rawAttrs;
+    attrs = ctMatch
+      ? attrs.replace(/\bcontype="[^"]*"/i, 'contype="2"')
+      : `${attrs} contype="2"`;
+    attrs = caMatch
+      ? attrs.replace(/\bconaffinity="[^"]*"/i, `conaffinity="${nextCa}"`)
+      : `${attrs} conaffinity="${nextCa}"`;
+    return `<geom${attrs}${slash}>`;
+  });
+}
+
+function buildRemoteRobotProxyBodiesXml(count: number): string {
+  const chunks: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const parkZ = (60.0 + i * 2.0).toFixed(1);
+    // Bodies MUST compile with a non-zero broad-phase mask so MuJoCo registers them in the
+    // collision BVH/pair table; runtime sync parks inactive slots to contype=0 conaffinity=0.
+    chunks.push(
+      `<body name="remote_${i}" mocap="true" pos="0 0 ${parkZ}"><geom name="remote_${i}_geom" type="cylinder" size="0.28 0.25" contype="4" conaffinity="2" group="2" friction="0.15 0.005 0.001" solref="0.006 1" solimp="0.95 0.99 0.001" /></body>`,
+    );
+  }
+  return chunks.join('\n    ');
 }
 
 function extractInnerTag(xml: string, tag: string): string {

@@ -20,7 +20,9 @@ import {
   type RobotModelBindings,
   type WorkerDisposeRequest,
   type WorkerLoadSceneRequest,
+  type WorkerObstaclePush,
   type WorkerResetPoseRequest,
+  type WorkerRobotObstacle,
   type WorkerSceneLoadedResponse,
   type WorkerStateResponse,
   type WorkerStepRequest,
@@ -30,6 +32,7 @@ import {
   composeCombinedSceneXml,
   removeDirRecursive,
   restorePropJoints,
+  syncRemoteRobotProxies,
   updatePropTargets,
   writeSceneToMemfs,
 } from './mujocoSceneComposer';
@@ -38,6 +41,7 @@ import {
   captureSafeSnapshot,
   enforceCircuitBreaker,
   queryGroundZ,
+  resolveOverlapsSmoothly,
 } from './mujocoContactGuard';
 import { applyDirectController, stepDualYawFoldDriver } from './mujocoDirectController';
 import {
@@ -57,7 +61,9 @@ export {
   type MujocoWorkerOutbound,
   type WorkerDisposeRequest,
   type WorkerLoadSceneRequest,
+  type WorkerObstaclePush,
   type WorkerResetPoseRequest,
+  type WorkerRobotObstacle,
   type WorkerSceneLoadedResponse,
   type WorkerStateResponse,
   type WorkerStepRequest,
@@ -83,6 +89,7 @@ export class MujocoDirectEngine {
   private energy: ChassisEnergy2027 = new ChassisEnergy2027();
   private dynamicPropGeomIds: number[] = [];
   private lastDynamicPropTransforms: Float32Array | null = null;
+  private activeRemoteObstacleCount = 0;
 
   async ensureLoaded(): Promise<MainModule> {
     if (this.mujoco) return this.mujoco;
@@ -106,6 +113,23 @@ export class MujocoDirectEngine {
 
   get propJointCount(): number {
     return this.bindings.propJoints.length;
+  }
+
+  getActiveRemoteObstacleCount(): number {
+    return this.activeRemoteObstacleCount;
+  }
+
+  /** Synchronizes active other-robot cylinder obstacles directly into the live MuJoCo mocap pool. */
+  syncRemoteObstacles(obstacles: readonly WorkerRobotObstacle[]): number {
+    if (!this.mujoco || !this.model || !this.data) return 0;
+    this.activeRemoteObstacleCount = syncRemoteRobotProxies(
+      this.model,
+      this.data,
+      this.bindings,
+      obstacles,
+    );
+    this.mujoco.mj_fwdPosition(this.model, this.data);
+    return this.activeRemoteObstacleCount;
   }
 
   getCircuitBreakerTrips(): number {
@@ -164,6 +188,7 @@ export class MujocoDirectEngine {
     this.bindings = createEmptyModelBindings();
     this.dynamicPropGeomIds = [];
     this.lastDynamicPropTransforms = null;
+    this.activeRemoteObstacleCount = 0;
     this.energy.reset();
     this.guard.safeQposSnapshot = [];
     this.guard.hasSafeSnapshot = false;
@@ -237,12 +262,33 @@ export class MujocoDirectEngine {
         req.spawnYawRad,
         0,
       );
+      this.activeRemoteObstacleCount = syncRemoteRobotProxies(
+        loadedModel,
+        loadedData,
+        this.bindings,
+        req.remoteObstacles ?? [],
+      );
+      if (this.activeRemoteObstacleCount > 0) {
+        resolveOverlapsSmoothly(
+          mj,
+          loadedModel,
+          loadedData,
+          this.bindings,
+          this.playableBounds,
+          this.activeManifest,
+        );
+      }
+      mj.mj_forward(loadedModel, loadedData);
       captureSafeSnapshot(loadedData.qpos, this.bindings, this.guard);
 
+      const nonArenaBodyIds = new Set<number>(this.bindings.ownedBodyIds);
+      for (const rBid of this.bindings.remoteProxyBodyIds) {
+        nonArenaBodyIds.add(rBid);
+      }
       const propJointBodyIds = new Set<number>();
       for (let j = 0; j < loadedModel.njnt; j++) {
         const jBody = loadedModel.jnt_bodyid[j];
-        if (!this.bindings.ownedBodyIds.has(jBody)) {
+        if (!nonArenaBodyIds.has(jBody)) {
           propJointBodyIds.add(jBody);
         }
       }
@@ -251,7 +297,7 @@ export class MujocoDirectEngine {
         loadedModel,
         loadedData,
         this.activeArenaId,
-        this.bindings.ownedBodyIds,
+        nonArenaBodyIds,
         propJointBodyIds,
       );
       this.dynamicPropGeomIds = extracted.dynamicPropGeomIds;
@@ -317,7 +363,25 @@ export class MujocoDirectEngine {
       req.gimbalWorldYawRad,
     );
     this.energy.reset();
+    if (req.remoteObstacles !== undefined) {
+      this.activeRemoteObstacleCount = syncRemoteRobotProxies(
+        this.model,
+        this.data,
+        this.bindings,
+        req.remoteObstacles,
+      );
+    }
     restorePropJoints(this.bindings.propJoints, this.data.qpos, this.data.qvel);
+    if (this.activeRemoteObstacleCount > 0) {
+      resolveOverlapsSmoothly(
+        this.mujoco,
+        this.model,
+        this.data,
+        this.bindings,
+        this.playableBounds,
+        this.activeManifest,
+      );
+    }
     this.mujoco.mj_forward(this.model, this.data);
     captureSafeSnapshot(this.data.qpos, this.bindings, this.guard);
   }
@@ -332,6 +396,15 @@ export class MujocoDirectEngine {
     if (req.props) {
       updatePropTargets(this.bindings.propJoints, req.props);
     }
+    if (req.remoteObstacles !== undefined) {
+      this.activeRemoteObstacleCount = syncRemoteRobotProxies(
+        this.model,
+        this.data,
+        this.bindings,
+        req.remoteObstacles,
+      );
+      this.mujoco.mj_fwdPosition(this.model, this.data);
+    }
 
     const substeps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
     const stepDt = clampedDt / substeps;
@@ -344,14 +417,59 @@ export class MujocoDirectEngine {
     const jumpEdge = Boolean(req.jumpJustPressed) || (req.jump && !this.controller.prevJumpHeld);
     this.controller.prevJumpHeld = req.jump;
 
+    // Precompute local desired horizontal velocity for smooth pushing of standing unpiloted robots
+    const moveFwd = req.driveCutActive ? 0 : clamp(Number.isFinite(req.moveForward) ? req.moveForward : 0, -1, 1);
+    const moveRight = req.driveCutActive ? 0 : clamp(Number.isFinite(req.moveRight) ? req.moveRight : 0, -1, 1);
+    const wishMag = Math.hypot(moveFwd, moveRight);
+    const maxCmdSpeed = Math.max(
+      0.5,
+      Number.isFinite(req.maxSpeedMps) && (req.maxSpeedMps ?? 0) > 0
+        ? (req.maxSpeedMps as number)
+        : this.activeManifest.directDrive.maxSpeedMps,
+    );
+    const refYaw = Number.isFinite(req.gimbalWorldYawRad) ? req.gimbalWorldYawRad : 0;
+    const cmdVx =
+      wishMag > 0.01
+        ? ((Math.cos(refYaw) * moveFwd + Math.sin(refYaw) * moveRight) / Math.max(1, wishMag)) * maxCmdSpeed
+        : 0;
+    const cmdVy =
+      wishMag > 0.01
+        ? ((Math.sin(refYaw) * moveFwd - Math.cos(refYaw) * moveRight) / Math.max(1, wishMag)) * maxCmdSpeed
+        : 0;
+
     let trippedInStep = false;
+    const pushMap = new Map<number, WorkerObstaclePush>();
     for (let s = 0; s < substeps; s++) {
+      const preQvel = this.data.qvel;
+      const preVx = preQvel[this.bindings.rootDofAdr + 0] ?? 0;
+      const preVy = preQvel[this.bindings.rootDofAdr + 1] ?? 0;
       this.stepSingleSubstep(stepDt, req, s === 0 && jumpEdge);
       if (this.energy.snapshot.trippedNow) trippedInStep = true;
+
+      if (this.guard.remoteObstacleContacts.size > 0) {
+        for (const c of this.guard.remoteObstacleContacts.values()) {
+          if (!c.pushable || c.robotId <= 0) continue;
+          const approachSpeed = Math.max(0, preVx * c.nx + preVy * c.ny);
+          const cmdPushSpeed = Math.max(0, cmdVx * c.nx + cmdVy * c.ny) * 0.48;
+          const pushSpeedMps = clamp(Math.max(approachSpeed * 0.65, cmdPushSpeed), 0, 3.2);
+          if (pushSpeedMps <= 0.02 && c.maxPen <= 0.002) continue;
+          const prev = pushMap.get(c.robotId);
+          if (!prev || pushSpeedMps > prev.pushSpeedMps || c.maxPen > prev.penetrationM) {
+            pushMap.set(c.robotId, {
+              robotId: c.robotId,
+              normalX: c.nx,
+              normalY: c.ny,
+              pushSpeedMps: prev ? Math.max(prev.pushSpeedMps, pushSpeedMps) : pushSpeedMps,
+              penetrationM: prev ? Math.max(prev.penetrationM, c.maxPen) : c.maxPen,
+            });
+          }
+        }
+      }
     }
 
+    const pushedObstacles = pushMap.size > 0 ? Array.from(pushMap.values()) : undefined;
     const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-    return this.buildStateResponse(durationMs, trippedInStep);
+    return this.buildStateResponse(durationMs, trippedInStep, pushedObstacles);
   }
 
   getCurrentState(): WorkerStateResponse | null {
@@ -415,10 +533,14 @@ export class MujocoDirectEngine {
   /** Extracts current arena + prop collider snapshot directly from the live MuJoCo model. */
   extractArenaColliderSnapshot(): SerializedArenaColliderSnapshot | null {
     if (!this.mujoco || !this.model || !this.data) return null;
+    const nonArenaBodyIds = new Set<number>(this.bindings.ownedBodyIds);
+    for (const rBid of this.bindings.remoteProxyBodyIds) {
+      nonArenaBodyIds.add(rBid);
+    }
     const propJointBodyIds = new Set<number>();
     for (let j = 0; j < this.model.njnt; j++) {
       const jBody = this.model.jnt_bodyid[j];
-      if (!this.bindings.ownedBodyIds.has(jBody)) {
+      if (!nonArenaBodyIds.has(jBody)) {
         propJointBodyIds.add(jBody);
       }
     }
@@ -427,7 +549,7 @@ export class MujocoDirectEngine {
       this.model,
       this.data,
       this.activeArenaId,
-      this.bindings.ownedBodyIds,
+      nonArenaBodyIds,
       propJointBodyIds,
     ).snapshot;
   }
@@ -562,6 +684,7 @@ export class MujocoDirectEngine {
   private buildStateResponse(
     stepDurationMs: number,
     overpowerTripped = false,
+    pushedObstacles?: WorkerObstaclePush[],
   ): WorkerStateResponse {
     const data = this.data!;
     const { qpos, qvel } = data;
@@ -630,6 +753,7 @@ export class MujocoDirectEngine {
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
       dynamicPropTransforms,
+      ...(pushedObstacles && pushedObstacles.length > 0 ? { pushedObstacles } : {}),
       chassisPowerWatts: energySnap.powerW,
       bufferEnergyJ: energySnap.bufferJ,
       superCapEnergyJ: energySnap.capacitorJ,
