@@ -131,3 +131,8 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 - [机器人包制作、校验与导入指南](docs/robot-package-guide.md)
 - [WebRTC 与局域网多人联机部署指南](docs/multiplayer-webrtc-guide.md)
 - [单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)
+
+## 许可协议与版权声明
+
+- **源代码与原创文档**：采用 [MIT License](LICENSE)。
+- **3D 赛场、道具与标准战车衍生资产**（`assets/arenas/`、`assets/robots/`）：源自 RoboMaster 官方图纸及高校战队开源机械结构，统一沿用 **CC BY-NC-SA 4.0**（非商业性使用-相同方式共享），完整署名、官方来源链接、第三方依赖许可与商标声明见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。

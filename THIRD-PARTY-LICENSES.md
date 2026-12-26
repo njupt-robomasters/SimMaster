@@ -1,15 +1,28 @@
 # Third-Party Licenses, Asset Attributions & Trademark Notices
 
-> **Dual-Licensing Scope / 代码与官方衍生资产许可分界**：
-> - **SimMaster 源代码、构建脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。
-> - **源自 DJI / RoboMaster 官方图纸与社区开源模型的 3D 赛场、道具与标准战车衍生文件**（位于 `assets/arenas/`、`assets/robots/`）沿用原协议 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**，**严禁用于商业用途**。
-> - 桌面发行包随附的第三方原始许可全文统一归档于 `licenses/` 目录（如 `licenses/chromium.html`、`licenses/electron-LICENSE.txt`、`licenses/koffi-LICENSE.txt`、`licenses/mujoco-LICENSE.txt`）。
+> **许可分界声明（Dual-Licensing Scope）**：
+> - **SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。
+> - **源自 DJI / RoboMaster 官方赛场图纸与高校战队开源机械结构的 3D 赛场、道具与标准战车衍生资产**（位于 `assets/arenas/`、`assets/robots/`）统一沿用原协议 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**，**严禁用于商业用途**；二次衍生与再分发须保留原作者署名、来源链接与相同方式共享条款。
+> - **桌面发行包**随附的第三方原始许可全文统一归档于 `licenses/` 目录（`licenses/chromium.html`、`licenses/electron-LICENSE.txt`、`licenses/koffi-LICENSE.txt`、`licenses/mujoco-LICENSE.txt`）。
 
 ---
 
-## 1. Web Frontend, Desktop Shell & Core Engine
+## 目录
 
-### 1.1 Desktop Shell (Electron / Node.js)
+1. [Web 前端、桌面外壳与本地引擎依赖](#1-web-前端桌面外壳与本地引擎依赖)
+2. [原生 3D 光追渲染器 (`render` · C++17 / HLSL)](#2-原生-3d-光追渲染器-render--c17--hlsl)
+3. [物理引擎 (`SimMaster.Physics` · Native C Library)](#3-物理引擎-simmasterphysics--native-c-library)
+4. [单片机协同仿真与虚拟调试组件](#4-单片机协同仿真与虚拟调试组件)
+5. [开发与构建工具（不随发行包分发）](#5-开发与构建工具不随发行包分发)
+6. [开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）](#6-开源赛场道具与战车衍生资产归属cc-by-nc-sa-40)
+7. [商标与官方视觉归属声明](#7-商标与官方视觉归属声明)
+8. [Chakra Petch SemiBold 字体许可（SIL OFL 1.1）](#8-chakra-petch-semibold-字体许可sil-ofl-11)
+
+---
+
+## 1. Web 前端、桌面外壳与本地引擎依赖
+
+### 1.1 桌面外壳（Electron / Node.js）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
@@ -17,7 +30,7 @@
 | Chromium (bundled with Electron) | Electron 35 runtime | BSD-3-Clause & third-party (`licenses/chromium.html`) | Copyright The Chromium Authors · https://www.chromium.org/ |
 | koffi | 2.10.x | MIT (`licenses/koffi-LICENSE.txt`) | Copyright (c) Niels Martignène · https://github.com/Koromix/koffi |
 
-### 1.2 Web Application & UI (TypeScript / React / Three.js)
+### 1.2 Web 应用与界面（TypeScript / React / Three.js）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
@@ -27,22 +40,22 @@
 | Lucide React (`lucide-react`) | 0.475.x | ISC | Copyright (c) Lucide Contributors · https://github.com/lucide-icons/lucide |
 | protobufjs | 7.4.x | BSD-3-Clause | Copyright (c) Daniel Wirtz · https://github.com/protobufjs/protobuf.js |
 | meshoptimizer (JS/WASM) | 0.22.x | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
-| mujoco-js | 0.0.x | MIT (wraps MuJoCo Apache-2.0) | https://github.com/zalo/mujoco_wasm |
+| mujoco-js | 0.0.7 | MIT (wraps MuJoCo Apache-2.0) | https://github.com/zalo/mujoco_wasm |
 | fflate | 0.8.x | MIT | Copyright (c) Arjun Barrett · https://github.com/101arrowz/fflate |
 | Trystero | 0.21.x | MIT | Copyright (c) Dan Motzenbecker · https://github.com/dmotz/trystero |
 | node-qrcode (`qrcode`) | 1.5.x | MIT | Copyright (c) Ryan Day · https://github.com/soldair/node-qrcode |
 | Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (see §8) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
 
-### 1.3 Local Engine & Sensor Runtime (.NET 8 / C#)
+### 1.3 本地仿真与传感器引擎（.NET 8 / C#）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
 | .NET Runtime & Libraries | 8.0.x | MIT | Copyright (c) .NET Foundation and Contributors · https://github.com/dotnet/runtime |
-| SkiaSharp | 2.88.9 | MIT | Copyright (c) Microsoft Corporation · https://github.com/mono/SkiaSharp |
+| SkiaSharp & `SkiaSharp.NativeAssets.Linux.NoDependencies` | 2.88.9 | MIT | Copyright (c) Microsoft Corporation · https://github.com/mono/SkiaSharp |
 
 ---
 
-## 2. Native 3D Rendering Engine (`render` · C++17 / HLSL)
+## 2. 原生 3D 光追渲染器 (`render` · C++17 / HLSL)
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
@@ -54,11 +67,11 @@
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
 | DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows only) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice (DiligentCore)**：render 静态链接了基于 Apache License 2.0 发布的 DiligentCore，完整协议文本见 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice (DiligentCore)**：`render` 静态链接了基于 Apache License 2.0 发布的 DiligentCore，完整协议文本见 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 
-## 3. Physics Engine (`SimMaster.Physics` · Native C Library)
+## 3. 物理引擎 (`SimMaster.Physics` · Native C Library)
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
@@ -68,46 +81,57 @@
 
 ---
 
-## 4. MCU Co-Simulation Components
+## 4. 单片机协同仿真与虚拟调试组件
 
-- **RMPP 出厂固件**由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号。机器人包内的 `firmware/*.elf` 由固件作者保留权利。
-- **Renode 1.17.1** 随桌面发行包提供便携运行时（`resources/runtime/renode/`）及其组件许可文件。Renode 主程序采用 BSD-3-Clause，Copyright © Antmicro。https://github.com/renode/renode
-- **SimMaster.OpenOcd** 为本项目自研虚拟调试桥。使用实体探针时通过进程外命令行与 TCP 接口调用用户本机安装的 **OpenOCD**（GPL-2.0-or-later）。https://openocd.org/
+- **RMPP 出厂固件**：由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号；机器人包内的 `firmware/*.elf` 由对应固件作者保留权利。
+- **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；Renode 主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
+- **SimMaster.OpenOcd**：本项目自研虚拟调试桥；连接实体调试探针时，通过进程外命令行与 TCP 接口调用用户本机自行安装的 **OpenOCD**（GPL-2.0-or-later，https://openocd.org/ ），不随发布包捆绑 OpenOCD 二进制。
 
 ---
 
-## 5. Development & Build Tools (Not Distributed in Release Builds)
+## 5. 开发与构建工具（不随发行包分发）
 
 - **Vite** (`6.x`, MIT) / **TypeScript** (`5.7.x`, Apache-2.0) / **Tailwind CSS** (`4.x`, MIT) / **Vitest** (`3.x`, MIT) / **jsdom** (`26.x`, MIT)
 - **electron-builder** (`25.x`, MIT) / **@gltf-transform** (`4.x`, MIT) / **sharp** (`0.34.x`, Apache-2.0)
 - **xUnit** (`2.9.2`, Apache-2.0) / **Microsoft.NET.Test.Sdk** (`17.11.1`, MIT)
 - **CMake** (BSD-3-Clause) / **Ninja** (Apache-2.0)
-- **Microsoft Visual Studio Build Tools & Windows SDK**（仅 Windows 源码编译期按微软官方条款由开发者本机安装，不随仓库或发行包再分发）
+- **Microsoft Visual Studio Build Tools & Windows SDK**（仅 Windows 源码编译期由开发者按微软条款本机安装，不随仓库或发行包再分发）
 
 ---
 
-## 6. Derivative Arena, Prop & Robot Assets (CC BY-NC-SA 4.0)
+## 6. 开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）
 
-以下源自官方赛场图纸与开源战车模型的衍生资产统一适用 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**：
+以下源自 RoboMaster 官方赛场图纸与高校战队开源机械结构的 3D 衍生资产统一适用 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**：
 - 协议摘要：https://creativecommons.org/licenses/by-nc-sa/4.0/
 - 法律正文：https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
 
-### 6.1 RMUC 2027 (7V7) & RMUL 2027 (3V3 / 1V1) 赛场与道具资产
-- **原作品**：RoboMaster 2027 官方开源赛场图纸（RMUC 7V7 / RMUL 3V3 / RMUL 1V1）
+### 6.1 2027 官方赛场与可移动道具（`assets/arenas/`）
+- **原作品**：RMU 2027 场地图纸 & 可移动道具开源（RMUC 7V7 / RMUL 3V3 / RMUL 1V1）
 - **原作者 / 许可方**：DJI / RoboMaster Organizing Committee（大疆创新 / RoboMaster 组委会）
-- **官方下载页**：https://bbs.robomaster.com/article/1970956?source=4
-- **SimMaster 所作编辑与修改摘要**：
-  1. 将官方 STEP 图纸转换与轻量化为运行时渲染网格（`field.glb`、`props/*.glb`）、开源 MuJoCo MJCF 碰撞模型（`assets/arenas/*/physics/arena.xml`）和俯视小地图（`minimap*.png`）；
-  2. 将基地、前哨站、飞镖发射站、能量机关、科技核心拆分为可独立驱动姿态与灯效的子组件（`assets/arenas/rmuc2027_7v7/physics/props.xml`）；
-  3. 修复地面漆线共面闪烁（Z-fighting），补充 PBR 纹理、贴纸挂接与暗场灯光基准，并按 2027 官方协议统一右手 Z-up（米）坐标系。
+- **官方开源链接**：https://bbs.robomaster.com/article/1970956
+- **协议**：CC BY-NC-SA 4.0
+- **SimMaster 所作修改摘要**：
+  1. 将官方 STEP 图纸转换并轻量化为运行时压缩渲染网格（`field.glb`、`props/*.glb`）、MuJoCo MJCF 碰撞模型（`assets/arenas/*/physics/arena.xml`）与俯视小地图（`minimap*.png`）；
+  2. 将基地、前哨站、飞镖发射站、能量机关、科技核心拆分为可独立驱动关节姿态与灯效的子组件（`assets/arenas/rmuc2027_7v7/physics/props.xml`）；
+  3. 修复地面漆线共面闪烁（Z-fighting），补充 PBR 纹理、贴纸挂接与暗场光照基准，并统一右手 Z-up（米）坐标系。
 
-### 6.2 轮腿步兵与过洞哨兵 (`assets/robots/`)
+### 6.2 轮腿步兵机器人（`assets/robots/wheel_leg/`）
+- **原作品**：【RM2026-串联腿步兵机械结构开源】
+- **原作者 / 开源战队**：南京航空航天大学金城学院 · Born of Fire 战队
+- **官方开源链接**：https://bbs.robomaster.com/article/1938192
+- **协议**：CC BY-NC-SA 4.0
+- **SimMaster 所作修改摘要**：
+  1. 基于开源 2026 串联腿步兵总装机械结构重建运行时压缩渲染网格（`model/robot.glb`），保留装甲受击平面，拆分锐边法线、灯条与碳板/CNC 材质；
+  2. 补充右手 Z-up（米）坐标系下的 MuJoCo 串联腿/轮毂/云台运动学关节、碰撞体与挂点描述（`physics/robot.xml`、`robot.json`）。
 
-- 轮腿步兵根据 26 串联腿总装的 SolidWorks 多色导出模型重建，保留装甲平面，拆分锐边法线与材质，适配 MuJoCo 关节和碰撞。
-- 过洞哨兵源自华南理工大学华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 Potential 战队的 RMLAB 转换，SimMaster 重建分件材质、法线、装甲挂点和碰撞模型。
-- 机器人装甲编号图集按制作规范给出的安装尺寸，由 SimMaster 的 CAD 脚本绘制数字轮廓。
-
-RMLAB 转换成果随附许可全文
+### 6.3 过洞哨兵机器人（`assets/robots/tunnel_sentry/`）
+- **原作品**：【RM2026-元胤哨兵机器人机械结构开源】
+- **原作者 / 开源战队**：华南理工大学 · 华南虎战队
+- **官方开源链接**：https://bbs.robomaster.com/article/1969791
+- **协议**：CC BY-NC-SA 4.0
+- **SimMaster 所作修改摘要**：
+  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 Potential 战队 RMLAB 进行模型格式转换，再由 SimMaster 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/robot.xml`、`robot.json`）；
+  2. 最终衍生三维模型资产整体延续原作品 **CC BY-NC-SA 4.0** 许可；RMLAB 转换辅助成果随附其 MIT 许可声明如下：
 
 ~~~text
 MIT License
@@ -133,16 +157,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
+### 6.4 配套辅助视觉资产
+- 机器人装甲板数字贴纸图集按 RoboMaster 机器人制作规范安装尺寸，由 SimMaster 脚本程序化绘制生成。
+- 独立体育馆场馆外景（`assets/venues/default_studio/`）由 SimMaster 原创构建。
+
 ---
 
-## 7. Trademark & Brand Assets Notice (商标与官方视觉归属声明)
+## 7. 商标与官方视觉归属声明
 
 - `assets/images/brand/` 下的官方标志（`emblem.png`、`wordmark.png`）以及 **RoboMaster / RMUC / RMUL** 名称与商标归 **SZ DJI Technology Co., Ltd.（深圳市大疆创新科技有限公司）/ RoboMaster 组委会** 所有。
 - SimMaster 为社区开源非商业仿真项目，与大疆创新 / RoboMaster 组委会无官方从属或背书关系；上述视觉素材仅用于非商业 RoboMaster 赛事仿真界面展示。
 
 ---
 
-## 8. Chakra Petch SemiBold
+## 8. Chakra Petch SemiBold 字体许可（SIL OFL 1.1）
 
 ~~~text
 Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
@@ -192,10 +220,12 @@ new environment.
 writer or other person who contributed to the Font Software.
 
 PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
 1) Neither the Font Software nor any of its individual components,
 in Original or Modified Versions, may be sold by itself.
@@ -222,7 +252,7 @@ permission.
 must be distributed entirely under this license, and must not be
 distributed under any other license. The requirement for fonts to
 remain under this license does not apply to any document created
-using the Font Software.
+using the fonts or their derivatives.
 
 TERMINATION
 This license becomes null and void if any of the above conditions are
@@ -231,11 +261,9 @@ not met.
 DISCLAIMER
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
 EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
 ~~~
