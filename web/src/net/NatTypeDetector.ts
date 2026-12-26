@@ -1,0 +1,356 @@
+import type { NatCandidateError, NatReport, StunProbeResult } from '@/contracts/NatTypes';
+import { DEFAULT_STUN_URLS } from './TurnCredentialResolver';
+import { safeNotifyListeners } from './multiplayer/roomShareAndDirectory';
+import { OnlineNetworkWatcher } from './transport/ReconnectBackoff';
+import { isGlobalIpv6, isIpv4Address, isPrivateOrLinkLocalIpv4 } from './transport/webRtcChannelHelpers';
+
+export type { NatReport } from '@/contracts/NatTypes';
+
+const PROBE_TIMEOUT_MS = 4500;
+const CACHE_MS = 5 * 60_000;
+const MAX_PARALLEL_PROBES = 4;
+
+interface Observation {
+  type: string;
+  address: string;
+  port: number;
+  protocol: string;
+  relatedAddress: string;
+  relatedPort: number;
+  url: string;
+  elapsedMs: number;
+}
+
+interface Gathering {
+  candidates: Observation[];
+  errors: NatCandidateError[];
+  elapsedMs: number;
+  failure: string | null;
+}
+
+function publicIPv4(address: string): boolean {
+  if (address.toLowerCase().startsWith('::ffff:')) address = address.slice(7);
+  if (!isIpv4Address(address) || isPrivateOrLinkLocalIpv4(address)) return false;
+  const [a, b, c] = address.split('.').map(Number);
+  // Shared address space, test networks, protocol assignments, multicast and reserved blocks.
+  if (a === 0 || a >= 224 || (a === 100 && b >= 64 && b <= 127)) return false;
+  if (a === 192 && ((b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) return false;
+  if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return false;
+  return !(a === 203 && b === 0 && c === 113);
+}
+
+function publicIPv6(address: string): boolean {
+  if (!isGlobalIpv6(address) || !/^[23][0-9a-f]{3}:/i.test(address)) return false;
+  try {
+    const ip = new URL('http://[' + address + ']').hostname;
+    return !/^\[(2001:db8:|3fff:[0-9a-f]{0,3}:)/i.test(ip);
+  } catch {
+    return false;
+  }
+}
+
+function stunHost(url: string): string {
+  const match = /^stuns?:(\[[^\]]+\]|[^:/?\s@]+)(?::(\d+))?(?:\?.*)?$/i.exec(url);
+  if (!match || (match[2] && !validPort(Number(match[2])))) return '';
+  return match[1].toLowerCase().replace(/\.$/, '');
+}
+
+/** Only compare observations from a single ICE transport. A redacted socket or server is inconclusive. */
+function compareMappings(candidates: Observation[], urls: string[]): boolean | null {
+  const hosts = new Set(urls.map(stunHost));
+  const sockets = new Map<string, Map<string, Set<string>>>();
+  for (const c of candidates) {
+    if (c.type !== 'srflx' || c.protocol !== 'udp' || !isIpv4Address(c.address)) continue;
+    if (!isIpv4Address(c.relatedAddress) || c.relatedAddress === '0.0.0.0' || !validPort(c.relatedPort)) continue;
+    const host = stunHost(c.url);
+    if (!host || !hosts.has(host)) continue;
+    const socket = c.relatedAddress + ':' + c.relatedPort;
+    const servers = sockets.get(socket) ?? new Map<string, Set<string>>();
+    const mappings = servers.get(host) ?? new Set<string>();
+    mappings.add(c.address + ':' + c.port);
+    servers.set(host, mappings);
+    sockets.set(socket, servers);
+  }
+  let consistent: boolean | null = null;
+  for (const servers of sockets.values()) {
+    if (servers.size < 2) continue;
+    const mappings = [...servers.values()];
+    if (mappings.some((values) => values.size !== 1)) continue;
+    if (new Set(mappings.flatMap((values) => [...values])).size > 1) return false;
+    consistent = true;
+  }
+  return consistent;
+}
+
+function validPort(port: number): boolean {
+  return Number.isInteger(port) && port > 0 && port <= 65535;
+}
+
+function observe(candidate: RTCIceCandidate, elapsedMs: number, eventUrl?: string): Observation {
+  const fields = candidate.candidate?.split(/\s+/) ?? [];
+  const relatedAddress = fields.indexOf('raddr');
+  const relatedPort = fields.indexOf('rport');
+  return {
+    type: candidate.type ?? fields[7],
+    address: candidate.address ?? fields[4] ?? '',
+    port: candidate.port ?? Number(fields[5]),
+    protocol: (candidate.protocol ?? fields[2] ?? '').toLowerCase(),
+    relatedAddress: candidate.relatedAddress ?? (relatedAddress > 0 ? fields[relatedAddress + 1] : ''),
+    relatedPort: candidate.relatedPort ?? (relatedPort > 0 ? Number(fields[relatedPort + 1]) : 0),
+    url: (candidate as RTCIceCandidate & { url?: string }).url || eventUrl || '',
+    elapsedMs,
+  };
+}
+
+/** Some browsers only expose the source STUN URL in local-candidate stats. */
+function addStats(candidates: Observation[], report: RTCStatsReport, elapsedMs: number): void {
+  const events = candidates.filter((c) => c.type === 'srflx');
+  report.forEach((s) => {
+    if (s.type !== 'local-candidate' || s.candidateType !== 'srflx' || !s.url) return;
+    const address = s.address ?? s.ip;
+    if (!address || !validPort(s.port)) return;
+    const matches = events.filter((c) => c.address === address && c.port === s.port);
+    // A unique local socket must be identifiable even when two interfaces share the same public IP.
+    const base = matches.length === 1 ? matches[0] : undefined;
+    candidates.push({
+      type: 'srflx', address, port: s.port, protocol: s.protocol ?? base?.protocol ?? '',
+      relatedAddress: s.relatedAddress ?? base?.relatedAddress ?? '',
+      relatedPort: s.relatedPort ?? base?.relatedPort ?? 0,
+      url: s.url, elapsedMs: base?.elapsedMs ?? elapsedMs,
+    });
+  });
+}
+
+function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = false): Promise<Gathering> {
+  const candidates: Observation[] = [];
+  const errors: NatCandidateError[] = [];
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  return new Promise((resolve) => {
+    let pc: RTCPeerConnection | undefined;
+    let finished = false;
+    let readingStats = false;
+    const cancel = () => finish('cancelled');
+    const timer = setTimeout(() => finish('timeout'), PROBE_TIMEOUT_MS);
+    function finish(failure: string | null = null): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      if (pc) {
+        pc.onicecandidate = null;
+        pc.onicecandidateerror = null;
+        pc.onicegatheringstatechange = null;
+        pc.close();
+      }
+      resolve({ candidates, errors, elapsedMs: elapsed(), failure });
+    }
+    async function complete(): Promise<void> {
+      if (finished || readingStats) return;
+      readingStats = true;
+      if (pc && iceServers.length > 1 && !relayOnly && typeof pc.getStats === 'function') {
+        try {
+          const stats = await pc.getStats();
+          if (!finished) addStats(candidates, stats, elapsed());
+        } catch {
+          // Candidate events are still usable when local stats are unavailable.
+        }
+      }
+      finish();
+    }
+    if (signal.aborted) return cancel();
+    if (typeof RTCPeerConnection === 'undefined') return finish('unsupported');
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' });
+      pc.onicecandidateerror = ({ url, errorCode, errorText }) => {
+        errors.push({ url, errorCode, errorText });
+      };
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || event.candidate.candidate === '') {
+          void complete();
+          return;
+        }
+        const candidate = observe(event.candidate, elapsed(), (event as { url?: string }).url);
+        if (!candidate.address || !validPort(candidate.port)) return;
+        candidates.push(candidate);
+        if (relayOnly && candidate.type === 'relay') finish();
+      };
+      pc.onicegatheringstatechange = () => {
+        if (pc?.iceGatheringState === 'complete') void complete();
+      };
+      pc.createDataChannel('diagnostics');
+      void pc.createOffer().then((offer) => {
+        if (!finished) return pc?.setLocalDescription(offer);
+      }).catch((error) => finish(error instanceof Error ? error.name : 'no-srflx'));
+    } catch (error) {
+      finish(error instanceof Error && error.name === 'SyntaxError' ? 'invalid-url' : 'unsupported');
+    }
+  });
+}
+
+interface ProbeConfig {
+  stunUrls: string[];
+  turnServers: RTCIceServer[];
+}
+
+function splitServers(iceServers: RTCIceServer[]): ProbeConfig {
+  const stunUrls = new Set<string>();
+  const turnServers: RTCIceServer[] = [];
+  for (const server of iceServers) {
+    const urls = [server.urls].flat().filter((url) => typeof url === 'string').map((url) => url.trim());
+    const turn = urls.filter((url) => /^turns?:/i.test(url));
+    if (turn.length) turnServers.push({ urls: turn, username: server.username, credential: server.credential });
+    for (const url of urls) {
+      if (/^stuns?:/i.test(url)) stunUrls.add(url);
+    }
+  }
+  return { stunUrls: stunUrls.size ? [...stunUrls] : [...DEFAULT_STUN_URLS], turnServers };
+}
+
+async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal): Promise<NatReport> {
+  const servers = stunUrls.filter(stunHost).map((urls) => ({ urls }));
+  const shared = gather(servers, signal);
+  const relay = turnServers.length ? gather(turnServers, signal, true) : null;
+  const isolated: Gathering[] = [];
+  let index = 0;
+  async function measureServers() {
+    while (index < stunUrls.length) {
+      const i = index++;
+      const url = stunUrls[i];
+      if (!stunHost(url)) {
+        isolated[i] = { candidates: [], errors: [], elapsedMs: 0, failure: 'invalid-url' };
+      } else {
+        isolated[i] = await (servers.length === 1 ? shared : gather([{ urls: url }], signal));
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(MAX_PARALLEL_PROBES, stunUrls.length) }, measureServers);
+  const [common, turn] = await Promise.all([shared, relay, Promise.all(workers)]);
+  const all = [common, ...isolated];
+  const candidates = all.flatMap((g) => g.candidates);
+  const publicHost = candidates.some((c) => publicIPv4(c.address) &&
+    (c.type === 'host' || (c.type === 'srflx' && c.relatedAddress === c.address)));
+  const mappingConsistent = compareMappings(common.candidates, stunUrls);
+  const stunResults = stunUrls.map((url, i): StunProbeResult => {
+    const single = isolated[i];
+    // Prefer the shared endpoint for display, so the displayed ports describe the comparison.
+    const sharedForServer = common.candidates.filter((c) => c.url.toLowerCase() === url.toLowerCase());
+    const replies = [...sharedForServer, ...single.candidates].filter((c) => c.type === 'srflx');
+    const reply = replies.find((c) => isIpv4Address(c.address)) ?? replies[0];
+    const failure = single.errors[0];
+    return {
+      url, reachable: Boolean(reply),
+      elapsedMs: reply?.elapsedMs ?? single.elapsedMs,
+      address: reply?.address ?? null,
+      port: reply?.port ?? null,
+      error: reply ? null : failure ? failure.errorCode + ' ' + failure.errorText : single.failure ?? 'no-srflx',
+    };
+  });
+  const errors = new Map<string, NatCandidateError>();
+  if (turn) all.push(turn);
+  for (const gathering of all) {
+    for (const error of gathering.errors) errors.set(JSON.stringify(error), error);
+  }
+  return {
+    natType: publicHost ? 'NAT1' : mappingConsistent === null ? 'unknown' : mappingConsistent ? 'NAT1-3' : 'NAT4',
+    stunResults,
+    hasPublicIPv6: candidates.some((c) => (c.type === 'host' || c.type === 'srflx') && publicIPv6(c.address)),
+    relayAvailable: turn ? turn.candidates.some((c) => c.type === 'relay') : null,
+    mappingConsistent,
+    iceCandidateErrors: [...errors.values()],
+    measuredAtMs: Date.now(),
+  };
+}
+
+export class NatTypeDetector {
+  private readonly listeners = new Set<(report: NatReport) => void>();
+  private readonly cache = new Map<string, NatReport>();
+  private snapshot: NatReport | null = null;
+  private config: ProbeConfig | null = null;
+  private pending: { key: string; task: Promise<NatReport>; controller: AbortController } | null = null;
+  private watcher: OnlineNetworkWatcher | null = null;
+  private connection?: EventTarget;
+
+  getSnapshot(): NatReport | null {
+    return this.snapshot;
+  }
+
+  subscribe(listener: (report: NatReport) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  detect(iceServers: RTCIceServer[], force = false): Promise<NatReport> {
+    if (!this.watcher) {
+      this.watcher = new OnlineNetworkWatcher({ onOnline: this.refresh, onOffline: this.invalidate });
+      this.connection = (globalThis.navigator as Navigator & { connection?: EventTarget } | undefined)?.connection;
+      this.connection?.addEventListener('change', this.refresh);
+    }
+    return this.start(splitServers(iceServers), force);
+  }
+
+  private start(config: ProbeConfig, force: boolean): Promise<NatReport> {
+    const key = JSON.stringify(config);
+    if (!force && this.pending?.key === key) return this.pending.task;
+    this.pending?.controller.abort();
+    this.pending = null;
+    this.config = config;
+    const cached = this.cache.get(key);
+    if (!force && cached && Date.now() - cached.measuredAtMs < CACHE_MS) {
+      if (cached !== this.snapshot) this.publish(cached);
+      return Promise.resolve(cached);
+    }
+    this.snapshot = null;
+    const controller = new AbortController();
+    const task = probe(config, controller.signal).catch((error): NatReport => {
+      const reason = error instanceof Error ? error.name : 'unsupported';
+      return {
+        natType: 'unknown', measuredAtMs: Date.now(), mappingConsistent: null,
+        hasPublicIPv6: false, relayAvailable: config.turnServers.length ? false : null,
+        iceCandidateErrors: [],
+        stunResults: config.stunUrls.map((url) => ({
+          url, reachable: false, elapsedMs: 0, address: null, port: null, error: reason,
+        })),
+      };
+    }).then((report) => {
+      if (controller.signal.aborted) return report;
+      this.pending = null;
+      this.cache.delete(key);
+      if (this.cache.size >= 4) this.cache.delete(this.cache.keys().next().value!);
+      this.cache.set(key, report);
+      this.publish(report);
+      return report;
+    });
+    this.pending = { key, task, controller };
+    return task;
+  }
+
+  private publish(report: NatReport): void {
+    this.snapshot = report;
+    safeNotifyListeners(this.listeners, (listener) => listener(report));
+  }
+
+  private readonly invalidate = () => {
+    this.pending?.controller.abort();
+    this.pending = null;
+    this.cache.clear();
+    this.snapshot = null;
+  };
+
+  private readonly refresh = () => {
+    this.invalidate();
+    if (this.config && globalThis.navigator?.onLine !== false) void this.start(this.config, true);
+  };
+
+  dispose(): void {
+    this.invalidate();
+    this.watcher?.dispose();
+    this.watcher = null;
+    this.connection?.removeEventListener('change', this.refresh);
+    this.config = null;
+    this.listeners.clear();
+  }
+}
+
+export const natTypeDetector = new NatTypeDetector();
