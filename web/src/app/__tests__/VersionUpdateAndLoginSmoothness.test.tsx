@@ -187,7 +187,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     useAppStore.getState().resetStore();
   });
 
-  it('1) Clean-slate version update from arena wipes non-identity caches, preserves Ed25519 identity/UID, returns to menu, opens VersionUpdatedModal, and dismisses on 确定', async () => {
+  it('1) Clean-slate version update from arena wipes non-identity caches, preserves Ed25519 identity/UID, returns directly to menu with zero confirmation modal', async () => {
     // Create a real Ed25519 identity stored in localStorage vault
     const createdId = await identityService.createIdentity('AcePilot');
     const savedRawIdentity = window.localStorage.getItem(IDENTITY_STORAGE_KEY);
@@ -299,7 +299,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(identityService.getIdentity()?.publicPlayerId).toBe(createdId.publicPlayerId);
     expect(identityService.getIdentity()?.privateKeyB64).toBe(createdId.privateKeyB64);
 
-    // Store returned cleanly to Main Menu with VersionUpdatedModal open and ZERO version toast!
+    // Store returned directly to Main Menu with ZERO blocking confirmation modal and a lightweight info toast
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
     expect(st.screen).toBe('menu');
@@ -307,10 +307,10 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(st.roomMembers).toEqual([]);
     expect(st.openOverlays.oscilloscope).toBe(false);
     expect(st.identity?.publicPlayerId).toBe(createdId.publicPlayerId);
-    expect(st.versionUpdatedModalOpen).toBe(true);
-    expect(st.toastNotifications).toHaveLength(0);
+    expect(st.versionUpdatedModalOpen).toBe(false);
+    expect(st.toastNotifications.some((t) => t.message.includes('版本已更新'))).toBe(true);
 
-    // Mount App root and verify VersionUpdatedModal renders with exact copy & dismisses cleanly on 确定
+    // Mount App root and verify NO blocking VersionUpdatedModal is shown
     vi.spyOn(simMasterRuntime, 'bootstrap').mockResolvedValue(undefined);
     vi.spyOn(simMasterRuntime, 'subscribeLoadProgress').mockImplementation((cb) => {
       cb(null);
@@ -318,26 +318,6 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     });
 
     const container = mountApp();
-    const modal = container.querySelector('[data-version-updated-modal="true"]');
-    expect(modal).not.toBeNull();
-    expect(modal!.textContent).toContain('版本已更新');
-    expect(modal!.textContent).toContain('当前版本已更新，已返回主菜单。');
-    expect(modal!.textContent).not.toContain('缓存');
-
-    const confirmBtn = modal!.querySelector<HTMLButtonElement>('[data-version-updated-confirm]');
-    expect(confirmBtn?.textContent?.trim()).toBe('确定');
-
-    // Escape does NOT dismiss VersionUpdatedModal
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-    });
-    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(true);
-
-    // Clicking 确定 dismisses the modal cleanly
-    act(() => {
-      confirmBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
-    expect(useAppStore.getState().versionUpdatedModalOpen).toBe(false);
     expect(container.querySelector('[data-version-updated-modal="true"]')).toBeNull();
 
     runtime.session.dispose();

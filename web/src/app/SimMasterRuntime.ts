@@ -962,7 +962,7 @@ export class SimMasterRuntime {
   }
 
   private async runStartupAssetOrchestration(): Promise<void> {
-    let shouldOpenVersionUpdatedModal = false;
+    let shouldNotifyVersionUpdated = false;
     try {
       const purgedLegacy = purgeLegacyLocalSession() ?? consumePurgedLegacyLocalSession();
       const persisted = loadPersistedSession();
@@ -1106,8 +1106,8 @@ export class SimMasterRuntime {
         this.stopRestoreVisualProgress(false);
         if (decision?.mode === 'full-reload-updated') {
           // Clean-slate version update: wipe ALL non-identity configs, caches & storage
-          // (strictly preserving ONLY Ed25519 identity vault & UID). Show VersionUpdatedModal
-          // ONLY when returning from Arena or sub-pages; remain silent when already on Menu.
+          // (strictly preserving ONLY Ed25519 identity vault & UID) and return straight to
+          // Main Menu without any blocking confirmation modal.
           const wasNonMenuScreen = Boolean(
             persisted && fromPersistedScreen(persisted.screen) !== 'menu',
           );
@@ -1130,7 +1130,7 @@ export class SimMasterRuntime {
           st.setSelectedRobotId(3);
           st.setControlSource('direct');
           st.setCameraMode(3);
-          shouldOpenVersionUpdatedModal = wasNonMenuScreen;
+          shouldNotifyVersionUpdated = wasNonMenuScreen;
         } else if (useAppStore.getState().screen !== 'menu') {
           useAppStore.getState().setScreen('menu');
         }
@@ -1179,8 +1179,8 @@ export class SimMasterRuntime {
     } finally {
       this.resolveBootAssetsReady(); this.resolveArenaRestoreSession(); this.isBootstrapping = false;
       if (!this.restoreTracker) this.emitLoadProgress(null);
-      if (shouldOpenVersionUpdatedModal) {
-        useAppStore.getState().setVersionUpdatedModalOpen(true);
+      if (shouldNotifyVersionUpdated) {
+        useAppStore.getState().pushToast('info', '版本已更新，已返回主菜单');
       }
       saveBuildStamp({
         schemaVersion: 1,
