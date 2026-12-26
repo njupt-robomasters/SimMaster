@@ -15,38 +15,6 @@
 ## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
 
 ### 1. 本轮实测新发现缺陷（最高优先）
-- [🔄 进行中] **【工单 MP-8】MQTT 的 v1 话题跨版本发现**。大厅 `simmaster/v1/lobby/rooms/<roomId>`、`simmaster/v1/lobby/query`，信令 `simmaster/v1/sig/<roomHash>/presence` 与 `peer/<peerId>`。房间哈希为 `SHA-256("simmaster-v1:<roomCode>:<password>")`。大厅条目保留 `protocolVersion`，版本差异可见并提示升级，握手严格校验。
-- [🔄 进行中] **【工单 MP-1】刷新页面 / 关闭浏览器重开恢复最后页面、联机房间与最后登录机器人席位**：
-  - **现象**：① 联机中刷新浏览器（含移交房主后变为管理员的成员）会直接退回单机模式；② 房主或成员关闭浏览器再重开会回到起始主菜单，无法自动回到之前的房间；③ 最后一次登录的机器人席位未跨重开记忆。
-  - **精确根因**：
-    - `web/src/app/SessionPersistence.ts`（L470–L526）仅把 `SIMMASTER_SESSION_V2` 存 `sessionStorage` 且强门禁 `isReloadNavigation()`，关闭重开必然丢弃最后页面与房间状态；
-    - `web/src/app/SimMasterRuntime.ts`（L1185–L1244）在 `instant-restore` 恢复 `arena` 时无条件调用 `handleStartSolo(...)`，完全未消费已保存的 `roomCode` / `wasRoomOwner` 自动回房。
-  - **执行建议**：
-    - 将「最后页面状态 + 最后联机房间（`roomCode`/`roomName`/`wasRoomOwner`/`savedAtMs`）+ 最后一次登录的机器人席位（`selectedProfileId`/`selectedTeam`/`selectedRobotId`/`controlSource`/`cameraMode`）」持久化到 `localStorage`（仅在用户**主动**点退出房间/返回主菜单时清除 `lastRoom`，刷新或关闭窗口保留）；
-    - 刷新/重开时若存在有效期内 `lastRoom`：先按上次赛场与席位加载并后台发起 `joinRoomByCode` 自动重连（原房主自动衔接 `owner-return` 恢复房主权限，普通成员/移交后的管理员无缝回房并尝试恢复上次登录的机器人席位，席位被占则优雅退观战；若房间已解散/超时则温和提示并回落）；
-    - 需同步补齐快速刷新重连的 `DUPLICATE_IDENTITY` 宽限窗，避免同身份秒刷时被旧连接未断开误拒；同时注意多开同浏览器标签页防抢房/防覆盖（例如 Tab 级 `sessionStorage` 优先、跨重开才回退 `localStorage`）。
-- [🔄 进行中] **【工单 MP-2】移交房主弹出矛盾双弹窗（“移交成功”+“原房主已重连”）& 右键机器人补齐“移交房主”**：
-  - **精确根因**：
-    - `HostMigrationController.ts`（L238–L300）`transferAuthorityToPeer()` 复用了 `owner-return` 的 `host_handover_snapshot` 通道并把 `originalHostPublicId` 改写为新房主；
-    - 新房主在 `ownerReturnVerifier.ts`（L749–L752）收到后无条件发射 `'owner-return-completed'` 并广播 `host_claim`，原房主及其他成员在 L390 因 `claimedByPublicId === originalHostPublicId` 同样判成 `'owner-return-completed'` → `RuntimeCommandRegistrar.ts` L1428 弹出「原房主已重连并恢复房主权限」，叠加 `HudRoomPanel.tsx` L573 手动弹的「已将房主权限移交至 XX」，导致矛盾双弹窗；
-    - `web/src/ui/hud/scoreboard/RobotPrecisionRefereeMenu.tsx`（L310–L350）成员管理区目前只有「设为/撤销管理员」和「踢出战车」，缺少「移交房主」。
-  - **已确认**：代理房主移交后接任者仍为代理房主，原房主保留验签回归资格。正式房主主动移交时永久归属变更。
-  - **执行建议**：
-    - 在 `host_handover_snapshot` / `host_claim` 增加显式区分字段（如 `transferKind: 'voluntary-transfer' | 'owner-return'`）并引入独立事件 `'host-transferred'`，将「主动移交」与「断线回归」彻底解耦；由单一事件源按角色（原房主/新房主/其他成员）各自仅弹 1 条精准中文提示，删除 `HudRoomPanel.tsx` 重复手动 `pushToast`；
-    - 在 `RobotPrecisionRefereeMenu.tsx` 与 `ArenaViewport.tsx` 扩展 `onMemberAction` 支持 `'transfer-host'`，当本地是房主且右键其他在线成员操控的战车时显示「移交房主」。
-- [🔄 进行中] **【工单 MP-3】授予 / 撤销管理员时通知当事成员**：
-  - **精确根因**：`HudRoomPanel.tsx`（L551）与 `ArenaViewport.tsx`（L1021）仅在操作者（房主）本地弹 Toast；被设/被撤销成员在 `RuntimeCommandRegistrar.ts` `bindMultiplayerStoreSync` 收到 `mpSnap.members` 更新后未做 `isAdmin` 状态跃迁检测。
-  - **执行建议**：在 `bindMultiplayerStoreSync` 中按 `roomId` 追踪本地成员上一次的 `{ isOwner, isActingHost, isAdmin }`（忽略首次入房初始化及移交房主降级），当同房间内 `isAdmin` 从 `false → true` 弹「房主已将你设为管理员」，`true → false` 弹「你的管理员权限已被撤销」（覆盖单个操作与「一键撤销全部管理员」）。
-- [🔄 进行中] **【工单 MP-4】联机 BGM 播放时间轴同步与时钟漂移平滑缩放（`playbackRate` 追赶）**：
-  - **精确根因**：`SimMasterRuntime.ts`（L1440–L1506）`syncBgmForCurrentContext()` 仅在 `MatchStage` 切换瞬间触发 `playBgm`，未同步房主播放偏移，导致网络延迟、晚加入、AudioContext 解锁时机差与本地时钟误差引起各端 BGM 明显不同步。
-  - **执行建议**：
-    - 房主广播/同步权威 BGM 锚点（注意 `proto/room.proto` `RoomMeta` 已有 `int64 bgm_epoch_unix_ms = 27`，可直接复用或扩展为含 `trackId`/`stage`/`paused`/`anchorHostTimeMs`/`anchorTrackOffsetSec`/`generation`；比赛期可直接挂钩权威阶段起止时间与暂停累计）；结合心跳 RTT 维护平滑低通的 `hostClockOffsetMs`；
-    - 在 `web/src/audio/AudioManager.ts` 对 `bgmElement` 开启 `preservesPitch = true`（变速不变调）并运行 250–500 ms 闭环追赶（处理循环点环形最短误差）：`|err| < 40 ms` 保持 `1.0`；`40..800 ms` 平滑比例缩放 `playbackRate ∈ [0.96, 1.04]` 悄无声息拉齐；`|err| > 800 ms`（如刚入房/刚解锁/切后台回来）直接 `currentTime` 硬对齐后再交回倍速微调；`countdown_5s` / `match_end` Cue 同样按房主剩余时间校准或过期跳过。
-- [🔄 进行中] **【工单 MP-5】左上角联机胶囊去告警黄，统一沉稳蓝框与非焦虑权限区分色**：
-  - **精确根因**：`web/src/ui/arena/room/RoomCapsuleTrigger.tsx`（L39–L58）与 `HudRoomPanel.tsx`（L768）在代理房主/迁移态把外框、状态点及面板顶边染成告警感强的 `SM_THEME.amber` / `#F4A261`（容易让用户误以为异常告警）。
-  - **执行建议**：
-    - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
-    - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或柔和暖橙），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
 - [🔄 进行中] **【工单 MP-7（P0 跨网阻断）】局域网可连，但跨网双端均为受限端口型（NAT3）时双向均报「P2P 连接穿透失败」**：
   - **当前进度**：候选重放与按代结束、超时预算、失败日志、TURN 回落与续期定向 30/30。预览站接口实测 HTTP 503 TURN_NOT_CONFIGURED，需配置中继。独立 Chrome 三端实测 24 条通道与单发扣血通过，待双机 NAT3 实网双向复验。
   - **实测现象**：用户实测同一局域网联机正常；但跨网测试时，两端网络经测均属于 **IP 和端口受限锥型（NAT3 / Port-Restricted Cone）**，无论哪一端开房，另一端加入均在发现房主后失败并提示 `JOIN_TIMEOUT_ICE_FAILED`（“已发现房主，但 P2P 连接穿透失败”）。理论上双端 NAT3 仅靠 STUN Trickle-ICE 即可直连打洞，双方向全失败高度提示存在信令/ICE 实现缺陷、STUN/候选收集问题或超时/诊断盲区。
@@ -70,7 +38,7 @@
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
   - **明确改法**：`PhysicsBridge.ts` 新增 `setExternalLocalPose(pose | null)` 接管 `fallback` 位姿 → `WebLocalSession.ts` 透传并在切席/停赛清空 → `ArenaViewportController.ts` 在 `stepFrame()` 前设置并在 `applyAuthoritativeHilPoseToFrame` 移除重复的 `referee.updateField` → `matchEconomyAndBuffs.ts` 补齐 `RefereeBuff.ForDisplay` 同值排序与 `sustained: true` 透传。
-- [⏳ 待完成] **【工单 MCU-OPENOCD】调试桥主目录化与实测**：
+- [🔄 进行中] **【工单 MCU-OPENOCD】调试桥主目录化与实测**：
   - 项目根目录和桌面发布根均生成 `openocd_proxy/bin/openocd.exe`（Unix 为 `openocd`），必须为原生入口。`../scripts/interface/simmaster.cfg` 与 `../scripts/target/stm32{f4,h7}x.cfg` 随附，复用源码构建或包内引擎运行时。更新构建、打包、忽略项、引擎查找及指南。
   - 对照本地 EmberProbe 源码实启 F407 / H723 Renode HIL，检查 SWD 开关、GDB 3333 内存读写、Tcl 6666 的 `emberprobe_read_scatter`、`program {...elf} verify reset exit`、离线 DP IDR 和初始化错误语义、断连回收与非仿真探针转发真 OpenOCD 防递归。
 - [🔄 进行中] **光追渲染器（`render.exe`）场地道具控制失效**：
