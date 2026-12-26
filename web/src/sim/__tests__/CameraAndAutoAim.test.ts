@@ -6,6 +6,7 @@ import {
   buildOutpostTarget,
   buildPowerRuneTarget,
   CameraStateMachine,
+  computeAutoAimProjection,
   computeAutoAimSolution,
   computeMenuOrbitPose,
   computeRobotMountPosesWorld,
@@ -712,5 +713,276 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(redOnRebuilt).not.toBeNull();
     expect(redOnRebuilt!.targetId).toBe(11);
     expect(blueOnOwnRebuilt).toBeNull();
+  });
+
+  it('matches native AutoAimProjection.cs math and genuinely enforces autoAimFovDeg (10° vs 60°) + viewport clipping', async () => {
+    // 1. Exact native AutoAimProjection.cs math: 45° horiz in 68° vert @ 16:9
+    const proj45 = computeAutoAimProjection(45, 68, 16 / 9);
+    const expectedAimX = Math.tan(22.5 * DEG_TO_RAD);
+    const expectedAimY = 0.75 * expectedAimX;
+    const expectedScreenY = Math.tan(34 * DEG_TO_RAD);
+    const expectedScreenX = expectedScreenY * (16 / 9);
+    expect(proj45.halfHorizontalTan).toBeCloseTo(expectedAimX, 6);
+    expect(proj45.halfVerticalTan).toBeCloseTo(expectedAimY, 6);
+    expect(proj45.widthRatio).toBeCloseTo(expectedAimX / expectedScreenX, 6);
+    expect(proj45.heightRatio).toBeCloseTo(expectedAimY / expectedScreenY, 6);
+    expect(proj45.halfVerticalTan / proj45.halfHorizontalTan).toBeCloseTo(0.75, 6);
+
+    // 2. Oversized 120° auto-aim FOV is clipped to visible camera viewport (widthRatio === 1, heightRatio === 1)
+    const proj120 = computeAutoAimProjection(120, 68, 16 / 9);
+    expect(proj120.widthRatio).toBe(1);
+    expect(proj120.heightRatio).toBe(1);
+    expect(proj120.halfHorizontalTan).toBeCloseTo(expectedScreenX, 6);
+    expect(proj120.halfVerticalTan).toBeCloseTo(expectedScreenY, 6);
+
+    // 3. Direct solver check: enemy at 15° horizontal off-axis (x = 6.0, y = 6.0 * tan(15°) ≈ 1.6077)
+    //    - 10° FOV (half = 5°): EXCLUDED
+    //    - 60° FOV (half = 30°): INCLUDED & LOCKED
+    const offAxis15Enemy = makeEnemyRobot(103, vec3(6.0, 6.0 * Math.tan(15 * DEG_TO_RAD), 0.35));
+    const aimNarrow = new WebSimpleAutoAim();
+    const res10 = aimNarrow.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      fovDeg: 10,
+      cameraVerticalFovDeg: 65,
+      viewportAspect: 16 / 9,
+      targets: [offAxis15Enemy],
+    });
+    expect(res10.solution).toBeNull();
+    expect(res10.telemetry.locked).toBe(false);
+    expect(res10.telemetry.fovDeg).toBe(10);
+
+    const aimWide = new WebSimpleAutoAim();
+    const res60 = aimWide.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      fovDeg: 60,
+      cameraVerticalFovDeg: 65,
+      viewportAspect: 16 / 9,
+      targets: [offAxis15Enemy],
+    });
+    expect(res60.solution).not.toBeNull();
+    expect(res60.telemetry.locked).toBe(true);
+    expect(res60.telemetry.lockedTargetId).toBe(103);
+    expect(res60.telemetry.fovDeg).toBe(60);
+
+    // 4. Viewport clipping check: enemy at 52° off-axis is INSIDE 120° raw FOV (half=60°),
+    //    but OUTSIDE a 65° vertical / 16:9 viewport (half horiz ≈ 48.6°) -> MUST be excluded!
+    const outsideScreenEnemy = makeEnemyRobot(104, vec3(6.0, 6.0 * Math.tan(52 * DEG_TO_RAD), 0.35));
+    const aimClipped = new WebSimpleAutoAim();
+    const resClipped = aimClipped.update({
+      dtSec: 0.02,
+      active: true,
+      shooterId: 3,
+      currentYawRad: 0,
+      currentPitchRad: 0,
+      muzzlePosition: vec3(0.3, 0, 0.35),
+      cameraPosition: vec3(0.16, 0, 0.42),
+      cameraForward: vec3(1, 0, 0),
+      gimbalPivot: vec3(0, 0, 0.35),
+      barrelLengthM: 0.3,
+      minPitchRad: -34 * DEG_TO_RAD,
+      maxPitchRad: 34 * DEG_TO_RAD,
+      fovDeg: 120,
+      cameraVerticalFovDeg: 65,
+      viewportAspect: 16 / 9,
+      targets: [outsideScreenEnemy],
+    });
+    expect(resClipped.solution).toBeNull();
+    expect(resClipped.telemetry.locked).toBe(false);
+
+    // 5. End-to-end WebLocalSession.setRobotParameters({ autoAimFovDeg }) takes immediate effect!
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    await session.startArena('rmul2027_1v1', 'default_studio', 'wheel_leg', 3);
+    session.applyRefereeCommand('force_login_robot', 103);
+    const fb = session.getPhysicsBridge().getFallbackWorld();
+
+    // Place Red 3 at (2, 0, 0.28) facing -X (yaw = PI); Blue 103 at 5m forward & 15° off-axis!
+    const offY = 5.0 * Math.tan(15 * DEG_TO_RAD);
+    fb.setRobotPoseDirect(3, vec3(2, 0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    fb.setGimbalAngles(3, Math.PI, 0);
+    fb.setRobotPoseDirect(103, vec3(-3, offY, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+
+    session.setRobotParameters({ autoAimFovDeg: 10 });
+    expect(session.getAutoAimTelemetry().fovDeg).toBe(10);
+    session.pushInput(idleInput(1, { fireSecondary: true }));
+    session.stepFrame(0.02);
+    expect(session.getAutoAimTelemetry().locked).toBe(false);
+
+    session.setRobotParameters({ autoAimFovDeg: 60 });
+    expect(session.getAutoAimTelemetry().fovDeg).toBe(60);
+    session.pushInput(idleInput(1, { fireSecondary: true }));
+    session.stepFrame(0.02);
+    expect(session.getAutoAimTelemetry().locked).toBe(true);
+    expect(session.getAutoAimTelemetry().lockedTargetId).toBe(103);
+
+    session.dispose();
+  });
+
+  it('enforces strict RMB auto-aim fire gate (blocks when unlocked/slewing, fires reliably once converged on stationary/moving/spinning robots & outpost, and manual fires without RMB)', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+    session.applyRefereeCommand('start_match');
+    session.applyRefereeCommand('add_ammo', 3, 200);
+    const fb = session.getPhysicsBridge().getFallbackWorld();
+
+    let shotsFired = 0;
+    session.subscribeShotFired(() => {
+      shotsFired += 1;
+    });
+
+    // Place Red 3 looking into empty space (-X) with NO online enemies in sight
+    fb.setRobotPoseDirect(3, vec3(0, -6.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), -Math.PI * 0.5));
+    fb.setGimbalAngles(3, -Math.PI * 0.5, 0);
+    session.setRobotParameters({ autoAimMode: 'enemy', autoAimFovDeg: 45, directControlFireRateHz: 20 });
+
+    // Case 1: Holding RMB with NO target + LMB -> MUST fire 0 shots!
+    for (let i = 0; i < 12; i++) {
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+    }
+    expect(session.getAutoAimTelemetry().locked).toBe(false);
+    expect(session.getAutoAimTelemetry().firePermitted).toBe(false);
+    expect(shotsFired).toBe(0);
+
+    // Releasing RMB without pressing LMB must NOT discharge a stale buffered shot!
+    session.pushInput(idleInput(1, { firePrimary: false, fireSecondary: false }));
+    session.stepFrame(0.02);
+    expect(shotsFired).toBe(0);
+
+    // Case 2: Releasing RMB (manual aim) + LMB with NO target -> fires immediately!
+    session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: false }));
+    session.stepFrame(0.02);
+    expect(shotsFired).toBeGreaterThanOrEqual(1);
+
+    // Case 3: AutoAimMode === 'off' + RMB + LMB -> behaves as manual fire (native right &= AimMode != Off)
+    const beforeOffShots = shotsFired;
+    session.setRobotParameters({ autoAimMode: 'off' });
+    for (let i = 0; i < 4; i++) {
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+    }
+    expect(shotsFired).toBeGreaterThan(beforeOffShots);
+    session.setRobotParameters({ autoAimMode: 'enemy', autoAimFovDeg: 60 });
+
+    // Case 4: Holding RMB while gimbal is >12° off-target + LMB -> 0 shots while slewing, then fires once converged!
+    session.applyRefereeCommand('force_login_robot', 103);
+    fb.setRobotPoseDirect(3, vec3(2.0, 0.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), Math.PI));
+    fb.setGimbalAngles(3, Math.PI, 0);
+    // Blue 103 at 5.5m ahead and ~14° off-axis (inside 60° FOV, well outside initial bore)
+    fb.setRobotPoseDirect(
+      103,
+      vec3(-3.5, 5.5 * Math.tan(14 * DEG_TO_RAD), 0.28),
+      quatFromAxisAngle(vec3(0, 0, 1), 0),
+    );
+    // Step cooldown clear
+    for (let i = 0; i < 5; i++) {
+      session.pushInput(idleInput(1, { firePrimary: false, fireSecondary: false }));
+      session.stepFrame(0.02);
+    }
+    const beforeSlewShots = shotsFired;
+    session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+    session.stepFrame(0.02);
+    // Frame 1: gimbal has only just begun accelerating from 14° off-target -> MUST NOT fire yet!
+    expect(session.getAutoAimTelemetry().locked).toBe(true);
+    expect(session.getAutoAimTelemetry().firePermitted).toBe(false);
+    expect(shotsFired).toBe(beforeSlewShots);
+
+    // Continue holding RMB + LMB -> converges cleanly onto stationary enemy & fires!
+    let sawPermittedStationary = false;
+    for (let i = 0; i < 25; i++) {
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+      if (session.getAutoAimTelemetry().firePermitted) sawPermittedStationary = true;
+    }
+    expect(sawPermittedStationary).toBe(true);
+    expect(shotsFired).toBeGreaterThan(beforeSlewShots);
+
+    // Case 5: Moving enemy robot (lateral 2.0 m/s) -> reliably permits fire & shoots!
+    const beforeMovingShots = shotsFired;
+    let sawPermittedMoving = false;
+    let enemyY = -1.2;
+    fb.setGimbalAngles(3, Math.PI, 0);
+    for (let i = 0; i < 30; i++) {
+      enemyY += 2.0 * 0.02;
+      fb.setRobotPoseDirect(
+        103,
+        vec3(-3.5, enemyY, 0.28),
+        quatFromAxisAngle(vec3(0, 0, 1), 0),
+        undefined,
+        vec3(0, 2.0, 0),
+        vec3(0, 0, 0),
+      );
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+      if (session.getAutoAimTelemetry().firePermitted) sawPermittedMoving = true;
+    }
+    expect(sawPermittedMoving).toBe(true);
+    expect(shotsFired).toBeGreaterThan(beforeMovingShots);
+
+    // Case 6: Spinning enemy robot (6 rad/s top-spin) -> reliably permits fire & shoots!
+    const beforeSpinShots = shotsFired;
+    let sawPermittedSpin = false;
+    let spinYaw = 0;
+    fb.setGimbalAngles(3, Math.PI, 0);
+    for (let i = 0; i < 35; i++) {
+      spinYaw += 6.0 * 0.02;
+      fb.setRobotPoseDirect(
+        103,
+        vec3(-3.0, 0.0, 0.28),
+        quatFromAxisAngle(vec3(0, 0, 1), spinYaw),
+        undefined,
+        vec3(0, 0, 0),
+        vec3(0, 0, 6.0),
+      );
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+      if (session.getAutoAimTelemetry().firePermitted) sawPermittedSpin = true;
+    }
+    expect(sawPermittedSpin).toBe(true);
+    expect(shotsFired).toBeGreaterThan(beforeSpinShots);
+
+    // Case 7: Rotating Blue Outpost armor (`targetId = 111`, at (-3.10, -3.86, 0.35)) -> reliably permits fire & shoots!
+    // Move Blue 103 far away so Red 3 locks strictly onto Blue Outpost 111
+    fb.setRobotPoseDirect(103, vec3(12.0, 6.0, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setRobotPoseDirect(3, vec3(-7.0, -3.86, 0.28), quatFromAxisAngle(vec3(0, 0, 1), 0));
+    fb.setGimbalAngles(3, 0, 0.15);
+    const beforeOutpostShots = shotsFired;
+    let sawPermittedOutpost = false;
+    let lockedOutpost = false;
+    for (let i = 0; i < 45; i++) {
+      session.pushInput(idleInput(1, { firePrimary: true, fireSecondary: true }));
+      session.stepFrame(0.02);
+      const tel = session.getAutoAimTelemetry();
+      if (tel.lockedTargetId === 111) {
+        lockedOutpost = true;
+        if (tel.firePermitted) sawPermittedOutpost = true;
+      }
+    }
+    expect(lockedOutpost).toBe(true);
+    expect(sawPermittedOutpost).toBe(true);
+    expect(shotsFired).toBeGreaterThan(beforeOutpostShots);
+
+    session.dispose();
   });
 });

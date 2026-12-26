@@ -5,3 +5,4 @@ export * from './utils/customUiMath';
 export * from './utils/minimapMath';
 export * from './utils/robotRosterMeta';
 export * from './utils/matchEconomyAndBuffs';
+export * from './utils/autoAimFovFrame';

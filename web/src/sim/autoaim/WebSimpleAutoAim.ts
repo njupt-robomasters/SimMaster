@@ -32,9 +32,14 @@ import {
   type CombatTarget,
   type ProjectileAmmoType,
 } from '../combat/BallisticsEngine';
+import {
+  computeAutoAimProjection,
+  DEFAULT_AUTO_AIM_FOV_DEG,
+  normalizeAutoAimFovDeg,
+} from './AutoAimProjection';
 
 /** Official 4:3 Auto-Aim default horizontal FOV (`AppSettings.DefaultAutoAimFovDeg = 45°`). */
-export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = 45.0;
+export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = DEFAULT_AUTO_AIM_FOV_DEG;
 export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 32.0;
 export const WEB_AUTO_AIM_17MM_SPEED_MPS = 25.0;
 export const WEB_AUTO_AIM_42MM_SPEED_MPS = 15.0;
@@ -110,6 +115,8 @@ export interface WebAutoAimUpdateParams {
   minPitchRad: number;
   maxPitchRad: number;
   fovDeg?: number;
+  cameraVerticalFovDeg?: number;
+  viewportAspect?: number;
   maxRangeM?: number;
   mode?: AutoAimMode;
   targets: readonly CombatTarget[];
@@ -432,6 +439,17 @@ export class WebSimpleAutoAim {
     return this.lockedTargetId;
   }
 
+  /** Keeps idle telemetry synchronized immediately when user tunes `autoAimFovDeg`. */
+  setConfiguredFovDeg(fovDeg: number): void {
+    const normalized = normalizeAutoAimFovDeg(fovDeg);
+    if (this.lastTelemetry.fovDeg !== normalized) {
+      this.lastTelemetry = {
+        ...this.lastTelemetry,
+        fovDeg: normalized,
+      };
+    }
+  }
+
   release(): void {
     this.lockedTargetId = null;
     this.yawAxis = { angleRad: this.yawAxis.angleRad, velocityRadS: 0 };
@@ -444,7 +462,7 @@ export class WebSimpleAutoAim {
   }
 
   update(params: WebAutoAimUpdateParams): WebAutoAimUpdateResult {
-    const fovDeg = clamp(params.fovDeg ?? WEB_AUTO_AIM_DEFAULT_FOV_DEG, 10.0, 120.0);
+    const fovDeg = normalizeAutoAimFovDeg(params.fovDeg ?? WEB_AUTO_AIM_DEFAULT_FOV_DEG);
     const maxRangeM = Math.max(1.0, params.maxRangeM ?? WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M);
     const mode = params.mode ?? 'enemy';
 
@@ -510,8 +528,18 @@ export class WebSimpleAutoAim {
     }
     camRight = normalizeVec3(camRight);
     const camUp = crossVec3(camRight, camFwd);
-    const halfHTan = Math.tan(halfFovRad);
-    const halfVTan = 0.75 * halfHTan;
+    const hasViewportClip =
+      params.cameraVerticalFovDeg !== undefined &&
+      Number.isFinite(params.cameraVerticalFovDeg) &&
+      params.cameraVerticalFovDeg > 0 &&
+      params.viewportAspect !== undefined &&
+      Number.isFinite(params.viewportAspect) &&
+      params.viewportAspect > 0;
+    const projection = hasViewportClip
+      ? computeAutoAimProjection(fovDeg, params.cameraVerticalFovDeg!, params.viewportAspect!)
+      : null;
+    const halfHTan = projection ? projection.halfHorizontalTan : Math.tan(halfFovRad);
+    const halfVTan = projection ? projection.halfVerticalTan : 0.75 * Math.tan(halfFovRad);
 
     const ammoType: ProjectileAmmoType = params.isHeavy42mm ? '42mm' : '17mm';
     const settings = params.ballisticsSettings ?? DEFAULT_BALLISTICS_SETTINGS;
@@ -560,6 +588,8 @@ export class WebSimpleAutoAim {
         projectileSpeedMps: muzzleSpeedMps,
         ammoType,
         halfFovRad,
+        cameraVerticalFovDeg: hasViewportClip ? params.cameraVerticalFovDeg : undefined,
+        viewportAspect: hasViewportClip ? params.viewportAspect : undefined,
         minPitchRad: params.minPitchRad,
         maxPitchRad: params.maxPitchRad,
         targets: [target],
@@ -611,8 +641,8 @@ export class WebSimpleAutoAim {
     const best = pool[0];
     this.lockedTargetId = best.solution.targetId;
 
-    const maxSpeed = params.maxGimbalSpeedRadS ?? 14.0;
-    const maxAccel = params.maxGimbalAccelRadS2 ?? 95.0;
+    const maxSpeed = params.maxGimbalSpeedRadS ?? 18.0;
+    const maxAccel = params.maxGimbalAccelRadS2 ?? 120.0;
     const dt = clamp(params.dtSec, 0, 0.1);
 
     this.yawAxis = advanceGimbalAxis(
