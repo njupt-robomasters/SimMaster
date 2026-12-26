@@ -729,6 +729,9 @@ function cleanStaleEngineFiles(publishDir) {
     if (entry.name === 'runtime') continue;
     fs.rmSync(path.join(publishDir, entry.name), { recursive: true, force: true });
   }
+  // Native SimRender lives canonically under build/render/<rid>/out/ (and resources/runtime/render/
+  // when packaged); never keep a duplicate copy inside publish/runtime/render/.
+  fs.rmSync(path.join(publishDir, 'runtime', 'render'), { recursive: true, force: true });
 }
 
 function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
@@ -948,35 +951,6 @@ function buildSimRenderNative(opts) {
   return outDir;
 }
 
-function stageSimRenderRuntime(publishDir, opts) {
-  const { rid, platInfo } = opts;
-  const candidateDirs = [
-    path.join(RENDER_BUILD_ROOT, rid, 'out'),
-    path.join(RENDER_BUILD_ROOT, rid),
-    path.join(LEGACY_BACKEND_ARTIFACTS_ROOT, 'render', rid),
-    path.join(SIMRENDER_SRC_DIR, 'build', 'out', rid),
-  ];
-  const renderArtifactDir = candidateDirs.find((dir) => fs.existsSync(path.join(dir, platInfo.simRenderBin)));
-  if (!renderArtifactDir) {
-    return false;
-  }
-  const exeSrc = path.join(renderArtifactDir, platInfo.simRenderBin);
-  const renderDst = path.join(publishDir, 'runtime', 'render');
-  fs.mkdirSync(renderDst, { recursive: true });
-  syncFile(exeSrc, path.join(renderDst, platInfo.simRenderBin));
-  if (platInfo.isPosix && process.platform !== 'win32') {
-    fs.chmodSync(path.join(renderDst, platInfo.simRenderBin), 0o755);
-  }
-  for (const dll of ['dxcompiler.dll', 'dxil.dll']) {
-    const srcDll = path.join(renderArtifactDir, dll);
-    if (fs.existsSync(srcDll)) {
-      syncFile(srcDll, path.join(renderDst, dll));
-    }
-  }
-  console.log(`[build-engine] Staged runtime/render -> ${renderDst}`);
-  return true;
-}
-
 function stageSensorsRuntime(publishDir, platInfo) {
   if (!fs.existsSync(USBIP_ATTACH_SRC)) {
     throw new Error(`Missing sensor attach helper at ${USBIP_ATTACH_SRC}`);
@@ -1191,7 +1165,6 @@ async function main() {
       '--self-contained',
       opts.selfContained ? 'true' : 'false',
       '-p:PublishSingleFile=false',
-      '-p:PublishTrimmed=false',
       ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
       '-warnaserror',
       artifactsProp,
@@ -1212,7 +1185,6 @@ async function main() {
 
     stageSensorsRuntime(opts.publishDir, opts.platInfo);
     await stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
-    stageSimRenderRuntime(opts.publishDir, opts);
 
     console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);
   }

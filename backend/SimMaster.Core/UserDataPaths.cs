@@ -85,6 +85,7 @@ public sealed record UserDataPaths(
                     var grandParent = di.Parent.Parent.FullName;
                     if (Directory.Exists(Path.Combine(grandParent, "runtime", "render"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "renode"))
+                        || Directory.Exists(Path.Combine(grandParent, "runtime", "mujoco"))
                         || Directory.Exists(Path.Combine(grandParent, "app", "web"))
                         || Directory.Exists(Path.Combine(grandParent, "assets"))
                         || File.Exists(Path.Combine(grandParent, PlatformServices.Executable("SimMaster"))))
@@ -112,13 +113,24 @@ public sealed record UserDataPaths(
     public static string? FindSimRenderExecutable(string appRoot, string baseDir)
     {
         var exeName = PlatformServices.Executable("SimRender");
+        var normalizedBaseDir = Path.GetFullPath(baseDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var baseParent = string.IsNullOrEmpty(normalizedBaseDir)
+            ? null
+            : Directory.GetParent(normalizedBaseDir)?.FullName;
+
         var candidates = new List<string>
         {
             Path.Combine(appRoot, "runtime", "render", exeName),
-            Path.Combine(appRoot, "SimRender", exeName),
-            Path.Combine(baseDir, "SimRender", exeName),
-            Path.Combine(appRoot, exeName)
         };
+        if (!string.IsNullOrWhiteSpace(baseParent))
+        {
+            candidates.Add(Path.Combine(baseParent, "render", exeName));
+        }
+        candidates.Add(Path.Combine(baseDir, "runtime", "render", exeName));
+        candidates.Add(Path.Combine(appRoot, "SimRender", exeName));
+        candidates.Add(Path.Combine(baseDir, "SimRender", exeName));
+        candidates.Add(Path.Combine(appRoot, exeName));
 
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
         if (!string.IsNullOrWhiteSpace(repoRoot))
@@ -127,6 +139,8 @@ public sealed record UserDataPaths(
             var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
             var ridPrefix = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
             var rid = $"{ridPrefix}-{arch}";
+            candidates.Add(Path.Combine(repoRoot, "build", "render", rid, "out", exeName));
+            candidates.Add(Path.Combine(repoRoot, "build", "render", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "backend", ".artifacts", "render", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "backend", "SimRender", "build", "out", rid, exeName));
             candidates.Add(Path.Combine(repoRoot, "build", plat, "out", "runtime", "render", exeName));
