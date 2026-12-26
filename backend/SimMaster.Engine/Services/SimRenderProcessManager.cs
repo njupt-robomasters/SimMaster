@@ -1187,7 +1187,7 @@ public sealed class SimRenderProcessManager : IAsyncDisposable
         var tail = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "SimRender_*.log", maxBytes: 4096);
         if (!string.IsNullOrWhiteSpace(tail))
         {
-            foreach (var rawLine in tail.Split('\n').Reverse())
+            foreach (var rawLine in Enumerable.Reverse(tail.Split('\n')))
             {
                 var line = rawLine.Trim();
                 if (line.Contains("[FATAL]", StringComparison.OrdinalIgnoreCase)

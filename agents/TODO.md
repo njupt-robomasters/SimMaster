@@ -29,11 +29,10 @@
 - **目录收口规范**：全部编译产物统一进根目录 `build/{web,backend/<rid>,render/<rid>,desktop}`；桌面图标源码迁至 `desktop/resources/`；发布区严格对称 2 目录——`release/dist/`（纯净最新 `.zip` + `SHA256SUMS.txt`）与 `release/unpacked/`（`SimMaster-<ver>-web/` 与 `SimMaster-<ver>-<rid>/`，不自动删历史版）；`scripts/preview-server.mjs` 直接服务 `build/web/`（零冗余镜像层），`clean` 默认只清 `build/`、`clean --all` 清全量。
 - **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs` 直读 `build/web/`）→ **Wave 7D 第 2 波 `SimMaster-20261226-2143-1413c58`（零 `-dirty`）已真机实窗截图验收上线，并同步打包 `release/unpacked/SimMaster-20261226-2143-1413c58-{web,win-x64}` 与 `release/dist/*.zip` + `SHA256SUMS.txt`（Web 全量 + Desktop 26/26 + `.NET 8 Release` 0 警告 54/54 + 6 张实窗 PNG 目检 + 桌面免安装包冷启验机全绿）**
 - **Wave 7D 滚动交付总览（2026-12-26 实盘进度）**：
-  - `✅ Wave 1 (3392975) + Wave 2 (1413c58) 合计 24 路外置工作树 (WT-22..WT-35, WT-37..WT-43, WT-45..WT-47) 全部合入主线并通过真机实窗截图验收`
-  - `🔄 第 3 波收尾进行中（剩余 2 路 + 2 处实图顺手精修）`：
-    - **WT-36**：3V3 过洞收益规则手册查证与修复 + 7V7 默认出生排布对调（左前哨兵/左后重装/右前步兵3/右后步兵4）；
-    - **WT-44**：联机红方血条长条仅中间亮、两边缺失根查与修复；
-    - **Wave 3 实图目检顺带精修**：① 红牌罚下时准星不再显示误导性的 `已超限，锁定 440s`（仅真实超热/超速锁枪才显示）；② 顺查内联昵称栏首次输入自动建身份时是否也去掉「已创建身份」提示。
+  - `✅ Wave 1 (3392975) + Wave 2 (1413c58) + Wave 3 收尾 合计 27 路外置工作树 (WT-22..WT-48) 全部合入主线，0 残余工作树`：
+    - **WT-36**：① 查证官方 RMUL 2027 3V3 §3.3.5.2 原文（3V3 隧道仅 2 张卡无中间卡，3s 内过两卡即给 1.5× 冷却 60s，与 7V7 区别已补齐对照单测）；② 7V7 默认出生排布对调为左前哨兵(7/107)、左后重装(1/101)、右前步兵(3/103)、右后步兵(4/104)（前后端+UI 预览同步）；
+    - **WT-44**：根治 `three@0.175.0` WebGPU 联机红蓝机器人共享 `NodeBuilderState` 导致红方尾部 `LI01` 血条仅亮中间的 Bug（改双缓冲 `DataTexture` Ping-Pong + 逐车 `customProgramCacheKey` + 完整 `[0,1]` UV 校验，并同步加固头顶血条与基地/前哨动态贴图隔离）；
+    - **WT-48 & 云端 CI 修复**：补齐云端 CI 自动下载与缓存 **Portable MuJoCo 3.17.0**（校验官方 SHA-256）、红牌/阵亡准星不再显示误导性 `已超限，锁定 440s`、修复 `.NET 10` SDK `Span.Reverse` 歧义与 `pnpm-lock.yaml` 同步、全量 Git 历史作者统一为 `xzqiaochu <xzzhangqiaochu@163.com>`。
 - **最新阶段性全流程 QA 与 Wave 7C 全面收口清单（2026-12-26 实盘进度）**：
   - `✅ 全部 15 路外置工作树 (WT-7..WT-21) + 最终抛光已合入主线 (70383e4)，0 残余工作树`：
     - **Wave 7B 基线 (`8ee6c1c`)**：首屏拆包 (`-44.8%` 初始 JS，热刷新 HUD `263 ms` / 缓存切图 `112 ms`)、桌面端本地直读零「云端资源更新」、系统设置减脂与术语纠偏、静音零红底与 F5 保活、Cloudflare `_headers` + `v*` Tag CI（严守红线未打 Tag/未部署）、`app-icon.png` 与原版 `emblem.png` 物理隔离；
