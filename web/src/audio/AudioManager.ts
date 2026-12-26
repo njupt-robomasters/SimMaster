@@ -1,4 +1,6 @@
 import type { AssetManager } from '@/assets/AssetManager';
+import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
+import { alignBgmElement, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
 
 export type BgmTrackId = 'prep_3min' | 'match_loop' | 'robot_heart';
 export type CueTrackId = 'countdown_5s' | 'match_end';
@@ -301,6 +303,7 @@ export class AudioManager {
   private sfxGain: GainNode | null = null;
 
   private bgmElement: HTMLAudioElement | null = null;
+  private readonly roomAudio = new RoomAudioPlayback(this);
   private bgmSourceNode: MediaElementAudioSourceNode | null = null;
   private bgmFadeTimer: ReturnType<typeof setInterval> | null = null;
   private bgmFadeResolve: (() => void) | null = null;
@@ -345,13 +348,10 @@ export class AudioManager {
       const wasMuted = this.muted;
       this.muted = saved.muted;
       if (this.muted) {
-        this.bgmRequestToken += 1;
-        this.bgmLoadingToken = 0;
-        this.bgmLoadingTrack = null;
-        this.stopActiveCueOnly();
-        this.stopAllFallbackSfxElements();
+        this.cancelForMute();
       } else if (wasMuted) {
         this.applyGains();
+        this.roomAudio.refresh();
         void this.unlock();
         if (this.activeBgm) {
           this.resumeActiveBgmAfterUnmute();
@@ -361,6 +361,7 @@ export class AudioManager {
       }
     }
     this.applyGains();
+    this.roomAudio.refresh();
     this.emitState();
     return this.getState();
   }
@@ -379,6 +380,22 @@ export class AudioManager {
       unlocked: this.unlocked,
       activeBgm: this.activeBgm,
     };
+  }
+
+  setRoomAudioAnchor(anchor: RoomAudioAnchor | null): void {
+    this.roomAudio.setAnchor(anchor);
+  }
+
+  alignBgm(positionMs: number | null): void {
+    if (this.bgmElement) alignBgmElement(this.bgmElement, positionMs);
+  }
+
+  selectRoomBgm(track: BgmTrackId): void {
+    if (this.bgmPausedForMatchPause && this.activeBgm === track) {
+      this.resumeBgm();
+    } else if (!this.isBgmLoadInFlight(track)) {
+      void this.playBgm(track, { fadeMs: 0 });
+    }
   }
 
   onStateChange(listener: AudioStateListener): () => void {
@@ -403,21 +420,28 @@ export class AudioManager {
     const nextMuted = Boolean(muted);
     const wasMuted = this.muted;
     this.muted = nextMuted;
-    if (nextMuted) {
-      // Invalidate any in-flight async playBgm()/playCue() resolution so it cannot start after mute.
-      this.bgmRequestToken += 1;
-      this.bgmLoadingToken = 0;
-      this.bgmLoadingTrack = null;
-      this.stopActiveCueOnly();
-      this.stopAllFallbackSfxElements();
-    }
+    if (nextMuted) this.cancelForMute();
     this.persistAndApply(options?.persist ?? true);
+    if (wasMuted !== nextMuted) this.roomAudio.refresh();
     if (!nextMuted) {
       void this.unlock();
       if (wasMuted && this.activeBgm) {
         this.resumeActiveBgmAfterUnmute();
       }
     }
+  }
+
+  private cancelForMute(): void {
+    // Remember the newest request here. An older URL promise can still resolve after a stage change.
+    if (this.bgmLoadingTrack && this.bgmLoadingToken === this.bgmRequestToken) {
+      this.activeBgm = this.bgmLoadingTrack;
+      this.teardownBgmElement();
+    }
+    this.bgmRequestToken += 1;
+    this.bgmLoadingToken = 0;
+    this.bgmLoadingTrack = null;
+    this.stopActiveCueOnly();
+    this.stopAllFallbackSfxElements();
   }
 
   toggleMute(options?: AudioMutationOptions): boolean {
@@ -505,6 +529,7 @@ export class AudioManager {
       }
       this.unlocked = ctx.state === 'running';
       this.applyGains();
+      if (this.unlocked) this.roomAudio.refresh();
       if (this.unlocked && !this.muted && this.activeBgm && !this.bgmPausedForMatchPause) {
         if (this.bgmElement) {
           this.bgmElement.muted = false;
@@ -664,7 +689,7 @@ export class AudioManager {
       return false;
     }
 
-    if (this.activeBgm === trackId && this.bgmElement && !this.bgmElement.paused) {
+    if (this.activeBgm === trackId && this.bgmElement && !this.bgmElement.paused && this.bgmFadeTimer === null) {
       this.bgmElement.muted = false;
       this.activeBgmLoop = loop;
       return true;
@@ -673,6 +698,7 @@ export class AudioManager {
     const token = ++this.bgmRequestToken;
     this.bgmLoadingToken = token;
     this.bgmLoadingTrack = trackId;
+    this.activeBgmLoop = loop;
     const fadeMs = Math.max(0, options.fadeMs ?? 450);
 
     try {
@@ -682,13 +708,6 @@ export class AudioManager {
         this.teardownBgmElement();
       }
 
-      if (this.muted) {
-        this.teardownBgmElement();
-        this.activeBgm = trackId;
-        this.activeBgmLoop = loop;
-        this.emitState();
-        return false;
-      }
       if (token !== this.bgmRequestToken) return false;
       if (typeof Audio === 'undefined') {
         this.activeBgm = trackId;
@@ -698,17 +717,11 @@ export class AudioManager {
       }
 
       const url = await this.resolveUrl(track);
-      if (this.muted) {
-        this.teardownBgmElement();
-        this.activeBgm = trackId;
-        this.activeBgmLoop = loop;
-        this.emitState();
-        return false;
-      }
       if (token !== this.bgmRequestToken) return false;
 
       const el = new Audio(url);
       el.loop = loop;
+      el.preservesPitch = true;
       el.preload = 'auto';
       el.muted = false;
 
@@ -743,6 +756,10 @@ export class AudioManager {
       this.bgmElement = el;
       this.activeBgm = trackId;
       this.activeBgmLoop = loop;
+      this.roomAudio.refresh();
+      el.addEventListener?.('loadedmetadata', () => {
+        if (this.bgmElement === el) this.roomAudio.refresh();
+      }, { once: true });
       this.emitState();
 
       if (this.muted || token !== this.bgmRequestToken) {
@@ -780,6 +797,8 @@ export class AudioManager {
 
   private stopBgmInternal(fadeMs = 250): void {
     this.bgmRequestToken += 1;
+    this.bgmLoadingToken = 0;
+    this.bgmLoadingTrack = null;
     const el = this.bgmElement;
     this.activeBgm = null;
     this.emitState();
@@ -793,7 +812,7 @@ export class AudioManager {
   }
 
   /** Pauses active BGM in place (for MatchStage.Paused) without switching tracks. */
-  pauseBgm(): void {
+  pauseBgm(positionMs?: number): void {
     this.pendingCueSequenceToken += 1;
     this.stopActiveCueOnly();
     this.bgmRequestToken += 1;
@@ -807,6 +826,10 @@ export class AudioManager {
       } catch {
         // Ignore.
       }
+    }
+    const duration = this.bgmElement?.duration;
+    if (this.bgmElement && duration && Number.isFinite(duration) && positionMs !== undefined) {
+      this.bgmElement.currentTime = (positionMs / 1000) % duration;
     }
   }
 
@@ -1082,9 +1105,9 @@ export class AudioManager {
    * Plays an official SFX cue (`countdown_5s`, `match_end`) from AssetManager and resolves
    * ONLY AFTER playback finishes (or is cancelled/muted). Zero synthesized fallback.
    */
-  playCue(cueId: CueTrackId): Promise<boolean> {
+  playCue(cueId: CueTrackId, cursor?: CueCursor): Promise<boolean> {
     this.stopActiveCueOnly();
-    const promise = this.playCueInternal(cueId);
+    const promise = this.playCueInternal(cueId, cursor);
     if (this.activeCueId === cueId) {
       this.activeCuePromise = promise;
     }
@@ -1160,9 +1183,9 @@ export class AudioManager {
     return this.playBgmInternal(nextBgm, options);
   }
 
-  private async playCueInternal(cueId: CueTrackId): Promise<boolean> {
+  private async playCueInternal(cueId: CueTrackId, cursor?: CueCursor): Promise<boolean> {
     const token = ++this.cueRequestToken;
-    if (this.muted || this.sfxVolume <= 0) return false;
+    if (this.muted || (!cursor && this.sfxVolume <= 0)) return false;
 
     this.activeCueId = cueId;
     const clearCueRef = () => {
@@ -1181,12 +1204,17 @@ export class AudioManager {
         void ctx.resume().catch(() => {});
       }
       const buffer = await this.loadDecodedBuffer(ctx, cueId, track);
-      if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+      if (this.muted || token !== this.cueRequestToken) {
         clearCueRef();
         return false;
       }
 
       if (buffer) {
+        const offset = cursor?.(buffer.duration) ?? 0;
+        if (offset >= buffer.duration || this.sfxVolume <= 0) {
+          clearCueRef();
+          return true;
+        }
         if (ctx.state !== 'running' || this.ctx !== ctx) {
           clearCueRef();
           return false;
@@ -1202,7 +1230,7 @@ export class AudioManager {
               typeof buffer.duration === 'number' && Number.isFinite(buffer.duration) && buffer.duration > 0
                 ? buffer.duration
                 : 0.5;
-            const fallbackMs = Math.max(50, Math.ceil(durationSec * 1000) + 120);
+            const fallbackMs = Math.max(50, Math.ceil((durationSec - offset) * 1000) + 120);
             let timer: ReturnType<typeof setTimeout> | null = null;
 
             const stopAndDisconnect = () => {
@@ -1244,7 +1272,7 @@ export class AudioManager {
               stopAndDisconnect();
               finish(true);
             }, fallbackMs);
-            source.start(0);
+            source.start(0, offset);
           });
         } catch {
           // Fall through to HTMLAudioElement playback of the official MP3 asset.
@@ -1255,7 +1283,7 @@ export class AudioManager {
     if (typeof Audio !== 'undefined' && this.assetManager) {
       try {
         const url = await this.assetManager.getObjectUrl(track.path);
-        if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
+        if (this.muted || (!cursor && this.sfxVolume <= 0) || token !== this.cueRequestToken) {
           clearCueRef();
           return false;
         }
@@ -1275,6 +1303,7 @@ export class AudioManager {
               if (typeof el.removeEventListener === 'function') {
                 el.removeEventListener('ended', onEnded);
                 el.removeEventListener('error', onError);
+                el.removeEventListener('loadedmetadata', play);
               }
               try {
                 el.onended = null;
@@ -1314,8 +1343,15 @@ export class AudioManager {
               el.onerror = onError;
             }
 
-            void Promise.resolve(el.play())
-              .then(() => {
+            const play = () => {
+              if (settled) return;
+              const offset = cursor?.(el.duration) ?? 0;
+              if (offset >= el.duration || this.sfxVolume <= 0) {
+                finish(true);
+                return;
+              }
+              if (offset > 0) el.currentTime = offset;
+              void Promise.resolve(el.play()).then(() => {
                 if (settled) return;
                 if (this.muted || this.sfxVolume <= 0 || token !== this.cueRequestToken) {
                   this.activeCueCancel?.();
@@ -1335,14 +1371,19 @@ export class AudioManager {
                   finish(true);
                 };
                 if (durSec > 0) {
-                  fallbackTimer = setTimeout(onFallbackTimeout, Math.ceil(durSec * 1000) + 250);
+                  fallbackTimer = setTimeout(onFallbackTimeout, Math.ceil((durSec - offset) * 1000) + 250);
                 } else if (typeof el.addEventListener !== 'function') {
                   fallbackTimer = setTimeout(onFallbackTimeout, 120);
                 }
-              })
-              .catch(() => {
+              }).catch(() => {
                 finish(false);
               });
+            };
+            if (cursor && !Number.isFinite(el.duration) && typeof el.addEventListener === 'function') {
+              el.addEventListener('loadedmetadata', play, { once: true });
+            } else {
+              play();
+            }
           });
         }
       } catch {
@@ -1364,6 +1405,7 @@ export class AudioManager {
   }
 
   dispose(): void {
+    this.roomAudio.setAnchor(null);
     this.uninstallUnlock?.();
     this.stopCue();
     this.stopAllFallbackSfxElements();

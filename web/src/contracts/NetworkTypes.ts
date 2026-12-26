@@ -48,10 +48,18 @@ export interface RoomMemberView {
   rttMs: number;
   /** True if peer's client has local engine / MCU capability */
   hasLocalEngine: boolean;
-  /** True if this member is the immutable original room creator (bound to publicPlayerId) */
+  /** Owns the room permanently, including while a temporary host is serving. */
   isOriginalOwner?: boolean;
   /** True if this member is currently serving as the authoritative acting host */
   isActingHost?: boolean;
+}
+
+export function canReceiveHostTransfer(member: RoomMemberView, selfPeerId: string): boolean {
+  return Boolean(
+    member.peerId && member.peerId !== selfPeerId && member.publicPlayerId &&
+    member.isOnline && member.isVerifiedIdentity &&
+    !member.isOwner && !member.isActingHost && !member.isOriginalOwner,
+  );
 }
 
 export type HostMigrationStatus =
@@ -62,9 +70,9 @@ export type HostMigrationStatus =
   | 'degraded-partial-mesh';
 
 export interface HostMigrationSnapshot {
-  /** Immutable cryptographic publicPlayerId of the player who created the room */
+  /** Permanent owner's publicPlayerId. Only the permanent owner can transfer this role. */
   originalHostPublicId: string | null;
-  /** Current or last-known WebRTC peerId of the original room creator */
+  /** Verified WebRTC peerId of the permanent owner when connected. */
   originalHostPeerId: string | null;
   /** WebRTC peerId of the peer currently serving as authoritative host */
   actingHostPeerId: string | null;
@@ -83,6 +91,7 @@ export interface HostMigrationSnapshot {
 export type HostMigrationEventKind =
   | 'election-started'
   | 'host-migrated'
+  | 'host-transferred'
   | 'degraded-partial-mesh'
   | 'owner-return-started'
   | 'owner-return-completed'
@@ -91,6 +100,7 @@ export type HostMigrationEventKind =
 
 export interface HostMigrationEvent {
   kind: HostMigrationEventKind;
+  previousHostPeerId?: string;
   authorityEpoch: number;
   actingHostPeerId: string | null;
   actingHostPublicId: string | null;

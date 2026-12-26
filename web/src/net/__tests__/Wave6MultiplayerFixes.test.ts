@@ -749,6 +749,65 @@ describe('P1-1: Ch1 vs Ch3 Join Race Resilience', () => {
 // ============================================================================
 
 describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync & Bidirectional Version Codes', () => {
+  it('announces permanent transfer once per role and prevents a refreshed former owner reclaiming it', async () => {
+    const hub = createMockBroadcastChannelHub();
+    const clients: UnifiedMultiplayerManager[] = [];
+    async function client(name: string, identityService = new IdentityService({ storage: new MemoryStorage() })) {
+      if (!identityService.getIdentity()) await identityService.createIdentity(name);
+      const manager = new UnifiedMultiplayerManager({
+        identityService, localEngineClient: new LocalEngineClient(), webrtcStrategyLoader: blockedWebRtcLoader,
+        enableBroadcastChannel: true, BroadcastChannelImpl: hub, hostMigrationConfig: { enableTimers: false },
+      });
+      clients.push(manager);
+      const messages: string[] = [];
+      manager.onHostMigrationEvent((event) => {
+        const toast = formatHostMigrationToastZh(event, manager.getSnapshot().members, { selfPeerId: manager.getSelfPeerId() });
+        if (toast) messages.push(toast.message);
+      });
+      return { manager, identityService, messages };
+    }
+    const roomCode = '567812';
+    try {
+      const first = await client('First');
+      const second = await client('Second');
+      const third = await client('Third');
+      await first.manager.hostRoom({ roomName: 'Host', roomCode, arenaId: 'rmuc2027_7v7', venueId: 'default_studio', broadcastInLobby: false });
+      await second.manager.joinRoomByCode(roomCode);
+      await third.manager.joinRoomByCode(roomCode);
+      await vi.waitFor(() => expect(first.manager.getSnapshot().members.filter((m) => m.isVerifiedIdentity)).toHaveLength(3));
+      const target = second.manager.getSelfPeerId();
+      const ownerId = second.identityService.getIdentity()!.publicPlayerId;
+      expect(first.manager.setMemberAdmin(target, true)).toBe(true);
+      expect(second.manager.transferHost(third.manager.getSelfPeerId())).toBe(false);
+      expect(first.manager.transferHost(first.manager.getSelfPeerId())).toBe(false);
+      expect(first.manager.transferHost(target)).toBe(true);
+      await vi.waitFor(() => {
+        for (const manager of clients) {
+          expect(manager.getHostMigrationSnapshot()).toMatchObject({
+            originalHostPublicId: ownerId, originalHostPeerId: target, actingHostPeerId: target,
+            authorityEpoch: 2, status: 'normal',
+          });
+          expect(manager.getSnapshot().members.filter((m) => m.isOriginalOwner).map((m) => m.peerId)).toEqual([target]);
+          expect(manager.getSnapshot().members.find((m) => m.peerId === first.manager.getSelfPeerId()))
+            .toMatchObject({ isOwner: false, isAdmin: true, isOriginalOwner: false });
+        }
+      });
+      expect(first.messages).toEqual(['已将房主权限移交至 Second']);
+      expect(second.messages).toEqual(['你已接任房主']);
+      expect(third.messages).toEqual(['Second 已接任房主']);
+      await first.manager.leaveRoom();
+      const rejoined = await client('First', first.identityService);
+      await rejoined.manager.joinRoomByCode(roomCode);
+      await vi.waitFor(() => expect(rejoined.manager.getHostMigrationSnapshot().originalHostPublicId).toBe(ownerId));
+      expect(rejoined.manager.getHostMigrationController().isLocalOriginalOwner()).toBe(false);
+      expect(rejoined.manager.getSnapshot().isHost).toBe(false);
+      expect(second.manager.getSnapshot().isHost).toBe(true);
+      expect(rejoined.messages).toEqual([]);
+    } finally {
+      for (const manager of clients.reverse()) await manager.dispose();
+    }
+  });
+
   it('supports setReady, seatEligibility gate, setMemberAdmin, admin kickMember, and transferHost end-to-end', async () => {
     const MockBc = createMockBroadcastChannelHub();
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
@@ -803,6 +862,21 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
 
     // Host grants admin to adminMgr -> adminMgr kicks memberMgr via Ch3 RoomCommand.KICK_MEMBER!
     const adminPeerId = hostMgr.getSnapshot().members.find((m) => m.publicPlayerId === adminId.publicPlayerId)!.peerId;
+    bindMultiplayerStoreSync(adminMgr);
+    const selfNotice = () => useAppStore.getState().toastNotifications
+      .filter((toast) => toast.dedupeKey === 'room:self-admin').map((toast) => toast.message);
+    expect(selfNotice()).toEqual([]);
+    expect(hostMgr.setMemberAdmin(memberOnHost!.peerId, true)).toBe(true);
+    await vi.waitFor(() => expect(adminMgr.getSnapshot().members.find((m) => m.peerId === memberOnHost!.peerId)?.isAdmin).toBe(true));
+    expect(selfNotice()).toEqual([]);
+    expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['房主已将你设为管理员']));
+    expect(hostMgr.revokeAllAdmins()).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['你的管理员权限已被撤销']));
+    expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['房主已将你设为管理员']));
+    expect(hostMgr.setMemberAdmin(adminPeerId, false)).toBe(true);
+    await vi.waitFor(() => expect(selfNotice()).toEqual(['你的管理员权限已被撤销']));
     expect(hostMgr.setMemberAdmin(adminPeerId, true)).toBe(true);
     await new Promise((r) => setTimeout(r, 50));
 
@@ -817,10 +891,12 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
     expect(memberMgr.getSnapshot().lastError).toBe('MEMBERSHIP_ENDED_KICKED');
 
     // Host transfers ownership to adminMgr -> adminMgr becomes new host at epoch 2!
+    useAppStore.setState({ toastNotifications: [] });
     expect(hostMgr.transferHost(adminPeerId)).toBe(true);
     await new Promise((r) => setTimeout(r, 70));
 
     expect(adminMgr.getSnapshot().isHost).toBe(true);
+    expect(selfNotice()).toEqual([]);
     expect(hostMgr.getSnapshot().isHost).toBe(false);
     expect(adminMgr.getHostMigrationSnapshot().authorityEpoch).toBe(2);
     expect(adminMgr.getSnapshot().members.find((m) => m.publicPlayerId === hostId.publicPlayerId)?.isOwner).toBe(false);
@@ -1400,6 +1476,17 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     );
     expect(zhOwnerReturnOk?.kind).toBe('success');
     expect(zhOwnerReturnOk?.message).toBe('原房主已重连并恢复房主权限');
+
+    const proxyTransfer: HostMigrationEvent = {
+      ...baseEvt, kind: 'host-transferred', previousHostPeerId: 'old', message: 'Transfer',
+    };
+    expect(formatHostMigrationToastZh(proxyTransfer, sampleMembers, { selfPeerId: 'old' })?.message)
+      .toBe('已将代理房主权限移交至 ' + sampleMembers[0].displayName);
+    expect(formatHostMigrationToastZh(proxyTransfer, sampleMembers, { selfPeerId: baseEvt.actingHostPeerId })?.message)
+      .toBe('你已接任代理房主');
+    expect(formatHostMigrationToastZh(proxyTransfer, sampleMembers, { selfPeerId: 'third' })?.message)
+      .toBe(sampleMembers[0].displayName + ' 已接任代理房主');
+    expect(formatHostMigrationToastZh({ ...baseEvt, kind: 'owner-return-started', message: 'Started' })).toBeNull();
 
     const zhOwnerReturnRej = formatHostMigrationToastZh(
       { ...baseEvt, kind: 'owner-return-rejected', message: 'Rejected owner return proof from peer-evil' },

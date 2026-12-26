@@ -32,10 +32,9 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
   };
 
   const handleTestBgm = () => {
+    // The unlock path resumes the selected track while respecting match pauses and cue sequencing.
     audioManager.setBgmVolume(audioConfig.bgmVolume);
     audioManager.setMuted(!audioConfig.enabled);
-    if (!audioConfig.enabled || audioConfig.bgmVolume <= 0) return;
-    void audioManager.playBgm(audioManager.getState().activeBgm ?? 'robot_heart', { fadeMs: 0 });
   };
 
   return (

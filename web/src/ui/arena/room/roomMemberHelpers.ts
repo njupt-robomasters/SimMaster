@@ -41,9 +41,12 @@ export function formatMemberDisplayUid(
   return member.peerId;
 }
 
-/**
- * True when a member holds room-host authority (owner, immutable original owner, or active acting host).
- */
+/** RoomMeta also flags an acting host as owner because it carries the room authority. */
+export function isTemporaryRoomHost(member: RoomMemberView, actingHostPeerId?: string | null): boolean {
+  return Boolean((member.isActingHost || member.peerId === actingHostPeerId) &&
+    (member.isOriginalOwner === false || !member.isOwner));
+}
+
 export function isProtectedRoomAuthority(
   member: RoomMemberView,
   options?: Pick<BatchMemberSelectorOptions, 'actingHostPeerId'>,

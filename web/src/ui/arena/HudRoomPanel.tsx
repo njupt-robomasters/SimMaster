@@ -5,6 +5,7 @@ import {
   DEFAULT_RED_3V3_FORMATION,
   assign3v3FormationSlotWithSwap,
   assignFormationSlotWithSwap,
+  canReceiveHostTransfer,
   createDefaultTeamFormation,
   formations3v3Equal,
   getDefaultLobbyRulesForMode,
@@ -556,21 +557,11 @@ export function HudRoomPanel({
   };
 
   const handleTransferHost = (peerId: string) => {
-    if (!(isLocalHost || isLocalActingHost)) return;
+    if (!currentRoom || !(isLocalHost || isLocalActingHost)) return;
     const target = effectiveMembers.find((m) => m.peerId === peerId);
-    if (!target || !target.isOnline || target.peerId === selfPeerId) return;
-    if (roomMembers.length > 0) {
-      setRoomMembers(roomMembers.map((m) =>
-        m.peerId === peerId ? { ...m, isOwner: true, isOriginalOwner: true, isActingHost: true, isAdmin: true }
-          : (m.isOwner || m.peerId === selfPeerId) ? { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false, isAdmin: true }
-            : { ...m, isOwner: false, isOriginalOwner: false, isActingHost: false }
-      ));
-    }
-    if (currentRoom) setCurrentRoom({ ...currentRoom, hostName: target.displayName });
-    simMasterRuntime?.multiplayer?.transferHost?.(peerId);
-    onTransferHost?.(peerId);
-    syncRulesToCommands({ ...lobbyRules });
-    pushToast('success', `已将房主权限移交至 ${target.displayName}`);
+    if (!target || !canReceiveHostTransfer(target, selfPeerId) || peerId === actingHostPeerId) return;
+    const accepted = commands.transferHost ? commands.transferHost(peerId) : activeMultiplayer.transferHost(peerId);
+    if (accepted) onTransferHost?.(peerId);
   };
 
   const handleKickMember = (peerId: string) => {
@@ -622,7 +613,9 @@ export function HudRoomPanel({
     if (roomMembers.length > 0) {
       setRoomMembers(roomMembers.map((m) => (targetSet.has(m.peerId) ? { ...m, isAdmin: false } : m)));
     }
-    if (commands.setMemberAdmin) {
+    if (commands.revokeAllAdmins) {
+      void commands.revokeAllAdmins();
+    } else if (commands.setMemberAdmin) {
       for (const peerId of targetIds) void commands.setMemberAdmin(peerId, false);
     } else {
       simMasterRuntime?.multiplayer?.revokeAllAdmins?.();
@@ -740,7 +733,7 @@ export function HudRoomPanel({
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              isError ? 'bg-[#E63946]' : 'bg-[#F4A261] animate-pulse'
+              isError ? 'bg-[#E63946]' : 'bg-[#38BDF8] animate-pulse'
             }`}
           />
           <span className="leading-snug">{errorDetail}</span>
@@ -764,7 +757,7 @@ export function HudRoomPanel({
   const popoverContent = expanded ? (
     <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
       style={{ top: anchorPos.top, left: anchorPos.left, width: 460, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}>
-      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={migration.isMigrated ? SM_THEME.amber : SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
+      <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
         <RoomPopoverHeader
           activeTab={activeTab} onTabChange={setActiveTab}
           onClose={() => setExpanded(false)}
@@ -776,6 +769,7 @@ export function HudRoomPanel({
             <div className="space-y-2">
               <RoomMembersAndAdminsSection
                 members={effectiveMembers} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
+                isMigrated={migration.isMigrated}
                 isLocalHost={isLocalHost || isLocalActingHost} isLocalAdmin={isLocalAdmin}
                 showAuthoritySection={Boolean(currentRoom)}
                 linkBadges={topologyModel.linkBadges} remarkDraft={remarkDraft}
@@ -817,7 +811,7 @@ export function HudRoomPanel({
   return (
     <div ref={triggerRef} style={containerStyle} className={`pointer-events-none flex flex-col items-start gap-1.5 select-none ${className}`} data-hud-room-panel>
       <RoomCapsuleTrigger
-        expanded={expanded} isMigrated={migration.isMigrated} hasRoom={Boolean(currentRoom)}
+        expanded={expanded} canManageRoom={canManageRoom} hasRoom={Boolean(currentRoom)}
         capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
         playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
         onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}

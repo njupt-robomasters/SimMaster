@@ -232,6 +232,10 @@ export async function applyInboundHostClaim(
   if (!fromPeerId || !isValidEpoch(msg.authorityEpoch) || (msg.claimedByPeerId && msg.claimedByPeerId !== fromPeerId)) return;
   if (msg.authorityEpoch < state.authorityEpoch) return;
   if (msg.checkpoint !== undefined && !isValidCheckpointShape(msg.checkpoint)) return;
+  // A voluntary claim only confirms the old host's Ch3 handover. It never grants authority by itself.
+  if (msg.transferKind === 'voluntary-transfer') return;
+  if (msg.transferKind !== undefined && msg.transferKind !== 'owner-return') return;
+  if (msg.transferKind === 'owner-return' && (!msg.ownerProof || msg.claimedByPublicId !== state.originalHostPublicId)) return;
 
   const isLocalActing = () => state.active && state.actingHostPeerId === state.selfPeerId;
   const remoteUnreachable = Array.isArray(msg.unreachablePeerIds)
@@ -348,6 +352,7 @@ export async function applyInboundHostClaim(
   const hostOrEpochChanged =
     msg.authorityEpoch > state.authorityEpoch ||
     (state.actingHostPeerId !== null && state.actingHostPeerId !== fromPeerId);
+  if (!hostOrEpochChanged && msg.checkpoint && msg.checkpoint.seq <= state.checkpointSeq) return;
   Object.assign(state, {
     authorityEpoch: msg.authorityEpoch, actingHostPeerId: fromPeerId, actingHostPublicId: msg.claimedByPublicId,
     status: msg.status, unreachablePeerIds: [...remoteUnreachable], lastHostHeartbeatMs: now,
@@ -385,9 +390,10 @@ export async function applyInboundHostClaim(
     state.checkpointSeq = 0;
   }
 
+  if (!hostOrEpochChanged) return;
   const eventKind =
     msg.status === 'degraded-partial-mesh' ? 'degraded-partial-mesh'
-      : msg.claimedByPublicId === state.originalHostPublicId ? 'owner-return-completed' : 'host-migrated';
+      : msg.ownerProof && ownerCheck.verifiedOwnerClaim ? 'owner-return-completed' : 'host-migrated';
   ops.emitEvent(eventKind, msg.reason || `Acting host switched to ${msg.claimedByPublicId || fromPeerId} (epoch ${msg.authorityEpoch})`);
 }
 
@@ -638,6 +644,7 @@ export class OwnerReturnVerifier {
       3,
       {
         type: 'host_handover_snapshot',
+        transferKind: 'owner-return',
         authorityEpoch: nextEpoch,
         targetOwnerPeerId: fromPeerId,
         targetOwnerPublicId: state.originalHostPublicId,
@@ -648,8 +655,9 @@ export class OwnerReturnVerifier {
       },
       fromPeerId,
     );
-    ops.callbacks.applyCheckpointState(cloneCheckpoint(handoverCheckpoint));
     ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+    ops.callbacks.applyCheckpointState(cloneCheckpoint(handoverCheckpoint));
+    ops.emitEvent('owner-return-completed', `Verified owner resumed authority at epoch ${nextEpoch}.`);
   }
 
   handleHandoverSnapshot(
@@ -660,14 +668,15 @@ export class OwnerReturnVerifier {
   ): void {
     const identity = ops.callbacks.getLocalIdentity();
     if (!identity || !isValidEpoch(msg.authorityEpoch) || !isValidCheckpointShape(msg.checkpoint)) return;
+    if (fromPeerId !== state.actingHostPeerId && fromPeerId !== state.ownerReturnRequestedToPeerId) return;
+    if (!fromPeerId || msg.fromActingHostPeerId !== fromPeerId || msg.targetOwnerPeerId !== state.selfPeerId) return;
     if (
-      state.actingHostPeerId !== null &&
-      fromPeerId !== state.actingHostPeerId &&
-      fromPeerId !== state.ownerReturnRequestedToPeerId
-    ) {
-      return;
-    }
-    if (msg.targetOwnerPublicId !== identity.publicPlayerId) return;
+      msg.ownerProof?.proof?.publicPlayerId !== identity.publicPlayerId ||
+      msg.targetOwnerPublicId !== identity.publicPlayerId ||
+      state.originalHostPublicId !== identity.publicPlayerId
+    ) return;
+    if (msg.checkpoint.roomCode !== state.roomCode || msg.checkpoint.authorityEpoch !== msg.authorityEpoch) return;
+    if (msg.checkpoint.roomId !== state.roomId && state.roomId !== `room_${state.roomCode}`) return;
     if (msg.authorityEpoch <= state.authorityEpoch && state.authorityEpoch > 0) return;
 
     const now = this.nowFn();
@@ -752,6 +761,7 @@ export class OwnerReturnVerifier {
     ops.emitEvent('owner-return-completed', reason);
     ops.sendControl(3, {
       type: 'host_claim',
+      transferKind: 'owner-return',
       claimedByPeerId: state.selfPeerId,
       claimedByPublicId: identity.publicPlayerId,
       originalHostPublicId: identity.publicPlayerId,

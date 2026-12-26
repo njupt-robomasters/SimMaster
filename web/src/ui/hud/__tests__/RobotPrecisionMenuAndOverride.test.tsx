@@ -2,7 +2,8 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RenderStats, SimPerformanceStats } from '@/contracts';
+import type { RenderStats, RoomMemberView, SimPerformanceStats } from '@/contracts';
+import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
 import { RefereeEngine2027 } from '@/sim';
 import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { TabMatchStatsModal } from '../overlays/TabMatchStatsModal';
@@ -66,6 +67,41 @@ afterEach(() => {
 });
 
 describe('RobotPrecisionRefereeMenu & Custom Performance Override HUD Hiding', () => {
+  it('offers a peer-bound transfer only for an online verified player when an owner or temporary host is viewing', () => {
+    const meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
+    const ref = new RefereeEngine2027('rmuc2027_7v7');
+    const unit = { ...ref.getSnapshot().robots.find((r) => r.robotId === 3)!, isOnline: true };
+    const target: RoomMemberView = {
+      peerId: 'guest', publicPlayerId: 'guest-id', displayName: 'Guest', role: 0, robotId: 3,
+      profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: true, isOnline: true,
+      isVerifiedIdentity: true, connectionPath: 'lan-direct', rttMs: 12, hasLocalEngine: false,
+    };
+    const local = { ...target, peerId: 'local', publicPlayerId: 'local-id', role: 1, robotId: 0, isOwner: true };
+    const action = vi.fn();
+    const close = vi.fn();
+    const render = (viewer: RoomMemberView, player = target) => {
+      const members = buildHudMembersByRobotId({
+        members: [viewer, player], localPublicPlayerId: viewer.publicPlayerId,
+      });
+      return <RobotPrecisionRefereeMenu ctxMenu={{ meta, pos: { left: 0, top: 0 } }} unit={unit}
+        member={members.get(3)} onClose={close} onMemberAction={action} />;
+    };
+    const el = mount(render(local));
+    const button = () => el.querySelector<HTMLButtonElement>('[data-member-action="transfer-host"]');
+    expect(button()?.textContent).toBe('移交房主');
+    act(() => button()!.click());
+    expect(action).toHaveBeenCalledWith('transfer-host', 3, 'guest');
+    expect(close).toHaveBeenCalledOnce();
+    act(() => root!.render(render({ ...local, isActingHost: true, isOriginalOwner: false })));
+    expect(button()).not.toBeNull();
+    act(() => root!.render(render({ ...local, isOwner: false })));
+    expect(button()).toBeNull();
+    for (const change of [{ isOnline: false }, { isVerifiedIdentity: false }, { isOriginalOwner: true }, { role: 1 }]) {
+      act(() => root!.render(render(local, { ...target, ...change })));
+      expect(button()).toBeNull();
+    }
+  });
+
   it('renders 5 direct numeric inputs with ZERO ± buttons, commits exact values via Enter / apply button without duplicate calls, and syncs live values', () => {
     const ref = new RefereeEngine2027('rmuc2027_7v7');
     const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;

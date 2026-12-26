@@ -1,12 +1,16 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 MP-3 和 MP-5 权限通知与房间状态
+
+- 按同房、同连接、已验证的本地成员权限变化通知当事人，排除初次入房和房主交接。房主、代理与管理员文字统一 `#E09F5A`，成员 `#9EB5CE`，代理接管使用蓝框和在线绿点。类型检查通过，联机指令及 HUD 定向 28/28，待成品联调。
+
 ## 2026-12-27 MP-6 联机诊断阶段记录
 
-- 共用 NAT 探测器和异步结果，联网只发送类型与统计数。按同一 UDP 地址、端口和传输实例比较多台 STUN。四端测试覆盖成员增量、房主迁移与大厅统计。分支定向 Web 套件分别 25/25、59/59、84/84，C# Release 跨端向量 4/4。三种配置模式下 STUN 置顶，新增诊断与悬停提示。整合成品验收待补。
+- 共用 NAT 探测器和异步结果，联网只发送类型与统计数。按同一 UDP 地址、端口和传输实例比较多台 STUN。四端测试覆盖成员增量、房主迁移与大厅统计。分支定向 Web 套件分别 25/25、59/59、84/84，C# Release 跨端向量 4/4。Chrome 成品三种模式下 STUN 位置一致，3/3 返回反射地址，107～118 ms，端口遮蔽时显示待定，成员行与悬停溢出 0 px。目检 `tmp/mp7-qa/run-2-XBJ3dw/contact.jpg`。
 
 ## 2026-12-27 MP-7 跨网连接阶段记录
 
-- `2cf7c9b`、`4992024` 补齐 MQTT 晚到候选和完成列表重发、连接超时分段、失败诊断、TURN 重启与局中续期。5 个相关套件 30/30，含双向仅 srflx 可达且首次晚到候选和完成帧均丢失、重试切换 relay、离房时丢弃异步续期。预览站凭据接口实测 503 TURN_NOT_CONFIGURED，双机实网及成品验收待补。
+- `2cf7c9b`、`4992024`、`1400766` 补齐 MQTT 晚到候选和完成列表重发、连接超时分段、失败诊断、TURN 重启与局中续期。5 个相关套件 30/30，含双向仅 srflx 可达且首次晚到候选和完成帧均丢失、重试切换 relay、离房时丢弃异步续期。禁用 BroadcastChannel 的三独立 Chrome 同机 WebRTC 实测 24 条通道全开，客机单发三端各记录一枚，红 3 血量 200 → 180。目检 `tmp/mp7-qa/run-3-v2jS4m/contact.jpg`。预览站凭据接口实测 503 TURN_NOT_CONFIGURED，双机实网待补。
 
 > 各领域按主题整理的完整历史归档见：[render](render/archive/2026-12-migration-and-rt-polish.md) · [physics](physics/archive/2026-12-sim-referee-and-audio-parity.md) · [hud](hud/archive/2026-12-hud-parity-and-ui-polish.md) · [net](net/archive/2026-12-multiplayer-webrtc-and-identity.md) · [engine](engine/archive/2026-12-engine-mcu-and-sensors.md) · [desktop](desktop/archive/2026-12-desktop-packaging-and-ci.md)。
 

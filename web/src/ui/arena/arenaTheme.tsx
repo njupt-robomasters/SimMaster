@@ -26,6 +26,8 @@ export const SM_THEME = {
   blueCyan: '#38C8E8',
   blueTeam: '#18A6E8',
   blueBright: '#7CE6FC',
+  roomAuthority: '#E09F5A',
+  roomMember: '#9EB5CE',
   amber: '#F4A261',
   gold: '#F4C461',
   green: '#2ECC71',

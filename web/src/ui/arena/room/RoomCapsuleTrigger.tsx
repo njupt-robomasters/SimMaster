@@ -4,7 +4,7 @@ import { SM_THEME } from '../arenaTheme';
 
 export interface RoomCapsuleTriggerProps {
   expanded: boolean;
-  isMigrated: boolean;
+  canManageRoom: boolean;
   hasRoom: boolean;
   capsuleTitle: string;
   roomCode?: string;
@@ -18,7 +18,7 @@ export interface RoomCapsuleTriggerProps {
 
 export function RoomCapsuleTrigger({
   expanded,
-  isMigrated,
+  canManageRoom,
   hasRoom,
   capsuleTitle,
   roomCode,
@@ -31,23 +31,12 @@ export function RoomCapsuleTrigger({
 }: RoomCapsuleTriggerProps) {
   const isConnectingBadge = roleBadgeText === '连接中…';
   const isErrorBadge = roleBadgeText === '未连接';
-  const roleBadgeColorClass =
-    isErrorBadge
-      ? 'text-[#FCA5A5]'
-      : isConnectingBadge
-        ? 'text-[#F4A261]'
-        : isMigrated && roleBadgeText === '代理房主'
-          ? 'text-[#F4A261]'
-          : roleBadgeText === '房主' || roleBadgeText === '管理员'
-            ? 'text-[#7CE6FC]'
-            : 'text-[#9EB5CE]';
+  const roleBadgeColor = isErrorBadge ? '#FCA5A5'
+    : isConnectingBadge ? SM_THEME.blueBright
+      : canManageRoom ? SM_THEME.roomAuthority : SM_THEME.roomMember;
   const statusDotColor = isErrorBadge
-    ? '#E63946'
-    : isConnectingBadge || isMigrated
-      ? SM_THEME.amber
-      : hasRoom
-        ? SM_THEME.greenBright
-        : SM_THEME.blue;
+    ? SM_THEME.red
+    : hasRoom && !isConnectingBadge ? SM_THEME.greenBright : SM_THEME.blue;
 
   return (
     <div
@@ -58,7 +47,7 @@ export function RoomCapsuleTrigger({
       className="pointer-events-auto min-w-[172px] px-2.5 py-[5px] rounded-[6px] flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
       style={{
         backgroundColor: expanded ? 'rgba(17, 38, 56, 0.92)' : 'rgba(9, 15, 25, 0.80)',
-        border: `1px solid ${isMigrated ? SM_THEME.amber : expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)'}`,
+        border: `1px solid ${expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)'}`,
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
       }}
       title="房间成员、设置与出生排布"
@@ -86,7 +75,7 @@ export function RoomCapsuleTrigger({
           {hasRoom && (
             <>
               <span className="text-[#58708C]">·</span>
-              <span data-capsule-role-badge className={`font-medium ${roleBadgeColorClass}`}>{roleBadgeText}</span>
+              <span data-capsule-role-badge className="font-medium" style={{ color: roleBadgeColor }}>{roleBadgeText}</span>
             </>
           )}
         </div>

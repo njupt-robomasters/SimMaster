@@ -1,7 +1,8 @@
 import React from 'react';
-import { AlertTriangle, Network, X } from 'lucide-react';
+import { Info, Network, X } from 'lucide-react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import type { RoomTopologyModel } from './meshTopologyAdapter';
+import { isTemporaryRoomHost } from './roomMemberHelpers';
 
 export type RoomPanelTabId = 'members' | 'settings' | 'formation';
 
@@ -40,24 +41,21 @@ export function deriveHostMigrationStatus(
   }
   if (
     hostMigrationSnap &&
-    (hostMigrationSnap.status === 'migrated' ||
-      hostMigrationSnap.status === 'degraded-partial-mesh' ||
-      hostMigrationSnap.status === 'returning-to-owner') &&
     hostMigrationSnap.originalHostPublicId &&
     hostMigrationSnap.actingHostPublicId &&
     hostMigrationSnap.originalHostPublicId !== hostMigrationSnap.actingHostPublicId
   ) {
     const orig = members.find((m) => m.publicPlayerId === hostMigrationSnap.originalHostPublicId || m.isOriginalOwner);
-    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId || m.isActingHost) ?? null;
+    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId);
     return {
       isMigrated: true,
-      originalHostName: orig?.displayName ?? currentRoom.hostName,
+      originalHostName: orig?.displayName ?? null,
       originalHostOnline: Boolean(orig?.isOnline),
-      actingHostName: acting?.displayName ?? hostMigrationSnap.actingHostPublicId,
+      actingHostName: acting?.displayName ?? null,
       reason: '原房主离线，当前由代理房主暂管房间权限',
     };
   }
-  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner);
+  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner && !isTemporaryRoomHost(m));
   if (owner && owner.isOnline) {
     return { isMigrated: false, originalHostName: owner.displayName, originalHostOnline: true, actingHostName: null };
   }
@@ -185,11 +183,11 @@ export function RoomPopoverHeader({
 export function RoomMigrationBanner({ migration }: { migration: HostMigrationStatus }) {
   if (!migration.isMigrated) return null;
   return (
-    <div className="mb-2 px-2.5 py-1.5 rounded-md bg-[#3B2613]/90 border border-[#F4A261]/70 flex items-start gap-2 text-[10.6px] text-[#FFE0B5] shrink-0">
-      <AlertTriangle className="w-3.5 h-3.5 text-[#F4A261] shrink-0 mt-0.5" />
+    <div className="mb-2 px-2.5 py-1.5 rounded-md bg-[#102438]/90 border border-[#38BDF8]/55 flex items-start gap-2 text-[10.6px] text-[#CBEBFF] shrink-0">
+      <Info className="w-3.5 h-3.5 text-[#7CE6FC] shrink-0 mt-0.5" />
       <div className="space-y-0.5 min-w-0">
         <div className="font-semibold">代理房主已接管：{migration.actingHostName ?? '选举中'}</div>
-        <div className="text-[10px] text-[#F4C461]/90">原房主 {migration.originalHostName ?? '未知'} 离线，重连后自动恢复。</div>
+        <div className="text-[10px] text-[#B8CCE0]">原房主{migration.originalHostName && ` ${migration.originalHostName} `}离线，重连后自动恢复。</div>
       </div>
     </div>
   );

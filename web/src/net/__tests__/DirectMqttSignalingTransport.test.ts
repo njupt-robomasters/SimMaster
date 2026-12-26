@@ -691,6 +691,38 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     }
   });
 
+  it('finishes candidate exchange even on a fast host connection when the final list and its ACK are lost', async () => {
+    vi.useFakeTimers();
+    const net = new InMemoryMqttBrokerNetwork();
+    const fabric = new MockTrickleRtcFabric();
+    const lost = new Set<string>();
+    net.dropMessage = ({ t, from }) => {
+      if (t !== 'ice-complete' && t !== 'ice-complete-ack') return false;
+      if (lost.has(from + t)) return false;
+      lost.add(from + t);
+      return true;
+    };
+    const peers = ['a', 'b'].map((selfId) => new DirectMqttSignalingTransport({
+      appId: 'LAN', roomTopic: 'fast', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
+      wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(), selfId,
+    }));
+    try {
+      for (const peer of peers) await peer.connect();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(peers[0].getPeerIds()).toHaveLength(1);
+      expect(peers[0].getDiagnostics().peers[0].remoteComplete).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(lost.size).toBe(4);
+      for (const peer of peers) {
+        expect(peer.getDiagnostics().peers[0]).toMatchObject({ completionAcked: true, remoteComplete: true });
+      }
+      expect(fabric.createdPcs.every((pc) => pc.addedRemoteCandidates.length === 2)).toBe(true);
+    } finally {
+      for (const peer of peers) await peer.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('renews short-lived TURN credentials during an active room and ignores a late response after leaving', async () => {
     const identity = new IdentityService({ storage: new MemoryStorage() });
     await identity.createIdentity('Renew');

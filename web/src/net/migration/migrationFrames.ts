@@ -177,8 +177,11 @@ export interface HostCheckpointMessage {
   checkpoint: AuthoritativeRoomCheckpoint;
 }
 
+type HandoverKind = 'voluntary-transfer' | 'owner-return';
+
 export interface HostClaimMessage {
   type: 'host_claim';
+  transferKind?: HandoverKind;
   claimedByPeerId: string;
   claimedByPublicId: string;
   originalHostPublicId: string;
@@ -238,6 +241,7 @@ export interface OwnerReturnRejectedMessage {
 
 export interface HostHandoverSnapshotMessage {
   type: 'host_handover_snapshot';
+  transferKind?: HandoverKind;
   authorityEpoch: number;
   targetOwnerPeerId: string;
   targetOwnerPublicId: string;
@@ -249,6 +253,7 @@ export interface HostHandoverSnapshotMessage {
 
 export interface HostStepDownMessage {
   type: 'host_step_down';
+  transferKind?: 'voluntary-transfer';
   fromPeerId: string;
   newHostPeerId: string;
   newHostPublicId: string;

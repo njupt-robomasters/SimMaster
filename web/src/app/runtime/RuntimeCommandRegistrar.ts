@@ -25,6 +25,7 @@ import {
   probeRelay,
   saveRelayPool,
   type MultiplayerSessionBridge,
+  type MultiplayerSnapshot,
   type PlayerActionReqMsg,
   type PropPoseStateMsg,
   type RelayPool,
@@ -1102,6 +1103,9 @@ function buildMultiplayerCommands(
       deps.multiplayer.setMemberAdmin(peerId, isAdmin);
     },
 
+    revokeAllAdmins: () => deps.multiplayer.revokeAllAdmins(),
+    transferHost: (peerId) => deps.multiplayer.transferHost(peerId),
+
     kickMember: async (peerId) => {
       deps.multiplayer.kickMember(peerId);
     },
@@ -1423,8 +1427,19 @@ export function formatHostMigrationToastZh(
         message: actingName ? `已由 ${actingName} 接任代理房主` : '代理房主已切换',
       };
     }
+    case 'host-transferred': {
+      const role = evt.actingHostPublicId === evt.originalHostPublicId ? '房主' : '代理房主';
+      if (isSelfPeer(evt.actingHostPeerId, evt.actingHostPublicId)) {
+        return { kind: 'success', message: `你已接任${role}` };
+      }
+      const name = resolveMemberName(evt.actingHostPeerId, evt.actingHostPublicId);
+      if (isSelfPeer(evt.previousHostPeerId)) {
+        return { kind: 'success', message: name ? `已将${role}权限移交至 ${name}` : `已移交${role}权限` };
+      }
+      return { kind: 'info', message: name ? `${name} 已接任${role}` : `${role}已移交` };
+    }
     case 'owner-return-started':
-      return { kind: 'info', message: '原房主已重连，正在验证房主身份…' };
+      return null;
     case 'owner-return-completed':
       return { kind: 'success', message: '原房主已重连并恢复房主权限' };
     case 'owner-return-rejected':
@@ -1613,7 +1628,20 @@ export function bindMultiplayerStoreSync(
   let lastSurfacedError: string | null = null;
   let lastSyncedRoomArenaKey: string | null = null;
 
+  const findLocalMember = (snap: MultiplayerSnapshot) => {
+    const peerId = multiplayer.getSelfPeerId?.();
+    const publicId = multiplayer.getActiveIdentity?.()?.publicPlayerId ?? useAppStore.getState().identity?.publicPlayerId;
+    return snap.members.find((member) => member.peerId === peerId) ??
+      (publicId ? snap.members.find((member) => member.publicPlayerId === publicId) : undefined);
+  };
+  const adminState = (snap: MultiplayerSnapshot, member?: RoomMemberView) => {
+    // A handover changes the host's implicit privileges in the same roster update.
+    if (snap.status !== 'connected' || !snap.roomId || snap.isHost || !member?.isOnline ||
+        !member.isVerifiedIdentity || member.isOwner || member.isActingHost || member.isOriginalOwner) return null;
+    return { roomId: snap.roomId, peerId: member.peerId, isAdmin: member.isAdmin };
+  };
   const initialSnap = multiplayer.getSnapshot?.();
+  let previousAdmin = initialSnap?.roomId ? adminState(initialSnap, findLocalMember(initialSnap)) : null;
   let wasInActiveRoom = Boolean(initialSnap?.roomId && initialSnap.status !== 'idle');
   if (Array.isArray(initialSnap?.directory) && initialSnap.directory.length > 0) {
     useAppStore.getState().setRooms(initialSnap.directory);
@@ -1622,6 +1650,19 @@ export function bindMultiplayerStoreSync(
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
     const inActiveRoom = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+    const selfMember = inActiveRoom ? findLocalMember(mpSnap) : undefined;
+    const currentAdmin = adminState(mpSnap, selfMember);
+    const previous = previousAdmin;
+    previousAdmin = currentAdmin;
+    if (currentAdmin && previous?.roomId === currentAdmin.roomId && previous.peerId === currentAdmin.peerId &&
+        previous.isAdmin !== currentAdmin.isAdmin) {
+      s.pushToast(
+        currentAdmin.isAdmin ? 'success' : 'info',
+        currentAdmin.isAdmin ? '房主已将你设为管理员' : '你的管理员权限已被撤销',
+        4000,
+        'room:self-admin',
+      );
+    }
     s.setRooms(mpSnap.directory);
     s.setRoomMembers(mpSnap.members);
     if (inActiveRoom && mpSnap.roomId) {
@@ -1641,15 +1682,6 @@ export function bindMultiplayerStoreSync(
         const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
         if (s.arenaId !== mpSnap.arenaId) s.setArenaId(mpSnap.arenaId);
         if (s.venueId !== mpSnap.venueId) s.setVenueId(mpSnap.venueId);
-
-        const selfPeerId = multiplayer.getSelfPeerId?.();
-        const selfPublicId =
-          multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId;
-        const selfMember = mpSnap.members.find(
-          (m) =>
-            (selfPeerId && m.peerId === selfPeerId) ||
-            (selfPublicId && m.publicPlayerId === selfPublicId),
-        );
 
         // Preserve valid local combat seat across arena switches; evict ONLY when invalid for
         // the new arena/rules or explicitly evicted to spectator by authoritative Host.
@@ -1738,14 +1770,6 @@ export function bindMultiplayerStoreSync(
           !isRobotSeatAvailableInArena(mpSnap.arenaId, stForSeat.selectedRobotId, mpSnap.rules),
       );
       if (freshSeatReject || directControlRevoked || seatDisallowedInRoom) {
-        const selfPeerId = multiplayer.getSelfPeerId?.();
-        const selfPublicId =
-          multiplayer.getActiveIdentity?.()?.publicPlayerId ?? stForSeat.identity?.publicPlayerId;
-        const selfMember = mpSnap.members.find(
-          (m) =>
-            (selfPeerId && m.peerId === selfPeerId) ||
-            (selfPublicId && m.publicPlayerId === selfPublicId),
-        );
         const authoritativeSpectator = !selfMember || selfMember.role !== 0 || selfMember.robotId <= 0;
         if (authoritativeSpectator && (stForSeat.selectedTeam !== 'spectator' || stForSeat.selectedRobotId > 0)) {
           stForSeat.setSelectedTeam('spectator');

@@ -1,5 +1,6 @@
 import {
   DEFAULT_LOBBY_RULES,
+  MatchStage,
   createDefaultMatchFormations,
   getDefaultLobbyRulesForMode,
   type ArenaId,
@@ -23,6 +24,7 @@ import {
 } from '../ProtoCodec';
 import type { RemoteRobotSyncAdapter, RemoteRobotSyncSnapshotEntry } from '../RemoteRobotSyncAdapter';
 import type { ResolvedIceConfig } from '../TurnCredentialResolver';
+import { RoomAudioClock } from '../sync/RoomAudioClock';
 import type {
   AuthoritativeRoomCheckpoint,
   CheckpointCapturePayload,
@@ -400,6 +402,7 @@ export function createMigrationControllerCallbacks(deps: {
  */
 export class MultiplayerStateSync {
   readonly roomStore = new AuthoritativeRoomStore();
+  readonly audioClock = new RoomAudioClock();
   readonly membership: RoomMembership;
 
   constructor(now?: () => number) {
@@ -418,6 +421,7 @@ export class MultiplayerStateSync {
   clear(): void {
     this.roomStore.reset();
     this.membership.clear();
+    this.audioClock.reset();
     this.latestMatchTick = null;
     this.lastMatchTickSequence = -1;
     this.lastMatchResetSequence = -1;
@@ -429,6 +433,28 @@ export class MultiplayerStateSync {
 
   getAuthorityFence(): RoomAuthorityFence {
     return this.roomStore.getFence();
+  }
+
+  syncAudioTick(tick: MatchTickMsg, authority: string): void {
+    this.audioClock.receive(tick, this.latestRoomMeta, authority);
+  }
+
+  /** Command-driven snapshots and periodic bridge ticks share one outgoing sequence. */
+  nextHostTickSequence(sequence: number, resetSequence: number): number {
+    return resetSequence === this.lastMatchResetSequence
+      ? Math.max(this.lastMatchTickSequence + 1, sequence) : sequence;
+  }
+
+  syncCheckpointAudio(checkpoint: AuthoritativeRoomCheckpoint, authority: string): void {
+    const { roomMeta, matchTick } = checkpoint;
+    if (!roomMeta || roomMeta !== this.latestRoomMeta || !matchTick || !this.latestMatchTick) return;
+    const latest = this.latestMatchTick;
+    // A newer Ch1 packet may already have advanced the sequence in this same pause.
+    // The accepted checkpoint still carries the exact paired cursor when its tick is redundant.
+    if (matchTick.stage !== latest.stage || matchTick.resetSequence !== latest.resetSequence) return;
+    if (matchTick.sequence !== latest.sequence &&
+        (matchTick.stage !== MatchStage.Paused || matchTick.metaRevision !== latest.metaRevision)) return;
+    this.audioClock.receive(matchTick, roomMeta, authority, true);
   }
 
   syncAuthorityEpoch(epoch: number): void {
@@ -783,6 +809,7 @@ export class MultiplayerStateSync {
 
   captureCheckpointState(snapshot: MultiplayerSnapshot, remoteSync: RemoteRobotSyncAdapter): CheckpointCapturePayload {
     const fence = this.roomStore.getFence();
+    const roomMeta = this.latestRoomMeta ?? this.buildRoomMeta(snapshot);
     return {
       metaRevision: fence.metaRevision,
       arenaEpoch: fence.arenaEpoch,
@@ -790,7 +817,8 @@ export class MultiplayerStateSync {
       startingFormations: this.getStartingFormationsCopy(),
       matchTick: this.latestMatchTick,
       controlRemainder: { ...this.latestControlRemainder },
-      roomMeta: this.latestRoomMeta ?? this.buildRoomMeta(snapshot),
+      roomMeta: snapshot.isHost && this.audioClock.current?.paused
+        ? { ...roomMeta, bgmEpochUnixMs: this.audioClock.epochFor(this.latestMatchTick) } : roomMeta,
       lobbyRules: { ...snapshot.rules },
       robotParameters: this.getRobotParametersCopy(),
       propState: this.latestPropStates.map((p) => ({ ...p })),
@@ -1020,6 +1048,7 @@ export class MultiplayerStateSync {
       format: snapshot.format || arenaIdToFormat(snapshot.arenaId),
       roomCode: snapshot.roomCode ?? '',
       revision: fence.metaRevision,
+      bgmEpochUnixMs: this.audioClock.epochFor(this.latestMatchTick),
       hasPassword: snapshot.hasPassword,
       acceptsNewConnections: snapshot.allowJoin,
       broadcastInLobby: snapshot.publicVisible,

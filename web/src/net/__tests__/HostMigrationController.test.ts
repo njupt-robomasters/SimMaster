@@ -238,6 +238,113 @@ function makeMember(
 }
 
 describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback & Cryptographic Original-Host Return', () => {
+  it('accepts a legacy targeted snapshot only from the current authority and ignores replay or a standalone claim', async () => {
+    const mesh = new SimulatedMeshNetwork();
+    const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
+    const next = await mesh.addNode({ peerId: 'next', displayName: 'Next' });
+    const room = { roomId: 'room_578123', roomCode: '578123' };
+    owner.members = [makeMember(owner, true, true), makeMember(next, false, false)];
+    owner.controller.startAsOriginalHost({ ...room, selfPeerId: owner.peerId, selfPublicId: owner.identity.publicPlayerId });
+    const publicId = next.identity.publicPlayerId;
+    next.controller.startAsMember({
+      ...room, selfPeerId: next.peerId, selfPublicId: publicId, actingHostPeerId: owner.peerId,
+      actingHostPublicId: owner.identity.publicPlayerId, originalHostPublicId: owner.identity.publicPlayerId, authorityEpoch: 1,
+    });
+    const initial = owner.controller.broadcastCheckpoint()!;
+    await next.controller.handleControlMessage(owner.peerId, { type: 'host_checkpoint', checkpoint: initial });
+    const checkpoint = { ...initial, members: [makeMember(owner, false, false), makeMember(next, true, true)],
+      originalHostPublicId: publicId, authorityEpoch: 2, seq: initial.seq + 1 };
+    const msg = {
+      type: 'host_handover_snapshot', targetOwnerPeerId: next.peerId, targetOwnerPublicId: publicId,
+      fromActingHostPeerId: owner.peerId, authorityEpoch: 2, checkpoint,
+    } as const;
+    await next.controller.handleControlMessage('other', msg);
+    await next.controller.handleControlMessage(owner.peerId, { ...msg, checkpoint: { ...checkpoint, roomId: 'old' } });
+    await next.controller.handleControlMessage(owner.peerId, { ...msg, authorityEpoch: 3 });
+    await next.controller.handleControlMessage(owner.peerId, { ...msg, transferKind: 'owner-return' });
+    await next.controller.handleControlMessage('other', {
+      type: 'host_claim', transferKind: 'voluntary-transfer', authorityEpoch: 2, claimedByPeerId: 'other',
+      claimedByPublicId: 'other', originalHostPublicId: 'other', status: 'normal', unreachablePeerIds: [],
+      checkpoint, sentAtMs: mesh.nowMs, reason: '',
+    });
+    expect(next.events).toEqual([]);
+    expect(next.controller.isLocalActingHost()).toBe(false);
+    await next.controller.handleControlMessage(owner.peerId, msg);
+    await next.controller.handleControlMessage(owner.peerId, msg);
+    expect(next.controller.isLocalOriginalOwner()).toBe(true);
+    expect(next.controller.isLocalActingHost()).toBe(true);
+    expect(next.events.map((e) => e.kind)).toEqual(['host-transferred']);
+  });
+
+  it('preserves the verified owner through three-party acting host transfer and an owner refresh', async () => {
+    const mesh = new SimulatedMeshNetwork();
+    const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
+    const acting = await mesh.addNode({ peerId: 'acting', displayName: 'Acting' });
+    const next = await mesh.addNode({ peerId: 'next', displayName: 'Next' });
+    const third = await mesh.addNode({ peerId: 'third', displayName: 'Third' });
+    const room = { roomId: 'room_777777', roomCode: '777777' };
+    const ownerId = owner.identity.publicPlayerId;
+    const all = [owner, acting, next, third];
+    for (const [index, node] of all.entries()) {
+      for (const other of all.slice(index + 1)) {
+        mesh.setLink(node.peerId, other.peerId, node === next ? 50 : 5);
+      }
+    }
+    owner.members = all.map((node) => makeMember(node, node === owner, node === owner));
+    owner.controller.startAsOriginalHost({ ...room, selfPeerId: owner.peerId, selfPublicId: ownerId });
+    for (const node of [acting, next, third]) {
+      node.controller.startAsMember({
+        ...room, selfPeerId: node.peerId, selfPublicId: node.identity.publicPlayerId,
+        actingHostPeerId: owner.peerId, actingHostPublicId: ownerId, originalHostPublicId: ownerId, authorityEpoch: 1,
+      });
+    }
+    owner.controller.broadcastCheckpoint();
+    mesh.broadcastAllGossip();
+    await mesh.flush();
+    mesh.disconnectPeer(owner.peerId);
+    await mesh.flush();
+    expect(acting.controller.getSnapshot()).toMatchObject({ authorityEpoch: 2, actingHostPeerId: acting.peerId });
+    expect(acting.events.some((e) => e.kind === 'host-migrated')).toBe(true);
+    const actingCp = acting.controller.getLatestCheckpoint()!;
+    const target = acting.members.find((m) => m.peerId === next.peerId)!;
+    target.isVerifiedIdentity = false;
+    expect(acting.controller.transferAuthorityToPeer(next.peerId, next.identity.publicPlayerId)).toBe(false);
+    target.isVerifiedIdentity = true;
+    target.isOnline = false;
+    expect(acting.controller.transferAuthorityToPeer(next.peerId, next.identity.publicPlayerId)).toBe(false);
+    target.isOnline = true;
+    expect(acting.controller.transferAuthorityToPeer(next.peerId, third.identity.publicPlayerId)).toBe(false);
+    expect(acting.controller.getLatestCheckpoint()).toEqual(actingCp);
+    expect(acting.controller.transferAuthorityToPeer(next.peerId, next.identity.publicPlayerId)).toBe(true);
+    await mesh.flush();
+    for (const node of [acting, next, third]) {
+      expect(node.controller.getSnapshot()).toMatchObject({
+        originalHostPublicId: ownerId, originalHostPeerId: null, actingHostPeerId: next.peerId,
+        authorityEpoch: 3, status: 'migrated',
+      });
+      expect(node.controller.getLatestCheckpoint()?.originalHostPublicId).toBe(ownerId);
+      expect(node.members.find((m) => m.peerId === next.peerId)).toMatchObject({
+        isOriginalOwner: false, isActingHost: true, isOwner: true,
+      });
+      expect(node.events.filter((e) => e.authorityEpoch === 3).map((e) => e.kind)).toEqual(['host-transferred']);
+    }
+    const refreshed = await mesh.addNode({
+      peerId: 'owner-reloaded', displayName: 'Owner', existingIdentity: owner.identity,
+      existingIdentityService: owner.identityService,
+    });
+    refreshed.controller.startAsMember({ ...room, selfPeerId: refreshed.peerId, selfPublicId: ownerId });
+    for (const node of [acting, next, third]) mesh.setLink(node.peerId, refreshed.peerId, 8);
+    next.controller.handlePeerJoin(refreshed.peerId);
+    await mesh.flush();
+    for (const node of [refreshed, acting, next, third]) {
+      expect(node.controller.getSnapshot()).toMatchObject({
+        originalHostPublicId: ownerId, originalHostPeerId: refreshed.peerId, actingHostPeerId: refreshed.peerId,
+        authorityEpoch: 4, status: 'normal',
+      });
+      expect(node.events.filter((e) => e.kind === 'owner-return-completed')).toHaveLength(1);
+    }
+  });
+
   it('Test 1: Full-mesh 4-peer room — host disconnects -> elects lowest max-RTT full-mesh peer deterministically & preserves MatchTick + controlRemainder + LobbyRules + RobotParameters', async () => {
     const mesh = new SimulatedMeshNetwork();
     const hostA = await mesh.addNode({ peerId: 'peer-A', displayName: 'HostA' });
