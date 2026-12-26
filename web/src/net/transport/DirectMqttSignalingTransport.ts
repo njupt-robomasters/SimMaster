@@ -80,6 +80,7 @@ interface PeerSession {
   diagnosis: PeerPathDiagnosis;
   gen: number;
   remoteGen: number;
+  remoteDescGen: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
   offerInitiated: boolean;
@@ -153,6 +154,10 @@ export class DirectMqttSignalingTransport {
     this.presenceIntervalMs = Math.max(250, options.presenceIntervalMs ?? DEFAULT_PRESENCE_INTERVAL_MS);
     this.handshakeTimeoutMs = Math.max(500, options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS);
     this.maxIceRestartAttempts = Math.max(1, options.maxIceRestartAttempts ?? 5);
+
+    const rb = getRandomBytes(3);
+    const prefix = ((rb[0] << 16) | (rb[1] << 8) | rb[2]) >>> 0;
+    this.nextMsgId = prefix * 1024 + 1;
 
     const cleanSelf = options.selfId?.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     this.selfId = cleanSelf && cleanSelf.length > 0 ? cleanSelf : `sm_${bytesToHex(getRandomBytes(8))}`;
@@ -500,6 +505,10 @@ export class DirectMqttSignalingTransport {
     if (!Number.isSafeInteger(id) || id <= 0) return false;
     let seen = this.seenMsgIdsByPeer.get(from);
     if (!seen) {
+      if (this.seenMsgIdsByPeer.size >= 256) {
+        const oldestPeer = this.seenMsgIdsByPeer.keys().next().value;
+        if (oldestPeer !== undefined) this.seenMsgIdsByPeer.delete(oldestPeer);
+      }
       seen = new Set<number>();
       this.seenMsgIdsByPeer.set(from, seen);
     }
@@ -579,8 +588,8 @@ export class DirectMqttSignalingTransport {
       if (pcState === 'closed' || iceState === 'closed') {
         this.teardownAndNotifyPeerLeave(peerId);
       } else {
+        const now = this.nowFn();
         if (!existing.polite && !existing.joinedNotified) {
-          const now = this.nowFn();
           if (
             !existing.offerInitiated ||
             pcState === 'failed' ||
@@ -607,6 +616,15 @@ export class DirectMqttSignalingTransport {
               this.sendPeerSignal(peerId, { t: 'ice', gen: existing.gen, candidate: cand });
             }
           }
+        } else if (
+          !existing.polite &&
+          existing.joinedNotified &&
+          now - existing.lastOfferSentMs >= OFFER_RESEND_COOLDOWN_MS &&
+          (pcState === 'failed' ||
+            iceState === 'failed' ||
+            (isReply && (pcState === 'disconnected' || iceState === 'disconnected')))
+        ) {
+          this.enqueuePeerSignal(existing, () => this.createAndSendOffer(existing, true));
         }
         return;
       }
@@ -649,6 +667,7 @@ export class DirectMqttSignalingTransport {
       diagnosis: { path: 'connecting', rttMs: -1, inspectedAtMs: this.nowFn() },
       gen: 1,
       remoteGen: 0,
+      remoteDescGen: 0,
       makingOffer: false,
       ignoreOffer: false,
       offerInitiated: false,
@@ -894,6 +913,7 @@ export class DirectMqttSignalingTransport {
       session.gen += 1;
       session.localCandidates.length = 0;
     }
+    session.ignoreOffer = false;
     session.makingOffer = true;
     try {
       const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
@@ -940,6 +960,7 @@ export class DirectMqttSignalingTransport {
 
     await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
     if (this.closed || this.sessions.get(session.peerId) !== session) return;
+    session.remoteDescGen = msg.gen;
 
     await this.flushPendingCandidates(session, msg.gen);
 
@@ -970,8 +991,10 @@ export class DirectMqttSignalingTransport {
     if (msg.gen !== session.gen) return;
     if (pc.signalingState !== 'have-local-offer') return;
 
+    session.ignoreOffer = false;
     await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
     if (this.closed || this.sessions.get(session.peerId) !== session) return;
+    session.remoteDescGen = msg.gen;
 
     await this.flushPendingCandidates(session, msg.gen);
   }
@@ -989,7 +1012,7 @@ export class DirectMqttSignalingTransport {
       return;
     }
 
-    if (!pc.remoteDescription) {
+    if (!pc.remoteDescription || session.remoteDescGen !== msg.gen) {
       if (session.pendingRemoteCandidates.length < MAX_PENDING_REMOTE_CANDIDATES) {
         session.pendingRemoteCandidates.push({ gen: msg.gen, candidate: msg.candidate });
       }

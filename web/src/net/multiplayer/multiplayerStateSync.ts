@@ -323,7 +323,7 @@ export function createMigrationControllerCallbacks(deps: {
   updateSnapshot: (patch: Partial<MultiplayerSnapshot>) => void;
   notifyMigrationEvent: (ev: HostMigrationEvent) => void;
   onAuthorityTransition?: (migSnap: HostMigrationSnapshot, isLocalActingHost: boolean, prevActingHostPeerId: string | null) => void;
-  onHostCheckpointApplied?: (cp: AuthoritativeRoomCheckpoint) => void;
+  onHostCheckpointApplied?: (cp: AuthoritativeRoomCheckpoint, appliedMatchTick?: MatchTickMsg) => void;
   onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
@@ -339,11 +339,17 @@ export function createMigrationControllerCallbacks(deps: {
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
     captureCheckpointState: () => deps.stateSync.captureCheckpointState(deps.getSnapshot(), deps.remoteSync),
     applyCheckpointState: (cp) => {
+      let appliedMatchTick: MatchTickMsg | undefined;
       const applied = deps.stateSync.applyAuthoritativeCheckpoint(
-        cp, deps.getSnapshot(), deps.getCapabilities(), deps.remoteSync, deps.recordWorldSequence,
+        cp,
+        deps.getSnapshot(),
+        deps.getCapabilities(),
+        deps.remoteSync,
+        deps.recordWorldSequence,
+        (tick) => { appliedMatchTick = tick; },
       );
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
-      deps.onHostCheckpointApplied?.(cp);
+      deps.onHostCheckpointApplied?.(cp, appliedMatchTick);
     },
     onAuthorityChanged: (migSnap, isLocalActingHost) => {
       const previous = prevActingHostPeerId;
@@ -783,6 +789,7 @@ export class MultiplayerStateSync {
     capabilities: EngineCapabilities,
     remoteSync: RemoteRobotSyncAdapter,
     onWorldSeq: (seq: number) => void,
+    onAppliedMatchTick?: (tick: MatchTickMsg) => void,
   ): Partial<MultiplayerSnapshot> {
     if (!checkpoint || typeof checkpoint !== 'object' || Array.isArray(checkpoint)) {
       return {};
@@ -847,13 +854,27 @@ export class MultiplayerStateSync {
     }
 
     if (checkpoint.matchTick && isValidMatchTick(checkpoint.matchTick)) {
-      this.lastMatchResetSequence = Math.max(
-        this.lastMatchResetSequence,
-        typeof checkpoint.matchTick.resetSequence === 'number' ? checkpoint.matchTick.resetSequence : 0,
-      );
-      this.lastMatchTickSequence =
+      const tickResetSeq =
+        typeof checkpoint.matchTick.resetSequence === 'number' ? checkpoint.matchTick.resetSequence : 0;
+      const tickSeq =
         typeof checkpoint.matchTick.sequence === 'number' ? checkpoint.matchTick.sequence : -1;
-      this.recordMatchTickState(checkpoint.matchTick, onWorldSeq);
+      const isFresherTick =
+        committed.arenaChanged ||
+        committed.authorityEpochAdvanced ||
+        this.lastMatchResetSequence < 0 ||
+        tickResetSeq > this.lastMatchResetSequence ||
+        (tickResetSeq === this.lastMatchResetSequence &&
+          (this.lastMatchTickSequence < 0 || tickSeq > this.lastMatchTickSequence));
+      if (isFresherTick) {
+        this.lastMatchResetSequence = committed.authorityEpochAdvanced
+          ? tickResetSeq
+          : Math.max(this.lastMatchResetSequence, tickResetSeq);
+        this.lastMatchTickSequence = tickSeq;
+        this.recordMatchTickState(checkpoint.matchTick, onWorldSeq);
+        if (this.latestMatchTick) {
+          onAppliedMatchTick?.(JSON.parse(JSON.stringify(this.latestMatchTick)) as MatchTickMsg);
+        }
+      }
     }
 
     const rawRemainder =

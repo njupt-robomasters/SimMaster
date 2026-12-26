@@ -27,6 +27,7 @@ import {
   isValidRobotSeatForArena,
   wireFormatToArenaId,
 } from './sync/ArenaMapCodec';
+import type { AuthoritativeRoomCheckpoint } from './HostMigrationController';
 import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotSyncAdapter';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
 
@@ -336,6 +337,7 @@ export class MultiplayerSessionBridge {
   private lastHandledResetEpoch = 0;
   private lastSyncedArenaId: string | null = null;
   private lastSyncedArenaEpoch = -1;
+  private lastHydratedHostAuthorityEpoch = 0;
   private lastAppliedRobotParamsJson = '';
   private lastAppliedFormationsJson = '';
   private lastAppliedPropStatesJson = '';
@@ -456,6 +458,10 @@ export class MultiplayerSessionBridge {
     this.clearTrackingSets();
 
     if (isHost) {
+      this.lastHydratedHostAuthorityEpoch = Math.max(
+        1,
+        this.mp.getHostMigrationSnapshot().authorityEpoch,
+      );
       this.session.applyAuthoritativeMatchTick(null);
     }
 
@@ -477,6 +483,9 @@ export class MultiplayerSessionBridge {
         this.handleInboundWorldFrame(frame, robots, source, peerId),
       ),
       this.mp.onMatchTick((tick, peerId) => this.handleInboundMatchTick(tick, peerId)),
+      this.mp.onAuthoritativeCheckpoint((cp, appliedMatchTick) =>
+        this.handleAuthoritativeCheckpointApplied(cp, appliedMatchTick),
+      ),
       this.mp.onEnvelope((peerId, channel, env) => this.handleInboundEnvelope(peerId, channel, env)),
     ];
 
@@ -518,7 +527,12 @@ export class MultiplayerSessionBridge {
       // Promoted to Acting Host: ensure local RefereeEngine2027, props & formations are hydrated from
       // the latest authoritative checkpoint before releasing the client overlay so active matches NEVER reset!
       const cp = this.mp.getHostMigrationController().getLatestCheckpoint();
+      this.lastHydratedHostAuthorityEpoch = Math.max(
+        this.lastHydratedHostAuthorityEpoch,
+        cp?.authorityEpoch ?? this.mp.getHostMigrationSnapshot().authorityEpoch,
+      );
       if (cp?.matchTick) {
+        this.recordParticipantsFromMatchTick(cp.matchTick);
         this.session.getRefereeEngine().hydrateFromMatchTick(cp.matchTick);
         if (typeof cp.matchTick.resetSequence === 'number') {
           this.session.syncResetSequence(cp.matchTick.resetSequence);
@@ -539,6 +553,83 @@ export class MultiplayerSessionBridge {
       this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
       this.pumpNow(this.nowFn(), true);
     }
+  }
+
+  private recordParticipantsFromMatchTick(tick: MatchTickMsg | null | undefined): void {
+    if (!tick || !Array.isArray(tick.robots)) return;
+    const stage = tick.stage as MatchStage | undefined;
+    const pausedFrom = tick.pausedFromPhase as MatchStage | undefined;
+    const isMatchActive =
+      stage === MatchStage.InProgress ||
+      stage === MatchStage.Settlement ||
+      (stage === MatchStage.Paused && pausedFrom === MatchStage.InProgress);
+    if (!isMatchActive) return;
+    const localArenaId = this.session.getArenaId();
+    for (const tr of tick.robots) {
+      const rid = tr?.robotId ?? 0;
+      if (rid > 0 && isValidRobotSeatForArena(localArenaId, rid) && (tr.hasEverJoined || tr.online)) {
+        this.knownMatchParticipantSeats.add(rid);
+      }
+    }
+  }
+
+  private handleAuthoritativeCheckpointApplied(
+    cp: AuthoritativeRoomCheckpoint,
+    appliedMatchTick?: MatchTickMsg,
+  ): void {
+    if (!this.activeRoomId) return;
+    const snap = this.mp.getSnapshot();
+    const localArenaId = this.session.getArenaId();
+    if (localArenaId !== snap.arenaId) return;
+
+    if (this.activeIsHost) {
+      // Split-brain handover on a live Original Owner whose `isHost` remained `true` across epoch advance:
+      // hydrate the winning reconciled checkpoint into local RefereeEngine2027 & props so stale local state
+      // NEVER overwrites the healed room's live match progress!
+      if (cp.authorityEpoch <= this.lastHydratedHostAuthorityEpoch) return;
+      this.lastHydratedHostAuthorityEpoch = cp.authorityEpoch;
+      const tickToHydrate = appliedMatchTick ?? cp.matchTick;
+      if (tickToHydrate) {
+        this.recordParticipantsFromMatchTick(tickToHydrate);
+        this.session.getRefereeEngine().hydrateFromMatchTick(tickToHydrate);
+        if (typeof tickToHydrate.resetSequence === 'number') {
+          this.session.syncResetSequence(tickToHydrate.resetSequence);
+        }
+        if (typeof tickToHydrate.sequence === 'number' && tickToHydrate.sequence > this.outboundMatchTickSeq) {
+          this.outboundMatchTickSeq = tickToHydrate.sequence;
+        }
+      }
+      if (Array.isArray(cp.propState) && cp.propState.length > 0) {
+        this.session.hydrateFromPropStates(cp.propState);
+      }
+      if (cp.startingFormations) {
+        this.session.setStartingFormations(cp.startingFormations);
+      }
+      this.session.applyAuthoritativeMatchTick(null);
+      this.reconcileRemoteMembers(snap, { suppressHostTick: true });
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      return;
+    }
+
+    // Guest mid-match join/reconnect or Ch3 checkpoint hydration: restore authoritative MatchTick immediately
+    // even if Ch1 unreliable MatchTick packets are dropped or the match is paused!
+    if (!appliedMatchTick) return;
+    if (typeof appliedMatchTick.format === 'number') {
+      const tickArena = wireFormatToArenaId(appliedMatchTick.format);
+      if (tickArena && tickArena !== localArenaId) return;
+    }
+    if (typeof appliedMatchTick.sequence === 'number' && appliedMatchTick.sequence > this.outboundMatchTickSeq) {
+      this.outboundMatchTickSeq = appliedMatchTick.sequence;
+    }
+    const tickResetSeq = typeof appliedMatchTick.resetSequence === 'number' ? appliedMatchTick.resetSequence : 0;
+    this.hasReceivedAuthoritativeMeta = true;
+    if (tickResetSeq > this.lastHandledResetEpoch) {
+      this.lastHandledResetEpoch = tickResetSeq;
+    }
+    this.recordParticipantsFromMatchTick(appliedMatchTick);
+    this.session.applyAuthoritativeMatchTick(appliedMatchTick);
+    this.reconcileRemoteMembers(snap, { suppressHostTick: true });
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
   }
 
   private clearCombatDedupCaches(): void {
@@ -752,6 +843,7 @@ export class MultiplayerSessionBridge {
     this.lastHandledResetEpoch = 0;
     this.lastSyncedArenaId = null;
     this.lastSyncedArenaEpoch = -1;
+    this.lastHydratedHostAuthorityEpoch = 0;
     this.lastAppliedRobotParamsJson = '';
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
@@ -1029,6 +1121,10 @@ export class MultiplayerSessionBridge {
     for (const p of active) {
       if (!p.isResting) continue;
       if (!this.localShotIds.has(p.id) || this.sentRestingIds.has(p.id)) continue;
+      if (this.sentRestingIds.size >= MAX_DEDUP_ENTRIES) {
+        const oldest = this.sentRestingIds.values().next().value;
+        if (oldest !== undefined) this.sentRestingIds.delete(oldest);
+      }
       this.sentRestingIds.add(p.id);
       const key = `${p.shooterId}:${p.id}`;
       addBoundedKey(this.seenRestingKeys, key);
@@ -1180,6 +1276,7 @@ export class MultiplayerSessionBridge {
       tickResetSeq > this.lastHandledResetEpoch &&
       (this.hasReceivedAuthoritativeMeta || tick.stage === MatchStage.NotStarted);
     this.hasReceivedAuthoritativeMeta = true;
+    this.recordParticipantsFromMatchTick(tick);
     this.session.applyAuthoritativeMatchTick(tick);
     if (isRemoteMatchReset) {
       this.applyGuestMatchReset(tickResetSeq);

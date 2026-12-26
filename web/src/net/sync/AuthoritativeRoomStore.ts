@@ -114,6 +114,7 @@ export class AuthoritativeRoomStore {
   private authorityEpoch = 0;
   private metaRevision = 0;
   private arenaEpoch = 0;
+  private hasAuthoritativeArena = false;
   private arenaId: ArenaId = 'rmul2027_3v3';
   private venueId: VenueId = 'default_studio';
   private format = '3V3';
@@ -123,6 +124,7 @@ export class AuthoritativeRoomStore {
     this.authorityEpoch = 0;
     this.metaRevision = 0;
     this.arenaEpoch = 0;
+    this.hasAuthoritativeArena = false;
     this.arenaId = 'rmul2027_3v3';
     this.venueId = 'default_studio';
     this.format = '3V3';
@@ -165,6 +167,7 @@ export class AuthoritativeRoomStore {
     this.authorityEpoch = Math.max(1, Math.floor(params.authorityEpoch ?? 1));
     this.metaRevision = Math.max(1, Math.floor(params.metaRevision ?? 1));
     this.arenaEpoch = Math.max(0, Math.floor(params.arenaEpoch ?? 0));
+    this.hasAuthoritativeArena = true;
     this.arenaId = params.arenaId;
     this.venueId = params.venueId;
     this.format = params.format ?? arenaIdToFormat(params.arenaId);
@@ -183,6 +186,7 @@ export class AuthoritativeRoomStore {
     this.authorityEpoch = Math.max(0, Math.floor(params.authorityEpoch ?? 0));
     this.metaRevision = 0;
     this.arenaEpoch = 0;
+    this.hasAuthoritativeArena = false;
     if (params.arenaId && isValidArenaId(params.arenaId)) {
       this.arenaId = params.arenaId;
       this.format = params.format ?? arenaIdToFormat(params.arenaId);
@@ -326,6 +330,7 @@ export class AuthoritativeRoomStore {
   }): { arenaChanged: boolean; authorityEpochAdvanced: boolean; fence: RoomAuthorityFence } {
     const prevArenaId = this.arenaId;
     const prevAuthorityEpoch = this.authorityEpoch;
+    const hadAuthoritativeArena = this.hasAuthoritativeArena;
     let authorityEpochAdvanced = false;
     if (typeof params.authorityEpoch === 'number' && Number.isSafeInteger(params.authorityEpoch) && params.authorityEpoch > 0) {
       if (prevAuthorityEpoch > 0 && params.authorityEpoch > prevAuthorityEpoch) {
@@ -343,6 +348,7 @@ export class AuthoritativeRoomStore {
     if (params.arenaId && isValidArenaId(params.arenaId)) {
       this.arenaId = params.arenaId;
       this.format = params.format ?? arenaIdToFormat(params.arenaId);
+      this.hasAuthoritativeArena = true;
     } else if (params.format) {
       this.format = params.format;
     }
@@ -361,7 +367,7 @@ export class AuthoritativeRoomStore {
       this.arenaEpoch = authorityEpochAdvanced
         ? params.arenaEpoch
         : Math.max(this.arenaEpoch, params.arenaEpoch);
-    } else if (arenaChanged) {
+    } else if (hadAuthoritativeArena && arenaChanged) {
       this.arenaEpoch += 1;
     }
     return { arenaChanged, authorityEpochAdvanced, fence: this.getFence() };
