@@ -38,13 +38,23 @@
 - [⏳ 待完成] **【工单 MP-4】联机 BGM 播放时间轴同步与时钟漂移平滑缩放（`playbackRate` 追赶）**：
   - **精确根因**：`SimMasterRuntime.ts`（L1440–L1506）`syncBgmForCurrentContext()` 仅在 `MatchStage` 切换瞬间触发 `playBgm`，未同步房主播放偏移，导致网络延迟、晚加入、AudioContext 解锁时机差与本地时钟误差引起各端 BGM 明显不同步。
   - **执行建议**：
-    - 房主广播/同步权威 BGM 锚点（`trackId`、`stage`、`paused`、`anchorHostTimeMs`、`anchorTrackOffsetSec`、`generation`；比赛期可直接挂钩权威阶段起止时间与暂停累计）；结合心跳 RTT 维护平滑低通的 `hostClockOffsetMs`；
+    - 房主广播/同步权威 BGM 锚点（注意 `proto/room.proto` `RoomMeta` 已有 `int64 bgm_epoch_unix_ms = 27`，可直接复用或扩展为含 `trackId`/`stage`/`paused`/`anchorHostTimeMs`/`anchorTrackOffsetSec`/`generation`；比赛期可直接挂钩权威阶段起止时间与暂停累计）；结合心跳 RTT 维护平滑低通的 `hostClockOffsetMs`；
     - 在 `web/src/audio/AudioManager.ts` 对 `bgmElement` 开启 `preservesPitch = true`（变速不变调）并运行 250–500 ms 闭环追赶（处理循环点环形最短误差）：`|err| < 40 ms` 保持 `1.0`；`40..800 ms` 平滑比例缩放 `playbackRate ∈ [0.96, 1.04]` 悄无声息拉齐；`|err| > 800 ms`（如刚入房/刚解锁/切后台回来）直接 `currentTime` 硬对齐后再交回倍速微调；`countdown_5s` / `match_end` Cue 同样按房主剩余时间校准或过期跳过。
 - [⏳ 待完成] **【工单 MP-5】左上角联机胶囊去告警黄，统一沉稳蓝框与非焦虑权限区分色**：
   - **精确根因**：`web/src/ui/arena/room/RoomCapsuleTrigger.tsx`（L39–L58）与 `HudRoomPanel.tsx`（L768）在代理房主/迁移态把外框、状态点及面板顶边染成告警感强的 `SM_THEME.amber` / `#F4A261`（容易让用户误以为异常告警）。
   - **执行建议**：
     - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
-    - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或与用户确认的暖橙色），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
+    - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或柔和暖橙），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
+- [⏳ 待完成] **【工单 MP-6】房间成员列表与联机大厅（连接页）展示 NAT 类型（NAT1~NAT4）与人数分布**：
+  - **需求**：① 房间内每位成员（含房主、代理房主、管理员、普通成员、观众及本机自己）在房间成员列表中展示自己的 NAT 类型（`NAT1` / `NAT2` / `NAT3` / `NAT4`），并且**房间内所有人互相可见**彼此的 NAT 类型；② 在联机大厅 / 加入比赛（连接页 `LobbyRoomBrowserView.tsx`）的每个房间卡片上，展示该房间现有成员的 NAT 类型人数分布（例如 `NAT1 1人 · NAT3 2人 · NAT4 1人`），方便加入前预判跨网连通性（同时可在连接页顶部展示本机探测到的 NAT 类型）。
+  - **执行建议**：
+    - **本地异步探测（非阻塞、不拖慢入房）**：新增 NAT 探测模块（如 `web/src/net/NatTypeDetector.ts`），利用已有 `DEFAULT_STUN_URLS` 中 ≥2 个独立 STUN 服务器发起轻量并发 WebRTC ICE 探测并缓存（网络切换 `online` 时刷新）：
+      - 存在公网非保留 IPv4 `host`（或 `srflx` IPv4 与本地 `host` 一致）→ `NAT1`；
+      - 同一本地端口（`rport`）访问不同 STUN 服务器返回不同外网映射端口/IP → `NAT4`（对称型，需 TURN 中继）；
+      - 同一本地端口映射一致（锥型 NAT）：若桌面端本地引擎能以**零 Windows 防火墙弹窗**的方式完成 RFC 3489/5780 过滤探测则精确区分 `NAT1` / `NAT2` / `NAT3`（务必先验证不会触发防火墙弹窗，否则禁止绑定外网监听端口）；纯浏览器受 WebRTC API 限制无法发 `CHANGE-REQUEST` 时，诚实展示锥型探测结论（如 `NAT1-3` 或明确标注说明，绝不瞎编错误等级），并在 Tooltip 给出简明中文含义与穿透建议；
+    - **协议与状态全员同步**：按 `AGENTS.md` 单源同更原则，在 `proto/room.proto`（`HelloReq` / `RoomMember` 及轻量成员属性更新消息）、`web/src/contracts/NetworkTypes.ts`（`RoomMemberView.natType` + `RoomDirectoryEntry.natSummary`）、`web/src/net/ProtoCodec.ts` 与 C# Proto 侧同步扩展字段（含契约单测）；各端入房时携带已测结果、探测异步完成后再增量上报房主，房主汇总写入权威 `RoomMeta.members` 广播全房（含房主迁移时随快照继承），确保**所有人互相可见**；
+    - **大厅信标与连接页聚合**：房主在 `buildHostedLobbyEntry()`（`web/src/net/multiplayer/multiplayerStateSync.ts`）汇总当前在线成员的各 NAT 类型人数写入 `RoomDirectoryEntry.natSummary`（同步经 `WebRtcLobbyDirectory` MQTT 信标与 `BroadcastChannelLobbyDirectory` 广播，做好旧版无该字段时的兼容）；`web/src/ui/panels/lobby/LobbyRoomBrowserView.tsx` 在每个房间卡片展示各 NAT 类型人数（仅显示人数 > 0 的项，如 `NAT1 1人 · NAT3 2人 · NAT4 1人`；待探测时简洁展示，不拥挤换行）；
+    - **房内成员列表呈现（`web/src/ui/arena/room/RoomMembersAndAdminsSection.tsx`）**：在成员行展示紧凑等宽标签（如 `NAT1` / `NAT2` / `NAT3` / `NAT4` / `NAT1-3`），本机行也显示自己的 NAT 标签；配色克制（`NAT1`/`NAT2` 青绿、`NAT3`/`NAT1-3` 中性青蓝、`NAT4` 柔和暖橙，悬停 Tooltip 说明类型与联机穿透建议），零视觉拥挤或溢出换行。
 - [⏳ 待完成] **MCU 仿真模式跳上高地后 50% 防御增益进度条不掉**（根因已 100% 锁定；官方防御增益图标已核对 1:1 准确）：
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
