@@ -174,6 +174,9 @@ function buildEngineAndHardwareCommands(
     wakeupLocalEngine: () => deps.engineBridge.wakeupLocalEngine(),
     launchLocalEngine: () => deps.engineBridge.launchLocalEngine(),
     openDesktopDownload: () => deps.engineBridge.openDesktopDownload(),
+    checkDesktopUpdates: () => deps.engineBridge.checkDesktopUpdates(),
+    downloadAndInstallDesktopUpdate: () => deps.engineBridge.downloadAndInstallDesktopUpdate(),
+    openDesktopManualDownload: (url) => deps.engineBridge.openManualDownload(url),
     requestControlTakeover: () => deps.engineBridge.requestControlTakeover(),
     switchRenderBackend: (backendId) => deps.engineBridge.switchRenderBackend(backendId),
     applyRenderQuality: (quality) => {

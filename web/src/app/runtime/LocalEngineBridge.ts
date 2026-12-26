@@ -17,6 +17,7 @@ import {
   type Vec3Tuple,
 } from '@/contracts';
 import { VT13_KEY_BITMASK_MAP } from '@/input';
+import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import type { LocalEngineClient, McuHilStatusPayload, Mid360FrameBatch } from '@/net';
@@ -484,6 +485,7 @@ export class LocalEngineBridge {
   private renderAbortController: AbortController | null = null;
   private renderSwitchInFlight = false;
   private intentionalRenderStop = false;
+  private manualUpdateCheckInFlight = false;
   private bound = false;
   private disposed = false;
 
@@ -1525,7 +1527,10 @@ export class LocalEngineBridge {
     });
   }
 
-  private applyDesktopUpdateStateFromShell(nextState: DesktopUpdateState): void {
+  private applyDesktopUpdateStateFromShell(
+    nextState: DesktopUpdateState,
+    options?: { forceShowBanner?: boolean },
+  ): void {
     const st = useAppStore.getState();
     const prev = st.desktopUpdateState;
     const isActiveProgress =
@@ -1535,7 +1540,9 @@ export class LocalEngineBridge {
       nextState.stage === 'restarting' ||
       nextState.stage === 'readonly-fallback' ||
       nextState.stage === 'error';
+    const forceShow = Boolean(options?.forceShowBanner || this.manualUpdateCheckInFlight);
     const keepDismissed =
+      !forceShow &&
       !isActiveProgress &&
       prev?.mode === 'desktop-release' &&
       prev.dismissed === true &&
@@ -1754,9 +1761,70 @@ export class LocalEngineBridge {
   async checkDesktopUpdates(): Promise<void> {
     const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
     if (!this.shell.isElectron() || !rawBridge?.checkForUpdates) return;
-    const state = await rawBridge.checkForUpdates().catch(() => null);
-    if (!this.disposed && state) {
-      this.applyDesktopUpdateStateFromShell(state);
+    if (this.manualUpdateCheckInFlight) return;
+
+    const stBefore = useAppStore.getState();
+    const prev = stBefore.desktopUpdateState;
+    if (
+      prev?.mode === 'desktop-release' &&
+      (prev.stage === 'downloading' ||
+        prev.stage === 'verifying' ||
+        prev.stage === 'extracting' ||
+        prev.stage === 'restarting')
+    ) {
+      return;
+    }
+
+    this.manualUpdateCheckInFlight = true;
+    stBefore.setDesktopUpdateState({
+      ...(prev?.mode === 'desktop-release' ? prev : {}),
+      mode: 'desktop-release',
+      status: 'checking',
+      currentVersion: prev?.currentVersion || resolveComparableWebVersion(this.appVersionOverride),
+      stage: 'idle',
+      errorMessage: null,
+    });
+
+    try {
+      const state = await rawBridge.checkForUpdates().catch(() => null);
+      if (this.disposed) return;
+      const st = useAppStore.getState();
+      const isEn = resolveLanguagePreference(st.language) === 'en-US';
+      if (state) {
+        this.applyDesktopUpdateStateFromShell(state, { forceShowBanner: true });
+        if (state.status === 'up-to-date') {
+          st.pushToast(
+            'info',
+            isEn ? 'You are on the latest version' : '当前已是最新版本',
+            3000,
+            'desktop:update-check',
+          );
+        } else if (state.status === 'offline') {
+          st.pushToast(
+            'warning',
+            isEn ? 'Unable to connect to the update server' : '暂时无法连接更新服务器',
+            3600,
+            'desktop:update-check',
+          );
+        }
+      } else {
+        const cur = st.desktopUpdateState;
+        st.setDesktopUpdateState({
+          ...(cur?.mode === 'desktop-release' ? cur : {}),
+          mode: 'desktop-release',
+          status: 'offline',
+          currentVersion: cur?.currentVersion || resolveComparableWebVersion(this.appVersionOverride),
+          stage: 'idle',
+        });
+        st.pushToast(
+          'warning',
+          isEn ? 'Unable to connect to the update server' : '暂时无法连接更新服务器',
+          3600,
+          'desktop:update-check',
+        );
+      }
+    } finally {
+      this.manualUpdateCheckInFlight = false;
     }
   }
 
@@ -2643,6 +2711,7 @@ export class LocalEngineBridge {
     this.renderAbortController = null;
     this.renderSwitchInFlight = false;
     this.intentionalRenderStop = false;
+    this.manualUpdateCheckInFlight = false;
     useAppStore.getState().setRenderStarting(false);
     setDefaultRenderEngineTransport(null);
     this.clearRetryTimer();
