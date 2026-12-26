@@ -122,6 +122,9 @@ export class SimMasterRuntime {
   constructor(options: SimMasterRuntimeOptions = {}) {
     this.assets = options.assetManager ?? assetManager;
     this.shell = options.platformShell ?? platformShellAdapter;
+    if (this.shell.isElectron() && !this.assets.isLocalBundledMode()) {
+      this.assets.setLocalBundledMode(true);
+    }
     this.visualReadyTimeoutMs = Math.max(50, options.visualReadyTimeoutMs ?? 8000);
     this.registerGlobalDiag = options.registerGlobalDiag ?? true;
     this.explicitBuildVersion =
@@ -171,7 +174,9 @@ export class SimMasterRuntime {
 
     if (persisted) {
       this.lastLoadProgress = {
-        phaseLabel: `校验本地缓存 · ${getArenaDisplayLabel(persisted.arenaId)}`,
+        phaseLabel: this.shell.isElectron()
+          ? `加载本地赛场 · ${getArenaDisplayLabel(persisted.arenaId)}`
+          : `校验本地缓存 · ${getArenaDisplayLabel(persisted.arenaId)}`,
         bundleId: arenaIdToBundle(persisted.arenaId),
         currentFile: 'manifest.json',
         downloadedBytes: 0,
@@ -536,7 +541,7 @@ export class SimMasterRuntime {
         this.emitLoadProgress({
           ...p,
           percent: scaledPct,
-          phaseLabel: p.totalBytes > 0 ? `正在下载赛场资源 · ${sw.arenaLabel}` : sw.phaseLabel,
+          phaseLabel: p.totalBytes > 0 ? this.getArenaAssetLoadLabel(sw.arenaLabel) : sw.phaseLabel,
           canCancel: sw.canCancel,
           isBlocking: false,
         });
@@ -619,10 +624,10 @@ export class SimMasterRuntime {
             this.clearSwitchProgress(seq);
             return;
           }
-          // 30%: Verify local IndexedDB cache (cached hits jump straight past network)
+          // 30%: Verify local cache / local bundled manifest
           this.advanceSwitchProgress(seq, {
             percent: 30,
-            phaseLabel: '正在校验本地缓存…',
+            phaseLabel: this.shell.isElectron() ? '正在读取本地资源清单…' : '正在校验本地缓存…',
             currentFile: 'manifest.json',
           });
         }
@@ -630,7 +635,7 @@ export class SimMasterRuntime {
         const loadResult = await this.loadNonBlockingBundles(
           roots,
           arenaBundle,
-          `正在下载赛场资源 · ${arenaLabel}`,
+          this.getArenaAssetLoadLabel(arenaLabel),
           abortCtrl.signal,
         );
         if (seq !== this.activeSwitchSeq) return;
@@ -721,10 +726,10 @@ export class SimMasterRuntime {
         this.beginSwitchProgress(seq, targetKey, params.arenaId, arenaBundle, `正在切换赛场 · ${arenaLabel}`, '', true);
         await waitOneAnimationFrame();
         if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted) return;
-        // 30%: Verify local IndexedDB cache
+        // 30%: Verify local cache / local bundled manifest
         this.advanceSwitchProgress(seq, {
           percent: 30,
-          phaseLabel: '正在校验本地缓存…',
+          phaseLabel: this.shell.isElectron() ? '正在读取本地资源清单…' : '正在校验本地缓存…',
           currentFile: 'manifest.json',
         });
       }
@@ -732,7 +737,7 @@ export class SimMasterRuntime {
       const loadResult = await this.loadNonBlockingBundles(
         roots,
         primaryBundleId,
-        `正在下载赛场资源 · ${arenaLabel}`,
+        this.getArenaAssetLoadLabel(arenaLabel),
         abortCtrl.signal,
       );
       if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted) return;
@@ -892,6 +897,11 @@ export class SimMasterRuntime {
     }
   }
 
+  private getArenaAssetLoadLabel(arenaLabel: string): string {
+    return this.shell.isElectron()
+      ? `正在加载本地赛场资源 · ${arenaLabel}`
+      : `正在下载赛场资源 · ${arenaLabel}`;
+  }
   private abortInFlightSwitch(): void {
     this.activeAbortController?.abort(); this.activeAbortController = null; this.activeSwitchKey = null; this.activeSwitchPromise = null;
   }
@@ -1125,13 +1135,39 @@ export class SimMasterRuntime {
           useAppStore.getState().setScreen('menu');
         }
         const { arenaId, venueId } = useAppStore.getState();
-        await runBlockingColdBootPreload({
-          assets: this.assets, manifest, arenaId, venueId, visualReadyTimeoutMs: this.visualReadyTimeoutMs,
-          emitProgress: (p) => this.emitLoadProgress(p),
-          onBootAssetsReadyForViewport: () => { this.resolveBootAssetsReady(); this.emitArenaAssetsReady(arenaId, venueId); },
-          waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
-          onTimeoutWarn: (msg) => offlineLogger.warn('RENDER', msg),
-        });
+        if (this.shell.isElectron() && this.assets.isLocalBundledMode()) {
+          // Packaged Electron Desktop ships all assets locally on disk (`./assets/`).
+          // Skip redundant blocking download / IndexedDB copy and mount the 3D scene directly.
+          const totalFiles = manifest?.files.length ?? 1;
+          const targetKey = makeVisualKey(arenaId, venueId);
+          if (this.activeVisualReadyKey !== targetKey) {
+            this.startRestoreVisualProgress(arenaId, venueId, {
+              cachedFileCount: totalFiles,
+              totalFileCount: totalFiles,
+            });
+            this.restoreTracker?.advance({
+              percent: 20,
+              phaseLabel: this.getArenaAssetLoadLabel(getArenaDisplayLabel(arenaId)),
+              currentFile: `arenas/${arenaId}/field.glb`,
+              cachedFileCount: totalFiles,
+              totalFileCount: totalFiles,
+            });
+          }
+          this.resolveBootAssetsReady();
+          this.emitArenaAssetsReady(arenaId, venueId);
+          offlineLogger.info(
+            'BOOT',
+            `Electron local bundled assets ready (${totalFiles} files on disk; skipped IndexedDB copy & blocking splash)`,
+          );
+        } else {
+          await runBlockingColdBootPreload({
+            assets: this.assets, manifest, arenaId, venueId, visualReadyTimeoutMs: this.visualReadyTimeoutMs,
+            emitProgress: (p) => this.emitLoadProgress(p),
+            onBootAssetsReadyForViewport: () => { this.resolveBootAssetsReady(); this.emitArenaAssetsReady(arenaId, venueId); },
+            waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
+            onTimeoutWarn: (msg) => offlineLogger.warn('RENDER', msg),
+          });
+        }
       }
 
       const summary = await this.assets.getCacheSummary();

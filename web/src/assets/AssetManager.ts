@@ -31,6 +31,11 @@ export interface AssetManagerOptions {
   verifyDownloadedHash?: boolean;
   /** Sliding window duration in ms for real-time speed calculation. */
   speedWindowMs?: number;
+  /**
+   * When true (packaged Electron desktop), resolve bundled `./assets/<path>` files directly
+   * off local disk without duplicating assets into IndexedDB or emitting blocking download screens.
+   */
+  localBundledMode?: boolean;
   fetchImpl?: typeof fetch;
   logger?: AssetLoggerSink;
 }
@@ -175,6 +180,7 @@ export class AssetManager {
   private readonly speedWindowMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly storage: AssetStorage;
+  private localBundledMode: boolean;
   private logger?: AssetLoggerSink;
 
   private manifest: AssetManifest | null = null;
@@ -196,6 +202,7 @@ export class AssetManager {
     this.verifyDownloadedHash = options.verifyDownloadedHash ?? false;
     this.speedWindowMs = Math.max(250, options.speedWindowMs ?? DEFAULT_SPEED_WINDOW_MS);
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.localBundledMode = options.localBundledMode ?? false;
     this.logger = options.logger;
     this.storage = new AssetStorage({
       dbName: options.dbName,
@@ -206,6 +213,18 @@ export class AssetManager {
 
   setLogger(logger: AssetLoggerSink): void {
     this.logger = logger;
+  }
+
+  isLocalBundledMode(): boolean {
+    return this.localBundledMode;
+  }
+
+  setLocalBundledMode(enabled: boolean): void {
+    this.localBundledMode = enabled;
+  }
+
+  private getLocalBundledUrl(normalized: string): string {
+    return `${this.assetBaseUrl}/${normalized}`;
   }
 
   getStorageBackend(): AssetStorageBackend {
@@ -256,7 +275,7 @@ export class AssetManager {
       }>;
     }>;
   }> {
-    const metaByPath = await this.storage.getMetaMap();
+    const metaByPath = this.localBundledMode ? null : await this.storage.getMetaMap();
 
     const origin =
       typeof window !== 'undefined' && window.location?.origin
@@ -313,13 +332,15 @@ export class AssetManager {
         };
         folderMap.set(dirPath, folder);
       }
-      const meta = metaByPath.get(file.path);
-      const cached = Boolean(meta && meta.sha256 === file.sha256);
+      const meta = metaByPath?.get(file.path);
+      const cached = this.localBundledMode
+        ? true
+        : Boolean(meta && meta.sha256 === file.sha256);
       folder.totalFiles += 1;
       folder.totalBytes += file.sizeBytes;
       if (cached) {
         folder.cachedFiles += 1;
-        folder.cachedBytes += meta!.sizeBytes;
+        folder.cachedBytes += this.localBundledMode ? file.sizeBytes : meta!.sizeBytes;
       }
       folder.files.push({
         path: file.path,
@@ -327,7 +348,11 @@ export class AssetManager {
         sha256: file.sha256,
         compression: file.compression ?? 'none',
         cached,
-        fullUrl: toAbsoluteUrl(this.getAssetUrl(file.path, file.sha256)),
+        fullUrl: toAbsoluteUrl(
+          this.localBundledMode
+            ? this.getLocalBundledUrl(file.path)
+            : this.getAssetUrl(file.path, file.sha256),
+        ),
       });
     }
 
@@ -450,7 +475,9 @@ export class AssetManager {
 
   /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers, arena manifest, short SFX). */
   async loadStage0Core(options: LoadBundleOptions = {}): Promise<BundleLoadResult> {
-    await this.storage.init();
+    if (!this.localBundledMode) {
+      await this.storage.init();
+    }
     const forceManifestRefresh = options.forceManifestRefresh ?? true;
     await this.loadManifest(forceManifestRefresh, options.signal);
 
@@ -484,7 +511,9 @@ export class AssetManager {
     bundleIds: readonly string[],
     options: LoadBundleOptions = {},
   ): Promise<BundleLoadResult> {
-    await this.storage.init();
+    if (!this.localBundledMode) {
+      await this.storage.init();
+    }
     const forceManifestRefresh = options.forceManifestRefresh ?? true;
     await this.loadManifest(forceManifestRefresh, options.signal);
 
@@ -523,6 +552,9 @@ export class AssetManager {
 
   /** Stage 3: Silent low-priority background prefetch of BGM MP3 bundles. */
   async prefetchStage3Audio(options: PrefetchAudioOptions = {}): Promise<BundleLoadResult | null> {
+    if (this.localBundledMode) {
+      return null;
+    }
     const run = async (): Promise<BundleLoadResult | null> => {
       try {
         await this.storage.init();
@@ -609,6 +641,64 @@ export class AssetManager {
     }
 
     const totalFileCount = uniqueFiles.length;
+
+    if (this.localBundledMode) {
+      const totalBundleBytes = uniqueFiles.reduce((sum, file) => sum + file.sizeBytes, 0);
+      if (opts.signal?.aborted) {
+        return {
+          bundleIds,
+          totalFileCount,
+          cachedFileCount: 0,
+          updatedFileCount: 0,
+          downloadedFileCount: 0,
+          downloadedBytes: 0,
+          cachedBytes: 0,
+          totalBytes: totalBundleBytes,
+          cancelled: true,
+          failedFiles: [],
+        };
+      }
+      this.logger?.info?.(
+        'AssetManager',
+        `Bundle [${bundleIds.join(', ')}] resolved directly from local bundled disk (${totalFileCount} files, 0 IDB writes)`,
+      );
+      if (emitProgress && !skipEmitWhenFullyCached && !opts.blocking) {
+        this.emitProgress(
+          {
+            phaseLabel: opts.phaseLabel,
+            bundleId: opts.primaryBundleId,
+            currentFile: '',
+            downloadedBytes: 0,
+            totalBytes: 0,
+            percent: maxPercent,
+            speedBytesPerSec: 0,
+            cachedFileCount: totalFileCount,
+            totalFileCount,
+            updatedFileCount: 0,
+            isBlocking: false,
+            canCancel: false,
+            error: null,
+          },
+          true,
+        );
+        if (clearOnComplete) {
+          this.clearProgress();
+        }
+      }
+      return {
+        bundleIds,
+        totalFileCount,
+        cachedFileCount: totalFileCount,
+        updatedFileCount: 0,
+        downloadedFileCount: 0,
+        downloadedBytes: 0,
+        cachedBytes: totalBundleBytes,
+        totalBytes: totalBundleBytes,
+        cancelled: false,
+        failedFiles: [],
+      };
+    }
+
     let cachedFileCount = 0;
     let cachedBytes = 0;
     let updatedFileCount = 0;
@@ -1008,6 +1098,16 @@ export class AssetManager {
 
   async getBlob(relPath: string): Promise<Blob | null> {
     const normalized = normalizeAssetPath(relPath);
+    if (this.localBundledMode) {
+      if (!normalized) return null;
+      const entry = this.filesByPath.get(normalized);
+      const response = await this.fetchImpl(this.getLocalBundledUrl(normalized));
+      if (!response.ok) return null;
+      const bytes = await response.arrayBuffer();
+      const contentType =
+        entry?.contentType || response.headers.get('content-type') || 'application/octet-stream';
+      return new Blob([bytes], { type: contentType });
+    }
     const resolved = await this.getRecordOrFetch(normalized);
     return resolved?.blob ?? null;
   }
@@ -1018,6 +1118,7 @@ export class AssetManager {
   async evictCachedAsset(relPath: string): Promise<void> {
     const normalized = normalizeAssetPath(relPath);
     this.revokeObjectUrl(normalized);
+    if (this.localBundledMode) return;
     await this.storage.deletePath(normalized);
     this.logger?.warn?.('AssetManager', `Evicted cached asset "${normalized}" from simmaster-assets`);
   }
@@ -1030,6 +1131,7 @@ export class AssetManager {
     bytes: ArrayBuffer,
     contentType?: string,
   ): Promise<void> {
+    if (this.localBundledMode) return;
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
     if (!entry) return;
@@ -1111,6 +1213,10 @@ export class AssetManager {
    * a loadable URL (fresh blob URL or direct origin URL).
    */
   async refetchAsset(relPath: string): Promise<string | null> {
+    if (this.localBundledMode) {
+      const normalized = normalizeAssetPath(relPath);
+      return normalized ? this.getLocalBundledUrl(normalized) : null;
+    }
     const refetched = await this.refetchAssetInternal(relPath);
     return refetched ? refetched.url : null;
   }
@@ -1123,6 +1229,10 @@ export class AssetManager {
     relPath: string,
     options?: { forceRefresh?: boolean },
   ): Promise<string | null> {
+    if (this.localBundledMode) {
+      const normalized = normalizeAssetPath(relPath);
+      return normalized ? this.getLocalBundledUrl(normalized) : null;
+    }
     if (options?.forceRefresh) {
       return this.refetchAsset(relPath);
     }
@@ -1139,6 +1249,13 @@ export class AssetManager {
     decode: (blob: Blob) => Promise<T> | T,
   ): Promise<T> {
     const normalized = normalizeAssetPath(relPath);
+    if (this.localBundledMode) {
+      const blob = await this.getBlob(normalized);
+      if (!blob) {
+        throw new Error(`Asset "${normalized}" could not be loaded`);
+      }
+      return await decode(blob);
+    }
     const entry = this.filesByPath.get(normalized);
     const existingRecord = await this.storage.getRecord(normalized);
     const servedFromCache = Boolean(
@@ -1167,18 +1284,37 @@ export class AssetManager {
   }
 
   async getArrayBuffer(relPath: string): Promise<ArrayBuffer | null> {
+    if (this.localBundledMode) {
+      const normalized = normalizeAssetPath(relPath);
+      if (!normalized) return null;
+      const response = await this.fetchImpl(this.getLocalBundledUrl(normalized));
+      if (!response.ok) return null;
+      return response.arrayBuffer();
+    }
     const blob = await this.getBlob(relPath);
     if (!blob) return null;
     return blob.arrayBuffer();
   }
 
   async getText(relPath: string): Promise<string | null> {
+    if (this.localBundledMode) {
+      const normalized = normalizeAssetPath(relPath);
+      if (!normalized) return null;
+      const response = await this.fetchImpl(this.getLocalBundledUrl(normalized));
+      if (!response.ok) return null;
+      return response.text();
+    }
     const blob = await this.getBlob(relPath);
     if (!blob) return null;
     return blob.text();
   }
 
   async getJson<T = unknown>(relPath: string): Promise<T | null> {
+    if (this.localBundledMode) {
+      const text = await this.getText(relPath);
+      if (text === null) return null;
+      return JSON.parse(text) as T;
+    }
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
     const existingMeta = await this.storage.getMeta(normalized);
@@ -1198,6 +1334,9 @@ export class AssetManager {
 
   async getObjectUrl(relPath: string): Promise<string | null> {
     const normalized = normalizeAssetPath(relPath);
+    if (this.localBundledMode) {
+      return normalized ? this.getLocalBundledUrl(normalized) : null;
+    }
     const expectedSha = this.filesByPath.get(normalized)?.sha256;
     const existing = this.objectUrls.get(normalized);
     if (existing) {
@@ -1237,6 +1376,39 @@ export class AssetManager {
   }
 
   async getCacheSummary(): Promise<AssetCacheSummary> {
+    if (this.localBundledMode) {
+      if (!this.manifest) {
+        return {
+          totalCachedBytes: 0,
+          totalCachedFiles: 0,
+          bundles: [],
+        };
+      }
+      const bundleSummaries: AssetCacheSummary['bundles'] = [];
+      let totalCachedBytes = 0;
+      let totalCachedFiles = 0;
+      for (const bundle of Object.values(this.manifest.bundles)) {
+        const files = this.filesByBundle.get(bundle.id) ?? [];
+        const bundleBytes =
+          files.reduce((sum, file) => sum + file.sizeBytes, 0) || bundle.totalBytes;
+        totalCachedFiles += files.length;
+        totalCachedBytes += bundleBytes;
+        bundleSummaries.push({
+          bundleId: bundle.id,
+          cachedFiles: files.length,
+          totalFiles: files.length,
+          cachedBytes: bundleBytes,
+          totalBytes: bundleBytes,
+          isComplete: true,
+        });
+      }
+      return {
+        totalCachedBytes,
+        totalCachedFiles,
+        bundles: bundleSummaries,
+      };
+    }
+
     const metaByPath = await this.storage.getMetaMap();
 
     const bundleSummaries: AssetCacheSummary['bundles'] = [];
@@ -1301,6 +1473,12 @@ export class AssetManager {
   }
 
   async clearCache(bundleId?: string): Promise<number> {
+    if (this.localBundledMode) {
+      for (const path of Array.from(this.objectUrls.keys())) {
+        this.revokeObjectUrl(path);
+      }
+      return 0;
+    }
     if (!bundleId) {
       for (const path of Array.from(this.objectUrls.keys())) {
         this.revokeObjectUrl(path);

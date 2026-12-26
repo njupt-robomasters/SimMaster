@@ -175,7 +175,9 @@ public static class EngineAssetLocator
         AssetSlotPaths primaryAssets,
         bool simRenderAvailable,
         Action<string, string> logInfo,
-        Action<string, string> logWarn)
+        Action<string, string> logWarn,
+        string? appRootDir = null,
+        string? simRenderExecutablePath = null)
     {
         var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR");
         if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
@@ -190,18 +192,64 @@ public static class EngineAssetLocator
             return primaryAssets;
 
         var nativeCandidates = new List<string>();
+        void AddCandidate(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            try
+            {
+                var full = Path.GetFullPath(dir);
+                if (!nativeCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    nativeCandidates.Add(full);
+            }
+            catch { }
+        }
+
+        if (!string.IsNullOrWhiteSpace(simRenderExecutablePath))
+        {
+            var renderExeDir = Path.GetDirectoryName(simRenderExecutablePath);
+            if (!string.IsNullOrWhiteSpace(renderExeDir))
+                AddCandidate(Path.Combine(renderExeDir, "assets"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(AppContext.BaseDirectory))
+        {
+            var exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            AddCandidate(Path.Combine(exeDir, "assets"));
+            AddCandidate(Path.Combine(exeDir, "..", "render", "assets"));
+            AddCandidate(Path.Combine(exeDir, "..", "..", "runtime", "render", "assets"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(appRootDir))
+        {
+            AddCandidate(Path.Combine(appRootDir, "runtime", "render", "assets"));
+            AddCandidate(Path.Combine(appRootDir, "app", "web", "assets-native"));
+        }
+
+        var walkStart = primaryAssets.AssetsRootDir ?? primaryAssets.RepoRoot;
+        if (!string.IsNullOrWhiteSpace(walkStart))
+        {
+            var cur = new DirectoryInfo(walkStart);
+            for (int depth = 0; depth < 4 && cur is not null; depth++, cur = cur.Parent)
+            {
+                AddCandidate(Path.Combine(cur.FullName, "assets-native"));
+                AddCandidate(Path.Combine(cur.FullName, "runtime", "render", "assets"));
+                AddCandidate(Path.Combine(cur.FullName, "render", "assets"));
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(primaryAssets.RepoRoot))
         {
-            nativeCandidates.Add(Path.Combine(primaryAssets.RepoRoot, "assets-native"));
+            AddCandidate(Path.Combine(primaryAssets.RepoRoot, "assets-native"));
             var parent = Directory.GetParent(primaryAssets.RepoRoot)?.FullName;
             if (!string.IsNullOrWhiteSpace(parent))
-                nativeCandidates.Add(Path.Combine(parent, "SimMaster", "assets"));
+                AddCandidate(Path.Combine(parent, "SimMaster", "assets"));
         }
 
         foreach (var candidate in nativeCandidates)
         {
             if (!Directory.Exists(candidate)) continue;
-            var candidateField = ExistingFile(candidate, "arenas", "rmuc2027_7v7", "field.glb");
+            var candidateField = ExistingFile(candidate, "arenas", "rmuc2027_7v7", "field.glb")
+                ?? ExistingFile(candidate, "arenas", "lab_flat", "field.glb");
             if (candidateField is not null && !HasWebCompressedGlbExtensions(candidateField))
             {
                 var nativeAssets = BuildAssetSlotPaths(candidate);

@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest } from '@/contracts';
 import { AssetManager } from '@/assets';
+import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
 import { LocalEngineClient } from '@/net';
+import { PlatformShellAdapter } from '../PlatformShellAdapter';
 import { useAppStore } from '@/store';
 import { readHydratedSessionInitials } from '@/store/useAppStore';
 import {
@@ -913,6 +915,112 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(clearCacheSpy).not.toHaveBeenCalled();
 
     runtime2.session.dispose();
+    manager.dispose();
+  });
+
+  it('Electron Desktop enables localBundledMode automatically, skips IndexedDB copy & blocking Splash on exe upgrade, preserves Ed25519 identity, and never shows cloud/download labels', async () => {
+    const manifest = makeTestManifest();
+    const createdId = await identityService.createIdentity('DesktopPilot');
+    const savedRawIdentity = window.localStorage.getItem(IDENTITY_STORAGE_KEY);
+    expect(savedRawIdentity).toBeTruthy();
+
+    // Simulate upgrading packaged SimMaster.exe sharing %APPDATA%\SimMaster localStorage
+    saveBuildStamp({
+      schemaVersion: 1,
+      buildVersion: 'desktop-v0.13.0-old',
+      appVersion: '0.13.0',
+      manifestHash: 'mf2-old-hash',
+      savedAtMs: Date.now() - 60_000,
+    });
+    window.localStorage.setItem('simmaster.stale.desktop.pref', 'old');
+
+    const idbOpenSpy = vi.fn(() => {
+      throw new Error('Electron localBundledMode must not open IndexedDB');
+    });
+    const fakeIdb = { open: idbOpenSpy, deleteDatabase: vi.fn() } as unknown as IDBFactory;
+
+    const fetchedAssetBlobs: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === './assets/manifest.json') {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      fetchedAssetBlobs.push(url);
+      return new Response('local-file-bytes', { status: 200 });
+    });
+
+    const manager = new AssetManager({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      indexedDB: fakeIdb,
+    });
+    const electronShell = new PlatformShellAdapter(
+      () => ({ isElectron: true, platform: 'win32' }) as never,
+    );
+    const mockEngine = new LocalEngineClient({ clientKind: 'electron' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+
+    const runtime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      platformShell: electronShell,
+      enableWasmWorker: false,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+      buildVersion: 'desktop-v0.13.1-new',
+    });
+
+    // Automatically switched AssetManager into localBundledMode!
+    expect(manager.isLocalBundledMode()).toBe(true);
+
+    const events: Array<AssetLoadProgress | null> = [];
+    const unsubProgress = runtime.subscribeLoadProgress((p) => events.push(p));
+    const unsubReady = runtime.subscribeArenaAssetsReady((a, v) => {
+      runtime.notifyArenaVisualReady(a, v);
+    });
+
+    await runtime.bootstrap();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 1) Stale non-identity storage wiped, Ed25519 identity & UID preserved 100%!
+    expect(window.localStorage.getItem('simmaster.stale.desktop.pref')).toBeNull();
+    expect(window.localStorage.getItem(IDENTITY_STORAGE_KEY)).toBe(savedRawIdentity);
+    expect(identityService.getIdentity()?.publicPlayerId).toBe(createdId.publicPlayerId);
+    expect(loadBuildStamp()?.buildVersion).toBe('desktop-v0.13.1-new');
+
+    // 2) ZERO blocking Splash events, ZERO asset blob downloads, ZERO IndexedDB opens!
+    expect(events.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+    expect(fetchedAssetBlobs).toHaveLength(0);
+    expect(idbOpenSpy).not.toHaveBeenCalled();
+
+    // 3) Phase labels use local wording and NEVER mention 云端资源 or 正在下载赛场资源!
+    const nonNullEvents = events.filter((e): e is AssetLoadProgress => e !== null);
+    expect(nonNullEvents.some((e) => e.phaseLabel.includes('正在加载本地赛场资源 · RMUC 2027 7V7'))).toBe(true);
+    expect(nonNullEvents.some((e) => e.phaseLabel.includes('云端资源'))).toBe(false);
+    expect(nonNullEvents.some((e) => e.phaseLabel.includes('正在下载赛场资源'))).toBe(false);
+
+    // 4) Direct local ./assets/ resolution without blob duplication
+    expect(await runtime.resolveAssetUrl('arenas/rmuc2027_7v7/field.glb')).toBe(
+      './assets/arenas/rmuc2027_7v7/field.glb',
+    );
+
+    // 5) Mid-session arena switch also never says 正在下载赛场资源 or copies blobs to IDB
+    const switchEvents: Array<AssetLoadProgress | null> = [];
+    const unsubSwitch = runtime.subscribeLoadProgress((p) => switchEvents.push(p));
+    await runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    unsubSwitch();
+
+    const switchNonNull = switchEvents.filter((e): e is AssetLoadProgress => e !== null);
+    expect(switchNonNull.some((e) => e.phaseLabel.includes('正在下载赛场资源'))).toBe(false);
+    expect(switchNonNull.some((e) => e.phaseLabel.includes('云端资源'))).toBe(false);
+    expect(fetchedAssetBlobs).toHaveLength(0);
+    expect(idbOpenSpy).not.toHaveBeenCalled();
+
+    unsubReady();
+    unsubProgress();
+    runtime.session.dispose();
     manager.dispose();
   });
 });

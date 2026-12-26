@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
+import { isElectronShell } from '@/app/PlatformShellAdapter';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
 import { formatBytes, formatSpeed } from '@/assets/format';
 import { useI18n } from '@/i18n';
@@ -36,6 +37,32 @@ export function shouldDisplaySplash(
   return Boolean(progress.isBlocking);
 }
 
+function resolveSplashUpdateReason(
+  updateReason: string | undefined,
+  bootDecision: BootRestoreDecision | null | undefined,
+  isElectron: boolean,
+  isEn: boolean,
+): string | undefined {
+  const normalizedVersionReason = isElectron
+    ? isEn
+      ? 'Upgraded to new version, initializing local environment'
+      : '已升级至新版本，正在初始化本地环境'
+    : isEn
+      ? 'Version updated, refreshing cache'
+      : '版本已更新，正在刷新缓存';
+
+  if (!updateReason) {
+    return bootDecision?.mode === 'full-reload-updated' ? normalizedVersionReason : undefined;
+  }
+
+  // Never surface misleading "云端资源" wording in packaged Electron Desktop or LAN preview.
+  if (/云端资源|cloud\s*asset/i.test(updateReason)) {
+    return normalizedVersionReason;
+  }
+
+  return updateReason;
+}
+
 /**
  * 1:1 Web port of native `SimMaster.Shell.Views.SplashView`:
  * Centered dark translucent chamfered progress card over live Layer 0 3D backdrop,
@@ -56,6 +83,7 @@ export function SplashView({
 }: SplashViewProps) {
   const { language } = useI18n();
   const isEn = language === 'en-US';
+  const isElectron = isElectronShell();
   const [emblemFailed, setEmblemFailed] = useState(false);
 
   const isVisible =
@@ -107,13 +135,12 @@ export function SplashView({
       : '3D 装配中'
     : speedText;
 
-  const resolvedReason =
-    updateReason ??
-    (bootDecision?.mode === 'full-reload-updated'
-      ? isEn
-        ? `Version updated (${bootDecision.previousVersion} → ${bootDecision.nextVersion}), refreshing assets`
-        : `检测到版本或云端资源更新 (${bootDecision.previousVersion} → ${bootDecision.nextVersion})，正在重新加载`
-      : undefined);
+  const resolvedReason = resolveSplashUpdateReason(
+    updateReason,
+    bootDecision,
+    isElectron,
+    isEn,
+  );
 
   return (
     <div
@@ -210,7 +237,11 @@ export function SplashView({
             {resolvedReason && (
               <div className="pt-1">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] sm-mono bg-[#F4A261]/15 text-[#FAD48E] border border-[#F4A261]/45">
-                  <Download className="w-3 h-3 shrink-0" />
+                  {isElectron ? (
+                    <RefreshCw className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <Download className="w-3 h-3 shrink-0" />
+                  )}
                   {resolvedReason}
                 </span>
               </div>
@@ -276,7 +307,13 @@ export function SplashView({
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] bg-[#2ECC71]/15 text-[#7CF0A8] border border-[#2ECC71]/40">
                   <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  {isEn ? `Cache ${cachedFiles}/${totalFiles}` : `缓存命中 ${cachedFiles}/${totalFiles}`}
+                  {isElectron
+                    ? isEn
+                      ? `Local ${cachedFiles}/${totalFiles}`
+                      : `本地就绪 ${cachedFiles}/${totalFiles}`
+                    : isEn
+                      ? `Cache ${cachedFiles}/${totalFiles}`
+                      : `缓存命中 ${cachedFiles}/${totalFiles}`}
                 </span>
                 {updatedFiles > 0 && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] bg-[#F4A261]/15 text-[#FAD48E] border border-[#F4A261]/40">
@@ -293,11 +330,17 @@ export function SplashView({
                 {currentFile ||
                   (hasError
                     ? isEn
-                      ? 'Asset download interrupted'
+                      ? isElectron
+                        ? 'Local asset load interrupted'
+                        : 'Asset load interrupted'
                       : '资源加载中断'
-                    : isEn
-                      ? 'Verifying manifest SHA-256 hashes…'
-                      : '校验云端资源清单 SHA-256 哈希…')}
+                    : isElectron
+                      ? isEn
+                        ? 'Loading local asset manifest…'
+                        : '正在读取本地资源清单…'
+                      : isEn
+                        ? 'Verifying manifest SHA-256 hashes…'
+                        : '校验资源清单 SHA-256 哈希…')}
               </span>
               {progress?.bundleId && (
                 <span className="shrink-0 text-[#627893] uppercase">{progress.bundleId}</span>
