@@ -102,6 +102,65 @@ interface FabricTelemetry {
   maxObservedRelayHops: number;
 }
 
+/**
+ * Refcounted tracker for in-flight WebCrypto (`crypto.subtle`) async tasks.
+ * Node.js executes Ed25519 `importKey`/`sign`/`verify` and SHA-256 `digest` on the libuv worker
+ * threadpool, so a single `setImmediate` tick can advance the virtual clock BEFORE Ed25519 auth or
+ * owner-return verification settles under slower CI CPU load. Awaiting tracked promises guarantees
+ * 100% deterministic zero-flake packet draining with zero wall-clock sleep timers.
+ */
+const pendingWebCryptoOps = new Set<Promise<unknown>>();
+let webCryptoHookRefCount = 0;
+let origSubtleImportKey: SubtleCrypto['importKey'] | null = null;
+let origSubtleSign: SubtleCrypto['sign'] | null = null;
+let origSubtleVerify: SubtleCrypto['verify'] | null = null;
+let origSubtleDigest: SubtleCrypto['digest'] | null = null;
+
+function trackWebCryptoPromise<T>(promise: Promise<T>): Promise<T> {
+  pendingWebCryptoOps.add(promise);
+  void promise.finally(() => {
+    pendingWebCryptoOps.delete(promise);
+  });
+  return promise;
+}
+
+function attachWebCryptoTracker(): void {
+  webCryptoHookRefCount++;
+  if (webCryptoHookRefCount !== 1) return;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return;
+  origSubtleImportKey = subtle.importKey;
+  origSubtleSign = subtle.sign;
+  origSubtleVerify = subtle.verify;
+  origSubtleDigest = subtle.digest;
+  subtle.importKey = ((...args: Parameters<SubtleCrypto['importKey']>) =>
+    trackWebCryptoPromise(origSubtleImportKey!.apply(subtle, args))) as SubtleCrypto['importKey'];
+  subtle.sign = ((...args: Parameters<SubtleCrypto['sign']>) =>
+    trackWebCryptoPromise(origSubtleSign!.apply(subtle, args))) as SubtleCrypto['sign'];
+  subtle.verify = ((...args: Parameters<SubtleCrypto['verify']>) =>
+    trackWebCryptoPromise(origSubtleVerify!.apply(subtle, args))) as SubtleCrypto['verify'];
+  subtle.digest = ((...args: Parameters<SubtleCrypto['digest']>) =>
+    trackWebCryptoPromise(origSubtleDigest!.apply(subtle, args))) as SubtleCrypto['digest'];
+}
+
+function detachWebCryptoTracker(): void {
+  if (webCryptoHookRefCount <= 0) return;
+  webCryptoHookRefCount--;
+  if (webCryptoHookRefCount !== 0) return;
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    if (origSubtleImportKey) subtle.importKey = origSubtleImportKey;
+    if (origSubtleSign) subtle.sign = origSubtleSign;
+    if (origSubtleVerify) subtle.verify = origSubtleVerify;
+    if (origSubtleDigest) subtle.digest = origSubtleDigest;
+  }
+  origSubtleImportKey = null;
+  origSubtleSign = null;
+  origSubtleVerify = null;
+  origSubtleDigest = null;
+  pendingWebCryptoOps.clear();
+}
+
 class VirtualChaosMeshFabric {
   nowMs = 1_770_000_000_000;
   readonly nodes = new Map<string, ManagedChaosNode>();
@@ -119,9 +178,12 @@ class VirtualChaosMeshFabric {
   private readonly blackholed = new Set<string>();
   private readonly queue: ScheduledDelivery[] = [];
   private nextDeliverySeq = 1;
+  private cryptoTrackerAttached = false;
 
   constructor(seed = 20270515) {
     this.rng = createSeededRng(seed);
+    attachWebCryptoTracker();
+    this.cryptoTrackerAttached = true;
   }
 
   setLink(
@@ -476,6 +538,10 @@ class VirtualChaosMeshFabric {
     this.endpoints.clear();
     this.links.clear();
     this.blackholed.clear();
+    if (this.cryptoTrackerAttached) {
+      this.cryptoTrackerAttached = false;
+      detachWebCryptoTracker();
+    }
   }
 
   private notifyPeerConnectedIfBothActive(a: string, b: string): void {
@@ -516,15 +582,24 @@ class VirtualChaosMeshFabric {
   }
 
   private async flushMicrotasks(): Promise<void> {
-    // Yield via microtasks + one immediate tick so async WebCrypto Ed25519 sign/verify tasks settle
-    // in < 1ms instead of hitting Windows' 15.6ms setTimeout(0) OS timer quantum.
-    for (let i = 0; i < 12; i++) {
-      await Promise.resolve();
-    }
-    if (typeof setImmediate === 'function') {
-      await new Promise<void>((r) => setImmediate(r));
-      for (let i = 0; i < 6; i++) {
+    // Deterministically await any in-flight Node.js libuv WebCrypto Ed25519/SHA-256 operations
+    // before advancing the virtual clock so slower CI runners never race ahead of peer auth.
+    for (let spin = 0; spin < 16; spin++) {
+      for (let i = 0; i < 8; i++) {
         await Promise.resolve();
+      }
+      if (pendingWebCryptoOps.size > 0) {
+        await Promise.allSettled(Array.from(pendingWebCryptoOps));
+        continue;
+      }
+      if (typeof setImmediate === 'function') {
+        await new Promise<void>((r) => setImmediate(r));
+        for (let i = 0; i < 4; i++) {
+          await Promise.resolve();
+        }
+      }
+      if (pendingWebCryptoOps.size === 0) {
+        break;
       }
     }
   }
@@ -934,6 +1009,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     await e.manager.joinRoomByCode('445566');
     await fabric.pump(400);
     assertAllConverged([b.manager, c.manager, d.manager, e.manager]);
+    expect(b.manager.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity)).toHaveLength(4);
 
     // Partition non-owners into {B, E} | {C, D} so BOTH sides have an acting host
     fabric.partition(['peer-B', 'peer-E'], ['peer-C', 'peer-D']);
