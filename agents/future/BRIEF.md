@@ -13,3 +13,4 @@
 7. **MCU 极限提速**：`rmpp` 固件 `__WFI()` 休眠提速与真板 `Timer` 时基防踩坑指南（[rmpp-wfi-speedup.md](notes/rmpp-wfi-speedup.md)）。
 8. **实拍画质尺子与实时 ISP 后期**：量化 EV/色彩尺子、图传/海康低曝光 ISP 链与盲测闭环（[photoreal-ruler-and-isp-pipeline.md](notes/photoreal-ruler-and-isp-pipeline.md)）。
 9. **Livox MID-360 905 nm 近红外反射率标定**：物理前向反射模型、真机实测标定与 GPU 射线演进（[mid360-reflectivity-calibration.md](notes/mid360-reflectivity-calibration.md) / [mid360-905nm-calibration.md](notes/mid360-905nm-calibration.md)）。
+10. **独立无头引擎、单文件分发与 MCU 瘦身提速**：薄前端 + 无素材绿色单文件引擎（Win/Linux/macOS 免安装协议唤醒、静默后台与双击开网页策略、桌面内置隔离、单实例保活与最低版本门禁），统筹推进 Renode 按需/源码瘦身与 QEMU 高速第二核（[standalone-headless-engine-rfc.md](notes/standalone-headless-engine-rfc.md)）。
