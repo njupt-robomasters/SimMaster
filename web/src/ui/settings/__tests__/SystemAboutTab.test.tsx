@@ -63,6 +63,7 @@ describe('SystemPreferencesPage About Tab & MainMenuPanel jump link', () => {
 
     expect(cards[2].textContent).toContain('华南虎战队');
     expect(cards[2].textContent).toContain('Potential');
+    expect(cards[2].textContent).not.toContain('RMLAB');
     expect(cards[2].textContent).toContain('https://bbs.robomaster.com/article/1969791');
     expect(cards[2].textContent).toContain('CC BY-NC-SA 4.0');
 
